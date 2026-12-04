@@ -24,21 +24,21 @@ query_admin_grant_inventory() {
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH grants AS (
     SELECT username || '|SYSTEM:SYSDBA' AS entry
-    FROM v$pwfile_users
+    FROM sys.v_$pwfile_users
     WHERE sysdba = 'TRUE' AND username <> 'INTERNAL'
     UNION
     SELECT grantee || '|SYSTEM:' || privilege
-    FROM dba_sys_privs
+    FROM sys.dba_sys_privs
     WHERE admin_option = 'YES'
     UNION
     SELECT grantee || '|ROLE:DBA'
-    FROM dba_role_privs
+    FROM sys.dba_role_privs
     START WITH granted_role = 'DBA'
     CONNECT BY NOCYCLE PRIOR grantee = granted_role
 )
-SELECT 'CIIP:D04:COUNT:' || COUNT(*) || ':END' FROM grants
+SELECT 'CIIP:D04:SYS:COUNT:' || COUNT(*) || ':END' FROM grants
 UNION ALL
-SELECT 'CIIP:D04:GRANT:' || entry || ':END' FROM grants;
+SELECT 'CIIP:D04:SYS:GRANT:' || entry || ':END' FROM grants;
 ORACLE_SQL
 }
 
@@ -67,15 +67,35 @@ GUIDELINE_REMEDIATION="관리자 권한이 필요한 계정 및 그룹에만 관
 
 # The approved file lists one exact principal and privilege per line for this service.
 diagnose() (
-    local approval="${CIIP_ORACLE_APPROVED_ADMIN_GRANTS:-}" snapshot
-    if [[ -f "$approval" && -r "$approval" ]] && snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
-        if run_oracle_sql query_admin_grant_inventory > "$snapshot"; then
-            diagnose_dbms_account_inventory "$snapshot" "$approval" "SYS|SYSTEM:SYSDBA"
+    local approval="${CIIP_ORACLE_APPROVED_ADMIN_GRANTS:-}" snapshot format
+    local evidence='SYS.V_$PWFILE_USERS, SYS.DBA_SYS_PRIVS, SYS.DBA_ROLE_PRIVS 조회 결과를 확인할 수 없습니다.'
+    local summary="대상 서비스에서 SYS 소유 뷰 세 개를 조회할 수 있는 계정 또는 해당 DBA의 새 수집 결과와 승인 목록이 필요합니다."
+    snapshot="$(mktemp)" || return 1
+    trap 'rm -f -- "$snapshot"' EXIT
+    if run_oracle_sql query_admin_grant_inventory > "$snapshot"; then
+        format="$(awk '
+            /^[[:space:]]*$/ { next }
+            /^CIIP:D04:SYS:/ { current++; next }
+            /^CIIP:D04:(COUNT|GRANT):/ { legacy++; next }
+            { invalid++ }
+            END {
+                if (current && !legacy && !invalid) print "SYS"
+                else if (legacy && !current && !invalid) print "legacy"
+                else print "invalid"
+            }' "$snapshot")"
+        if [[ "$format" == SYS ]]; then
+            diagnose_dbms_account_inventory "$snapshot" "$approval" "SYS|SYSTEM:SYSDBA" 0 "D04:SYS"
             return
+        elif [[ "$format" == legacy ]]; then
+            evidence="구형 관리자 권한 증적의 GRANT 레코드 $(awk '/^CIIP:D04:GRANT:/ { n++ } END { print n+0 }' "$snapshot")건. SYS 뷰 출처 미확인."
+        else
+            evidence="관리자 권한 증적의 항목·출처 또는 출력 형식이 일치하지 않습니다."
         fi
     fi
-    diagnose_dbms_account_inventory "" "$approval" "SYS|SYSTEM:SYSDBA"
+    oracle_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" MANUAL "$summary" "$evidence" \
+        "read-only Oracle SYS administrator grant inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 )
 
 diagnose
