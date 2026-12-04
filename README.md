@@ -32,7 +32,7 @@ bash 01.Unix서버/Debian/01.Unix서버_Debian_run_all.sh
 .\07.PC\07.PC_run_all.ps1
 ```
 
-Unix 5종과 Apache·Nginx·Tomcat·JEUS·WebtoB·Altibase·Tibero·CUBRID·Oracle은 개별 점검 파일 하나를 복사해 실행할 수 있습니다. 전수 점검은 해당 제품 폴더 전체를 복사한 뒤 실행하세요. 다른 플랫폼은 공통 모듈을 참조할 수 있으므로 저장소 폴더 구조를 유지하세요. 웹 서비스와 DBMS는 대상 인스턴스의 설정 경로, 조회 계정 또는 승인 목록이 필요할 수 있습니다. JEUS·WebtoB·Altibase·Tibero·CUBRID 일괄 실행에는 Python 3이 필요합니다.
+Debian은 `01.Unix서버/Debian/` 폴더 전체를 복사하세요. 개별 점검과 전수 실행기 모두 폴더 안의 `lib/`를 사용합니다. 다른 플랫폼은 전환 중이므로 현재 저장소의 폴더 구조를 유지하세요. 웹 서비스와 DBMS는 대상 인스턴스의 설정 경로, 조회 계정 또는 승인 목록이 필요할 수 있습니다. JEUS·WebtoB·Altibase·Tibero·CUBRID 일괄 실행에는 Python 3이 필요합니다.
 
 ## 점검 대상
 
