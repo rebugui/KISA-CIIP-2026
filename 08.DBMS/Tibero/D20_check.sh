@@ -201,11 +201,15 @@ save_json_result() {
 
     # JSON 유효성 검증 (jq가 있을 경우)
     if command -v jq &>/dev/null; then
-        if ! jq empty "${result_path}.json" &>/dev/null; then
-            echo "❌ 치명적 오류: JSON 유효성 검증 실패" >&2
-            echo "파일: ${result_path}.json" >&2
-            return 1
-        fi
+        local validation_status=0
+        jq empty "${result_path}.json" &>/dev/null || validation_status=$?
+        case "$validation_status" in
+            0|126|127) ;;  # jq is optional when the host cannot execute it.
+            *)
+                echo "❌ 치명적 오류: JSON 유효성 검증 실패" >&2
+                echo "파일: ${result_path}.json" >&2
+                return 1 ;;
+        esac
     fi
 
     echo "${result_path}.json"

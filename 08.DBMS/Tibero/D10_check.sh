@@ -185,11 +185,15 @@ save_json_result() {
 
     # JSON 유효성 검증 (jq가 있을 경우)
     if command -v jq &>/dev/null; then
-        if ! jq empty "${result_path}.json" &>/dev/null; then
-            echo "❌ 치명적 오류: JSON 유효성 검증 실패" >&2
-            echo "파일: ${result_path}.json" >&2
-            return 1
-        fi
+        local validation_status=0
+        jq empty "${result_path}.json" &>/dev/null || validation_status=$?
+        case "$validation_status" in
+            0|126|127) ;;  # jq is optional when the host cannot execute it.
+            *)
+                echo "❌ 치명적 오류: JSON 유효성 검증 실패" >&2
+                echo "파일: ${result_path}.json" >&2
+                return 1 ;;
+        esac
     fi
 
     echo "${result_path}.json"
@@ -402,6 +406,11 @@ PYTHON
 diagnose_dbms_access_policy() {
     local result="MANUAL" status="수동진단" count evidence="" scan
     local summary="실행 중인 설정 사본과 리스너 주소 체계를 확인하세요."
+    if [[ $# -ge 1 && $# -le 2 && "${CIIP_D10_ACTIVE_CONFIG:-0}" != 1 ]]; then
+        if [[ -f "$1" && -r "$1" && ! -L "$1" ]]; then
+            evidence="설정 사본을 확인했습니다. 실행 인스턴스 적용 여부는 미확인입니다."
+        fi
+    fi
     if [[ $# -ge 1 && $# -le 2 && "${CIIP_D10_ACTIVE_CONFIG:-0}" == 1 ]] &&
         scan="$(inspect_listener_policy "${CIIP_D10_ADDRESS_FAMILY:-}" "$@" 2>/dev/null)"; then
         read -r result count <<< "$scan"
