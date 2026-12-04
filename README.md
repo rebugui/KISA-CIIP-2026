@@ -48,7 +48,11 @@ JEUS·WebtoB·Tibero·CUBRID·Altibase 전수 실행기는 Bash로 동작합니�
 | [웹 서비스](03.웹서버/) | Apache, Nginx, Tomcat, IIS 각 26개 · JEUS 18개 · WebtoB 20개 | IIS는 PowerShell, 나머지는 Bash |
 | [DBMS](08.DBMS/) | MySQL, PostgreSQL, Oracle 각 26개 · MSSQL 실행 환경별 26개 · Altibase 16개 · Tibero 16개 · CUBRID 7개 | Bash, MSSQL은 PowerShell도 제공 |
 
-검증 범위는 제품과 버전에 따라 다릅니다. CUBRID는 11.4.7의 실행 중인 DB에서 계정 증적 수집과 일괄 점검을 확인했습니다. JEUS·WebtoB는 설정 사본과 응답 증적으로 검사했고, 두 제품의 실제 엔진 기동 시험과 Tibero의 실행 중 카탈로그 검증은 남아 있습니다.
+**제품별 검증 범위**
+
+- Altibase 7.2.0.0.0과 CUBRID 10.1.8·10.2.19·11.4.7에서는 실행 중인 DB의 계정·권한을 조회하고 개별·전수 결과를 대조했습니다.
+- JEUS·WebtoB는 설정 사본과 HTTP 응답으로, Tibero는 설치 빌드와 DBA 제출 자료로 점검했습니다. 세 제품의 실기동 환경에서 판정을 대조하는 작업은 남아 있습니다.
+- Windows PC 점검 18개는 Windows Server 2022의 관리자·표준 사용자 계정에서 실행했습니다. Windows 10·11 클라이언트 정책과 AIX·HP-UX·Solaris의 기본 명령·권한 판정은 해당 운영체제에서 검증할 단계입니다.
 
 ## 판정과 증적 해석
 
