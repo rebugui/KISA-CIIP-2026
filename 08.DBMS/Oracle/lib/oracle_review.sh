@@ -58,7 +58,7 @@ oracle_export_sql() {
         'SET ECHO OFF FEEDBACK OFF HEADING OFF PAGESIZE 0 LINESIZE 32767 VERIFY OFF TRIMSPOOL ON TRIMOUT ON'
     printf 'PROMPT CIIP:TARGET:%s:END\nPROMPT CIIP:FIELD:CATALOG_%s:END\n' "$DBMS_TARGET" "${item//-/}"
     printf '%s\n' 'SET DEFINE ON' 'PROMPT CIIP:CONNECT:&_CONNECT_IDENTIFIER.:END' 'SET DEFINE OFF'
-    printf "%s\n" "SELECT 'CIIP:SERVICE:' || SYS_CONTEXT('USERENV','SERVICE_NAME') || ':END' FROM dual;"
+    printf "%s\n" "SELECT 'CIIP:SERVICE:' || SYS_CONTEXT('USERENV','SERVICE_NAME') || ':END' FROM SYS.DUAL;"
     bash "$SCRIPT_DIR/${item//-/}_check.sh" --print-sql || return 1
     printf 'PROMPT CIIP:COMPLETE:%s:END\n' "${item//-/}"
 }

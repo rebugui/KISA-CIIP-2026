@@ -36,9 +36,9 @@ WITH audit_objects AS (
     FROM dba_col_privs p
     JOIN audit_objects a ON a.owner = p.owner AND a.object_name = p.table_name
     UNION
-    SELECT 'AUDIT_VIEWER' FROM dual
+    SELECT 'AUDIT_VIEWER' FROM SYS.DUAL
     UNION
-    SELECT 'AUDIT_ADMIN' FROM dual
+    SELECT 'AUDIT_ADMIN' FROM SYS.DUAL
 ), role_recipients AS (
     SELECT grantee
     FROM dba_role_privs
