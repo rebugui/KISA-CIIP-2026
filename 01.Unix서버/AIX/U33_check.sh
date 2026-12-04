@@ -100,12 +100,11 @@ audit_unix_hidden_home_entries() {
 
     command_result="검색한 로그인 계정 홈 ${searched}개, 숨김 파일 ${files}개, 디렉터리 ${directories}개, 링크 ${links}개, 확인 불가 또는 검색 오류 ${errors}건"
     if (( searched > 0 && files + directories + links == 0 && errors == 0 )); then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="검색한 로컬 홈에서 숨김 파일·디렉터리·링크를 찾지 못했습니다."
+        inspection_summary="검색한 로그인 계정 홈에서 숨김 항목을 찾지 못했습니다."
     elif (( files + directories + links > 0 )); then
         inspection_summary="발견한 숨김 항목을 기관의 승인 목록 및 설치 내역과 대조하세요."
     fi
+    inspection_summary+=" 홈 밖의 로컬 마운트에서도 숨김 항목을 검색하고 기관 승인 목록과 대조하세요."
 }
 
 
