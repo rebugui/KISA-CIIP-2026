@@ -12,7 +12,7 @@
 
 ## 빠른 시작
 
-작업 PC에서 배포본을 내려받고 점검할 서버에 해당 플랫폼 폴더를 복사합니다. 폴더 안에 있는 `lib/`도 함께 복사하세요. MSSQL은 Bash와 PowerShell 모두 `08.DBMS/MSSQL/` 폴더 하나로 실행합니다. Windows PC는 `07.PC/`와 저장소 최상위 `lib/`를 원래 위치 관계로 복사하세요.
+작업 PC에서 배포본을 내려받고 점검할 서버에 해당 플랫폼 폴더를 복사합니다. 폴더 안에 있는 `lib/`도 함께 복사하세요. MSSQL은 Bash와 PowerShell 모두 `08.DBMS/MSSQL/` 폴더 하나로 실행합니다. Windows PC는 `07.PC/` 폴더 하나를 복사하세요.
 
 ```sh
 git clone https://github.com/rebugui/KISA-CIIP-2026.git
@@ -26,10 +26,11 @@ bash 01.Unix서버/Debian/U01_check.sh
 bash 01.Unix서버/Debian/01.Unix서버_Debian_run_all.sh
 ```
 
-**Windows PC**에서는 저장소 루트에서 PowerShell을 열고 PC 전용 실행기를 사용하세요.
+**Windows PC**에서는 복사한 `07.PC` 폴더에서 PowerShell을 여세요. 첫 번째 명령은 한 항목을, 두 번째 명령은 18개 항목을 점검합니다.
 
 ```powershell
-.\07.PC\07.PC_run_all.ps1
+.\P01_check.ps1
+.\07.PC_run_all.ps1
 ```
 
 예를 들어 Debian 폴더를 `/opt/ciip/Debian/`에 복사하면 어느 디렉터리에서든 `bash /opt/ciip/Debian/U01_check.sh`로 다시 점검할 수 있습니다. Windows Server와 IIS도 각각 해당 플랫폼 폴더만 복사해 실행할 수 있습니다.

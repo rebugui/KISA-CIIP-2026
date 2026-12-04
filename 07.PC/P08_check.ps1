@@ -18,10 +18,9 @@
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
 # Parameters
 $ITEM_ID = "PC-08"
@@ -79,7 +78,7 @@ try {
     $commandOutput = "진단 실패"
 }
 
-# 2. lib를 통한 결과 저장
+# 2. 결과 저장
 $purpose = '사용자 PC에서 멀티 부팅을 사용하는지를 점검하여 다른 OS를 이용한 주요 파일 시스템 접근을 차단하기 위함'
 $threat = '멀티 부팅이 가능한 경우, 공격자는 해당 PC의 주요 OS 이외에 다른 OS로 부트하여 중요한 정보가 들어 있는 파일 시스템에 접근하여 주요 정보를 획득할 수 있는 위험이 존재함'
 $criteria_good = 'PC 내에 하나의 OS만 설치된 경우'

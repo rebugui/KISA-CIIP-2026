@@ -11,21 +11,20 @@
 # @Category    : PC (Personal Computer)
 # @Platform    : Windows 10, 11
 # @Severity    : 상
-# @Title       : 이동식미디어자동실행방지
+# @Title       : CD, DVD, USB 메모리 등과 같은 미디어의 자동 실행 방지 등 이동식 미디어에 대한 보안대책 수립
 # @Description : 이동식 미디어 자동 실행 기능을 비활성화하여 악성코드 실행 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
 # Parameters
 $ITEM_ID = "PC-17"
-$ITEM_NAME = "이동식미디어자동실행방지"
+$ITEM_NAME = "CD, DVD, USB 메모리 등과 같은 미디어의 자동 실행 방지 등 이동식 미디어에 대한 보안대책 수립"
 $SEVERITY = "상"
 $CATEGORY = "4.보안관리"
 

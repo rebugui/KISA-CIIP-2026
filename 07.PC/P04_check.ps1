@@ -18,10 +18,9 @@
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
 # Parameters
 $ITEM_ID = "PC-04"
@@ -101,7 +100,7 @@ try {
     $commandOutput = "진단 실패: $_"
 }
 
-# 2. lib를 통한 결과 저장
+# 2. 결과 저장
 $purpose = '사용하지 않는 불필요한 공유 폴더를 해제하거나 불가피하게 사용하고 있는 공유 폴더의 경우 비밀번호를 설정하는 등의 조치를 통해 인가된 사용자만 접근할 수 있게 함으로써 무분별한 접근을 제한하기 위함'
 $threat = '시스템 기본 공유 폴더의 경우 기본 드라이브를 개방해 놓고 사용하는 것과 같은 위험이 존재함(예시: 실행 창->\\192.168.16.xxx \C $로 C 드라이브 접근 가능) 접근 권한이 Everyone으로 설정된 공유 폴더는 정보 유출 및 악성 코드 유포의 접점이 될 수 있는 위험이 존재함'
 $criteria_good = '불필요한 공유 폴더가 존재하지 않거나 공유 폴더에 접근 권한 및 비밀번호가 설정된 경우'

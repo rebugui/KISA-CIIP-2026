@@ -18,10 +18,9 @@
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
 # Parameters
 $ITEM_ID = "PC-09"
@@ -40,97 +39,69 @@ if (-not (Test-RunallMode)) {
 # Reg: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache
 # Policy: HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache
 
-$commandExecuted = 'reg query HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache; reg query HKLM\SOFTWARE\Policies\Microsoft\Edge'
+$commandExecuted = 'Get-ItemProperty: IE 정책 및 현재 사용자 Persistent, Edge ClearBrowsingDataOnExit'
 $gpPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache'
 $iePath = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache'
-$edgeGpPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
+$edgePath = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
 
-$regOutput = ""
-$isConfigured = $false
-$isEnabled = $false
-
-# Check Group Policy registry for IE
-if (Test-Path $gpPath) {
-    try {
-        $gpQuery = reg query "HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache" 2>&1
-        $regOutput += $gpQuery + "`r`n"
-    } catch {
-        $regOutput += "IE Group Policy query failed: $_`r`n"
+function Get-BrowserFlag([string]$Path, [string]$Name) {
+    try { $key = Get-ItemProperty -LiteralPath $Path -ErrorAction Stop }
+    catch [System.Management.Automation.ItemNotFoundException] { return }
+    $property = $key.PSObject.Properties[$Name]
+    if ($null -eq $property) { return }
+    if ($property.Value -isnot [int] -or $property.Value -notin @(0, 1)) {
+        throw "$Name 값이 예상 DWORD 범위를 벗어났습니다."
     }
-    $gpValue = Get-ItemProperty -Path $gpPath -ErrorAction SilentlyContinue
-    if ($gpValue.PSObject.Properties.Name -contains 'Persistent') {
-        if ($gpValue.Persistent -eq 0) {
-            $isConfigured = $true
-            $isEnabled = $true
-        }
-    }
-} else {
-    $regOutput += "IE Group Policy 경로 없음 (정상: GP 미사용 시 IE 설정 확인)`r`n"
+    return $property.Value
 }
 
-# Check IE registry if not configured by GP
-if (-not $isConfigured) {
-    if (Test-Path $iePath) {
-        try {
-            $ieQuery = reg query "HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache" /v Persistent 2>&1
-            $regOutput += $ieQuery + "`r`n"
-        } catch {
-            $regOutput += "IE registry query failed: $_`r`n"
-        }
-        $ieValue = Get-ItemProperty -Path $iePath -ErrorAction SilentlyContinue
-        if ($ieValue.PSObject.Properties.Name -contains 'Persistent') {
-            if ($ieValue.Persistent -eq 0) {
-                $isEnabled = $true
-            }
-        }
-    } else {
-        $regOutput += "IE 레지스트리 경로 없음 (정상: 기본값 사용으로 취약)`r`n"
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '사용 중인 브라우저에서 종료 시 캐시 삭제 설정 또는 적용된 정책을 확인하세요.'
+$regOutput = ''
+try {
+    foreach ($name in 'HKLM','HKCU') {
+        $drive = Get-PSDrive -Name $name -ErrorAction Stop
+        if ($drive.Provider.Name -ne 'Registry') { throw "$name 레지스트리를 확인할 수 없습니다." }
     }
+    $ie = Get-BrowserFlag $gpPath 'Persistent'
+    $ieSource = 'IE 컴퓨터 정책'
+    if ($null -eq $ie) {
+        $ie = Get-BrowserFlag $iePath 'Persistent'
+        $ieSource = 'IE 현재 사용자'
+    }
+    $edge = Get-BrowserFlag $edgePath 'ClearBrowsingDataOnExit'
+    $settings = @()
+    if ($null -ne $ie) {
+        $settings += ($ie -eq 0)
+        $regOutput += "$ieSource Persistent=$ie`n"
+    }
+    if ($null -ne $edge) {
+        $settings += ($edge -eq 1)
+        $regOutput += "Edge 정책 ClearBrowsingDataOnExit=$edge`n"
+    }
+    if ($settings.Count -gt 0 -and $settings -notcontains $false) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '조회된 브라우저 종료 시 삭제 설정이 활성화됐습니다.'
+    } elseif ($null -ne $ie -and $ie -eq 1 -and $null -eq $edge) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = 'IE에서 종료 시 임시 인터넷 파일을 보존하도록 명시적으로 설정했습니다.'
+    } elseif (!$settings.Count) {
+        $regOutput = '해당 레지스트리에 명시적인 종료 시 삭제 설정이 없습니다.'
+    }
+} catch {
+    $regOutput += "브라우저 레지스트리 조회 실패: $($_.Exception.Message)"
 }
 
-# Check Microsoft Edge Group Policy (ClearBrowsingDataOnExit)
-$edgeEnabled = $false
-$regOutput += "`r`n=== Edge Browser Check ===`r`n"
-if (Test-Path $edgeGpPath) {
-    try {
-        $edgeGpQuery = reg query "HKLM\SOFTWARE\Policies\Microsoft\Edge" 2>&1
-        $regOutput += $edgeGpQuery + "`r`n"
-    } catch {
-        $regOutput += "Edge Group Policy query failed: $_`r`n"
-    }
-    $edgeGpValue = Get-ItemProperty -Path $edgeGpPath -ErrorAction SilentlyContinue
-    if ($edgeGpValue.PSObject.Properties.Name -contains 'ClearBrowsingDataOnExit') {
-        if ($edgeGpValue.ClearBrowsingDataOnExit -eq 1) {
-            $edgeEnabled = $true
-            $regOutput += "Edge ClearBrowsingDataOnExit 활성화됨`r`n"
-        }
-    } else {
-        $regOutput += "Edge ClearBrowsingDataOnExit 정책 미설정`r`n"
-    }
-} else {
-    $regOutput += "Edge Group Policy 경로 없음 (Edge 미설치 또는 GP 미사용)`r`n"
-}
-
-# Final judgment (IE or Edge)
-if ($isEnabled -or $edgeEnabled) {
-    $finalResult = "GOOD"
-    $browserList = @()
-    if ($isEnabled) { $browserList += "IE" }
-    if ($edgeEnabled) { $browserList += "Edge" }
-    $summary = "브라우저 종료 시 임시 인터넷 파일 폴더 삭제 설정이 활성화됨 ($($browserList -join ', '))"
-    $status = "양호"
-} else {
-    $finalResult = "VULNERABLE"
-    $summary = "브라우저 종료 시 임시 인터넷 파일 폴더 삭제 설정이 비활성화됨 (기본값: 미삭제)"
-    $status = "취약"
-}
-
-# 2. lib를 통한 결과 저장
+# 2. 결과 저장
 $purpose = '브라우저 사용 시 생성되는 임시 인터넷 파일 삭제를 통하여 웹 양식에 입력한 정보(예: 이름 및 주소), 자동 로그인을 위한 웹 사이트 비밀번호 정보 등을 삭제하여 개인 정보의 보안을 향상하기 위함'
 $threat = '임시 인터넷 파일 폴더 내용을 삭제하지 않을 경우, 다른 계정에 저장된 임시 인터넷 파일 폴더를 통해 이메일 주소, 웹 사이트 접근 기록 등의 개인 정보를 획득할 수 있는 위험이 존재함'
 $criteria_good = '"브라우저를 닫을 때 임시 인터넷 파일 폴더 비우기''설정이''사용''으로 설정된 경우'
 $criteria_bad = '"브라우저를 닫을 때 임시 인터넷 파일 폴더 비우기''설정이''미사용''으로 설정된 경우'
 $remediation = '하나의 OS만 설치하여 운영함'
+$summary += ' 운영 안내(PC-09 판단기준·조치 사례): 사용 중인 브라우저에서 종료 시 캐시 삭제를 설정하고, 종료 후 다시 열어 실제 삭제 여부를 확인하세요. 가이드 조치방법란에는 PC-08과 같은 OS 설치 문구가 기재돼 있습니다.'
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

@@ -18,10 +18,9 @@
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
 # Parameters
 $ITEM_ID = "PC-02"
@@ -100,7 +99,7 @@ try {
     $commandOutput = "진단 실패: $_"
 }
 
-# 2. lib를 통한 결과 저장
+# 2. 결과 저장
 $purpose = '안전한 비밀번호 (*비밀번호 설정 기준 참고)를 사용함으로써 무차별 대입 공격, 사전 공격 등 비밀번호 탈취 목적의 공격에 대해 대비하기 위함'
 $threat = '주기적으로 보안 패치를 적용하지 않을 경우, 버전 취약점을 이용한 공격 또는 새로운 공격에 대한 침해 사고가 발생할 수 있는 위험이 존재함'
 $criteria_good = '복잡성을 만족하는 비밀번호 정책이 설정된 경우'

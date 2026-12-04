@@ -18,10 +18,9 @@
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
 # Parameters
 $ITEM_ID = "PC-03"
@@ -41,7 +40,13 @@ $commandOutput = ""
 try {
     $regPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Setup\RecoveryConsole'
     $regName = 'SecurityLevel'
-    $value = Get-ItemProperty -Path $regPath -Name $regName -ErrorAction SilentlyContinue
+    $drive = Get-PSDrive -Name HKLM -ErrorAction Stop
+    if ($drive.Provider.Name -ne 'Registry') { throw 'Windows 레지스트리 공급자를 확인할 수 없습니다.' }
+    try {
+        $value = Get-ItemProperty -LiteralPath $regPath -ErrorAction Stop
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        $value = $null
+    }
 
     if ($null -eq $value -or $value.PSObject.Properties.Name -notcontains $regName) {
         $finalResult = "GOOD"
@@ -49,7 +54,8 @@ try {
         $status = "양호"
         $commandOutput = "SecurityLevel : Not set (default: automatic administrative logon disabled)"
     } else {
-        $securityLevel = [int]$value.SecurityLevel
+        $securityLevel = $value.SecurityLevel
+        if ($securityLevel -isnot [int]) { throw 'SecurityLevel의 DWORD 형식을 확인하세요.' }
         $commandOutput = "SecurityLevel : $securityLevel"
 
         if ($securityLevel -eq 0) {
@@ -68,12 +74,12 @@ try {
     }
 } catch {
     $finalResult = "MANUAL"
-    $summary = "복구 콘솔 자동 관리자 로그온 설정 조회 실패: 수동 확인 필요"
+    $summary = "점검 대상 Windows의 복구 콘솔 SecurityLevel DWORD 값 또는 자동 관리자 로그온 허용 보안 정책을 확인하세요."
     $status = "수동진단"
     $commandOutput = "진단 실패: $_"
 }
 
-# 2. lib를 통한 결과 저장
+# 2. 결과 저장
 $purpose = '복구 콘솔 자동 로그온 허용을''사용 안 함''으로 설정함으로써 비인가자의 복구 콘솔을 통한 관리자 권한 탈취 등의 위험을 방지하기 위함'
 $threat = 'Windows 복구 콘솔(Recovery Console) 자동 로그온 설정은 시스템 액세스 허가 전 Administrator 계정의 비밀번호 제공 여부를 결정하는 것으로 이 옵션을 사용하면 비인가자도 복구 콘솔을 이용해 관리자 권한으로 시스템에 자동으로 로그온할 수 있는 위험이 존재함'
 $criteria_good = '복구 콘솔 자동 로그온 허용이''사용 안 함''으로 설정된 경우'

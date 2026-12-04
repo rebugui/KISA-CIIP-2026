@@ -18,10 +18,9 @@
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
 # Parameters
 $ITEM_ID = "PC-06"
@@ -159,7 +158,7 @@ try {
     $commandOutput = "진단 실패: $_"
 }
 
-# 2. lib를 통한 결과 저장
+# 2. 결과 저장
 $purpose = '상용 메신저 차단을 통하여 메신저를 이용한 개인 정보 및 내부 주요 정보 유출을 막기 위함'
 $threat = '일반 사용자 PC에서 메신저 차단을 하지 않을 경우, 메신저를 통해 주요 정보가 유출되거나, 악성 코드가 유입될 위험이 존재함'
 $criteria_good = 'WindowsMessenger가 실행 중지된 상태이거나 상용 메신저가 설치되지 않은 경우'

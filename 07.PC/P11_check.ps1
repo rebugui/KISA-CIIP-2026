@@ -11,21 +11,20 @@
 # @Category    : PC (Personal Computer)
 # @Platform    : Windows 10, 11
 # @Severity    : 상
-# @Title       : 최신보안패치및벤더권고사항적용WindowsOSBuild점검
+# @Title       : 지원이 종료되지 않은 Windows OS Build 적용
 # @Description : 최신 보안 패치 및 벤더 권고 사항 적용 및 Windows OS Build 버전 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
 # Parameters
 $ITEM_ID = "PC-11"
-$ITEM_NAME = "최신보안패치및벤더권고사항적용WindowsOSBuild점검"
+$ITEM_NAME = "지원이 종료되지 않은 Windows OS Build 적용"
 $SEVERITY = "상"
 $CATEGORY = "3.패치관리"
 

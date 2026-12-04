@@ -27,10 +27,7 @@ $ErrorActionPreference = 'Continue'
 
 # 스크립트 디렉토리 설정
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
-
-# 필수 라이브러리 로드
-. "$LIB_DIR\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/batch-report.ps1")
 
 # ============================================================================
 # 전체 진단 설정
@@ -71,7 +68,6 @@ function Run-SingleCheck {
 
     $json = $record | ConvertTo-Json -Depth 10
     $script:RESULTS_JSON += $json
-    Append-RunallTextResult -JsonObj $json -TxtFile $Script:TXT_FILE
     Write-Host "진단 항목 ${ItemId} $($record.item_name)"
     Write-Host $record.inspection.summary
     Write-Host "  > 진단 완료 $($record.final_result)"
@@ -97,7 +93,7 @@ if (Get-Command Check-DiskSpace -ErrorAction SilentlyContinue) {
 }
 
 # 텍스트 파일 초기화 (result_manager.ps1 함수 사용)
-$Script:RUN_TIMESTAMP = Get-Date -Format "yyyyMMdd_HHmmss"
+$Script:RUN_TIMESTAMP = (Get-Date -Format "yyyyMMdd_HHmmss") + "_" + [guid]::NewGuid().ToString("N")
 $Script:TXT_FILE = Initialize-RunallTextFile -Category $CATEGORY -Platform $PLATFORM -ScriptDir $SCRIPT_DIR -RunTimestamp $Script:RUN_TIMESTAMP
 
 # 진단 시작 시간
@@ -111,6 +107,20 @@ foreach ($itemId in $DIAGNOSIS_ITEMS) {
     if (-not (Run-SingleCheck -ItemId $itemId)) {
         $failedCount++
         Write-Host "[WARN] ${itemId} 진단 실패" -ForegroundColor Yellow
+    }
+}
+
+$script:EvidenceInputEnded = $false
+for ($index = 0; $index -lt $RESULTS_JSON.Count; $index++) {
+    $record = $RESULTS_JSON[$index] | ConvertFrom-Json
+    if ($record.final_result -eq "MANUAL" -and -not $script:EvidenceInputEnded) {
+        $statement = Read-OperatorStatement $record.item_id $record.inspection.summary
+        $record | Add-Member -Force -NotePropertyName operator_statement -NotePropertyValue $statement
+        $RESULTS_JSON[$index] = $record | ConvertTo-Json -Depth 10
+    }
+    Append-RunallTextResult -JsonObj $RESULTS_JSON[$index] -TxtFile $Script:TXT_FILE
+    if ($record.operator_statement) {
+        Add-Content -LiteralPath $Script:TXT_FILE -Encoding UTF8 -Value ("담당자 진술: " + $record.operator_statement)
     }
 }
 

@@ -1,0 +1,423 @@
+﻿. (Join-Path $PSScriptRoot "evidence.ps1")
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+# 결과 디렉토리 기본 경로
+$SCRIPT:RESULT_DIR_BASE = "results"
+$SCRIPT:CiipReportTarget = $null
+$SCRIPT:CiipHistoryDirectory = "results"
+$SCRIPT:DATE_SUFFIX = (Get-Date).ToString("yyyyMMdd")
+$SCRIPT:TIMESTAMP = (Get-Date).ToString("yyyyMMdd_HHmmss")
+
+function Get-Hostname {
+    return [System.Net.Dns]::GetHostName()
+}
+
+function Test-RunallMode {
+    # 향후 표준: POWERSHELL_RUNALL_MODE 사용 권장
+    # 하위 호환성: 기존 환경 변수들도 지원 (WS/PC/WINDOWS_RUNALL_MODE)
+    return ($env:POWERSHELL_RUNALL_MODE -eq "1" -or
+            $env:WS_RUNALL_MODE -eq "1" -or
+            $env:PC_RUNALL_MODE -eq "1" -or
+            $env:WINDOWS_RUNALL_MODE -eq "1" -or
+            $env:DBMS_RUNALL_MODE -eq "1")
+}
+
+function Get-PreviousInspectionId {
+    param([string]$Directory, [string]$ItemId, [string]$Hostname)
+    if ([string]::IsNullOrEmpty($CiipHistoryDirectory)) { return }
+    $resultDir = Join-Path $Directory $CiipHistoryDirectory
+    if (-not (Test-Path -LiteralPath $resultDir)) { return }
+    $files = Get-ChildItem -LiteralPath $resultDir -Recurse -File -Filter '*.json' |
+        Sort-Object LastWriteTimeUtc, Name -Descending
+    foreach ($file in $files) {
+        try {
+            $report = Get-Content -Raw -LiteralPath $file.FullName -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+            if ($report.hostname -ne $Hostname) { continue }
+            $records = if ($report.items) { $report.items } else { $report }
+            foreach ($record in $records) {
+                if ($record.item_id -ne $ItemId -or $record.final_result -notin @('GOOD','VULNERABLE','MANUAL','N/A')) { continue }
+                if ($CiipReportTarget -and $record.report_target -cne $CiipReportTarget) { continue }
+                if ($record.inspection_id) { return $record.inspection_id }
+                return "legacy:$($file.Name):$ItemId"
+            }
+        } catch { continue }
+    }
+}
+
+function New-ResultFilePath {
+    param(
+        [string]$ItemId,
+        [string]$ScriptDir = $SCRIPT_DIR
+    )
+
+    $platformDir = Join-Path $ScriptDir "$RESULT_DIR_BASE\$DATE_SUFFIX"
+    $hostname = Get-Hostname
+
+    # 날짜별 폴더 생성 (results/YYYYMMDD/ 구조)
+    if (-not (Test-Path $platformDir)) {
+        New-Item -ItemType Directory -Path $platformDir -Force | Out-Null
+    }
+
+    # 결과 파일 경로 반환: {HOSTNAME}_{ITEM_ID}_result_{YYYYMMDD}_{HHMMSS}
+    $baseName = "${hostname}_${ItemId}_result_${TIMESTAMP}_${inspectionId}"
+    return @{
+        BasePath = $platformDir
+        BaseName = $baseName
+        JsonPath = Join-Path $platformDir "${baseName}.json"
+        TxtPath = Join-Path $platformDir "${baseName}.txt"
+    }
+}
+
+function Generate-JsonContent {
+    param(
+        [string]$ItemId,
+        [string]$ItemName,
+        [string]$Status,
+        [string]$FinalResult,
+        [string]$InspectionSummary,
+        [string]$CommandResult,
+        [string]$CommandExecuted,
+        [string]$GuidelinePurpose,
+        [string]$GuidelineThreat,
+        [string]$GuidelineCriteriaGood,
+        [string]$GuidelineCriteriaBad,
+        [string]$GuidelineRemediation
+    )
+
+    $json = @{
+        item_id = $ItemId
+        item_name = $ItemName
+        inspection = @{
+            summary = $InspectionSummary
+            status = $Status
+        }
+        final_result = $FinalResult
+        command = $CommandExecuted
+        inspection_id = $inspectionId
+        previous_inspection_id = $previousInspectionId
+        operator_statement = [string]$operatorStatement
+        command_result = $CommandResult
+        guideline = @{
+            purpose = $GuidelinePurpose
+            security_threat = $GuidelineThreat
+            judgment_criteria_good = $GuidelineCriteriaGood
+            judgment_criteria_bad = $GuidelineCriteriaBad
+            remediation = $GuidelineRemediation
+        }
+        timestamp = (Get-Date).ToString("o")
+        hostname = (Get-Hostname)
+    }
+
+    if ($CiipReportTarget) { $json.report_target = $CiipReportTarget }
+    return ($json | ConvertTo-Json -Depth 5)
+}
+
+function Save-JsonResult {
+    param(
+        [string]$ItemId,
+        [string]$ItemName,
+        [string]$Status,
+        [string]$FinalResult,
+        [string]$InspectionSummary,
+        [string]$CommandResult,
+        [string]$CommandExecuted,
+        [string]$GuidelinePurpose,
+        [string]$GuidelineThreat,
+        [string]$GuidelineCriteriaGood,
+        [string]$GuidelineCriteriaBad,
+        [string]$GuidelineRemediation
+    )
+
+    $jsonContent = Generate-JsonContent -ItemId $ItemId `
+        -ItemName $ItemName `
+        -Status $Status `
+        -FinalResult $FinalResult `
+        -InspectionSummary $InspectionSummary `
+        -CommandResult $CommandResult `
+        -CommandExecuted $CommandExecuted `
+        -GuidelinePurpose $GuidelinePurpose `
+        -GuidelineThreat $GuidelineThreat `
+        -GuidelineCriteriaGood $GuidelineCriteriaGood `
+        -GuidelineCriteriaBad $GuidelineCriteriaBad `
+        -GuidelineRemediation $GuidelineRemediation
+
+    # Run-all 모드: stdout으로 JSON만 출력, 파일 생성 안함
+    if (Test-RunallMode) {
+        Write-Output $jsonContent
+        return
+    }
+
+    # 개별 실행 모드: 파일로 저장
+    $paths = New-ResultFilePath -ItemId $ItemId
+    $jsonContent | Out-File -FilePath $paths.JsonPath -Encoding UTF8 -NoClobber -ErrorAction Stop
+
+    # JSON 유효성 검증
+    try {
+        $null = $jsonContent | ConvertFrom-Json
+    } catch {
+        Write-Error "❌ 치명적 오류: JSON 유효성 검증 실패"
+        Write-Error "파일: $($paths.JsonPath)"
+        throw
+    }
+
+    return $paths.JsonPath
+}
+
+function Save-TextResult {
+    <#
+    .SYNOPSIS
+        텍스트 결과 생성 및 저장
+
+    .DESCRIPTION
+        output_format.ps1의 New-TextResultContent를 사용하여
+        텍스트 결과를 생성하고 저장합니다.
+
+    .PARAMETER ItemId
+        진단 항목 ID
+
+    .PARAMETER ItemName
+        진단 항목 이름
+
+    .PARAMETER Status
+        진단 상태 (양호/취약/수동진단/N/A)
+
+    .PARAMETER FinalResult
+        최종 결과 (GOOD/VULNERABLE/MANUAL/N/A)
+
+    .PARAMETER InspectionSummary
+        진단 요약
+
+    .PARAMETER CommandResult
+        명령 실행 결과
+
+    .PARAMETER CommandExecuted
+        실행한 명령
+
+    .PARAMETER GuidelinePurpose
+        진단 목적
+
+    .PARAMETER GuidelineThreat
+        보안 위협
+
+    .PARAMETER GuidelineCriteriaGood
+        양호 기준
+
+    .PARAMETER GuidelineCriteriaBad
+        취약 기준
+
+    .PARAMETER GuidelineRemediation
+        조치 방법
+
+    .RETURNS
+        String - TXT 파일 경로
+    #>
+    param(
+        [string]$ItemId,
+        [string]$ItemName,
+        [string]$Status,
+        [string]$FinalResult,
+        [string]$InspectionSummary,
+        [string]$CommandResult,
+        [string]$CommandExecuted,
+        [string]$GuidelinePurpose,
+        [string]$GuidelineThreat,
+        [string]$GuidelineCriteriaGood,
+        [string]$GuidelineCriteriaBad,
+        [string]$GuidelineRemediation
+    )
+
+    $paths = New-ResultFilePath -ItemId $ItemId
+
+
+    $txtLines = New-TextResultContent -ItemId $ItemId `
+        -ItemName $ItemName `
+        -InspectionSummary $InspectionSummary `
+        -CommandResult $CommandResult `
+        -CommandExecuted $CommandExecuted `
+        -FinalResult $FinalResult `
+        -GuidelinePurpose $GuidelinePurpose `
+        -GuidelineThreat $GuidelineThreat `
+        -GuidelineCriteriaGood $GuidelineCriteriaGood `
+        -GuidelineCriteriaBad $GuidelineCriteriaBad `
+        -GuidelineRemediation $GuidelineRemediation
+
+    # 파일 저장
+    $txtLines += "점검 ID: $inspectionId"
+    if ($CiipReportTarget) { $txtLines += "점검 대상: $CiipReportTarget" }
+    $txtLines += "직전 점검 ID: $previousInspectionId"
+    $txtLines += "담당자 진술: $operatorStatement"
+    $txtLines | Out-File -FilePath $paths.TxtPath -Encoding UTF8 -NoClobber -ErrorAction Stop
+
+    return $paths.TxtPath
+}
+
+function Save-DualResult {
+    param(
+        [string]$ItemId,
+        [string]$ItemName,
+        [string]$Status,
+        [string]$FinalResult,
+        [string]$InspectionSummary,
+        [string]$CommandResult,
+        [string]$CommandExecuted,
+        [string]$GuidelinePurpose,
+        [string]$GuidelineThreat,
+        [string]$GuidelineCriteriaGood,
+        [string]$GuidelineCriteriaBad,
+        [string]$GuidelineRemediation,
+        [string]$ScriptDir = $SCRIPT_DIR
+    )
+
+    $inspectionId = [guid]::NewGuid().ToString("N")
+    $previousInspectionId = $null
+    $previous = Get-PreviousInspectionId $ScriptDir $ItemId (Get-Hostname)
+    # Windows PowerShell 5.1 serializes the no-output sentinel as an empty JSON object.
+    if (![string]::IsNullOrEmpty([string]$previous)) { $previousInspectionId = [string]$previous }
+    $operatorStatement = ""
+    if ($FinalResult -eq "MANUAL" -and -not (Test-RunallMode)) {
+        $operatorStatement = Read-OperatorStatement $ItemId $InspectionSummary
+    }
+
+    # Run-all 모드: JSON만 stdout로 출력
+    if (Test-RunallMode) {
+        $jsonContent = Generate-JsonContent -ItemId $ItemId `
+            -ItemName $ItemName `
+            -Status $Status `
+            -FinalResult $FinalResult `
+            -InspectionSummary $InspectionSummary `
+            -CommandResult $CommandResult `
+            -CommandExecuted $CommandExecuted `
+            -GuidelinePurpose $GuidelinePurpose `
+            -GuidelineThreat $GuidelineThreat `
+            -GuidelineCriteriaGood $GuidelineCriteriaGood `
+            -GuidelineCriteriaBad $GuidelineCriteriaBad `
+            -GuidelineRemediation $GuidelineRemediation
+
+        Write-Output $jsonContent
+        return
+    }
+
+    # 개별 실행 모드: JSON + TXT 파일 생성
+    $jsonPath = Save-JsonResult -ItemId $ItemId `
+        -ItemName $ItemName `
+        -Status $Status `
+        -FinalResult $FinalResult `
+        -InspectionSummary $InspectionSummary `
+        -CommandResult $CommandResult `
+        -CommandExecuted $CommandExecuted `
+        -GuidelinePurpose $GuidelinePurpose `
+        -GuidelineThreat $GuidelineThreat `
+        -GuidelineCriteriaGood $GuidelineCriteriaGood `
+        -GuidelineCriteriaBad $GuidelineCriteriaBad `
+        -GuidelineRemediation $GuidelineRemediation
+
+    $txtPath = Save-TextResult -ItemId $ItemId `
+        -ItemName $ItemName `
+        -Status $Status `
+        -FinalResult $FinalResult `
+        -InspectionSummary $InspectionSummary `
+        -CommandResult $CommandResult `
+        -CommandExecuted $CommandExecuted `
+        -GuidelinePurpose $GuidelinePurpose `
+        -GuidelineThreat $GuidelineThreat `
+        -GuidelineCriteriaGood $GuidelineCriteriaGood `
+        -GuidelineCriteriaBad $GuidelineCriteriaBad `
+        -GuidelineRemediation $GuidelineRemediation
+
+    return @{
+        JsonPath = $jsonPath
+        TxtPath = $txtPath
+    }
+}
+
+function New-TextResultContent {
+    <#
+    .SYNOPSIS
+        TXT 결과 내용 생성 (개별 실행 모드용)
+
+    .DESCRIPTION
+        Appendix C 형식에 맞는 TXT 결과 내용을 생성합니다.
+        모든 PowerShell 진단 스크립트가 동일한 형식을 사용하도록 보장합니다.
+
+    .PARAMETER ItemId
+        진단 항목 ID (예: "W-01", "WEB-04")
+
+    .PARAMETER ItemName
+        진단 항목 이름
+
+    .PARAMETER InspectionSummary
+        진단 요약
+
+    .PARAMETER CommandResult
+        명령 실행 결과
+
+    .PARAMETER CommandExecuted
+        실행한 명령
+
+    .PARAMETER FinalResult
+        최종 결과 (GOOD/VULNERABLE/MANUAL/N/A)
+
+    .PARAMETER GuidelinePurpose
+        진단 목적
+
+    .PARAMETER GuidelineThreat
+        보안 위협
+
+    .PARAMETER GuidelineCriteriaGood
+        양호 기준
+
+    .PARAMETER GuidelineCriteriaBad
+        취약 기준
+
+    .PARAMETER GuidelineRemediation
+        조치 방법
+
+    .RETURNS
+        String[] - TXT 라인 배열
+
+    .EXAMPLE
+        $txtLines = New-TextResultContent -ItemId "W-01" -ItemName "Administrator계정이름변경" ...
+    #>
+    param(
+        [string]$ItemId,
+        [string]$ItemName,
+        [string]$InspectionSummary,
+        [string]$CommandResult,
+        [string]$CommandExecuted,
+        [string]$FinalResult,
+        [string]$GuidelinePurpose,
+        [string]$GuidelineThreat,
+        [string]$GuidelineCriteriaGood,
+        [string]$GuidelineCriteriaBad,
+        [string]$GuidelineRemediation
+    )
+
+    $txtLines = @()
+    $txtLines += '============================================================'
+    $txtLines += "[$ItemId] $ItemName"
+    $txtLines += '============================================================'
+    $txtLines += "[$ItemId-START]"
+    $txtLines += ''
+    $txtLines += $InspectionSummary
+    $txtLines += ''
+    $txtLines += '[현황]'
+    $txtLines += '1) 진단 명령 실행'
+    $txtLines += "command: $CommandExecuted"
+    $txtLines += 'command_result:'
+    $txtLines += $CommandResult
+    $txtLines += ''
+    $txtLines += "[$ItemId-END]"
+    $txtLines += ''
+    $txtLines += "[$ItemId]Result : $FinalResult"
+    $txtLines += ''
+    $txtLines += '[참고]'
+    $txtLines += "진단 목적: $GuidelinePurpose"
+    $txtLines += "보안 위협: $GuidelineThreat"
+    $txtLines += "양호 기준: $GuidelineCriteriaGood"
+    $txtLines += "취약 기준: $GuidelineCriteriaBad"
+    $txtLines += "조치 방법: $GuidelineRemediation"
+    $txtLines += ''
+    $txtLines += '============================================================'
+
+    return $txtLines
+}
