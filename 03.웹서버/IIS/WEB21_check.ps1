@@ -9,8 +9,8 @@
 # @Category    : Web Server
 # @Platform    : IIS (Windows Server)
 # @Severity    : 중
-# @Title       : 동적페이지요청및응답값검증
-# @Description : 동적 페이지의 요청 및 응답값을 검증하여 SQL Injection, XSS(Command Injection) 등 공격을 방지합니다. IIS Request Filtering 활성화 및 애플리케이션 레벨의 입력값 검증 로직 구현이 필요합니다.
+# @Title       : HTTP 리디렉션
+# @Description : 선택한 루프백 HTTP 경로의 응답과 HTTPS 리디렉션 목적지를 확인합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
@@ -22,51 +22,68 @@ $LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 $ITEM_ID = "WEB-21"
-$ITEM_NAME = "동적페이지요청및응답값검증"
+$ITEM_NAME = "HTTP 리디렉션"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = 'CIIP_HTTP_HOST에 점검할 가상 호스트를 지정하고 리스너 및 대상 경로를 확인하세요.'
+$commandExecuted = 'Loopback HTTP GET and Location inspection'
+$commandOutput = ''
+$response = $null
 try {
-    # IIS Request Filtering 및 입력값 검증 확인
-    $sites = Get-Website
-    $filteringEnabled = $false
-    $siteInfo = @()
-
-    foreach ($site in $sites) {
-        $siteName = $site.Name
-
-        # Request Filtering 확인
-        $requestFiltering = Get-WebConfiguration -Filter "/system.webServer/security/requestFiltering" -Location $siteName -ErrorAction SilentlyContinue
-        if ($requestFiltering) {
-            $filteringEnabled = $true
-            $maxURL = $requestFiltering.requestLimits.maxUrl
-            $maxQueryString = $requestFiltering.requestLimits.maxQueryString
-            $siteInfo += "Site: $siteName, Request Filtering: Enabled, MaxURL: $maxURL, MaxQueryString: $maxQueryString"
-        } else {
-            $siteInfo += "Site: $siteName, Request Filtering: Not configured"
+    $name = $env:CIIP_HTTP_HOST
+    $target = if ($env:CIIP_HTTPS_HOST) { $env:CIIP_HTTPS_HOST } else { $name }
+    $port = if ($env:CIIP_HTTP_PORT) { [int]$env:CIIP_HTTP_PORT } else { 80 }
+    $tlsPort = if ($env:CIIP_HTTPS_PORT) { [int]$env:CIIP_HTTPS_PORT } else { 443 }
+    $path = if ($env:CIIP_HTTP_PATH) { $env:CIIP_HTTP_PATH } else { '/' }
+    $address = if ($env:CIIP_HTTP_LOOPBACK) { [ipaddress]$env:CIIP_HTTP_LOOPBACK } else { [ipaddress]::Loopback }
+    if (-not $name -or [Uri]::CheckHostName($name) -eq 'Unknown' -or
+        [Uri]::CheckHostName($target) -eq 'Unknown' -or -not [ipaddress]::IsLoopback($address) -or
+        $port -lt 1 -or $port -gt 65535 -or $tlsPort -lt 1 -or $tlsPort -gt 65535 -or
+        $path -notmatch '^/(?!/)[!-~]*\z' -or $path -match '[#\\]') {
+        throw '입력 형식 확인 필요'
+    }
+    $uri = [UriBuilder]::new('http', $address.ToString(), $port).Uri
+    $request = [Net.HttpWebRequest]::Create([Uri]::new($uri, $path))
+    $request.Proxy = $null
+    $request.AllowAutoRedirect = $false
+    $request.Timeout = 5000
+    $authority = [UriBuilder]::new('http', $name, $port).Uri.Authority
+    $request.Host = $authority
+    try { $response = $request.GetResponse() } catch [Net.WebException] {
+        $response = $_.Exception.Response
+        if (-not $response) { throw }
+    }
+    $code = [int]$response.StatusCode
+    $commandOutput = "HTTP $code"
+    $locations = @($response.Headers.GetValues('Location') | Where-Object { $_ })
+    if ($code -ge 200 -and $code -lt 300) {
+        $finalResult = 'VULNERABLE'
+    } elseif ($code -in @(301,302,303,307,308)) {
+        if ($locations.Count -eq 0) {
+            $finalResult = 'VULNERABLE'
+        } elseif ($locations.Count -eq 1 -and $locations[0] -match '^[!-~]+\z' -and $locations[0] -notmatch '[\\,]') {
+            $destination = [Uri]::new($request.RequestUri, $locations[0])
+            $approved = [UriBuilder]::new('https', $target, $tlsPort).Uri
+            if ($destination.Scheme -eq 'https' -and $destination.IdnHost -eq $approved.IdnHost -and
+                $destination.Port -eq $tlsPort -and -not $destination.UserInfo) {
+                $finalResult = 'GOOD'
+            } else { $finalResult = 'VULNERABLE' }
         }
     }
-
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter '/system.webServer/security/requestFiltering'"
-
-    if ($filteringEnabled) {
-        $finalResult = "MANUAL"
-        $summary = "Request Filtering이 구성되어 있지만, 애플리케이션 레벨의 입력값 검증도 필요합니다: " + ($siteInfo[0] + " 외 " + ($siteInfo.Count - 1) + "개")
-        $status = "수동진단"
-        $commandOutput = $siteInfo -join "`n"
-    } else {
-        $finalResult = "MANUAL"
-        $summary = "Request Filtering이 구성되지 않았습니다. 애플리케이션 레벨의 입력값 검증이 필요합니다."
-        $status = "수동진단"
-        $commandOutput = "Request Filtering: Not configured on any site"
+    if ($finalResult -eq 'GOOD') {
+        $status = '양호'
+        $summary = '선택한 HTTP 경로가 지정된 HTTPS 호스트와 포트로 리디렉션됩니다.'
+    } elseif ($finalResult -eq 'VULNERABLE') {
+        $status = '취약'
+        $summary = '선택한 HTTP 경로가 지정된 HTTPS 목적지로 리디렉션되지 않습니다.'
     }
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter '/system.webServer/security/requestFiltering'"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '로컬 리스너 또는 리디렉션 응답 확인 필요'
+} finally {
+    if ($response) { $response.Close() }
 }
 
 # 2. lib를 통한 결과 저장
