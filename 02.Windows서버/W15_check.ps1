@@ -34,29 +34,32 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. check ProtectionPolicy for private key password
+$path = 'HKLM:\SOFTWARE\Policies\Microsoft\Cryptography'
+$commandExecuted = "Get-Item $path (ForceKeyProtection)"
 try {
-    $prop = Get-ItemProperty -Path "HKLM:\SOFTWARE\Microsoft\Cryptography\Protect\Providers\Protected" -ErrorAction SilentlyContinue
-
-    if ($prop -and $prop.ProtectionPolicy -eq 1) {
-        $finalResult = "GOOD"
-        $summary = "사용자 개인키 사용 시마다 암호 입력이 요구됨"
-        $status = "양호"
-        $commandOutput = "ProtectionPolicy = 1 (Password required)"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "사용자 개인키 사용 시 암호 입력이 요구되지 않음"
-        $status = "취약"
-        $commandOutput = "ProtectionPolicy = $(if ($prop) { $prop.ProtectionPolicy } else { 'Not set' }) (No password required)"
+    $value = $null
+    try {
+        $key = Get-Item -LiteralPath $path -ErrorAction Stop
+        $value = $key.GetValue('ForceKeyProtection')
+    } catch [System.Management.Automation.ItemNotFoundException] {
+        # An absent policy key leaves mandatory password prompting unconfigured.
     }
-
-    $commandExecuted = "reg query 'HKLM\SOFTWARE\Microsoft\Cryptography\Protect\Providers\Protected' /v ProtectionPolicy"
-
+    if ($value -is [int] -and $value -eq 2) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '사용자 개인 키를 사용할 때마다 암호 입력을 요구하도록 설정했습니다.'
+    } elseif ($null -eq $value -or ($value -is [int] -and $value -in 0,1)) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = '사용자 개인 키를 사용할 때마다 암호 입력을 요구하는 정책이 적용되지 않았습니다.'
+    } else {
+        throw 'ForceKeyProtection의 DWORD 형식과 0~2 범위를 확인하십시오.'
+    }
+    $commandOutput = if ($null -eq $value) { 'ForceKeyProtection 미설정' } else { "ForceKeyProtection=$value" }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 레지스트리 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "reg query 'HKLM\SOFTWARE\Microsoft\Cryptography\Protect\Providers\Protected' /v ProtectionPolicy"
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '개인 키 보호 정책 조회 결과를 확인하십시오.'
     $commandOutput = "진단 실패: $_"
 }
 
