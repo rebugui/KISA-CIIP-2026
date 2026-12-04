@@ -215,6 +215,17 @@ altibase_auto_catalog() (
     local user password extra id field prefix
     { IFS= read -r user && IFS= read -r password && ! IFS= read -r extra; } < "$login" || return 0
     [[ "$user" =~ ^[A-Za-z][A-Za-z0-9_]*$ && "$password" =~ ^[A-Za-z0-9_@%+.#!-]+$ ]] || return 0
+    altibase_private_query() {
+        ciip_bounded_check 20 bash -c 'ulimit -f 16384 || exit 1; exec "$@" <&3 3<&-' _ \
+            env ISQL_CONNECTION=TCP "$client" -s 127.0.0.1 -port "$port" -silent /nolog \
+            3< <(printf 'CONNECT %s/"%s";\n' "$user" "$password"; cat "$1") > "$2" 2>/dev/null
+    }
+    if [[ "${1:-}" == --live-scope ]]; then
+        { altibase_scope_query; echo 'EXIT;'; } > "$directory/scope.sql"
+        altibase_private_query "$directory/scope.sql" "$directory/scope.out" &&
+            altibase_extract_scoped "$directory/scope.out" >/dev/null && : > "$directory/confirmed"
+        return 0
+    fi
     local -a ids=() fields=() prefixes=()
     for id in "$@"; do
         case "$id" in
@@ -244,10 +255,7 @@ altibase_auto_catalog() (
     done
     printf 'EXIT;\n' >> "$sql"
     # Pass the login and SQL on a private descriptor, including when the worker runs in the background.
-    ciip_bounded_check 20 bash -c 'ulimit -f 16384 || exit 1; exec "$@" <&3 3<&-' _ \
-        env ISQL_CONNECTION=TCP "$client" -s 127.0.0.1 -port "$port" -silent /nolog \
-        3< <(printf 'CONNECT %s/"%s";\n' "$user" "$password"; cat "$sql") \
-        > "$output" 2>/dev/null || return 0
+    altibase_private_query "$sql" "$output" || return 0
     # Keep separately delimited query results when the account lacks one catalog grant.
     awk -v target="$(altibase_scope_marker)" '
         { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
