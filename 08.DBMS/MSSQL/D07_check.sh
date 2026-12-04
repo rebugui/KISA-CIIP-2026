@@ -100,6 +100,93 @@ diagnose_dbms_service_account() {
 }
 
 
+# Correlate the two ends of a single local TCP connection. Linux reports IPv4
+# peers on dual-stack sockets as mapped IPv6 addresses in /proc/net/tcp6.
+mssql_peer_inode() {
+    LC_ALL=C awk -v client="$1" '
+        function endpoint(address) {
+            sub(/^0000000000000000FFFF0000/, "", address)
+            return address
+        }
+        $4=="01" && $10~/^[1-9][0-9]*$/ {
+            key=endpoint($2) " " endpoint($3)
+            peer[key]=$10
+            if ($10==client) reverse=endpoint($3) " " endpoint($2)
+        }
+        END { if (!reverse || !(reverse in peer) || peer[reverse]==client) exit 1; print peer[reverse] }
+    ' "${@:2}"
+}
+
+mssql_endpoint_owner() (
+    local host="$1" port="$2" fd client peer dir name holder exe attempt table
+    local -a tables=()
+    [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || return 1
+    [[ "$host" != '[::1]' ]] || host=::1
+    for table in /proc/net/tcp /proc/net/tcp6; do
+        [[ ! -r "$table" ]] || tables+=("$table")
+    done
+    (( ${#tables[@]} )) || return 1
+
+    # Leave the connection open without sending a login or any application data.
+    exec 9<>"/dev/tcp/$host/$port" || return 1
+    client="$(readlink /proc/self/fd/9)" || return 1
+    [[ "$client" =~ ^socket:\[([0-9]+)\]$ ]] || return 1
+    client="${BASH_REMATCH[1]}"
+    for attempt in 1 2 3 4 5; do
+        if peer="$(mssql_peer_inode "$client" "${tables[@]}")"; then break; fi
+        sleep 0.1
+    done
+    [[ -n "$peer" ]] || return 1
+
+    for dir in /proc/[0-9]*; do
+        IFS= read -r name <"$dir/comm" 2>/dev/null && [[ "$name" == sqlservr ]] || continue
+        # Pin the process directory while checking its socket, executable and UID.
+        if holder="$(
+            cd -- "$dir" || exit 1
+            exe="$(readlink exe)" && [[ "${exe##*/}" == sqlservr ]] || exit 1
+            fd="$(find fd -maxdepth 1 -lname "socket:\\[$peer\\]" -print -quit 2>/dev/null)"
+            [[ -n "$fd" ]] && [[ "$(readlink "$fd")" == "socket:[$peer]" ]] || exit 1
+            awk -v pid="${dir##*/}" '
+                $1=="Name:" { name=$2 } $1=="Tgid:" { tgid=$2 }
+                $1=="State:" { state=$2 } $1=="Uid:" { uid=$3 }
+                END {
+                    if (name!="sqlservr" || tgid!=pid || state!~/^[A-WY]$/ || uid!~/^[0-9]+$/) exit 1
+                    print uid
+                }
+            ' status
+        )"; then
+            [[ "$(mssql_peer_inode "$client" "${tables[@]}")" == "$peer" ]] || return 1
+            printf 'TCP %s, sqlservr PID %s, effective UID %s' "$port" "${dir##*/}" "$holder"
+            return 0
+        fi
+    done
+    return 1
+)
+
+diagnose_mssql_endpoint_owner() {
+    local evidence result=MANUAL status=수동진단
+    local summary="대상 포트의 TCP 연결을 수락한 SQL Server 프로세스와 유효 UID를 서버에서 확인하세요."
+    source "$SCRIPT_DIR/lib/bounded_check.sh" || return 1
+    export -f mssql_endpoint_owner mssql_peer_inode
+    if evidence="$(ciip_bounded_check 8 bash -c 'mssql_endpoint_owner "$1" "$2"' _ "${DB_HOST:-localhost}" "${DB_PORT:-1433}" 2>/dev/null)"; then
+        if [[ "$evidence" == *" effective UID 0" ]]; then
+            result=VULNERABLE
+            status=취약
+            summary="대상 SQL Server가 root로 실행 중입니다."
+        else
+            result=GOOD
+            status=양호
+            summary="대상 SQL Server가 root 이외의 계정으로 실행 중입니다."
+        fi
+    else
+        evidence="대상 ${DB_HOST:-localhost}:${DB_PORT:-1433}의 TCP 연결을 수락한 sqlservr 소켓·프로세스·유효 UID를 확인할 수 없습니다."
+    fi
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "Linux /proc/net/tcp{,6}, 연결 양 끝의 소켓 inode, /proc/PID/fd·exe·status" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
+}
+
 ITEM_ID="D-07"
 ITEM_NAME="root권한으로서비스구동제한"
 SEVERITY="중"
@@ -113,4 +200,8 @@ GUIDELINE_REMEDIATION="DBMS 구동 계정 변경"
 source "$SCRIPT_DIR/lib/local_host.sh" || exit 1
 catalog_require_server_host "${DB_HOST:-localhost}" "DB 서비스 프로세스의 이름과 실제 실행 UID"
 
-diagnose_dbms_service_account MSSQL sqlservr
+if [[ -n "${DB_HOST:-}${DB_PORT:-}" ]]; then
+    diagnose_mssql_endpoint_owner
+else
+    diagnose_dbms_service_account MSSQL sqlservr
+fi
