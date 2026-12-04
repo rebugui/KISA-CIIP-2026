@@ -34,50 +34,32 @@ if (-not (Test-RunallMode)) {
 }
 Write-Host ""
 
-# Diagnostic Logic
+$commandExecuted = 'Get-OdbcDsn -DsnType System 및 Get-OdbcDriver (운영체제가 지원하는 각 비트수)'
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '시스템 DSN의 실제 사용 여부를 확인하십시오.'
 try {
-    $ErrorActionPreference = 'SilentlyContinue'
-    $regPath = 'HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources'
-    $systemDsnPath = 'HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources'
-
-    if (Test-Path $regPath) {
-        $dsns = Get-Item $regPath -ErrorAction SilentlyContinue
-
-        if ($dsns) {
-            $dsnCount = ($dsns.GetValueNames() | Measure-Object).Count
-
-            if ($dsnCount -gt 0) {
-                $finalResult = "MANUAL"
-                $status = "수동진단"
-                $summary = "시스템 DSN에 데이터 소스가 존재하므로 수동 확인 필요 (현재 사용 중인지 확인 필요)"
-                $commandOutput = "Found $dsnCount DSN entries - manual verification required"
-            } else {
-                $finalResult = "GOOD"
-                $status = "양호"
-                $summary = "시스템 DSN에 등록된 데이터 소스가 없거나 현재 사용 중인 것만 존재"
-                $commandOutput = "No DSN entries found"
-            }
-        } else {
-            $finalResult = "GOOD"
-            $status = "양호"
-            $summary = "시스템 DSN에 등록된 데이터 소스가 없거나 현재 사용 중인 것만 존재"
-            $commandOutput = "No DSN entries found"
-        }
-    } else {
-        $finalResult = "GOOD"
-        $status = "양호"
-        $summary = "시스템 DSN에 등록된 데이터 소스가 없거나 현재 사용 중인 것만 존재"
-        $commandOutput = "ODBC registry path not found"
+    $platforms = @('32-bit')
+    if ([Environment]::Is64BitOperatingSystem) { $platforms += '64-bit' }
+    $count = 0
+    $details = foreach ($platform in $platforms) {
+        $sources = @(Get-OdbcDsn -DsnType System -Platform $platform -ErrorAction Stop)
+        $drivers = @(Get-OdbcDriver -Platform $platform -ErrorAction Stop)
+        $count += $sources.Count
+        "$platform 시스템 DSN $($sources.Count)개: $($sources.Name -join ', ') / 등록 드라이버 $($drivers.Count)개"
     }
-
-    $commandExecuted = "Get-Item 'HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources'"
-
+    $commandOutput = $details -join [Environment]::NewLine
+    if ($count -eq 0 -or $env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -eq 'ALL_IN_USE') {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = if ($count -eq 0) { '등록된 시스템 DSN이 없습니다.' } else { '기관 검토에서 등록된 모든 시스템 DSN의 사용을 확인했습니다.' }
+    } elseif ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -eq 'UNUSED_FOUND') {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = '기관 검토에서 사용하지 않는 시스템 DSN이 확인됐습니다.'
+    }
 } catch {
-    $finalResult = "MANUAL"
-    $status = "수동진단"
-    $summary = "진단 실패: 수동 확인 필요"
-    $commandExecuted = "Get-Item 'HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources'"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "ODBC 시스템 목록 조회 실패: $_"
 }
 
 # Define guideline variables
