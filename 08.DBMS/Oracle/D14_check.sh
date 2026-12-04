@@ -23,13 +23,13 @@ query_critical_file_inventory() {
     cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH files AS (
-    SELECT 'REDO' AS kind, member AS path FROM v$logfile
+    SELECT 'REDO' AS kind, member AS path FROM SYS.V_$LOGFILE
     UNION ALL
-    SELECT 'CONTROL', name FROM v$controlfile
+    SELECT 'CONTROL', name FROM SYS.V_$CONTROLFILE
     UNION ALL
-    SELECT 'PASSWORD', file_name FROM v$passwordfile_info WHERE file_name IS NOT NULL
+    SELECT 'PASSWORD', file_name FROM SYS.V_$PASSWORDFILE_INFO WHERE file_name IS NOT NULL
     UNION ALL
-    SELECT 'SPFILE', value FROM v$parameter WHERE name = 'spfile' AND value IS NOT NULL
+    SELECT 'SPFILE', value FROM SYS.V_$PARAMETER WHERE name = 'spfile' AND value IS NOT NULL
 )
 SELECT 'CIIP:D14:HOST:' || SYS_CONTEXT('USERENV', 'SERVER_HOST') || ':END' FROM SYS.DUAL
 UNION ALL

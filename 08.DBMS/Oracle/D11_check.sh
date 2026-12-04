@@ -24,12 +24,12 @@ query_system_object_grants() {
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH dba_grantees AS (
     SELECT grantee
-    FROM dba_role_privs
+    FROM SYS.dba_role_privs
     START WITH granted_role = 'DBA'
     CONNECT BY NOCYCLE PRIOR grantee = granted_role
 )
 SELECT 'CIIP:D11:' || COUNT(*) || ':END'
-FROM dba_tab_privs
+FROM SYS.dba_tab_privs
 WHERE (owner = 'SYS' OR table_name LIKE 'DBA!_%' ESCAPE '!')
   AND privilege <> 'EXECUTE'
   AND grantee NOT IN (
@@ -45,11 +45,11 @@ WHERE (owner = 'SYS' OR table_name LIKE 'DBA!_%' ESCAPE '!')
       SELECT 1 FROM dba_grantees WHERE dba_grantees.grantee = dba_tab_privs.grantee
   )
   AND NOT EXISTS (
-      SELECT 1 FROM dba_users
+      SELECT 1 FROM SYS.dba_users
       WHERE username = dba_tab_privs.grantee AND oracle_maintained = 'Y'
   )
   AND NOT EXISTS (
-      SELECT 1 FROM dba_roles
+      SELECT 1 FROM SYS.dba_roles
       WHERE role = dba_tab_privs.grantee AND oracle_maintained = 'Y'
   );
 ORACLE_SQL

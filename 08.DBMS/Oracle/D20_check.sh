@@ -24,7 +24,7 @@ query_object_owner_inventory() {
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH object_owners AS (
     SELECT DISTINCT owner
-    FROM dba_objects
+    FROM SYS.dba_objects
     WHERE oracle_maintained <> 'Y' OR owner IN ('SYS', 'SYSTEM')
 )
 SELECT 'CIIP:D20:COUNT:' || COUNT(*) || ':END' FROM object_owners

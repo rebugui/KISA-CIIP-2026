@@ -29,7 +29,7 @@ SELECT 'CIIP:D22:' ||
                 THEN 'TRUE'
            ELSE 'UNKNOWN'
        END || ':END'
-FROM gv$system_parameter
+FROM SYS.GV_$SYSTEM_PARAMETER
 WHERE name = 'resource_limit';
 ORACLE_SQL
 }

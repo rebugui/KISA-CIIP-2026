@@ -24,8 +24,8 @@ query_default_credential_inventory() {
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH defaults AS (
     SELECT u.account_status
-    FROM dba_users_with_defpwd d
-    LEFT JOIN dba_users u ON u.username = d.username
+    FROM sys.dba_users_with_defpwd d
+    LEFT JOIN sys.dba_users u ON u.username = d.username
 ), status_counts AS (
     SELECT COUNT(CASE WHEN account_status IS NOT NULL
                            AND NOT REGEXP_LIKE(account_status, '(^| & )LOCKED( & |$)')
@@ -37,7 +37,7 @@ SELECT 'CIIP:D01:' ||
        CASE
            WHEN unlocked > 0 THEN 'DEFAULT'
            WHEN unknown = 0
-                AND EXISTS (SELECT 1 FROM dba_users WHERE username = 'SYSTEM') THEN 'SAFE'
+                AND EXISTS (SELECT 1 FROM sys.dba_users WHERE username = 'SYSTEM') THEN 'SAFE'
            ELSE 'UNKNOWN'
        END || ':END'
 FROM status_counts;

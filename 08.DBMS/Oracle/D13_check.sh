@@ -33,7 +33,7 @@ GUIDELINE_REMEDIATION="불필요한 ODBC/OLE-DB 제거"
 query_database_platform() {
     cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
-SELECT 'CIIP:D13:PLATFORM:' || platform_name || ':END' FROM v$database;
+SELECT 'CIIP:D13:PLATFORM:' || platform_name || ':END' FROM SYS.V_$DATABASE;
 ORACLE_SQL
 }
 
@@ -48,7 +48,7 @@ fi
 
 diagnose() {
     local result="MANUAL" status="수동진단" output platform
-    local command='SELECT platform_name FROM v$database'
+    local command='SELECT platform_name FROM SYS.V_$DATABASE'
     local evidence="대상 DB의 운영체제를 확인하지 못했습니다."
     local summary="대상 DB의 운영체제를 확인하고 Windows이면 ODBC 데이터 원본과 OLE-DB 공급자의 사용 근거를 대조하세요."
     local row='^CIIP:D13:PLATFORM:([a-zA-Z0-9][a-zA-Z0-9 ()._/-]{0,95}):END$'

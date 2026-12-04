@@ -104,7 +104,7 @@ query_account_usage_inventory() {
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 -- Run with visibility of DBA_USERS in the target Oracle service.
 WITH accounts AS (
-    SELECT USERNAME FROM DBA_USERS
+    SELECT USERNAME FROM SYS.DBA_USERS
     WHERE (ORACLE_MAINTAINED = 'N' OR USERNAME IN ('SYS', 'SYSTEM'))
       AND AUTHENTICATION_TYPE <> 'NONE'
 )

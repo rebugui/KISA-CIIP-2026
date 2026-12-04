@@ -19,6 +19,15 @@ oracle_catalog_item() {
     esac
 }
 
+# D-04 and D-25 carry their SYS query version in the item rows.
+oracle_needs_source_header() {
+    case "$1" in
+        CATALOG_D04|CATALOG_D25) return 1 ;;
+        CATALOG_D*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
 dbms_ask_target() {
     local target
     [[ -z "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]] || return 0
@@ -59,6 +68,9 @@ oracle_export_sql() {
     printf 'PROMPT CIIP:TARGET:%s:END\nPROMPT CIIP:FIELD:CATALOG_%s:END\n' "$DBMS_TARGET" "${item//-/}"
     printf '%s\n' 'SET DEFINE ON' 'PROMPT CIIP:CONNECT:&_CONNECT_IDENTIFIER.:END' 'SET DEFINE OFF'
     printf "%s\n" "SELECT 'CIIP:SERVICE:' || SYS_CONTEXT('USERENV','SERVICE_NAME') || ':END' FROM SYS.DUAL;"
+    if oracle_needs_source_header "CATALOG_${item//-/}"; then
+        printf '%s\n' 'PROMPT CIIP:SOURCE:SYS-CATALOG:END'
+    fi
     bash "$SCRIPT_DIR/${item//-/}_check.sh" --print-sql || return 1
     printf 'PROMPT CIIP:COMPLETE:%s:END\n' "${item//-/}"
 }
@@ -82,10 +94,11 @@ dbms_input_guide() {
 }
 
 oracle_read_evidence() {
-    local field="$1" file="$2" mode="$3" row="${1#CATALOG_}"
+    local field="$1" file="$2" mode="$3" row="${1#CATALOG_}" needs_source=0
+    if oracle_needs_source_header "$field"; then needs_source=1; fi
     [[ "$row" != D06 ]] || row=D02
     ORACLE_DOC_TARGET="$DBMS_TARGET" ORACLE_DOC_FIELD="$field" ORACLE_DOC_ROW="$row" \
-    LC_ALL=C awk -v mode="$mode" -v service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" '
+    LC_ALL=C awk -v needs_source="$needs_source" -v mode="$mode" -v service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" '
         { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next; line++ }
         line == 1 { if ($0 != "CIIP:TARGET:" ENVIRON["ORACLE_DOC_TARGET"] ":END") exit 1; next }
         line == 2 { if ($0 != "CIIP:FIELD:" ENVIRON["ORACLE_DOC_FIELD"] ":END") exit 1; next }
@@ -102,15 +115,26 @@ oracle_read_evidence() {
             if (tolower($0) != "ciip:service:" tolower(service) ":end") exit 1
             next
         }
+        /^CIIP:SOURCE:/ {
+            if (!needs_source || line != 5 || $0 != "CIIP:SOURCE:SYS-CATALOG:END") exit 1
+            source_seen=1; next
+        }
         /^CIIP:COMPLETE:/ {
             if (done || $0 != "CIIP:COMPLETE:" substr(ENVIRON["ORACLE_DOC_FIELD"], 9) ":END") exit 1
             done=1; next
         }
         {
             if (done || index($0, "CIIP:" ENVIRON["ORACLE_DOC_ROW"] ":") != 1 || $0 !~ /:END$/) exit 1
-            payload++; if (mode == "rows") print
+            payload++; if (mode == "rows" && (!needs_source || source_seen)) print
         }
-        END { if (!payload || (ENVIRON["ORACLE_DOC_FIELD"] ~ /^CATALOG_/ && !done)) exit 1 }
+        END {
+            if (!payload || (ENVIRON["ORACLE_DOC_FIELD"] ~ /^CATALOG_/ && !done)) exit 1
+            if (mode == "rows" && needs_source && !source_seen) exit 1
+            if (mode == "legacy-count") {
+                if (!needs_source || source_seen) exit 1
+                print payload
+            }
+        }
     ' "$file"
 }
 
@@ -150,13 +174,20 @@ oracle_save_result() {
             export "$var=native-query-available"
         fi
     fi
-    if [[ -n "${CIIP_ORACLE_SUBMITTED_CATALOG:-}" ]]; then
-        local -a record=("$@")
-        record[5]+="${record[5]:+$'\n'}DBA 제출 SQL 조회 자료: $DBMS_TARGET / $CIIP_ORACLE_SUBMITTED_CATALOG"
-        catalog_save_result "${record[@]}"
-    else
-        catalog_save_result "$@"
+    local -a record=("$@")
+    local field="CATALOG_${1//-/}" var="CIIP_ORACLE_CATALOG_${1//-/}" file count
+    file=${!var:-}
+    if [[ -f "$file" && -r "$file" && ! -L "$file" ]] && oracle_needs_source_header "$field" &&
+       count=$(oracle_read_evidence "$field" "$file" legacy-count); then
+        record[5]+="${record[5]:+$'\n'}구형 DBA 자료: $DBMS_TARGET / $field / ${count}행 (조회 출처 미확인)"
+        if [[ "$4" == MANUAL ]]; then
+            record[4]+=" 구형 DBA 자료는 조회 객체의 소유자를 식별할 수 없습니다. 현재 항목의 --print-evidence-sql로 재수집하세요."
+        fi
     fi
+    if [[ -n "${CIIP_ORACLE_SUBMITTED_CATALOG:-}" ]]; then
+        record[5]+="${record[5]:+$'\n'}DBA 제출 SQL 조회 자료: $DBMS_TARGET / $CIIP_ORACLE_SUBMITTED_CATALOG"
+    fi
+    catalog_save_result "${record[@]}"
 }
 dbms_target || return 1
 

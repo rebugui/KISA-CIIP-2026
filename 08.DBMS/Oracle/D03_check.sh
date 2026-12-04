@@ -28,7 +28,7 @@ WITH profile_settings AS (
     SELECT PROFILE,
            MAX(CASE WHEN RESOURCE_NAME = 'PASSWORD_LIFE_TIME' THEN LIMIT END) AS lifetime,
            MAX(CASE WHEN RESOURCE_NAME = 'PASSWORD_VERIFY_FUNCTION' THEN LIMIT END) AS verify_function
-    FROM DBA_PROFILES
+    FROM SYS.DBA_PROFILES
     WHERE RESOURCE_TYPE = 'PASSWORD'
       AND RESOURCE_NAME IN ('PASSWORD_LIFE_TIME', 'PASSWORD_VERIFY_FUNCTION')
     GROUP BY PROFILE
@@ -38,7 +38,7 @@ WITH profile_settings AS (
                     'UNKNOWN') AS lifetime,
            COALESCE(CASE WHEN p.verify_function = 'DEFAULT' THEN d.verify_function ELSE p.verify_function END,
                     'UNKNOWN') AS verify_function
-    FROM DBA_USERS u
+    FROM SYS.DBA_USERS u
     LEFT JOIN profile_settings p ON p.PROFILE = u.PROFILE
     LEFT JOIN profile_settings d ON d.PROFILE = 'DEFAULT'
     WHERE u.AUTHENTICATION_TYPE = 'PASSWORD'

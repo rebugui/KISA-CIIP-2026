@@ -27,14 +27,14 @@ WITH configured_limits AS (
     SELECT PROFILE,
            MAX(CASE WHEN RESOURCE_NAME = 'PASSWORD_REUSE_TIME' THEN LIMIT END) AS reuse_time,
            MAX(CASE WHEN RESOURCE_NAME = 'PASSWORD_REUSE_MAX' THEN LIMIT END) AS reuse_max
-    FROM DBA_PROFILES
+    FROM SYS.DBA_PROFILES
     WHERE RESOURCE_TYPE = 'PASSWORD'
       AND RESOURCE_NAME IN ('PASSWORD_REUSE_TIME', 'PASSWORD_REUSE_MAX')
     GROUP BY PROFILE
 ), account_limits AS (
     SELECT CASE WHEN p.reuse_time = 'DEFAULT' THEN d.reuse_time ELSE p.reuse_time END AS reuse_time,
            CASE WHEN p.reuse_max = 'DEFAULT' THEN d.reuse_max ELSE p.reuse_max END AS reuse_max
-    FROM DBA_USERS u
+    FROM SYS.DBA_USERS u
     LEFT JOIN configured_limits p ON p.PROFILE = u.PROFILE
     LEFT JOIN configured_limits d ON d.PROFILE = 'DEFAULT'
     WHERE u.AUTHENTICATION_TYPE = 'PASSWORD'

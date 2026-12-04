@@ -25,7 +25,7 @@ query_approved_account_inventory() {
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH login_accounts AS (
     SELECT username
-    FROM dba_users
+    FROM sys.dba_users
     WHERE INSTR(account_status, 'LOCKED') = 0
       AND NVL(authentication_type, 'NONE') <> 'NONE'
 )

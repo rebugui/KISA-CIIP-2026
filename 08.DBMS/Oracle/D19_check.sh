@@ -24,8 +24,8 @@ query_os_auth_inventory() {
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH settings AS (
     SELECT i.inst_id, i.version, p.name, UPPER(p.value) AS value
-    FROM gv$instance i
-    LEFT JOIN gv$system_parameter p ON p.inst_id = i.inst_id
+    FROM SYS.GV_$INSTANCE i
+    LEFT JOIN SYS.GV_$SYSTEM_PARAMETER p ON p.inst_id = i.inst_id
         AND p.name IN ('os_roles', 'remote_os_roles', 'remote_os_authent')
 ), instance_status AS (
     SELECT inst_id,
