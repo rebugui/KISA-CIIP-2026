@@ -32,8 +32,8 @@ audit_linux_inet_services() {
     local enabled=0 unresolved=0
     local inetd_enabled=0 inetd_numeric=0 xinetd_scope=0
 
-    if [[ -e /etc/inetd.conf ]]; then
-        if config="$(awk -v names="$names" -v ports="$port_pattern" '
+    if [[ -e /etc/inetd.conf || -L /etc/inetd.conf ]]; then
+        if [[ -f /etc/inetd.conf ]] && config="$(awk -v names="$names" -v ports="$port_pattern" '
             /^[[:space:]]*#/ { next }
             {
                 service = $1
@@ -69,10 +69,16 @@ audit_linux_inet_services() {
         fi
         unresolved=$((unresolved + xinetd_scope))
     fi
+    local directory_unresolved=0
+    if [[ ! -x /etc ]] || { [[ -e /etc/xinetd.d || -L /etc/xinetd.d ]] &&
+        [[ ! -d /etc/xinetd.d || ! -x /etc/xinetd.d ]]; }; then
+        directory_unresolved=1
+        unresolved=$((unresolved + 1))
+    fi
     for service in "${services[@]}"; do
         file="/etc/xinetd.d/$service"
-        if [[ -e "$file" ]]; then
-            if config="$(awk -F= '
+        if [[ -e "$file" || -L "$file" ]]; then
+            if [[ -f "$file" ]] && config="$(awk -F= '
                 { sub(/#.*/, "") }
                 tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ {
                     gsub(/[[:space:]]/, "", $2)
@@ -134,6 +140,9 @@ audit_linux_inet_services() {
         unresolved=$((unresolved + 1))
     fi
     command_result="대상 서비스 활성 근거 ${enabled}건, 설정 확인 필요 ${unresolved}건, 해당 기본 포트 수신 ${ports}건"
+    if (( directory_unresolved )); then
+        command_result+=" / /etc/xinetd.d 경로 접근 불가: 디렉터리 검색 권한과 설정 파일 확인 필요"
+    fi
     if (( inetd_numeric > 0 )); then
         command_result+=" / inetd 숫자 포트의 서비스 확인 필요"
     fi
