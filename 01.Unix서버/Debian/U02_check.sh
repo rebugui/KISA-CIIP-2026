@@ -49,7 +49,6 @@ diagnose() {
     # 1) PAM 복잡성 설정 확인 (pam_pwquality.so 또는 pam_cracklib.so)
     # 2) /etc/login.defs의 PASS_MAX_DAYS, PASS_MIN_DAYS 확인
 
-    local is_secure=false
     local config_details=""
     local found_pam_module=false
     local complexity_ok=false
@@ -65,13 +64,25 @@ diagnose() {
     # ============================================================================
     local pam_files=("/etc/pam.d/common-password" "/etc/pam.d/passwd")
     local active_pam_file=""
+    local pam_unknown=false age_unknown=false existing_age_bad=false
+    local -a unreadable=()
     local module_pattern='^[[:space:]]*password[[:space:]]+(required|requisite)[[:space:]]+([^[:space:]]*/)?pam_(pwquality|cracklib)\.so([[:space:]]|$)'
 
     for pam_file in "${pam_files[@]}"; do
+        if [[ ! -x /etc || ( ( -e /etc/pam.d || -L /etc/pam.d ) && ! -x /etc/pam.d ) ||
+              ( -L "$pam_file" && ! -f "$pam_file" ) || ( -e "$pam_file" && ! -f "$pam_file" ) ]]; then
+            pam_unknown=true
+            unreadable+=("$pam_file")
+            continue
+        fi
+        [[ -e "$pam_file" ]] || continue
         if pam_output="$(grep -E "$module_pattern" "$pam_file" 2>/dev/null)"; then
             found_pam_module=true
             active_pam_file="$pam_file"
             break
+        elif (( $? > 1 )); then
+            pam_unknown=true
+            unreadable+=("$pam_file")
         fi
     done
 
@@ -136,7 +147,10 @@ diagnose() {
                 fi
             fi
         done
-        if [ -z "$all_pam_checks" ]; then
+        if [[ "$pam_unknown" == true ]]; then
+            config_details="[PAM 복잡성] 설정 조회 미완료"
+            pam_output="복잡성 모듈 적용 여부 조회 미완료"
+        elif [ -z "$all_pam_checks" ]; then
             pam_output="검사한 모든 PAM 파일에서 pam_pwquality.so 또는 pam_cracklib.so 미발견"
         else
             pam_output="${all_pam_checks}"
@@ -150,9 +164,18 @@ diagnose() {
     local pass_max_days=""
     local pass_min_days=""
 
-    if [ -f "$login_defs_file" ]; then
+    if [[ ! -x "${login_defs_file%/*}" || ( -L "$login_defs_file" && ! -f "$login_defs_file" ) ||
+          ( -e "$login_defs_file" && ! -f "$login_defs_file" ) ]]; then
+        age_unknown=true
+        unreadable+=("$login_defs_file")
+    elif [ -f "$login_defs_file" ]; then
         # Raw output 저장
-        login_defs_output=$(grep -E "^[[:space:]]*PASS_(MAX|MIN)_DAYS[[:space:]]" "$login_defs_file" 2>/dev/null || echo "")
+        login_defs_output=$(grep -E "^[[:space:]]*PASS_(MAX|MIN)_DAYS[[:space:]]" "$login_defs_file" 2>/dev/null) || {
+            if (( $? > 1 )); then
+                age_unknown=true
+                unreadable+=("$login_defs_file")
+            fi
+        }
 
         pass_max_days=$(awk '$1 == "PASS_MAX_DAYS" {print $2}' <<< "$login_defs_output")
         pass_min_days=$(awk '$1 == "PASS_MIN_DAYS" {print $2}' <<< "$login_defs_output")
@@ -180,6 +203,10 @@ diagnose() {
         login_defs_output=$(ls -l "$login_defs_file" 2>/dev/null || echo "파일 없음: ${login_defs_file}")
     fi
 
+    if [[ "$age_unknown" == true ]]; then
+        login_defs_output="비밀번호 사용 기간 설정 조회 미완료"
+    fi
+
     local account_age_unknown=true account_age_counts=""
     if [[ -r /etc/passwd && -r /etc/shadow ]] &&
        account_age_counts="$(awk -F: '
@@ -197,6 +224,7 @@ diagnose() {
         config_details+=" | [기존 로컬 계정] 확인 ${BASH_REMATCH[1]}개, 기간 기준 미충족 ${BASH_REMATCH[2]}개"
         if [[ "${BASH_REMATCH[2]}" != 0 ]]; then
             age_ok=false
+            existing_age_bad=true
         fi
     fi
 
@@ -204,32 +232,36 @@ diagnose() {
     # 최종 판정
     # ============================================================================
     # 복잡성 설정과 사용 기간 설정 모두 확인되어야 양호
-    if [ "$complexity_ok" = true ] && [ "$age_ok" = true ]; then
-        is_secure=true
-    fi
-
-    if [ "$found_pam_module" = false ]; then
+    if [[ "$pam_unknown" == false && "$found_pam_module" == false ]]; then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="비밀번호 복잡성 정책 미설정 (PAM 모듈 없음)"
-    elif [[ "$is_secure" == true && "$account_age_unknown" == true ]]; then
+    elif [[ ( "$pam_unknown" == false && "$complexity_ok" == false ) ||
+            ( "$age_unknown" == false && "$age_ok" == false ) || "$existing_age_bad" == true ]]; then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="조회한 비밀번호 관리 정책에서 기준 미충족을 확인했습니다 (${config_details})"
+    elif [[ "$pam_unknown" == true || "$age_unknown" == true ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="PAM 및 비밀번호 사용 기간 설정 파일의 조회 권한을 확인하세요."
+    elif [[ "$account_age_unknown" == true ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="기존 로컬 계정의 비밀번호 사용 기간을 조회할 수 없습니다 (${config_details})"
-    elif [ "$is_secure" = true ]; then
+    else
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="비밀번호 관리 정책 적절하게 설정됨 (${config_details})"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="비밀번호 관리 정책 부적절하게 설정됨 (${config_details})"
     fi
 
     # 명령어 실행 결과 결합 (raw output)
     command_result="[PAM Password File: ${active_pam_file:-[none]}]${newline}${pam_output}${newline}${newline}"
     command_result="${command_result}[/etc/login.defs]${newline}${login_defs_output}"
 
+    if (( ${#unreadable[@]} )); then
+        command_result+="${newline}설정 조회 불가: ${unreadable[*]}"
+    fi
     command_executed="grep -E 'pam_pwquality.so|pam_cracklib.so' /etc/pam.d/common-password /etc/pam.d/passwd; grep -E '^PASS_(MAX|MIN)_DAYS' /etc/login.defs"
 
     #echo ""

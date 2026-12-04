@@ -41,14 +41,25 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="전역 Bash 시작 파일의 TMOUT 설정을 확인할 수 없습니다."
-    local command_result="" counts
+    local command_result="전역 Bash 시작 파일 목록 또는 내용 조회 미완료" counts
     local command_executed="/etc/profile, /etc/bash.bashrc, /etc/bashrc, /etc/profile.d/*.sh의 TMOUT 설정 확인"
     local files=() file
+    local -a unreadable=()
+    if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
+          ( ! -d /etc/profile.d || ! -r /etc/profile.d || ! -x /etc/profile.d ) ]]; then
+        unreadable+=(/etc/profile.d)
+    fi
     for file in /etc/profile /etc/bash.bashrc /etc/bashrc /etc/profile.d/*.sh; do
-        [[ -f "$file" ]] && files+=("$file")
+        if [[ -f "$file" && -r "$file" ]]; then
+            files+=("$file")
+        elif [[ -e "$file" || -L "$file" ]]; then
+            unreadable+=("$file")
+        fi
     done
 
-    if (( ${#files[@]} )) &&
+    if (( ${#unreadable[@]} )); then
+        command_result="전역 Bash 시작 파일 조회 불가: ${unreadable[*]}"
+    elif (( ${#files[@]} )) &&
        counts="$(awk '
             # A literal assignment in a file with other commands may be conditional.
             function finish_file() {

@@ -65,6 +65,8 @@ diagnose() {
         "/etc/pam.d/login"
     )
 
+    local -a unreadable=()
+    local pam_content
     local matched_pam_file=""
     local pam_module_name=""
     local raw_pam_output=""
@@ -72,10 +74,19 @@ diagnose() {
     local newline=$'\n'
 
     for pam_file in "${pam_auth_files[@]}"; do
+        if [[ ! -x /etc || ( ( -e /etc/pam.d || -L /etc/pam.d ) && ! -x /etc/pam.d ) ||
+              ( -L "$pam_file" && ! -f "$pam_file" ) || ( -e "$pam_file" && ! -f "$pam_file" ) ]]; then
+            unreadable+=("$pam_file")
+            continue
+        fi
         if [ -f "$pam_file" ]; then
+            if ! pam_content=$(cat -- "$pam_file" 2>/dev/null); then
+                unreadable+=("$pam_file")
+                continue
+            fi
             local auth_pattern='^[[:space:]]*-?auth[[:space:]]'
             local module_pattern='[[:space:]]([^[:space:]]*/)?pam_(faillock|tally2)[.]so([[:space:]]|$)'
-            raw_pam_output="$(sed 's/#.*//' "$pam_file" |
+            raw_pam_output="$(sed 's/#.*//' <<< "$pam_content" |
                 grep -E "$auth_pattern" | grep -E "$module_pattern" |
                 grep -E 'pam_tally2[.]so([[:space:]]|$)|pam_faillock[.]so[[:space:]].*[[:space:]]authfail([[:space:]]|$)|pam_faillock[.]so[[:space:]]+authfail([[:space:]]|$)' || true)"
             if [[ -n "$raw_pam_output" ]]; then
@@ -108,9 +119,16 @@ diagnose() {
 
     # 2) faillock.conf 확인 (Debian/Ubuntu)
     local conf_output=""
-    if [ "$pam_module_name" == "pam_faillock.so" ] && [ -f "/etc/security/faillock.conf" ]; then
+    if [[ "$pam_module_name" == pam_faillock.so && -z "$deny_val" ]] &&
+       { [[ -d /etc/security && ! -x /etc/security ]] ||
+         { [[ -L /etc/security/faillock.conf || -e /etc/security/faillock.conf ]] &&
+           [[ ! -f /etc/security/faillock.conf || ! -r /etc/security/faillock.conf ]]; }; }; then
+        unreadable+=("/etc/security/faillock.conf")
+    elif [ "$pam_module_name" == "pam_faillock.so" ] && [ -f "/etc/security/faillock.conf" ]; then
         if [ -z "$deny_val" ]; then
-            conf_output=$(grep -E "^deny" "/etc/security/faillock.conf" 2>/dev/null | grep -v "^#" || echo "")
+            conf_output=$(grep -E "^deny" /etc/security/faillock.conf 2>/dev/null) || {
+                if (( $? > 1 )); then unreadable+=("/etc/security/faillock.conf"); fi
+            }
             local conf_deny=$(echo "$conf_output" | cut -d= -f2 | tr -d ' ')
             if [[ "$conf_deny" =~ ^[0-9]+$ ]]; then
                 if [ "$conf_deny" -ge 1 ] && [ "$conf_deny" -le 10 ]; then
@@ -147,7 +165,12 @@ diagnose() {
     fi
 
     # 최종 판정
-    if [ "$is_secure" = true ]; then
+    if (( ${#unreadable[@]} )); then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        command_result="설정 조회 불가: ${unreadable[*]}${newline}${raw_pam_output:-}"
+        inspection_summary="계정 잠금 정책이 적용되는 PAM 설정 및 임계값 파일의 조회 권한을 확인하세요."
+    elif [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="계정 잠금 임계값 적절히 설정됨 (${config_details})"
