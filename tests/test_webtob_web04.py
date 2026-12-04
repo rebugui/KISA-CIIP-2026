@@ -61,6 +61,13 @@ class WebtobDirectoryIndexingTests(unittest.TestCase):
              '{"enable_directory_index":"false"}}]}}}', "MANUAL"),
         ))
 
+    def test_duplicate_legacy_node_options_require_review(self):
+        self.check_configurations((
+            ('*NODE app Options="-Indexes", Options="-Indexes"\n', "MANUAL"),
+            ('*NODE app Options="+Indexes", Options="-Indexes"\n', "MANUAL"),
+            ('*NODE app Options="-Indexes"\nother Options="+Indexes"\n', "VULNERABLE"),
+        ))
+
     def test_listing_evidence_survives_an_independent_listener_error(self):
         broken = {"name": "broken", "vhosts": [{"name": "missing-address"}]}
         for enabled, expected in ((True, "VULNERABLE"), (False, "MANUAL")):

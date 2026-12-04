@@ -71,7 +71,7 @@ def node_properties(text, keys, section="*NODE", required=True, include_name=Fal
 
 
 def legacy_options(text):
-    node_properties(text, set())
+    node_properties(text, {"OPTIONS"})
     tokens = [token for token in LEGACY_TOKENS.findall(text) if not token.startswith("#")]
     if not tokens or not LEGACY_SECTION_TOKEN.fullmatch(tokens[0]):
         raise ValueError("expected a WebtoB text configuration section")
