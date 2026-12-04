@@ -122,7 +122,7 @@ altibase_apply_input() {
 
 # The catalog check and the DBA scope marker must come from the same local instance.
 altibase_collect() {
-    local id="$1" directory="$2" field var line valid query_script
+    local id="$1" directory="$2" field var line valid query_script accepts_statement
     [[ -n "${CIIP_ALTIBASE_TARGET:-}" ]] || return 0
     for field in $(altibase_fields "$id"); do
         var="CIIP_ALTIBASE_$field"
@@ -137,8 +137,10 @@ altibase_collect() {
             bash "$query_script" --print-sql >&2
             : > "$directory/query-$id"
         fi
+        accepts_statement=0
         case "$field" in
             APPROVED_*|*_APPROVED_*|ACCOUNT_USAGE_EVIDENCE|PASSWORD_POLICY_MAX_DAYS|DEFAULT_ACCOUNT_EVIDENCE|SYSTEM_TABLE_ACCESS_EVIDENCE|AUDIT_ACCESS_EVIDENCE|AUDIT_POLICY_EVIDENCE)
+                accepts_statement=1
                 printf '%s\n' '검토한 승인 문서·기록을 같은 DB의 자료와 대조한 증적 파일의 절대경로를 입력하세요. 담당자 설명만 있으면 진술을 입력한 뒤 한 줄에 . 을 쓰세요. Enter는 생략합니다.' >&2
                 ;;
             *)
@@ -146,7 +148,11 @@ altibase_collect() {
                 ;;
         esac
         printf '%s\n' '첫 줄 Enter는 생략, 붙여넣기 종료는 한 줄에 . 입니다. 파일은 첫 줄에 절대경로를 입력하세요.' >&2
-        if ! IFS= read -r line; then : > "$directory/eof"; return 0; fi
+        if ! IFS= read -r line; then
+            : > "$directory/eof"
+            # Only free text can be retained without a completed input line.
+            [[ "$accepts_statement" == 1 && -n "$line" && "$line" != /* ]] || return 0
+        fi
         [[ -n "$line" && "$line" != "." ]] || continue
         case "$line" in
             /*)
@@ -160,17 +166,16 @@ altibase_collect() {
                 }
                 ;;
             *)
-                case "$field" in
-                    APPROVED_*|*_APPROVED_*|ACCOUNT_USAGE_EVIDENCE|PASSWORD_POLICY_MAX_DAYS|DEFAULT_ACCOUNT_EVIDENCE|SYSTEM_TABLE_ACCESS_EVIDENCE|AUDIT_ACCESS_EVIDENCE|AUDIT_POLICY_EVIDENCE)
-                        printf '[%s] %s\n' "$field" "$line" >> "$directory/statement-$id"
-                        while IFS= read -r line; do
-                            [[ "$line" == "." ]] && break
-                            printf '%s\n' "$line" >> "$directory/statement-$id"
-                        done
-                        [[ "$line" == "." ]] || : > "$directory/eof"
-                        printf '%s\n' '입력한 설명은 담당자 진술로 기록합니다. 승인 여부는 원본 자료로 확인해야 합니다.' >&2
-                        continue ;;
-                esac
+                if (( accepts_statement )); then
+                    printf '[%s] %s\n' "$field" "$line" >> "$directory/statement-$id"
+                    while IFS= read -r line || [[ -n "$line" ]]; do
+                        [[ "$line" == "." ]] && break
+                        printf '%s\n' "$line" >> "$directory/statement-$id"
+                    done
+                    [[ "$line" == "." ]] || : > "$directory/eof"
+                    printf '%s\n' '입력한 설명은 담당자 진술로 기록합니다. 승인 여부는 원본 자료로 확인해야 합니다.' >&2
+                    continue
+                fi
                 : > "$directory/input"
                 valid=1
                 local bytes=0
