@@ -35,49 +35,38 @@ if (-not (Test-RunallMode)) {
 }
 Write-Host ""
 
-# 1. Run diagnostic
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '작업별 업무 용도, 최근 정기 검토일과 불필요한 작업 제거 기록을 대조하세요.'
+$details = [Collections.Generic.List[string]]::new()
+$count = 0
 try {
-    $tasks = Get-ScheduledTask -ErrorAction SilentlyContinue
-    $out = ""
-
-    if ($tasks) {
-        $suspiciousTasks = @()
-        $suspiciousCount = 0
-
-        foreach ($task in $tasks) {
-            $action = $task.Actions.Execute
-            if ($action) {
-                # Check for suspicious command patterns
-                if ($action -match 'cmd' -or $action -match 'powershell' -or $action -match 'wscript' -or $action -match 'cscript') {
-                    $suspiciousCount++
-                    $suspiciousTasks += "Task: $($task.TaskName), Action: $action"
-                }
+    $scheduler = New-Object -ComObject 'Schedule.Service' -ErrorAction Stop
+    $scheduler.Connect()
+    $folders = [Collections.Generic.Stack[object]]::new()
+    $folders.Push($scheduler.GetFolder('\'))
+    while ($folders.Count) {
+        $folder = $folders.Pop()
+        try {
+            foreach ($task in $folder.GetTasks(1)) {
+                $count++
+                $details.Add("작업 $($task.Path), 사용=$($task.Enabled), 상태=$($task.State)")
+                try {
+                    foreach ($action in $task.Definition.Actions) {
+                        $label = "  동작 유형=$($action.Type)"
+                        if ($action.Type -eq 0 -and $action.Path) { $label += ", 실행 파일=$($action.Path)" }
+                        $details.Add($label)
+                    }
+                } catch { $details.Add('  동작 메타데이터 조회 미완료') }
             }
-        }
-
-        if ($suspiciousCount -gt 0) {
-            $out = $suspiciousTasks -join "`n"
-            $finalResult = "MANUAL"
-            $summary = "의심스러운 명령어를 포함한 예약 작업이 $suspiciousCount개 발견됨: 수동 확인 필요"
-            $status = "수동진단"
-        } else {
-            $out = "총 $($tasks.Count)개의 예약 작업 확인됨, 의심스러운 작업 없음"
-            $finalResult = "GOOD"
-            $summary = "의심스러운 예약 작업이 발견되지 않음 (주기적 확인 필요)"
-            $status = "양호"
-        }
-    } else {
-        $out = "예약 작업 없음 또는 확인 실패"
-        $finalResult = "GOOD"
-        $summary = "의심스러운 예약 작업이 발견되지 않음 (주기적 확인 필요)"
-        $status = "양호"
+        } catch { $details.Add("작업 목록 조회 미완료: $($folder.Path)") }
+        try {
+            foreach ($child in $folder.GetFolders(0)) { $folders.Push($child) }
+        } catch { $details.Add("하위 폴더 목록 조회 미완료: $($folder.Path)") }
     }
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $out = $_.Exception.Message
-}
+} catch { $details.Add("작업 스케줄러 조회 미완료 ($($_.Exception.GetType().Name))") }
+$details.Insert(0, "현재 계정이 조회한 예약 작업 $count 개. 숨김 작업 포함, 명령 인수 생략.")
+$out = $details -join "`n"
 
 # Define guideline variables
 $purpose = "외부 무단 침입 시 설정될 수 있는 불필요한 예약 작업의 등록 여부를 확인하기 위함"
@@ -93,7 +82,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $out `
-    -CommandExecuted 'Get-ScheduledTask' `
+    -CommandExecuted 'Schedule.Service: GetFolder, GetFolders, GetTasks(1), Definition.Actions' `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `
