@@ -47,7 +47,11 @@ if [[ -n "$host" ]] &&
     case "$result" in
         GOOD) status="양호"; summary="선택한 로컬 가상 호스트에서 TLS 핸드셰이크에 성공했습니다." ;;
         VULNERABLE) status="취약"; summary="선택한 TLS 리스너가 평문 HTTP로 응답했습니다." ;;
-        MANUAL) summary="로컬 리스너에서 TLS를 확인하지 못했습니다. curl 사용 가능 여부와 대상 가상 호스트의 TLS 연결 증적을 확인하세요." ;;
+        MANUAL) if [[ "$evidence" == HTTP* ]]; then
+                    summary="평문 요청이 거부되었습니다. 해당 리스너의 TLS 설정과 클라이언트 인증서 요구 여부를 확인하세요."
+                else
+                    summary="로컬 리스너에서 TLS를 확인하지 못했습니다. curl 사용 가능 여부와 대상 가상 호스트의 TLS 연결 증적을 확인하세요."
+                fi ;;
     esac
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \

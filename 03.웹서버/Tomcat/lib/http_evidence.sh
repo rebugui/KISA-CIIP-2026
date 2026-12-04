@@ -67,7 +67,10 @@ web_tls() {
         printf 'GOOD TLS\n'
     elif headers=$(web_local_request http HEAD "$1" "$2" / "$3") &&
          status=$(web_response_field status <<< "$headers"); then
-        printf 'VULNERABLE HTTP %s\n' "$status"
+        case "$status" in
+            2??|3??) printf 'VULNERABLE HTTP %s\n' "$status" ;;
+            *) printf 'MANUAL HTTP %s\n' "$status" ;;
+        esac
     else
         printf 'MANUAL\n'
     fi
