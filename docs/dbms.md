@@ -180,6 +180,15 @@ $env:CIIP_RUN_ALL_ARGUMENTS = '.\mssql-windows-args.json'
 
 ## CUBRID 계정 증적 수집
 
+`08.DBMS/CUBRID/` 폴더를 내부 `lib/`와 함께 복사합니다. 로컬 대상명과 승인된 CSQL 계정을 지정하면 전수 실행기가 D-01·02·04·18에 같은 계정 목록을 사용합니다.
+
+```bash
+export CIIP_CUBRID_EVIDENCE_TARGET=target_db CIIP_CUBRID_CATALOG_USER=audit_user
+bash /opt/ciip/CUBRID/08.DBMS_CUBRID_run_all.sh
+```
+
+자동 인증이 불가능하거나 별도 대상에서 조회해야 하면 DBA가 아래 명령으로 수집한 TSV를 점검 중에 붙여 넣습니다. 첫 행에는 수집된 대상 표식이 있어야 하며 입력 끝에는 한 줄에 `.`을 씁니다. 승인 계정·승인 빌드는 같은 대상 표식과 검토한 값이 들어 있는 파일의 절대경로를 입력합니다. 원본 기록이 없는 담당자 설명은 진술로 기록하고 수동진단으로 남깁니다. Enter로 건너뛰거나 EOF로 종료할 수 있습니다. 재점검은 `results/by-database/<대상>/`의 동일 항목에 연결합니다.
+
 대상 데이터베이스의 전체 `db_user` 카탈로그를 읽을 수 있는 승인된 계정으로 증적을 수집합니다. 데이터베이스와 계정은 실제 점검 대상에 맞게 지정합니다.
 
 ```bash
@@ -205,4 +214,4 @@ D-01·D-02·D-04·D-18은 각각 같은 `--collect-account-evidence` 옵션을 �
 - `D18_check.sh`에는 승인된 DBA 세션에서 수집한 증적을 지정합니다. DBA 이외의 세션은 전체 권한을 확인할 수 있는지 검증이 필요하므로 수동진단으로 보고합니다. PUBLIC에 부여된 사용자 테이블 또는 뷰 권한이 있다면 업무 승인을 확인합니다.
 - `D25_check.sh`에는 벤더 권고와 대조해 승인한 빌드 문자열을 `CIIP_CUBRID_APPROVED_BUILD`에 지정합니다. 실행 파일을 확인할 수 있도록 서비스 계정 또는 해당 프로세스 메타데이터 조회 권한이 있는 계정으로 실행합니다.
 
-일곱 항목을 일괄 실행하려면 Python 3이 설치된 환경에서 `bash ./08.DBMS_CUBRID_run_all.sh`를 사용합니다. 계정 증적 및 승인 목록을 지정한 상태에서 실행하면 같은 데이터베이스의 계정 결과도 포함됩니다. JSON과 텍스트 결과는 `results/YYYYMMDD/`에 저장됩니다. 스크립트 누락, 실행 오류 또는 잘못된 결과가 있으면 종료 코드는 1입니다.
+일곱 항목을 일괄 실행하려면 CUBRID 폴더에서 `bash ./08.DBMS_CUBRID_run_all.sh`를 사용합니다. 계정 증적 및 승인 목록을 지정한 상태에서 실행하면 같은 데이터베이스의 계정 결과도 포함됩니다. JSON과 텍스트 결과는 `results/YYYYMMDD/`에 저장됩니다. 스크립트 누락, 실행 오류 또는 잘못된 결과가 있으면 종료 코드는 1입니다.
