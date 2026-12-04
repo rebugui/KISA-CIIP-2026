@@ -35,6 +35,7 @@ web_response_field() {
     LC_ALL=C awk -v field="$1" '
         { sub(/\r$/, "") }
         /^HTTP\/1\.[01] [0-9][0-9][0-9]([[:space:]]|$)/ {
+            if ($2 < 200 && ++interim > 16) invalid = 1
             status = $2; count = 0; value = ""; complete = 0; next
         }
         /^$/ { complete = 1; next }
@@ -43,7 +44,7 @@ web_response_field() {
             value = text; count++
         }
         END {
-            if (!complete || status < 200 || status > 599) exit 1
+            if (invalid || !complete || status < 200 || status > 599) exit 1
             if (field == "status") print status
             else if (count == 1) print value
             else if (count > 1) exit 2
@@ -72,26 +73,83 @@ web_tls() {
     fi
 }
 
+# Compare redirect origins without resolving names or contacting Location.
+web_redirect_target() {
+    LC_ALL=C awk -v expected="$1" -v expected_port="$2" '
+        function ipv6_part(s,    n,i,g,parts,out,j,ip,bytes) {
+            if (!length(s)) return ""
+            n=split(s,parts,":")
+            for (i=1;i<=n;i++) {
+                g=parts[i]
+                if (index(g,".")) {
+                    if (i!=n || split(g,bytes,"\\.")!=4) return "!"
+                    for (j=1;j<=4;j++) {
+                        if (bytes[j] !~ /^[0-9]+$/ || bytes[j] ~ /^0[0-9]/ || length(bytes[j])>3 || bytes[j]+0>255) return "!"
+                    }
+                    out=out sprintf("%02x%02x%02x%02x",bytes[1],bytes[2],bytes[3],bytes[4])
+                } else {
+                    if (!length(g) || length(g)>4 || g !~ /^[0-9a-f]+$/) return "!"
+                    out=out substr("0000",1,4-length(g)) g
+                }
+            }
+            return out
+        }
+        function ipv6(s,    sep,left,right) {
+            s=tolower(s); sep=index(s,"::")
+            if (!sep) {
+                left=ipv6_part(s); return (length(left)==32 ? left : "!")
+            }
+            if (index(substr(s,1,sep-1),".")) return "!"
+            left=ipv6_part(substr(s,1,sep-1)); right=ipv6_part(substr(s,sep+2))
+            if (left=="!" || right=="!" || length(left right)>=32) return "!"
+            return left substr("00000000000000000000000000000000",1,32-length(left right)) right
+        }
+        function hostname(s) {
+            s=tolower(s)
+            if (substr(s,1,1)=="[" && substr(s,length(s))=="]") return ipv6(substr(s,2,length(s)-2))
+            if (!length(s) || length(s)>253 || s !~ /^[a-z0-9.-]+$/ || s ~ /(^|\.)-|-(\.|$)|^\.|\.\./) return "!"
+            return "dns:" s
+        }
+        function port(s) { return s ~ /^[0-9]+$/ && length(s)<=5 && s+0>=1 && s+0<=65535 }
+        function verdict(url,    host,authority,endbr,tail,p,user,scheme,at) {
+            if (index(expected,":") && substr(expected,1,1)!="[") expected="[" expected "]"
+            expected=hostname(expected)
+            if (expected=="!" || !port(expected_port) || !length(url) || url ~ /[^!-~]|\\/) return "MANUAL"
+            if (url ~ /^\/\//) { scheme="http"; authority=substr(url,3) }
+            else if (match(url,/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//)) {
+                scheme=tolower(substr(url,1,RLENGTH-3)); authority=substr(url,RLENGTH+1)
+            } else if (url ~ /^[a-zA-Z][a-zA-Z0-9+.-]*:/) return "MANUAL"
+            else return "VULNERABLE"
+            sub(/[\/?#].*$/,"",authority)
+            at=index(authority,"@")
+            if (at) { authority=substr(authority,at+1); user=1 }
+            if (substr(authority,1,1)=="[") {
+                endbr=index(authority,"]"); if (!endbr) return "MANUAL"
+                host=substr(authority,1,endbr); tail=substr(authority,endbr+1)
+            } else {
+                host=authority; sub(/:.*/,"",host); tail=substr(authority,length(host)+1)
+            }
+            host=hostname(host); p=(scheme=="https" ? 443 : 80)
+            if (length(tail)) {
+                if (substr(tail,1,1)!=":" || !port(substr(tail,2))) return "MANUAL"
+                p=substr(tail,2)+0
+            }
+            if (host=="!") return "MANUAL"
+            return (scheme=="https" && !user && host==expected && p==expected_port+0 ? "GOOD" : "VULNERABLE")
+        }
+        { print verdict($0) }
+    '
+}
+
 web_redirect() {
-    local headers status location authority expected="$4" expected_port="$5" verdict=MANUAL
+    local headers status location expected="$4" expected_port="$5" verdict=MANUAL
     headers=$(web_local_request http GET "$1" "$2" "$3" "$6") &&
         status=$(web_response_field status <<< "$headers") || { printf 'MANUAL 0\n'; return; }
     case "$status" in
         2??) verdict=VULNERABLE ;;
         301|302|303|307|308)
             location=$(web_response_field location <<< "$headers") || { printf 'MANUAL %s\n' "$status"; return; }
-            if [[ "$location" != *[![:graph:]]* && "$location" != *'\'* ]]; then
-                if [[ "$expected" == *:* && "$expected" != \[*\] ]]; then expected="[$expected]"; fi
-                authority="${location#*://}"; authority="${authority%%[/?#]*}"
-                authority=$(printf %s "$authority" | tr '[:upper:]' '[:lower:]')
-                expected=$(printf %s "$expected" | tr '[:upper:]' '[:lower:]')
-                if [[ "$location" == https://* && ( "$authority" == "$expected:$expected_port" ||
-                     ( "$authority" == "$expected" && "$expected_port" == 443 ) ) ]]; then
-                    verdict=GOOD
-                else
-                    verdict=VULNERABLE
-                fi
-            fi ;;
+            verdict=$(web_redirect_target "$expected" "$expected_port" <<< "$location") ;;
     esac
     printf '%s %s\n' "$verdict" "$status"
 }
