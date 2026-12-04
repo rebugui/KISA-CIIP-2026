@@ -17,7 +17,7 @@ function valid_vhosts(s,    a,i,p,n,h,j,k,host,names,hosts) {
         if (!textvalue(n) || names[val[n]]++ || typ[h]!="[" || !count[h]) return 0
         for (j=1;j<=count[h];j++) {
             k=h SUBSEP j
-            if (!textvalue(k)) return 0
+            if (!textvalue(k) || val[k] ~ /[\200-\377]/) return 0
             host=tolower(val[k]); gsub(/^[[:space:]]+|[[:space:]]+$/,"",host)
             if (hosts[host]++) return 0
         }
@@ -52,6 +52,7 @@ function inspect_scopes(    http,servers,k,kind,fallback,i,p,n,setting,vh,j) {
     if (query=="index") printf "%d\t%d\n",enabled,incomplete
 }
 function webtob_emit(    p,n,v) {
+    if (external_policy) return
     if (query=="roots" || query=="index") { inspect_scopes(); return }
     if (query=="limit") {
         p=SUBSEP "node"; n=p SUBSEP "name"; v=p SUBSEP "limit_request_body_size"

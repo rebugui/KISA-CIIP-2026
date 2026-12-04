@@ -20,13 +20,13 @@ JEUS의 `WEB-11`에는 적용 중인 내장 웹 서버의 `ws_engine.m`과 `--ap
 
 WebtoB의 `WEB-04`는 실행 인스턴스의 WebtoB 5 `http.m` 또는 WebtoB 6 JSON·YAML 설정 사본을 인수로 받습니다. 플랫폼 폴더에 포함된 awk 판독기가 설정을 읽습니다. 앵커, 별칭, 명시 태그, 중복 키가 있거나 분석할 수 없는 설정은 수동진단으로 보고합니다.
 
-WebtoB의 `WEB-08`과 `WEB-11`은 WebtoB 6 JSON·YAML 설정 사본을 받습니다. `WEB-08`의 YAML 판독에는 PyYAML이 필요합니다. `WEB-08`은 업로드 한도와 별도로 검토한 다운로드 통제 상태를 `CIIP_WEBTOB_DOWNLOAD_LIMIT`으로 받습니다.
+WebtoB의 `WEB-08`과 `WEB-11`은 WebtoB 6 JSON·YAML 설정 사본을 받습니다. `WEB-08`은 업로드 한도와 별도로 검토한 다운로드 통제 상태를 `CIIP_WEBTOB_DOWNLOAD_LIMIT`으로 받습니다. 다운로드 통제에 관한 담당자 진술은 증적과 함께 수동으로 대조합니다.
 
-WebtoB의 `WEB-10`도 JSON·YAML 설정 사본을 받습니다. YAML에는 PyYAML이 필요합니다. `CIIP_WEBTOB_APPROVED_PROXY_ROUTES`에 `규칙명|경로|백엔드주소` 형식으로 승인 경로를 한 줄에 하나씩 지정합니다.
+WebtoB의 `WEB-10`도 JSON·YAML 설정 사본을 받습니다. `CIIP_WEBTOB_APPROVED_PROXY_ROUTES`에 `규칙명|경로|백엔드주소` 형식으로 승인 경로를 한 줄에 하나씩 지정합니다.
 
 WebtoB의 `WEB-11`은 적용 중인 설정과 함께 `--install-root`로 대상 설치 경로를 받습니다. 인수를 생략하면 `WEBTOBDIR`(5), `WEBTOB6_HOME_PATH`(6.0), `WEBTOB_HOME`(6.1) 중 지정된 경로를 사용합니다. 서로 다른 경로가 설정되어 있다면 `--install-root`로 대상을 지정합니다.
 
-WebtoB의 `WEB-12`와 `WEB-17`도 JSON·YAML 설정 사본을 받습니다. YAML에는 PyYAML이 필요합니다. `WEB-17`의 `CIIP_WEBTOB_APPROVED_ALIASES`에는 별칭 이름, URL 경로, 실제 경로를 탭으로 구분해 한 줄에 하나씩 지정합니다.
+WebtoB의 `WEB-12`와 `WEB-17`도 JSON·YAML 설정 사본을 받습니다. `WEB-17`의 `CIIP_WEBTOB_APPROVED_ALIASES`에는 별칭 이름, URL 경로, 실제 경로를 탭으로 구분해 한 줄에 하나씩 지정합니다.
 
 WebtoB의 `WEB-20`은 TLS 리스너의 JSON·YAML 설정 사본을 플랫폼 내부 awk로 읽습니다. 인증서를 확인할 때 OpenSSL을 사용하며, 핸드셰이크를 검증할 수 없으면 수동진단으로 기록합니다. TLS가 활성화된 구성의 양호 판정에는 설정 포트와 일치하는 루프백 핸드셰이크 증적을 제공해야 합니다. 설정에 가상 호스트 이름이나 별칭이 있으면 선언된 이름별로 해당 포트의 핸드셰이크를 확인합니다.
 

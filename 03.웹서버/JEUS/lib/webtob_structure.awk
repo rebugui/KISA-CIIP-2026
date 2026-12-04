@@ -89,14 +89,23 @@ function parse(path,depth,   c,idx,key,start,closing,child) {
         typ[path]="n"
     }
     else if (mode=="yaml") {
-        if (tolower(val[path]) ~ /^[-+]?\.(inf|nan)$/) fail()
+        if (ambiguous_yaml(val[path]) || tolower(val[path]) ~ /^[-+]?\.(inf|nan)$/) fail()
+        if (tolower(val[path])=="null" || val[path]=="~") { typ[path]="null"; return }
         typ[path]="s"
     }
     else fail()
 }
 BEGIN { pos=1 }
 NR==1 { sub(/^\357\273\277/,"") }
+# Leave YAML tags with type-dependent spelling for manual review when they
+# cannot safely be treated as unquoted text (dates, octal, hex, sexagesimal).
+function ambiguous_yaml(s) {
+    return s ~ /^[-+]?(0[xX][0-9A-Fa-f_]+|0[bB][01_]+|[0-9][0-9_]*(:[0-9_]+)+|[0-9][0-9_]*_[0-9_]+|0[0-9_]+|\.[0-9]+)$/ ||
+           s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]?-[0-9][0-9]?([Tt ].*)?$/
+}
 function yaml_scalar(path,s) {
+    if (tolower(s)=="null" || s=="~") { typ[path]="null"; return }
+    if (ambiguous_yaml(s)) fail()
     if (tolower(s) ~ /^[-+]?\.(inf|nan)$/) fail()
     if (s ~ /^["{\[]/ || s ~ /^(true|false|null|-?(0|[1-9][0-9]*)(\.[0-9]+)?([Ee][+-]?[0-9]+)?)$/) {
         doc=s; pos=1; parse(path,0); ws(); if (pos<=length(doc)) fail()

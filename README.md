@@ -34,7 +34,7 @@ bash 01.Unix서버/Debian/01.Unix서버_Debian_run_all.sh
 
 예를 들어 Debian 폴더를 `/opt/ciip/Debian/`에 복사하면 어느 디렉터리에서든 `bash /opt/ciip/Debian/U01_check.sh`로 다시 점검할 수 있습니다. Windows Server와 IIS도 각각 해당 플랫폼 폴더만 복사해 실행할 수 있습니다.
 
-JEUS·WebtoB·Tibero·CUBRID·Altibase 전수 실행기는 Bash로 동작합니다. JEUS 18개 항목은 Python 없이 실행됩니다. JEUS XML 자동 판독에는 xsltproc를 사용하며, 도구가 없으면 확인할 설정을 수동진단으로 기록합니다. WebtoB 일부 개별 항목은 Python 3을 사용합니다. DB에서 증적을 직접 수집하려면 제품 클라이언트와 읽기 권한이 필요할 수 있습니다.
+JEUS·WebtoB·Tibero·CUBRID·Altibase 전수 실행기는 Bash로 동작합니다. JEUS 18개 항목은 Python 없이 실행됩니다. JEUS XML 자동 판독에는 xsltproc를 사용하며, 도구가 없으면 확인할 설정을 수동진단으로 기록합니다. WebtoB 20개 항목은 플랫폼 내부의 Bash·awk로 설정을 읽습니다. DB에서 증적을 직접 수집하려면 제품 클라이언트와 읽기 권한이 필요할 수 있습니다.
 
 ## 점검 대상
 
