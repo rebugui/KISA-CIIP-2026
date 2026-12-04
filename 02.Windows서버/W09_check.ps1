@@ -35,83 +35,65 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check password policy settings
+$commandExecuted = 'secedit /export /areas SECURITYPOLICY'
+$tempFile = Join-Path $env:TEMP ("ciip-w09-" + [guid]::NewGuid() + ".inf")
 try {
-    $output = net accounts 2>&1 | Out-String
-    $complexity = $false
-    $minLength = 0
-    $maxAge = 0
-    $minAge = 0
-
-    # Check password complexity (Korean: 사용, English: Enabled)
-    if ($output -match '암호 복잡성 요구.*:\s*(\w+)') {
-        if ($matches[1] -eq '사용' -or $matches[1] -eq 'Enabled') {
-            $complexity = $true
+    $null = & secedit /export /cfg $tempFile /areas SECURITYPOLICY /quiet
+    if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
+    $settings = @{}
+    $inSystemAccess = $false
+    foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
+        if ($line -match '^\s*\[([^\]]+)\]\s*$') {
+            $inSystemAccess = $Matches[1] -eq 'System Access'
+        } elseif ($inSystemAccess -and $line -match '^\s*(PasswordComplexity|MinimumPasswordLength|MinimumPasswordAge|MaximumPasswordAge|PasswordHistorySize)\s*=\s*(.*?)\s*$') {
+            $name = $Matches[1]
+            if ($settings.ContainsKey($name)) { throw "중복된 정책 설정: $name" }
+            $settings[$name] = $Matches[2]
         }
     }
-
-    # Check minimum password length
-    if ($output -match '최소 암호 길이.*:\s*(\d+)') {
-        $minLength = [int]$matches[1]
+    $issues = @()
+    $evidence = @()
+    $unknown = $false
+    foreach ($name in 'PasswordComplexity','MinimumPasswordLength','MinimumPasswordAge','MaximumPasswordAge','PasswordHistorySize') {
+        $value = 0
+        if (-not [int]::TryParse($settings[$name], [ref]$value) -or
+            ($value -lt 0 -and -not ($name -eq 'MaximumPasswordAge' -and $value -eq -1)) -or
+            ($name -eq 'PasswordComplexity' -and $value -notin @(0,1))) {
+            $unknown = $true
+            $evidence += "$name=확인 필요"
+            continue
+        }
+        $evidence += "$name=$value"
+        $compliant = switch ($name) {
+            'PasswordComplexity'    { $value -eq 1 }
+            'MinimumPasswordLength' { $value -ge 8 }
+            'MinimumPasswordAge'    { $value -ge 1 }
+            'MaximumPasswordAge'    { $value -ge 1 -and $value -le 90 }
+            'PasswordHistorySize'   { $value -ge 4 }
+        }
+        if (-not $compliant) { $issues += $name }
     }
-    elseif ($output -match 'Minimum password length.*:\s*(\d+)') {
-        $minLength = [int]$matches[1]
-    }
-
-    # Check maximum password age
-    if ($output -match '최대 암호 사용 기간.*:\s*(\d+)') {
-        $maxAge = [int]$matches[1]
-    }
-    elseif ($output -match 'Maximum password age.*:\s*(\d+)') {
-        $maxAge = [int]$matches[1]
-    }
-
-    # Check minimum password age
-    if ($output -match '최소 암호 사용 기간.*:\s*(\d+)') {
-        $minAge = [int]$matches[1]
-    }
-    elseif ($output -match 'Minimum password age.*:\s*(\d+)') {
-        $minAge = [int]$matches[1]
-    }
-
-    $details = "Complexity: $complexity, MinLength: $minLength, MaxAge: $maxAge, MinAge: $minAge"
-
-    # Check if parsing was successful
-    $parsingFailed = $false
-    if ($output -notmatch '암호 복잡성 요구.*:\s*(\w+)' -and $output -notmatch 'Password complexity.*:\s*(\w+)') {
-        $parsingFailed = $true
-    }
-
-    if (-not $parsingFailed -and $complexity -and $minLength -ge 8 -and $maxAge -le 90 -and $maxAge -gt 0 -and $minAge -ge 1) {
-        $finalResult = "GOOD"
-        $summary = "비밀번호 관리 정책이 모두 적용됨 (복잡성 사용, 최소 길이 8자 이상, 최대/최소 사용 기간 설정)"
-        $status = "양호"
-        $commandOutput = $details
-    } elseif ($parsingFailed) {
-        $finalResult = "MANUAL"
-        $summary = "비밀번호 정책 출력을 파싱할 수 없어 수동 확인 필요"
-        $status = "수동진단"
-        $commandOutput = "정책 파싱 실패. 원본 출력: $($output.Substring(0, [Math]::Min(500, $output.Length)))"
+    $commandOutput = $evidence -join ', '
+    if ($issues.Count) {
+        $finalResult = 'VULNERABLE'
+        $summary = '서버 암호 정책 미충족: ' + ($issues -join ', ')
+        $status = '취약'
+    } elseif ($unknown) {
+        $finalResult = 'MANUAL'
+        $summary = '누락되었거나 해석할 수 없는 암호 정책값을 확인하십시오.'
+        $status = '수동진단'
     } else {
-        $finalResult = "VULNERABLE"
-        $issues = @()
-        if (-not $complexity) { $issues += "복잡성 미사용" }
-        if ($minLength -lt 8) { $issues += "최소 길이 $minLength 자 (< 8)" }
-        if ($maxAge -eq 0 -or $maxAge -gt 90) { $issues += "최대 기간 $maxAge 일 (> 90 또는 0)" }
-        if ($minAge -lt 1) { $issues += "최소 기간 $minAge 일 (< 1)" }
-        $summary = "비밀번호 관리 정책 미준수: " + ($issues -join ', ')
-        $status = "취약"
-        $commandOutput = $details
+        $finalResult = 'GOOD'
+        $summary = '서버 암호 정책에서 복잡성·길이·사용 기간·최근 암호 기억 기준을 충족합니다.'
+        $status = '양호'
     }
-
-    $commandExecuted = "net accounts"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "net accounts"
+    $finalResult = 'MANUAL'
+    $summary = '서버 암호 정책 내보내기 결과를 확인하십시오.'
+    $status = '수동진단'
     $commandOutput = "진단 실패: $_"
+} finally {
+    Remove-Item -LiteralPath $tempFile -ErrorAction SilentlyContinue
 }
 
 # 2. lib를 통한 결과 저장
