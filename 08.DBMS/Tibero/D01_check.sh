@@ -43,7 +43,7 @@ diagnose_dbms_default_accounts() {
                     expected=$4+0
                     next
                 }
-                if (NF != 5 || $5 != "END" || $4 == "" || $4 ~ /[[:cntrl:]]/ ||
+                if (NF != 5 || $5 != "END" || $4 !~ /[^[:space:]]/ || $4 ~ /[[:cntrl:]]/ ||
                     $3 !~ /^(LOCKED|CHANGED|UNCHANGED|UNKNOWN)$/ || $4 in seen) {
                     invalid=1
                     next
