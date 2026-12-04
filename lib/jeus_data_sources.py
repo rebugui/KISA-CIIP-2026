@@ -39,9 +39,14 @@ def inspect_descriptor(root, root_name, domain_names):
     if root_name == "jeus-web-dd":
         jdbc_prefixes = ("jdbc/", "/jdbc/", "java:comp/env/jdbc/")
         for reference in matching_children(root, prefix, "res-ref", "res-env-ref"):
-            for ref in matching_children(reference, prefix, "jndi-info"):
+            bindings = list(matching_children(reference, prefix, "jndi-info"))
+            if not bindings:
+                raise ValueError("resource binding missing")
+            for ref in bindings:
                 logical = identifier(ref, prefix, "ref-name")
                 export = identifier(ref, prefix, "export-name")
+                if not (logical or export):
+                    raise ValueError("resource binding has no identifier")
                 if logical.startswith(jdbc_prefixes) or export.startswith(jdbc_prefixes) or export in domain_names:
                     if not export:
                         raise ValueError("data source export name missing")

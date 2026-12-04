@@ -35,6 +35,20 @@ class JeusDataSourceTests(unittest.TestCase):
                     self.assertEqual(output.split()[0], expected)
                     self.assertNotIn(logical, output)
 
+    def test_unresolved_application_references_require_review(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            domain, app, policy = (root / name for name in ("domain.xml", "jeus-web-dd.xml", "approved"))
+            domain.write_text("<domain/>")
+            domain.chmod(0o600)
+            policy.write_text("")
+            for binding in ("<res-ref/>", "<res-env-ref><jndi-info/></res-env-ref>"):
+                with self.subTest(binding=binding):
+                    app.write_text(f"<jeus-web-dd>{binding}</jeus-web-dd>")
+                    app.chmod(0o600)
+                    output = subprocess.check_output([sys.executable, CHECK, policy, domain, app], text=True)
+                    self.assertEqual(output.split()[0], "MANUAL")
+
     def test_distinct_definitions_cannot_share_one_export_name(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
