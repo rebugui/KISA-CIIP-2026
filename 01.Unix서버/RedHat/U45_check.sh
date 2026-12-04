@@ -179,7 +179,12 @@ diagnose() {
 
 main() {
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    [ "$EUID" -ne 0 ] && { echo "root 권한이 필요합니다."; exit 1; }
+    if (( EUID != 0 )); then
+        source "$SCRIPT_DIR/lib/redhat_limited.sh" || return 1
+        redhat_limited_check collect '실행 중인 메일 데몬의 실행 파일·패키지 버전과 승인된 패치 목록을 대조하세요.' \
+            /proc /usr/sbin/sendmail /usr/libexec/postfix/master /usr/sbin/exim
+        return
+    fi
     diagnose
     show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
     exit 0

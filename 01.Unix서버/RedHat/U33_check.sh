@@ -103,5 +103,13 @@ diagnose() {
     return 0
 }
 
-main() { [ "$EUID" -ne 0 ] && exit 1; diagnose; }
+main() {
+    if (( EUID != 0 )); then
+        source "$SCRIPT_DIR/lib/redhat_limited.sh" || return 1
+        redhat_limited_check collect '탐색하지 못한 로그인 계정의 홈과 숨김 항목의 용도·승인 여부를 확인하세요.' \
+            /etc/passwd /etc/login.defs /home /root
+        return
+    fi
+    diagnose
+}
 main "$@"

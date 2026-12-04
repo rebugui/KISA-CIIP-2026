@@ -80,7 +80,12 @@ diagnose() {
 
 main() {
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    [ "$EUID" -ne 0 ] && { echo "root 권한이 필요합니다."; exit 1; }
+    if (( EUID != 0 )); then
+        source "$SCRIPT_DIR/lib/redhat_limited.sh" || return 1
+        redhat_limited_check collect '운영 FTP 데몬의 배너 설정과 실제 접속 배너의 제품·버전 노출을 확인하세요.' \
+            /etc/vsftpd/vsftpd.conf /etc/vsftpd.conf /etc/proftpd/proftpd.conf
+        return
+    fi
     diagnose
     show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
     exit 0

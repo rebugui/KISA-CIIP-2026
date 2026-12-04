@@ -522,7 +522,12 @@ diagnose() {
 
 main() {
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    [ "$EUID" -ne 0 ] && { echo "root 권한이 필요합니다."; exit 1; }
+    if (( EUID != 0 )); then
+        source "$SCRIPT_DIR/lib/redhat_limited.sh" || return 1
+        redhat_limited_check collect '로그인·SSH·Telnet·FTP 등 실행 중인 각 서비스에 실제 적용된 경고 배너를 확인하세요.' \
+            /etc/issue /etc/issue.net /etc/motd /etc/ssh/sshd_config /etc/xinetd.d
+        return
+    fi
     diagnose
     show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
     exit 0

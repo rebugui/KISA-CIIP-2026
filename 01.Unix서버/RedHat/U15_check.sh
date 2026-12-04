@@ -123,7 +123,12 @@ diagnose() {
 
 main() {
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    [ "$EUID" -ne 0 ] && { echo "root 권한이 필요합니다."; exit 1; }
+    if (( EUID != 0 )); then
+        source "$SCRIPT_DIR/lib/redhat_limited.sh" || return 1
+        redhat_limited_check observed '탐색할 수 없는 마운트 및 하위 디렉터리에서도 소유자·그룹 없는 항목을 검색하세요.' \
+            /proc/self/mountinfo /
+        return
+    fi
     diagnose
     show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
     exit 0

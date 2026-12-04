@@ -66,7 +66,12 @@ diagnose() {
 
 main() {
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    [ "$EUID" -ne 0 ] && { echo "root 권한이 필요합니다."; exit 1; }
+    if (( EUID != 0 )); then
+        source "$SCRIPT_DIR/lib/redhat_limited.sh" || return 1
+        redhat_limited_check collect '실제 방화벽의 입력 체인과 서비스별 TCP Wrappers 정책을 확인하세요.' \
+            /etc/hosts.allow /etc/hosts.deny /etc/nftables /etc/firewalld
+        return
+    fi
     diagnose
     show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
     exit 0

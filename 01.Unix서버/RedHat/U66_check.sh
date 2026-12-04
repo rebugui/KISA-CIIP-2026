@@ -104,7 +104,12 @@ diagnose() {
 
 main() {
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    [ "$EUID" -ne 0 ] && { echo "root 권한이 필요합니다."; exit 1; }
+    if (( EUID != 0 )); then
+        source "$SCRIPT_DIR/lib/redhat_limited.sh" || return 1
+        redhat_limited_check collect '활성 로깅 서비스와 실제 journal·로그 기록을 기관 보존 정책과 대조하세요.' \
+            /etc/rsyslog.conf /etc/systemd/journald.conf /var/log/journal /var/log/secure
+        return
+    fi
     diagnose
     show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
     exit 0
