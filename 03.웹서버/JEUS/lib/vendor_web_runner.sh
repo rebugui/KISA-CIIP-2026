@@ -109,7 +109,7 @@ for id in "${items[@]}"; do
     fi
 done
 
-host=$(hostname) || exit 1
+host=$(get_hostname) || exit 1
 label=${host//[^A-Za-z0-9_.-]/_}
 # Escape the hostname separately from the filesystem-safe filename.
 json_host=$(printf '%s' "$host" | LC_ALL=C awk '
