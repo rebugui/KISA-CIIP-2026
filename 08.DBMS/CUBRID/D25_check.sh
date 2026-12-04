@@ -18,6 +18,15 @@ GUIDELINE_REMEDIATION="보안 패치가 적용된 버전으로 업데이트"
 
 running_build_matches() {
     local home="$1" release="$2" servers line name pid executable binary inode found=0
+    local target="${CIIP_CUBRID_EVIDENCE_TARGET:-}" target_seen=0 host
+    if [[ -n "$target" ]]; then
+        [[ "$target" == "$DBMS_TARGET" ]] || return 1
+        if [[ "$target" == *@* ]]; then
+            host="${target#*@}"
+            [[ "$host" == localhost || "$host" == 127.0.0.1 || "$host" == "$(uname -n)" ]] || return 1
+        fi
+        target="${target%%@*}"
+    fi
     local seen_names=" " seen_pids=" " header_seen=false trailing_header=false
     local pattern='^[[:blank:]]*Server[[:blank:]]+([^[:space:]]+)[[:blank:]]+\(rel[[:blank:]]+([^,]+),[[:blank:]]+pid[[:blank:]]+([1-9][0-9]*)\)[[:space:]]*$'
     binary="$(realpath "$home/bin/cub_server" 2>/dev/null)" &&
@@ -53,9 +62,10 @@ running_build_matches() {
                 END { exit !found }
             ' "/proc/$pid/maps" 2>/dev/null || return 1
         fi
+        [[ "$name" != "$target" ]] || target_seen=1
         found=1
     done <<< "$servers"
-    (( found ))
+    (( found )) && { [[ -z "$target" ]] || (( target_seen )); }
 }
 
 diagnose() {
@@ -83,7 +93,7 @@ diagnose() {
             summary="설치 빌드를 CUBRID 릴리스 노트 및 보안 권고와 대조해 해당 보안 패치의 적용 여부를 확인하세요."
             if [[ "$approved" =~ ^[0-9]+(\.[0-9]+){3}(-[[:xdigit:]]+)?$ && "$release" != "$evidence" ]]; then
                 if ! running_build_matches "${home%/}" "$release"; then
-                    summary="실행 중인 CUBRID 서버가 조회한 설치 빌드의 실행 파일을 사용하는지 확인하세요."
+                    summary="지정한 대상이 로컬에서 실행 중인 CUBRID 서버인지, 조회한 설치 빌드의 실행 파일을 사용하는지 확인하세요."
                 elif [[ "$evidence" == "$approved" ]]; then
                     result="GOOD" status="양호"
                     summary="실행 중인 CUBRID 서버가 기관의 승인 빌드를 사용합니다."
