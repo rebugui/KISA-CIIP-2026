@@ -31,12 +31,13 @@ query_patch_status_inventory() {
     cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH latest_actions AS (
-    SELECT status,
+    SELECT action, status,
            DENSE_RANK() OVER (PARTITION BY patch_uid ORDER BY action_time DESC NULLS LAST, install_id DESC) AS latest
     FROM dba_registry_sqlpatch
 )
 SELECT 'CIIP:D25:PATCH:' ||
-       COUNT(CASE WHEN latest = 1 AND (status IS NULL OR status <> 'SUCCESS') THEN 1 END) || ':END'
+       COUNT(CASE WHEN latest = 1 AND (status IS NULL OR status <> 'SUCCESS') THEN 1 END) || ':' ||
+       COUNT(CASE WHEN latest = 1 AND status = 'SUCCESS' AND (action IS NULL OR action <> 'APPLY') THEN 1 END) || ':END'
 FROM latest_actions;
 ORACLE_SQL
 }
@@ -63,7 +64,8 @@ GUIDELINE_REMEDIATION="보안 패치가 적용된 버전으로 업데이트"
 
 diagnose() {
     local approved="${CIIP_ORACLE_APPROVED_BUILD:-}"
-    local output versions patch version count
+    local output versions patch version count="" non_apply=""
+    local number='(0|[1-9][0-9]{0,14})'
     local result="MANUAL" status="수동진단" evidence=""
     local summary="실행 중인 인스턴스의 전체 빌드 번호를 조회할 수 있는지 확인하세요."
 
@@ -78,9 +80,13 @@ diagnose() {
             else
                 patch=""
             fi
-            if [[ "$patch" =~ ^CIIP:D25:PATCH:(0|[1-9][0-9]{0,14}):END$ ]]; then
+            if [[ "$patch" =~ ^CIIP:D25:PATCH:${number}:${number}:END$ ]]; then
                 count="${BASH_REMATCH[1]}"
-                evidence+=" / 패치별 최신 SQL 작업의 비성공 기록 ${count}건"
+                non_apply="${BASH_REMATCH[2]}"
+                evidence+=" / 패치별 최신 SQL 작업의 비성공 기록 ${count}건 / 성공한 롤백 등 적용 이외 작업 ${non_apply}건"
+            elif [[ "$patch" =~ ^CIIP:D25:PATCH:${number}:END$ ]]; then
+                count="${BASH_REMATCH[1]}"
+                evidence+=" / 패치별 최신 SQL 작업의 비성공 기록 ${count}건 / 구형 증적에 적용·롤백 구분 없음"
             else
                 count=""
                 evidence+=" / SQL 패치 이력 조회 불가"
@@ -91,11 +97,13 @@ diagnose() {
             fi
             if [[ "${count:-0}" != 0 ]]; then
                 summary="비성공 SQL 패치 작업이 있습니다. 벤더 권고 패치 ID, 적용·롤백 로그 및 대체 패치 인벤토리로 현재 적용 상태를 확인하세요."
+            elif [[ "${non_apply:-0}" != 0 ]]; then
+                summary="패치별 최신 작업에 성공한 롤백 등 적용 이외 작업이 있습니다. 벤더 보안 권고와 대체 패치의 실제 적용 상태를 확인하세요."
             elif [[ "$approved" =~ ^[0-9]+(\.[0-9]+){4}$ && "$version" != "$approved" ]]; then
                 summary="실행 빌드와 기관 승인 빌드가 다릅니다. 대상 버전의 벤더 보안 권고와 현재 패치 인벤토리에서 필수 패치 및 대체 패치 적용 여부를 확인하세요."
-            elif [[ "$version" == "$approved" && "$count" == 0 ]]; then
+            elif [[ "$version" == "$approved" && "$count" == 0 && "$non_apply" == 0 ]]; then
                 result="GOOD" status="양호"
-                summary="실행 빌드가 기관의 승인 빌드와 일치하며 완료되지 않은 최신 SQL 패치 작업이 없습니다."
+                summary="실행 빌드가 기관의 승인 빌드와 일치하며 최신 SQL 패치 이력에서 비성공 또는 롤백 기록이 확인되지 않았습니다."
             fi
         else
             summary="인스턴스에서 단일 Oracle 빌드를 확인하지 못했습니다. 인스턴스별 버전과 패치 이력을 확인하세요."
