@@ -118,8 +118,15 @@ web_snapshot() {
 # Review each response separately. A malformed or partial block cannot confirm
 # clean headers; for a positive assessment require both success and error.
 web_header_scan() {
+    # Reject damaged captures before awk processes them in the byte locale.
+    if ! LC_ALL=C iconv -f UTF-8 -t UTF-8 < "$1" >/dev/null 2>&1 ||
+       ! LC_ALL=C tr -d '\000' < "$1" | cmp -s - "$1"; then
+        printf '0 1 1\n'
+        return
+    fi
     LC_ALL=C awk '
         function reset_block() { status=0; bad=0; leaks=0; unknown=0; proxy=0 }
+        NR == 1 { sub(/^\357\273\277/, "") }
         {
             sub(/\r$/, "")
             if (!$0) {
@@ -133,18 +140,18 @@ web_header_scan() {
                 reset_block(); next
             }
             if (!status) {
-                if ($0 !~ /^HTTP\/(1\.[01]|[23](\.0)?) [1-5][0-9][0-9]( |$)/) { bad=1; incomplete=1 }
+                if ($0 ~ /[\001-\010\012-\037\177]/ || $0 !~ /^HTTP\/(1\.[01]|[23](\.0)?) [1-5][0-9][0-9]( |$)/) { bad=1; incomplete=1 }
                 status=$2+0; proxy=(tolower($0) ~ /^http\/1\.[01] 200 connection established[ \t]*$/)
                 next
             }
             colon=index($0,":"); name=tolower(substr($0,1,colon-1)); value=tolower(substr($0,colon+1))
-            if ($0 ~ /[^ -~\t]/ || !colon || name !~ /^[a-z0-9!#$%&*+.^_`|~-]+$/ || $0 ~ /\r/) { bad=1; next }
+            if ($0 ~ /[\001-\010\012-\037\177]/ || !colon || name !~ /^[a-z0-9!#$%&\047*+.^_`|~-]+$/ || $0 ~ /\r/) { bad=1; next }
             gsub(/^[ \t]+|[ \t]+$/, "",value)
             if (!value) next
             if (name ~ /^(server|x-powered-by|x-aspnet-version|x-aspnetmvc-version|x-runtime-version)$/) {
-                if (name ~ /-version$/ || value ~ /\/v?[0-9]|[0-9]+\.[0-9]+|(^|[^a-z0-9])(linux|windows|ubuntu|debian|centos|rhel|sunos|solaris|freebsd|aix|libc|x86_64|aarch64)([^a-z0-9]|$)/) leaks++
+                if (name ~ /-version$/ || value ~ /\/v?[0-9]|(^|[^a-z0-9_])[0-9]+(\.[0-9]+)+([^a-z0-9_]|$)|(^|[^a-z0-9_])(linux|windows|ubuntu|debian|centos|rhel|sunos|solaris|freebsd|aix|libc|x86_64|aarch64)([^a-z0-9_]|$)/) leaks++
                 else if (name == "x-powered-by") {
-                    if (value ~ /(^|[^a-z0-9])(jeus|webtob|servlet|jsp|java|php|asp\.net)([^a-z0-9]|$)/) leaks++
+                    if (value ~ /(^|[^a-z0-9_])(jeus|webtob|servlet|jsp|java|php|asp\.net)([^a-z0-9_]|$)/) leaks++
                     else unknown++
                 }
             }
