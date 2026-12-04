@@ -168,4 +168,6 @@ $env:CIIP_IIS_RESPONSE_HEADERS = ConvertTo-Json -InputObject @('C:\evidence\site
 .\WEB12_check.ps1 -PhysicalRoot @('C:\inetpub\wwwroot', 'D:\sites\assets')
 ```
 
+IIS `WEB-07`은 사이트·애플리케이션·가상 디렉터리에 매핑된 로컬 고정 드라이브를 점검합니다. 서비스 경로의 `iisstart.htm`이 Windows 구성요소 저장소의 IIS 기본 페이지와 SHA-256 해시가 일치하면 해당 경로를 취약으로 기록합니다. 수동진단이면 보고서의 백업·샘플 후보를 업무 배포 목록과 대조하고, 링크·네트워크 경로·접근 거부 경로는 운영 권한으로 확인하세요. `robots.txt`처럼 서비스에 필요한 파일은 유지하세요.
+
 IIS `WEB-13`은 사이트와 로컬 하위 디렉터리의 유효 요청 필터에서 `.asa`·`.asax` 허용 여부를 확인합니다. 시간 제한에 도달하면 보고서에 남은 범위가 표시됩니다. 더 긴 점검 시간이 필요하면 PowerShell에서 `$env:CIIP_IIS_WEB13_TIMEOUT_SECONDS = '0'`으로 제한을 해제한 뒤 `.\WEB13_check.ps1`을 실행하세요. 네트워크 경로와 재분석 지점의 정책, DB 연결 파일의 실제 접근권한은 별도로 확인하세요.

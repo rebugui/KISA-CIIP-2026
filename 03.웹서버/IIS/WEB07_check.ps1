@@ -28,60 +28,118 @@ $SEVERITY = "중"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-try {
-    # IIS 불필요한 파일 확인 (sample, backup, test 파일 등)
-    $unnecessaryFiles = @()
-    $sites = Get-Website
+function Test-IisOrdinaryPath([IO.FileSystemInfo]$Item) {
+    while ($Item) {
+        if ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $false }
+        if ($Item -is [IO.FileInfo]) { $Item = $Item.Directory } else { $Item = $Item.Parent }
+    }
+    return $true
+}
 
-    foreach ($site in $sites) {
-        $path = $site.PhysicalPath
-        if (Test-Path $path) {
-            # 검색할 파일 패턴
-            $patterns = @(
-                "*.bak",
-                "*.backup",
-                "*.old",
-                "*.tmp",
-                "*.temp",
-                "*~*",
-                "test.*",
-                "sample.*",
-                "example.*",
-                "*.txt"
-            )
-
-            foreach ($pattern in $patterns) {
-                $files = Get-ChildItem -Path $path -Filter $pattern -Recurse -ErrorAction SilentlyContinue
-                foreach ($file in $files) {
-                    # IIS 구성 파일 제외
-                    if ($file.Name -ne "web.config") {
-                        $unnecessaryFiles += "$($file.Name) in $path"
-                    }
-                }
+# Compare stock content against IIS files in the Windows component store.
+function Get-IisWelcomeHash([string]$WindowsDirectory) {
+    if (-not $WindowsDirectory) { return }
+    $store = Get-Item -LiteralPath (Join-Path $WindowsDirectory 'WinSxS') -Force -ErrorAction Stop
+    if (-not (Test-IisOrdinaryPath $store)) { return }
+    foreach ($component in Get-ChildItem -LiteralPath $store.FullName -Directory -Filter '*microsoft-windows-iis-startserver_31bf3856ad364e35_*' -ErrorAction Stop) {
+        if ($component.Name -notmatch '^(amd64|x86|arm64)_microsoft-windows-iis-startserver_31bf3856ad364e35_' -or
+            ($component.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+        foreach ($page in Get-ChildItem -LiteralPath $component.FullName -File -Filter 'iisstart.htm' -Force -ErrorAction Stop) {
+            if (-not ($page.Attributes -band [IO.FileAttributes]::ReparsePoint) -and $page.Length -gt 0 -and $page.Length -le 1MB) {
+                (Get-FileHash -LiteralPath $page.FullName -Algorithm SHA256 -ErrorAction Stop).Hash
             }
         }
     }
+}
 
-    $commandExecuted = "Get-ChildItem -Path {webroot} -Filter {*.bak,*.backup,*.old,*.tmp, test.*} -Recurse"
-
-    if ($unnecessaryFiles.Count -gt 0) {
-        $finalResult = "VULNERABLE"
-        $summary = "불필요한 파일이 $($unnecessaryFiles.Count)개 발견되었습니다: " + ($unnecessaryFiles[0] + " 등")
-        $status = "취약"
-        $commandOutput = $unnecessaryFiles -join "`n"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "웹 디렉터리에서 불필요한 파일(백업, 샘플, 테스트 파일 등)이 발견되지 않았습니다. (보안 권고사항 준수)"
-        $status = "양호"
-        $commandOutput = "No unnecessary files found"
+$commandExecuted = 'IIS ServerManager 사이트/애플리케이션/가상 디렉터리 물리 경로, Get-ChildItem -LiteralPath, IIS 구성요소 시작 페이지 SHA-256 대조'
+$roots = @{}
+$entries = 0
+$candidates = 0
+$confirmed = 0
+$gaps = 0
+$details = [Collections.Generic.List[string]]::new()
+function Add-IisFileEvidence([string]$Text) {
+    if ($details.Count -lt 20) { $details.Add($Text) }
+}
+$manager = $null
+try {
+    Add-Type -Path (Join-Path ([Environment]::SystemDirectory) 'inetsrv/Microsoft.Web.Administration.dll') -ErrorAction Stop
+    $manager = New-Object Microsoft.Web.Administration.ServerManager
+    foreach ($site in $manager.Sites) {
+        if (-not $site.Applications.Count) { $gaps++; Add-IisFileEvidence '사이트의 애플리케이션 조회 불가' }
+        foreach ($app in $site.Applications) {
+            if (-not $app.VirtualDirectories.Count) { $gaps++; Add-IisFileEvidence '애플리케이션의 실제 경로 조회 불가' }
+            foreach ($vdir in $app.VirtualDirectories) {
+                $path = [Environment]::ExpandEnvironmentVariables([string]$vdir.PhysicalPath)
+                if (-not $path -or $path -match '^[/\\]{2}|%[^%]+%' -or -not [IO.Path]::IsPathRooted($path) -or
+                    ($env:OS -eq 'Windows_NT' -and $path -notmatch '^[A-Za-z]:[\\/]')) {
+                    $gaps++; Add-IisFileEvidence "로컬 물리 경로를 확인할 수 없음: $path"; continue
+                }
+                if ($env:OS -eq 'Windows_NT') {
+                    try { $driveType = [IO.DriveInfo]::new($path.Substring(0,3)).DriveType }
+                    catch { $driveType = 'Unknown' }
+                    if ($driveType -ne 'Fixed') {
+                        $gaps++; Add-IisFileEvidence "로컬 고정 드라이브를 확인할 수 없음 ($driveType): $path"; continue
+                    }
+                }
+                $roots[$path] = $true
+            }
+        }
     }
+} catch { $gaps++; Add-IisFileEvidence "IIS 구성 조회 실패: $($_.Exception.Message)" }
+finally { if ($manager) { $manager.Dispose() } }
 
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-ChildItem -Path {webroot} -Filter {*.bak,*.backup,*.old,*.tmp, test.*} -Recurse"
-    $commandOutput = "진단 실패: $_"
+$stockHashes = $null
+$visited = @{}
+$pending = [Collections.Generic.Stack[string]]::new()
+foreach ($path in $roots.Keys) {
+    try {
+        $root = Get-Item -LiteralPath $path -Force -ErrorAction Stop
+        if (-not $root.PSIsContainer -or -not (Test-IisOrdinaryPath $root)) { throw '디렉터리 또는 연결 경로 확인 필요' }
+        $pending.Push($root.FullName)
+        if ($root.Name -match '^(iissamples|iishelp|iisadmpwd|sample|samples)$') {
+            $candidates++; Add-IisFileEvidence "매핑된 샘플 경로 후보: $($root.FullName)"
+        }
+    } catch { $gaps++; Add-IisFileEvidence "경로 조회 불가: $path" }
+}
+while ($pending.Count) {
+    $path = $pending.Pop()
+    if ($visited.ContainsKey($path)) { continue }
+    $visited[$path] = $true
+    try {
+        foreach ($entry in Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop) {
+            $entries++
+            if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                $gaps++; Add-IisFileEvidence "연결 대상 확인 필요: $($entry.FullName)"; continue
+            }
+            if ($entry.PSIsContainer) {
+                $pending.Push($entry.FullName)
+                if ($entry.Name -notmatch '^(iissamples|iishelp|iisadmpwd|sample|samples|examples|manual|test)$') { continue }
+            } elseif ($entry.Name -eq 'iisstart.htm') {
+                if ($null -eq $stockHashes) {
+                    try { $stockHashes = @(Get-IisWelcomeHash ([Environment]::GetFolderPath('Windows'))) }
+                    catch { $stockHashes = @(); Add-IisFileEvidence 'Windows 구성요소 시작 페이지 대조 불가' }
+                }
+                if ($stockHashes.Count -and $entry.Length -gt 0 -and $entry.Length -le 1MB -and
+                    (Get-FileHash -LiteralPath $entry.FullName -Algorithm SHA256 -ErrorAction Stop).Hash -in $stockHashes) {
+                    $confirmed++; Add-IisFileEvidence "IIS 기본 시작 페이지 SHA-256 일치: $($entry.FullName)"; continue
+                }
+            } elseif ($entry.Name -notmatch '\.(bak|backup|old|temp|tmp)$|~$|^(test|sample|example)\.') { continue }
+            $candidates++; Add-IisFileEvidence "업무 용도 확인 후보: $($entry.FullName)"
+        }
+    } catch { $gaps++; Add-IisFileEvidence "디렉터리 또는 파일 조회 불가: $path" }
+}
+$commandOutput = (@("매핑된 물리 경로 $($roots.Count)개, 열람한 디렉터리 $($visited.Count)개, 항목 ${entries}개, 기본 페이지 ${confirmed}개, 후보 ${candidates}개, 미확인 ${gaps}개") + $details.ToArray()) -join [Environment]::NewLine
+if ($confirmed) {
+    $finalResult = 'VULNERABLE'; $status = '취약'
+    $summary = '서비스 경로에서 Windows IIS 구성요소와 바이트가 동일한 기본 시작 페이지를 확인했습니다. 해당 배포 파일을 제거하거나 서비스용 페이지로 교체하세요.'
+} elseif ($roots.Count -and -not $gaps -and -not $entries -and -not $candidates) {
+    $finalResult = 'GOOD'; $status = '양호'
+    $summary = '매핑된 모든 디렉터리를 열람했으며 비어 있었습니다.'
+} else {
+    $finalResult = 'MANUAL'; $status = '수동진단'
+    $summary = 'IIS 사이트·애플리케이션·가상 디렉터리의 실제 배포 목록을 대조하세요. iissamples, iishelp, MSADC의 Sample, IISADMPWD 및 백업·테스트 파일은 업무 용도를 확인한 뒤 불필요한 항목을 제거하세요.'
 }
 
 # 2. lib를 통한 결과 저장
