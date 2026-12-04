@@ -19,11 +19,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/mssql_catalog.sh"
+
 
 ITEM_ID="D-17"
 ITEM_NAME="AuditTable은데이터베이스관리자계정으로접근하도록제한"
@@ -56,7 +54,7 @@ diagnose() {
         summary="감사 데이터 읽기·변경 권한의 직접 부여와 역할 상속, 데이터베이스 감사 사양 및 감사 저장소 접근 권한을 승인된 관리자 목록과 대조하세요."
     fi
 
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
         "read-only SQL Server audit permission inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

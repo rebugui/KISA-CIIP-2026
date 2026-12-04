@@ -19,10 +19,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
 
 ITEM_ID="D-15"
 ITEM_NAME="관리자이외의사용자가오라클리스너의접속을통해리스너로그및trace파일에대한변경제한"
@@ -40,13 +38,13 @@ GUIDELINE_REMEDIATION="주요 파일 및 로그 파일에 대한 권한을 관�
 # ============================================================================
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}" >&2
 
     local diagnosis_result="N/A" status="N/A"
     local inspection_summary="가이드라인 D-15는 Oracle Listener의 로그와 설정 파일에 적용됩니다."
     local command_result="" command_executed=""
 
-    save_dual_result \
+    catalog_save_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \
         "${status}" \

@@ -19,11 +19,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/mssql_catalog.sh"
+
 
 ITEM_ID="D-24"
 
@@ -55,7 +53,7 @@ diagnose() {
         evidence="master 레지스트리 관련 확장 저장 프로시저 ${BASH_REMATCH[1]}개, guest·public 직접 실행 권한 ${BASH_REMATCH[2]}건"
         summary="제한 대상 프로시저 목록을 검토하고 guest·public의 직접 및 상속 실행 권한을 확인하세요."
     fi
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
         "read-only SQL Server registry procedure grants" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

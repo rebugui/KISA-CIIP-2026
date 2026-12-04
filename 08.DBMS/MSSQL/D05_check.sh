@@ -19,11 +19,9 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/mssql_catalog.sh"
+
 
 ITEM_ID="D-05"
 ITEM_NAME="비밀번호재사용에대한제약설정"
@@ -57,7 +55,7 @@ diagnose() {
             fi
         fi
     fi
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only SQL Server login policy flags" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

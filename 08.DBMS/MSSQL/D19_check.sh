@@ -19,10 +19,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
 
 ITEM_ID="D-19"
 
@@ -37,7 +35,7 @@ GUIDELINE_REMEDIATION="OS_ROLES, REMOTE_OS_AUTHENTICATION, REMOTE_OS_ROLES 설�
 
 diagnose() {
     local summary="가이드라인 D-19는 Oracle DB의 OS 인증 및 역할 매개변수에 적용됩니다."
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" "$summary" "" "" \
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" "$summary" "" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

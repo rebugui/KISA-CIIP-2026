@@ -19,10 +19,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
 
 ITEM_ID="D-12"
 ITEM_NAME="안전한리스너비밀번호설정및사용"
@@ -35,7 +33,7 @@ GUIDELINE_CRITERIA_BAD="Listener의 비밀번호가 설정되어 있지 않은 �
 GUIDELINE_REMEDIATION="Listener 비밀번호 설정"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}" >&2
 
     local diagnosis_result="N/A"
     local status="N/A"
@@ -43,7 +41,7 @@ diagnose() {
     local command_result=""
     local command_executed=""
 
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    catalog_save_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     verify_result_saved "${ITEM_ID}"
 
     return 0

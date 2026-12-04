@@ -1,26 +1,9 @@
 #!/bin/bash
-# ============================================================================
-# @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
-# @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Version: 1.0.1
-# @Last Updated: 2026-01-17
-# ============================================================================
-# [점검 항목 상세]
-# @ID          : All
-# @Category    : DBMS (Database Management System)
-# @Platform    : MSSQL
-# @Severity    : 중
-# @Title       : 모든 DBMS 점검 스크립트 실행
-# @Description : DBMS 모든 점검 항목을 실행하는 스크립트 (Unix 형식)
-# @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
-# ============================================================================
-
+set -euo pipefail
+umask 077
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
-PLATFORM="MSSQL"
-CATEGORY="DBMS"
-source "${LIB_DIR}/legacy_run_all.sh"
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
+platform=MSSQL
+items=()
+for number in {1..26}; do items+=("$(printf 'D-%02d' "$number")"); done
+source "$SCRIPT_DIR/lib/dbms_runner.sh"

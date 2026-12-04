@@ -1,0 +1,77 @@
+#!/bin/bash
+# Target-scoped organizational evidence for checks with a live database client.
+source "$SCRIPT_DIR/lib/dbms_review.sh" || return 1
+umask 077
+catalog_arguments=("$@")
+
+dbms_target() {
+    local hex
+    DBMS_TARGET=$(catalog_endpoint) || return 1
+    if [[ -z "$DBMS_TARGET" || "$DBMS_TARGET" == *[[:cntrl:]]* || ${#DBMS_TARGET} -gt 512 ]]; then
+        echo 'DB 대상 주소 형식을 확인하세요.' >&2
+        return 1
+    fi
+    hex=$(printf '%s' "$DBMS_TARGET" | od -An -v -tx1 | tr -d '[:space:]') || return 1
+    RESULT_DIR_BASE=results/by-database
+    while (( ${#hex} > 96 )); do
+        RESULT_DIR_BASE+="/${hex:0:96}"
+        hex=${hex:96}
+    done
+    RESULT_DIR_BASE+="/$hex"
+}
+
+# Live queries already use the configured endpoint and gather their own catalog.
+dbms_ask_target() { :; }
+dbms_auto_catalog() { :; }
+dbms_requires_document() { return 0; }
+
+dbms_input_guide() {
+    printf '승인 문서 첫 두 줄은 다음과 같습니다.\nCIIP:TARGET:%s:END\nCIIP:FIELD:%s:END\n' "$DBMS_TARGET" "$2"
+    catalog_field_guide "$2"
+}
+
+dbms_extract() {
+    LC_ALL=C CIIP_DOC_TARGET="$DBMS_TARGET" CIIP_DOC_FIELD="$1" awk '
+        { sub(/\r$/, "") }
+        NR == 1 { if ($0 != "CIIP:TARGET:" ENVIRON["CIIP_DOC_TARGET"] ":END") exit 1; next }
+        NR == 2 { if ($0 != "CIIP:FIELD:" ENVIRON["CIIP_DOC_FIELD"] ":END") exit 1; next }
+        /^CIIP:(TARGET|FIELD):/ { exit 1 }
+        { if ($0 ~ /[^[:space:]]/) payload=1; print }
+        END { if (!payload) exit 1 }
+    ' "$2"
+}
+
+dbms_record_approval() {
+    CIIP_CATALOG_APPROVAL_FIELDS="${CIIP_CATALOG_APPROVAL_FIELDS:+$CIIP_CATALOG_APPROVAL_FIELDS, }$1"
+    export CIIP_CATALOG_APPROVAL_FIELDS
+}
+
+catalog_save_result() {
+    dbms_target || return 1
+    if [[ "$4" == MANUAL && -z "${CIIP_CATALOG_REVIEWED:-}" ]] && ! is_runall_mode; then
+        local fields field scratch updated=0 status=0
+        fields=$(dbms_fields "$1")
+        if [[ -n "$fields" ]]; then
+            scratch=$(mktemp -d) || return 1
+            dbms_collect "$1" "$scratch" || status=$?
+            if (( ! status )); then
+                dbms_apply_input "$1" "$scratch"
+                for field in $fields; do
+                    [[ ! -f "$scratch/$field" ]] || updated=1
+                done
+                if (( updated )); then
+                    CIIP_CATALOG_REVIEWED=1 bash "$SCRIPT_DIR/${1//-/}_check.sh" ${catalog_arguments[@]+"${catalog_arguments[@]}"} || status=$?
+                fi
+            fi
+            rm -rf -- "$scratch"
+            if (( updated || status )); then exit "$status"; fi
+        fi
+    fi
+    if [[ -n "${CIIP_CATALOG_APPROVAL_FIELDS:-}" ]]; then
+        local -a record=("$@")
+        record[5]+="${record[5]:+$'\n'}승인 문서 대조 대상: $DBMS_TARGET / 자료: $CIIP_CATALOG_APPROVAL_FIELDS"
+        save_dual_result "${record[@]}"
+    else
+        save_dual_result "$@"
+    fi
+}
