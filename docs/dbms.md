@@ -16,7 +16,19 @@ bash /opt/ciip/Altibase/08.DBMS_Altibase_run_all.sh
 - 대상명을 지정한 보고서는 플랫폼 폴더의 `results/by-database/<DB명>-<포트>/`에 쌓입니다. 같은 대상의 항목 재실행은 직전 점검 ID를 연결합니다. 대상이 다른 점검에서는 해당 인스턴스의 이름과 포트를 먼저 지정하세요.
 
 
-명령은 저장소 루트를 기준으로 합니다. 제품 폴더에서 실행하는 예시는 해당 폴더로 먼저 이동하세요.
+## MySQL·PostgreSQL 폴더 점검
+
+제품 폴더를 내부 `lib/`와 함께 복사합니다. 폴더 안에서 `bash D02_check.sh`로 단일 항목을 실행하거나 전수 실행기로 26개 항목을 점검합니다. 전수 실행기는 자동 조회를 마치고 부족한 승인 자료를 요청합니다. 자료를 생략하려면 Enter를 누릅니다.
+
+승인 자료를 요청받으면 화면에 표시된 대상과 자료 유형을 첫 두 줄에 적은 문서의 절대 경로를 입력합니다. 예를 들어 TCP로 접속한 MySQL의 D-02 승인 계정 목록은 아래 형식입니다.
+
+```text
+CIIP:TARGET:db.example:3306:END
+CIIP:FIELD:APPROVED_ACCOUNTS:END
+app_reader@localhost
+```
+
+PostgreSQL의 대상 표식에는 연결 주소와 조회할 DB 이름들이 포함됩니다. 화면에 표시된 표식을 그대로 사용하세요. 재점검 보고서는 제품 폴더의 `results/by-database/` 아래에 저장됩니다. 같은 대상·항목의 직전 보고서는 점검 ID로 찾을 수 있습니다.
 
 ```bash
 cd 08.DBMS/mysql
