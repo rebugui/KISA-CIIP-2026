@@ -34,44 +34,44 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check Remote Desktop Users group members
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '실제 원격 로그온 권한, 관리자 분리 및 계정별 업무 필요성을 확인하십시오.'
+$commandExecuted = 'Get-LocalGroupMember (S-1-5-32-555); secedit /export /areas USER_RIGHTS'
+$policy = Join-Path ([IO.Path]::GetTempPath()) (([guid]::NewGuid().ToString('N')) + '.inf')
 try {
-    $group = Get-LocalGroup -Name "Remote Desktop Users" -ErrorAction Stop
-    $members = Get-LocalGroupMember -Group $group -ErrorAction Stop
-
-    $adminCount = 0
-    $nonAdminCount = 0
-    $memberNames = @()
-
-    foreach ($member in $members) {
-        $memberNames += $member.Name
-        if ($member.Name -like '*Administrator*') {
-            $adminCount++
-        } else {
-            $nonAdminCount++
-        }
+    $group = Get-LocalGroup -SID 'S-1-5-32-555' -ErrorAction Stop
+    $members = @(Get-LocalGroupMember -Group $group -ErrorAction Stop)
+    $computer = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+    if ($null -eq $computer.PartOfDomain) { throw 'Cannot determine policy scope' }
+    $scope = @()
+    if ($computer.PartOfDomain) { $scope = @('/mergedpolicy') }
+    & secedit.exe /export @scope /cfg $policy /areas USER_RIGHTS /log "$policy.log" /quiet | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw '원격 로그온 권한 정책 내보내기 실패' }
+    $line = @(Get-Content -LiteralPath $policy -ErrorAction Stop | Where-Object { $_ -match '^\s*SeRemoteInteractiveLogonRight\s*=' })
+    if ($line.Count -ne 1) { throw '원격 로그온 허용 정책을 확인할 수 없습니다.' }
+    $rights = @(($line[0] -split '=',2)[1] -split ',' | ForEach-Object { $_.Trim().TrimStart('*') } | Where-Object { $_ })
+    $other = @($rights | Where-Object { $_ -notin 'S-1-5-32-544','S-1-5-32-555' })
+    $remoteGroupAllowed = 'S-1-5-32-555' -in $rights
+    $commandOutput = "Remote Desktop Users: $($members.Name -join ', '); $($line[0])"
+    if (!$other.Count -and (!$remoteGroupAllowed -or !$members.Count)) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = '원격 로그온 허용 정책에서 별도 비관리자 계정에 대한 권한 부여 경로가 없습니다.'
+    } elseif ($env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW -eq 'UNNECESSARY') {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = '기관 검토에서 불필요한 원격 접속 권한을 확인했습니다.'
+    } elseif ($env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW -eq 'APPROVED') {
+        # Operator verified effective allow/deny rights, non-admin access, and business need.
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '기관 검토에서 별도 비관리자 계정의 유효 원격 권한과 모든 원격 계정의 업무 필요성을 확인했습니다.'
     }
-
-    if ($nonAdminCount -gt 0 -or $members.Count -eq 0) {
-        $finalResult = "GOOD"
-        $summary = "원격 터미널 접속 가능한 별도의 계정이 존재하거나 구성된 계정이 없음 (관리자 계정과 분리)"
-        $status = "양호"
-        $commandOutput = "Remote Desktop Users: $($memberNames -join ', ')"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "원격 터미널 접속 가능한 별도의 계정이 존재하지 않음 (관리자 계정 외 원격 접속 계정 필요)"
-        $status = "취약"
-        $commandOutput = "Remote Desktop Users: $($memberNames -join ', ') (Only Administrators)"
-    }
-
-    $commandExecuted = "Get-LocalGroupMember -Group 'Remote Desktop Users'"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-LocalGroupMember -Group 'Remote Desktop Users'"
     $commandOutput = "진단 실패: $_"
+} finally {
+    Remove-Item -LiteralPath $policy,"$policy.log" -Force -ErrorAction SilentlyContinue
 }
 
 # 2. lib를 통한 결과 저장
