@@ -1,0 +1,134 @@
+#!/bin/bash
+DBMS_PRODUCT=TIBERO
+DBMS_TARGET_VAR=CIIP_TIBERO_TARGET
+DBMS_TARGET_PATTERN='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$'
+source "$SCRIPT_DIR/lib/dbms_review.sh" || return 1
+
+dbms_fields() {
+    case "$1" in
+        D-01) echo DEFAULT_ACCOUNT_EVIDENCE ;;
+        D-02) echo ACCOUNT_EVIDENCE APPROVED_ACCOUNTS ;;
+        D-03) echo PASSWORD_POLICY_EVIDENCE PASSWORD_POLICY_MAX_DAYS PASSWORD_POLICY_APPROVED_FUNCTIONS ;;
+        D-04) echo GRANT_EVIDENCE APPROVED_GRANTS ;;
+        D-05) echo PASSWORD_REUSE_EVIDENCE ;;
+        D-06) echo ACCOUNT_EVIDENCE ACCOUNT_USAGE_EVIDENCE ;;
+        D-08) echo PASSWORD_HASH_EVIDENCE ;;
+        D-09) echo LOGIN_LIMIT_EVIDENCE ;;
+        D-11) echo SYSTEM_TABLE_ACCESS_EVIDENCE SYSTEM_TABLE_APPROVED_ADMINS ;;
+        D-17) echo AUDIT_ACCESS_EVIDENCE AUDIT_APPROVED_ADMINS ;;
+        D-18) echo PUBLIC_GRANT_EVIDENCE ;;
+        D-20) echo OBJECT_OWNER_EVIDENCE APPROVED_OBJECT_OWNERS ;;
+        D-21) echo GRANT_OPTION_EVIDENCE GRANT_OPTION_APPROVED_ADMINS ;;
+        D-25) echo RUNNING_BUILD_EVIDENCE ;;
+        D-26) echo AUDIT_POLICY_EVIDENCE ;;
+    esac
+}
+
+dbms_requires_document() {
+    case "$1" in
+        APPROVED_*|*_APPROVED_*|ACCOUNT_USAGE_EVIDENCE|PASSWORD_POLICY_MAX_DAYS|DEFAULT_ACCOUNT_EVIDENCE|SYSTEM_TABLE_ACCESS_EVIDENCE|AUDIT_ACCESS_EVIDENCE|AUDIT_POLICY_EVIDENCE) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+dbms_input_guide() {
+    if dbms_requires_document "$2"; then
+        printf '%s\n' "같은 인스턴스의 원본 증적 파일에 CIIP:TARGET:$DBMS_TARGET:END 행을 포함하세요."
+    fi
+    if [[ "$1" != D-17 && ! "$2" =~ APPROVED|MAX_DAYS|USAGE ]]; then
+        printf '%s\n' "같은 승인 세션에서 대상 인스턴스 확인과 아래 읽기 전용 조회를 실행하세요."
+        printf '%s\n' "SELECT 'CIIP:TARGET:' || TRIM(INSTANCE_NAME) || ':END' FROM V\$INSTANCE;"
+        bash "$SCRIPT_DIR/${1//-/}_check.sh" --print-sql
+    fi
+}
+
+dbms_extract() {
+    LC_ALL=C iconv -f UTF-8 -t UTF-8 < "$2" >/dev/null 2>&1 &&
+        LC_ALL=C tr -d '\000' < "$2" | cmp -s - "$2" || return 1
+    LC_ALL=C awk -v marker="CIIP:TARGET:$DBMS_TARGET:END" '
+        NR == 1 { sub(/^\357\273\277/, "") }
+        { sub(/\r$/, ""); line=$0; sub(/^[[:blank:]]+/, "", line); sub(/[[:blank:]]+$/, "", line) }
+        line ~ /^(TB[RS]-[0-9]+|\[ERR-[[:xdigit:]]+\]|ERROR:)/ { bad=1 }
+        line ~ /^CIIP:TARGET:/ { seen++; if (line != marker) bad=1; next }
+        { print }
+        END { if (seen != 1 || bad) exit 1 }
+    ' "$2"
+}
+
+# Read already exported views from the authorized session before asking the DBA.
+dbms_auto_catalog() {
+    local workspace="$1" directory="${CIIP_TIBERO_EXPORT_DIR:-}" id field input var
+    shift
+    [[ -n "$DBMS_TARGET" && -d "$directory" && ! -L "$directory" ]] || return 0
+    for id in "$@"; do
+        for field in $(dbms_fields "$id"); do
+            var="CIIP_TIBERO_$field"
+            input="$directory/$field"
+            [[ -z "${!var:-}" && ! -e "$workspace/$field" && -f "$input" && ! -L "$input" && -r "$input" ]] || continue
+            if (ulimit -f 16384; cp -P -- "$input" "$workspace/source") 2>/dev/null &&
+               [[ -f "$workspace/source" && ! -L "$workspace/source" ]] &&
+               dbms_extract "$field" "$workspace/source" > "$workspace/parsed"; then
+                mv "$workspace/parsed" "$workspace/$field"
+            fi
+            rm -f -- "$workspace/source" "$workspace/parsed"
+        done
+    done
+}
+
+# The batch collector passes its validated files to separate item processes.
+# Restore the target row so each child applies the ordinary submission checks.
+dbms_record_approval() {
+    [[ "${tibero_batch_collector:-}" == 1 ]] || return 0
+    local var="CIIP_TIBERO_$1" path
+    path="${!var:-}"
+    [[ -f "$path" ]] || return 0
+    if [[ ! -f "$path.scoped" ]]; then
+        { printf 'CIIP:TARGET:%s:END\n' "$DBMS_TARGET"; cat "$path"; } > "$path.scoped" || return 1
+    fi
+    printf -v "$var" '%s' "$path.scoped"
+}
+
+# Tag every archived item with the same database used for its review.
+dbms_capture() {
+    CIIP_REPORT_INSTANCE="$DBMS_TARGET"
+    dbms_record=("$@")
+}
+
+# Keep the published schema check when writing historical individual reports.
+save_json_result() (
+    local path record
+    record=$(generate_json_content "$@") || return 1
+    if is_runall_mode; then printf '%s\n' "$record"; return; fi
+    source "$SCRIPT_DIR/lib/inspection_json.sh" || return 1
+    path=$(create_result_file_path "$1") || return 1
+    write_inspection_json "${path}.json" "$1" "$record" || return 1
+    printf '%s.json\n' "$path"
+)
+
+# A source marker is meaningful only when compared with a named inspection.
+tibero_run() (
+    local field var path scratch=""
+    dbms_target
+    for field in $(dbms_fields "$ITEM_ID"); do
+        var="CIIP_TIBERO_$field"
+        path="${!var:-}"
+        [[ -f "$path" && -r "$path" ]] || continue
+        if ! LC_ALL=C grep -q 'CIIP:TARGET:' "$path"; then
+            if [[ -n "${CIIP_TIBERO_TARGET:-}" ]]; then unset "$var"; fi
+            continue
+        fi
+        if [[ -z "$DBMS_TARGET" ]] && ! is_runall_mode; then dbms_ask_target; fi
+        if [[ -z "$DBMS_TARGET" || -L "$path" ]]; then unset "$var"; continue; fi
+        if [[ -z "$scratch" ]]; then
+            umask 077
+            scratch=$(mktemp -d) || return 1
+            trap 'rm -rf -- "$scratch"' EXIT
+        fi
+        if (ulimit -f 16384; dbms_extract "$field" "$path" > "$scratch/$field") 2>/dev/null; then
+            printf -v "$var" '%s' "$scratch/$field"
+        else
+            unset "$var"
+        fi
+    done
+    dbms_run "$@"
+)

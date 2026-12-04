@@ -16,6 +16,14 @@ bash /opt/ciip/Altibase/08.DBMS_Altibase_run_all.sh
 - 대상명을 지정한 보고서는 플랫폼 폴더의 `results/by-database/<DB명>-<포트>/`에 쌓입니다. 같은 대상의 항목 재실행은 직전 점검 ID를 연결합니다. 대상이 다른 점검에서는 해당 인스턴스의 이름과 포트를 먼저 지정하세요.
 
 
+## Tibero 폴더 점검
+
+`08.DBMS/Tibero/`를 내부 `lib/`와 함께 복사합니다. `CIIP_TIBERO_TARGET`에는 대상 인스턴스의 `V$INSTANCE.INSTANCE_NAME`을 지정합니다. `CIIP_TIBERO_TARGET=prod1 bash D09_check.sh`는 로그인 실패 제한을, `CIIP_TIBERO_TARGET=prod1 bash 08.DBMS_Tibero_run_all.sh`는 16개 항목을 점검합니다.
+
+DBA는 승인된 세션에서 화면의 대상 확인 SQL과 항목별 조회 SQL을 실행합니다. 전체 결과를 붙여 넣고 한 줄에 `.`을 입력하거나 파일의 절대경로를 입력합니다. 같은 대상에 대한 승인 목록은 문서 파일의 절대경로로 제출합니다. 사전 수집한 디렉터리는 `CIIP_TIBERO_EXPORT_DIR`로 지정하며 `LOGIN_LIMIT_EVIDENCE` 등 화면에 표시된 자료명을 파일명으로 사용합니다. 이름을 지정한 점검은 파일에 정확히 한 번 기록된 `CIIP:TARGET:prod1:END` 표식을 확인합니다. 다른 인스턴스 표식이나 오류가 있는 조회 자료는 수동으로 확인합니다.
+
+개별 실행은 부족한 자료를 즉시 요청하고, 전수 실행은 자동 점검을 끝낸 뒤 요청합니다. Enter로 현재 질문을 건너뛸 수 있습니다. 담당자 진술은 JSON과 TXT에 기록하며 판정은 제출한 증적을 기준으로 유지합니다. 동일한 인스턴스의 재점검은 `results/by-database/<인스턴스명>/`에 새 보고서를 저장하고 직전 점검 ID를 연결합니다. 대상 이름 없이 과거 형식의 표식 없는 파일을 사용하는 경우 이력은 연결되지 않습니다.
+
 ## MySQL·PostgreSQL 폴더 점검
 
 제품 폴더를 내부 `lib/`와 함께 복사합니다. 폴더 안에서 `bash D02_check.sh`로 단일 항목을 실행하거나 전수 실행기로 26개 항목을 점검합니다. 전수 실행기는 자동 조회를 마치고 부족한 승인 자료를 요청합니다. 자료를 생략하려면 Enter를 누릅니다.
