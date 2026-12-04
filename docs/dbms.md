@@ -1,0 +1,161 @@
+# DBMS 연결과 증적
+
+명령은 저장소 루트를 기준으로 합니다. 제품 폴더에서 실행하는 예시는 해당 폴더로 먼저 이동하세요.
+
+```bash
+cd 08.DBMS/mysql
+
+export DB_HOST=localhost DB_PORT=3306 DB_USER=audit_user
+read -r -s -p 'MySQL 비밀번호: ' DB_PASSWORD
+export DB_PASSWORD
+export CIIP_MYSQL_CONFIG=/etc/my.cnf
+bash ./08.DBMS_MySQL_run_all.sh
+unset DB_PASSWORD
+```
+
+`DB_PORT`를 지정하면 `DB_HOST=localhost`에서도 해당 포트에 TCP로 연결합니다. Unix 기본 소켓으로 진단하려면 `DB_HOST=localhost`로 설정하고 `DB_PORT`를 지정하지 않습니다.
+
+MySQL 계정 및 권한 점검에는 대상 인스턴스의 전체 카탈로그를 조회할 수 있는 승인된 계정을 사용합니다. 승인 목록은 `D-02`의 `CIIP_MYSQL_APPROVED_ACCOUNTS`, `D-11`의 `CIIP_MYSQL_SYSTEM_TABLE_APPROVED_ADMINS`, `D-21`의 `CIIP_MYSQL_GRANT_OPTION_APPROVED_ADMINS`에 지정합니다. 각 파일에는 `사용자@호스트`를 한 줄에 하나씩 기록합니다. `D-04`의 `CIIP_MYSQL_APPROVED_ADMIN_GRANTS`에는 `사용자@호스트|SYSTEM:ADMIN`을 사용합니다.
+
+`D-03`의 기관 정책 기준은 `CIIP_MYSQL_PASSWORD_MAX_DAYS`와 `CIIP_MYSQL_PASSWORD_MIN_LENGTH`로 지정합니다. `D-06`의 `CIIP_MYSQL_ACCOUNT_USAGE_EVIDENCE`에는 실제 로그인 증적에서 확인한 `사용자@호스트<TAB>사용유형`을 기록합니다. 사용 유형은 `INDIVIDUAL`, `SHARED`, `NON_INTERACTIVE`, `UNKNOWN`입니다. 증적이 필요한 항목은 해당 자료를 제공해야 양호 또는 취약을 확정할 수 있습니다.
+
+MySQL 8.0.46·8.4.13에서 `D-08`은 `mysql.user`의 `User`, `plugin`, `account_locked` 열 조회로 검증했습니다. `D-05`와 `D-09`를 함께 점검할 때는 `Password_reuse_history`, `Password_reuse_time`, `User_attributes`도 사용합니다. 이 세 점검은 인증 문자열 열을 읽지 않고 판정합니다. 전체 일괄 진단에서 다른 항목은 추가 조회 권한이나 별도 증적이 필요할 수 있습니다.
+
+PostgreSQL Bash 스크립트의 SQL 연결에는 `DB_ADMIN_USER`, `DB_ADMIN_PASS`, `DB_HOST`, `DB_PORT`를 사용합니다. 일괄 실행 전에 같은 연결 설정으로 `psql`에서 `SELECT current_user;`를 실행해 대상 계정을 확인합니다. 계정에 `pg_authid` 조회 권한이 없으면 `D-08`은 수동진단으로 보고됩니다.
+
+PostgreSQL의 `D-02`에는 `CIIP_POSTGRES_APPROVED_ROLES`, `D-04`에는 `CIIP_POSTGRES_APPROVED_SUPERUSERS`로 대상 서버의 승인 역할 목록 파일을 지정합니다. 역할 이름은 카탈로그 표기와 동일하게 한 줄에 하나씩 기록합니다. 목록을 제공하지 않으면 해당 항목은 수동 확인으로 보고됩니다.
+
+`D-20`은 `CIIP_POSTGRES_DATABASE`에 지정한 데이터베이스의 사용자 관계 객체 및 루틴 소유자를 확인합니다. 기본값은 `postgres`입니다. 데이터베이스마다 실행하고 해당 데이터베이스에 적용되는 승인 소유자 목록을 `CIIP_POSTGRES_APPROVED_OBJECT_OWNERS`로 지정합니다.
+
+SQL Server Linux의 Bash `D-14`는 단독 실행에서 주요 파일 또는 디렉터리의 절대 경로를 인수로 받습니다. 일괄 실행에서는 `CIIP_MSSQL_CONFIG`에 확인할 절대 경로 하나를 지정합니다. 지정한 경로와 상위 디렉터리의 권한을 확인하고, 심볼릭 링크를 거치면 실제 대상의 상위 경로도 확인합니다. 전체 주요 파일 목록, 소유권 또는 ACL 검토가 필요하면 수동진단으로 남습니다.
+
+SQL Server Bash·PowerShell의 `D-20`과 `D-21`은 일괄 실행 전에 `CIIP_MSSQL_DATABASE`로 대상 데이터베이스를 지정합니다. 개별 실행에서는 첫 번째 인수가 우선하며, 둘 다 생략하면 `master`를 확인합니다. 승인 정책이 다른 데이터베이스는 각각 실행합니다.
+
+Altibase와 Tibero의 `D-25`는 각각 `ALTIBASE_HOME`과 `TB_HOME` 아래의 설치 빌드를 조회합니다. Tibero는 대상 인스턴스의 `TB_SID`도 지정합니다. 실행 중인 DB의 빌드와 일치하는지 확인하고 벤더 보안 권고와 대조합니다.
+
+Altibase에서는 대상 인스턴스의 승인된 읽기 전용 세션에서 `running_build_inventory.sql`을 실행하고, 완전한 출력 파일을 `CIIP_ALTIBASE_RUNNING_BUILD_EVIDENCE`로 지정할 수 있습니다. D-25가 설치 빌드와 실행 빌드를 각각 기록하고 일치 여부를 표시합니다. 증적을 수집한 세션과 설치 경로가 같은 인스턴스를 가리키는지 확인한 뒤, 공급사 보안 권고와 패치 이력을 대조합니다.
+
+Tibero에서는 제품 디렉터리의 `running_build_inventory.sql`이 `V$VERSION`에서 실행 빌드 번호를 조회합니다. 같은 대상의 조회 출력 파일을 `CIIP_TIBERO_RUNNING_BUILD_EVIDENCE`로 지정하면 `tbboot -v`의 설치 빌드 번호와 대조합니다. 설치 버전 출력에 빌드 번호가 없으면 실행 번호만 기록하고 설치 측 번호를 추가로 확인하도록 안내합니다.
+
+공개 Docker 이미지에서 SQL 점검을 검증하려면 벤더가 발급한 유효 라이선스가 필요합니다. 설치 빌드 조회는 엔진 기동 없이 수행할 수 있습니다. Altibase 7.3.0.2.0과 8.1.0.0.1, Tibero 7.2.6 Build 322442에서 설치 빌드와 증적 없는 통합 실행을 확인했습니다. [Altibase 이미지 안내](https://hub.docker.com/r/altibase/altibase) [Altibase 지원 포털](https://support.altibase.com/en/) [Tibero 이미지 안내](https://hub.docker.com/r/tiberoofficial/tibero) [Tibero 체험 라이선스 안내](https://www.tibero.com/en/downloads/Tibero)
+
+Altibase 8.1 이미지의 시작 모드는 `MODE=foreground`입니다. 라이선스 검사에는 MAC 주소가 있는 인터페이스가 필요하므로, 외부 접속을 차단한 Docker 내부 네트워크에서 기동합니다.
+
+Altibase와 Tibero의 `D-02`는 승인된 읽기 전용 세션에서 각 제품 디렉터리의 `account_inventory.sql`을 실행해 전체 카탈로그 결과를 수집합니다. 행이 잘리거나 줄바꿈되지 않도록 클라이언트 출력 폭을 설정합니다. 결과 파일은 `CIIP_ALTIBASE_ACCOUNT_EVIDENCE` 또는 `CIIP_TIBERO_ACCOUNT_EVIDENCE`로, 같은 DB의 승인 목록은 `CIIP_ALTIBASE_APPROVED_ACCOUNTS` 또는 `CIIP_TIBERO_APPROVED_ACCOUNTS`로 지정합니다. 승인 목록에는 카탈로그와 동일한 계정명을 한 줄에 하나씩 기록합니다.
+
+Altibase의 현재 `account_inventory.sql`은 사용자 정의 역할을 D-02·D-06의 계정 검토에서 제외합니다. 기존 수집본에 역할이 섞여 있으면 현재 SQL로 다시 수집하고 승인 목록과 사용 구분 증적을 다시 대조하세요. 내장 `PUBLIC`은 수집 결과에 남으므로 사용 구분 증적에서는 `NON_INTERACTIVE`로 기록합니다. Altibase D-02·D-06 계정 증적에는 내장 계정 `SYS`와 `SYSTEM_`가 모두 있어야 합니다.
+
+Altibase `D-01`은 `SYS`와 `SYSTEM_`의 상태와 초기 비밀번호 변경 이력을 확인해야 양호를 반환합니다. `default_account_status.sql`로 현재 상태를 조회한 뒤 검토한 증적을 `CIIP_ALTIBASE_DEFAULT_ACCOUNT_EVIDENCE`로 지정합니다. `SYS`만 기록한 기존 증적에서 초기 비밀번호 유지가 확인되면 취약, 그 외에는 수동진단입니다.
+
+Altibase와 Tibero의 `D-04`는 각 제품 디렉터리의 `grant_inventory.sql`이 수집한 시스템 권한과 역할 부여를 승인 목록과 대조합니다. 제품별 `CIIP_ALTIBASE_GRANT_EVIDENCE` 또는 `CIIP_TIBERO_GRANT_EVIDENCE`와 대응하는 `*_APPROVED_GRANTS`를 지정합니다. 승인 목록에는 조회된 `계정|SYSTEM:권한`, `계정|ROLE:역할`, `SYS|BUILTIN`을 한 줄에 하나씩 기록합니다. Tibero는 관리 권한을 위임할 수 있는 기록의 `:ADMIN` 접미사도 비교합니다.
+
+두 제품 모두 관리자 범위로 제한한 `CIIP:D04ADMIN:` 증적을 사용합니다. 기존 증적이 있으면 현재 `grant_inventory.sql`로 다시 수집하세요. 관리자 시스템 권한이 있는 역할은 역할 자체의 권한과 계정에 부여된 역할 기록을 각각 검토합니다. Altibase에서는 `SYSTEM_|BUILTIN`도 기관 승인 기준에 따라 목록에 기록합니다. Tibero에서는 다른 역할을 통해 상속된 관리자 권한에 이르는 각 역할 부여도 검토합니다.
+
+Altibase `D-20`은 승인된 읽기 전용 세션에서 실행한 `object_owner_inventory.sql` 결과를 `CIIP_ALTIBASE_OBJECT_OWNER_EVIDENCE`로 받습니다. 같은 인스턴스의 승인된 객체 소유자 목록은 `CIIP_ALTIBASE_APPROVED_OBJECT_OWNERS`로 지정합니다. 별도 권한을 부여하지 않은 객체도 카탈로그의 실제 소유자를 검사합니다. [Altibase 객체 메타 테이블](https://manual.altibase.com/7.3/ref/general/3.-The-Data-Dictionary/Meta-Tables/)
+
+Altibase `D-21`은 승인된 읽기 전용 세션에서 실행한 `grant_option_inventory.sql` 결과를 `CIIP_ALTIBASE_GRANT_OPTION_EVIDENCE`로 받습니다. 재부여 주체가 있으면 `CIIP_ALTIBASE_GRANT_OPTION_APPROVED_ADMINS`에 같은 인스턴스에서 실제 관리자 권한과 기관 승인을 확인한 계정만 한 줄에 하나씩 지정하세요. Altibase에서 역할에 객체 권한을 부여할 때는 `WITH GRANT OPTION`을 사용할 수 없습니다. 일반 사용자의 불필요한 재부여 권한은 회수하고 업무에 필요한 객체 권한만 역할에 부여하세요. [Altibase GRANT 문서](https://manual.altibase.com/7.3/ref/sql/3.-Data-Definition-Language/GRANT/)
+
+Altibase와 Tibero의 `D-09`는 각 제품 디렉터리의 `login_limit_inventory.sql` 결과를 사용합니다. 결과 파일을 `CIIP_ALTIBASE_LOGIN_LIMIT_EVIDENCE` 또는 `CIIP_TIBERO_LOGIN_LIMIT_EVIDENCE`로 지정합니다. Tibero는 데이터베이스 비밀번호 계정의 프로파일 상속을 확인합니다. 외부 인증 계정의 제한은 해당 인증 시스템에서 확인합니다.
+
+Altibase와 Tibero의 `D-05`는 각 제품 디렉터리의 `password_reuse_inventory.sql` 결과를 사용합니다. 결과 파일은 `CIIP_ALTIBASE_PASSWORD_REUSE_EVIDENCE` 또는 `CIIP_TIBERO_PASSWORD_REUSE_EVIDENCE`로 지정합니다. Altibase는 계정 카탈로그의 재사용 횟수와 `SYS_PASSWORD_LIMITS_`의 재사용 대기 기간을 확인합니다. 조회 결과로 제한을 확인할 수 없는 계정은 수동진단으로 보고합니다.
+
+- Altibase `D-05`·`D-09`는 비밀번호 정책이 꺼진 로그인 가능 계정을 기준 미충족으로 집계합니다. 정책이 꺼진 잠긴 계정은 정책 적용 여부를 수동으로 확인합니다.
+- Tibero `D-05`·`D-09`는 누락되거나 중복된 프로파일 값을 확인 필요로 집계합니다. `D-05`에서 재사용 기간과 횟수가 모두 `UNLIMITED`인 경우에는 대상 버전에서 실제 정책 동작을 확인합니다.
+- 위 집계 조건은 합성 카탈로그로 회귀 검증했습니다. 제품의 SQL 클라이언트에서 조회를 성공적으로 마친 증적만 실제 진단에 사용합니다. 실행 중인 Altibase·Tibero에서의 SQL 검증에는 유효한 라이선스가 필요합니다.
+
+Altibase와 Tibero의 `D-10`은 Python 3으로 실행 중인 리스너의 설정 사본을 검사합니다. Altibase는 `altibase.properties`, Tibero는 `$TB_SID.tip` 경로를 첫 번째 인수로 전달합니다. 외부 허용 목록이 적용 중이면 그 사본을 두 번째 인수로 전달합니다. 대상 인스턴스에 적용된 사본인지 확인한 뒤 `CIIP_D10_ACTIVE_CONFIG=1`과 `CIIP_D10_ADDRESS_FAMILY=ipv4|ipv6|both` 중 실제 주소 체계를 지정합니다. 리스너 밖의 방화벽 정책은 별도로 확인합니다. Altibase 설정에 `NET_CONN_IP_STACK`이 명시되어 있으면 입력한 주소 체계와 대조합니다. 값이 일치하지 않거나 설정이 중복되면 수동진단으로 기록합니다. Altibase는 규칙의 적용 순서에 따라 판정이 달라지면 수동진단으로 보고합니다. 적용 순서를 실제 연결이나 해당 버전의 공급사 안내에서 확인했으면 `CIIP_ALTIBASE_ACCESS_RULE_ORDER=first-match` 또는 `permit-priority`를 지정합니다. Tibero의 외부 허용 목록에는 세미콜론으로 구분한 주소도 사용할 수 있습니다. [Tibero 외부 허용 목록 안내](https://support.tibero.com/hc/ko/articles/13805819738639-LSNR-INVITED-IP-LSNR-INVITED-IP-FILE-%EC%84%A4%EC%A0%95-%EC%8B%9C-%EC%A3%BC%EC%9D%98-%EC%82%AC%ED%95%AD)
+
+### DBMS 진단
+
+```bash
+# MySQL
+cd 08.DBMS/mysql
+bash ./08.DBMS_MySQL_run_all.sh
+
+# PostgreSQL
+cd 08.DBMS/postgresql
+# D-17 기관 감사 DB와 쉼표로 구분한 스키마.테이블 목록 지정
+CIIP_POSTGRESQL_AUDIT_DB=appdb \
+  CIIP_POSTGRESQL_AUDIT_TABLES=audit.events,audit.archive \
+  ./08.DBMS_PostgreSQL_run_all.sh
+# 개별 실행에서도 감사 대상을 지정할 수 있습니다.
+# CIIP_POSTGRESQL_AUDIT_DB=appdb bash D17_check.sh audit.events
+# D-03은 기관 정책에 따라 CIIP_POSTGRESQL_PASSWORD_MAX_DAYS를 지정합니다.
+# PostgreSQL 기본 SQL 문 기록이 필수인 경우 D-26에 CIIP_POSTGRESQL_REQUIRED_LOG_STATEMENT를 지정합니다.
+# pgAudit로 감사하는 환경에서는 실제 감사 범위와 기록을 기관 정책과 대조합니다.
+# D-26의 접속 대상 DB는 CIIP_POSTGRESQL_AUDIT_DATABASE로 지정합니다. 기본값은 postgres입니다.
+# D-26은 선택한 DB와 접속 역할에 적용된 log_statement 값과 출처를 보고합니다.
+# DB·역할별 설정이 있으면 각 조합을 확인하고 실제 로그와 보관 정책을 대조합니다.
+
+# Oracle
+cd 08.DBMS/Oracle
+# D-02 승인 계정 증적이 있을 때 대상 서비스의 계정명을 한 줄에 하나씩 기록한 파일 지정
+# export CIIP_ORACLE_APPROVED_ACCOUNTS=/absolute/path/to/approved-accounts.txt
+# D-03 기관의 최대 비밀번호 사용 일수와 검증한 복잡도 함수 목록 지정
+# export CIIP_ORACLE_PASSWORD_POLICY_MAX_DAYS=90
+# export CIIP_ORACLE_PASSWORD_POLICY_APPROVED_FUNCTIONS=/absolute/path/to/approved-functions.txt
+# D-04 승인된 관리자 권한을 계정 또는 역할별로 한 줄에 하나씩 지정
+# 형식 예시 SYS|SYSTEM:SYSDBA, DBA_TEAM|ROLE:DBA (각각 별도 줄)
+# export CIIP_ORACLE_APPROVED_ADMIN_GRANTS=/absolute/path/to/approved-admin-grants.txt
+# D-17 승인된 감사 기록 소유자·접근 계정·역할을 한 줄에 하나씩 지정
+# export CIIP_ORACLE_APPROVED_AUDIT_ACCOUNTS=/absolute/path/to/approved-audit-accounts.txt
+# D-20, D-21은 각각 승인한 객체 소유자와 권한 재부여 주체를 한 줄에 하나씩 지정
+# export CIIP_ORACLE_APPROVED_OBJECT_OWNERS=/absolute/path/to/approved-owners.txt
+# export CIIP_ORACLE_APPROVED_GRANT_OPTION=/absolute/path/to/approved-grantees.txt
+# D-25 벤더 보안 권고와 대조한 승인 빌드 번호 지정
+# export CIIP_ORACLE_APPROVED_BUILD=<major.update.revision.increment.extension>
+# D-26 전체 사용자에 적용할 필수 통합 감사 규칙을 한 줄에 하나씩 지정
+# 목록은 UTF-8을 사용합니다. 파일 시작의 BOM 한 개와 CRLF 줄바꿈을 허용합니다.
+# 형식 예시 CIIP_ACCESS|LOGON|YES|YES (정책명|작업|성공 감사|실패 감사)
+# YES는 해당 결과의 감사가 필수임을, NO는 해당 결과의 감사 여부를 요구하지 않음을 뜻합니다.
+# export CIIP_ORACLE_REQUIRED_AUDIT_RULES=/absolute/path/to/required-audit-rules.txt
+bash ./08.DBMS_Oracle_run_all.sh
+
+# MSSQL
+cd 08.DBMS/MSSQL
+# D-02 승인된 서버 로그인 이름을 한 줄에 하나씩 지정
+# export CIIP_MSSQL_APPROVED_LOGINS=/absolute/path/to/approved-logins.txt
+# D-04 승인된 관리자 부여를 주체명|ROLE:sysadmin 또는 주체명|SYSTEM:CONTROL SERVER 형식으로 한 줄에 하나씩 지정
+# export CIIP_MSSQL_APPROVED_ADMIN_GRANTS=/absolute/path/to/approved-admin-grants.txt
+# D-06 로그인명<TAB>사용유형 증적 파일 지정 (INDIVIDUAL, SHARED, NON_INTERACTIVE, UNKNOWN)
+# export CIIP_MSSQL_ACCOUNT_USAGE_EVIDENCE=/absolute/path/to/login-usage.tsv
+bash ./08.DBMS_MSSQL_run_all.sh
+```
+
+Oracle `D-14`는 Oracle 서버에서 실행하고 주요 파일 목록을 모두 조회할 수 있는 서비스에 연결합니다. `TNS_ADMIN`을 지정할 때는 대상 설치의 네트워크 설정 디렉터리를 사용합니다. `D-15`는 `CIIP_ORACLE_LISTENER`로 지정한 리스너를 검사하며 기본값은 `LISTENER`입니다. 설정 파일의 수정 시각이 리스너 시작 시각과 같거나 더 최근이면 `수동진단`을 보고합니다. 재로드한 환경에서는 관리자가 적용 상태를 별도로 확인합니다. Oracle Free 23.26.3의 로컬 Docker에서 전체 26개 항목을 실행했고, 별도 리스너에서 설정 변경 직후의 `수동진단`과 재시작 후 설정과 권한에 따른 `양호` 및 `취약` 판정을 직접 확인했습니다.
+
+MSSQL Bash 스크립트의 카탈로그 조회에는 `sqlcmd`가 필요합니다. `DB_HOST`와 `DB_PORT`에 대상 인스턴스의 주소와 포트를 지정합니다. 기본값은 `localhost:1433`입니다. 로컬 Docker에서 이름 해석으로 연결이 지연되면 `DB_HOST=127.0.0.1`로 설정하고 진단과 같은 인증 조건에서 `sqlcmd` 연결을 먼저 확인합니다. SQL 인증은 `DB_USER`를 지정하고 비밀번호를 `SQLCMDPASSWORD` 또는 `DB_PASSWORD` 환경 변수로 주입합니다. `DB_USER`를 생략하면 통합 인증을 사용합니다. 전체 카탈로그 가시성이 필요한 항목은 `sysadmin` 세션에서 조회합니다.
+
+SQL Server 연결에는 클라이언트가 검증할 수 있는 서버 인증서를 사용합니다. 자체 서명 인증서를 사용하는 격리 로컬 시험에서만 `CIIP_MSSQL_TRUST_SERVER_CERT=1`을 지정하면 스크립트가 `sqlcmd -C`를 사용합니다. 연결 상태는 같은 옵션의 `sqlcmd`에서 `SELECT ORIGINAL_LOGIN();`으로 먼저 확인합니다.
+
+- `D-14`에는 대상 Linux 호스트에서 확인한 주요 파일과 디렉터리의 절대 경로를 전달합니다. Windows 파일 및 레지스트리 ACL은 대상 호스트에서 확인합니다.
+- `D-18`, `D-20`, `D-21`, `D-26`에는 대상 데이터베이스 이름을 첫 번째 인수로 전달합니다. 생략하면 `master`를 조회합니다. 사용자 데이터베이스마다 해당 항목을 실행합니다.
+- Windows PowerShell의 `D-02`는 활성 서버 로그인 목록을 `CIIP_MSSQL_APPROVED_ACCOUNTS`로 지정한 UTF-8 파일과 대조합니다. 카탈로그와 대소문자까지 일치하는 로그인 이름을 한 줄에 하나씩 기록합니다.
+- Windows PowerShell의 `D-04`는 서버의 지정 고정 관리자 역할 및 `CONTROL SERVER` 권한의 직접·상속 부여를 승인 목록과 대조합니다. `CIIP_MSSQL_APPROVED_ADMIN_GRANTS`에 해당 인스턴스의 UTF-8 파일을 지정합니다. 예를 들어 `sa|ROLE:sysadmin` 또는 `계정명|SYSTEM:CONTROL SERVER`를 한 줄에 하나씩 기록합니다.
+- Windows PowerShell의 `D-06`은 실행 중인 SQL Server 엔진 인스턴스 하나의 활성 로그인 카탈로그를 확인합니다. `CIIP_MSSQL_ACCOUNT_USAGE_EVIDENCE`에 해당 인스턴스의 `계정명<TAB>사용 유형` UTF-8 파일을 지정합니다. 사용 유형은 `INDIVIDUAL`, `SHARED`, `NON_INTERACTIVE`, `UNKNOWN`입니다. 계정명은 카탈로그와 정확히 일치해야 합니다.
+- `D-25`는 `CIIP_MSSQL_APPROVED_BUILD`에 지정된 전체 빌드 번호와 실행 빌드를 비교합니다. 벤더 보안 권고와 기관 승인 내역을 확인한 빌드를 사용합니다.
+- `D-26`은 감사 대상의 구성, 활성화 및 실행 상태와 해당 대상에 연결된 활성 감사 사양을 집계합니다. SQL Server 2022 로컬 검증에서는 테스트 이벤트가 감사 파일에 기록된 것을 별도로 확인했습니다.
+
+Python 3 환경에서는 예를 들어 다음 내용을 `mssql-args.json`에 저장하고, `CIIP_RUN_ALL_ARGUMENTS=./mssql-args.json bash ./08.DBMS_MSSQL_run_all.sh`를 실행합니다. JSON과 텍스트 보고서는 `results/` 아래에 생성됩니다.
+
+```json
+{
+  "D-14": ["/var/opt/mssql", "/var/opt/mssql/data/master.mdf"],
+  "D-18": ["appdb"],
+  "D-20": ["appdb"],
+  "D-21": ["appdb"],
+  "D-26": ["appdb"]
+}
+```
+
+
+Windows SQL Server PowerShell 일괄 실행에서도 같은 JSON 형식을 사용합니다. D-14의 경로는 대상 Windows 호스트의 실제 경로로 지정합니다.
+
+```powershell
+$env:CIIP_RUN_ALL_ARGUMENTS = '.\mssql-windows-args.json'
+.\run_all.ps1
+```
+
+```json
+{"D-14":["D:\\SQL Data\\app.mdf","E:\\SQL Logs\\app.ldf"],"D-18":["App Database"]}
+```
