@@ -18,15 +18,6 @@ unix_file_has_standard_access() {
 
 read_unix_file_metadata() {
     local file="$1" metadata mask uid links rest index flags=0
-    if command -v perl >/dev/null 2>&1; then
-        perl -e '
-            my @info = stat($ARGV[0]);
-            exit 1 unless @info && -f _;
-            printf "%04o:%u\n", $info[2] & 07777, $info[4];
-        ' "$file" 2>/dev/null
-        return
-    fi
-
     [[ -f "$file" ]] && metadata=$(LC_ALL=C ls -ldnL "$file" 2>/dev/null) || return 1
     read -r mask links uid rest <<< "$metadata"
     [[ "$mask" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-] && "$uid" =~ ^[0-9]+$ ]] || return 1
@@ -46,7 +37,7 @@ audit_unix_root_file() {
     local owner_allowed=false
     diagnosis_result="MANUAL"
     status="수동진단"
-    command_executed="perl stat 또는 ls로 파일 UID·권한 및 확장 권한 표시 조회"
+    command_executed="ls로 파일 UID·권한 및 확장 권한 표시 조회"
     if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
         inspection_summary="파일 소유자와 권한을 확인할 수 없습니다."
         command_result="$file: 메타데이터 조회 불가"
@@ -92,7 +83,7 @@ audit_unix_config_files() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="서비스 사용 여부와 실제 설정 경로의 소유자 및 권한을 확인하세요."
-    command_executed="perl stat 또는 ls로 서비스 설정의 UID·권한 및 확장 권한 표시 조회"
+    command_executed="ls로 서비스 설정의 UID·권한 및 확장 권한 표시 조회"
     command_result="${evidence%$'\n'}"
     if [[ -z "$evidence" ]]; then
         command_result="점검 경로 $*에서 확인된 설정 파일 0개"
