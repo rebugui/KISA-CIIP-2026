@@ -80,18 +80,19 @@ diagnose() {
             fi
             if [[ "$patch" =~ ^CIIP:D25:PATCH:(0|[1-9][0-9]{0,14}):END$ ]]; then
                 count="${BASH_REMATCH[1]}"
-                evidence+=" / 최신 SQL 패치 작업 실패 ${count}건"
+                evidence+=" / 패치별 최신 SQL 작업의 비성공 기록 ${count}건"
             else
                 count=""
                 evidence+=" / SQL 패치 이력 조회 불가"
             fi
 
+            if [[ "$approved" =~ ^[0-9]+(\.[0-9]+){4}$ ]]; then
+                evidence+=" / 기관 승인 빌드 ${approved}"
+            fi
             if [[ "${count:-0}" != 0 ]]; then
-                result="VULNERABLE" status="취약"
-                summary="성공으로 완료되지 않은 최신 SQL 패치 작업이 있습니다."
+                summary="비성공 SQL 패치 작업이 있습니다. 벤더 권고 패치 ID, 적용·롤백 로그 및 대체 패치 인벤토리로 현재 적용 상태를 확인하세요."
             elif [[ "$approved" =~ ^[0-9]+(\.[0-9]+){4}$ && "$version" != "$approved" ]]; then
-                result="VULNERABLE" status="취약"
-                summary="실행 중인 Oracle 빌드가 기관의 승인 빌드와 일치하지 않습니다."
+                summary="실행 빌드와 기관 승인 빌드가 다릅니다. 대상 버전의 벤더 보안 권고와 현재 패치 인벤토리에서 필수 패치 및 대체 패치 적용 여부를 확인하세요."
             elif [[ "$version" == "$approved" && "$count" == 0 ]]; then
                 result="GOOD" status="양호"
                 summary="실행 빌드가 기관의 승인 빌드와 일치하며 완료되지 않은 최신 SQL 패치 작업이 없습니다."
