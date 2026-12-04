@@ -1,0 +1,314 @@
+#!/bin/bash
+# Altibase 점검에서만 쓰는 증적 수집, 입력 및 재평가.
+source "$SCRIPT_DIR/lib/results.sh" || return 1
+
+altibase_target() {
+    if [[ -n "${CIIP_ALTIBASE_TARGET:-}" ]]; then
+        [[ "$CIIP_ALTIBASE_TARGET" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$ ]] || {
+            printf '%s\n' 'CIIP_ALTIBASE_TARGET에 조회할 데이터베이스 이름을 입력하세요.' >&2
+            return 1
+        }
+        local port="${CIIP_ALTIBASE_PORT:-20300}"
+        [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || return 1
+        RESULT_DIR_BASE="results/by-database/${CIIP_ALTIBASE_TARGET}-$port"
+    fi
+}
+
+altibase_ask_target() {
+    local reply
+    if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then
+        printf '%s\n' 'DBA 증적을 입력하려면 로컬 대상 DB의 이름(DB_NAME)을 입력하세요. Enter 또는 EOF는 생략합니다.' >&2
+        if IFS= read -r reply && [[ -n "$reply" ]]; then
+            if [[ "$reply" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$ ]]; then
+                export CIIP_ALTIBASE_TARGET="$reply"
+                altibase_target
+            else
+                printf '%s\n' '대상명을 확인하지 못해 DBA 자료 수집을 생략합니다.' >&2
+            fi
+        fi
+    fi
+}
+
+altibase_fields() {
+    case "$1" in
+        D-01) echo DEFAULT_ACCOUNT_EVIDENCE ;;
+        D-02) echo ACCOUNT_EVIDENCE APPROVED_ACCOUNTS ;;
+        D-03) echo PASSWORD_POLICY_EVIDENCE PASSWORD_POLICY_MAX_DAYS PASSWORD_POLICY_APPROVED_FUNCTIONS ;;
+        D-04) echo GRANT_EVIDENCE APPROVED_GRANTS ;;
+        D-05) echo PASSWORD_REUSE_EVIDENCE ;;
+        D-06) echo ACCOUNT_EVIDENCE ACCOUNT_USAGE_EVIDENCE ;;
+        D-09) echo LOGIN_LIMIT_EVIDENCE ;;
+        D-11) echo SYSTEM_TABLE_ACCESS_EVIDENCE SYSTEM_TABLE_APPROVED_ADMINS ;;
+        D-17) echo AUDIT_ACCESS_EVIDENCE AUDIT_APPROVED_ADMINS ;;
+        D-18) echo PUBLIC_GRANT_EVIDENCE ;;
+        D-20) echo OBJECT_OWNER_EVIDENCE APPROVED_OBJECT_OWNERS ;;
+        D-21) echo GRANT_OPTION_EVIDENCE GRANT_OPTION_APPROVED_ADMINS ;;
+        D-25) echo RUNNING_BUILD_EVIDENCE ;;
+        D-26) echo AUDIT_POLICY_EVIDENCE ;;
+    esac
+}
+
+altibase_apply_input() {
+    local field var
+    for field in $(altibase_fields "$1"); do
+        var="CIIP_ALTIBASE_$field"
+        if [[ -f "$2/$field" ]]; then
+            printf -v "$var" '%s' "$2/$field"
+            if [[ "$field" == PASSWORD_POLICY_MAX_DAYS ]]; then
+                IFS= read -r "$var" < "$2/$field" || return 1
+            fi
+            export "$var"
+        fi
+    done
+}
+
+# The catalog check and the DBA scope marker must come from the same local instance.
+altibase_collect() {
+    local id="$1" directory="$2" field var line valid query_script
+    [[ -n "${CIIP_ALTIBASE_TARGET:-}" ]] || return 0
+    for field in $(altibase_fields "$id"); do
+        var="CIIP_ALTIBASE_$field"
+        [[ -z "${!var:-}" && ! -e "$directory/$field" && ! -e "$directory/asked-$field" && ! -e "$directory/eof" ]] || continue
+        : > "$directory/asked-$field"
+        printf '[%s] 대상 DB %s, 자료 %s\n' "$id" "$CIIP_ALTIBASE_TARGET" "$field" >&2
+        query_script="$SCRIPT_DIR/${id//-/}_check.sh"
+        if [[ ! -f "$directory/query-$id" ]] &&
+           [[ "$id" != D-17 ]] && [[ "$id" != D-07 ]] && [[ "$id" != D-10 ]]; then
+            printf '%s\n' '승인된 로컬 DB의 같은 세션에서 대상명과 항목을 조회하세요.' >&2
+            printf '%s\n' "SELECT 'CIIP:TARGET:' || TRIM(DB_NAME) || ':END' FROM V\$DATABASE;" >&2
+            bash "$query_script" --print-sql >&2
+            : > "$directory/query-$id"
+        fi
+        case "$field" in
+            APPROVED_*|*_APPROVED_*|ACCOUNT_USAGE_EVIDENCE|PASSWORD_POLICY_MAX_DAYS|DEFAULT_ACCOUNT_EVIDENCE|SYSTEM_TABLE_ACCESS_EVIDENCE|AUDIT_ACCESS_EVIDENCE|AUDIT_POLICY_EVIDENCE)
+                printf '%s\n' '검토한 승인 문서·기록을 같은 DB의 자료와 대조한 증적 파일의 절대경로를 입력하세요. 담당자 설명만 있으면 Enter로 건너뛰세요.' >&2
+                ;;
+            *)
+                printf '%s\n' '첫 조회의 대상 행과 두 번째 조회의 전체 결과를 붙여 넣으세요. 비밀번호는 입력하지 마세요.' >&2
+                ;;
+        esac
+        printf '%s\n' '첫 줄 Enter는 생략, 붙여넣기 종료는 한 줄에 . 입니다. 파일은 첫 줄에 절대경로를 입력하세요.' >&2
+        if ! IFS= read -r line; then : > "$directory/eof"; return 0; fi
+        [[ -n "$line" && "$line" != "." ]] || continue
+        case "$line" in
+            /*)
+                if [[ ! -f "$line" || -L "$line" || ! -r "$line" ]]; then continue; fi
+                # cp -P preserves a raced symlink, which is rejected before parsing.
+                (ulimit -f 16384; cp -P -- "$line" "$directory/input") 2>/dev/null || {
+                    rm -f -- "$directory/input"; continue
+                }
+                [[ -f "$directory/input" && ! -L "$directory/input" ]] || {
+                    rm -f -- "$directory/input"; continue
+                }
+                ;;
+            *)
+                case "$field" in
+                    APPROVED_*|*_APPROVED_*|ACCOUNT_USAGE_EVIDENCE|PASSWORD_POLICY_MAX_DAYS|DEFAULT_ACCOUNT_EVIDENCE|SYSTEM_TABLE_ACCESS_EVIDENCE|AUDIT_ACCESS_EVIDENCE|AUDIT_POLICY_EVIDENCE)
+                        printf '%s\n' '원본 기록을 검토한 파일이 필요합니다.' >&2
+                        continue ;;
+                esac
+                : > "$directory/input"
+                valid=1
+                local bytes=0
+                while [[ "$line" != "." ]]; do
+                    bytes=$((bytes + ${#line} + 1))
+                    if (( bytes <= 8388608 )); then printf '%s\n' "$line" >> "$directory/input"; else valid=0; fi
+                    if ! IFS= read -r line; then : > "$directory/eof"; valid=0; break; fi
+                done
+                if (( ! valid )); then rm -f -- "$directory/input"; continue; fi
+                ;;
+        esac
+        # Require exactly one matching source marker; remove it before older field parsers.
+        if LC_ALL=C awk -v marker="CIIP:TARGET:$CIIP_ALTIBASE_TARGET:END" '
+            { sub(/\r$/, ""); trimmed=$0; sub(/^[[:blank:]]+/, "", trimmed); sub(/[[:blank:]]+$/, "", trimmed) }
+            /^\[/ && /ERR-/ { bad=1 }
+            trimmed ~ /^CIIP:TARGET:/ { seen++; if (trimmed != marker) bad=1; next }
+            { print }
+            END { if (seen != 1 || bad) exit 1 }
+        ' "$directory/input" > "$directory/payload"; then
+            mv "$directory/payload" "$directory/$field"
+        else
+            printf '%s\n' '대상 DB를 증적으로 확인하지 못해 이 자료를 적용하지 않았습니다.' >&2
+        fi
+        rm -f -- "$directory/input" "$directory/payload"
+    done
+}
+
+# One authorized iSQL connection per invocation. Never put credentials on argv or in reports.
+altibase_auto_catalog() (
+    local directory="$1" login="${CIIP_ALTIBASE_ISQL_LOGIN_FILE:-}" port="${CIIP_ALTIBASE_PORT:-20300}"
+    shift
+    [[ -n "$login" && -n "${CIIP_ALTIBASE_TARGET:-}" ]] || return 0
+    [[ -f "$login" && ! -L "$login" && -O "$login" ]] || return 0
+    local mode
+    mode=$(stat -c '%a' "$login" 2>/dev/null || stat -f '%Lp' "$login" 2>/dev/null) || return 0
+    [[ "$mode" == 400 || "$mode" == 600 ]] || return 0
+    [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || return 0
+    local client
+    client=$(command -v isql) || return 0
+    # A vendor client must come from the explicitly selected installation.
+    [[ -n "${ALTIBASE_HOME:-}" && -x "$ALTIBASE_HOME/bin/isql" && "$client" -ef "$ALTIBASE_HOME/bin/isql" ]] || return 0
+    set +x
+    local user password extra id field prefix
+    { IFS= read -r user && IFS= read -r password && ! IFS= read -r extra; } < "$login" || return 0
+    [[ "$user" =~ ^[A-Za-z][A-Za-z0-9_]*$ && "$password" =~ ^[A-Za-z0-9_@%+.#!-]+$ ]] || return 0
+    local -a ids=() fields=() prefixes=()
+    for id in "$@"; do
+        case "$id" in
+            D-02|D-06) field=ACCOUNT_EVIDENCE; prefix=D02 ;;
+            D-03) field=PASSWORD_POLICY_EVIDENCE; prefix=D03 ;;
+            D-04) field=GRANT_EVIDENCE; prefix=D04ADMIN ;;
+            D-05) field=PASSWORD_REUSE_EVIDENCE; prefix=D05 ;;
+            D-09) field=LOGIN_LIMIT_EVIDENCE; prefix=D09 ;;
+            D-18) field=PUBLIC_GRANT_EVIDENCE; prefix=D18 ;;
+            D-20) field=OBJECT_OWNER_EVIDENCE; prefix=D20 ;;
+            D-21) field=GRANT_OPTION_EVIDENCE; prefix=D21 ;;
+            D-25) field=RUNNING_BUILD_EVIDENCE; prefix=D25 ;;
+            *) continue ;;
+        esac
+        local var="CIIP_ALTIBASE_$field"
+        [[ -z "${!var:-}" && ! -e "$directory/planned-$field" ]] || continue
+        : > "$directory/planned-$field"
+        ids+=("$id"); fields+=("$field"); prefixes+=("$prefix")
+    done
+    (( ${#ids[@]} )) || return 0
+    local sql="$directory/queries.sql" output="$directory/session.out" status=0 i
+    printf '%s\n' "SELECT 'CIIP:TARGET:' || TRIM(DB_NAME) || ':END' FROM V\$DATABASE;" > "$sql"
+    for id in "${ids[@]}"; do
+        printf "SELECT 'CIIP:BEGIN:%s' FROM DUAL;\n" "$id" >> "$sql"
+        bash "$SCRIPT_DIR/${id//-/}_check.sh" --print-sql >> "$sql" || return 0
+        printf "SELECT 'CIIP:END:%s' FROM DUAL;\n" "$id" >> "$sql"
+    done
+    printf 'EXIT;\n' >> "$sql"
+    # Limit output and kill the whole pipeline if the local listener stops responding.
+    set -m
+    (set +m; ulimit -f 16384
+     { printf 'CONNECT %s/"%s";\n' "$user" "$password"; cat "$sql"; } |
+        ISQL_CONNECTION=TCP "$client" -s 127.0.0.1 -port "$port" -silent /nolog > "$output" 2>/dev/null) &
+    local child=$! timer
+    (set +m; sleep 20 && kill -KILL -- "-$child" 2>/dev/null) &
+    timer=$!
+    wait "$child" 2>/dev/null || status=$?
+    kill -- "-$timer" 2>/dev/null || :
+    wait "$timer" 2>/dev/null || :
+    (( status == 0 )) || return 0
+    # Keep separately delimited query results when the account lacks one catalog grant.
+    awk -v target="CIIP:TARGET:$CIIP_ALTIBASE_TARGET:END" '
+        { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+        /^CIIP:BEGIN:/ { queries=1 }
+        /\[ERR-/ && !queries { bad=1 }
+        /^CIIP:TARGET:/ { seen++; if ($0 != target) bad=1 }
+        END { if (bad || seen != 1) exit 1 }
+    ' "$output" || return 0
+    for (( i=0; i<${#ids[@]}; i++ )); do
+        if awk -v id="${ids[i]}" -v prefix="CIIP:${prefixes[i]}:" '
+            { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+            $0 == "CIIP:BEGIN:" id { started++; active=1; next }
+            $0 == "CIIP:END:" id { ended++; active=0; next }
+            active && /\[ERR-/ { bad=1 }
+            active && index($0, prefix) == 1 { rows++; print }
+            END { if (started != 1 || ended != 1 || active || bad || !rows) exit 1 }
+        ' "$output" > "$directory/query-output"; then
+            mv "$directory/query-output" "$directory/${fields[i]}"
+        fi
+        rm -f -- "$directory/query-output"
+    done
+)
+
+altibase_capture() { altibase_record=("$@"); }
+
+altibase_run() {
+    local -a altibase_record=()
+    local scratch
+    umask 077
+    altibase_target || return 1
+    altibase_check "$@"
+    if ! is_runall_mode && [[ "${altibase_record[3]}" == MANUAL ]]; then
+        altibase_ask_target
+        scratch=$(mktemp -d) || return 1
+        trap 'rm -rf -- "$scratch"' EXIT
+        altibase_auto_catalog "$scratch" "$ITEM_ID"
+        altibase_apply_input "$ITEM_ID" "$scratch"
+        altibase_check "$@"
+        if [[ "${altibase_record[3]}" == MANUAL ]]; then altibase_collect "$ITEM_ID" "$scratch"; fi
+        altibase_apply_input "$ITEM_ID" "$scratch"
+        altibase_check "$@"
+        rm -rf -- "$scratch"
+        trap - EXIT
+    fi
+    if [[ "${altibase_record[3]}" == MANUAL ]]; then
+        local field var count
+        if [[ -z "${altibase_record[5]}" ]]; then
+            for field in $(altibase_fields "$ITEM_ID"); do
+                var="CIIP_ALTIBASE_$field"
+                [[ "$field" == *_EVIDENCE && -f "${!var:-}" && -r "${!var:-}" ]] || continue
+                count=$(LC_ALL=C awk '/^[[:blank:]]*CIIP:/ { n++ } END { print n+0 }' < "${!var}") || continue
+                altibase_record[5]+="확인한 $field 증적 표식 ${count}행. "
+            done
+        fi
+        altibase_record[4]+=" 후속 인터뷰에서 대상 인스턴스의 원본 조회 결과와 기관 기준을 대조하세요."
+    fi
+    save_dual_result "${altibase_record[@]}"
+    verify_result_saved "$ITEM_ID"
+}
+
+altibase_inventory_counts() {
+    local anchor="$1" evidence_id="$2" field="$3" allow_empty="$4" policy_available="$5" policy_input="$6" evidence_file="$7"
+    CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
+            -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
+            BEGIN { anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"] }
+            function invalid_value(value) {
+                return value == "" || value ~ /[[:cntrl:]]/ ||
+                    (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
+            }
+            FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
+            { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
+            FILENAME == ARGV[1] {
+                if (invalid_value($0)) invalid=1
+                approved["account:" $0]=1
+                next
+            }
+            {
+                sub(/^[[:blank:]]+/, "")
+                sub(/[[:blank:]]+$/, "")
+                if ($0 ~ /^(\[ERR-[[:xdigit:]]+|TB[RS]-[0-9]+)[[:blank:]]*:/) invalid=1
+                if ($0 == substr(prefix, 1, length(prefix)-1)) invalid=1
+                if (index($0, prefix) != 1) next
+                $0=substr($0, length(prefix)+1)
+            }
+            /^COUNT:/ {
+                count_seen++
+                if ($0 !~ /^COUNT:(0|[1-9][0-9]*):END$/ ||
+                    ($0 == "COUNT:0:END" && !allow_empty)) invalid=1
+                sub(/^COUNT:/, "")
+                sub(/:END$/, "")
+                inventory_size=$0+0
+                next
+            }
+            index($0, field ":") == 1 {
+                if ($0 !~ /:END$/) { invalid=1; next }
+                $0=substr($0, length(field)+2)
+                sub(/:END$/, "")
+                key="account:" $0
+                if (invalid_value($0) || key in seen) invalid=1
+                seen[key]=1
+                observed++
+                if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
+                    public_grants++
+                    if (policy_available && !(key in approved)) excess++
+                } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
+                    excess++
+                }
+                next
+            }
+            { invalid=1 }
+            END {
+                if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants)) exit 1
+                required_count=split(anchor, required, "\n")
+                for (i=1; i<=required_count; i++) {
+                    if (!(("account:" required[i]) in seen)) exit 1
+                }
+                print observed+0, excess+0, public_grants+0
+            }
+        ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file"
+}
