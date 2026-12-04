@@ -33,41 +33,28 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check printer driver installation restriction policy
+$policyPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Providers\LanMan Print Services\Servers'
+$commandExecuted = "Get-ItemProperty $policyPath -Name AddPrinterDrivers"
 try {
-    $secedit = secedit /export /cfg "$env:TEMP\secedit.tmp" 2>&1
-    $content = Get-Content "$env:TEMP\secedit.tmp" -ErrorAction SilentlyContinue
-    $disableAddPrinter = 0
-
-    if ($content -match 'DisableAddPrinter\s*=\s*(\d+)') {
-        $disableAddPrinter = [int]$matches[1]
+    $policy = Get-ItemProperty -LiteralPath $policyPath -Name AddPrinterDrivers -ErrorAction Stop
+    $value = $policy.AddPrinterDrivers
+    if ($value -isnot [int] -or $value -notin @(0, 1)) {
+        throw 'AddPrinterDrivers의 DWORD 0 또는 1을 확인하십시오.'
     }
-
-    Remove-Item "$env:TEMP\secedit.tmp" -ErrorAction SilentlyContinue
-
-    if ($disableAddPrinter -eq 1) {
-        $finalResult = "GOOD"
-        $summary = "'사용자가프린터드라이버를설치할수없게함' 정책이 '사용'으로 설정됨"
-        $status = "양호"
+    $commandOutput = "AddPrinterDrivers=$value"
+    if ($value -eq 1) {
+        $finalResult = 'GOOD'
+        $summary = '공유 프린터 연결 시 일반 사용자의 드라이버 설치를 제한하는 정책이 사용 상태입니다.'
+        $status = '양호'
     } else {
-        $finalResult = "VULNERABLE"
-        $summary = "'사용자가프린터드라이버를설치할수없게함' 정책이 '사용안함'으로 설정됨"
-        $status = "취약"
+        $finalResult = 'VULNERABLE'
+        $summary = '공유 프린터 연결 시 드라이버 설치를 제한하는 정책이 사용 안 함 상태입니다.'
+        $status = '취약'
     }
-
-    $commandExecuted = "secedit /export 및 DisableAddPrinter 값 확인"
-    $policyStatus = switch ($disableAddPrinter) {
-        1 { "사용 (Administrators만 설치 가능)" }
-        0 { "사용안함 (모든 사용자 설치 가능)" }
-        default { "알 수 없음 ($disableAddPrinter)" }
-    }
-    $commandOutput = "DisableAddPrinter=$disableAddPrinter ($policyStatus)"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "secedit /export 및 DisableAddPrinter 값 확인"
+    $finalResult = 'MANUAL'
+    $summary = '프린터 드라이버 설치 제한 정책값을 확인하십시오.'
+    $status = '수동진단'
     $commandOutput = "진단 실패: $_"
 }
 
