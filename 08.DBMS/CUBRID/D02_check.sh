@@ -79,12 +79,12 @@ diagnose_cubrid_accounts() {
             ' /dev/fd/3 /dev/fd/4 3< "$policy_file" 4< "$evidence_file")"; then
                 read -r observed excess count_rows <<< "$counts"
                 evidence="확인한 계정 ${observed}개, 승인 목록에 없는 계정 ${excess}개"
-                if (( excess )); then
+                if (( ! count_rows )); then
+                    summary="전체 계정 건수가 없는 이전 형식의 증적입니다. 최신 수집기로 다시 수집하세요."
+                elif (( excess )); then
                     result="VULNERABLE"
                     status="취약"
                     summary="수집한 증적에 승인 목록에 없는 계정이 포함되어 있습니다."
-                elif (( ! count_rows )); then
-                    summary="전체 계정 건수가 없는 이전 형식의 증적입니다. 최신 수집기로 다시 수집하세요."
                 else
                     result="GOOD"
                     status="양호"
