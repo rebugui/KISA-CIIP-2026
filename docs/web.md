@@ -2,7 +2,7 @@
 
 명령은 저장소 루트를 기준으로 합니다. 제품 폴더에서 실행하는 예시는 해당 폴더로 먼저 이동하세요.
 
-JEUS, WebtoB, Altibase, Tibero, CUBRID의 각 제품 폴더에서 `*_run_all.sh`를 실행하면 해당 제품이 가이드에 명시된 항목의 JSON·텍스트 보고서가 생성됩니다. Python 3이 필요합니다. 개별 스크립트의 위치 인수가 필요한 경우 `CIIP_RUN_ALL_ARGUMENTS`에 항목 ID와 문자열 배열을 담은 JSON 파일을 지정합니다. 예를 들어 JEUS에서 `{"WEB-04":["/srv/app/WEB-INF/jeus-web-dd.xml"]}`을 사용합니다. 항목별 환경 변수는 각 스크립트에 전달됩니다.
+JEUS, WebtoB, Altibase, Tibero, CUBRID의 각 제품 폴더에서 `*_run_all.sh`를 실행하면 해당 제품이 가이드에 명시된 항목의 JSON·텍스트 보고서가 생성됩니다. 전수 실행기는 Bash와 플랫폼 내부 라이브러리를 사용합니다. 개별 스크립트의 위치 인수가 필요한 경우 `CIIP_RUN_ALL_ARGUMENTS`에 항목 ID와 문자열 배열을 담은 JSON 파일을 지정합니다. 예를 들어 JEUS에서 `{"WEB-04":["/srv/app/WEB-INF/jeus-web-dd.xml"]}`을 사용합니다. 항목별 환경 변수는 각 스크립트에 전달됩니다.
 
 JEUS의 `WEB-25`는 `JEUS_HOME`에서 설치 버전을 조회합니다. WebtoB는 `WEBTOB_HOME`(6.1), `WEBTOB6_HOME_PATH`(6.0), `WEBTOBDIR`(5)에 지정된 설치 경로를 사용합니다. `WEB-07`과 `WEB-25`에서 여러 경로가 서로 다르면, 점검 대상에 해당하는 환경변수만 지정해 실행합니다. 결과에 기록된 버전을 실제 실행 버전, 벤더 보안 권고, 정기 패치 이력과 대조합니다.
 
@@ -58,7 +58,7 @@ Tomcat `WEB-06`에는 상위 경로 접근 정책에 적용되는 Context 서술
 
 Nginx와 Tomcat의 `WEB-24`에는 실제 문서 루트와 업로드 디렉터리를 각각 `CIIP_NGINX_DOCUMENT_ROOT`·`CIIP_NGINX_UPLOAD_DIR` 또는 `CIIP_TOMCAT_DOCUMENT_ROOT`·`CIIP_TOMCAT_UPLOAD_DIR`에 절대 경로로 지정합니다. 분리된 경로에 기타 사용자 권한이 없으면 웹 경로 매핑과 ACL·그룹 권한을 수동으로 확인합니다.
 
-Nginx `WEB-04/05/06/07/08/10/11/12/17/18/19/20`는 Python 3과 `nginx -T`로 기본 설정과 include 파일을 검사합니다. `WEB-10/17`에서 프록시 또는 별칭이 발견되면 업무 필요성을 확인하도록 수동진단으로 보고합니다. 서비스가 별도의 설정 파일을 사용하면 `CIIP_NGINX_CONFIG`에 해당 파일의 절대 경로를 지정합니다. 디스크의 설정이 실제 서비스에 적용되었는지는 운영 환경에서 확인합니다.
+Nginx `WEB-04/05/06/07/08/10/11/12/17/18/19/20`는 `nginx -T`로 기본 설정과 include 파일을 검사합니다. `WEB-10/17`에서 프록시 또는 별칭이 발견되면 업무 필요성을 확인하도록 수동진단으로 보고합니다. 서비스가 별도의 설정 파일을 사용하면 `CIIP_NGINX_CONFIG`에 해당 파일의 절대 경로를 지정합니다. 디스크의 설정이 실제 서비스에 적용되었는지는 운영 환경에서 확인합니다.
 
 Tomcat의 `WEB-01`은 `CATALINA_BASE/conf/tomcat-users.xml` 또는 인수로 지정한 실제 XML 사용자 DB에서 관리 역할과 그룹을 확인합니다. 이 XML이 관리 계정 전체를 포함한다고 확인한 경우에만 `CIIP_TOMCAT_MANAGER_SCOPE=complete`를 지정합니다. 다른 Realm으로 관리 계정을 공급하면 해당 계정 출처를 수동으로 확인합니다.
 
@@ -80,9 +80,9 @@ Apache의 `WEB-19`는 `-M`으로 SSI 모듈을 확인합니다. 서비스가 기
 
 Apache, JEUS, WebtoB의 `WEB-24`에는 각각 `CIIP_APACHE_*`, `CIIP_JEUS_*`, `CIIP_WEBTOB_*` 접두어와 `UPLOAD_DIR`, `DOCUMENT_ROOT`를 조합해 적용 중인 두 경로를 지정합니다. 경로가 분리되어 있어도 웹 매핑과 ACL 및 그룹 접근 권한은 수동으로 확인합니다.
 
-Apache의 `WEB-20`은 Python 3으로 지정한 로컬 HTTPS 가상 호스트의 TLS 핸드셰이크를 확인합니다. `CIIP_HTTPS_HOST`, `CIIP_HTTPS_PORT`(기본 443), `CIIP_HTTP_LOOPBACK`(기본 127.0.0.1)을 지정합니다. 호스트를 생략하면 `CIIP_HTTP_HOST`를 사용합니다. 리스너와 가상 호스트마다 반복 실행합니다. 인증서 신뢰와 이름 일치는 별도 확인 항목입니다.
+Apache의 `WEB-20`은 curl로 지정한 로컬 HTTPS 가상 호스트의 TLS 핸드셰이크를 확인합니다. `CIIP_HTTPS_HOST`, `CIIP_HTTPS_PORT`(기본 443), `CIIP_HTTP_LOOPBACK`(기본 127.0.0.1)을 지정합니다. 호스트를 생략하면 `CIIP_HTTP_HOST`를 사용합니다. 리스너와 가상 호스트마다 반복 실행합니다. 인증서 신뢰와 이름 일치는 별도 확인 항목입니다.
 
-Apache, Nginx, WebtoB의 `WEB-21`은 Python 3으로 루프백에서 지정한 가상 호스트의 HTTP 응답을 확인합니다. `CIIP_HTTP_HOST`, `CIIP_HTTP_PORT`와 상태를 변경하지 않는 `CIIP_HTTP_PATH`를 지정합니다. HTTPS 목적지가 다르면 `CIIP_HTTPS_HOST` 및 `CIIP_HTTPS_PORT`를 지정합니다. 결과는 선택한 경로에 한하며 HTTPS 목적지까지 연결하지 않습니다.
+Apache·Nginx의 `WEB-21`은 curl을, WebtoB 공개판은 Python 3을 사용해 루프백에서 지정한 가상 호스트의 HTTP 응답을 확인합니다. `CIIP_HTTP_HOST`, `CIIP_HTTP_PORT`와 상태를 변경하지 않는 `CIIP_HTTP_PATH`를 지정합니다. HTTPS 목적지가 다르면 `CIIP_HTTPS_HOST` 및 `CIIP_HTTPS_PORT`를 지정합니다. 결과는 선택한 경로에 한하며 HTTPS 목적지까지 연결하지 않습니다.
 
 Tomcat의 `WEB-03`은 `CATALINA_BASE` 아래의 `conf/tomcat-users.xml` 권한을 확인합니다. `WEB-07`은 `CATALINA_BASE/webapps`의 기본 매뉴얼과 예제를 점검합니다. 활성 Host가 다른 `appBase`를 사용하면 `CIIP_TOMCAT_WEBAPPS_DIR`로 그 경로를 지정합니다.
 
@@ -100,7 +100,7 @@ bash ./03.웹서버_Apache_run_all.sh
 # Nginx
 cd 03.웹서버/Nginx
 bash ./03.웹서버_Nginx_run_all.sh
-# Python 3이 있는 환경에서 CIIP_RUN_ALL_ARGUMENTS에 항목 ID별 인수 배열을 담은 JSON 파일을 지정할 수 있습니다.
+# CIIP_RUN_ALL_ARGUMENTS에 항목 ID별 인수 배열을 담은 JSON 파일을 지정할 수 있습니다.
 # 예시 {"WEB-16":["/evidence/site.headers"],"WEB-22":["--required","404","--default","404","/evidence/404.http"]}
 # WEB-08은 점검 범위의 경로별 유효 업로드 설정과 검토한 다운로드 상태를 사용합니다.
 # CIIP_NGINX_DOWNLOAD_LIMIT=LIMITED bash WEB08_check.sh DEFAULT 8m
@@ -108,7 +108,7 @@ bash ./03.웹서버_Nginx_run_all.sh
 # CIIP_NGINX_APPROVED_ROOTS=/path/to/approved-roots.txt bash WEB11_check.sh /srv/site
 # WEB-16은 가상 호스트별 2xx 및 4xx/5xx 응답 헤더 원문을 대조합니다.
 # bash WEB16_check.sh site-a.headers site-b.headers
-# WEB-22 응답 대조에는 Python 3과 승인 HTML 및 HTTP 응답 원문이 필요합니다.
+# WEB-22 응답 대조에는 승인 HTML 및 HTTP 응답 원문이 필요합니다.
 # 분할 전송이나 압축이 적용된 응답은 아래처럼 다시 수집하고, 같은 가상 호스트의 오류 화면인지 확인합니다.
 # curl --noproxy site.example --http1.0 -sS -i -H 'Accept-Encoding: identity' \
 #   --resolve site.example:80:127.0.0.1 \
@@ -118,7 +118,7 @@ bash ./03.웹서버_Nginx_run_all.sh
 # Tomcat
 cd 03.웹서버/Tomcat
 bash ./03.웹서버_Tomcat_run_all.sh
-# WEB-16과 WEB-22는 Python 3이 있는 환경에서 실제 응답 증적을 전달해 판정합니다.
+# WEB-16과 WEB-22는 실제 응답 증적을 전달해 판정합니다.
 # bash WEB16_check.sh site.headers
 # bash WEB22_check.sh --case 404 approved-404.html response-404.http --case 500 approved-500.html response-500.http
 ```
@@ -152,7 +152,7 @@ bash WEB16_check.sh site.headers
 
 ```powershell
 cd 03.웹서버/IIS
-# WEB-16은 Python 3과 점검 범위의 모든 바인딩에 대한 응답 헤더 증적을 사용합니다.
+# WEB-16은 점검 범위의 모든 바인딩에 대한 응답 헤더 증적을 사용합니다.
 $env:CIIP_IIS_RESPONSE_HEADERS = ConvertTo-Json -InputObject @('C:\evidence\site-a.headers', 'C:\evidence\site-b.headers') -Compress
 .\03.웹서버_IIS_run_all.ps1
 # 여러 바인딩의 증적을 대조하려면 항목 스크립트에 파일 배열을 전달합니다.
