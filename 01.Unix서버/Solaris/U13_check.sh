@@ -74,10 +74,10 @@ diagnose() {
                 sub(/^[^=]*=[[:blank:]]*/, "")
                 sub(/[[:blank:]]*#.*/, "")
                 sub(/[[:blank:]]*$/, "")
-                if (key == "CRYPT_DEFAULT") default=$0
+                if (key == "CRYPT_DEFAULT") default_algorithm=$0
                 else allowed=$0
             }
-            END { if (invalid) exit 1; print default "|" allowed }
+            END { if (invalid) exit 1; print default_algorithm "|" allowed }
         ' "$policy"); then
         IFS='|' read -r default allowed <<< "$settings"
     fi
