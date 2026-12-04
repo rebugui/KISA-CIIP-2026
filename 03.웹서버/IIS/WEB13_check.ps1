@@ -8,9 +8,9 @@
 # @ID          : WEB-13
 # @Category    : Web Server
 # @Platform    : IIS (Windows Server)
-# @Severity    : 하
-# @Title       : 웹서비스디렉터리리스팅제거
-# @Description : 웹 서버의 디렉터리 리스팅(Directory Listing) 기능을 제거하여 웹 서버 디렉터리 정보 노출을 방지합니다. 이 항목은 WEB-04와 동일한 내용을 다루지만 제거를 강조합니다.
+# @Severity    : 상
+# @Title       : 웹서비스설정파일노출제한
+# @Description : IIS 응용 프로그램의 DB 연결 파일 요청 필터와 처리기 매핑을 점검합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
@@ -22,59 +22,63 @@ $LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 $ITEM_ID = "WEB-13"
-$ITEM_NAME = "웹서비스디렉터리리스팅제거"
-$SEVERITY = "하"
+$ITEM_NAME = "웹서비스설정파일노출제한"
+$SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+$commandExecuted = "ServerManager.GetWebConfiguration: requestFiltering/fileExtensions, handlers"
+$evidence = @()
+$violation = $false
+$manager = $null
 try {
-    # IIS 디렉터리 리스팅 제거 확인 (WEB-04와 동일하지만 다름을 강조)
-    $sites = Get-Website
-    $dirListingEnabled = $false
-    $siteInfo = @()
-
-    foreach ($site in $sites) {
-        $siteName = $site.Name
-        $path = $site.PhysicalPath
-
-        $webConfig = Join-Path $path "web.config"
-        if (Test-Path $webConfig) {
-            [xml]$config = Get-Content $webConfig
-            $dirBrowse = $config.configuration.'system.webServer'.directoryBrowse
-            if ($dirBrowse -and $dirBrowse.enabled -eq "true") {
-                $dirListingEnabled = $true
-                $siteInfo += "Site: $siteName, DirectoryBrowse: Enabled"
+    Add-Type -Path "$env:windir\System32\inetsrv\Microsoft.Web.Administration.dll"
+    $manager = New-Object Microsoft.Web.Administration.ServerManager
+    foreach ($site in $manager.Sites) {
+        foreach ($app in $site.Applications) {
+            $scope = "$($site.Name)$($app.Path)"
+            try {
+                $config = $manager.GetWebConfiguration($site.Name, $app.Path)
+                $filters = $config.GetSection('system.webServer/security/requestFiltering').GetChildElement('fileExtensions')
+                $entries = $filters.GetCollection()
+                foreach ($ext in '.asa', '.asax') {
+                    $allowed = $filters.GetAttributeValue('allowUnlisted')
+                    foreach ($entry in $entries) {
+                        if ($entry.GetAttributeValue('fileExtension') -eq $ext) {
+                            $allowed = $entry.GetAttributeValue('allowed')
+                            break
+                        }
+                    }
+                    if ($allowed -isnot [bool]) { throw "확장자 허용 설정 확인 불가" }
+                    $evidence += "$scope $ext allowed=$allowed"
+                    if ($allowed) { $violation = $true }
+                }
+                foreach ($handler in $config.GetSection('system.webServer/handlers').GetCollection()) {
+                    if ($handler.GetAttributeValue('path') -in '*.asa', '*.asax') {
+                        $evidence += "$scope handler=$($handler.GetAttributeValue('name')) path=$($handler.GetAttributeValue('path')) type=$($handler.GetAttributeValue('type'))"
+                    }
+                }
+            } catch {
+                $evidence += "$scope 설정 확인 실패: $_"
             }
         }
-
-        $iisConfig = Get-WebConfiguration -Filter "/system.webServer/directoryBrowse" -Location $siteName
-        if ($iisConfig -and $iisConfig.Attributes.value.enabled -eq "true") {
-            $dirListingEnabled = $true
-            $siteInfo += "Site: $siteName, IIS Config: Enabled"
-        }
     }
-
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter `"/system.webServer/directoryBrowse`""
-
-    if ($dirListingEnabled) {
-        $finalResult = "VULNERABLE"
-        $summary = "디렉터리 리스팅이 활성화되어 있습니다. 제거 필요: " + ($siteInfo -join ", ")
-        $status = "취약"
-        $commandOutput = $siteInfo -join "`n"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "모든 웹사이트에서 디렉터리 리스팅이 비활성화되어 있습니다. (보안 권고사항 준수)"
-        $status = "양호"
-        $commandOutput = "DirectoryBrowse: Disabled on all sites"
-    }
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter `"/system.webServer/directoryBrowse`""
-    $commandOutput = "진단 실패: $_"
+    $evidence += "IIS 설정 확인 실패: $_"
+} finally {
+    if ($null -ne $manager) { $manager.Dispose() }
 }
+
+if ($violation) {
+    $finalResult = "VULNERABLE"
+    $status = "취약"
+    $summary = "응용 프로그램의 유효 요청 필터에서 .asa 또는 .asax 확장자를 허용합니다."
+} else {
+    $finalResult = "MANUAL"
+    $status = "수동진단"
+    $summary = "하위 경로별 예외, 처리기 매핑의 필요성과 실제 DB 연결 파일에 대한 일반 사용자 접근권한을 확인하십시오."
+}
+$commandOutput = if ($evidence.Count) { $evidence -join "`n" } else { "점검할 IIS 응용 프로그램을 확인할 수 없습니다." }
 
 # 가이드라인 변수
 $purpose = '웹 서비스에서 DB 연결 파일에 대한 접근 권한 제한 및 불필요한 스크립트 매핑을 제거하여, DB 연결 정보(사용자 이름, 비밀번호 등)가 외부에 노출되거나 공격자의 DB 접근 및 관리자 권한 획득 등의 다양한 공격을 방지하기 위함'
