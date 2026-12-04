@@ -24,6 +24,7 @@ function Test-RunallMode {
 
 function Get-PreviousInspectionId {
     param([string]$Directory, [string]$ItemId, [string]$Hostname)
+    if ([string]::IsNullOrEmpty($CiipHistoryDirectory)) { return }
     $resultDir = Join-Path $Directory $CiipHistoryDirectory
     if (-not (Test-Path -LiteralPath $resultDir)) { return }
     $files = Get-ChildItem -LiteralPath $resultDir -Recurse -File -Filter '*.json' |

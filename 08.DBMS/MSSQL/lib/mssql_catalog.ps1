@@ -235,6 +235,7 @@ function Initialize-CiipMssqlReport([string]$Database) {
     } finally { $sha.Dispose() }
     $script:CiipHistoryDirectory = Join-Path 'results/by-database' $serverKey
     $script:RESULT_DIR_BASE = Join-Path $script:CiipHistoryDirectory $dbKey
+    if ($server -eq 'local:unresolved') { $script:CiipHistoryDirectory = $null }
 }
 
 function Save-CiipMssqlResult {
