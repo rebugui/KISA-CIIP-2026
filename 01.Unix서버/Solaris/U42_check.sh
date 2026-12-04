@@ -21,17 +21,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
-list_local_rpc_programs() {
-    if command -v timeout >/dev/null 2>&1; then
-        LC_ALL=C timeout 5 rpcinfo -p
-    elif command -v gtimeout >/dev/null 2>&1; then
-        LC_ALL=C gtimeout 5 rpcinfo -p
-    elif command -v perl >/dev/null 2>&1; then
-        LC_ALL=C perl -e 'alarm 5; exec @ARGV or exit 127' rpcinfo -p
-    else
-        return 1
-    fi
-}
+source "${SCRIPT_DIR}/lib/bounded_check.sh"
 
 audit_unix_rpc_evidence() {
     local platform="$1" inetd="$2" xinetd="$3"
@@ -102,7 +92,7 @@ audit_unix_rpc_evidence() {
         fi
     fi
 
-    if result=$(list_local_rpc_programs 2>/dev/null | awk '
+    if result=$(LC_ALL=C ciip_bounded_check 5 rpcinfo -p 2>/dev/null | awk '
         $1 == "program" && $2 == "vers" && $3 == "proto" && $4 == "port" { header=1; next }
         NF == 0 { next }
         $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^(tcp|udp)6?$/ && $4 ~ /^[0-9]+$/ { seen[$1]=1; next }
