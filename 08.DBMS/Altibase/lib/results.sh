@@ -36,7 +36,17 @@ get_hostname() {
 
 check_disk_space() {
     local required_mb=100
-    local available_mb=$(df -m . | tail -1 | awk '{print $4}')
+    local listing available_mb
+    if ! listing=$(LC_ALL=C df -Pk "${SCRIPT_DIR:-.}" 2>/dev/null) ||
+       ! available_mb=$(printf '%s\n' "$listing" | LC_ALL=C awk '
+           END {
+               if (NR < 2 || $4 !~ /^[0-9]+$/) exit 1
+               printf "%.0f", int($4 / 1024)
+           }
+       '); then
+        echo "디스크 가용 공간을 확인할 수 없어 점검을 계속합니다." >&2
+        return 0
+    fi
 
     if [ "$available_mb" -lt "$required_mb" ]; then
         echo "❌ 치명적 오류: 디스크 공간 부족" >&2
@@ -101,14 +111,14 @@ previous_inspection() {
         [[ -f "$path" && ! -L "$path" ]] && files+=("$path")
     done
     (( ${#files[@]} )) || return 0
-    LC_ALL=C awk -v target="$hostname" -v control="$item" '
+    LC_ALL=C awk -v target="$hostname" -v control="$item" -v instance="${CIIP_REPORT_INSTANCE:-}" '
         function field(line) {
             sub(/^ *"[^"]+": "/, "", line)
             sub(/",?$/, "", line)
             return line
         }
         function choose() {
-            if (name != control || host != target) return
+            if (name != control || host != target || reported_instance != instance) return
             if (!id) id = "legacy-" stem "-" control
             if (seq > file_seq || (seq == file_seq && id > file_id)) {
                 file_seq = seq; file_id = id
@@ -128,8 +138,9 @@ previous_inspection() {
             file_seq = -1; file_id = ""; last = ""; batch = 0
         }
         /^  "items": \[$/ { batch = 1 }
-        /^\{$|^    \{$/ { id = ""; host = ""; name = ""; seq = 0 }
+        /^\{$|^    \{$/ { id = ""; host = ""; name = ""; reported_instance = ""; seq = 0 }
         /^  "item_id": "|^      "item_id": "/ { name = field($0) }
+        /^  "instance": "|^      "instance": "/ { reported_instance = field($0) }
         /^  "hostname": "|^      "hostname": "/ { host = field($0) }
         /^  "inspection_id": "|^      "inspection_id": "/ { id = field($0) }
         /^  "inspection_sequence": |^      "inspection_sequence": / {
@@ -167,13 +178,16 @@ generate_json_content() {
         printf -v "$field" '%s' "$(escape_json_string "${!field}")"
     done
 
-    local hostname
+    local hostname instance_json=""
+    if [[ -n "${CIIP_REPORT_INSTANCE:-}" ]]; then
+        printf -v instance_json '\n  "instance": "%s",' "$(escape_json_string "$CIIP_REPORT_INSTANCE")"
+    fi
     hostname=$(escape_json_string "$(get_hostname)")
 
     cat << EOF
 {
   "item_id": "${item_id}",
-  "item_name": "${item_name}",
+  "item_name": "${item_name}",${instance_json}
   "inspection_id": "${inspection_id}",
   "inspection_sequence": ${inspection_sequence},
   "previous_inspection_id": ${previous_json},
@@ -292,7 +306,7 @@ command: ${command_executed}
 command_result:
 ${command_result}
 
-점검 ID: ${inspection_id}
+점검 ID: ${inspection_id}${CIIP_REPORT_INSTANCE:+ (인스턴스 ${CIIP_REPORT_INSTANCE})}
 직전 점검 ID: ${previous_id:-없음}
 담당자 진술: ${CIIP_STATEMENT:-}
 
@@ -317,7 +331,10 @@ EOF
 save_dual_result() {
     local CIIP_STATEMENT="" inspection_id inspection_sequence=1 previous_id="" previous_json=null previous
     inspection_id=$(new_inspection_id) || return 1
-    previous=$(previous_inspection "$(get_hostname)" "$1" "${SCRIPT_DIR:-.}/${RESULT_DIR_BASE}") || return 1
+    previous=""
+    if [[ "${CIIP_HISTORY_UNSCOPED:-0}" != 1 ]]; then
+        previous=$(previous_inspection "$(get_hostname)" "$1" "${SCRIPT_DIR:-.}/${RESULT_DIR_BASE}") || return 1
+    fi
     if [[ -n "$previous" ]]; then
         inspection_sequence=$(( ${previous%%$'\t'*} + 1 ))
         previous_id=${previous#*$'\t'}
@@ -400,7 +417,7 @@ init_runall_text_file() {
     local timestamp
     timestamp=$(new_inspection_id) || return 1
     local date_suffix=$(date +%Y%m%d)
-    local result_dir="${script_dir}/results/${date_suffix}"
+    local result_dir="${script_dir}/${RESULT_DIR_BASE}/${date_suffix}"
 
     # 결과 디렉토리 생성
     mkdir -p "${result_dir}"
@@ -423,7 +440,7 @@ KISA 취약점 진단 시스템 - 전체 항목 진단 결과
 =================================================================
 
 카테고리: ${category}
-플랫폼: ${platform}
+플랫폼: ${platform}${CIIP_REPORT_INSTANCE:+ (인스턴스 ${CIIP_REPORT_INSTANCE})}
 진단 시간: $(date '+%Y-%m-%d %H:%M:%S')
 호스트네임: ${hostname}
 
@@ -566,7 +583,7 @@ create_runall_aggregated_results() {
     local hostname=$(get_hostname)
     local timestamp=$(date +%Y%m%d_%H%M%S)
     local date_suffix=$(date +%Y%m%d)
-    local result_dir="${script_dir}/results/${date_suffix}"
+    local result_dir="${script_dir}/${RESULT_DIR_BASE}/${date_suffix}"
 
     # 결과 디렉토리 생성
     mkdir -p "${result_dir}"
@@ -651,6 +668,9 @@ EOF
         echo "  \"error_items\": ${error_count},"
         echo "  \"timestamp\": \"$(result_timestamp)\","
         echo "  \"hostname\": \"${hostname}\","
+        if [[ -n "${CIIP_REPORT_INSTANCE:-}" ]]; then
+            printf '  "instance": "%s",\n' "$(escape_json_string "$CIIP_REPORT_INSTANCE")"
+        fi
         if (( ${#failed_ids[@]} )); then
             echo '  "execution_errors": ['
             local index
@@ -659,6 +679,8 @@ EOF
                 printf '    {"item_id":"%s","reason":"check failed or returned no valid result"}' "${failed_ids[index]}"
             done
             printf '\n  ],\n'
+        elif [[ "${WEB_STRICT_BATCH:-0}" == 1 ]]; then
+            echo '  "execution_errors": [],'
         fi
         echo "  \"items\": ["
         local first=true
