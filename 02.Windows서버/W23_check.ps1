@@ -33,42 +33,38 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check anonymous access permissions on shared folders
+$commandExecuted = 'Get-Service; Get-SmbShare; LanmanServer 익명 세션 정책'
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '공유 서비스의 익명 인증 설정을 확인하십시오.'
 try {
-    $shares = Get-SmbShare -ErrorAction SilentlyContinue | Where-Object { $_.Type -eq 'Windows' -and $_.Name -notlike '*$' }
-    $hasAnonymous = $false
-    $vulnerableShares = @()
-
-    foreach ($share in $shares) {
-        $acl = Get-SmbShareAccess -Name $share.Name -ErrorAction SilentlyContinue
-        foreach ($access in $acl) {
-            if ($access.AccountName -match 'Anonymous|Everyone' -and $access.AccessControlType -eq 'Allow' -and ($access.AccessRight -match 'Full' -or $access.AccessRight -match 'Change')) {
-                $hasAnonymous = $true
-                $vulnerableShares += "$($share.Name): $($access.AccountName) has $($access.AccessRight)"
-            }
+    $services = @(Get-Service -ErrorAction Stop | Where-Object { $_.Status -eq 'Running' })
+    $other = @($services | Where-Object { $_.Name -match 'ftp|^NfsService$|^NfsServer$|^WDSServer$' })
+    $shares = @()
+    $exceptions = @()
+    $restricted = $null
+    if ('LanmanServer' -in $services.Name) {
+        $shares = @(Get-SmbShare -ErrorAction Stop | Where-Object { $_.ShareType -eq 'FileSystemDirectory' })
+        if ($shares.Count) {
+            $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' -ErrorAction Stop
+            $restricted = $key.GetValue('RestrictNullSessAccess')
+            $names = $key.GetValue('NullSessionShares')
+            if ($null -ne $names -and $names -isnot [string[]]) { throw 'NullSessionShares 형식을 확인하십시오.' }
+            $exceptions = @($shares | Where-Object { $_.Name -in $names })
         }
     }
-
-    if ($hasAnonymous) {
-        $finalResult = "VULNERABLE"
-        $summary = "하나 이상의 공유 폴더에 Everyone 또는 Anonymous Logon에게 허용 권한 존재"
-        $status = "취약"
-        $commandOutput = $vulnerableShares -join '; '
-    } else {
-        $finalResult = "GOOD"
-        $summary = "공유 폴더에 익명 접근 권한이 제한됨"
-        $status = "양호"
-        $commandOutput = if ($shares) { "No anonymous access found on $($shares.Count) shares" } else { "No Windows shares found" }
+    $commandOutput = "SMB 디스크 공유: $($shares.Name -join ', ') / RestrictNullSessAccess=$restricted / 익명 예외 공유: $($exceptions.Name -join ', ') / 추가 확인 서비스: $($other.Name -join ', ')"
+    if ($exceptions.Count -and $restricted -is [int] -and $restricted -eq 1) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = '현재 SMB 공유가 익명 세션 허용 예외로 설정되어 있습니다.'
+    } elseif (!$other.Count -and (!$shares.Count -or ($restricted -is [int] -and $restricted -eq 1))) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '확인한 SMB 공유에 익명 세션 허용 예외가 없습니다.'
     }
-
-    $commandExecuted = "Get-SmbShare | Get-SmbShareAccess"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-SmbShare | Get-SmbShareAccess"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "공유 서비스 설정 조회 실패: $_"
 }
 
 # 2. lib를 통한 결과 저장
