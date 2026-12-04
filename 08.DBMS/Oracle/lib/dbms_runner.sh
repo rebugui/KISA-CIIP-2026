@@ -138,7 +138,6 @@ process_item_json() {
                 if (!(verdict in expected)) exit 3
                 if (status != expected[verdict]) exit 4
                 if (operation == "statement") {
-                    if (verdict != "MANUAL") fail()
                     file = ENVIRON["CIIP_ARGV_DIR"] "/statement.json"
                     if ((getline statement < file) != 1) fail()
                     close(file)
@@ -246,15 +245,18 @@ for id in "${items[@]}"; do
     elif final_item "$id" > "$workspace/output" 2>/dev/null; then
         if process_item_json record "$workspace/output" "$workspace" "$id"; then
             IFS= read -r verdict < "$workspace/verdict"
-            if [[ "$verdict" == MANUAL && ! -f "$workspace/eof" ]]; then
+            CIIP_STATEMENT=""
+            if [[ -s "$workspace/statement-$id" ]]; then
+                CIIP_STATEMENT=$(cat "$workspace/statement-$id")
+            elif [[ "$verdict" == MANUAL && ! -f "$workspace/eof" ]]; then
                 ciip_read_statement "[$id] $(cat "$workspace/detail")"
-                if [[ -n "$CIIP_STATEMENT" ]]; then
-                    escape_json_string "$CIIP_STATEMENT" > "$workspace/statement.json"
-                    process_item_json statement "$workspace/output" "$workspace" "$id" > "$workspace/annotated" || exit 1
-                    mv "$workspace/annotated" "$workspace/output"
-                    printf '%s 담당자 진술: %s\n' "$id" "$CIIP_STATEMENT" >> "$workspace/summary"
-                fi
                 (( ! CIIP_INPUT_ENDED )) || : > "$workspace/eof"
+            fi
+            if [[ -n "$CIIP_STATEMENT" ]]; then
+                escape_json_string "$CIIP_STATEMENT" > "$workspace/statement.json"
+                process_item_json statement "$workspace/output" "$workspace" "$id" > "$workspace/annotated" || exit 1
+                mv "$workspace/annotated" "$workspace/output"
+                printf '%s 담당자 진술: %s\n' "$id" "$CIIP_STATEMENT" >> "$workspace/summary"
             fi
             case "$verdict" in
                 GOOD) good=$((good+1)) ;;

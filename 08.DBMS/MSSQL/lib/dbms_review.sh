@@ -46,6 +46,34 @@ dbms_apply_input() {
     done
 }
 
+# Return a document path in the caller's line, or record explicitly selected free text.
+dbms_document_input() {
+    local id="$1" field="$2" directory="$3" CIIP_STATEMENT CIIP_INPUT_ENDED
+    while :; do
+        printf '%s\n' '첫 줄 Enter는 생략합니다. 승인 문서의 절대경로를 입력하거나, 진술을 남기려면 첫 줄에 진술만 입력하세요.' >&2
+        if ! IFS= read -r line; then : > "$directory/eof"; return 1; fi
+        case "$line" in
+            ''|.) return 1 ;;
+            /*)
+                if [[ -f "$line" && ! -L "$line" && -r "$line" ]]; then return 0; fi
+                printf '%s\n' '읽을 수 있는 일반 파일의 절대경로로 같은 자료를 다시 입력하세요.' >&2
+                ;;
+            진술)
+                ciip_read_statement "[$id] $field — 승인 여부는 원본 문서로 확인합니다."
+                if [[ -n "$CIIP_STATEMENT" ]]; then
+                    printf '[%s] %s\n' "$field" "$CIIP_STATEMENT" >> "$directory/statement-$id"
+                fi
+                (( ! CIIP_INPUT_ENDED )) || : > "$directory/eof"
+                return 1 ;;
+            *)
+                printf '%s\n' '이 입력은 승인 문서나 진술로 저장하지 않습니다. 한 줄에 . 을 쓴 뒤 같은 자료를 다시 입력하세요.' >&2
+                while IFS= read -r line; do [[ "$line" != "." ]] || break; done
+                if [[ "$line" != "." ]]; then : > "$directory/eof"; return 1; fi
+                ;;
+        esac
+    done
+}
+
 dbms_collect() {
     local id="$1" directory="$2" field var line bytes complete
     [[ -n "$DBMS_TARGET" ]] || return 0
@@ -55,9 +83,13 @@ dbms_collect() {
         : > "$directory/asked-$field"
         printf '[%s] %s 자료 %s\n' "$id" "$DBMS_TARGET" "$field" >&2
         dbms_input_guide "$id" "$field" >&2
-        printf '%s\n' '첫 줄 Enter는 생략, 파일은 절대경로, 붙여넣기는 한 줄에 . 으로 마칩니다.' >&2
-        if ! IFS= read -r line; then : > "$directory/eof"; return 0; fi
-        [[ -n "$line" && "$line" != "." ]] || continue
+        if dbms_requires_document "$field"; then
+            dbms_document_input "$id" "$field" "$directory" || continue
+        else
+            printf '%s\n' '첫 줄 Enter는 생략, 파일은 절대경로, 붙여넣기는 한 줄에 . 으로 마칩니다.' >&2
+            if ! IFS= read -r line; then : > "$directory/eof"; return 0; fi
+            [[ -n "$line" && "$line" != "." ]] || continue
+        fi
         if [[ "$line" == /* ]]; then
             [[ -f "$line" && ! -L "$line" && -r "$line" ]] || continue
             (ulimit -f 16384; cp -P -- "$line" "$directory/input") 2>/dev/null || {
@@ -67,10 +99,6 @@ dbms_collect() {
                 rm -f -- "$directory/input"; continue
             }
         else
-            if dbms_requires_document "$field"; then
-                printf '%s\n' '기관 승인 및 검토 자료는 대상이 명시된 문서가 필요합니다.' >&2
-                continue
-            fi
             : > "$directory/input"
             complete=1; bytes=0
             while [[ "$line" != "." ]]; do
@@ -94,7 +122,7 @@ dbms_capture() { dbms_record=("$@"); }
 dbms_run() (
     umask 077
     local -a dbms_record=()
-    local scratch
+    local scratch statement=''
     dbms_target
     dbms_check "$@"
     if ! is_runall_mode && [[ "${dbms_record[3]}" == MANUAL ]]; then
@@ -106,6 +134,7 @@ dbms_run() (
         dbms_check "$@"
         if [[ "${dbms_record[3]}" == MANUAL ]]; then
             dbms_collect "$ITEM_ID" "$scratch"
+            if [[ -s "$scratch/statement-$ITEM_ID" ]]; then statement=$(cat "$scratch/statement-$ITEM_ID"); fi
             dbms_apply_input "$ITEM_ID" "$scratch"
             dbms_check "$@"
         fi
@@ -115,6 +144,6 @@ dbms_run() (
     fi
     # Only a named DB can share a history with an earlier inspection on this host.
     if [[ -z "$DBMS_TARGET" ]]; then previous_inspection() { return 0; }; fi
-    save_dual_result "${dbms_record[@]}"
+    save_dual_result "${dbms_record[@]}" "$statement"
     verify_result_saved "$ITEM_ID"
 )

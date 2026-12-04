@@ -338,7 +338,7 @@ EOF
 }
 
 save_dual_result() {
-    local CIIP_STATEMENT="" inspection_id inspection_sequence=1 previous_id="" previous_json=null previous
+    local CIIP_STATEMENT="${13:-}" inspection_id inspection_sequence=1 previous_id="" previous_json=null previous
     inspection_id=$(new_inspection_id) || return 1
     previous=""
     if [[ "${CIIP_HISTORY_UNSCOPED:-0}" != 1 ]]; then
@@ -350,12 +350,12 @@ save_dual_result() {
         previous_json="\"$(escape_json_string "$previous_id")\""
     fi
     LAST_INSPECTION_ID="$inspection_id"
-    if ! is_runall_mode && [[ "$4" == MANUAL ]]; then
+    if ! is_runall_mode && [[ "$4" == MANUAL && -z "$CIIP_STATEMENT" ]]; then
         ciip_read_statement "[$1] $2 — $5"
     fi
     # Run-all 모드: JSON만 stdout로 직접 출력 (변수 할당 없이)
     if is_runall_mode; then
-        if [[ "$4" == MANUAL ]]; then CIIP_STATEMENT="${CIIP_BATCH_STATEMENT:-}"; fi
+        if [[ "$4" == MANUAL && -z "$CIIP_STATEMENT" ]]; then CIIP_STATEMENT="${CIIP_BATCH_STATEMENT:-}"; fi
         save_json_result "$@"
         return $?
     fi
