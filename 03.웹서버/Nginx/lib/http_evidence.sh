@@ -122,15 +122,17 @@ web_header_scan() {
     if ! LC_ALL=C iconv -f UTF-8 -t UTF-8 < "$1" >/dev/null 2>&1 ||
        ! LC_ALL=C tr -d '\000' < "$1" | cmp -s - "$1"; then
         printf '0 1 1\n'
-        return
+        return 1
     fi
     LC_ALL=C awk '
+        function discloses(value) { return value ~ /\/v?[0-9]|(^|[^a-z0-9_])[0-9]+(\.[0-9]+)+([^a-z0-9_]|$)|(^|[^a-z0-9_])(linux|windows|ubuntu|debian|centos|rhel|sunos|solaris|freebsd|aix|libc|x86_64|aarch64)([^a-z0-9_]|$)/ }
+        function runtime(value) { return value ~ /(^|[^a-z0-9_])(jeus|webtob|servlet|jsp|java|php|asp\.net)([^a-z0-9_]|$)/ }
         function reset_block() { status=0; bad=0; leaks=0; unknown=0; proxy=0 }
         NR == 1 { sub(/^\357\273\277/, "") }
         {
             sub(/\r$/, "")
             if (!$0) {
-                if (!status) next
+                if (!status) { extra_blank=1; next }
                 if (bad) incomplete=1
                 else if (!proxy) {
                     exposed+=leaks; incomplete+=unknown
@@ -140,6 +142,8 @@ web_header_scan() {
                 reset_block(); next
             }
             if (!status) {
+                if (extra_blank) incomplete=1
+                extra_blank=0
                 if ($0 ~ /[\001-\010\012-\037\177]/ || $0 !~ /^HTTP\/(1\.[01]|[23](\.0)?) [1-5][0-9][0-9]( |$)/) { bad=1; incomplete=1 }
                 status=$2+0; proxy=(tolower($0) ~ /^http\/1\.[01] 200 connection established[ \t]*$/)
                 next
@@ -149,11 +153,10 @@ web_header_scan() {
             gsub(/^[ \t]+|[ \t]+$/, "",value)
             if (!value) next
             if (name ~ /^(server|x-powered-by|x-aspnet-version|x-aspnetmvc-version|x-runtime-version)$/) {
-                if (name ~ /-version$/ || value ~ /\/v?[0-9]|(^|[^a-z0-9_])[0-9]+(\.[0-9]+)+([^a-z0-9_]|$)|(^|[^a-z0-9_])(linux|windows|ubuntu|debian|centos|rhel|sunos|solaris|freebsd|aix|libc|x86_64|aarch64)([^a-z0-9_]|$)/) leaks++
-                else if (name == "x-powered-by") {
-                    if (value ~ /(^|[^a-z0-9_])(jeus|webtob|servlet|jsp|java|php|asp\.net)([^a-z0-9_]|$)/) leaks++
-                    else unknown++
-                }
+                token_value=value
+                gsub(/[\200-\377]/, "_", token_value)
+                if (name ~ /-version$/ || discloses(token_value) || (name=="x-powered-by" && runtime(token_value))) leaks++
+                else if (discloses(value) || name=="x-powered-by") unknown++
             }
         }
         END { printf "%d %d %d\n", exposed, (!ok || !error_response || incomplete || status || bad) ? 1 : 0, (incomplete || status || bad) ? 1 : 0 }
