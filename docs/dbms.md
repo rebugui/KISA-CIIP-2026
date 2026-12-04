@@ -258,6 +258,8 @@ $env:CIIP_RUN_ALL_ARGUMENTS = '.\mssql-windows-args.json'
 
 ## CUBRID 계정 증적 수집
 
+D-07은 점검할 DB 서버에서 실행하세요. 예를 들어 `CIIP_CUBRID_EVIDENCE_TARGET=target_db bash D07_check.sh`는 `cubrid server status`의 DB명·PID와 Linux 프로세스의 실행 인수·유효 UID를 대조합니다. 지정한 DB가 중지됐거나 원격에 있거나 프로세스 정보를 읽을 수 없으면 수동진단으로 기록합니다. 대상명을 생략하면 현재 호스트에서 보이는 CUBRID 데몬 전체를 점검합니다.
+
 `08.DBMS/CUBRID/` 폴더를 내부 `lib/`와 함께 복사합니다. 로컬 대상명과 승인된 CSQL 계정을 지정하면 전수 실행기가 D-01·02·04·18에 같은 계정 목록을 사용합니다.
 
 ```bash
