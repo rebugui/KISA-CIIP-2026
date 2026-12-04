@@ -300,31 +300,10 @@ verify_result_saved() {
 
 }
 
-run_oracle_sql() {
-    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
-    local port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
-    local service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}"
-    local user="${DBMS_USER:-${ORACLE_USER:-system}}"
-    local password="${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}"
-    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ &&
-       "$port" =~ ^[0-9]{1,5}$ && "$service" =~ ^[A-Za-z0-9_.-]+$ &&
-       "$user" =~ ^[A-Za-z][A-Za-z0-9_$#]*$ && -n "$password" &&
-       "$password" != *'"'* && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
-    (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
-    {
-        printf '%s\n' 'WHENEVER OSERROR EXIT FAILURE' 'WHENEVER SQLERROR EXIT FAILURE' \
-            'SET DEFINE OFF ECHO OFF VERIFY OFF'
-        printf 'CONNECT %s/"%s"@//%s:%s/%s\n' "$user" "$password" "$host" "$port" "$service"
-        cat
-        printf '\nEXIT SUCCESS\n'
-    } | (
-        unset DBMS_PASSWORD ORACLE_PASSWORD
-        exec sqlplus -L -s /nolog 2>/dev/null
-    )
-}
+source "$SCRIPT_DIR/lib/oracle_client.sh" || exit 1
 
 query_patch_version_inventory() {
-    run_oracle_sql <<'ORACLE_SQL'
+    cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 SELECT DISTINCT 'CIIP:D25:VERSION:' || version_full || ':END'
 FROM gv$instance;
@@ -332,7 +311,7 @@ ORACLE_SQL
 }
 
 query_patch_status_inventory() {
-    run_oracle_sql <<'ORACLE_SQL'
+    cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH latest_actions AS (
     SELECT status,
@@ -344,6 +323,12 @@ SELECT 'CIIP:D25:PATCH:' ||
 FROM latest_actions;
 ORACLE_SQL
 }
+
+if [[ $# == 1 && $1 == --print-sql ]]; then
+    query_patch_version_inventory
+    query_patch_status_inventory
+    exit 0
+fi
 
 ITEM_ID="D-25"
 ITEM_NAME="주기적보안패치및벤더권고사항적용"
@@ -361,13 +346,13 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="실행 중인 인스턴스의 전체 빌드 번호를 조회할 수 있는지 확인하세요."
 
-    if output="$(query_patch_version_inventory)"; then
+    if output="$(run_oracle_sql query_patch_version_inventory)"; then
         versions="$(awk '/^CIIP:D25:VERSION:/{print}' <<< "$output")"
         if [[ "$versions" =~ ^CIIP:D25:VERSION:([0-9]+(\.[0-9]+){4}):END$ ]]; then
             version="${BASH_REMATCH[1]}"
             evidence="실행 빌드 ${version}"
             summary="벤더 권고와 대조한 승인 빌드 및 SQL 패치 적용 이력을 확인하세요."
-            if output="$(query_patch_status_inventory)"; then
+            if output="$(run_oracle_sql query_patch_status_inventory)"; then
                 patch="$(awk '/^CIIP:D25:PATCH:/{print}' <<< "$output")"
             else
                 patch=""

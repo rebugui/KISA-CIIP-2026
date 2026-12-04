@@ -300,31 +300,10 @@ verify_result_saved() {
 
 }
 
-run_oracle_sql() {
-    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
-    local port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
-    local service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}"
-    local user="${DBMS_USER:-${ORACLE_USER:-system}}"
-    local password="${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}"
-    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ &&
-       "$port" =~ ^[0-9]{1,5}$ && "$service" =~ ^[A-Za-z0-9_.-]+$ &&
-       "$user" =~ ^[A-Za-z][A-Za-z0-9_$#]*$ && -n "$password" &&
-       "$password" != *'"'* && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
-    (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
-    {
-        printf '%s\n' 'WHENEVER OSERROR EXIT FAILURE' 'WHENEVER SQLERROR EXIT FAILURE' \
-            'SET DEFINE OFF ECHO OFF VERIFY OFF'
-        printf 'CONNECT %s/"%s"@//%s:%s/%s\n' "$user" "$password" "$host" "$port" "$service"
-        cat
-        printf '\nEXIT SUCCESS\n'
-    } | (
-        unset DBMS_PASSWORD ORACLE_PASSWORD
-        exec sqlplus -L -s /nolog 2>/dev/null
-    )
-}
+source "$SCRIPT_DIR/lib/oracle_client.sh" || exit 1
 
 query_audit_access_inventory() {
-    run_oracle_sql <<'ORACLE_SQL'
+    cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH audit_objects AS (
     SELECT DISTINCT owner, object_name
@@ -366,6 +345,11 @@ UNION ALL
 SELECT 'CIIP:D17:ACCOUNT:' || principal || ':END' FROM review_scope;
 ORACLE_SQL
 }
+
+if [[ $# == 1 && $1 == --print-sql ]]; then
+    query_audit_access_inventory
+    exit 0
+fi
 
 # Use a framed catalog export and an operator-approved account list.
 # Optional anchors are separated by newlines when a catalog requires several.
@@ -508,7 +492,7 @@ diagnose() (
     local approval="${CIIP_ORACLE_APPROVED_AUDIT_ACCOUNTS:-}" snapshot
     if [[ -f "$approval" && -r "$approval" ]] && snapshot="$(mktemp)"; then
         trap 'rm -f -- "$snapshot"' EXIT
-        if query_audit_access_inventory > "$snapshot"; then
+        if run_oracle_sql query_audit_access_inventory > "$snapshot"; then
             diagnose_dbms_account_inventory "$snapshot" "$approval" ""
             return
         fi

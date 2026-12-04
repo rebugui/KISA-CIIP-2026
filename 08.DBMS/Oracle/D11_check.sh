@@ -300,31 +300,10 @@ verify_result_saved() {
 
 }
 
-run_oracle_sql() {
-    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
-    local port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
-    local service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}"
-    local user="${DBMS_USER:-${ORACLE_USER:-system}}"
-    local password="${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}"
-    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ &&
-       "$port" =~ ^[0-9]{1,5}$ && "$service" =~ ^[A-Za-z0-9_.-]+$ &&
-       "$user" =~ ^[A-Za-z][A-Za-z0-9_$#]*$ && -n "$password" &&
-       "$password" != *'"'* && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
-    (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
-    {
-        printf '%s\n' 'WHENEVER OSERROR EXIT FAILURE' 'WHENEVER SQLERROR EXIT FAILURE' \
-            'SET DEFINE OFF ECHO OFF VERIFY OFF'
-        printf 'CONNECT %s/"%s"@//%s:%s/%s\n' "$user" "$password" "$host" "$port" "$service"
-        cat
-        printf '\nEXIT SUCCESS\n'
-    } | (
-        unset DBMS_PASSWORD ORACLE_PASSWORD
-        exec sqlplus -L -s /nolog 2>/dev/null
-    )
-}
+source "$SCRIPT_DIR/lib/oracle_client.sh" || exit 1
 
 query_system_object_grants() {
-    run_oracle_sql <<'ORACLE_SQL'
+    cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH dba_grantees AS (
     SELECT grantee
@@ -359,6 +338,11 @@ WHERE (owner = 'SYS' OR table_name LIKE 'DBA!_%' ESCAPE '!')
 ORACLE_SQL
 }
 
+if [[ $# == 1 && $1 == --print-sql ]]; then
+    query_system_object_grants
+    exit 0
+fi
+
 ITEM_ID="D-11"
 ITEM_NAME="DBA 이외의 인가되지 않은 사용자가 시스템 테이블에 접근할 수 없도록 설정"
 SEVERITY="상"
@@ -374,7 +358,7 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 Oracle 서비스의 시스템 객체 권한을 조회할 수 있는지 확인하세요."
 
-    if output="$(query_system_object_grants)"; then
+    if output="$(run_oracle_sql query_system_object_grants)"; then
         count="$(awk '/^CIIP:D11:/{print}' <<< "$output")"
         if [[ "$count" =~ ^CIIP:D11:(0|[1-9][0-9]{0,14}):END$ ]]; then
             count="${BASH_REMATCH[1]}"

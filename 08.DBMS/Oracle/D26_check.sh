@@ -300,31 +300,10 @@ verify_result_saved() {
 
 }
 
-run_oracle_sql() {
-    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
-    local port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
-    local service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}"
-    local user="${DBMS_USER:-${ORACLE_USER:-system}}"
-    local password="${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}"
-    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ &&
-       "$port" =~ ^[0-9]{1,5}$ && "$service" =~ ^[A-Za-z0-9_.-]+$ &&
-       "$user" =~ ^[A-Za-z][A-Za-z0-9_$#]*$ && -n "$password" &&
-       "$password" != *'"'* && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
-    (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
-    {
-        printf '%s\n' 'WHENEVER OSERROR EXIT FAILURE' 'WHENEVER SQLERROR EXIT FAILURE' \
-            'SET DEFINE OFF ECHO OFF VERIFY OFF'
-        printf 'CONNECT %s/"%s"@//%s:%s/%s\n' "$user" "$password" "$host" "$port" "$service"
-        cat
-        printf '\nEXIT SUCCESS\n'
-    } | (
-        unset DBMS_PASSWORD ORACLE_PASSWORD
-        exec sqlplus -L -s /nolog 2>/dev/null
-    )
-}
+source "$SCRIPT_DIR/lib/oracle_client.sh" || exit 1
 
 query_audit_policy_inventory() {
-    run_oracle_sql <<'ORACLE_SQL'
+    cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH enabled AS (
     SELECT DISTINCT p.policy_name, p.audit_option, e.success, e.failure
@@ -348,6 +327,11 @@ FROM enabled;
 ORACLE_SQL
 }
 
+if [[ $# == 1 && $1 == --print-sql ]]; then
+    query_audit_policy_inventory
+    exit 0
+fi
+
 ITEM_ID="D-26"
 ITEM_NAME="DBMS 감사 로깅 점검"
 SEVERITY="중"
@@ -364,7 +348,7 @@ diagnose() {
     local summary="기관의 감사 규칙 목록과 접근·변경·삭제 감사 정책을 확인하세요."
 
     if [[ -f "$baseline" && -r "$baseline" ]] &&
-       output="$(query_audit_policy_inventory)"; then
+       output="$(run_oracle_sql query_audit_policy_inventory)"; then
         if counts="$(awk -v prefix="CIIP:D26:" -v bom=$'\xef\xbb\xbf' '
             FILENAME == ARGV[1] {
                 if (FNR == 1 && index($0, bom) == 1) $0=substr($0, length(bom)+1)

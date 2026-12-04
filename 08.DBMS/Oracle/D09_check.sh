@@ -302,31 +302,10 @@ verify_result_saved() {
 
 }
 
-run_oracle_sql() {
-    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
-    local port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
-    local service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}"
-    local user="${DBMS_USER:-${ORACLE_USER:-system}}"
-    local password="${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}"
-    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ &&
-       "$port" =~ ^[0-9]{1,5}$ && "$service" =~ ^[A-Za-z0-9_.-]+$ &&
-       "$user" =~ ^[A-Za-z][A-Za-z0-9_$#]*$ && -n "$password" &&
-       "$password" != *'"'* && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
-    (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
-    {
-        printf '%s\n' 'WHENEVER OSERROR EXIT FAILURE' 'WHENEVER SQLERROR EXIT FAILURE' \
-            'SET DEFINE OFF ECHO OFF VERIFY OFF'
-        printf 'CONNECT %s/"%s"@//%s:%s/%s\n' "$user" "$password" "$host" "$port" "$service"
-        cat
-        printf '\nEXIT SUCCESS\n'
-    } | (
-        unset DBMS_PASSWORD ORACLE_PASSWORD
-        exec sqlplus -L -s /nolog 2>/dev/null
-    )
-}
+source "$SCRIPT_DIR/lib/oracle_client.sh" || exit 1
 
 query_login_lock_inventory() {
-    run_oracle_sql <<'ORACLE_SQL'
+    cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 -- Resolve per-account DEFAULT resources against the DEFAULT profile.
 WITH profiles AS (
@@ -365,6 +344,11 @@ FROM computed;
 ORACLE_SQL
 }
 
+if [[ $# == 1 && $1 == --print-sql ]]; then
+    query_login_lock_inventory
+    exit 0
+fi
+
 ITEM_ID="D-09"
 ITEM_NAME="일정횟수의로그인실패시이에대한잠금정책설정"
 SEVERITY="중"
@@ -380,7 +364,7 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 Oracle 서비스의 사용자와 프로파일을 조회할 수 있는지 확인하세요."
 
-    if output="$(query_login_lock_inventory)"; then
+    if output="$(run_oracle_sql query_login_lock_inventory)"; then
         stats="$(awk '/^CIIP:D09:/{print}' <<< "$output")"
         if [[ "$stats" =~ ^CIIP:D09:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
             total=$((10#${BASH_REMATCH[1]}))

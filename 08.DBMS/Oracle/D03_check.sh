@@ -301,31 +301,10 @@ verify_result_saved() {
 
 }
 
-run_oracle_sql() {
-    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
-    local port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
-    local service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}"
-    local user="${DBMS_USER:-${ORACLE_USER:-system}}"
-    local password="${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}"
-    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ &&
-       "$port" =~ ^[0-9]{1,5}$ && "$service" =~ ^[A-Za-z0-9_.-]+$ &&
-       "$user" =~ ^[A-Za-z][A-Za-z0-9_$#]*$ && -n "$password" &&
-       "$password" != *'"'* && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
-    (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
-    {
-        printf '%s\n' 'WHENEVER OSERROR EXIT FAILURE' 'WHENEVER SQLERROR EXIT FAILURE' \
-            'SET DEFINE OFF ECHO OFF VERIFY OFF'
-        printf 'CONNECT %s/"%s"@//%s:%s/%s\n' "$user" "$password" "$host" "$port" "$service"
-        cat
-        printf '\nEXIT SUCCESS\n'
-    } | (
-        unset DBMS_PASSWORD ORACLE_PASSWORD
-        exec sqlplus -L -s /nolog 2>/dev/null
-    )
-}
+source "$SCRIPT_DIR/lib/oracle_client.sh" || exit 1
 
 query_password_baseline_inventory() {
-    run_oracle_sql <<'ORACLE_SQL'
+    cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 -- Resolve the effective resources for unlocked password accounts in the target container.
 WITH profile_settings AS (
@@ -354,6 +333,11 @@ SELECT 'CIIP:D03:ACCOUNT:' || USERNAME || ':' || REPLACE(lifetime, ',', '.') || 
 FROM settings;
 ORACLE_SQL
 }
+
+if [[ $# == 1 && $1 == --print-sql ]]; then
+    query_password_baseline_inventory
+    exit 0
+fi
 
 diagnose_dbms_password_baseline() {
     local snapshot="$1" max_days="$2" functions="$3" counts total failed unknown
@@ -441,7 +425,7 @@ diagnose() (
     if [[ "$max_days" =~ ^[1-9][0-9]{0,5}$ && -f "$functions" && -r "$functions" ]] &&
         snapshot="$(mktemp)"; then
         trap 'rm -f -- "$snapshot"' EXIT
-        if query_password_baseline_inventory > "$snapshot"; then
+        if run_oracle_sql query_password_baseline_inventory > "$snapshot"; then
             diagnose_dbms_password_baseline "$snapshot" "$max_days" "$functions"
             return
         fi

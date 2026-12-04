@@ -302,31 +302,10 @@ verify_result_saved() {
 
 }
 
-run_oracle_sql() {
-    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
-    local port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
-    local service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}"
-    local user="${DBMS_USER:-${ORACLE_USER:-system}}"
-    local password="${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}"
-    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ &&
-       "$port" =~ ^[0-9]{1,5}$ && "$service" =~ ^[A-Za-z0-9_.-]+$ &&
-       "$user" =~ ^[A-Za-z][A-Za-z0-9_$#]*$ && -n "$password" &&
-       "$password" != *'"'* && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
-    (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
-    {
-        printf '%s\n' 'WHENEVER OSERROR EXIT FAILURE' 'WHENEVER SQLERROR EXIT FAILURE' \
-            'SET DEFINE OFF ECHO OFF VERIFY OFF'
-        printf 'CONNECT %s/"%s"@//%s:%s/%s\n' "$user" "$password" "$host" "$port" "$service"
-        cat
-        printf '\nEXIT SUCCESS\n'
-    } | (
-        unset DBMS_PASSWORD ORACLE_PASSWORD
-        exec sqlplus -L -s /nolog 2>/dev/null
-    )
-}
+source "$SCRIPT_DIR/lib/oracle_client.sh" || exit 1
 
 query_password_reuse_inventory() {
-    run_oracle_sql <<'ORACLE_SQL'
+    cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 -- Resolve DEFAULT before applying the guide thresholds and Oracle reuse semantics.
 WITH configured_limits AS (
@@ -375,6 +354,11 @@ SELECT 'CIIP:D05:COUNT:' || TRIM(TO_CHAR(COUNT(*))) || ':' ||
 FROM classified;
 ORACLE_SQL
 }
+
+if [[ $# == 1 && $1 == --print-sql ]]; then
+    query_password_reuse_inventory
+    exit 0
+fi
 
 # Validate a read-only account-policy aggregate from the target database.
 
@@ -439,7 +423,7 @@ diagnose() (
     local snapshot
     if snapshot="$(mktemp)"; then
         trap 'rm -f -- "$snapshot"' EXIT
-        if query_password_reuse_inventory > "$snapshot"; then
+        if run_oracle_sql query_password_reuse_inventory > "$snapshot"; then
             diagnose_dbms_password_policy "$snapshot" "이 항목의 비밀번호 재사용 조회문" "비밀번호 재사용 제한"
             return
         fi

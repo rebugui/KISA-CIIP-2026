@@ -380,31 +380,10 @@ diagnose_dbms_account_sharing() {
     verify_result_saved "$ITEM_ID"
 }
 
-run_oracle_sql() {
-    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
-    local port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
-    local service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}"
-    local user="${DBMS_USER:-${ORACLE_USER:-system}}"
-    local password="${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}"
-    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ &&
-       "$port" =~ ^[0-9]{1,5}$ && "$service" =~ ^[A-Za-z0-9_.-]+$ &&
-       "$user" =~ ^[A-Za-z][A-Za-z0-9_$#]*$ && -n "$password" &&
-       "$password" != *'"'* && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
-    (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
-    {
-        printf '%s\n' 'WHENEVER OSERROR EXIT FAILURE' 'WHENEVER SQLERROR EXIT FAILURE' \
-            'SET DEFINE OFF ECHO OFF VERIFY OFF'
-        printf 'CONNECT %s/"%s"@//%s:%s/%s\n' "$user" "$password" "$host" "$port" "$service"
-        cat
-        printf '\nEXIT SUCCESS\n'
-    } | (
-        unset DBMS_PASSWORD ORACLE_PASSWORD
-        exec sqlplus -L -s /nolog 2>/dev/null
-    )
-}
+source "$SCRIPT_DIR/lib/oracle_client.sh" || exit 1
 
 query_account_usage_inventory() {
-    run_oracle_sql <<'ORACLE_SQL'
+    cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 -- Run with visibility of DBA_USERS in the target Oracle service.
 WITH accounts AS (
@@ -417,6 +396,11 @@ UNION ALL
 SELECT 'CIIP:D02:ACCOUNT:' || USERNAME || ':END' FROM accounts;
 ORACLE_SQL
 }
+
+if [[ $# == 1 && $1 == --print-sql ]]; then
+    query_account_usage_inventory
+    exit 0
+fi
 
 ITEM_ID="D-06"
 ITEM_NAME="DB 사용자 계정의 개별적 부여 및 사용"
@@ -434,7 +418,7 @@ diagnose() (
     local usage="${CIIP_ORACLE_ACCOUNT_USAGE_EVIDENCE:-}" snapshot
     if [[ -f "$usage" && -r "$usage" ]] && snapshot="$(mktemp)"; then
         trap 'rm -f -- "$snapshot"' EXIT
-        if query_account_usage_inventory > "$snapshot"; then
+        if run_oracle_sql query_account_usage_inventory > "$snapshot"; then
             diagnose_dbms_account_sharing "$snapshot" "$usage" ""
             return
         fi

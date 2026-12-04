@@ -300,31 +300,10 @@ verify_result_saved() {
 
 }
 
-run_oracle_sql() {
-    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
-    local port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
-    local service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}"
-    local user="${DBMS_USER:-${ORACLE_USER:-system}}"
-    local password="${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}"
-    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ &&
-       "$port" =~ ^[0-9]{1,5}$ && "$service" =~ ^[A-Za-z0-9_.-]+$ &&
-       "$user" =~ ^[A-Za-z][A-Za-z0-9_$#]*$ && -n "$password" &&
-       "$password" != *'"'* && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
-    (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
-    {
-        printf '%s\n' 'WHENEVER OSERROR EXIT FAILURE' 'WHENEVER SQLERROR EXIT FAILURE' \
-            'SET DEFINE OFF ECHO OFF VERIFY OFF'
-        printf 'CONNECT %s/"%s"@//%s:%s/%s\n' "$user" "$password" "$host" "$port" "$service"
-        cat
-        printf '\nEXIT SUCCESS\n'
-    } | (
-        unset DBMS_PASSWORD ORACLE_PASSWORD
-        exec sqlplus -L -s /nolog 2>/dev/null
-    )
-}
+source "$SCRIPT_DIR/lib/oracle_client.sh" || exit 1
 
 query_critical_file_inventory() {
-    run_oracle_sql <<'ORACLE_SQL'
+    cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH files AS (
     SELECT 'REDO' AS kind, member AS path FROM v$logfile
@@ -342,6 +321,11 @@ UNION ALL
 SELECT 'CIIP:D14:FILE:' || kind || ':' || path || ':END' FROM files;
 ORACLE_SQL
 }
+
+if [[ $# == 1 && $1 == --print-sql ]]; then
+    query_critical_file_inventory
+    exit 0
+fi
 
 # Inspect a path and its lexical and resolved parent directories.
 # Caller provides the trusted Oracle owner, path list and counters.
@@ -417,7 +401,7 @@ diagnose() {
                 check_path "$path"
             fi
         done
-        if host="$(hostname)" && output="$(query_critical_file_inventory)" &&
+        if host="$(hostname)" && output="$(run_oracle_sql query_critical_file_inventory)" &&
            [[ -n "$host" && "$(awk '/^CIIP:D14:HOST:/{print}' <<< "$output")" == "CIIP:D14:HOST:${host}:END" ]]; then
             while IFS= read -r line; do
                 if [[ "$line" =~ ^CIIP:D14:COUNT:([0-9]{1,9}):END$ && -z "$expected" ]]; then
