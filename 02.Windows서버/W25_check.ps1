@@ -33,53 +33,63 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check DNS Zone Transfer settings
+$commandExecuted = 'Get-Service; Get-DnsServerZone; Get-DnsServerZoneTransferPolicy'
+$evidence = @()
+$openTransfer = $false
+$unknown = $false
 try {
-    Import-Module DnsServer -ErrorAction SilentlyContinue
-
-    if (Get-Command Get-DnsServerZone -ErrorAction SilentlyContinue) {
-        $zones = Get-DnsServerZone -ErrorAction SilentlyContinue | Where-Object { $_.ZoneType -eq 'Primary' -and $_.IsDsIntegrated -eq $false }
-        $hasInsecureTransfer = $false
-        $zoneDetails = @()
-
+    $service = Get-Service -Name 'DN[S]' -ErrorAction Stop
+    if (-not $service -or $service.Status -eq 'Stopped') {
+        $evidence += 'DNS 서비스 미설치 또는 중지'
+    } elseif ($service.Status -eq 'Running') {
+        Import-Module DnsServer -ErrorAction Stop
+        $zones = @(Get-DnsServerZone -ErrorAction Stop)
+        $serverPolicies = @(Get-DnsServerZoneTransferPolicy -ErrorAction Stop)
         foreach ($zone in $zones) {
-            $secZone = Get-DnsServerZoneTransferPolicy -ZoneName $zone.ZoneName -ErrorAction SilentlyContinue
-
-            if (-not $secZone -or $secZone.TransferType -eq 'Any') {
-                $hasInsecureTransfer = $true
-                $transferType = if ($secZone) { $secZone.TransferType } else { "Not configured (defaults to Any)" }
-                $zoneDetails += "$($zone.ZoneName): $transferType"
+            if ($zone.ZoneType -in @('Forwarder', 'Stub', 'Cache')) { continue }
+            try {
+                if (-not $zone.ZoneName -or $zone.ZoneType -notin @('Primary', 'Secondary')) {
+                    throw '영역 종류 확인 필요'
+                }
+                $detail = Get-DnsServerZone -Name $zone.ZoneName -ErrorAction Stop
+                $policies = @(Get-DnsServerZoneTransferPolicy -ZoneName $zone.ZoneName -ErrorAction Stop)
+                $mode = [string]$detail.SecureSecondaries
+                $evidence += "$($zone.ZoneName) SecureSecondaries=$mode"
+                if ($serverPolicies.Count -or $policies.Count) {
+                    $unknown = $true
+                    $evidence += '사용자 정의 전송 정책의 적용 범위 확인 필요'
+                } elseif ($mode -eq 'TransferAnyServer') {
+                    $openTransfer = $true
+                } elseif ($mode -notin @('NoTransfer', 'TransferToZoneNameServer', 'TransferToSecureServers')) {
+                    $unknown = $true
+                }
+            } catch {
+                $unknown = $true
+                $evidence += "$($zone.ZoneName) 확인 필요: $_"
             }
         }
-
-        if ($hasInsecureTransfer) {
-            $finalResult = "VULNERABLE"
-            $summary = "하나 이상의 DNS Zone에서 모든 호스트로 Zone Transfer 허용"
-            $status = "취약"
-            $commandOutput = $zoneDetails -join '; '
-        } else {
-            $finalResult = "GOOD"
-            $summary = "DNS Zone Transfer가 제한됨 (특정 서버로만 허용)"
-            $status = "양호"
-            $primaryZoneCount = ($zones | Measure-Object).Count
-            $commandOutput = if ($primaryZoneCount -gt 0) { "All $primaryZoneCount primary non-AD zones have secure transfer policies" } else { "No primary non-AD integrated zones found" }
-        }
+        $evidence += "조회한 영역 수: $($zones.Count)"
     } else {
-        $finalResult = "GOOD"
-        $summary = "DNS Server 역할이 설치되지 않음"
-        $status = "양호"
-        $commandOutput = "DNS Server role not installed or module not available"
+        throw "DNS 서비스 상태 확인 필요: $($service.Status)"
     }
-
-    $commandExecuted = "Get-DnsServerZone | Get-DnsServerZoneTransferPolicy"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-DnsServerZone | Get-DnsServerZoneTransferPolicy"
-    $commandOutput = "진단 실패: $_"
+    $unknown = $true
+    $evidence += "DNS 구성 조회 실패: $_"
 }
+if ($openTransfer) {
+    $finalResult = 'VULNERABLE'
+    $summary = '모든 서버로 영역 전송을 허용하는 DNS 영역이 있습니다.'
+    $status = '취약'
+} elseif ($unknown) {
+    $finalResult = 'MANUAL'
+    $summary = 'DNS 서비스 및 영역 전송 정책을 확인하십시오.'
+    $status = '수동진단'
+} else {
+    $finalResult = 'GOOD'
+    $summary = 'DNS 서비스가 비활성이거나 제한 없이 전송을 허용하는 영역이 없습니다.'
+    $status = '양호'
+}
+$commandOutput = $evidence -join "`n"
 
 # 2. lib를 통한 결과 저장
 $purpose = "DNSZoneTransfer 차단 설정을 적용하여 도메인 정보의 불법 외부 유출을 방지하기 위함"
