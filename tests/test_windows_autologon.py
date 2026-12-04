@@ -42,3 +42,38 @@ class AutoLogonTests(unittest.TestCase):
             "absent GOOD", "0 GOOD", "1 VULNERABLE", "2 MANUAL", "empty MANUAL",
             "dword MANUAL", "denied MANUAL",
         ])
+
+
+@unittest.skipUnless(shutil.which("pwsh"), "PowerShell is required")
+class PcAutoLogonTests(unittest.TestCase):
+    def test_registry_evidence_and_read_failure(self):
+        script = SCRIPT.parents[1] / "07.PC/P12_check.ps1"
+        harness = r"""
+$env:PC_RUNALL_MODE = '1'
+function Get-Item {
+    if ($case -eq 'denied') { throw 'access denied' }
+    $key = [pscustomobject]@{}
+    $key | Add-Member ScriptMethod GetValue {
+        param($name, $default, $options)
+        if ($name -ne 'AutoAdminLogon') { throw 'unexpected registry value' }
+        switch ($case) {
+            'absent' { return $null }
+            'dword' { return [int]1 }
+            default { return $case }
+        }
+    }
+    return $key
+}
+foreach ($case in 'absent','0','1','2','dword','denied') {
+    $record = (& $env:CIIP_SCRIPT 6>$null) | ConvertFrom-Json
+    "$case $($record.item_id) $($record.final_result)"
+}
+"""
+        run = subprocess.run(
+            [shutil.which("pwsh"), "-NoProfile", "-Command", harness], check=True,
+            capture_output=True, text=True, timeout=30, env=dict(os.environ, CIIP_SCRIPT=str(script)),
+        )
+        self.assertEqual(run.stdout.splitlines(), [
+            "absent PC-12 GOOD", "0 PC-12 GOOD", "1 PC-12 VULNERABLE",
+            "2 PC-12 MANUAL", "dword PC-12 MANUAL", "denied PC-12 MANUAL",
+        ])
