@@ -4,7 +4,10 @@ source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
 
 if [[ $# == 1 && "$1" == --print-evidence-sql ]]; then
     case "${BASH_SOURCE[1]##*/}" in
-        D07_check.sh|D12_check.sh|D14_check.sh|D15_check.sh|D16_check.sh|D19_check.sh|D20_check.sh|D22_check.sh|D23_check.sh|D24_check.sh)
+        D07_check.sh)
+            printf '%s\n' 'D-07은 실행 중인 SQL 연결과 로컬 OS 프로세스 증적을 함께 사용합니다. 별도 DBA 세션 제출용 SQL은 제공하지 않습니다.' >&2
+            exit 2 ;;
+        D12_check.sh|D14_check.sh|D15_check.sh|D16_check.sh|D19_check.sh|D20_check.sh|D22_check.sh|D23_check.sh|D24_check.sh)
             printf '%s\n' '이 항목은 SQL 조회를 사용하지 않습니다.' >&2
             exit 2 ;;
     esac

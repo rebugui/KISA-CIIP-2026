@@ -61,6 +61,8 @@ unset DB_PASSWORD
 
 `DB_PORT`를 지정하면 `DB_HOST=localhost`에서도 해당 포트에 TCP로 연결합니다. Unix 기본 소켓으로 진단하려면 `DB_HOST=localhost`로 설정하고 `DB_PORT`를 지정하지 않습니다.
 
+MySQL D-07은 실행 중인 인스턴스와 같은 Linux PID 공간에서 점검합니다. TCP는 `DB_HOST`와 `DB_PORT`를, Unix 소켓은 `DB_HOST=localhost`와 `MYSQL_UNIX_PORT`를 지정합니다. 연결한 DB의 `performance_schema.threads`에서 메인 스레드의 OS ID를 조회하고, 서버 UUID와 로컬 데이터 디렉터리의 `auto.cnf`, PID 파일과 실제 유효 UID를 대조합니다. 해당 자료를 읽을 수 없거나 별도 DBA 제출본만 있으면 수동진단입니다. 대상을 지정하지 않으면 호스트에 보이는 데몬을 점검합니다. [MySQL 스레드 테이블](https://dev.mysql.com/doc/refman/8.4/en/performance-schema-threads-table.html)
+
 MySQL 계정 및 권한 점검에는 대상 인스턴스의 전체 카탈로그를 조회할 수 있는 승인된 계정을 사용합니다. 승인 목록은 `D-02`의 `CIIP_MYSQL_APPROVED_ACCOUNTS`, `D-11`의 `CIIP_MYSQL_SYSTEM_TABLE_APPROVED_ADMINS`, `D-21`의 `CIIP_MYSQL_GRANT_OPTION_APPROVED_ADMINS`에 지정합니다. 각 파일에는 `사용자@호스트`를 한 줄에 하나씩 기록합니다. `D-04`의 `CIIP_MYSQL_APPROVED_ADMIN_GRANTS`에는 `사용자@호스트|SYSTEM:ADMIN`을 사용합니다.
 
 `D-03`의 기관 정책 기준은 `CIIP_MYSQL_PASSWORD_MAX_DAYS`와 `CIIP_MYSQL_PASSWORD_MIN_LENGTH`로 지정합니다. `D-06`의 `CIIP_MYSQL_ACCOUNT_USAGE_EVIDENCE`에는 실제 로그인 증적에서 확인한 `사용자@호스트<TAB>사용유형`을 기록합니다. 사용 유형은 `INDIVIDUAL`, `SHARED`, `NON_INTERACTIVE`, `UNKNOWN`입니다. 증적이 필요한 항목은 해당 자료를 제공해야 양호 또는 취약을 확정할 수 있습니다.

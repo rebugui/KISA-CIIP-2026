@@ -107,6 +107,72 @@ diagnose_dbms_service_account() {
 }
 
 
+mysql_instance_owner() {
+    local host="${DB_HOST:-localhost}" port="${DB_PORT:-3306}" socket="${MYSQL_UNIX_PORT:-}"
+    local -a options=(--raw --skip-reconnect)
+    local query rows uuid pid pid_file data_dir server_port server_socket end local_uuid owner tcp=0
+    [[ -n "${DB_HOST:-}" || -z "${MYSQL_HOST:-}" || "$MYSQL_HOST" == localhost ]] || return 1
+    [[ -n "${DB_PORT:-}" || -z "${MYSQL_TCP_PORT:-}" || "$MYSQL_TCP_PORT" == 3306 ]] || return 1
+    if [[ -n "${DB_PORT:-}" || "$host" != localhost ]]; then
+        [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || return 1
+        tcp=1
+        options+=(--protocol=TCP)
+    else
+        options+=(--protocol=SOCKET)
+        if [[ -n "$socket" ]]; then
+            [[ "$socket" == /* && -S "$socket" ]] || return 1
+            options+=(--socket="$socket")
+        fi
+    fi
+    query="SELECT LOWER(@@server_uuid),THREAD_OS_ID,@@pid_file,@@datadir,@@port,@@socket,'END'
+           FROM performance_schema.threads
+           WHERE NAME='thread/sql/main' AND @@version_compile_os LIKE 'Linux%'
+           AND CONCAT(@@pid_file,@@datadir,@@socket) NOT REGEXP '[[:cntrl:]]'"
+    rows=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" "${options[@]}" -e "$query" </dev/null 2>/dev/null) || return 1
+    [[ -n "$rows" && "$rows" != *$'\n'* ]] || return 1
+    IFS=$'\t' read -r uuid pid pid_file data_dir server_port server_socket end <<< "$rows"
+    mysql_valid_uuid "$uuid" && [[ "$end" == END && "$pid" =~ ^[1-9][0-9]*$ &&
+        "$data_dir" == /* && "$pid_file" == /* ]] || return 1
+    if [[ -n "${CIIP_MYSQL_SERVER_UUID:-}" ]]; then
+        [[ "$uuid" == "$(printf '%s' "$CIIP_MYSQL_SERVER_UUID" | tr 'A-F' 'a-f')" ]] || return 1
+    fi
+    if (( tcp )); then
+        [[ "$server_port" == "$port" ]] || return 1
+    elif [[ -n "$socket" ]]; then
+        [[ "$socket" -ef "$server_socket" ]] || return 1
+    fi
+    [[ -f "$pid_file" && ! -L "$pid_file" && "$(cat "$pid_file" 2>/dev/null)" == "$pid" ]] || return 1
+    [[ -f "$data_dir/auto.cnf" && ! -L "$data_dir/auto.cnf" ]] || return 1
+    local_uuid=$(LC_ALL=C awk -F= '
+        /^\[/ { auto=($0=="[auto]"); next }
+        $1=="server-uuid" { if (!auto || NF!=2) bad=1; count++; uuid=tolower($2) }
+        END { if (bad || count!=1) exit 1; print uuid }
+    ' "$data_dir/auto.cnf" 2>/dev/null) || return 1
+    [[ "$uuid" == "$local_uuid" ]] || return 1
+    owner=$(LC_ALL=C awk -v pid="$pid" '
+        $1=="Tgid:" { tgid=$2 } $1=="Name:" { name=$2 }
+        $1=="State:" { state=$2 } $1=="Uid:" { uid=$3 }
+        END { if (tgid!=pid || name!~/^(mysqld|mariadbd)$/ || state!~/^[A-WY]$/ || uid!~/^[0-9]+$/) exit 1; print uid }
+    ' "/proc/$pid/status" 2>/dev/null) || return 1
+    printf 'server_uuid=%s, mysqld PID=%s, effective UID=%s\n' "$uuid" "$pid" "$owner"
+}
+
+diagnose_mysql_instance_owner() {
+    local evidence="" result=MANUAL status=수동진단
+    local summary="대상 DB의 실제 연결, 서버 UUID, 로컬 서비스 PID와 유효 UID를 함께 확인해야 합니다."
+    if evidence=$(mysql_instance_owner); then
+        if [[ "$evidence" == *" effective UID=0" ]]; then
+            result=VULNERABLE; status=취약; summary="대상 MySQL 서버가 root 계정으로 실행 중입니다."
+        else
+            result=GOOD; status=양호; summary="대상 MySQL 서버가 root 이외의 계정으로 실행 중입니다."
+        fi
+    fi
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "MySQL thread/sql/main THREAD_OS_ID, server_uuid, auto.cnf·PID 파일 및 Linux /proc/PID/status" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
+}
+
 ITEM_ID="D-07"
 ITEM_NAME="root권한으로서비스구동제한"
 SEVERITY="중"
@@ -120,4 +186,8 @@ GUIDELINE_REMEDIATION="DBMS 구동 계정 변경"
 source "$SCRIPT_DIR/lib/local_host.sh" || exit 1
 catalog_require_server_host "${DB_HOST:-localhost}" "DB 서비스 프로세스의 이름과 실제 실행 UID"
 
-diagnose_dbms_service_account MySQL mysqld mariadbd
+if [[ -n "${DB_HOST:-}${DB_PORT:-}${MYSQL_UNIX_PORT:-}${MYSQL_TCP_PORT:-}${MYSQL_HOST:-}${CIIP_MYSQL_SERVER_UUID:-}" ]]; then
+    diagnose_mysql_instance_owner
+else
+    diagnose_dbms_service_account MySQL mysqld mariadbd
+fi
