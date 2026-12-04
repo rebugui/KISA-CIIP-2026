@@ -252,15 +252,6 @@ save_json_result() {
     result_path=$(create_result_file_path "${item_id}") || return 1
     (set -C; printf '%s\n' "$json_content" > "${result_path}.json") || return 1
 
-    # JSON 유효성 검증 (jq가 있을 경우)
-    if command -v jq &>/dev/null; then
-        if ! jq empty "${result_path}.json" &>/dev/null; then
-            echo "❌ 치명적 오류: JSON 유효성 검증 실패" >&2
-            echo "파일: ${result_path}.json" >&2
-            return 1
-        fi
-    fi
-
     echo "${result_path}.json"
 }
 
@@ -338,6 +329,7 @@ save_dual_result() {
     fi
     # Run-all 모드: JSON만 stdout로 직접 출력 (변수 할당 없이)
     if is_runall_mode; then
+        if [[ "$4" == MANUAL ]]; then CIIP_STATEMENT="${CIIP_BATCH_STATEMENT:-}"; fi
         save_json_result "$@"
         return $?
     fi

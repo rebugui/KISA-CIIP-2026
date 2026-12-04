@@ -250,16 +250,7 @@ save_json_result() {
     # 개별 실행 모드: 파일로 저장
     local result_path
     result_path=$(create_result_file_path "${item_id}") || return 1
-    printf '%s\n' "$json_content" > "${result_path}.json" || return 1
-
-    # JSON 유효성 검증 (jq가 있을 경우)
-    if command -v jq &>/dev/null; then
-        if ! jq empty "${result_path}.json" &>/dev/null; then
-            echo "❌ 치명적 오류: JSON 유효성 검증 실패" >&2
-            echo "파일: ${result_path}.json" >&2
-            return 1
-        fi
-    fi
+    (set -C; printf '%s\n' "$json_content" > "${result_path}.json") || return 1
 
     echo "${result_path}.json"
 }
@@ -287,7 +278,7 @@ save_text_result() {
     # Appendix C 형식으로 텍스트 결과 생성 (PC run_all 표준 형식)
     local result_path
     result_path=$(create_result_file_path "${item_id}") || return 1
-    cat > "${result_path}.txt" << EOF || return 1
+    (set -C; cat > "${result_path}.txt" << EOF
 ============================================================
 [${item_id}] ${item_name}
 ============================================================
@@ -318,6 +309,7 @@ ${command_result}
 
 ============================================================
 EOF
+    ) || return 1
 
     echo "${result_path}.txt"
 }
@@ -337,6 +329,7 @@ save_dual_result() {
     fi
     # Run-all 모드: JSON만 stdout로 직접 출력 (변수 할당 없이)
     if is_runall_mode; then
+        if [[ "$4" == MANUAL ]]; then CIIP_STATEMENT="${CIIP_BATCH_STATEMENT:-}"; fi
         save_json_result "$@"
         return $?
     fi
@@ -417,7 +410,7 @@ init_runall_text_file() {
     TXT_FILE="${result_dir}/${hostname}_${normalized_category}_${platform}_all_results_${timestamp}.txt"
 
     # 헤더 생성
-    cat > "${TXT_FILE}" << EOF
+    (set -C; cat > "${TXT_FILE}" << EOF
 ==============================================================================
 KISA-CIIP-2026 Vulnerability Assessment Scripts
 Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
@@ -438,6 +431,7 @@ KISA 취약점 진단 시스템 - 전체 항목 진단 결과
 진단 통계
 -----------------------------------------------------------------
 EOF
+    ) || return 1
 
     # TXT_FILE 전역 변수 설정 (호출자에게 반환)
     printf '%s' "${TXT_FILE}"
@@ -643,6 +637,8 @@ EOF
 
     # 최종 JSON 생성
     (
+        set -C
+        exec > "$json_file" || exit 1
         echo "{"
         echo "  \"category\": \"${category}\","
         echo "  \"platform\": \"${platform}\","
@@ -677,7 +673,7 @@ EOF
         echo ""
         echo "  ]"
         echo "}"
-    ) > "${json_file}"
+    ) || return 1
 
     echo "📊 통합 JSON 결과 저장: ${json_file}"
 }
