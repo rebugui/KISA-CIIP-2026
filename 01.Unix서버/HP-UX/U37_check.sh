@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -46,101 +45,13 @@ GUIDELINE_REMEDIATION="crontab 및 at 명령어 파일 권한 750 이하,cron �
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_schedule_permissions.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_unix_schedule_permissions /usr/bin /var/adm/cron /etc/cron.d /var/spool/cron/crontabs /var/spool/cron/atjobs \
+        /etc/crontab /etc/cron.allow /etc/cron.deny /etc/at.allow /etc/at.deny
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # crontab 파일 권한 확인
-    local crontab_files=(
-        "/etc/crontab"
-        "/etc/cron.deny"
-        "/etc/cron.allow"
-        "/etc/at.deny"
-        "/etc/at.allow"
-    )
-
-    local is_secure=true
-    local issues=()
-    local file_info=""
-
-    for file in "${crontab_files[@]}"; do
-        if [ -f "$file" ]; then
-            local perms=$(perl -e '@stat=stat("'$file'"); printf "%04o\n", $stat[2] & 07777' 2>/dev/null || echo "0000")
-            local owner=$(perl -e '@stat=lstat("'$file'"); $uid=$stat[4]; $user=getpwuid($uid); print "$user"' 2>/dev/null || echo "unknown")
-
-            file_info="${file_info}${file}: 권한=${perms}, 소유자=${owner}${newline}"
-
-            # /etc/crontab, cron.deny, at.deny는 600 이하 권장
-            if [[ "$file" =~ (crontab|cron.deny|at.deny)$ ]]; then
-                if [ "$perms" != "0600" ] && [ "$perms" != "0400" ]; then
-                    is_secure=false
-                    issues+=("${file} 권한=${perms} (600 권장)")
-                fi
-                # root 소유여부 확인
-                if [ "$owner" != "root" ]; then
-                    is_secure=false
-                    issues+=("${file} 소유자=${owner} (root여야 함)")
-                fi
-            fi
-
-            # cron.allow, at.allow는 600 권장
-            if [[ "$file" =~ (cron.allow|at.allow)$ ]]; then
-                if [ "$perms" != "0600" ] && [ "$perms" != "0400" ]; then
-                    is_secure=false
-                    issues+=("${file} 권한=${perms} (600 권장)")
-                fi
-                if [ "$owner" != "root" ]; then
-                    is_secure=false
-                    issues+=("${file} 소유자=${owner} (root여야 함)")
-                fi
-            fi
-        fi
-    done || true
-
-    # /etc/cron.d 디렉토리 내 파일 권한 확인
-    if [ -d /etc/cron.d ]; then
-        file_info="${file_info}${newline}/etc/cron.d 디렉토리 파일:${newline}"
-        while IFS= read -r -d '' file; do
-            local perms=$(perl -e '@stat=stat("'$file'"); printf "%04o\n", $stat[2] & 07777' 2>/dev/null || echo "0000")
-            local owner=$(perl -e '@stat=lstat("'$file'"); $uid=$stat[4]; $user=getpwuid($uid); print "$user"' 2>/dev/null || echo "unknown")
-            file_info="${file_info}  $(basename "$file"): ${perms}, ${owner}${newline}"
-
-            if [ "$perms" != "0600" ] && [ "$perms" != "0400" ]; then
-                is_secure=false
-                issues+=("cron.d/$(basename "$file") 권한=${perms}")
-            fi
-        done < <(find /etc/cron.d -type f -print0 2>/dev/null) || true
-    fi
-
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="crontab 관련 파일 권한 적절함"
-        command_result="${file_info}"
-        command_executed="stat -c '%a %U' /etc/crontab /etc/cron.deny /etc/cron.allow /etc/at.deny /etc/at.allow 2>/dev/null"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="crontab 파일 권한 미흡: ${issues[*]}"
-        command_result="${file_info}"
-        command_executed="stat -c '%a %U' /etc/crontab /etc/cron.deny /etc/cron.allow 2>/dev/null; find /etc/cron.d -type f -exec stat -c '%n %a %U' {} \\;"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -47,98 +47,54 @@ GUIDELINE_REMEDIATION="불필요한 SUID,SGID 권한 또는 해당 파일 제거
 
 # 진단 수행
 diagnose() {
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="지정한 범위의 특수 권한 비트를 모두 확인할 수 없습니다."
+    local command_result="" counts root complete=true
+    local command_executed="find -xdev -type f로 SUID, SGID, sticky 비트 집계"
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # 중요 시스템 설정 파일의 SUID/SGID 및 권한 점검
-
-    local config_dirs="/etc /usr/bin /usr/sbin /usr/local/bin /usr/local/sbin"
-    local world_writable_files=""
-    local ww_count=0
-    local details=""
-
-    # world-writable 파일 검색 (일반 사용자 쓰기 권한) - 실제 명령어 결과 저장
-    local raw_find_output=""
-    for dir in $config_dirs; do
-        if [ -d "$dir" ]; then
-            local dir_output=$(find "$dir" -perm -2 -type f 2>/dev/null | head -20 || true)
-            if [ -n "$dir_output" ]; then
-                raw_find_output="${raw_find_output}${dir_output}"$'\n'
-            fi
-            while IFS= read -r file; do
-                if [ -n "$file" ]; then
-                    ((ww_count++)) || true
-                    local perms=$(stat -c "%a" "$file" 2>/dev/null)
-                    local owner=$(stat -c "%U:%G" "$file" 2>/dev/null)
-
-                    world_writable_files="${world_writable_files}${file} (권한: ${perms}, 소유자: ${owner}), "
-                fi
-            done <<< "$dir_output" || true
+    local -a roots=()
+    if (( $# == 0 )); then
+        roots=(/)
+    fi
+    for root in "$@"; do
+        if [[ "$root" == /* && -d "$root" && ! -L "${root%/}" ]]; then
+            roots+=("$root")
+        else
+            complete=false
         fi
-    done || true
-
-    # 추가: 중요 설정 파일의 권한 확인 - 실제 명령어 결과 저장
-    local important_files="/etc/passwd /etc/shadow /etc/group /etc/gshadow /etc/hosts /etc/services /etc/inetd.conf /etc/rsyslog.conf"
-    local important_vulnerable=""
-    local important_count=0
-    local raw_important_output=""
-
-    for file in $important_files; do
-        if [ -f "$file" ]; then
-            local perms=$(stat -c "%a" "$file" 2>/dev/null)
-            local owner=$(stat -c "%U:%G" "$file" 2>/dev/null)
-            raw_important_output="${raw_important_output}${file}: ${perms} ${owner}"$'\n'
-
-            # world-writable 확인 (마지막 숫자가 7, 6, 3, 2인 경우)
-            local last_char="${perms: -1}"
-
-            if [ "$last_char" = "7" ] || [ "$last_char" = "6" ] || [ "$last_char" = "3" ] || [ "$last_char" = "2" ]; then
-                ((important_count++)) || true
-                important_vulnerable="${important_vulnerable}${file} (권한: ${perms}), "
-            fi
-        fi
-    done || true
-
-    # 결과 판정
-    if [ "$ww_count" -eq 0 ] && [ "$important_count" -eq 0 ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="world-writable 설정 파일 없음, 중요 설정 파일 보안 양호"
-        command_result="[Command: find world-writable files]${newline}${raw_find_output}${newline}${newline}[Command: Check important files]${newline}${raw_important_output}"
-        command_executed="find /etc /usr/bin /usr/sbin -perm -2 -type f 2>/dev/null; stat -c '%a:%U:%G' /etc/passwd /etc/shadow /etc/group"
+    done
+    if (( ${#roots[@]} )); then
+        counts="$(find -H "${roots[@]}" -xdev -type f -perm /7000 -printf '%m\n' 2>/dev/null |
+        awk '
+            /^[0-7][0-7][0-7][0-7]$/ {
+                special=substr($0,1,1)
+                if (special ~ /[4567]/) suid++
+                if (special ~ /[2367]/) sgid++
+                if (special ~ /[1357]/) sticky++
+                next
+            }
+            { invalid++ }
+            END { printf "%d:%d:%d:%d", suid, sgid, sticky, invalid }
+        ')" || complete=false
     else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        details=""
-
-        if [ "$ww_count" -gt 0 ]; then
-            details="${details}world-writable 파일 ${ww_count}개 발견: ${world_writable_files%, }. "
+        counts=""
+    fi
+    if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        local suid="${BASH_REMATCH[1]}" sgid="${BASH_REMATCH[2]}"
+        local sticky="${BASH_REMATCH[3]}" invalid="${BASH_REMATCH[4]}"
+        command_result="검색 경로 ${#roots[@]}개, 일반 파일 SUID ${suid}건, SGID ${sgid}건, sticky ${sticky}건, 검색 완료 ${complete}"
+        if [[ "$complete" == true ]] && (( invalid == 0 )); then
+            if (( suid + sgid + sticky == 0 )); then
+                diagnosis_result="GOOD"
+                status="양호"
+                inspection_summary="검색 범위의 일반 파일에 특수 권한 비트가 없습니다."
+            else
+                inspection_summary="특수 권한 비트가 설정된 파일의 업무상 필요 여부를 기관 승인 목록과 대조하세요."
+            fi
         fi
-
-        if [ "$important_count" -gt 0 ]; then
-            details="${details}중요 설정 파일 취약 ${important_count}개: ${important_vulnerable%, }. "
-        fi
-
-        inspection_summary="취약: ${details}"
-        command_result="[Command: find world-writable files]${newline}${raw_find_output}${newline}${newline}[Command: Check important files]${newline}${raw_important_output}"
-        command_executed="find /etc /usr/bin /usr/sbin -perm -2 -type f 2>/dev/null; stat -c '%a:%U:%G' /etc/passwd /etc/shadow /etc/group"
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \
@@ -172,7 +128,7 @@ main() {
     check_disk_space
 
     # 진단 수행
-    diagnose
+    diagnose "$@"
 
     # 진단 완료 표시
     show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"

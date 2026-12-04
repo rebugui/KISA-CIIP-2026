@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -47,136 +46,83 @@ GUIDELINE_REMEDIATION="SHA-2 이상의 안전한 비밀번호 암호화 알고�
 
 # 진단 수행
 diagnose() {
+    local policy="${CIIP_SOLARIS_CRYPT_POLICY_FILE:-/etc/security/policy.conf}"
+    local service="svc:/system/account-policy:default"
+    local source="$policy" state="" stencil="" settings="" default="" allowed=""
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="기본 비밀번호 암호화 알고리즘 및 허용 목록을 확인하세요."
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # SHA512 또는更强 알고리즘 확인
-
-    local is_secure=false
-    local details=""
-    local encrypt_method=""
-    local pam_algorithm=""
-
-    # 1) /etc/default/passwd 확인 (Solaris uses CRYPT_ALGORITHM and CRYPT_DEFAULT)
-    if [ -f /etc/default/passwd ]; then
-        encrypt_method=$(grep "^CRYPT_ALGORITHM\|CRYPT_DEFAULT" /etc/default/passwd 2>/dev/null | grep -v "^#" | head -1 | awk '{print $2}')
-        if [ -n "$encrypt_method" ]; then
-            details="/etc/default/passwd: ${encrypt_method}"
+    if [[ -z "${CIIP_SOLARIS_CRYPT_POLICY_FILE:-}" ]] && command -v svcs >/dev/null 2>&1; then
+        state=$(svcs -H -o state "$service" 2>/dev/null || true)
+    fi
+    if [[ -z "$state" || "$state" == disabled ]]; then
+        source="$policy"
+    elif [[ "$state" == online ]]; then
+        stencil=$(svcprop -p config/etc_default_passwd/disabled "$service" 2>/dev/null || true)
+        if [[ "$stencil" != true ]]; then
+            source=SMF
         fi
+    else
+        source=SMF
     fi
 
-    # 2) PAM 설정 확인 (Solaris uses /etc/pam.conf or /etc/pam.d/*)
-    local pam_files=(
-        "/etc/pam.conf"
-        "/etc/pam.d/common-auth"
-        "/etc/pam.d/system-auth"
-        "/etc/pam.d/passwd"
-    )
-
-    for pam_file in "${pam_files[@]}"; do
-        if [ -f "$pam_file" ]; then
-            # Solaris: Check for unix_cred.so.1 or crypt_unix.so.1 with algorithm
-            # SHA512 확인 (우선)
-            if grep -q "sha512" "$pam_file" 2>/dev/null; then
-                pam_algorithm="sha512"
-                is_secure=true
-                if [ -n "$details" ]; then
-                    details="${details}, PAM: ${pam_algorithm}"
-                else
-                    details="PAM 알고리즘: ${pam_algorithm}"
-                fi
-                break
-            # SHA256 확인 (최소 허용)
-            elif grep -q "sha256" "$pam_file" 2>/dev/null; then
-                pam_algorithm="sha256"
-                is_secure=true
-                if [ -n "$details" ]; then
-                    details="${details}, PAM: ${pam_algorithm}"
-                else
-                    details="PAM 알고리즘: ${pam_algorithm}"
-                fi
-                break
-            # yescrypt 확인 (더 강력함)
-            elif grep -q "yescrypt" "$pam_file" 2>/dev/null; then
-                pam_algorithm="yescrypt"
-                is_secure=true
-                if [ -n "$details" ]; then
-                    details="${details}, PAM: ${pam_algorithm}"
-                else
-                    details="PAM 알고리즘: ${pam_algorithm}"
-                fi
-                break
-            fi
+    if [[ "$source" == SMF ]]; then
+        if [[ "$stencil" == false ]]; then
+            default=$(svcprop -p password/crypt/default "$service" 2>/dev/null || true)
+            allowed=$(svcprop -p password/crypt/algorithms_allow "$service" 2>/dev/null || true)
         fi
-    done || true
+    elif [[ -f "$policy" && -r "$policy" ]] &&
+        settings=$(LC_ALL=C awk '
+            /^[[:blank:]]*CRYPT_(DEFAULT|ALGORITHMS_ALLOW)[[:blank:]]*=/ {
+                key=$0
+                sub(/=.*/, "", key)
+                gsub(/[[:blank:]]/, "", key)
+                if (key in seen) invalid=1
+                seen[key]=1
+                sub(/^[^=]*=[[:blank:]]*/, "")
+                sub(/[[:blank:]]*#.*/, "")
+                sub(/[[:blank:]]*$/, "")
+                if (key == "CRYPT_DEFAULT") default=$0
+                else allowed=$0
+            }
+            END { if (invalid) exit 1; print default "|" allowed }
+        ' "$policy"); then
+        IFS='|' read -r default allowed <<< "$settings"
+    fi
 
-    # 3) PAM에 sha512/sha256/yescrypt가 없더라도 /etc/default/passwd에 안전한 알고리즘이 설정된 경우 양호
-    if [ "$is_secure" = false ]; then
-        # /etc/default/passwd의 CRYPT_ALGORITHM/CRYPT_DEFAULT 확인
-        case "$encrypt_method" in
-            5|6|2a|2y|2b|sha512|sha256|yescrypt)
-                is_secure=true
+    if [[ "$default" =~ ^[A-Za-z0-9_]+$ ]]; then
+        evidence="기본 알고리즘: ${default}"
+        case "$default" in
+            1|md5|__unix__|2a|2b|2y)
+                result="VULNERABLE"
+                status="취약"
+                summary="기본 암호화 알고리즘이 SHA-2 이상 기준에 미달합니다."
+                ;;
+            5|6|sha256|sha512|yescrypt)
+                allowed=${allowed//[[:blank:],]/ }
+                local token strong_only=true
+                local -a algorithms=()
+                read -r -a algorithms <<< "$allowed"
+                for token in ${algorithms[@]+"${algorithms[@]}"}; do
+                    case "$token" in
+                        5|6|sha256|sha512|yescrypt) ;;
+                        *) strong_only=false ;;
+                    esac
+                done
+                if [[ "$strong_only" == true ]] && (( ${#algorithms[@]} )); then
+                    result="GOOD"
+                    status="양호"
+                    summary="기본 및 허용 비밀번호 암호화 알고리즘이 SHA-2 이상 기준에 부합합니다."
+                else
+                    summary="기본 알고리즘은 기준에 부합합니다. 허용된 나머지 알고리즘과 기존 계정의 적용 상태를 확인하세요."
+                fi
                 ;;
         esac
     fi
 
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="안전한 비밀번호 암호화 알고리즘 사용됨 (${details})"
-        local encrypt_output=$(grep '^CRYPT_ALGORITHM\|^CRYPT_DEFAULT' /etc/default/passwd 2>/dev/null || echo "No CRYPT settings found")
-        local pam_output=$(grep -E 'sha512|sha256' /etc/pam.conf /etc/pam.d/* 2>/dev/null || echo "No PAM algorithm found")
-        command_result="[Command: grep '^CRYPT_ALGORITHM\\|^CRYPT_DEFAULT' /etc/default/passwd]${newline}${encrypt_output}${newline}${newline}[Command: grep -E 'sha512|sha256' /etc/pam.conf /etc/pam.d/*]${newline}${pam_output}"
-        command_executed="grep '^CRYPT_ALGORITHM\\|^CRYPT_DEFAULT' /etc/default/passwd && grep -E 'sha512|sha256' /etc/pam.conf /etc/pam.d/* 2>/dev/null"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        local encrypt_output=$(grep '^CRYPT_ALGORITHM\|^CRYPT_DEFAULT' /etc/default/passwd 2>/dev/null || echo "No CRYPT settings found")
-        local pam_output=$(grep -E 'sha512|sha256' /etc/pam.conf /etc/pam.d/* 2>/dev/null || echo "No PAM algorithm found")
-        if [ -z "$details" ]; then
-            inspection_summary="비밀번호 암호화 알고리즘 미설정 또는 약한 알고리즘 사용 (MD5, DES 등)"
-            command_result="[Command: grep '^CRYPT_ALGORITHM\\|^CRYPT_DEFAULT' /etc/default/passwd]${newline}${encrypt_output}${newline}${newline}[Command: grep -E 'sha512|sha256' /etc/pam.conf /etc/pam.d/*]${newline}${pam_output}"
-        else
-            inspection_summary="비밀번호 암호화 알고리즘 부적절 (${details})"
-            command_result="[Command: grep '^CRYPT_ALGORITHM\\|^CRYPT_DEFAULT' /etc/default/passwd]${newline}${encrypt_output}${newline}${newline}[Command: grep -E 'sha512|sha256' /etc/pam.conf /etc/pam.d/*]${newline}${pam_output}"
-        fi
-        command_executed="grep '^CRYPT_ALGORITHM\\|^CRYPT_DEFAULT' /etc/default/passwd && grep -E 'sha512|sha256' /etc/pam.conf /etc/pam.d/* 2>/dev/null"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    # 결과 저장 확인
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "$source" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
 # ============================================================================

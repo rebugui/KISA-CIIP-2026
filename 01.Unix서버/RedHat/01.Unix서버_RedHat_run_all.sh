@@ -25,6 +25,11 @@ echo "==========================================================================
 echo ""
 
 # 스크립트 디렉토리 설정
+RUNNER_SESSION_PATH="${PATH-}"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+fi
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
@@ -63,6 +68,7 @@ done
 # 단일 항목 진단 실행
 run_single_check() {
     local item_id="$1"
+    shift
     local script_file="${SCRIPT_DIR}/${item_id//-/}_check.sh"
     local tmp_output=$(mktemp)
 
@@ -71,7 +77,7 @@ run_single_check() {
         echo "[WARN] 스크립트 파일 없음: ${script_file}" >&2
         FAILED_ITEMS+=("$item_id")
         rm -f "$tmp_output"
-        return 0
+        return 1
     fi
 
     # 진단 스크립트 실행 (출력 캡처)
@@ -80,7 +86,13 @@ run_single_check() {
 
     # run_all 모드 설정 후 스크립트 실행
     export UNIX_RUNALL_MODE=1
-    bash "$script_file" > "$tmp_output" 2>&1 || exit_code=$?
+    if [[ "$item_id" == "U-14" ]]; then
+        CIIP_U14_SESSION_PATH="$RUNNER_SESSION_PATH" bash "$script_file" > "$tmp_output" 2>&1 || exit_code=$?
+    elif [[ "$item_id" == "U-25" ]]; then
+        bash "$script_file" "$@" > "$tmp_output" 2>&1 || exit_code=$?
+    else
+        bash "$script_file" > "$tmp_output" 2>&1 || exit_code=$?
+    fi
     unset UNIX_RUNALL_MODE
 
     local end_time=$(date +%s)
@@ -112,35 +124,32 @@ run_single_check() {
     in_json { print }
     ' "$tmp_output")
 
-    # ========================================================================
-    # [수정 포인트] 성공/실패 판정 로직 보정
-    # exit_code가 1(취약)이어도 JSON이 출력되었다면 스크립트 실행은 성공한 것임
-    # ========================================================================
-    if [ -n "$json_output" ]; then
-        # JSON 필드 추출
-        item_name=$(echo "$json_output" 2>/dev/null | grep -oP '"item_name":\s*"\K[^"]+' | head -1 || echo "")
-        final_result=$(echo "$json_output" 2>/dev/null | grep -oP '"final_result":\s*"\K[^"]+' | head -1 || echo "")
-
-        # inspection.summary 추출
-        summary=$(echo "$json_output" 2>/dev/null | grep -oP '"inspection":\s*\{[^}]*"summary":\s*"\K[^"]+' | head -1 || echo "")
-        if [ -z "$summary" ]; then
-            summary=$(echo "$json_output" 2>/dev/null | grep -oP '"summary":\s*"\K[^"]+' | head -1 || echo "진단 완료")
+    if [ "$exit_code" -eq 0 ]; then
+        local reported_id
+        reported_id=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"item_id":[[:space:]]*"\([^"]*\)".*/\1/p')
+        item_name=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"item_name":[[:space:]]*"\([^"]*\)".*/\1/p')
+        final_result=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"final_result":[[:space:]]*"\([^"]*\)".*/\1/p')
+        summary=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"summary":[[:space:]]*"\([^"]*\)".*/\1/p')
+        case "$final_result" in
+            GOOD|VULNERABLE|MANUAL|N/A) ;;
+            *) exit_code=1 ;;
+        esac
+        if [[ "$reported_id" != "$item_id" ]]; then
+            exit_code=1
         fi
-
-        RESULTS_JSON+=("$json_output")
-        
-        # JSON 데이터가 존재하면 PASSED_ITEMS로 분류 (성공 카운트)
-        PASSED_ITEMS+=("$item_id")
-        local internal_ret=0
-    else
-        # JSON이 추출되지 않은 경우에만 진짜 실패로 처리
-        FAILED_ITEMS+=("$item_id")
-        final_result="ERROR"
-        summary="진단 스크립트 실행 오류 또는 JSON 데이터 미출력"
-        local internal_ret=0
     fi
 
-    # PC 형식으로 CLI 출력
+    if [ "$exit_code" -eq 0 ]; then
+        RESULTS_JSON+=("$json_output")
+        PASSED_ITEMS+=("$item_id")
+    else
+        FAILED_ITEMS+=("$item_id")
+        final_result="ERROR"
+        summary="진단 스크립트가 올바른 결과를 반환하지 않았습니다."
+        json_output=""
+    fi
+
+    # 진단 결과 요약
     echo "==================================================================="
     echo "진단 항목: ${item_id} (${current}/${TOTAL_ITEMS})"
     echo "==================================================================="
@@ -157,7 +166,7 @@ run_single_check() {
     # 임시 파일 삭제
     rm -f "$tmp_output"
 
-    return $internal_ret
+    return "$exit_code"
 }
 
 # ============================================================================
@@ -165,6 +174,16 @@ run_single_check() {
 # ============================================================================
 
 main() {
+    local -a u25_roots=()
+    if [[ "${1-}" == "--u25-roots" ]]; then
+        shift
+        if (( $# == 0 )); then
+            echo "Usage: $0 --u25-roots /absolute/mount [more mounts...]" >&2
+            return 2
+        fi
+        u25_roots=(/ "$@")
+    fi
+
     echo "==================================================================="
     echo "KISA 취약점 진단 시스템 - 전체 항목 일괄 진단"
     echo "==================================================================="
@@ -188,8 +207,9 @@ main() {
     for item_id in "${DIAGNOSIS_ITEMS[@]}"; do
         current=$((current + 1))
 
-        # run_single_check의 리턴값으로 성공/실패 여부 판단
-        run_single_check "$item_id"
+        if ! run_single_check "$item_id" "${u25_roots[@]}"; then
+            echo "[WARN] ${item_id} 진단 실패" >&2
+        fi
     done
 
     # 진단 종료 시간
@@ -212,13 +232,14 @@ main() {
         "${PLATFORM}" \
         "${SCRIPT_DIR}" \
         "${TOTAL_ITEMS}" \
-        "${RESULTS_JSON[@]:-}"
+        --failed-items "${FAILED_ITEMS[@]}" -- \
+        "${RESULTS_JSON[@]}"
 
     echo ""
     echo "[완료] 전체 진단 완료"
     echo ""
 
-    return 0
+    (( ${#FAILED_ITEMS[@]} == 0 ))
 }
 
 # 스크립트 직접 실행 시에만 진단 수행

@@ -16,16 +16,14 @@
 # ============================================================================
 
 
+set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/dbms_connector.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
+source "${LIB_DIR}/oracle_catalog.sh"
+source "${LIB_DIR}/dbms_account_inventory.sh"
 
 ITEM_ID="D-02"
 ITEM_NAME="데이터베이스의 불필요 계정을 제거하거나, 잠금 설정 후 사용"
@@ -37,110 +35,17 @@ GUIDELINE_CRITERIA_GOOD="계정 정보를 확인하여 불필요한 계정이 �
 GUIDELINE_CRITERIA_BAD="인가되지 않은 계정, 퇴직자 계정, 테스트 계정 등 불필요한 계정이 존재하는 경우"
 GUIDELINE_REMEDIATION="계정별 용도를 파악한 후 불필요한 계정 삭제"
 
-diagnose() {
-    # Oracle 서비스 확인
-    if ! pgrep -x "tnslsnr" &>/dev/null && ! pgrep -x "oracle" &>/dev/null; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="Oracle 서비스 미실행"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # sqlplus check
-    if ! command -v sqlplus &>/dev/null; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="Oracle SQL*Plus 클라이언트가 설치되지 않았습니다. 수동으로 확인이 필요합니다."
-        command_result="sqlplus command not found"
-        command_executed="command -v sqlplus"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # Connection prompt if not already connected (FR-018)
-    if [ -z "${DBMS_HOST:-}" ] || [ -z "${DBMS_USER:-}" ]; then
-        echo "[INFO] Oracle 연결 정보 입력이 필요합니다."
-
-    # FR-022: Check required tools
-    if ! check_oracle_tools; then
-        handle_missing_tools "oracle" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-        prompt_dbms_connection "oracle"
-    fi
-
-    # Test connection
-    if ! echo "SELECT 1 FROM DUAL;" | sqlplus -s "${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}" &>/dev/null; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="Oracle 연결에 실패했습니다. 연결 정보를 확인하고 다시 시도하세요."
-        command_result="Connection failed"
-        command_executed="sqlplus -s ${DBMS_USER}/***@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    echo "[INFO] Oracle 연결 성공"
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    local diagnosis_result="GOOD"
-    local status="양호"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # Oracle 서비스 확인
-    if ! pgrep -x "tnslsnr" &>/dev/null && ! pgrep -x "oracle" &>/dev/null; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="Oracle 서비스 미실행"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # 빈 비밀번호 계정 확인 (Oracle은 NULL 비밀번호 허용 안함)
-    # 대신 기본 비밀번호를 사용하는 계정 확인
-    local empty_password_query="SELECT username FROM dba_users_with_defpwd;"
-    command_executed="sqlplus -s "${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}" \"${empty_password_query}\""
-    command_result=$(sqlplus -s "${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}" "${empty_password_query}" 2>/dev/null | grep -v "^$" | grep -v "SQL>" || echo "")
-
-    # 결과 분석
-    if [ -n "$command_result" ] && echo "$command_result" | grep -q -v "no rows selected"; then
-        local user_count=$(echo "$command_result" | grep -v "no rows selected" | grep -v "^$" | wc -l)
-
-        if [ "$user_count" -gt 0 ]; then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="기본 비밀번호를 사용하는 계정 ${user_count}개 발견: $(echo "$command_result" | grep -v "no rows selected" | head -5 | tr '\n' ', ')"
-        else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="빈 비밀번호를 가진 계정 없음"
+# The approved file lists one exact Oracle username per line for this service.
+diagnose() (
+    local approval="${CIIP_ORACLE_APPROVED_ACCOUNTS:-}" snapshot
+    if [[ -f "$approval" && -r "$approval" ]] && snapshot="$(mktemp)"; then
+        trap 'rm -f -- "$snapshot"' EXIT
+        if query_oracle_catalog "${SCRIPT_DIR}/approved_account_inventory.sql" > "$snapshot"; then
+            diagnose_dbms_account_inventory "$snapshot" "$approval" ""
+            return
         fi
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="모든 계정에 비밀번호 설정됨"
     fi
+    diagnose_dbms_account_inventory "" "$approval" ""
+)
 
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

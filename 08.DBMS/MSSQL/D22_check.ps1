@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 # Parameters
@@ -34,14 +34,14 @@ if (-not (Test-RunallMode)) {
 }
 
 # GUIDELINE 정보
-$purpose = 'RESOURCE _LIMIT 값을 TRUE로 설정하여 자원의 과도한 사용을 방지하여 데이터베이스의 안정성을 보장하고, 효율적인 자원 관리를 수행하기 위함'
+$purpose = 'RESOURCE_LIMIT 값을 TRUE로 설정하여 자원의 과도한 사용을 방지하여 데이터베이스의 안정성을 보장하고, 효율적인 자원 관리를 수행하기 위함'
 $threat = '자원 제한 기능을 TRUE로 설정하지 않을 경우, 특정 사용자가 과도하게 많은 자원을 소비할 수 있으며 이로 인해 시스템에 과부하가 발생할 위험이 존재함'
-$criteria_good = 'RESOURCE _LIMIT 설정이 TRUE로 되어 있는 경우'
-$criteria_bad = 'RESOURCE _LIMIT 설정이 FALSE로 되어 있는 경우'
-$remediation = 'RESOURCE _LIMIT 설정을 TRUE로 설정 변경'
+$criteria_good = 'RESOURCE_LIMIT 설정이 TRUE로 되어 있는 경우'
+$criteria_bad = 'RESOURCE_LIMIT 설정이 FALSE로 되어 있는 경우'
+$remediation = 'RESOURCE_LIMIT 설정을 TRUE로 설정 변경'
 
 # N/A 반환 (Oracle 전용 항목)
-$diagnosis_result = "NA"
+$diagnosis_result = "N/A"
 $status = "N/A"
 $inspection_summary = "이 항목은 Oracle에만 해당되는 점검 항목입니다."
 $command_result = "MSSQL에서는 해당 기능이 적용되지 않아 N/A 처리"

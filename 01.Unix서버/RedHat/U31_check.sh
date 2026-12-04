@@ -3,103 +3,145 @@
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
-# @Last Updated: 2026-01-28
+# @Last Updated: 2026-01-16
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-31
-# @Category    : UNIX > 2. 파일 및 디렉토리 관리
-# @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
-# @Severity    : (중)
-# @Title       : 홈 디렉토리 소유자 및 권한 설정
-# @Description : 사용자별 홈 디렉터리의 소유자 및 권한 설정의 적절성 점검
+# @Category    : Unix Server
+# @Platform    : RedHat
+# @Severity    : 중
+# @Title       : 홈 디렉터리 소유자 및 권한 설정
+# @Description : 홈 디렉터리 소유자가 해당 계정이고 타사용자 쓰기 권한이 없는지 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
 set -euo pipefail
 
+# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
+# 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/command_validator.sh"
+source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
 
-ITEM_ID="U-31"
-ITEM_NAME="홈 디렉토리 소유자 및 권한 설정"
-SEVERITY="(중)"
 
+ITEM_ID="U-31"
+ITEM_NAME="홈 디렉터리 소유자 및 권한 설정"
+SEVERITY="중"
+
+# 가이드라인 정보
 GUIDELINE_PURPOSE="사용자 홈 디렉토리 내 설정 파일이 비인가자에 의한 변조를 방지하기 위함"
 GUIDELINE_THREAT="홈 디렉토리 내 설정 파일 변조 시 정상적인 서비스 이용이 제한될 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="홈 디렉토리 소유자가 해당 계정이고, 타 사용자 쓰기 권한이 제거된 경우"
 GUIDELINE_CRITERIA_BAD="홈 디렉토리 소유자가 해당 계정이 아니거나, 타 사용자 쓰기 권한이 부여된 경우"
 GUIDELINE_REMEDIATION="사용자별 홈 디렉토리 소유주를 해당 계정으로 변경하고, 타 사용자의 쓰기 권한 제거하도록 설정 (/etc/passwd 파일에서 홈 디렉토리 확인, 사용자 홈 디렉토리 외 개별적으로 만들어 사용하는 사용자 디렉토리 존재 여부 확인하여 점검)"
 
+# ============================================================================
+# 진단 함수
+# ============================================================================
+
+# 진단 수행
 diagnose() {
-    # 전역 변수로 설정하여 main에서 참조 가능하게 함
-    status="양호"
-    diagnosis_result="GOOD"
-    inspection_summary="모든 홈 디렉터리의 소유자 및 권한 설정이 적절합니다."
-    command_result=""
-    command_executed="stat -c '%U %a %n' /home/*"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="로컬 로그인 계정의 홈 디렉터리 권한을 모두 확인할 수 없습니다."
+    local command_result="" command_executed="/etc/passwd의 로그인 계정과 홈 디렉터리 UID·권한 대조"
+    local uid_min uid home shell metadata owner mode permissions listing checked=0 violations=0 unknown=0
 
-    local checked_list=""
-    local bad_count=0
-
-    # set -e에 의해 중단되지 않도록 루프 보호
-    while IFS=: read -r user pass uid gid info home shell; do
-        if [ "$uid" -ge 1000 ] && [ -d "$home" ]; then
-            local owner perm
-            # 에러 발생 시 죽지 않도록 2>/dev/null 처리
-            owner=$(stat -c "%U" "$home" 2>/dev/null) || owner="unknown"
-            perm=$(stat -c "%a" "$home" 2>/dev/null) || perm="000"
-
-            checked_list+="${user}(Owner:${owner}, Perm:${perm})\n"
-
-            # 판정 로직: 소유자 불일치 OR 그룹 쓰기 권한 OR 타인 쓰기 권한
-            local last_digit="${perm: -1}"
-            local mid_digit="${perm:1:1}"
-            local has_other_write=$(( last_digit & 2 ))
-            local has_group_write=$(( mid_digit & 2 ))
-            if [ "$owner" != "$user" ] || [ "$has_group_write" -ne 0 ] || [ "$has_other_write" -ne 0 ]; then
-                status="취약"
-                diagnosis_result="VULNERABLE"
-                ((bad_count++))
+    uid_min="$(awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
+    uid_min="${uid_min:-1000}"
+    if [[ -r /etc/passwd ]]; then
+        while IFS=: read -r _ _ uid _ _ home shell; do
+            case "${shell##*/}" in false|nologin|null) continue ;; esac
+            if [[ ! "$uid" =~ ^[0-9]+$ ]]; then
+                unknown=$((unknown + 1))
+                continue
             fi
+            if (( 10#$uid != 0 && 10#$uid < 10#$uid_min )); then
+                continue
+            fi
+            if [[ "$home" != /* || ! -d "$home" ]] ||
+               ! metadata="$(stat -Lc '%u:%a' -- "$home" 2>/dev/null)" ||
+               [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
+                unknown=$((unknown + 1))
+                continue
+            fi
+            owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}"
+            checked=$((checked + 1))
+            if (( 10#$owner != 10#$uid || (8#$mode & 0002) != 0 )); then
+                violations=$((violations + 1))
+            elif (( (8#$mode & 0020) != 0 )); then
+                unknown=$((unknown + 1))
+            elif listing="$(LC_ALL=C ls -Ld -- "$home" 2>/dev/null)"; then
+                read -r permissions _ <<< "$listing"
+                if [[ "$permissions" == *+ ]]; then
+                    unknown=$((unknown + 1))
+                fi
+            else
+                unknown=$((unknown + 1))
+            fi
+        done </etc/passwd
+        command_result="root 및 UID_MIN 이상 로그인 계정 홈 ${checked}건, 소유권·권한 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"
+        if (( violations > 0 )); then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="해당 계정 소유가 아니거나 기타 사용자 쓰기가 허용된 홈 디렉터리가 있습니다."
+        elif (( checked > 0 && unknown == 0 )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="확인한 로컬 로그인 계정의 홈 디렉터리 소유권과 기타 사용자 쓰기 권한이 기준을 충족합니다."
+        elif (( unknown > 0 )); then
+            inspection_summary="누락된 홈 디렉터리, 그룹 쓰기 권한 및 확장 ACL에서 다른 사용자의 쓰기 가능 여부를 확인하세요."
         fi
-    done < /etc/passwd
-
-    if [ "$bad_count" -gt 0 ]; then
-        inspection_summary="${bad_count}개의 홈 디렉터리 설정이 부적절합니다."
-        command_result=$(echo -e "점검 결과 상세:\n${checked_list}")
-    else
-        command_result=$(echo -e "모든 계정 \n${checked_list}")
     fi
 
-    # 이 함수가 반드시 호출되어야 결과 파일이 생성됨
     save_dual_result \
-        "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    
+        "${ITEM_ID}" \
+        "${ITEM_NAME}" \
+        "${status}" \
+        "${diagnosis_result}" \
+        "${inspection_summary}" \
+        "${command_result}" \
+        "${command_executed}" \
+        "${GUIDELINE_PURPOSE}" \
+        "${GUIDELINE_THREAT}" \
+        "${GUIDELINE_CRITERIA_GOOD}" \
+        "${GUIDELINE_CRITERIA_BAD}" \
+        "${GUIDELINE_REMEDIATION}"
+
+    # 결과 저장 확인
+    verify_result_saved "${ITEM_ID}"
+
+
     return 0
 }
 
+# ============================================================================
+# 메인 실행
+# ============================================================================
+
 main() {
-    # root 권한 체크
-    if [ "$EUID" -ne 0 ]; then
-        echo "Error: root 권한이 필요합니다."
-        exit 1
-    fi
-
+    # 진단 시작 표시
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    
-    # 진단 실행 (에러 발생해도 무시하고 진행하도록 설정 가능)
-    diagnose || true 
 
-    # 최종 결과 출력 (JSON 출력 핵심 구간)
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-VULNERABLE}"
-    exit 0
+    # 디스크 공간 확인
+    check_disk_space
+
+    # 진단 수행
+    diagnose
+
+    # 진단 완료 표시
+    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
+
+    return 0
 }
-main "$@"
+
+# 스크립트 직접 실행 시에만 진단 수행
+if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+    main "$@"
+fi

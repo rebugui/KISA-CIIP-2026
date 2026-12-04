@@ -35,34 +35,54 @@ GUIDELINE_CRITERIA_GOOD="불필요한 r 계열 서비스가 비활성화된 경�
 GUIDELINE_CRITERIA_BAD="불필요한 r 계열 서비스가 활성화된 경우"
 GUIDELINE_REMEDIATION="불필요한 r 계열 서비스 중지 및 비활성화 설정 ※ NET Backup 등 특별한 용도로 사용하지 않는다면 shell(514), login(513), exec(512)서비스 중 지 ※ rlogin, rsh, rexec 서비스는 backup, 클러스터 링 등의 용도로 종종 사용되고 있으므로 해당 서 비 스 사용 유무를 확인하여 미사용 시 서비스 중지 ※ /etc/hosts.equiv 또는 $HOME/.rhosts 파일을 통해 해당 서비스 사용 여부 확인 (파일이 존재하지 않거나 해당 파일 내에 설정이 없다면 사용하지 않는 것으로 간주)"
 
+source "${LIB_DIR}/linux_inet_services.sh"
+
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="r 계열 서비스가 비활성화되어 있습니다."
-    local command_result=""
-    local command_executed="ps -ef | grep -E 'rlogin|rsh|rexec'"
-
-    # 1. 실제 데이터 추출
-    local r_services=$(ps -ef | grep -Ei "rlogin|rsh|rexec" | grep -v grep || echo "")
-
-    # 2. 판정 로직
-    if [ -n "$r_services" ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="보안에 취약한 r 계열 서비스가 활성화되어 있습니다."
-        command_result="실행 중인 서비스: [ $(echo $r_services | awk '{print $8}' | xargs) ]"
-    else
-        command_result="r 계열 서비스가 발견되지 않았습니다."
-    fi
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_linux_inet_services 'rlogin|rsh|rexec|login|shell|exec' '512|513|514' '^(in[.])?(rlogind|rshd|rexecd)$' rlogin rsh rexec login shell exec
 
     save_dual_result \
-        "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    
+        "${ITEM_ID}" \
+        "${ITEM_NAME}" \
+        "${status}" \
+        "${diagnosis_result}" \
+        "${inspection_summary}" \
+        "${command_result}" \
+        "${command_executed}" \
+        "${GUIDELINE_PURPOSE}" \
+        "${GUIDELINE_THREAT}" \
+        "${GUIDELINE_CRITERIA_GOOD}" \
+        "${GUIDELINE_CRITERIA_BAD}" \
+        "${GUIDELINE_REMEDIATION}"
+
+    # 결과 저장 확인
+    verify_result_saved "${ITEM_ID}"
+
+
     return 0
 }
 
-main() { [ "$EUID" -ne 0 ] && exit 1; diagnose; }
-main "$@"
+# ============================================================================
+# 메인 실행
+# ============================================================================
+
+main() {
+    # 진단 시작 표시
+    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
+
+    # 디스크 공간 확인
+    check_disk_space
+
+    # 진단 수행
+    diagnose
+
+    # 진단 완료 표시
+    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
+
+    return 0
+}
+
+# 스크립트 직접 실행 시에만 진단 수행
+if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+    main "$@"
+fi

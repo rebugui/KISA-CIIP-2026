@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,8 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $LIB_DIR "mssql_login_inventory.ps1")
 
 # Parameters
 $ITEM_ID = "D-03"
@@ -40,238 +41,37 @@ $criteria_good = '기관 정책에 맞게 비밀번호 사용 기간 및 복잡 
 $criteria_bad = '기관 정책에 맞게 비밀번호 사용 기간 및 복잡 도 설정이 적용되지 않은 경우'
 $remediation = '기관 정책에 맞게 비밀번호 사용 기간 및 복잡 도 정책 설정'
 
-# 변수 초기화
-$diagnosis_result = "UNKNOWN"
-$status = "미진단"
-$inspection_summary = ""
+$diagnosis_result = "MANUAL"
+$status = "수동진단"
+$inspection_summary = "대상 SQL Server 엔진과 활성 SQL 로그인 정책을 확인하세요."
 $command_result = ""
-$commandExecuted = ""
-$vulnerabilities_found = 0
-$resultDetails = @()
-
-# SQL Server 모듈 로드
-try {
-    Import-Module SqlServer -ErrorAction SilentlyContinue
-}
-catch {
-    # SqlServer 모듈이 없으면 sqlcmd 사용
-}
-
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
-
-if (-not $mssqlService) {
-    $diagnosis_result = "N/A"
-    $status = "N/A"
-    $inspection_summary = "SQL Server 서비스가 실행 중이 아닙니다."
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결
-$serverName = $env:COMPUTERNAME
-$connectionSuccess = $false
+$commandExecuted = "read-only SQL Server login password policy flags"
 
 try {
-    $testQuery = "SELECT 1"
-    $result = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $testQuery -ErrorAction SilentlyContinue
-    if ($result) {
-        $connectionSuccess = $true
+    $policy = Get-MssqlLoginPolicyCounts
+    $total = $policy.Total
+    $policyOff = $policy.PolicyOff
+    $expiryOff = $policy.ExpiryOff
+    $command_result = "활성 SQL 로그인 ${total}개, 정책 검사 비활성 ${policyOff}개, 만료 검사 비활성 ${expiryOff}개"
+    if ($policyOff -gt 0 -or $expiryOff -gt 0) {
+        $diagnosis_result = "VULNERABLE"
+        $status = "취약"
+        $inspection_summary = "비밀번호 정책 또는 만료 검사가 꺼진 활성 SQL 로그인이 있습니다."
+    }
+    else {
+        $inspection_summary = "호스트에 실제 적용되는 복잡도와 최대 사용 기간을 기관 정책과 대조하세요."
     }
 }
 catch {
-    $connectionSuccess = $false
+    $inspection_summary = "대상 인스턴스의 전체 활성 SQL 로그인 정책을 확인할 수 없습니다."
 }
-
-if (-not $connectionSuccess) {
-    $diagnosis_result = "MANUAL"
-    $status = "수동진단"
-    $inspection_summary = "SQL Server 연결 실패 - 데이터베이스 관리자 비밀번호 확인 필요"
-    $command_result = "연결 실패: Server=$serverName"
-    $commandExecuted = "Invoke-Sqlcmd -ServerInstance $serverName -Database master"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# 진단 수행
-try {
-    # 1. SQL Server 비밀번호 정책 확인
-    $policyQuery = @"
-SELECT
-    name,
-    description,
-    value_in_use
-FROM sys.configurations
-WHERE name IN (
-    'password policy',
-    'password expiration enabled',
-    'password complexity',
-    'lockout time',
-    'lockout threshold'
-)
-ORDER BY name;
-"@
-
-    $policyResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $policyQuery -ErrorAction SilentlyContinue
-
-    if ($policyResult) {
-        $resultDetails += "SQL Server 비밀번호 정책:"
-        foreach ($policy in $policyResult) {
-            $resultDetails += "  - $($policy.name): $($policy.value_in_use)"
-
-            # 정책이 비활성화되어 있는지 확인
-            if ($policy.name -eq "password complexity" -and $policy.value_in_use -eq 0) {
-                $vulnerabilities_found++
-                $vulnerabilities += "비밀번호 복잡도 정책 비활성화"
-            }
-            if ($policy.name -eq "password expiration enabled" -and $policy.value_in_use -eq 0) {
-                $vulnerabilities_found++
-                $vulnerabilities += "비밀번호 만료 정책 비활성화"
-            }
-        }
-    }
-
-    # 2. LOGIN 개별 정책 확인 (CHECK_POLICY 등)
-    $loginPolicyQuery = @"
-SELECT
-    name,
-    is_policy_checked,
-    is_expiration_checked
-FROM sys.sql_logins
-WHERE type = 'S'
-  AND name NOT LIKE '##%'
-ORDER BY name;
-"@
-
-    $loginPolicyResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $loginPolicyQuery -ErrorAction SilentlyContinue
-
-    if ($loginPolicyResult) {
-        $noPolicyCount = 0
-        $noExpirationCount = 0
-
-        foreach ($login in $loginPolicyResult) {
-            if ($login.is_policy_checked -eq 0) {
-                $noPolicyCount++
-            }
-            if ($login.is_expiration_checked -eq 0) {
-                $noExpirationCount++
-            }
-        }
-
-        if ($noPolicyCount -gt 0) {
-            $vulnerabilities_found++
-            $vulnerabilities += "CHECK_POLICY 비활성화 계정: ${noPolicyCount}개"
-        }
-
-        if ($noExpirationCount -gt 0) {
-            $vulnerabilities_found++
-            $vulnerabilities += "비밀번호 만료 정책 비활성화 계정: ${noExpirationCount}개"
-        }
-
-        $resultDetails += ""
-        $resultDetails += "SQL 로그인 정책 요약:"
-        $resultDetails += "  - 전체 계정 수: $($loginPolicyResult.Count)"
-        $resultDetails += "  - CHECK_POLICY 비활성화: ${noPolicyCount}개"
-        $resultDetails += "  - 만료 정책 비활성화: ${noExpirationCount}개"
-    }
-
-    # 3. Windows Server 비밀번호 정책 확인 (SQL Server가 사용하는 Windows 계정)
-    try {
-        $netAccounts = & net accounts.exe 2>&1
-        if ($netAccounts) {
-            $resultDetails += ""
-            $resultDetails += "Windows 비밀번호 정책:"
-            foreach ($line in $netAccounts) {
-                if ($line -match "(최소|최대|잠금|기간|복잡도)") {
-                    $resultDetails += "  - $line"
-                }
-            }
-        }
-    }
-    catch {
-        # Windows 명령 실패 시 무시
-    }
-}
-catch {
-    $diagnosis_result = "MANUAL"
-    $status = "수동진단"
-    $inspection_summary = "SQL Server 진단 중 오류 발생: $($_.Exception.Message). 수동으로 확인하세요."
-    $command_result = $_.Exception.Message
-    $commandExecuted = "Invoke-Sqlcmd -ServerInstance $serverName -Database master"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# 최종 판정
-if ($vulnerabilities_found -gt 0) {
-    $diagnosis_result = "VULNERABLE"
-    $status = "취약"
-    $inspection_summary = "비밀번호 정책 미설정: " + ($vulnerabilities -join ", ")
-}
-else {
-    $diagnosis_result = "GOOD"
-    $status = "양호"
-    $inspection_summary = "비밀번호 정책이 적절히 설정됨. " + ($resultDetails -join "; ")
-}
-
-$commandExecuted = "Invoke-Sqlcmd -ServerInstance $serverName -Database master -Query 'SELECT * FROM sys.configurations WHERE name LIKE ''%password%'';'"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `
     -InspectionSummary $inspection_summary `
-    -CommandResult ($resultDetails -join "`n") `
+    -CommandResult $command_result `
     -CommandExecuted $commandExecuted `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `

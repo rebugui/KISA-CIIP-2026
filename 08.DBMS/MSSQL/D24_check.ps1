@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 # Parameters
@@ -41,177 +41,53 @@ $criteria_bad = '제한이 필요한 시스템 확장 저장 프로 시저들이
 $remediation = 'guest/public에게 부여된 시스템 확장 저장 프로 시저 권한 제거'
 
 # 변수 초기화
-$diagnosis_result = "MANUAL"
-$status = "수동진단"
-$inspection_summary = ""
+$inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
-$commandExecuted = ""
-$resultDetails = @()
-$nonAdminAccess = @()
+$commandExecuted = "Get-Service (SQL Server Database Engine)"
 
-# SQL Server 모듈 로드
-try {
-    Import-Module SqlServer -ErrorAction SilentlyContinue
-}
-catch {
-    # SqlServer 모듈이 없으면 sqlcmd 사용
-}
-
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
-
-if (-not $mssqlService) {
-    $diagnosis_result = "MANUAL"
-    $status = "수동진단"
-    $inspection_summary = "MSSQL 서비스 미실행 (서비스 시작 후 수동 확인 필요)"
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결
-$serverName = $env:COMPUTERNAME
-$connectionSuccess = $false
-
-try {
-    $testQuery = "SELECT 1"
-    $result = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $testQuery -ErrorAction SilentlyContinue
-    if ($result) {
-        $connectionSuccess = $true
-    }
-}
-catch {
-    $connectionSuccess = $false
-}
-
-if ($connectionSuccess) {
-    # 1. 레지스트리 관련 프로시저 존재 확인
-    $regProcedures = @('xp_regread', 'xp_regwrite', 'xp_regdeletekey', 'xp_regdeletevalue', 'xp_regenumvalues', 'xp_regenumkeys')
-
-    try {
-        $regProcList = $regProcedures -join "','"
-        $procQuery = "SELECT name FROM sysobjects WHERE name IN ('$regProcList') AND xtype = 'X';"
-        $procResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $procQuery -ErrorAction SilentlyContinue
-
-        if ($procResult) {
-            $resultDetails += "레지스트리 관련 확장 저장 프로시저:"
-            foreach ($row in $procResult) {
-                $resultDetails += "  - $($row.name)"
-            }
-        }
-        else {
-            $resultDetails += "레지스트리 관련 확장 저장 프로시저가 존재하지 않음"
-        }
-    }
-    catch {
-        $resultDetails += "레지스트리 프로시저 확인 실패: $($_.Exception.Message)"
-    }
-
-    # 2. 각 프로시저별 실행 권한 확인
-    foreach ($procName in $regProcedures) {
-        try {
-            $permQuery = "EXEC sp_helprotect '$procName';"
-            $permResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $permQuery -ErrorAction SilentlyContinue
-
-            if ($permResult) {
-                foreach ($row in $permResult) {
-                    $grantee = $row.Grantee
-                    if ($grantee -notin @('sysadmin', 'dbo', 'sa')) {
-                        $nonAdminAccess += "$procName -> $grantee"
-                        $resultDetails += "경고: $procName 실행 권한이 $grantee 에게 부여됨"
-                    }
-                }
-            }
-        }
-        catch {
-            # 권한 정보 없음 (정상)
-        }
-    }
-
-    # 3. sysadmin 역할이 아닌 계정의 레지스트리 프로시저 권한 확인
-    try {
-        $directPermQuery = @"
-SELECT dp.name AS UserName, obj.name AS ProcedureName
-FROM sys.database_permissions pe
-JOIN sys.database_principals dp ON pe.grantee_principal_id = dp.principal_id
-JOIN sys.objects obj ON pe.major_id = obj.object_id
-WHERE obj.name LIKE 'xp_reg%'
-  AND pe.permission_name = 'EXECUTE'
-  AND dp.name NOT IN ('public')
+$query = @"
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+    WITH registry AS (
+        SELECT object_id FROM sys.system_objects
+        WHERE type = 'X' AND (name LIKE 'xp[_]reg%' OR name LIKE 'xp[_]instance[_]reg%')
+    )
+    SELECT (SELECT COUNT(*) FROM registry) AS Procedures, COUNT(*) AS DirectGrants
+    FROM registry
+    JOIN sys.database_permissions AS permission ON permission.major_id = registry.object_id
+    WHERE permission.class = 1 AND permission.permission_name = 'EXECUTE'
+        AND permission.state IN ('G','W') AND permission.grantee_principal_id IN
+        (DATABASE_PRINCIPAL_ID(N'guest'), DATABASE_PRINCIPAL_ID(N'public'));
 "@
-        $directPermResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $directPermQuery -ErrorAction SilentlyContinue
 
-        if ($directPermResult) {
-            foreach ($row in $directPermResult) {
-                $userName = $row.UserName
-                $procName2 = $row.ProcedureName
-                $isAdminQuery = "SELECT IS_SRVROLEMEMBER('sysadmin', '$userName') AS IsAdmin;"
-                $isAdminResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $isAdminQuery -ErrorAction SilentlyContinue
-                if ($isAdminResult -and $isAdminResult.IsAdmin -ne 1) {
-                    $nonAdminAccess += "$procName2 -> $userName (비관리자)"
-                    $resultDetails += "경고: 비관리자 $userName 이(가) $procName2 실행 권한 보유"
-                }
+try {
+    $services = @(Get-Service -ErrorAction Stop | Where-Object {
+        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
+    } | Select-Object -First 2)
+    if ($services.Count -eq 1 -and $env:COMPUTERNAME) {
+        $serverName = $env:COMPUTERNAME
+        if ($services[0].Name -like 'MSSQL$*') {
+            $serverName += '\' + $services[0].Name.Substring(6)
+        }
+        $inspection_summary = "대상 인스턴스의 점검 증적을 조회할 수 없습니다."
+        Import-Module SqlServer -ErrorAction SilentlyContinue
+        $commandExecuted = "read-only SQL Server registry procedure grants"
+        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $query -ErrorAction Stop)
+        if ($rows.Count -eq 1) {
+            $row = $rows[0]
+            $counts = @($row.Procedures, $row.DirectGrants)
+            if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0) {
+                $command_result = "master 레지스트리 관련 확장 저장 프로시저 $($row.Procedures)개, guest·public 직접 실행 권한 $($row.DirectGrants)건"
+                $inspection_summary = "제한 대상 프로시저 목록과 guest·public의 직접 및 상속 실행 권한을 확인하세요."
             }
         }
     }
-    catch {
-        $resultDetails += "직접 권한 확인 실패: $($_.Exception.Message)"
-    }
 }
-
-# 최종 판정
-if ($connectionSuccess) {
-    if ($nonAdminAccess.Count -gt 0) {
-        $diagnosis_result = "VULNERABLE"
-        $status = "취약"
-        $inspection_summary = "비관리자에게 레지스트리 프로시저 실행 권한이 부여됨:`r`n"
-        $inspection_summary += ($nonAdminAccess -join "`r`n")
-        $command_result = $resultDetails -join "`n"
-    }
-    else {
-        $diagnosis_result = "GOOD"
-        $status = "양호"
-        $inspection_summary = "레지스트리 관련 확장 저장 프로시저가 적절히 제한됨"
-        $command_result = if ($resultDetails.Count -gt 0) { $resultDetails -join "`n" } else { "비관리자의 레지스트리 프로시저 실행 권한 없음" }
-    }
-}
-else {
-    $inspection_summary = "SQL Server 연결 실패 - 수동 확인 필요`r`n`r`n"
-    $inspection_summary += "검증 방법:`r`n"
-    $inspection_summary += "1. 레지스트리 프로시저 존재 확인:`r`n"
-    $inspection_summary += "   SELECT name FROM sysobjects WHERE name LIKE 'xp_reg%' AND xtype = 'X';`r`n`r`n"
-    $inspection_summary += "2. 각 프로시저별 권한 확인:`r`n"
-    $inspection_summary += "   EXEC sp_helprotect 'xp_regread';`r`n"
-    $inspection_summary += "   EXEC sp_helprotect 'xp_regwrite';`r`n`r`n"
-    $inspection_summary += "조치 방법:`r`n"
-    $inspection_summary += "   REVOKE EXECUTE ON xp_regwrite FROM [계정];`r`n"
-    $inspection_summary += "   REVOKE EXECUTE ON xp_regdeletekey FROM [계정];"
-    $command_result = "연결 실패: Server=$serverName"
-}
-
-$commandExecuted = "SELECT name FROM sysobjects WHERE name LIKE 'xp_reg%' AND xtype = 'X';"
+catch { }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
-    -Status $status `
-    -FinalResult $diagnosis_result `
+    -Status "수동진단" `
+    -FinalResult "MANUAL" `
     -InspectionSummary $inspection_summary `
     -CommandResult $command_result `
     -CommandExecuted $commandExecuted `
@@ -223,6 +99,6 @@ Save-DualResult -ItemId $ITEM_ID `
     -ScriptDir $SCRIPT_DIR
 
 Write-Host ""
-Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
+Write-Host "진단 완료: $ITEM_ID (MANUAL)"
 
 exit 0

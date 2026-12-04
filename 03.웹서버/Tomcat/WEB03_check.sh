@@ -23,11 +23,7 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="WEB-03"
 ITEM_NAME="비밀번호파일권한관리"
@@ -40,144 +36,40 @@ GUIDELINE_CRITERIA_BAD="비밀번호 파일에 권한이 600 초과로 설정된
 GUIDELINE_REMEDIATION="비밀번호 파일 권한 600 이하로 설정"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local file_permissions=""
-    local is_secure=false
-
-    # Tomcat 프로세스 확인
-    if command -v pgrep >/dev/null; then
-        if ! pgrep -f "catalina|tomcat" > /dev/null; then
-            diagnosis_result="N/A"
-            status="N/A"
-            inspection_summary="Tomcat 웹 서버가 실행 중이 아닙니다."
-            command_result="Tomcat process not found"
-            command_executed="pgrep -f 'catalina|tomcat'"
-
-            # Run-all 모드 확인
-            save_dual_result \
-                "${ITEM_ID}" \
-                "${ITEM_NAME}" \
-                "${status}" \
-                "${diagnosis_result}" \
-                "${inspection_summary}" \
-                "${command_result}" \
-                "${command_executed}" \
-                "${GUIDELINE_PURPOSE}" \
-                "${GUIDELINE_THREAT}" \
-                "${GUIDELINE_CRITERIA_GOOD}" \
-                "${GUIDELINE_CRITERIA_BAD}" \
-                "${GUIDELINE_REMEDIATION}"
-        
-            # 결과 저장 확인
-            verify_result_saved "${ITEM_ID}"
-            return 0
-        fi
+    local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" candidate file="" mode evidence=""
+    local result="MANUAL" status="수동진단"
+    local summary="대상 인스턴스의 CATALINA_BASE와 tomcat-users.xml 권한을 확인하세요."
+    local -a candidates
+    if [[ "$base" == /* ]]; then
+        candidates=("${base%/}/conf/tomcat-users.xml")
     else
-        echo "[INFO] pgrep command missing, skipping process check."
+        candidates=(/etc/tomcat*/tomcat-users.xml /var/lib/tomcat*/conf/tomcat-users.xml
+                    /usr/share/tomcat*/conf/tomcat-users.xml /usr/local/tomcat/conf/tomcat-users.xml)
     fi
-
-    # tomcat-users.xml 위치 찾기
-    local tomcat_users_locations=(
-        "/etc/tomcat*/tomcat-users.xml"
-        "/var/lib/tomcat*/conf/tomcat-users.xml"
-        "/usr/share/tomcat*/conf/tomcat-users.xml"
-    )
-
-    local found_file=""
-
-    for xml_pattern in "${tomcat_users_locations[@]}"; do
-        for xml_file in $xml_pattern; do
-            if [ -f "${xml_file}" ]; then
-                found_file="${xml_file}"
-                break 2
-            fi
-        done
+    for candidate in "${candidates[@]}"; do
+        if [[ -f "$candidate" ]]; then
+            file="$candidate"
+            break
+        fi
     done
-
-    if [ -n "${found_file}" ]; then
-        # 파일 권한 확인 (숫자 형태)
-        if command -v stat >/dev/null 2>&1; then
-            file_permissions=$(stat -c "%a" "${found_file}" 2>/dev/null || echo "")
-            command_executed="stat -c '%a' ${found_file}"
-
-            # 권한 확인: 600 또는 400이면 양호
-            if [ "${file_permissions}" = "600" ] || [ "${file_permissions}" = "400" ]; then
-                is_secure=true
-            elif [ "${file_permissions}" = "640" ]; then
-                # 640도 허용 (group에 읽기 권한만 있는 경우)
-                is_secure=true
-            fi
+    if [[ -n "$file" ]] &&
+        mode="$(stat -L -c '%a' "$file" 2>/dev/null || stat -L -f '%OLp' "$file" 2>/dev/null)" &&
+        [[ "$mode" =~ ^[0-7]{1,4}$ ]]; then
+        evidence="tomcat-users.xml 모드 ${mode}"
+        if (( (8#$mode & 07177) != 0 )); then
+            result="VULNERABLE"
+            status="취약"
+            summary="tomcat-users.xml에 소유자 읽기·쓰기 이외의 권한이 있습니다."
         else
-            # stat 명령어가 없는 경우 ls -l 사용
-            file_permissions=$(ls -l "${found_file}" 2>/dev/null | awk '{print $1}' || echo "")
-            command_executed="ls -l ${found_file}"
-
-            # -rw------- (600) 또는 -r-------- (400) 또는 -rw-r----- (640) 확인
-            if [[ "${file_permissions}" == "-rw-------" ]] || [[ "${file_permissions}" == "-r--------" ]] || [[ "${file_permissions}" == "-rw-r-----" ]]; then
-                is_secure=true
-            fi
+            result="GOOD"
+            status="양호"
+            summary="선택한 tomcat-users.xml의 권한은 소유자 읽기·쓰기 이내입니다."
         fi
-
-        command_result="File: ${found_file}, Permissions: ${file_permissions}"
-    else
-        command_executed="ls -la /etc/tomcat*/tomcat-users.xml /var/lib/tomcat*/conf/tomcat-users.xml 2>/dev/null"
-        command_result="tomcat-users.xml file not found"
-        diagnosis_result="UNKNOWN"
-        status="파일없음"
-        inspection_summary="tomcat-users.xml 파일을 찾을 수 없습니다."
-
-        # Run-all 모드 확인
-        save_dual_result \
-            "${ITEM_ID}" \
-            "${ITEM_NAME}" \
-            "${status}" \
-            "${diagnosis_result}" \
-            "${inspection_summary}" \
-            "${command_result}" \
-            "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" \
-            "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" \
-            "${GUIDELINE_REMEDIATION}"
-    
-        # 결과 저장 확인
-        verify_result_saved "${ITEM_ID}"
-
-        return 0
     fi
-
-    if [ "${is_secure}" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="비밀번호 파일 권한이 ${file_permissions}으로 설정되어 있습니다. (보안 권고사항 준수)"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="비밀번호 파일 권한이 ${file_permissions}입니다. 600 이하로 설정 권장. (chmod 600 ${found_file})"
-    fi
-
-    # Run-all 모드 확인
-    # 결과 저장 (run_all 모드는 라이브러리에서 판단)
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "stat (selected tomcat-users.xml)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
-fi
+diagnose

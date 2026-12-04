@@ -21,10 +21,10 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
-# 필수 라이브러리 로드 (실패 시 계속 진행)
-for lib in common.sh command_validator.sh timeout_handler.sh result_manager.sh output_mode.sh db_connection_helpers.sh; do
-    [ -f "${LIB_DIR}/${lib}" ] && source "${LIB_DIR}/${lib}" || true
-done
+source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/result_manager.sh"
+source "${LIB_DIR}/dbms_account_sharing.sh"
+source "${LIB_DIR}/mysql_account_inventory.sh"
 
 ITEM_ID="D-06"
 ITEM_NAME="DB사용자계정을개별적으로부여하여사용"
@@ -36,98 +36,7 @@ GUIDELINE_CRITERIA_GOOD="사용자별 계정을 사용하고 있는 경우"
 GUIDELINE_CRITERIA_BAD="공용 계정을 사용하고 있는 경우"
 GUIDELINE_REMEDIATION="사용자별 계정 생성 및 권한 부여"
 
-# MySQL 연결 정보 초기화 (fallback if library not loaded)
-DB_USER="${DB_USER:-root}"
-DB_PASSWORD="${DB_PASSWORD:-}"
-DB_HOST="${DB_HOST:-localhost}"
-DB_PORT="${DB_PORT:-3306}"
-DB_ADMIN_USER="${DB_ADMIN_USER:-${DB_USER}}"
-DB_ADMIN_PASS="${DB_ADMIN_PASS:-${DB_PASSWORD}}"
-
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    # Initialize MySQL connection variables (only if library function exists)
-    if declare -f init_mysql_vars >/dev/null 2>&1; then
-        init_mysql_vars
-    fi
-
-    # FR-022: Check required tools (only if library function exists)
-    if declare -f check_mysql_tools >/dev/null 2>&1; then
-        if ! check_mysql_tools; then
-            if declare -f handle_missing_tools >/dev/null 2>&1; then
-                handle_missing_tools "mysql" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            return 0
-        fi
-    fi
-
-    local diagnosis_result="MANUAL"
-    local status="수동진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # MySQL/MariaDB 서비스 확인 (only if library function exists)
-    if declare -f check_mysql_service >/dev/null 2>&1; then
-        if ! check_mysql_service; then
-            if declare -f handle_dbms_not_running >/dev/null 2>&1; then
-                handle_dbms_not_running "mysql" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            return 0
-        fi
-    fi
-
-    # MySQL 연결 시도 (FR-018) (only if library function exists)
-    if declare -f prompt_mysql_connection >/dev/null 2>&1; then
-        if ! prompt_mysql_connection; then
-            if declare -f handle_dbms_connection_failed >/dev/null 2>&1; then
-                handle_dbms_connection_failed "mysql" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            return 0
-        fi
-    fi
-
-    # 전체 계정 목록 확인
-    local users_query="SELECT user, host FROM mysql.user ORDER BY user, host;"
-    command_executed="mysql -h ${DB_HOST} -P ${DB_PORT} -u ${DB_USER} -p*** -e \"${users_query}\""
-    command_result=$(mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e "${users_query}" 2>/dev/null || echo "")
-
-    # 공유 계정 의심 이름 확인 (shared, public, common 등)
-    local shared_accounts=$(echo "$command_result" | tail -n +2 | grep -v "^$" | grep -iE "^(shared|public|common|generic|group|team)" || echo "")
-
-    if [ -n "$shared_accounts" ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="의심되는 공유 계정 발견: $(echo "$shared_accounts" | head -5 | tr '\n' ', ')"
-    else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="공유 계정 여부는 수동 확인 필요 (계정 목록: $(echo "$command_result" | wc -l)개)"
-    fi
-
-    # Save results (only if library function exists)
-    if declare -f save_dual_result >/dev/null 2>&1; then
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    fi
-
-    if declare -f verify_result_saved >/dev/null 2>&1; then
-        verify_result_saved "${ITEM_ID}"
-    fi
-
-    return 0
-}
-
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+# 실제 로그인 기록 및 승인 내역의 사용자@호스트<TAB>사용 유형 증적을 지정합니다.
+# 사용 유형은 INDIVIDUAL, SHARED, NON_INTERACTIVE, UNKNOWN 중 하나입니다.
+with_mysql_account_inventory "${SCRIPT_DIR}/account_inventory.sql" \
+    "${CIIP_MYSQL_ACCOUNT_USAGE_EVIDENCE:-}" diagnose_dbms_account_sharing ""

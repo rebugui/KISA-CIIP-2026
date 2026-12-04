@@ -1,0 +1,36 @@
+#!/bin/bash
+# KISA CIIP 2026 | WebtoB | WEB-11 | 서비스 문서 루트 분리
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/result_manager.sh"
+
+ITEM_ID="WEB-11"
+ITEM_NAME="웹 서비스 경로 설정"
+GUIDELINE_PURPOSE="웹 서비스 영역 내 불필요한 경로를 분리해 웹 서비스의 침해가 시스템 영역으로 확장될 가능성을 최소화하기 위함"
+GUIDELINE_THREAT="웹 서비스 경로를 기타 업무와 영역이 분리되지 않은 경로로 설정하거나, 불필요한 경로가 존재할 경우 외부에서 시스템 중요 파일이나 기능에 비인가 접근이 발생할 위험이 존재함"
+GUIDELINE_CRITERIA_GOOD="웹 서버 경로를 기타 업무와 영역이 분리된 경로로 설정 및 불필요한 경로가 존재하지 않는 경우"
+GUIDELINE_CRITERIA_BAD="웹 서버 경로를 기타 업무와 영역이 분리되지 않은 경로로 설정하거나 불필요한 경로가 있는 경우"
+GUIDELINE_REMEDIATION="웹 서버의 경로를 별도의 경로로 변경 및 불필요한 경로 제거 설정"
+
+# 적용 중인 http.m 또는 JSON·YAML과 설치 루트(--install-root PATH)를 지정합니다.
+# 승인된 운영 DocumentRoot를 --approved-root PATH로 반복 지정합니다.
+result="MANUAL"
+status="수동진단"
+summary="현재 서비스 설정, 설치 루트, 승인된 문서 루트 경로를 확인하세요."
+evidence=""
+if scan="$(PYTHONDONTWRITEBYTECODE=1 python3 "${LIB_DIR}/web_service_paths.py" "$@" 2>/dev/null)"; then
+    read -r result checked violations incomplete <<< "$scan"
+    evidence="확인한 문서 루트 ${checked}개, 기본·미승인 경로 ${violations}개, 확인 필요 ${incomplete}개"
+    case "$result" in
+        GOOD) status="양호"; summary="제공된 설정의 문서 루트가 승인된 별도 경로로 지정되어 있습니다." ;;
+        VULNERABLE) status="취약"; summary="문서 루트가 기본 경로 또는 승인되지 않은 경로로 지정되어 있습니다." ;;
+    esac
+fi
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    "read-only effective document root inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+verify_result_saved "$ITEM_ID"

@@ -30,7 +30,6 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 $LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
 
 # 필수 라이브러리 로드
-. "$LIB_DIR\common.ps1"
 . "$LIB_DIR\result_manager.ps1"
 
 # ============================================================================
@@ -42,8 +41,7 @@ $TOTAL_ITEMS = 26  # WEB-01~WEB-26
 
 # 결과 저장 배열
 $RESULTS_JSON = @()
-$FAILED_ITEMS = @()
-$PASSED_ITEMS = @()
+$failedCount = 0
 
 # 진단 항목 목록 (WEB-01~WEB-26)
 $DIAGNOSIS_ITEMS = 1..26 | ForEach-Object { "WEB-{0:D2}" -f $_ }
@@ -54,143 +52,30 @@ $DIAGNOSIS_ITEMS = 1..26 | ForEach-Object { "WEB-{0:D2}" -f $_ }
 
 # 단일 항목 진단 실행
 function Run-SingleCheck {
-    param(
-        [string]$ItemId
-    )
+    param([string]$ItemId)
 
-    $current = $DIAGNOSIS_ITEMS.IndexOf($ItemId) + 1
-    $scriptName = $ItemId -replace '-', ''
-    $scriptFile = Join-Path $SCRIPT_DIR "$scriptName`_check.ps1"
-    $tmpOutput = [System.IO.Path]::GetTempFileName()
-
-    # 스크립트 파일 존재 확인
-    if (-not (Test-Path $scriptFile)) {
-        Write-Host "[WARN] 스크립트 파일 없음: $scriptFile" -ForegroundColor Yellow
-        $FAILED_ITEMS += $ItemId
-        Remove-Item $tmpOutput -Force -ErrorAction SilentlyContinue
-        return $false
-    }
-
-    # 진단 스크립트 실행 (출력 캡처)
-    $startTime = Get-Date
-    $exitCode = 0
-
+    $scriptFile = Join-Path $SCRIPT_DIR (($ItemId -replace '-', '') + '_check.ps1')
+    $previousMode = $env:WS_RUNALL_MODE
+    $env:WS_RUNALL_MODE = "1"
     try {
-        # run_all 모드 설정 후 스크립트 실행
-        # stdout만 캡처 (stderr는 별도로 처리하여 JSON 추출 방해 방지)
-        $env:WS_RUNALL_MODE = "1"
-        $output = & $scriptFile 2>&1 | Out-String
-        $output | Out-File -FilePath $tmpOutput -Encoding UTF8
-        $exitCode = $LASTEXITCODE
-        Remove-Item env:WS_RUNALL_MODE -ErrorAction SilentlyContinue
+        $record = Get-RunallCheckResult -Path $scriptFile -ItemId $ItemId
     }
-    catch {
-        $exitCode = 1
-    }
-
-    $endTime = Get-Date
-    $duration = ($endTime - $startTime).TotalSeconds
-
-    # 결과 JSON 파싱 (stdout 캡처에서 추출)
-    $jsonOutput = ""
-    $finalResult = ""
-    $summary = ""
-    $itemName = ""
-
-    # tmp_output에서 JSON 추출 (개선된 로직)
-    $outputLines = Get-Content $tmpOutput -Encoding UTF8
-
-    # JSON 시작 찾기 ('{'로 시작하는 라인)
-    $jsonStartIndex = -1
-    $braceCount = 0
-
-    for ($i = 0; $i -lt $outputLines.Count; $i++) {
-        $line = $outputLines[$i].Trim()
-
-        # JSON 객체 시작 감지
-        if ($line -match '^\{') {
-            $jsonStartIndex = $i
-            $braceCount = 1
-
-            # JSON 끝 찾기 (중괄호 균형)
-            for ($j = $i + 1; $j -lt $outputLines.Count; $j++) {
-                $openBraces = ([regex]::Matches($outputLines[$j], '\{').Count)
-                $closeBraces = ([regex]::Matches($outputLines[$j], '\}').Count)
-                $braceCount += $openBraces - $closeBraces
-
-                if ($braceCount -eq 0) {
-                    # JSON 객체 완성 - 추출 및 파싱 시도
-                    $candidateJson = $outputLines[$i..$j] -join "`n"
-
-                    try {
-                        $jsonObj = $candidateJson | ConvertFrom-Json
-
-                        # 필수 필드 확인
-                        if ($jsonObj.item_id -and $jsonObj.final_result) {
-                            $jsonOutput = $candidateJson
-                            $itemName = $jsonObj.item_name
-                            $finalResult = $jsonObj.final_result
-
-                            # inspection.summary 추출
-                            if ($jsonObj.inspection) {
-                                $summary = $jsonObj.inspection.summary
-                            }
-                            if (-not $summary) {
-                                $summary = "진단 실패"
-                            }
-
-                            $script:RESULTS_JSON += $jsonOutput
-                            break
-                        }
-                    }
-                    catch {
-                        # 파싱 실패시 다음 후보 계속 검색
-                    }
-
-                    # 다음 후보 찾기 위해 재시작
-                    $i = $j
-                    $jsonStartIndex = -1
-                    break
-                }
-            }
-
-            # 유효한 JSON을 찾으면 종료
-            if ($jsonOutput) {
-                break
-            }
+    finally {
+        if ($null -eq $previousMode) {
+            Remove-Item Env:WS_RUNALL_MODE -ErrorAction SilentlyContinue
+        }
+        else {
+            $env:WS_RUNALL_MODE = $previousMode
         }
     }
 
-    if (-not $jsonOutput) {
-        Write-Warning "JSON 추출 실패: ${ItemId}"
-    }
-
-    # 결과 확인
-    if ($exitCode -eq 0) {
-        $PASSED_ITEMS += $ItemId
-    }
-    else {
-        $FAILED_ITEMS += $ItemId
-    }
-
-    # PC 형식으로 CLI 출력 (간단한 요약만)
-    Write-Host "===================================================================" -ForegroundColor Cyan
-    Write-Host "진단 항목: ${ItemId} (${current}/${TOTAL_ITEMS})" -ForegroundColor Cyan
-    Write-Host "===================================================================" -ForegroundColor Cyan
-    Write-Host "진단 항목: ${ItemId} - ${itemName}"
-    Write-Host "${summary}"
-    Write-Host "  > 진단 완료: ${finalResult}"
-    Write-Host ""
-
-    # 텍스트 파일에 결과 append
-    if ($jsonOutput -and $Script:TXT_FILE) {
-        Append-RunallTextResult -JsonObj $jsonOutput -TxtFile $Script:TXT_FILE
-    }
-
-    # 임시 파일 삭제
-    Remove-Item $tmpOutput -Force -ErrorAction SilentlyContinue
-
-    return $exitCode -eq 0
+    $json = $record | ConvertTo-Json -Depth 10
+    $script:RESULTS_JSON += $json
+    Append-RunallTextResult -JsonObj $json -TxtFile $Script:TXT_FILE
+    Write-Host "진단 항목 ${ItemId} $($record.item_name)"
+    Write-Host $record.inspection.summary
+    Write-Host "  > 진단 완료 $($record.final_result)"
+    return ($record.final_result -ne "ERROR")
 }
 
 # ============================================================================
@@ -223,6 +108,7 @@ foreach ($itemId in $DIAGNOSIS_ITEMS) {
     $current++
 
     if (-not (Run-SingleCheck -ItemId $itemId)) {
+        $failedCount++
         Write-Host "[WARN] ${itemId} 진단 실패" -ForegroundColor Yellow
     }
 }
@@ -251,3 +137,6 @@ New-RunallAggregatedResults `
 Write-Host ""
 Write-Host "[완료] 전체 진단 완료" -ForegroundColor Green
 Write-Host ""
+
+if ($failedCount) { exit 1 }
+exit 0

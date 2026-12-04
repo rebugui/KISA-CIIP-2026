@@ -31,37 +31,74 @@ SEVERITY="(하)"
 
 # 가이드라인 정보
 GUIDELINE_PURPOSE="불필요한 계정이 존재하는지 점검하여 관리되지 않은 계정에 의한 침입에 대비하는지 확인하기 위함"
-GUIDELINE_THREAT="로그인이 가능하고 현재 사용하지 않는 불필요한 계정은 사용 중인 계정보다 상대적으로 관리가 취약하여 공격자의 목표가 되어 계정이 탈취될 수 있는 위험이 존재함(퇴직, 전직, 휴직 등의 사유 발생 시 즉시 권한을 회수하는 것을 권고함)"
+GUIDELINE_THREAT="로그인이 가능하고 현재 사용하지 않는 불필요한 계정은 사용 중인 계정보다 상대적으로 관리가 취약하여 공격자의 목표가 되어 계정이 탈취될 수 있는 위험이 존재함(퇴직, 전직, 휴직 등의 사유 발생 시 즉시 권한을 회수하는 것을 권고 함)"
 GUIDELINE_CRITERIA_GOOD="불필요한 계정이 존재하지 않는 경우"
 GUIDELINE_CRITERIA_BAD="불필요한 계정이 존재하는 경우"
 GUIDELINE_REMEDIATION="시스템에 존재하는 계정 확인 후 불필요한 계정 제거하도록 설정"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="불필요한 계정이 발견되지 않았습니다."
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="계정의 업무상 필요 여부를 승인된 계정 목록과 대조하세요."
     local command_result=""
-    local command_executed="grep -E 'lp|uucp|nuucp' /etc/passwd"
+    local command_executed="/etc/passwd 로그인 셸 검사 및 lastlog -t 90"
+    local accounts recent output candidates
 
-    # 1. 실제 데이터 추출: 이미지 가이드에 명시된 기본 계정(lp, uucp, nuucp 등) 확인
-    local target_accounts=("lp" "uucp" "nuucp")
-    local found_list=""
-    
-    for account in "${target_accounts[@]}"; do
-        if grep -q "^${account}:" /etc/passwd; then
-            found_list+="${account} "
+    if accounts="$(awk -F: 'NF == 7 && $1 != "" && $7 !~ /(^|\/)(nologin|false)$/ { print $1 }' /etc/passwd 2>/dev/null)"; then
+        candidates="$(awk 'NF { n++ } END { print n+0 }' <<< "$accounts")"
+        command_result="로컬 로그인 셸 계정 ${candidates}개"
+        if [[ -r /var/log/lastlog ]] && output="$(LC_ALL=C lastlog -t 90 2>/dev/null)"; then
+            recent="$(awk 'NR > 1 && NF { print $1 }' <<< "$output")"
+            local without_recent=0 account
+            while IFS= read -r account; do
+                [[ -n "$account" ]] || continue
+                if ! grep -Fxq -- "$account" <<< "$recent"; then
+                    without_recent=$((without_recent + 1))
+                fi
+            done <<< "$accounts"
+            command_result+=" / 최근 90일 로그인 기록 미확인 ${without_recent}개"
+            inspection_summary="로그인 기록이 확인되지 않은 계정과 시스템 서비스 계정의 업무상 필요 여부를 승인 목록과 대조하세요."
+        else
+            command_result+=" / lastlog 조회 불가"
         fi
-    done
-
-    # 2. 판정 로직
-    if [ -n "$found_list" ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="시스템에 불필요한 계정이 존재합니다."
     fi
 
-    # 3. command_result에 실제 발견된 계정명을 데이터 증적으로 기록
-    command_result="발견된 불필요 계정: [ ${found_list:-없음} ]"
+    local approved="${CIIP_UNIX_APPROVED_LOCAL_ACCOUNTS:-}" comparison
+    if [[ -n "$approved" ]]; then
+        [[ "$approved" == /* ]] || approved="$PWD/$approved"
+        if [[ -f "$approved" && -r "$approved" ]] &&
+           comparison="$(awk -F: '
+                FILENAME == ARGV[1] {
+                    sub(/\r$/, "")
+                    if ($0 == "") next
+                    if ($0 ~ /[[:space:]:]/) invalid++
+                    else approved[$0] = 1
+                    entries++
+                    next
+                }
+                NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ || seen[$1]++ { invalid++; next }
+                { accounts++; if (!($1 in approved)) missing++ }
+                END {
+                    if (invalid || !entries || !accounts) exit 1
+                    printf "%d:%d", accounts, missing
+                }
+           ' "$approved" /etc/passwd 2>/dev/null)" &&
+           [[ "$comparison" =~ ^([0-9]+):([0-9]+)$ ]]; then
+            local total="${BASH_REMATCH[1]}" missing="${BASH_REMATCH[2]}"
+            command_result+=" / 승인 목록과 대조한 로컬 계정 ${total}개, 미승인 ${missing}개"
+            if (( missing )); then
+                diagnosis_result="VULNERABLE"
+                status="취약"
+                inspection_summary="기관의 승인 목록에 없는 로컬 계정이 있습니다."
+            else
+                diagnosis_result="GOOD"
+                status="양호"
+                inspection_summary="모든 로컬 계정이 기관의 승인 목록에 포함되어 있습니다."
+            fi
+        else
+            inspection_summary="승인 목록 또는 로컬 계정 파일을 확인할 수 없습니다. 승인 계정명을 한 줄에 하나씩 지정하세요."
+        fi
+    fi
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

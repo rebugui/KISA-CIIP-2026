@@ -10,8 +10,8 @@
 # @Category    : Unix Server
 # @Platform    : HP-UX
 # @Severity    : 상
-# @Title       : r 계열 서비스 비활성화
-# @Description : rsh, rlogin, rexec 서비스 비활성화 확인
+# @Title       : NIS, NIS+ 점검
+# @Description : NIS 실행 및 기동 설정과 NIS+ 사용 여부 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -23,15 +23,15 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_nis_evidence.sh"
 
 
 ITEM_ID="U-43"
-ITEM_NAME="r 계열 서비스 비활성화"
+ITEM_NAME="NIS, NIS+ 점검"
 SEVERITY="상"
 
 # 가이드라인 정보
@@ -49,99 +49,9 @@ GUIDELINE_REMEDIATION="NIS 관련 서비스 비활성화 설정"
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_nis_evidence HP-UX /etc
 
-    # 진단 로직 구현
-    # rsh, rlogin, rexec 서비스 상태 확인
-
-    local is_secure=true
-    local service_status=""
-    local active_services=()
-
-    # 확인할 r 계열 서비스 목록
-    local r_services=("rsh" "rlogin" "rexec")
-
-    for service in "${r_services[@]}"; do
-        # HP-UX init.d로 서비스 상태 확인
-        if [ -f /sbin/init.d/"$service" ]; then
-            local state=$(/sbin/init.d/"$service" status 2>/dev/null | grep -q "running" 2>/dev/null && echo "active" || echo "inactive")
-
-            if [ "$state" = "active" ]; then
-                is_secure=false
-                active_services+=("${service} (active)")
-            fi
-
-            service_status="${service_status}${service}: ${state}\\n"
-        fi
-    done || true
-
-    # xinetd 기반 서비스 확인 (rsh, rlogin, rexec)
-    if [ -f /etc/xinetd.d/rsh ] || [ -f /etc/xinetd.d/rlogin ] || [ -f /etc/xinetd.d/rexec ]; then
-        for xinetd_service in rsh rlogin rexec; do
-            local xinetd_file="/etc/xinetd.d/${xinetd_service}"
-            if [ -f "$xinetd_file" ]; then
-                local disabled=$(grep -E "^disable" "$xinetd_file" | awk '{print $2}')
-                if [ "$disabled" = "no" ]; then
-                    is_secure=false
-                    active_services+=("${xinetd_service} (xinetd enabled)")
-                    service_status="${service_status}${xinetd_service}: xinetd로 활성화됨\\n"
-                else
-                    service_status="${service_status}${xinetd_service}: xinetd로 비활성화됨\\n"
-                fi
-            fi
-        done || true
-    fi
-
-    # /etc/inetd.conf 확인 (레거시 시스템)
-    if [ -f /etc/inetd.conf ]; then
-        local inetd_r=$(grep -E "^(rsh|rlogin|rexec)" /etc/inetd.conf || echo "")
-        if [ -n "$inetd_r" ]; then
-            is_secure=false
-            active_services+=("r services in inetd.conf")
-            service_status="${service_status}r 계열 서비스: inetd.conf에서 활성화됨\\n"
-        fi
-    fi
-
-    # 포트 확인 (rsh: 514, rlogin: 513, rexec: 512)
-    if command -v ss &>/dev/null; then
-        local rsh_port=$(ss -tuln | grep -E ":514 " || echo "")
-        local rlogin_port=$(ss -tuln | grep -E ":513 " || echo "")
-        local rexec_port=$(ss -tuln | grep -E ":512 " || echo "")
-
-        if [ -n "$rsh_port" ] || [ -n "$rlogin_port" ] || [ -n "$rexec_port" ]; then
-            is_secure=false
-            service_status="${service_status}r 계열 포트 활성화 감지\\n"
-        fi
-    fi
-
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="r 계열 서비스 비활성화됨"
-        command_result="${service_status}"
-        command_executed="/sbin/init.d/rsh status 2>/dev/null | grep -q "running" rlogin rexec; cat /etc/xinetd.d/rsh /etc/xinetd.d/rlogin /etc/xinetd.d/rexec 2>/dev/null"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="r 계열 서비스 활성화됨: ${active_services[*]}"
-        command_result="${service_status}"
-        command_executed="/sbin/init.d/rsh status 2>/dev/null | grep -q "running" rlogin rexec; cat /etc/xinetd.d/rsh /etc/xinetd.d/rlogin /etc/xinetd.d/rexec 2>/dev/null"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

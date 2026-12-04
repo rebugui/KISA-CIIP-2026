@@ -41,106 +41,345 @@ GUIDELINE_CRITERIA_GOOD="서버 및 Telnet,FTP,SMTP,DNS 서비스에 로그온 �
 GUIDELINE_CRITERIA_BAD="서버 및 Telnet,FTP,SMTP,DNS 서비스에 로그 온 시 경고 메시지가 설정되어 있지 않은 경우"
 GUIDELINE_REMEDIATION="Telnet,FTP,SMTP,DNS 서비스를 사용하는 경우 설정 파일을 통해 로그온 시 경고 메시지 설정"
 
-# ============================================================================
-# 진단 함수
-# ============================================================================
+source "${LIB_DIR}/linux_inet_services.sh"
 
-# 진단 수행
+BANNER_WARNING_PATTERN='warning|unauthori[sz]ed|authorized (users|personnel) only|prohibited|경고|무단|접속.?금지'
+
+# Classify file evidence without exposing the message in the report.
+banner_file_status() {
+    local file="$1" result
+    if [[ ! -e "$file" ]]; then
+        printf '%s' '없음'
+    elif [[ ! -f "$file" ]]; then
+        printf '%s' '일반 파일 아님'
+    else
+        grep -qiE "$BANNER_WARNING_PATTERN" "$file" 2>/dev/null
+        result=$?
+        case "$result" in
+            0) printf '%s' '경고 문구 확인' ;;
+            1) printf '%s' '경고 문구 확인 필요' ;;
+            *) printf '%s' '조회 불가' ;;
+        esac
+    fi
+}
+
+audit_banner_service() {
+    local label="$1"
+    shift
+    audit_linux_inet_services "$@"
+    if [[ "$diagnosis_result" != GOOD ]]; then
+        service_checks=$((service_checks + 1))
+    fi
+    service_evidence+=$'\n'"${label} ${command_result}"
+}
+
+# GNU inetutils-telnetd does not use /etc/issue.net for its built-in greeting.
+telnet_banner_evidence() {
+    local config=/etc/inetd.conf package modes mode
+    [[ -e "$config" ]] || return 0
+    package=$(dpkg-query -W -f='${db:Status-Status}' inetutils-telnetd 2>/dev/null)
+    if [[ ! -f "$config" ]] || ! modes=$(awk -v gnu="$package" '
+        /^[[:space:]]*#/ { next }
+        {
+            service = $1
+            sub(/^.+:/, "", service)
+            if (service !~ /^telnet(\/tcp6?)?$/) next
+            if (gnu != "installed" || !($6 == "/usr/sbin/telnetd" ||
+                 ($6 == "/usr/sbin/tcpd" && $7 == "/usr/sbin/telnetd"))) {
+                print "unknown"
+                next
+            }
+            hide=custom=other=0
+            for (i=8; i<=NF; i++) {
+                if ($i ~ /^#/) break
+                if ($i == "-h" || $i == "--no-hostinfo") hide=1
+                else if ($i ~ /^(-E|--exec-login)/) custom=1
+                else other=1
+            }
+            if (custom) print "custom"
+            else if (other) print "unknown"
+            else if (hide) print "hidden"
+            else print "default"
+        }
+    ' "$config" 2>/dev/null); then
+        printf '\nTelnet inetd 배너 설정 조회 불가'
+        return
+    fi
+    while IFS= read -r mode; do
+        case "$mode" in
+            default) printf '\nTelnet inetd GNU 기본 호스트 인사말' ;;
+            hidden) printf '\nTelnet inetd GNU 호스트 인사말 숨김 및 실제 경고 문구 검토 필요' ;;
+            custom) printf '\nTelnet inetd GNU 사용자 지정 로그인 프로그램의 경고 문구 검토 필요' ;;
+            unknown) printf '\nTelnet inetd 실제 배너 검토 필요' ;;
+        esac
+    done <<< "$modes"
+}
+
+# Use each running BIND instance's configuration and report counts only.
+bind_banner_evidence() {
+    local comm name config versions arg
+    local -a args=()
+    local count=0 warnings=0 missing=0 other=0 unresolved=0 index
+    for comm in /proc/[0-9]*/comm; do
+        if ! { IFS= read -r name < "$comm"; } 2>/dev/null || [[ "$name" != named ]]; then
+            continue
+        fi
+        count=$((count + 1))
+        args=()
+        config=/etc/bind/named.conf
+        if ! { mapfile -d '' -t args < "${comm%/comm}/cmdline"; } 2>/dev/null || (( ${#args[@]} == 0 )); then
+            unresolved=$((unresolved + 1))
+            continue
+        fi
+        for ((index=1; index<${#args[@]}; index++)); do
+            arg=${args[index]}
+            case "$arg" in
+                -t|-t?*) config=""; break ;;
+                -c) config=${args[index+1]-}; index=$((index + 1)) ;;
+                -c?*) config=${arg#-c} ;;
+            esac
+        done
+        if [[ "$config" != /* || ! -f "$config" ]] ||
+           ! versions=$(set -o pipefail; timeout 10 named-checkconf -p -x "$config" 2>/dev/null |
+               awk '$1 == "version" { print }' 2>/dev/null); then
+            unresolved=$((unresolved + 1))
+        elif [[ -z "$versions" ]]; then
+            missing=$((missing + 1))
+        elif ! grep -viE "$BANNER_WARNING_PATTERN" <<< "$versions" >/dev/null; then
+            warnings=$((warnings + 1))
+        else
+            other=$((other + 1))
+        fi
+    done
+    printf 'BIND 실행 %d개, 경고 문구 %d개, version 설정 없음 %d개, 문구 검토 필요 %d개, 조회 불가 %d개' \
+        "$count" "$warnings" "$missing" "$other" "$unresolved"
+}
+
+
+# Read a standalone vsftpd instance's selected config without emitting banner text.
+vsftpd_banner_status() {
+    local config="$1" settings banner_file banner
+    if [[ "$config" != /* || ! -f "$config" ]] ||
+       ! settings=$(awk '
+           /^banner_file=/ { file=substr($0, index($0, "=")+1) }
+           /^ftpd_banner=/ { banner=substr($0, index($0, "=")+1) }
+           END { print file; printf "%s", banner }
+       ' "$config" 2>/dev/null); then
+        printf '%s' '조회 불가'
+        return
+    fi
+
+    if [[ "$settings" != *$'\n'* ]]; then
+        banner_file="$settings"
+        banner=""
+    else
+        banner_file=${settings%%$'\n'*}
+        banner=${settings#*$'\n'}
+    fi
+    if [[ -n "$banner_file" ]]; then
+        if [[ "$banner_file" == /* ]]; then
+            printf '파일 배너 %s' "$(banner_file_status "$banner_file")"
+        else
+            printf '%s' '상대 경로 배너 파일 검토 필요'
+        fi
+    elif [[ -z "$banner" ]]; then
+        printf '%s' '기본 인사말'
+    elif grep -qiE "$BANNER_WARNING_PATTERN" <<< "$banner"; then
+        printf '%s' '인라인 경고 문구 확인'
+    else
+        printf '%s' '인라인 문구 검토 필요'
+    fi
+}
+
+vsftpd_banner_evidence() {
+    local comm name result
+    local -a args=()
+    for comm in /proc/[0-9]*/comm; do
+        if ! { IFS= read -r name < "$comm"; } 2>/dev/null || [[ "$name" != vsftpd ]]; then
+            continue
+        fi
+        args=()
+        if ! { mapfile -d '' -t args < "${comm%/comm}/cmdline"; } 2>/dev/null || (( ${#args[@]} == 0 )); then
+            result="조회 불가"
+        elif (( ${#args[@]} == 1 )); then
+            result=$(vsftpd_banner_status /etc/vsftpd.conf)
+        elif (( ${#args[@]} == 2 )) && [[ "${args[1]}" == /* ]]; then
+            result=$(vsftpd_banner_status "${args[1]}")
+        else
+            result="사용자 지정 기동 인자 검토 필요"
+        fi
+        printf '\nvsftpd 설정 FTP 배너 %s' "$result"
+    done
+}
+
+# DisplayLogin paths can depend on the user and configuration context.
+proftpd_banner_evidence() {
+    local config directives directive path result
+    local includes=0 configured=0
+    for config in /etc/proftpd/proftpd.conf /etc/proftpd.conf; do
+        [[ -e "$config" ]] || continue
+        if [[ ! -f "$config" ]] || ! directives=$(awk '
+            tolower($1) == "include" { print "include"; next }
+            tolower($1) == "displaylogin" {
+                sub(/^[[:space:]]*[^[:space:]]+/, "")
+                sub(/^[[:space:]]+/, "")
+                sub(/[[:space:]]+$/, "")
+                print "display " $0
+            }
+        ' "$config" 2>/dev/null); then
+            printf '\nProFTPD 표준 설정 조회 불가'
+            continue
+        fi
+        includes=0
+        configured=0
+        while IFS= read -r directive; do
+            case "$directive" in
+                include) includes=$((includes + 1)) ;;
+                'display '*)
+                    configured=$((configured + 1))
+                    path=${directive#display }
+                    if [[ "$path" == \"*\" ]]; then
+                        path=${path:1:${#path}-2}
+                    elif [[ "$path" == *[[:space:]]* ]]; then
+                        path=""
+                    fi
+                    result="사용자 또는 설정 문맥 검토 필요"
+                    if [[ "$path" == /* && "$path" != *%* ]]; then
+                        result=$(banner_file_status "$path")
+                    fi
+                    printf '\nProFTPD 표준 설정 DisplayLogin 파일 %s' "$result"
+                    ;;
+            esac
+        done <<< "$directives"
+        printf '\nProFTPD 표준 설정 DisplayLogin 선언 %d개, Include 선언 %d개' "$configured" "$includes"
+    done
+}
+
+sendmail_banner_evidence() {
+    local config="/etc/mail/sendmail.cf" banner result
+    local debian_default='=$j Sendmail $v/$Z; $b; (No UCE/UBE) $?{client_addr}logging access from: ${client_name}(${client_resolve})-$_$.'
+    [[ -e "$config" ]] || return 0
+    if [[ ! -f "$config" ]] || ! banner=$(awk '
+        /^O[[:space:]]+SmtpGreetingMessage[[:space:]]*=/ {
+            sub(/^[^=]*=[[:space:]]*/, "")
+            count++
+            value=$0
+        }
+        /^De/ { legacy=1 }
+        END {
+            if (legacy || count > 1) exit 2
+            if (count == 1) print "=" value
+        }
+    ' "$config" 2>/dev/null); then
+        result="설정 조회 불가 또는 중복·레거시 설정 검토 필요"
+    elif [[ -z "$banner" || "$banner" == '=$j Sendmail $v ready at $b' ||
+            "$banner" == '=$j Sendmail $v/$Z; $b' || "$banner" == "$debian_default" ]]; then
+        result="기본 인사말"
+    elif [[ "$banner" != *'$'* ]] && grep -qiE "$BANNER_WARNING_PATTERN" <<< "${banner#=}"; then
+        result="경고 문구 확인"
+    else
+        result="문구 검토 필요"
+    fi
+    printf '\nSendmail 표준 설정 SMTP 배너 %s' "$result"
+}
+
+# Query standard SMTP configurations without recording banner text or host names.
+smtp_banner_evidence() {
+    local label="$1" banner defaults overrides
+    local result="조회 불가"
+
+    case "$label" in
+        Postfix)
+            command -v postconf >/dev/null 2>&1 || return 0
+            if banner=$(timeout 10 postconf -h smtpd_banner 2>/dev/null) &&
+               defaults=$(timeout 10 postconf -d -h smtpd_banner 2>/dev/null) &&
+               overrides=$(timeout 10 postconf -P 2>/dev/null); then
+                if grep -qE '/smtpd_banner[[:space:]]*=' <<< "$overrides"; then
+                    printf '%s' 'Postfix 서비스별 smtpd_banner 재정의 검토 필요'
+                    return 0
+                fi
+                result="문구 검토 필요"
+            fi
+            ;;
+        Exim)
+            command -v exim4 >/dev/null 2>&1 || return 0
+            defaults='$smtp_active_hostname ESMTP Exim $version_number $tod_full'
+            if banner=$(timeout 10 exim4 -bP smtp_banner 2>/dev/null) && [[ "$banner" == 'smtp_banner = '* ]]; then
+                banner=${banner#smtp_banner = }
+                result="문구 검토 필요"
+            fi
+            ;;
+    esac
+    if [[ "$result" == '문구 검토 필요' ]]; then
+        if [[ "$banner" == "$defaults" || ( "$label" == Postfix && "$banner" == '$myhostname ESMTP $mail_name (Debian/GNU)' ) ]]; then
+            result="기본 인사말"
+        elif [[ "$banner" != *'$'* ]] && grep -qiE "$BANNER_WARNING_PATTERN" <<< "$banner"; then
+            result="경고 문구 확인"
+        fi
+    fi
+    printf '%s 표준 설정 SMTP 배너 %s' "$label" "$result"
+}
+
+
 diagnose() {
-
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # 로그인 시 경고 메시지 설정 확인
-
-    local issue_file=""
-    local issue_net_file=""
-    local has_warning=false
-    local warning_details=""
-    local raw_output=""
-
-    # 1) /etc/issue 파일 확인 (로컬 로그인 시 경고 메시지)
-    if [ -f /etc/issue ]; then
-        local issue_content=$(cat /etc/issue 2>/dev/null)
-        if [ -n "$issue_content" ]; then
-            # 경고 메시지 키워드 확인
-            if echo "$issue_content" | grep -qiE "warning|unauthorized|access|prohibited|경고|무단|접속금지"; then
-                has_warning=true
-                issue_file="존재함 (경고 메시지 포함)"
-            else
-                issue_file="존재함 (경고 메시지 없음)"
-            fi
-        else
-            issue_file="비어있음"
-        fi
-    else
-        issue_file="없음"
-    fi
-
-    # 2) /etc/issue.net 파일 확인 (원격 SSH 로그인 시 경고 메시지)
-    if [ -f /etc/issue.net ]; then
-        local issue_net_content=$(cat /etc/issue.net 2>/dev/null)
-        if [ -n "$issue_net_content" ]; then
-            # 경고 메시지 키워드 확인
-            if echo "$issue_net_content" | grep -qiE "warning|unauthorized|access|prohibited|경고|무단|접속금지"; then
-                has_warning=true
-                issue_net_file="존재함 (경고 메시지 포함)"
-            else
-                issue_net_file="존재함 (경고 메시지 없음)"
-            fi
-        else
-            issue_net_file="비어있음"
-        fi
-    else
-        issue_net_file="없음"
-    fi
-
-    # 3) SSH Banner 설정 확인 (SSH를 통한 로그인 시)
-    local ssh_banner=""
-    if [ -f /etc/ssh/sshd_config ]; then
-        ssh_banner=$(grep -E "^[\s]*Banner" /etc/ssh/sshd_config 2>/dev/null | grep -v "^#" | awk '{print $2}' || true)
-        if [ -n "$ssh_banner" ]; then
-            if [ -f "$ssh_banner" ]; then
-                has_warning=true
-                ssh_banner="설정됨 (${ssh_banner})"
-            else
-                ssh_banner="설정됨 (파일 없음: ${ssh_banner})"
-            fi
-        else
-            ssh_banner="설정 안됨"
+    local status="" inspection_summary="" command_result="" command_executed=""
+    local service_evidence="" service_checks=0
+    local issue motd issue_net ssh_banner ssh_config ssh
+    issue=$(banner_file_status /etc/issue)
+    motd=$(banner_file_status /etc/motd)
+    issue_net=$(banner_file_status /etc/issue.net)
+    ssh="설정 조회 불가 또는 미설치"
+    if command -v sshd >/dev/null 2>&1 && ssh_config=$(sshd -T 2>/dev/null); then
+        ssh_banner=$(awk '$1 == "banner" { sub(/^[^[:space:]]+[[:space:]]+/, ""); print; exit }' <<< "$ssh_config")
+        ssh="배너 미설정"
+        if [[ -n "$ssh_banner" && "$ssh_banner" != none ]]; then
+            ssh=$(banner_file_status "$ssh_banner")
         fi
     fi
 
-    # Capture raw command output
-    raw_output=$(echo "=== /etc/issue ===" && cat /etc/issue 2>/dev/null && echo -e "\n=== /etc/issue.net ===" && cat /etc/issue.net 2>/dev/null && echo -e "\n=== SSH Banner ===" && grep -E "^[\s]*Banner" /etc/ssh/sshd_config 2>/dev/null | grep -v "^#" || echo "No banner configured")
+    audit_banner_service Telnet 'telnet' '23' '^(telnetd|in[.]telnetd)$' telnet telnetd
+    service_evidence+="$(telnet_banner_evidence)"
+    audit_banner_service FTP 'ftp' '21|990' '^(vsftpd|proftpd|pure-ftpd|in[.]ftpd|ftpd)$' ftp vsftpd proftpd pure-ftpd
+    service_evidence+="$(vsftpd_banner_evidence)$(proftpd_banner_evidence)"
+    audit_banner_service SMTP 'smtp|submission|smtps' '25|465|587' '^(master|sendmail|exim|exim4)$' smtp postfix exim4 sendmail
+    local smtp_product smtp_evidence
+    for smtp_product in Postfix Exim; do
+        smtp_evidence=$(smtp_banner_evidence "$smtp_product")
+        if [[ -n "$smtp_evidence" ]]; then
+            service_evidence+=$'\n'"$smtp_evidence"
+        fi
+    done
+    service_evidence+="$(sendmail_banner_evidence)"
+    audit_banner_service DNS 'domain' '53' '^(named|unbound|dnsmasq|knotd|pdns_server)$' bind9 named unbound dnsmasq knot pdns
 
-    # 최종 판정
-    if [ "$has_warning" = true ]; then
+    service_evidence+=$'\n'"$(bind_banner_evidence)"
+    command_executed="표준 배너 파일 확인, sshd -T, inetd·xinetd 설정 및 로컬 서비스 상태 조회, FTP 배너 설정, named-checkconf -p -x, postconf, exim4 -bP smtp_banner, Sendmail 설정"
+    command_result="/etc/issue ${issue}, /etc/motd ${motd}, SSH ${ssh}, Telnet 후보 파일 /etc/issue.net ${issue_net}${service_evidence}"
+    local ssh_requires_review=0 ssh_scoped_config
+    if [[ -e /etc/ssh/sshd_config ]] || command -v sshd >/dev/null 2>&1; then
+        if [[ "$ssh" != '경고 문구 확인' ]]; then
+            ssh_requires_review=1
+        elif ! ssh_scoped_config=$(awk '
+            tolower($0) ~ /^[[:space:]]*(include|match)([[:space:]=]|$)/ { scoped=1 }
+            END { print scoped+0 }
+        ' /etc/ssh/sshd_config 2>/dev/null) || [[ "$ssh_scoped_config" != 0 ]]; then
+            ssh_requires_review=1
+            command_result+=$'\n'"SSH Include·Match 적용 범위 및 접속 조건별 배너 확인 필요"
+        fi
+    fi
+
+    if [[ "$issue" == '경고 문구 확인' && "$motd" == '경고 문구 확인' ]] &&
+       (( service_checks == 0 && ssh_requires_review == 0 )) &&
+       command -v ss >/dev/null 2>&1 && ss -H -tuln >/dev/null 2>&1; then
         diagnosis_result="GOOD"
         status="양호"
-        warning_details="/etc/issue: ${issue_file}, /etc/issue.net: ${issue_net_file}"
-        [ -n "$ssh_banner" ] && warning_details="${warning_details}, SSH Banner: ${ssh_banner}"
-        inspection_summary="로그인 경고 메시지가 설정됨: ${warning_details}"
-        command_result="${raw_output}"
-        command_executed="cat /etc/issue /etc/issue.net 2>/dev/null; grep '^Banner' /etc/ssh/sshd_config 2>/dev/null"
+        inspection_summary="표준 서버 경고 문구를 확인했습니다. 확인 범위에서 추가 서비스 경고 문구 검토 대상이 발견되지 않았습니다."
     else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        warning_details="/etc/issue: ${issue_file}, /etc/issue.net: ${issue_net_file}"
-        [ -n "$ssh_banner" ] && warning_details="${warning_details}, SSH Banner: ${ssh_banner}"
-        inspection_summary="로그인 경고 메시지가 설정되지 않음: ${warning_details}"
-        command_result="${raw_output}"
-        command_executed="cat /etc/issue /etc/issue.net 2>/dev/null; grep '^Banner' /etc/ssh/sshd_config 2>/dev/null"
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="서버 및 사용 중인 서비스에 실제로 적용되는 경고 메시지를 항목별 증거와 함께 확인하세요."
     fi
 
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -39,27 +39,54 @@ GUIDELINE_CRITERIA_BAD="일반 사용자의 메일 서비스 실행 방지가 �
 GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 메일 서비스 사용 시 메일 서비스의 q 옵션 제한 설정"
 
 diagnose() {
-    # [중요] 파싱 에러 방지를 위한 기존 변수 초기값 유지
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="일반 사용자의 메일 서비스 실행 방지 설정이 적절합니다."
-    local command_result=""
-    local command_executed="grep -i 'PrivacyOptions' /etc/mail/sendmail.cf"
-
-    # 1. 실제 데이터 추출 (Sendmail 기준)
-    local cf_file="/etc/mail/sendmail.cf"
-    if [ -f "$cf_file" ]; then
-        local privacy_opts=$(grep -i "O PrivacyOptions" "$cf_file" | cut -d= -f2 || echo "")
-        
-        # 2. 판정 로직 (restrictmailq, restrictqrun 포함 여부 확인)
-        if [[ ! "$privacy_opts" =~ "restrictmailq" ]] || [[ ! "$privacy_opts" =~ "restrictqrun" ]]; then
-            status="취약"
-            diagnosis_result="VULNERABLE"
-            inspection_summary="PrivacyOptions 설정에 일반 사용자 제한 옵션이 누락되어 있습니다."
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="대상 메일 서버 종류와 일반 사용자의 큐 관리 권한을 확인하세요."
+    local command_result="" command_executed="postsuper·exiqgrep 실행 권한 및 Sendmail PrivacyOptions 조회"
+    local file mode evidence="" checked=0 violations=0 unknown=0
+    for file in /usr/sbin/postsuper /usr/sbin/exiqgrep /usr/bin/exiqgrep; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        if [[ -f "$file" ]] && mode="$(stat -Lc '%a' -- "$file" 2>/dev/null)" &&
+           [[ "$mode" =~ ^[0-7]{1,4}$ ]]; then
+            checked=$((checked + 1))
+            evidence+="${file} 권한 ${mode}"$'\n'
+            if [[ "$file" == /usr/sbin/postsuper ]]; then
+                unknown=$((unknown + 1))
+                evidence+="Postfix 큐 관리 권한은 postsuper 내부의 관리자 검사와 대조 필요"$'\n'
+            elif (( (8#$mode & 0001) != 0 )); then
+                violations=$((violations + 1))
+            fi
+        else
+            unknown=$((unknown + 1))
         fi
-        command_result="설정된 PrivacyOptions: [ ${privacy_opts:-설정 없음} ]"
-    else
-        command_result="Sendmail 설정 파일이 존재하지 않습니다."
+    done
+
+    local options
+    for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        if [[ -f "$file" ]] && options="$(awk '
+            /^[[:space:]]*O[[:space:]]+PrivacyOptions[[:space:]]*=/ {
+                sub(/^[^=]*=/, "")
+                found=($0 ~ /(^|[[:space:],])restrictqrun([[:space:],]|$)/)
+            }
+            END { print found+0 }
+        ' "$file" 2>/dev/null)"; then
+            checked=$((checked + 1))
+            evidence+="Sendmail restrictqrun=${options}"$'\n'
+            if [[ "$options" == 0 ]]; then violations=$((violations + 1)); fi
+        else
+            unknown=$((unknown + 1))
+        fi
+    done
+    command_result="확인 ${checked}건, 큐 관리 권한 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"$'\n'"${evidence%$'\n'}"
+    if (( violations > 0 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="메일 큐 관리 명령의 기타 사용자 실행 또는 Sendmail의 큐 실행 제한을 확인한 결과 기준을 충족하지 않습니다."
+    elif (( checked > 0 && unknown == 0 )); then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="조회한 기본 경로의 메일 큐 관리 제한이 기준을 충족합니다."
     fi
 
     save_dual_result \

@@ -10,7 +10,7 @@
 # @Category    : Unix Server
 # @Platform    : Debian
 # @Severity    : 중
-# @Title       : NFS 서비스 비활성화
+# @Title       : 불필요한 RPC 서비스 비활성화
 # @Description : nfs-server, rpcbind 서비스 비활성화 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
@@ -31,7 +31,7 @@ source "${LIB_DIR}/metadata_parser.sh"
 
 
 ITEM_ID="U-42"
-ITEM_NAME="NFS 서비스 비활성화"
+ITEM_NAME="불필요한 RPC 서비스 비활성화"
 SEVERITY="중"
 
 # 가이드라인 정보
@@ -49,84 +49,64 @@ GUIDELINE_REMEDIATION="불필요한 RPC 서비스 중지 및 비활성화 설정
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # nfs-server, rpcbind 서비스 상태 확인
-
-    local is_secure=true
-    local service_status=""
-    local active_services=()
-
-    # 확인할 서비스 목록
-    local services=("nfs-server" "rpcbind" "nfs-client.target")
-
-    for service in "${services[@]}"; do
-        # systemd로 서비스 상태 확인
-        if systemctl list-unit-files | grep -q "^${service}.service"; then
-            local state=$(systemctl is-active "$service" 2>/dev/null || echo "unknown")
-            local enabled=$(systemctl is-enabled "$service" 2>/dev/null || echo "unknown")
-
-            if [ "$state" = "active" ]; then
-                is_secure=false
-                active_services+=("${service} (active, ${enabled})")
-            fi
-
-            service_status="${service_status}${service}: ${state} (${enabled})${newline}"
-        elif command -v service &>/dev/null; then
-            # service 명령어로 확인 (systemctl 없는 경우)
-            local state=$(service "$service" status 2>&1 | grep -E "running|active" || echo "")
-            if [ -n "$state" ]; then
-                is_secure=false
-                active_services+=("${service} (active)")
-            fi
-            service_status="${service_status}${service}: $([ -n "$state" ] && echo "active" || echo "inactive/not installed")${newline}"
-        fi
-    done || true
-
-    # 포트 확인 (NFS: 2049, rpcbind: 111)
-    if command -v ss &>/dev/null; then
-        local nfs_port=$(ss -tuln | grep ":2049 " || echo "")
-        local rpcbind_port=$(ss -tuln | grep ":111 " || echo "")
-
-        if [ -n "$nfs_port" ]; then
-            is_secure=false
-            service_status="${service_status}NFS 포트 2049 활성화${newline}"
-        fi
-        if [ -n "$rpcbind_port" ]; then
-            is_secure=false
-            service_status="${service_status}rpcbind 포트 111 활성화${newline}"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실제 등록된 RPC 서비스의 업무상 필요 여부를 기관 승인 목록과 대조하세요."
+    local command_result="" command_executed="inetd·xinetd의 구형 RPC 설정과 로컬 rpcinfo -p 조회"
+    local count file value rpc_output registrations="조회 불가"
+    local legacy=0 unknown=0
+    if [[ -e /etc/inetd.conf ]]; then
+        if count="$(awk '
+            /^[[:space:]]*#/ { next }
+            $1 ~ /^(rpc[.])?(ttdbserverd?|rex(d|ec)?|rstatd?|rusersd?|sprayd?|rwalld?|rquotad?|cmsd)(\/.*)?$/ { n++ }
+            END { print n+0 }
+        ' /etc/inetd.conf 2>/dev/null)"; then
+            legacy=$count
+        else
+            unknown=$((unknown + 1))
         fi
     fi
 
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
+    for file in /etc/xinetd.d/*; do
+        [[ -f "$file" ]] || continue
+        case "${file##*/}" in
+            rex|rexd|rstatd|rusersd|sprayd|rwalld|rquotad|rpc.cmsd|rpc.ttdbserverd) ;;
+            *) continue ;;
+        esac
+        if value="$(awk -F= '{ sub(/#.*/, "") } tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); print tolower($2) }' "$file" 2>/dev/null)"; then
+            case "$value" in
+                no) legacy=$((legacy + 1)) ;;
+                yes) ;;
+                *) unknown=$((unknown + 1)) ;;
+            esac
+        else
+            unknown=$((unknown + 1))
+        fi
+    done
+    if rpc_output="$(LC_ALL=C timeout 5 rpcinfo -p 2>/dev/null)"; then
+        if ! registrations="$(awk '
+            NR == 1 && $1 == "program" && $2 == "vers" && $3 == "proto" && $4 == "port" { header=1; next }
+            NF == 0 { next }
+            $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ { seen[$1]=1; next }
+            { invalid=1 }
+            END {
+                if (!header || invalid) exit 1
+                for (id in seen) n++
+                print n+0
+            }
+        ' <<< "$rpc_output")"; then
+            registrations="조회 불가"
+        fi
+    fi
+    command_result="구형 RPC 활성 설정 ${legacy}건, 설정 추가 확인 ${unknown}건, 등록된 RPC 프로그램 종류 ${registrations}"
+    if (( legacy > 0 )); then
+        inspection_summary="구형 RPC 활성 설정이 발견됐습니다. 실제 기동 상태와 업무상 필요 여부를 확인하세요."
+    elif (( unknown == 0 )) && [[ "$registrations" == 0 ]]; then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="NFS 관련 서비스 비활성화됨"
-        command_result="${service_status}"
-        command_executed="systemctl is-active nfs-server rpcbind; ss -tuln | grep -E ':2049|:111'"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="NFS 관련 서비스 활성화됨: ${active_services[*]}"
-        command_result="${service_status}"
-        command_executed="systemctl is-active nfs-server rpcbind; ss -tuln | grep -E ':2049|:111'"
+        inspection_summary="확인한 기본 설정과 로컬 RPC 등록 정보에서 활성 서비스를 찾지 못했습니다."
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

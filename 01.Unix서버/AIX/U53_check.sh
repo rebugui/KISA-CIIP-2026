@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_ftp_banner.sh"
 
 
 ITEM_ID="U-53"
@@ -49,125 +49,9 @@ GUIDELINE_REMEDIATION="FTP 서비스를 사용하지 않는 경우 서비스 중
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_ftp_banner AIX /etc /usr/lib/nls/msg/en_US/ftpd.cat
 
-    # 진단 로직 구현
-    # FTP 배너 정보 제거 확인
-
-    local ftp_banner_issue=false
-    local banner_details=""
-    local ftp_config_files=()
-
-    # FTP 설정 파일 검색
-    if [ -f /etc/proftpd/proftpd.conf ]; then
-        ftp_config_files+=("/etc/proftpd/proftpd.conf")
-    fi
-    if [ -f /etc/vsftpd.conf ]; then
-        ftp_config_files+=("/etc/vsftpd.conf")
-    fi
-    if [ -f /etc/vsftpd/vsftpd.conf ]; then
-        ftp_config_files+=("/etc/vsftpd/vsftpd.conf")
-    fi
-    if [ -f /etc/pure-ftpd/conf/DisplayLogin ]; then
-        ftp_config_files+=("/etc/pure-ftpd/conf/DisplayLogin")
-    fi
-    if [ -f /etc/pure-ftpd/conf/FortunesFile ]; then
-        ftp_config_files+=("/etc/pure-ftpd/conf/FortunesFile")
-    fi
-
-    # 각 설정 파일에서 배너 정보 확인
-    for config_file in "${ftp_config_files[@]}"; do
-        local banner_value=""
-
-        # vsftpd 배너 설정 확인
-        if [[ "$config_file" == *"vsftpd"* ]]; then
-            banner_value=$(grep -E "^[\s]*ftpd_banner|^[\s]*banner_file" "$config_file" 2>/dev/null | grep -v "^#" | head -1)
-            if [ -n "$banner_value" ]; then
-                # 배너에 버전 정보가 포함되어 있는지 확인
-                if echo "$banner_value" | grep -qiE "version|vsftpd|proftpd"; then
-                    ftp_banner_issue=true
-                    banner_details="${banner_details}${config_file}: ${banner_value}, "
-                fi
-            fi
-        fi
-
-        # proftpd 배너 설정 확인
-        if [[ "$config_file" == *"proftpd"* ]]; then
-            banner_value=$(grep -E "^[\s]*ServerIdent" "$config_file" 2>/dev/null | grep -v "^#" | head -1)
-            if [ -n "$banner_value" ]; then
-                if echo "$banner_value" | grep -qiE "On|PROFTPD"; then
-                    ftp_banner_issue=true
-                    banner_details="${banner_details}${config_file}: ${banner_value}, "
-                fi
-            fi
-        fi
-
-        # pure-ftpd 배너 설정 확인
-        if [[ "$config_file" == *"pure-ftpd"* ]]; then
-            banner_value=$(cat "$config_file" 2>/dev/null)
-            if [ -n "$banner_value" ]; then
-                if echo "$banner_value" | grep -qiE "version|Welcome|FTP"; then
-                    ftp_banner_issue=true
-                    banner_details="${banner_details}${config_file}: 배너 설정됨, "
-                fi
-            fi
-        fi
-    done || true
-
-    # 기본 배너 메시지 파일 확인
-    if [ -f /etc/ftpwelcome ]; then
-        local ftpwelcome_content=$(cat /etc/ftpwelcome 2>/dev/null)
-        if [ -n "$ftpwelcome_content" ]; then
-            ftp_banner_issue=true
-            banner_details="${banner_details}/etc/ftpwelcome 파일 존재, "
-        fi
-    fi
-
-    if [ "$ftp_banner_issue" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="FTP 배너에 버전/시스템 정보 노출: ${banner_details%, }"
-        command_result="${banner_details%, }"
-        command_executed="grep -E 'ftpd_banner|ServerIdent' /etc/{vsftpd,vsftpd/vsftpd,proftpd/proftpd}.conf 2>/dev/null"
-    else
-        # FTP 서비스가 설치되지 않았거나 배너가 적절하게 설정됨
-        local ftp_installed=false
-        for config_file in "${ftp_config_files[@]}"; do
-            ftp_installed=true
-            break
-        done || true
-
-        if [ "$ftp_installed" = true ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="FTP 배너 정보가 제거되거나 적절하게 설정됨"
-            local grep_banner=$(grep -iE 'banner|version' /etc/ssh/sshd_config 2>/dev/null | head -10 || echo "No banner/version settings found")
-            command_result="[Command: grep banner sshd_config]${newline}${grep_banner}"
-            command_executed="grep -E 'ftpd_banner|ServerIdent' /etc/{vsftpd,vsftpd/vsftpd,proftpd/proftpd}.conf 2>/dev/null"
-        else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="FTP 서비스가 설치되지 않음"
-            local lssrc_out=$(lssrc -s ftpd 2>/dev/null || echo "FTP service not found")
-            local cmd_check=$(command -v ftpd 2>/dev/null || echo "ftpd command not found")
-            command_result="[Command: lssrc -s ftpd]${newline}${lssrc_out}${newline}${newline}[Command: command -v ftpd]${newline}${cmd_check}"
-            command_executed="ls /etc/{vsftpd.conf,proftpd/proftpd.conf} 2>/dev/null"
-        fi
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

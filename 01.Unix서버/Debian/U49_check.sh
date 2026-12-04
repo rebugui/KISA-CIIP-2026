@@ -49,73 +49,32 @@ GUIDELINE_REMEDIATION="DNS 서비스를 사용하지 않는 경우 서비스 중
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # DNS 보안 버전 패치 확인
-    local dns_installed=false
-    local dns_info=""
-
-    # 1) BIND(named) 설치 및 버전 확인
-    if command -v named &>/dev/null; then
-        dns_installed=true
-        local bind_version=$(named -v 2>/dev/null || echo "Unknown")
-        dns_info="${dns_info}BIND 버전: ${bind_version}${newline}"
-
-        # 버전에서 메이저/마이너 번호 추출
-        local version_number=$(echo "$bind_version" | grep -oP '\d+\.\d+' | head -1)
-        dns_info="${dns_info}버전 번호: ${version_number}${newline}"
-    fi
-
-    # 2) bind9-utils 확인
-    if dpkg -l | grep -q "bind9"; then
-        dns_installed=true
-        local bind_version=$(dpkg -l | grep "bind9" | awk '{print $3}' | head -1)
-        dns_info="${dns_info}설치된 bind9 버전: ${bind_version}${newline}"
-    fi
-
-    # 3) DNS 서비스 실행 확인
-    if systemctl is-active named &>/dev/null || systemctl is-active bind9 &>/dev/null; then
-        dns_installed=true
-        dns_info="${dns_info}DNS 서비스 실행 중${newline}"
-    fi
-
-    # 4) 포트 확인 (DNS: 53)
-    if command -v ss &>/dev/null; then
-        local dns_port=$(ss -tuln | grep ":53 " || echo "")
-        if [ -n "$dns_port" ]; then
-            dns_installed=true
-            dns_info="${dns_info}DNS 포트 53 활성화${newline}"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="설치 및 실행 중인 DNS 서버의 패치 이력을 배포판 보안 권고와 대조하세요."
+    local command_result="" command_executed="dpkg-query DNS 패키지 버전 및 /proc의 named 실행 파일 확인"
+    local package package_info version count=0 proc_dir process_name running=0 matched=0
+    for package in bind9 unbound dnsmasq dnsmasq-base pdns-server pdns-recursor knot; do
+        if package_info="$(dpkg-query -W -f='${Status}|${Version}' "$package" 2>/dev/null)" &&
+           [[ "${package_info%%|*}" == "install ok installed" ]]; then
+            version="${package_info#*|}"
+            if [[ "$version" =~ ^[0-9A-Za-z.+:~_-]+$ ]]; then
+                count=$((count + 1))
+                command_result+="${package}=${version}"$'\n'
+            fi
         fi
-    fi
+    done
+    for proc_dir in /proc/[0-9]*; do
+        if { read -r process_name <"$proc_dir/comm"; } 2>/dev/null &&
+           [[ "$process_name" == named ]]; then
+            running=$((running + 1))
+            if [[ "$proc_dir/exe" -ef /usr/sbin/named ]]; then
+                matched=$((matched + 1))
+            fi
+        fi
+    done
+    command_result+="확인한 DNS 패키지 ${count}개, 실행 프로세스 named ${running}개, 설치 실행 파일과 일치 ${matched}개"
 
-    # 최종 판정
-    if [ "$dns_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="DNS 서비스 미설치됨"
-        command_result="[DNS Service Check]${newline}$(command -v named 2>&1 || echo 'named not found')${newline}$(systemctl is-active named 2>&1 || echo 'inactive')${newline}$(systemctl is-active bind9 2>&1 || echo 'inactive')${newline}${newline}[Port 53 Check]${newline}$(ss -tuln 2>/dev/null | grep ':53' || echo 'No DNS service listening on port 53')"
-        command_executed="command -v named; systemctl is-active named bind9; ss -tuln | grep ':53'"
-    else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="DNS 서비스 설치됨 - 최신 보안 패치 적용 여부 수동 확인 필요"
-        command_result="${dns_info}"
-        command_executed="named -v; dpkg -l | grep bind9"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

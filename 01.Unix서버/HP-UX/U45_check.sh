@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_mail_versions.sh"
 
 
 ITEM_ID="U-45"
@@ -49,105 +49,9 @@ GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_mail_versions HP-UX
 
-    # 메일 서비스 버전 확인
-    local mail_installed=false
-    local mail_info=""
-    local mail_version=""
-
-    # Raw command outputs
-    local sendmail_cmd_output=""
-    local postconf_cmd_output=""
-    local exim_cmd_output=""
-    local sendmail_svc_output=""
-    local postfix_svc_output=""
-    local exim_svc_output=""
-
-    # 1) Sendmail 확인
-    if command -v sendmail &>/dev/null; then
-        mail_installed=true
-        sendmail_cmd_output=$(sendmail -d0.4 -bv < /dev/null 2>&1 || echo "Command failed")
-        mail_version=$(echo "$sendmail_cmd_output" | grep "Version" | head -1 || echo "Unknown")
-        mail_info="${mail_info}Sendmail: ${mail_version}\\n"
-    else
-        sendmail_cmd_output="sendmail 명령어 없음"
-    fi
-
-    # 2) Postfix 확인
-    if command -v postconf &>/dev/null; then
-        mail_installed=true
-        postconf_cmd_output=$(postconf mail_version 2>/dev/null || echo "Command failed")
-        mail_version=$(echo "$postconf_cmd_output" | grep "mail_version" | awk '{print $3}' || echo "Unknown")
-        mail_info="${mail_info}Postfix: ${mail_version}\\n"
-    else
-        postconf_cmd_output="postconf 명령어 없음"
-    fi
-
-    # 3) Exim 확인
-    if command -v exim &>/dev/null; then
-        mail_installed=true
-        exim_cmd_output=$(exim --version 2>&1 || echo "Command failed")
-        mail_version=$(echo "$exim_cmd_output" | head -1 || echo "Unknown")
-        mail_info="${mail_info}Exim: ${mail_version}\\n"
-    else
-        exim_cmd_output="exim 명령어 없음"
-    fi
-
-    # 4) 서비스 실행 확인
-    if /sbin/init.d/sendmail status 2>/dev/null | grep -q "running" &>/dev/null; then
-        mail_installed=true
-        sendmail_svc_output="active"
-        mail_info="${mail_info}Sendmail 서비스 실행 중\\n"
-    else
-        sendmail_svc_output="inactive or not installed"
-    fi
-
-    if /sbin/init.d/postfix status 2>/dev/null | grep -q "running" &>/dev/null; then
-        mail_installed=true
-        postfix_svc_output="active"
-        mail_info="${mail_info}Postfix 서비스 실행 중\\n"
-    else
-        postfix_svc_output="inactive or not installed"
-    fi
-
-    if /sbin/init.d/exim4 status 2>/dev/null | grep -q "running" &>/dev/null; then
-        mail_installed=true
-        exim_svc_output="active"
-        mail_info="${mail_info}Exim 서비스 실행 중\\n"
-    else
-        exim_svc_output="inactive or not installed"
-    fi
-
-    # 최종 판정
-    if [ "$mail_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="메일 서비스 미설치됨"
-        local mail_check=$(command -v sendmail 2>/dev/null; command -v postconf 2>/dev/null; command -v exim 2>/dev/null; /sbin/init.d/sendmail status 2>/dev/null | head -2; /sbin/init.d/postfix status 2>/dev/null | head -2 || echo "No mail services found")
-        command_result="${mail_check}"
-        command_executed="command -v sendmail postconf exim; /sbin/init.d/sendmail status 2>/dev/null | grep -q "running" postfix exim4"
-    else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="메일 서비스 설치됨 - 버전 확인 필요: 최신 보안 패치 적용 여부 수동 확인 권장"
-        command_result="${mail_info}${newline}${newline}[Sendmail Command Output]${newline}${sendmail_cmd_output}${newline}${newline}[Postfix Command Output]${newline}${postconf_cmd_output}${newline}${newline}[Exim Command Output]${newline}${exim_cmd_output}${newline}${newline}[Service Status]${newline}Sendmail: ${sendmail_svc_output}${newline}Postfix: ${postfix_svc_output}${newline}Exim: ${exim_svc_output}"
-        command_executed="sendmail -d0.4 -bv < /dev/null; postconf mail_version; exim --version; /sbin/init.d/sendmail status 2>/dev/null | grep -q "running" postfix exim4"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

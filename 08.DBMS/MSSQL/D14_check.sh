@@ -22,86 +22,78 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
 
-# Initialize MSSQL connection variables
-init_mssql_vars
 ITEM_ID="D-14"
 ITEM_NAME="데이터베이스의주요설정파일,비밀번호파일등과같은주요파일들의접근권한이적절하게설정"
 SEVERITY="중"
 
 # 가이드라인 정보
-GUIDELINE_PURPOSE="데이터 베이스의 주요 파일에 관리자를 제외한 일반 사용자의 파일 수정 권한을 제거함으로써 비인가자에 의한 DBMS 주요 파일 변경이나 삭제를 방지하고 주요 정보 유출을 방지할 수 있음"
+GUIDELINE_PURPOSE="데이터베이스의 주요 파일에 관리자를 제외한 일반 사용자의 파일 수정 권한을 제거함으로써 비인가자에 의한 DBMS 주요 파일 변경이나 삭제를 방지하고 주요 정보 유출을 방지할 수 있음"
 GUIDELINE_THREAT="데이터베이스 주요 파일에 비인가자가 접근하여 수정 및 삭제 시 데이터베이스 운영에 장애가 발생할 수 있으며 계정 비밀번호 정보 등 중요 정보의 유출 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="주요 설정 파일 및 디렉터리의 권한 설정 시 일반 사용자의 수정 권한을 제거한 경우"
 GUIDELINE_CRITERIA_BAD="주요 설정 파일 및 디렉터리의 권한 설정 시 일반 사용자의 수정 권한을 제거하지 않은 경우"
 GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 변경"
 
-# ============================================================================
-# 진단 함수
-# ============================================================================
+inspect_path_chain() {
+    local candidate="$1" seen mode
+    while :; do
+        for seen in ${checked_paths[@]+"${checked_paths[@]}"}; do
+            [[ "$candidate" != "$seen" ]] || return 0
+        done
+        checked_paths+=("$candidate")
+        if ! mode="$(stat -Lc '%a' -- "$candidate" 2>/dev/null)" ||
+           [[ ! "$mode" =~ ^[0-7]{1,4}$ ]]; then
+            unavailable=$((unavailable + 1))
+        else
+            checked=$((checked + 1))
+            if { [[ -d "$candidate" ]] && (( (8#$mode & 01003) == 0003 )); } ||
+               { [[ ! -d "$candidate" ]] && (( 8#$mode & 0002 )); }; then
+                writable=$((writable + 1))
+            fi
+        fi
+        [[ "$candidate" != / ]] || return 0
+        candidate="${candidate%/*}"
+        candidate="${candidate:-/}"
+    done
+}
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local path resolved checked=0 writable=0 unavailable=0 evidence=""
+    local -a checked_paths=()
+    local result="MANUAL" status="수동진단"
+    local summary="대상 SQL Server의 주요 파일과 디렉터리를 확인하세요. Linux 대상 호스트에서 확인한 경로를 인수로 전달하거나 Windows 대상 호스트의 파일과 레지스트리 ACL을 검토하세요."
 
-    # FR-022: Check required tools
-    if ! check_mssql_tools; then
-        handle_missing_tools "mssql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
+    if [[ $# == 0 && -n "${CIIP_MSSQL_CONFIG:-}" ]]; then
+        set -- "$CIIP_MSSQL_CONFIG"
+    fi
+    for path in "$@"; do
+        if [[ "$path" != /* || "$path" =~ [[:cntrl:]] || ! ( -f "$path" || -d "$path" ) ]] ||
+           ! resolved="$(realpath -e -- "$path" 2>/dev/null)" || [[ "$resolved" =~ [[:cntrl:]] ]]; then
+            unavailable=$((unavailable + 1))
+            continue
+        fi
+        path=${path%/}
+        path=${path:-/}
+        inspect_path_chain "$path"
+        if [[ "$resolved" != "$path" ]]; then
+            inspect_path_chain "$resolved"
+        fi
+    done
+
+    if (( $# )); then
+        evidence="지정 경로 및 상위 디렉터리 권한 조회 ${checked}건, 기타 사용자 쓰기 권한 위반 ${writable}건, 조회 불가 ${unavailable}건"
+        summary="주요 파일 목록의 완전성, 파일 소유자와 그룹 구성원, 상위 디렉터리 권한 및 ACL을 확인하세요."
+        if (( writable )); then
+            result="VULNERABLE" status="취약"
+            summary="주요 파일, 디렉터리 또는 상위 디렉터리에 기타 사용자 쓰기 비트가 설정되어 있습니다."
+        fi
     fi
 
-
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # D-14는 Oracle/PostgreSQL/Cubrid용 항목 (listener.ora, tnsnames.ora, pg_hba.conf 등)
-    # MSSQL은 완전히 다른 파일 구조를 사용하므로 N/A 처리
-
-    diagnosis_result="N/A"
-    status="N/A"
-    inspection_summary="이 항목은 Oracle(listener.ora, tnsnames.ora), PostgreSQL(pg_hba.conf), Cubrid용 항목입니다. MSSQL은 다음 파일들을 확인하세요: 1) Windows: %PROGRAMFILES%\\Microsoft SQL Server\\MSSQL\\Data\\ 2) Linux: /var/opt/mssql/data/. 권장: SQL Server 서비스 계정만 읽기/쓰기 권한, 관리자 외 제한."
-    command_result="MSSQL uses different file structure (mssql.conf, .mdf/.ldf files)"
-    command_executed="ls -la /var/opt/mssql/data/ (Linux) or dir %PROGRAMFILES%\\Microsoft SQL Server\\MSSQL\\Data\\ (Windows)"
-
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "stat -L (explicit local SQL Server paths and their parents)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-# ============================================================================
-# 메인 실행
-# ============================================================================
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose "$@"

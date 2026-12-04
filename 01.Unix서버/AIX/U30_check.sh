@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_umask_policy.sh"
 
 
 ITEM_ID="U-30"
@@ -77,73 +77,47 @@ diagnose() {
         "/etc/default/login"
     )
 
-    # 각 설정 파일에서 UMASK 값 추출
-    declare -A found_umasks
+    local safe=0 weak=0 invalid=0 candidates value actual_file login_defaults
 
     for umask_file in "${umask_files[@]}"; do
-        # 와일드카드 처리
         for actual_file in $umask_file; do
-            if [ -f "$actual_file" ]; then
-                ((config_files_checked++)) || true
-                # umask 또는 UMASK 키워드로 검색 (주석 제외)
-                local umask_value=$(grep "^[[:space:]]*umask" "$actual_file" 2>/dev/null | grep -v "^[[:space:]]*#" | awk '{print $2}' | head -1)
-
-                if [ -n "$umask_value" ]; then
-                    found_umasks["$actual_file"]="$umask_value"
-                fi
+            [[ -f "$actual_file" || -L "$actual_file" ]] || continue
+            config_files_checked=$((config_files_checked + 1))
+            login_defaults=0
+            [[ "$actual_file" == */default/login ]] && login_defaults=1
+            if [[ ! -f "$actual_file" ]] ||
+               ! candidates="$(unix_umask_candidates "$actual_file" "$login_defaults" 2>/dev/null)"; then
+                invalid=$((invalid + 1))
+                continue
             fi
-        done 2>/dev/null || true
-    done 2>/dev/null || true
+            [[ -n "$candidates" ]] || continue
+            while IFS= read -r value; do
+                if [[ ! "$value" =~ ^[0-7]{1,4}$ ]] || (( 8#$value > 0777 )); then
+                    invalid=$((invalid + 1))
+                elif (( (8#$value & 0022) == 0022 )); then
+                    safe=$((safe + 1))
+                else
+                    weak=$((weak + 1))
+                fi
+            done <<< "$candidates"
+        done
+    done
 
-    # 발견된 UMASK 값 검증
-    local insecure_found=false
-    local secure_found=false
-    local all_umask_values=""
-
-    for file in "${!found_umasks[@]}"; do
-        local value="${found_umasks[$file]}"
-        all_umask_values="${all_umask_values}${file}: ${value}, "
-
-        # UMASk 값 검증 (022, 027 권장)
-        if [ "$value" = "022" ] || [ "$value" = "027" ]; then
-            secure_found=true
-        else
-            insecure_found=true
-        fi
-    done || true
-
-    # 최종 판정
-    if [ $config_files_checked -eq 0 ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="UMASK 설정 파일을 찾을 수 없음 (시스템 기본값 확인 필요)"
-        command_executed="grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null"
-    elif [ "$insecure_found" = true ]; then
+    command_executed="awk (startup files and login defaults)"
+    command_result="설정 파일 ${config_files_checked}개, 그룹·기타 쓰기 차단 ${safe}건, 미차단 ${weak}건, 해석 불가 ${invalid}건"
+    if (( invalid == 0 && weak > 0 && safe == 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
-        inspection_summary="부적절한 UMASK 설정 존재: ${all_umask_values%, } (022 또는 027 권장)"
-        command_result="${all_umask_values%, }"
-        command_executed="grep -h '^umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null"
-    elif [ "$secure_found" = true ]; then
+        inspection_summary="확인한 UMASK 설정에서 그룹 또는 기타 사용자의 쓰기 권한을 차단하지 않습니다."
+    elif (( invalid == 0 && safe > 0 && weak == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="적절한 UMASK 설정됨: ${all_umask_values%, } (022 또는 027)"
-        command_result="${all_umask_values%, }"
-        command_executed="grep -h '^umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null"
+        inspection_summary="확인한 UMASK 설정이 그룹과 기타 사용자의 쓰기 권한을 차단합니다."
     else
         diagnosis_result="MANUAL"
         status="수동진단"
-        inspection_summary="UMASK 설정 없음 (기본값 확인 필요: 보통 022)"
-        local grep_umask=$(grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null || echo "No UMASK found")
-        command_result="[Command: grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc]${newline}${grep_umask}"
-        command_executed="grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null"
+        inspection_summary="설정 누락, 상충 또는 해석 불가로 실제 로그인 세션의 UMASK를 확인해야 합니다."
     fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
 
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
     # Run-all 모드 확인

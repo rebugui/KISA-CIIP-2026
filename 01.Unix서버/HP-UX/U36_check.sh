@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -46,102 +45,12 @@ GUIDELINE_REMEDIATION="불필요한 r 계열 서비스 중지 및 비활성화 �
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_inet_services.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_unix_inet_services HP-UX r-command /etc/inetd.conf
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /etc/profile, /etc/bash.bashrc에서 TMOUT 또는 TIMEOUT 확인
-
-    local is_secure=false
-    local config_details=""
-    local tmout_value=""
-    local timeout_value=""
-
-    # 1) /etc/profile 확인
-    if [ -f /etc/profile ]; then
-        local profile_tmout=$(grep -E "^TMOUT=" /etc/profile | awk -F= '{print $2}' | tr -d ' ')
-        if [ -n "$profile_tmout" ]; then
-            tmout_value=$profile_tmout
-        fi
-        local profile_timeout=$(grep -E "^TIMEOUT=" /etc/profile | awk -F= '{print $2}' | tr -d ' ')
-        if [ -n "$profile_timeout" ]; then
-            timeout_value=$profile_timeout
-        fi
-    fi
-
-    # 2) /etc/bash.bashrc 확인
-    if [ -z "$tmout_value" ] && [ -f /etc/bash.bashrc ]; then
-        local bashrc_tmout=$(grep -E "^TMOUT=" /etc/bash.bashrc | awk -F= '{print $2}' | tr -d ' ')
-        if [ -n "$bashrc_tmout" ]; then
-            tmout_value=$bashrc_tmout
-        fi
-        local bashrc_timeout=$(grep -E "^TIMEOUT=" /etc/bash.bashrc | awk -F= '{print $2}' | tr -d ' ')
-        if [ -n "$bashrc_timeout" ]; then
-            timeout_value=$bashrc_timeout
-        fi
-    fi
-
-    # 3) /etc/profile.d/*.sh 확인
-    if [ -z "$tmout_value" ] && [ -d /etc/profile.d ]; then
-        local profile_d_tmout=$(grep -h -E "^TMOUT=" /etc/profile.d/*.sh 2>/dev/null | awk -F= '{print $2}' | tr -d ' ' | head -1)
-        if [ -n "$profile_d_tmout" ]; then
-            tmout_value=$profile_d_tmout
-        fi
-    fi
-
-    # 값 검증 (TMOUT 또는 TIMEOUT)
-    local final_value=""
-    if [ -n "$tmout_value" ]; then
-        final_value=$tmout_value
-        config_details="TMOUT=${tmout_value} seconds"
-    elif [ -n "$timeout_value" ]; then
-        final_value=$timeout_value
-        config_details="TIMEOUT=${timeout_value} seconds"
-    fi
-
-    # 최종 판정 (600초 = 10분 이하이면 양호)
-    if [ -n "$final_value" ]; then
-        if [ "$final_value" -le 600 ]; then
-            is_secure=true
-        fi
-    fi
-
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="자동 로그아웃 설정 적절함 (${config_details} <= 600초)"
-        command_result="${config_details}"
-        command_executed="grep -E '^TMOUT=|^TIMEOUT=' /etc/profile /etc/bash.bashrc"
-    elif [ -n "$final_value" ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="자동 로그아웃 설정됨但 시간 초과 (${config_details} > 600초)"
-        command_result="${config_details}"
-        command_executed="grep -E '^TMOUT=|^TIMEOUT=' /etc/profile /etc/bash.bashrc"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="자동 로그아웃 미설정 (TMOUT 또는 TIMEOUT 변수 미설정)"
-        local tmout_check=$(grep -E '^TMOUT=|^TIMEOUT=' /etc/profile /etc/bash.bashrc 2>/dev/null || echo "No TMOUT/TIMEOUT settings found")
-        command_result="${tmout_check}"
-        command_executed="grep -E '^TMOUT=|^TIMEOUT=' /etc/profile /etc/bash.bashrc"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

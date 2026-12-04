@@ -3,93 +3,134 @@
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
-# @Last Updated: 2026-01-28
+# @Last Updated: 2026-01-16
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-32
-# @Category    : UNIX > 2. 파일 및 디렉토리 관리
-# @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
-# @Severity    : (중)
+# @Category    : Unix Server
+# @Platform    : RedHat
+# @Severity    : 중
 # @Title       : 홈 디렉토리로 지정한 디렉토리의 존재 관리
-# @Description : 계정 설정에 명시된 홈 디렉터리가 실제로 존재하는지 여부 점검
+# @Description : /etc/passwd에 설정된 홈 디렉토리가 실제로 존재하는지 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
 set -euo pipefail
 
+# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
+# 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/command_validator.sh"
+source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
 
+
 ITEM_ID="U-32"
 ITEM_NAME="홈 디렉토리로 지정한 디렉토리의 존재 관리"
-SEVERITY="(중)"
+SEVERITY="중"
 
+# 가이드라인 정보
 GUIDELINE_PURPOSE="/home 디렉토리 이외의 사용자의 홈 디렉토리 존재 여부를 점검하여 비인가자가 시스템 명령어의 무단 사용을 방지하기 위함"
 GUIDELINE_THREAT="/etc/passwd 파일에 설정된 홈 디렉토리가 존재하지 않는 경우, 해당 계정으로 로그인 시 홈 디렉토리가 루트 디렉토리(/)로 할당되어 접근이 가능한 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="홈 디렉토리가 존재하지 않는 계정이 발견되지 않는 경우"
 GUIDELINE_CRITERIA_BAD="홈 디렉토리가 존재하지 않는 계정이 발견된 경우"
 GUIDELINE_REMEDIATION="홈 디렉토리가 존재하지 않는 계정에 홈 디렉토리 설정 또는 계정 제거하도록 설정"
 
+# ============================================================================
+# 진단 함수
+# ============================================================================
+
+# 진단 수행
 diagnose() {
-    # 변수 범위 수정 (main에서 읽을 수 있도록 전역 설정)
-    status="양호"
-    diagnosis_result="GOOD"
-    inspection_summary="모든 활성 계정의 홈 디렉터리가 실제로 존재합니다."
-    command_result=""
-    command_executed="grep -v 'nologin\|false' /etc/passwd | cut -d: -f1,6"
 
-    local checked_details=""
-    local missing_homes=""
-    local total_checked=0
 
-    # /etc/passwd 점검 루프
-    while IFS=: read -r user pass uid gid info home shell; do
-        # 점검 대상: UID 1000 이상이면서 로그인이 가능한 계정
-        if [ "$uid" -ge 1000 ] && [[ ! "$shell" =~ (nologin|false)$ ]]; then
-            ((total_checked++))
-            
-            if [ -d "$home" ]; then
-                checked_details+="${user}: ${home} [EXIST]\n"
-            else
-                checked_details+="${user}: ${home} [MISSING] !!!\n"
-                missing_homes+="${user} "
-                status="취약"
-                diagnosis_result="VULNERABLE"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="로컬 로그인 계정의 홈 디렉터리를 모두 확인할 수 없습니다."
+    local command_result="" command_executed="/etc/passwd의 로컬 로그인 계정 홈 디렉터리 존재 여부 확인"
+    local uid_min uid home shell checked=0 missing=0 unknown=0
+    uid_min="$(awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
+    uid_min="${uid_min:-1000}"
+
+    if [[ -r /etc/passwd ]]; then
+        while IFS=: read -r _ _ uid _ _ home shell; do
+            case "${shell##*/}" in false|nologin|null) continue ;; esac
+            if [[ ! "$uid" =~ ^[0-9]+$ ]]; then
+                unknown=$((unknown + 1))
+                continue
             fi
+            if (( 10#$uid != 0 && 10#$uid < 10#$uid_min )); then
+                continue
+            fi
+            if [[ "$home" != /* ]]; then
+                missing=$((missing + 1))
+            elif [[ -d "$home" ]]; then
+                checked=$((checked + 1))
+            elif (( EUID == 0 )) || [[ -e "$home" ]]; then
+                missing=$((missing + 1))
+            else
+                unknown=$((unknown + 1))
+            fi
+        done </etc/passwd
+        command_result="root 및 UID_MIN 이상 로그인 계정 홈 존재 ${checked}건, 유효한 디렉터리 없음 ${missing}건, 확인 불가 ${unknown}건"
+        if (( missing > 0 )); then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="유효한 홈 디렉터리가 없는 로컬 로그인 계정이 있습니다."
+        elif (( checked > 0 && unknown == 0 )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="대상 로컬 로그인 계정에 지정된 홈 디렉터리가 모두 존재합니다."
         fi
-    done < /etc/passwd
-
-    if [ "$diagnosis_result" = "VULNERABLE" ]; then
-        inspection_summary="총 ${total_checked}개 중 일부 계정의 홈 디렉터리가 존재하지 않습니다."
-        command_result=$(echo -e "점검 상세 리스트:\n${checked_details}\n결과: 홈 디렉토리 부재 계정 -> [ ${missing_homes} ]")
-    else
-        command_result=$(echo -e "점검 상세 리스트 (총 ${total_checked}개 계정):\n${checked_details}\n모든 홈 디렉터리가 정상적으로 존재합니다.")
     fi
 
     save_dual_result \
-        "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    
+        "${ITEM_ID}" \
+        "${ITEM_NAME}" \
+        "${status}" \
+        "${diagnosis_result}" \
+        "${inspection_summary}" \
+        "${command_result}" \
+        "${command_executed}" \
+        "${GUIDELINE_PURPOSE}" \
+        "${GUIDELINE_THREAT}" \
+        "${GUIDELINE_CRITERIA_GOOD}" \
+        "${GUIDELINE_CRITERIA_BAD}" \
+        "${GUIDELINE_REMEDIATION}"
+
+    # 결과 저장 확인
+    verify_result_saved "${ITEM_ID}"
+
+
     return 0
 }
 
-main() {
-    if [ "$EUID" -ne 0 ]; then
-        echo "Error: root 권한이 필요합니다."
-        exit 1
-    fi
+# ============================================================================
+# 메인 실행
+# ============================================================================
 
+main() {
+    # 진단 시작 표시
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    diagnose || true
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-ERROR}"
-    exit 0
+
+    # 디스크 공간 확인
+    check_disk_space
+
+    # 진단 수행
+    diagnose
+
+    # 진단 완료 표시
+    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
+
+    return 0
 }
 
-main "$@"
+# 스크립트 직접 실행 시에만 진단 수행
+if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+    main "$@"
+fi

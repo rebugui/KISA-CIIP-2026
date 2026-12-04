@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -46,116 +45,12 @@ GUIDELINE_REMEDIATION="OS에 기본으로 제공하는 방화벽 애플리케이
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_access_control_evidence.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_unix_access_control_evidence HP-UX /etc/hosts.allow /etc/hosts.deny
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /etc/hosts.allow, hosts.deny TCP Wrappers 접속 제한 확인
-
-    local hosts_allow_exists=0
-    local hosts_deny_exists=0
-    local hosts_allow_content=""
-    local hosts_deny_content=""
-    local tcp_wrappers_enabled=0
-    local details=""
-
-    # Capture file contents for raw output
-    local hosts_allow_ls=$(ls -l /etc/hosts.allow 2>&1)
-    local hosts_deny_ls=$(ls -l /etc/hosts.deny 2>&1)
-    local hosts_allow_cat=$(cat /etc/hosts.allow 2>/dev/null || echo "파일 없음")
-    local hosts_deny_cat=$(cat /etc/hosts.deny 2>/dev/null || echo "파일 없음")
-
-    # Build command_result
-    command_result="[File: /etc/hosts.allow]${newline}${hosts_allow_ls}${newline}${newline}${hosts_allow_cat}${newline}${newline}[File: /etc/hosts.deny]${newline}${hosts_deny_ls}${newline}${newline}${hosts_deny_cat}"
-
-    # /etc/hosts.allow 확인
-    if [ -f "/etc/hosts.allow" ]; then
-        ((hosts_allow_exists++)) || true
-        local perms=$(perl -e '@stat=stat("/etc/hosts.allow"); printf "%04o\n", $stat[2] & 07777' 2>/dev/null)
-        local owner=$(perl -e '@stat=lstat("/etc/hosts.allow"); $uid=$stat[4]; $gid=$stat[5]; $user=getpwuid($uid); $group=getgrgid($gid); print "$user:$group"' 2>/dev/null)
-
-        # 파일 내용 확인 (주석 및 빈줄 제외)
-        local content_lines=$(grep -v "^#" /etc/hosts.allow 2>/dev/null | grep -v "^$" | wc -l)
-
-        if [ "$content_lines" -gt 0 ]; then
-            ((tcp_wrappers_enabled++)) || true
-            hosts_allow_content="/etc/hosts.allow: ${content_lines}개 규칙 (권한: ${perms}, 소유자: ${owner})"
-        fi
-    fi
-
-    # /etc/hosts.deny 확인
-    if [ -f "/etc/hosts.deny" ]; then
-        ((hosts_deny_exists++)) || true
-        local perms=$(perl -e '@stat=stat("/etc/hosts.deny"); printf "%04o\n", $stat[2] & 07777' 2>/dev/null)
-        local owner=$(perl -e '@stat=lstat("/etc/hosts.deny"); $uid=$stat[4]; $gid=$stat[5]; $user=getpwuid($uid); $group=getgrgid($gid); print "$user:$group"' 2>/dev/null)
-
-        # 파일 내용 확인 (주석 및 빈줄 제외)
-        local content_lines=$(grep -v "^#" /etc/hosts.deny 2>/dev/null | grep -v "^$" | wc -l)
-
-        if [ "$content_lines" -gt 0 ]; then
-            hosts_deny_content="/etc/hosts.deny: ${content_lines}개 규칙 (권한: ${perms}, 소유자: ${owner})"
-        fi
-    fi
-
-    # 결과 판정
-    if [ "$hosts_allow_exists" -eq 0 ] && [ "$hosts_deny_exists" -eq 0 ]; then
-        # TCP Wrappers 설정 파일 없음 (최신 시스템에서는 firewalld/ufw 사용)
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="TCP Wrappers 설정 파일 없음 (최신 시스템에서는 firewalld, ufw 등 사용 권장)"
-        local tcp_check=$(ls -l /etc/hosts.allow /etc/hosts.deny 2>/dev/null || echo "No TCP wrappers files found")
-        command_result="${tcp_check}"
-        command_executed="ls -l /etc/hosts.allow /etc/hosts.deny 2>/dev/null"
-    elif [ "$tcp_wrappers_enabled" -eq 0 ] && [ "$hosts_allow_exists" -gt 0 ]; then
-        # hosts.allow는 있으나 규칙 없음
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="hosts.allow 파일 존재하나 규칙 없음. 접속 제한 미설정 상태"
-        local allow_check=$(grep -v '^#' /etc/hosts.allow 2>/dev/null | grep -v '^$' | head -5 || echo "Empty")
-        local deny_check=$(ls -l /etc/hosts.deny 2>/dev/null || echo "No hosts.deny")
-        command_result="hosts.allow rules:\n${allow_check}\nhosts.deny:\n${deny_check}"
-        command_executed="grep -v '^#' /etc/hosts.allow | grep -v '^$' 2>/dev/null | wc -l"
-    elif [ "$hosts_deny_exists" -eq 0 ]; then
-        # hosts.allow만 있고 hosts.deny 없음
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="hosts.deny 파일 없음. 기본 거부 정책 미설정 상태"
-        command_result="hosts.allow: ${hosts_allow_content}, hosts.deny: [not found]"
-        command_executed="ls -l /etc/hosts.deny 2>/dev/null"
-    else
-        # 둘 다 존재
-        diagnosis_result="GOOD"
-        status="양호"
-        details=""
-
-        if [ -n "$hosts_allow_content" ]; then
-            details="${details}${hosts_allow_content}. "
-        fi
-
-        if [ -n "$hosts_deny_content" ]; then
-            details="${details}${hosts_deny_content}. "
-        fi
-
-        inspection_summary="TCP Wrappers 설정 파일 존재 및 접속 제한 설정됨 (${details})"
-        command_result="hosts.allow: ${hosts_allow_content:-[empty file]}, hosts.deny: ${hosts_deny_content:-[empty file]}"
-        command_executed="cat /etc/hosts.allow /etc/hosts.deny 2>/dev/null | grep -v '^#' | grep -v '^$' | wc -l"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

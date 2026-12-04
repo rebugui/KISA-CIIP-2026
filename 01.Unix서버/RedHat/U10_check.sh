@@ -36,34 +36,11 @@ GUIDELINE_CRITERIA_GOOD="동일한 UID로 설정된 사용자 계정이 존재�
 GUIDELINE_CRITERIA_BAD="동일한 UID로 설정된 사용자 계정이 존재하는 경우"
 GUIDELINE_REMEDIATION="동일한 UID를 가진 사용자 계정의 UID 를 중복되지 않도록 변경하도록 설정"
 
+source "${LIB_DIR}/unix_uid_inventory.sh"
+
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="동일한 UID를 사용하는 계정이 발견되지 않았습니다."
-    local command_result=""
-    local command_executed="cut -d: -f3 /etc/passwd | sort | uniq -d"
-
-    # 1. 실제 데이터 추출: 중복된 UID 탐색
-    local dup_uids=$(cut -d: -f3 /etc/passwd | sort | uniq -d)
-    local dup_details=""
-
-    if [ -n "$dup_uids" ]; then
-        for uid in $dup_uids; do
-            local users=$(awk -F: -v u="$uid" '$3==u {print $1}' /etc/passwd | xargs | sed 's/ /,/g')
-            dup_details+="[UID ${uid}: ${users}] "
-        done
-    fi
-
-    # 2. 판정 로직
-    if [ -n "$dup_details" ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="동일한 UID를 사용하는 중복 계정이 발견되었습니다."
-    fi
-
-    # 3. command_result에 실제 중복 계정 정보를 기록
-    command_result="중복 UID 현황: ${dup_details:-없음}"
-
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_duplicate_local_uids
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
         "${inspection_summary}" "${command_result}" "${command_executed}" \

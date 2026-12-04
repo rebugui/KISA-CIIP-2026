@@ -46,89 +46,37 @@ GUIDELINE_REMEDIATION="/etc/(r)syslog.conf 파일 소유자 및 권한 변경 �
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/linux_file_permissions.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    local file evidence="" checked=0 failed=0 unknown=0
+    for file in /etc/syslog.conf /etc/rsyslog.conf; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        audit_linux_root_file "$file" 0640 true
+        case "$diagnosis_result" in
+            GOOD) checked=$((checked + 1)) ;;
+            VULNERABLE) checked=$((checked + 1)); failed=$((failed + 1)) ;;
+            *) unknown=$((unknown + 1)) ;;
+        esac
+        evidence+="${command_result:-$file 조회 불가}"$'\n'
+    done
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /etc/(r)syslog.conf 파일 소유자 및 권한 설정 확인 (644, root:root)
-
-    local target_file=""
-    local is_secure=false
-    local details=""
-
-    # 대체 파일 확인 (rsyslog.conf 우선, 없으면 syslog.conf)
-    if [ -f "/etc/rsyslog.conf" ]; then
-        target_file="/etc/rsyslog.conf"
-    elif [ -f "/etc/syslog.conf" ]; then
-        target_file="/etc/syslog.conf"
+    diagnosis_result="MANUAL"
+    status="수동진단"
+    inspection_summary="기본 경로의 설정 파일을 확인할 수 없습니다. syslog 및 rsyslog 사용 여부와 실제 설정 경로를 확인하세요."
+    command_executed="stat -L -c '%u:%a:%U' /etc/syslog.conf /etc/rsyslog.conf"
+    command_result="${evidence%$'\n'}"
+    if (( failed > 0 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="root·bin·sys 소유 또는 0640 권한 기준을 충족하지 않는 설정 파일이 있습니다."
+    elif (( checked > 0 && unknown == 0 )); then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="확인한 기본 경로의 syslog 및 rsyslog 설정 파일이 소유자와 권한 기준을 충족합니다."
     fi
 
-    # 파일 존재 확인
-    if [ -z "$target_file" ] || [ ! -f "$target_file" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="syslog 설정 파일 없음"
-        command_result="[FILE NOT FOUND: /etc/rsyslog.conf /etc/syslog.conf]"
-        command_executed="ls -l /etc/rsyslog.conf /etc/syslog.conf 2>&1"
-    else
-        # 파일 권한 확인
-        local file_perms=$(stat -c "%a" "$target_file" 2>/dev/null)
-        local file_owner=$(stat -c "%U:%G" "$target_file" 2>/dev/null)
-
-        # 소유자 및 권한 확인 (보수적 검사: 가이드라인 기준 엄격 적용)
-        # 허용 소유자: root:root, root:bin, root:sys
-        # 허용 권한: 640 이하
-        local is_valid_owner=false
-        local valid_owners=("root:root" "root:bin" "root:sys")
-
-        for valid_owner in "${valid_owners[@]}"; do
-            if [ "$file_owner" = "$valid_owner" ]; then
-                is_valid_owner=true
-                break
-            fi
-        done
-
-        # 권한 확인 (640 이하인 경우 양호)
-        local perms_num=$(echo "$file_perms" | sed 's/^0*//')
-
-        if [ "$is_valid_owner" = true ] && [ "$perms_num" -le 640 ]; then
-            is_secure=true
-            details="파일: $target_file, 권한: $file_perms, 소유자: $file_owner"
-        else
-            details="파일: $target_file, 권한: $file_perms, 소유자: $file_owner"
-        fi
-
-        # 최종 판정
-        if [ "$is_secure" = true ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="syslog.conf 보안 설정 적절 ($details)"
-            command_result="$details"
-            command_executed="stat -c '%a:%U:%G' $target_file"
-        else
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="syslog.conf 보안 설정 부적절 ($details)"
-            command_result="$details"
-            command_executed="stat -c '%a:%U:%G' $target_file"
-        fi
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

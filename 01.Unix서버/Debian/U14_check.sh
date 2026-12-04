@@ -17,6 +17,12 @@
 
 set -euo pipefail
 
+# The audited PATH is evidence. Use standard system directories for the audit itself.
+U14_SESSION_PATH="${CIIP_U14_SESSION_PATH-${PATH-}}"
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+fi
+
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
@@ -68,31 +74,21 @@ diagnose() {
     # /root/.bashrc, /root/.profile, /etc/profile 등에서 PATH 설정 확인
     local root_path=""
 
-    # root로 su하여 PATH 확인 (실제 환경에서만 작동)
-    if [ "$EUID" -eq 0 ]; then
-        root_path="$PATH"
-    else
-        # 현재 사용자가 root가 아닌 경우, 설정 파일에서 확인
-        if [ -f /root/.bashrc ]; then
-            root_path=$(grep "^export PATH=" /root/.bashrc 2>/dev/null | sed 's/export PATH=//')
+    local path_entries=()
+    if (( EUID == 0 )); then
+        root_path="$U14_SESSION_PATH"
+        if [[ -n "$root_path" ]]; then
+            IFS=: read -r -a path_entries <<< "${root_path}:sentinel"
+            local index
+            # A lone entry is still first. In a longer PATH, skip only the trailing entry.
+            for ((index=0; index == 0 || index < ${#path_entries[@]}-2; index++)); do
+                if [[ -z "${path_entries[index]}" || "${path_entries[index]}" == "." ]]; then
+                    path_has_dot=true
+                    path_issues="PATH 앞 또는 중간에 현재 디렉터리 요소 존재"
+                    break
+                fi
+            done
         fi
-        if [ -z "$root_path" ] && [ -f /root/.profile ]; then
-            root_path=$(grep "^PATH=" /root/.profile 2>/dev/null | sed 's/PATH=//')
-        fi
-    fi
-
-    # PATH에 "." 또는 "::" (빈 디렉토리, 현재 디렉토리 의미) 포함 확인
-    if [ -n "$root_path" ]; then
-        # 콜론으로 구분된 PATH 검사
-        local old_ifs="$IFS"
-        IFS=':'
-        for path_dir in $root_path; do
-            if [ "$path_dir" = "." ] || [ -z "$path_dir" ]; then
-                path_has_dot=true
-                path_issues="${path_issues}PATH에 현재 디렉토리(.) 또는 빈 경로 포함, "
-            fi
-        done || true
-        IFS="$old_ifs"
     fi
 
     # 2) root 홈 디렉토리 권한 확인
@@ -117,44 +113,40 @@ diagnose() {
 
     # 3) PATH에 포함된 디렉토리 권한 확인 (쓰기 권한 있는지)
     if [ -n "$root_path" ]; then
-        local old_ifs="$IFS"
-        IFS=':'
-        for path_dir in $root_path; do
-            if [ -n "$path_dir" ] && [ "$path_dir" != "." ] && [ -d "$path_dir" ]; then
-                local dir_perms=$(stat -c "%a" "$path_dir" 2>/dev/null)
-                # others에 쓰기 권한이 있는지 확인 (777, 775 등)
-                if [ -n "$dir_perms" ]; then
-                    local others_write=${dir_perms: -1}
-                    if [ "$others_write" -ge 6 ] 2>/dev/null; then
-                        path_dirs_issues="${path_dirs_issues}${path_dir} 권한 ${dir_perms} (others 쓰기 가능), "
-                    fi
-                fi
+        local path_dir dir_perms
+        for path_dir in "${path_entries[@]:0:${#path_entries[@]}-1}"; do
+            if [[ "$path_dir" == /* && -d "$path_dir" ]] &&
+               dir_perms="$(/usr/bin/stat -Lc '%a' -- "$path_dir" 2>/dev/null)" &&
+               [[ "$dir_perms" =~ ^[0-7]{3,4}$ ]] &&
+               (( (8#$dir_perms & 0002) != 0 )); then
+                path_dirs_issues+="${path_dir} 권한 ${dir_perms} (기타 사용자 쓰기 가능), "
             fi
-        done || true
-        IFS="$old_ifs"
+        done
     fi
 
     # 최종 판정
-    local all_issues="${path_issues}${root_home_perms}${path_dirs_issues}"
 
-    if [ "$path_has_dot" = true ]; then
+    if [[ -z "$root_path" ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="root의 PATH를 확인할 수 없습니다. 관리자 로그인 환경에서 실행하세요."
+        command_result="$root_home_perms"
+        command_executed="root 세션의 PATH 확인"
+    elif [ "$path_has_dot" = true ]; then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="root PATH에 현재 디렉토리(.) 포함: ${path_issues%, }"
         command_result="${path_issues%, } | ${root_home_perms}"
         command_executed="echo \$PATH | grep ':' | tr ':' '\\n' | grep '^.$'"
-    elif [ -n "$path_dirs_issues" ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="PATH 디렉토리 권한 문제: ${path_dirs_issues%, }"
-        command_result="${root_home_perms} | ${path_dirs_issues%, }"
-        command_executed="stat -c '%a:%n' \$(echo \$PATH | tr ':' ' ')"
     else
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="root PATH 및 홈 디렉토리 보안 설정 적절 (${root_home_perms})"
+        inspection_summary="root PATH의 앞이나 중간에 현재 디렉터리 요소가 없습니다."
         command_result="${root_home_perms}"
         command_executed="echo \$PATH && stat -c '%a:%U:%G' /root"
+    fi
+    if [[ -n "$path_dirs_issues" ]]; then
+        command_result+=" | 참고: ${path_dirs_issues%, }"
     fi
 
     # echo ""

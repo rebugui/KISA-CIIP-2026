@@ -1,0 +1,5 @@
+-- Read-only evidence. Select no credential columns.
+SELECT u.USER_NAME, l.ACCOUNT_STATUS
+FROM SYSTEM_.SYS_USERS_ u
+LEFT JOIN SYSTEM_.SYS_PASSWORD_LIMITS_ l ON l.USER_ID = u.USER_ID
+ORDER BY u.USER_NAME;

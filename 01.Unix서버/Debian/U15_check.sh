@@ -28,6 +28,8 @@ source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/linux_filesystem_scan.sh"
+source "${LIB_DIR}/unix_orphan_ownership.sh"
 
 
 ITEM_ID="U-15"
@@ -47,69 +49,9 @@ GUIDELINE_REMEDIATION="소유자가 존재하지 않는 파일 및 디렉터리 
 
 # 진단 수행
 diagnose() {
+    local status inspection_summary command_result command_executed
+    audit_linux_orphan_ownership
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # 소유자가 /etc/passwd에 존재하지 않는 파일/디렉터리 확인
-    # 가이드라인: 소유자가 존재하지 않는 파일 및 디렉터리가 존재하지 않는 경우 양호
-
-    local orphan_files=""
-    local orphan_count=0
-    local raw_output=""
-
-    # find 명령으로 nouser, nogroup 파일 검색
-    # 주요 파일시스템 경로 검색 (가상 파일시스템 제외)
-    local search_paths=("/home" "/var" "/tmp" "/opt" "/srv" "/usr/local")
-
-    for search_path in "${search_paths[@]}"; do
-        if [ -d "$search_path" ]; then
-            local found=$(find "$search_path" -xdev \( -nouser -o -nogroup \) -print 2>/dev/null || echo "")
-            if [ -n "$found" ]; then
-                while IFS= read -r file; do
-                    local file_info=$(ls -lnd "$file" 2>/dev/null || echo "")
-                    orphan_files="${orphan_files}${file_info}${newline}"
-                    ((orphan_count++)) || true
-                    raw_output="${raw_output}${file}${newline}"
-                done <<< "$found"
-            fi
-        fi
-    done || true
-
-    # 루트 파일시스템 직접 검색 (깊이 3까지만)
-    local root_found=$(find / -maxdepth 3 -xdev \( -nouser -o -nogroup \) -not -path "/home/*" -not -path "/var/*" -not -path "/tmp/*" -not -path "/opt/*" -not -path "/srv/*" -not -path "/usr/local/*" -not -path "/proc/*" -not -path "/sys/*" -not -path "/dev/*" -not -path "/run/*" -print 2>/dev/null || echo "")
-    if [ -n "$root_found" ]; then
-        while IFS= read -r file; do
-            local file_info=$(ls -lnd "$file" 2>/dev/null || echo "")
-            orphan_files="${orphan_files}${file_info}${newline}"
-            ((orphan_count++)) || true
-            raw_output="${raw_output}${file}${newline}"
-        done <<< "$root_found"
-    fi
-
-    command_executed="find / -xdev \\( -nouser -o -nogroup \\) -print 2>/dev/null"
-
-    # 최종 판정
-    if [ "$orphan_count" -eq 0 ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="소유자가 존재하지 않는 파일 및 디렉터리가 없음"
-        command_result="${raw_output:-검색 결과 없음 (모든 파일에 소유자 존재)}"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="소유자가 존재하지 않는 파일/디렉터리 ${orphan_count}개 발견"
-        command_result="${orphan_files}"
-    fi
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

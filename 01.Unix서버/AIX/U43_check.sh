@@ -11,7 +11,7 @@
 # @Platform    : AIX
 # @Severity    : 상
 # @Title       : NIS, NIS+ 점검
-# @Description : 계정 정보를 네트워크로 공유하는 NIS 서비스의 활성화 여부 점검
+# @Description : NIS 실행 및 기동 설정과 NIS+ 사용 여부 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -23,15 +23,15 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_nis_evidence.sh"
 
 
 ITEM_ID="U-43"
-ITEM_NAME="NIS, NIS +점검"
+ITEM_NAME="NIS, NIS+ 점검"
 SEVERITY="상"
 
 # 가이드라인 정보
@@ -47,80 +47,8 @@ GUIDELINE_REMEDIATION="NIS 관련 서비스 비활성화 설정"
 
 diagnose() {
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    local is_secure=true
-    local nis_details=""
-    local active_items=()
-
-    # 1) NIS 프로세스 확인
-    local nis_procs=$(ps -ef 2>/dev/null | grep -Ei "ypserv|ypbind|yppasswdd|ypxfrd|rpc\.yppasswdd" | grep -v grep || echo "")
-    if [ -n "$nis_procs" ]; then
-        is_secure=false
-        local proc_names=$(echo "$nis_procs" | awk '{print $8}' | sort -u | xargs)
-        active_items+=("NIS 프로세스 실행 중: ${proc_names}")
-    fi
-
-    # 2) AIX lssrc로 NIS 서비스 상태 확인
-    if command -v lssrc >/dev/null 2>&1; then
-        local yp_lssrc=$(lssrc -s yp 2>/dev/null || echo "")
-        if echo "$yp_lssrc" | grep -q "active"; then
-            is_secure=false
-            active_items+=("lssrc yp active")
-        fi
-
-        local ypserv_lssrc=$(lssrc -s ypserv 2>/dev/null || echo "")
-        if echo "$ypserv_lssrc" | grep -q "active"; then
-            is_secure=false
-            active_items+=("lssrc ypserv active")
-        fi
-    fi
-
-    # 3) NIS 도메인 확인
-    local nis_domain=""
-    if command -v domainname >/dev/null 2>&1; then
-        nis_domain=$(domainname 2>/dev/null || echo "")
-    fi
-    if [ -n "$nis_domain" ] && [ "$nis_domain" != "(none)" ]; then
-        nis_details="NIS 도메인: ${nis_domain}"
-    fi
-
-    # 4) /etc/defaultdomain 확인
-    local default_domain=""
-    if [ -f /etc/defaultdomain ]; then
-        default_domain=$(cat /etc/defaultdomain 2>/dev/null || echo "")
-    fi
-
-    # 명령어 결과 수집
-    local ps_raw=$(ps -ef 2>/dev/null | grep -Ei "ypserv|ypbind|yppasswdd" | grep -v grep || echo "No NIS processes found")
-    local lssrc_raw=""
-    if command -v lssrc >/dev/null 2>&1; then
-        lssrc_raw="$(lssrc -s yp 2>/dev/null || echo "yp: service not found")"
-    fi
-
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        if [ -n "$nis_details" ]; then
-            inspection_summary="NIS 관련 서비스가 비활성화되어 있습니다. (${nis_details})"
-        else
-            inspection_summary="NIS 관련 서비스가 비활성화되어 있습니다."
-        fi
-        command_result="[Command: ps -ef | grep yp]${newline}${ps_raw}${newline}${newline}[Command: lssrc -s yp]${newline}${lssrc_raw}"
-        command_executed="ps -ef | grep -Ei 'ypserv|ypbind'; lssrc -s yp; domainname"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="계정 정보 유출 위험이 있는 NIS 서비스가 활성화되어 있습니다: ${active_items[*]}"
-        command_result="[Command: ps -ef | grep yp]${newline}${ps_raw}${newline}${newline}[Command: lssrc -s yp]${newline}${lssrc_raw}"
-        command_executed="ps -ef | grep -Ei 'ypserv|ypbind'; lssrc -s yp; domainname"
-    fi
+    local status inspection_summary command_result command_executed
+    audit_unix_nis_evidence AIX /etc
 
     save_dual_result \
         "${ITEM_ID}" \

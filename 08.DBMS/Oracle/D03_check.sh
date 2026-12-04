@@ -16,16 +16,14 @@
 # ============================================================================
 
 
+set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/dbms_connector.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
+source "${LIB_DIR}/oracle_catalog.sh"
+source "${LIB_DIR}/dbms_password_baseline.sh"
 
 ITEM_ID="D-03"
 ITEM_NAME="비밀번호 사용기간 및 복잡도를 기관의 정책에 맞도록 설정"
@@ -37,125 +35,18 @@ GUIDELINE_CRITERIA_GOOD="기관 정책에 맞게 비밀번호 사용 기간 및 
 GUIDELINE_CRITERIA_BAD="기관 정책에 맞게 비밀번호 사용 기간 및 복잡 도 설정이 적용되지 않은 경우"
 GUIDELINE_REMEDIATION="기관 정책에 맞게 비밀번호 사용 기간 및 복잡 도 정책 설정"
 
-diagnose() {
-    # Oracle 서비스 확인
-    if ! pgrep -x "tnslsnr" &>/dev/null && ! pgrep -x "oracle" &>/dev/null; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="Oracle 서비스 미실행"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # sqlplus check
-    if ! command -v sqlplus &>/dev/null; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="Oracle SQL*Plus 클라이언트가 설치되지 않았습니다. 수동으로 확인이 필요합니다."
-        command_result="sqlplus command not found"
-        command_executed="command -v sqlplus"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # Connection prompt if not already connected (FR-018)
-    if [ -z "${DBMS_HOST:-}" ] || [ -z "${DBMS_USER:-}" ]; then
-        echo "[INFO] Oracle 연결 정보 입력이 필요합니다."
-
-    # FR-022: Check required tools
-    if ! check_oracle_tools; then
-        handle_missing_tools "oracle" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-        prompt_dbms_connection "oracle"
-    fi
-
-    # Test connection
-    if ! echo "SELECT 1 FROM DUAL;" | sqlplus -s "${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}" &>/dev/null; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="Oracle 연결에 실패했습니다. 연결 정보를 확인하고 다시 시도하세요."
-        command_result="Connection failed"
-        command_executed="sqlplus -s ${DBMS_USER}/***@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    echo "[INFO] Oracle 연결 성공"
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    local diagnosis_result="GOOD"
-    local status="양호"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local vulnerabilities_found=0
-
-    if ! pgrep -x "tnslsnr" &>/dev/null && ! pgrep -x "oracle" &>/dev/null; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="Oracle 서비스 미실행"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # 비밀번호 Profile 확인
-    local profile_check="SELECT profile FROM dba_profiles WHERE resource_name='PASSWORD_VERIFY_FUNCTION';"
-    command_result=$(sqlplus -s "${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}" "${profile_check}" 2>/dev/null | grep -v "^$" | grep -v "SQL>" || echo "")
-
-    if [ -z "$command_result" ] || echo "$command_result" | grep -q "NULL"; then
-        ((vulnerabilities_found++)) || true
-        inspection_summary+="취약: 비밀번호 검증 함수 미설정; "
-    else
-        inspection_summary+=" 비밀번호 검증 함수 설정됨; "
-    fi
-
-    # 비밀번호 정책 변수 확인
-    local policy_vars="SELECT resource_name, limit FROM dba_profiles WHERE profile='DEFAULT' AND resource_type='PASSWORD' ORDER BY resource_name;"
-    command_result=$(sqlplus -s "${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}" "${policy_vars}" 2>/dev/null | grep -v "^$" | grep -v "SQL>" || echo "")
-
-    if [ -n "$command_result" ]; then
-        local password_life=$(echo "$command_result" | grep "PASSWORD_LIFE_TIME" | awk '{print $2}' || echo "")
-        local reuse_time=$(echo "$command_result" | grep "PASSWORD_REUSE_TIME" | awk '{print $2}' || echo "")
-
-        if [ "${password_life:-UNLIMITED}" = "UNLIMITED" ]; then
-            ((vulnerabilities_found++)) || true
-            inspection_summary+="취약: 비밀번호 만료 기간 무제한; "
-        fi
-
-        if [ "${reuse_time:-UNLIMITED}" = "UNLIMITED" ]; then
-            ((vulnerabilities_found++)) || true
-            inspection_summary+="취약: 비밀번호 재사용 제한 없음; "
+diagnose() (
+    local max_days="${CIIP_ORACLE_PASSWORD_POLICY_MAX_DAYS:-}"
+    local functions="${CIIP_ORACLE_PASSWORD_POLICY_APPROVED_FUNCTIONS:-}" snapshot
+    if [[ "$max_days" =~ ^[1-9][0-9]{0,5}$ && -f "$functions" && -r "$functions" ]] &&
+        snapshot="$(mktemp)"; then
+        trap 'rm -f -- "$snapshot"' EXIT
+        if query_oracle_catalog "${SCRIPT_DIR}/password_baseline_inventory.sql" > "$snapshot"; then
+            diagnose_dbms_password_baseline "$snapshot" "$max_days" "$functions"
+            return
         fi
     fi
+    diagnose_dbms_password_baseline "" "$max_days" "$functions"
+)
 
-    if [ $vulnerabilities_found -gt 0 ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="비밀번호 정책이 적절히 설정됨"
-    fi
-    command_executed="sqlplus -s "${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}" \"${profile_check}; ${policy_vars}\""
-
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

@@ -72,37 +72,19 @@ diagnose() {
     # ============================================================================
     # 1) PAM 복잡성 설정 확인
     # ============================================================================
-    local pam_files=(
-        "/etc/pam.d/common-password"
-        "/etc/pam.d/common-auth"
-        "/etc/pam.d/system-auth"
-        "/etc/pam.d/passwd"
-    )
-
+    local pam_files=("/etc/pam.d/common-password" "/etc/pam.d/passwd")
     local active_pam_file=""
-    local pam_module=""
+    local module_pattern='^[[:space:]]*password[[:space:]]+(required|requisite)[[:space:]]+([^[:space:]]*/)?pam_(pwquality|cracklib)\.so([[:space:]]|$)'
 
     for pam_file in "${pam_files[@]}"; do
-        if [ -f "$pam_file" ]; then
-            # pam_pwquality.so 또는 pam_cracklib.so 확인
-            if grep -q "pam_pwquality.so" "$pam_file"; then
-                pam_module="pam_pwquality.so"
-                found_pam_module=true
-                active_pam_file="$pam_file"
-                break
-            elif grep -q "pam_cracklib.so" "$pam_file"; then
-                pam_module="pam_cracklib.so"
-                found_pam_module=true
-                active_pam_file="$pam_file"
-                break
-            fi
+        if pam_output="$(grep -E "$module_pattern" "$pam_file" 2>/dev/null)"; then
+            found_pam_module=true
+            active_pam_file="$pam_file"
+            break
         fi
-    done || true
+    done
 
     if [ "$found_pam_module" = true ]; then
-        # PAM 설정의 raw output 저장
-        pam_output=$(grep -E "^[\s]*password.*${pam_module}" "$active_pam_file" 2>/dev/null || echo "")
-
         # 각 설정값 추출
         local minlen=$(echo "$pam_output" | grep -oP 'minlen=\K[0-9]+' | head -1)
         local ucredit=$(echo "$pam_output" | grep -oP 'ucredit=\K-?[0-9]+' | head -1)
@@ -110,7 +92,7 @@ diagnose() {
         local dcredit=$(echo "$pam_output" | grep -oP 'dcredit=\K-?[0-9]+' | head -1)
         local ocredit=$(echo "$pam_output" | grep -oP 'ocredit=\K-?[0-9]+' | head -1)
 
-        config_details="[PAM 복잡성] ${pam_module}: "
+        config_details="[PAM 복잡성] ${active_pam_file}: "
         config_details="${config_details}minlen=${minlen:-미설정}, "
         config_details="${config_details}ucredit=${ucredit:-미설정}, "
         config_details="${config_details}lcredit=${lcredit:-미설정}, "
@@ -190,11 +172,11 @@ diagnose() {
         local max_days_ok=false
         local min_days_ok=false
 
-        if [ -n "$pass_max_days" ] && [ "$pass_max_days" -le 90 ]; then
+        if [[ "$pass_max_days" =~ ^[0-9]+$ ]] && [ "$pass_max_days" -ge 1 ] && [ "$pass_max_days" -le 90 ]; then
             max_days_ok=true
         fi
 
-        if [ -n "$pass_min_days" ] && [ "$pass_min_days" -ge 1 ]; then
+        if [[ "$pass_min_days" =~ ^[0-9]+$ ]] && [ "$pass_min_days" -ge 1 ]; then
             min_days_ok=true
         fi
 
@@ -205,6 +187,26 @@ diagnose() {
         config_details="${config_details} | [사용 기간] /etc/login.defs 파일 없음"
         # 원본 ls -l 출력 저장 (파일 존재 여부 확인)
         login_defs_output=$(ls -l "$login_defs_file" 2>/dev/null || echo "파일 없음: ${login_defs_file}")
+    fi
+
+    local account_age_unknown=true account_age_counts=""
+    if [[ -r /etc/passwd && -r /etc/shadow ]] &&
+       account_age_counts="$(awk -F: '
+           FNR == NR { shell[$1] = $7; next }
+           ($1 in shell) && shell[$1] !~ /(^|\/)(false|nologin)$/ &&
+               $2 != "" && $2 !~ /^[!*]/ {
+               checked++
+               if ($4 !~ /^[0-9]+$/ || $5 !~ /^[0-9]+$/ ||
+                   $4 < 1 || $5 > 90 || $5 < $4) bad++
+           }
+           END { printf "%d:%d", checked, bad }
+       ' /etc/passwd /etc/shadow 2>/dev/null)" &&
+       [[ "$account_age_counts" =~ ^([0-9]+):([0-9]+)$ ]]; then
+        account_age_unknown=false
+        config_details+=" | [기존 로컬 계정] 확인 ${BASH_REMATCH[1]}개, 기간 기준 미충족 ${BASH_REMATCH[2]}개"
+        if [[ "${BASH_REMATCH[2]}" != 0 ]]; then
+            age_ok=false
+        fi
     fi
 
     # ============================================================================
@@ -219,6 +221,10 @@ diagnose() {
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="비밀번호 복잡성 정책 미설정 (PAM 모듈 없음)"
+    elif [[ "$is_secure" == true && "$account_age_unknown" == true ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="기존 로컬 계정의 비밀번호 사용 기간을 조회할 수 없습니다 (${config_details})"
     elif [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"
@@ -233,7 +239,7 @@ diagnose() {
     command_result="[PAM Password File: ${active_pam_file:-[none]}]${newline}${pam_output}${newline}${newline}"
     command_result="${command_result}[/etc/login.defs]${newline}${login_defs_output}"
 
-    command_executed="grep -E 'pam_pwquality.so|pam_cracklib.so' /etc/pam.d/common-password /etc/pam.d/common-auth; grep -E '^PASS_(MAX|MIN)_DAYS' /etc/login.defs"
+    command_executed="grep -E 'pam_pwquality.so|pam_cracklib.so' /etc/pam.d/common-password /etc/pam.d/passwd; grep -E '^PASS_(MAX|MIN)_DAYS' /etc/login.defs"
 
     #echo ""
     #echo "진단 결과: ${status}"

@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_inet_services.sh"
 
 
 ITEM_ID="U-52"
@@ -36,7 +36,7 @@ SEVERITY="중"
 
 # 가이드라인 정보
 GUIDELINE_PURPOSE="취약한 Telnet 프로토콜을 비활성화함으로써 계정 및 중요 정보 유출 방지하기 위함"
-GUIDELINE_THREAT="원격 접속 시 Telnet 프로토콜을 사용할 경우, 데이터가 평 문으로 전송되어 비인가자가 스니핑을 통해 계정 및 중요 정보를 외부로 유출할 위험이 존재함"
+GUIDELINE_THREAT="원격 접속 시 Telnet 프로토콜을 사용할 경우, 데이터가 평문으로 전송되어 비인가자가 스니핑을 통해 계정 및 중요 정보를 외부로 유출할 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="원격 접속 시 Telnet 프로토콜을 비활성화하고 있는 경우"
 GUIDELINE_CRITERIA_BAD="원격 접속 시 Telnet 프로토콜을 사용하는 경우"
 GUIDELINE_REMEDIATION="Telnet,FTP 등 안전하지 않은 서비스 사용을 중지하고 SSH 설치 및 사용하도록 설정"
@@ -49,85 +49,9 @@ GUIDELINE_REMEDIATION="Telnet,FTP 등 안전하지 않은 서비스 사용을 �
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_inet_services Solaris telnet /etc/inetd.conf /etc/xinetd.d
 
-    # 진단 로직 구현
-    # Telnet 서비스 비활성화 확인
-
-    local telnet_running=false
-    local telnet_details=""
-    local service_status=""
-
-    # 1) Solaris SMF 서비스 실행 여부 확인
-    if svcs telnet 2>/dev/null | grep -q "online" || \
-       svcs network/telnet 2>/dev/null | grep -q "online"; then
-        telnet_running=true
-        telnet_details="SMF 서비스 상태: online"
-    fi
-
-    # 2) Telnet 서비스 실행 여부 확인 (inetd.conf)
-    if [ -f /etc/inetd.conf ]; then
-        if grep -q "^telnet" /etc/inetd.conf 2>/dev/null; then
-            telnet_running=true
-            telnet_details="${telnet_details}, inetd.conf에 telnet 항목 존재"
-        fi
-    fi
-
-    # 3) Telnet 포트Listening 확인 (Solaris는 netstat 사용)
-    if command -v netstat >/dev/null 2>&1; then
-        if netstat -an 2>/dev/null | grep -q "\.23 "; then
-            telnet_running=true
-            telnet_details="${telnet_details}, 포트 23 listening"
-        fi
-    fi
-
-    # 4) Telnet 패키지 설치 여부 확인 (Solaris pkginfo/pkg)
-    local telnet_installed=""
-    if command -v pkginfo &>/dev/null; then
-        if pkginfo 2>/dev/null | grep -q "SUNWtnet"; then
-            telnet_installed="SUNWtnet 패키지 설치됨"
-        fi
-    elif command -v pkg &>/dev/null; then
-        if pkg list 2>/dev/null | grep -q "telnet"; then
-            telnet_installed="Telnet IPS 패키지 설치됨"
-        fi
-    fi
-
-    if [ "$telnet_running" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="Telnet 서비스가 실행 중임: ${telnet_details#, }${telnet_installed:+ ($telnet_installed)}"
-        command_result="${telnet_details#, }${telnet_installed:+, $telnet_installed}"
-        command_executed="svcs telnet network/telnet 2>/dev/null; netstat -an | grep '\.23 '; grep '^telnet' /etc/inetd.conf 2>/dev/null"
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        if [ -n "$telnet_installed" ]; then
-            inspection_summary="Telnet 서비스는 비활성화되어 있으나 패키지는 설치됨 (${telnet_installed})"
-            local telnet_check=$(svcs telnet network/telnet 2>/dev/null || echo "Service not found")
-            command_result="[Command: svcs telnet network/telnet]\${newline}${telnet_check}"
-        else
-            inspection_summary="Telnet 서비스가 설치되어 있지 않거나 비활성화됨"
-            local telnet_check=$(svcs telnet 2>/dev/null || echo "Service not found")
-            command_result="[Command: svcs telnet]\${newline}${telnet_check}"
-        fi
-        command_executed="svcs telnet 2>/dev/null; netstat -an | grep '\.23 '"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -32,55 +32,61 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check FTP root directory write permissions
+# 1. Check ACLs on configured IIS FTP roots
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "IIS FTP 홈 디렉터리의 설정과 접근 권한을 확인할 수 없습니다."
+$commandExecuted = "Get-Website; Get-Acl -LiteralPath (local IIS FTP roots)"
+$commandOutput = ""
+
 try {
-    $ftpRoot = 'C:\inetpub\ftproot'
+    Import-Module WebAdministration -ErrorAction Stop
+    $ftpSites = @(Get-Website -ErrorAction Stop | Where-Object {
+        $_.Bindings.Collection.Protocol -contains 'ftp'
+    })
+    $checked = 0
+    $unreadable = 0
+    $everyoneAllowed = 0
+    foreach ($site in $ftpSites) {
+        $ftpRoot = [Environment]::ExpandEnvironmentVariables([string]$site.PhysicalPath)
+        if ($ftpRoot -notmatch '^[A-Za-z]:\\' -or $ftpRoot.Contains('%')) {
+            $unreadable++
+            continue
+        }
 
-    if (Test-Path $ftpRoot) {
-        $acl = Get-Acl -Path $ftpRoot -ErrorAction SilentlyContinue
-        $hasWrite = $false
-        $writePermissions = @()
-
-        foreach ($access in $acl.Access) {
-            if ($access.FileSystemRights -match 'Write' -and $access.AccessControlType -eq 'Allow' -and $access.IdentityReference -match 'Everyone') {
-                $hasWrite = $true
-                $writePermissions += "$($access.IdentityReference): $($access.FileSystemRights)"
+        try {
+            $acl = Get-Acl -LiteralPath $ftpRoot -ErrorAction Stop
+            $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+            $checked++
+            if ($rules | Where-Object {
+                $_.IdentityReference.Value -eq 'S-1-1-0' -and $_.AccessControlType -eq 'Allow'
+            } | Select-Object -First 1) {
+                $everyoneAllowed++
             }
+        } catch {
+            $unreadable++
         }
-
-        if ($hasWrite) {
-            $finalResult = "VULNERABLE"
-            $summary = "FTP 루트 디렉토리에 Everyone 쓰기 권한이 존재하여 무단 업로드 가능"
-            $status = "취약"
-            $commandOutput = $writePermissions -join '; '
-        } else {
-            $finalResult = "GOOD"
-            $summary = "FTP 루트 디렉토리에 Everyone 쓰기 권한이 제거됨"
-            $status = "양호"
-            $commandOutput = "No write permissions found on FTP root directory"
-        }
-    } else {
-        $finalResult = "GOOD"
-        $summary = "FTP 루트 디렉토리가 존재하지 않음 (FTP 서비스 미사용)"
-        $status = "양호"
-        $commandOutput = "FTP root directory does not exist"
     }
 
-    $commandExecuted = "Get-Acl -Path 'C:\inetpub\ftproot' | Select-Object -ExpandProperty Access"
-
+    $commandOutput = "FTP 사이트 $($ftpSites.Count)개, ACL 확인 ${checked}개, 확인 불가 ${unreadable}개, Everyone 허용 ${everyoneAllowed}개"
+    if ($everyoneAllowed -gt 0) {
+        $finalResult = "VULNERABLE"
+        $status = "취약"
+        $summary = "FTP 홈 디렉터리 ACL에 Everyone 허용 권한이 있습니다."
+    } elseif ($checked -gt 0 -and $unreadable -eq 0) {
+        $finalResult = "GOOD"
+        $status = "양호"
+        $summary = "확인한 IIS FTP 홈 디렉터리 ACL에 Everyone 허용 권한이 없습니다."
+    }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Acl -Path 'C:\inetpub\ftproot' | Select-Object -ExpandProperty Access"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "IIS 사이트 구성을 조회할 수 없습니다."
 }
 
 # 2. lib를 통한 결과 저장
 $purpose = "FTP 서비스 디렉터리의 접근 권한을 적절하게 설정하여 의도치 않은 정보 유출을 방지하기 위함"
 $threat = "FTP 홈 디렉터리에 과도한 권한(예. Everyone Full Control)이 부여된 경우 임의의 사용자가 쓰기, 수정이 가능하여 정보 유출, 파일 위 ‧ 변조 등의 위험이 존재함"
-$criteria_good = "FTP 홈 디렉터리에 Everyone 쓰기 권한이 없는 경우"
-$criteria_bad = "FTP 홈 디렉터리에 Everyone 쓰기 권한이 있는 경우"
+$criteria_good = "FTP 홈 디렉터리에 Everyone 권한이 없는 경우"
+$criteria_bad = "FTP 홈 디렉터리에 Everyone 권한이 있는 경우"
 $remediation = "FTP 홈 디렉터리에서 Everyone 권한 삭제, 각 사용자에게 적절한 권한 부여"
 
 Save-DualResult -ItemId $ITEM_ID `

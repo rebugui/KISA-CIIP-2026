@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_inet_services.sh"
 
 
 ITEM_ID="U-34"
@@ -47,64 +47,8 @@ GUIDELINE_REMEDIATION="Finger 서비스 비활성화 설정"
 
 diagnose() {
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    local is_secure=true
-    local finger_details=""
-
-    # 1) 프로세스 실행 여부 확인
-    local finger_ps=$(ps -ef 2>/dev/null | grep -i "fingerd" | grep -v grep || echo "")
-    if [ -n "$finger_ps" ]; then
-        is_secure=false
-        finger_details="Finger 프로세스 실행 중"
-    fi
-
-    # 2) AIX inetd.conf에서 finger 서비스 확인
-    if [ -f /etc/inetd.conf ]; then
-        local finger_inetd=$(grep "^finger" /etc/inetd.conf 2>/dev/null | grep -v "^#" || echo "")
-        if [ -n "$finger_inetd" ]; then
-            is_secure=false
-            finger_details="${finger_details:+${finger_details}, }inetd.conf에서 finger 활성화됨"
-        fi
-    fi
-
-    # 3) AIX lssrc로 서비스 상태 확인
-    if command -v lssrc >/dev/null 2>&1; then
-        local finger_lssrc=$(lssrc -s finger 2>/dev/null || echo "")
-        if echo "$finger_lssrc" | grep -q "active"; then
-            is_secure=false
-            finger_details="${finger_details:+${finger_details}, }lssrc finger active"
-        fi
-    fi
-
-    # 명령어 결과 수집
-    local ps_raw=$(ps -ef 2>/dev/null | grep -i "fingerd" | grep -v grep || echo "fingerd process not found")
-    local inetd_raw=""
-    if [ -f /etc/inetd.conf ]; then
-        inetd_raw=$(grep "finger" /etc/inetd.conf 2>/dev/null || echo "finger not in inetd.conf")
-    else
-        inetd_raw="/etc/inetd.conf not found"
-    fi
-
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="Finger 서비스가 비활성화되어 있습니다."
-        command_result="[Command: ps -ef | grep fingerd]${newline}${ps_raw}${newline}${newline}[Command: grep finger /etc/inetd.conf]${newline}${inetd_raw}"
-        command_executed="ps -ef | grep fingerd; grep finger /etc/inetd.conf"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="Finger 서비스가 활성화되어 있습니다 (${finger_details})."
-        command_result="[Command: ps -ef | grep fingerd]${newline}${ps_raw}${newline}${newline}[Command: grep finger /etc/inetd.conf]${newline}${inetd_raw}"
-        command_executed="ps -ef | grep fingerd; grep finger /etc/inetd.conf"
-    fi
+    local status inspection_summary command_result command_executed
+    audit_unix_inet_services AIX finger /etc/inetd.conf
 
     save_dual_result \
         "${ITEM_ID}" \

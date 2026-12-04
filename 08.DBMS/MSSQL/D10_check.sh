@@ -22,14 +22,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
-
-# Initialize MSSQL connection variables
-init_mssql_vars
+source "${LIB_DIR}/mssql_catalog.sh"
 
 ITEM_ID="D-10"
 ITEM_NAME="원격에서DB서버로의접속제한"
@@ -42,94 +36,24 @@ GUIDELINE_CRITERIA_BAD="DB 서버에 지정된 IP 주소에서만 접근 가능�
 GUIDELINE_REMEDIATION="DB 서버에 대해 지정된 IP 주소에서만 접근 가능하도록 설정"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local state evidence=""
+    local summary="리스너를 확인할 수 없습니다. 연결 및 서버 상태 조회 권한을 확인한 뒤 승인된 원격 IP와 실제 접근제어 정책을 대조하세요."
+    local query="SELECT CONCAT('CIIP:D10:', COUNT(*), ':',
+        COUNT(CASE WHEN ip_address IN ('0.0.0.0', '::') THEN 1 END), ':END')
+        FROM sys.dm_tcp_listener_states WHERE type = 0 AND state = 0;"
 
-    # FR-022: Check required tools
-    if ! check_mssql_tools; then
-        handle_missing_tools "mssql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-
-    local diagnosis_result="MANUAL"
-    local status="수동진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # MSSQL 서비스 확인
-    if command -v powershell.exe &> /dev/null; then
-        local mssql_running=$(powershell.exe -Command "Get-Service | Where-Object {\$_.Name -like '*SQL*' -and \$_.Status -eq 'Running'} | Measure-Object | Select-Object -ExpandProperty Count" 2>/dev/null || echo "0")
-
-        if [ "$mssql_running" = "0" ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="MSSQL 서비스 미실행"
-            save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            verify_result_saved "${ITEM_ID}"
-            return 0
-        fi
-    else
-        inspection_summary="MSSQL 진단 스크립트는 Windows 환경에서 실행해야 합니다"
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # sqlcmd 명령 확인
-    if ! command -v sqlcmd &> /dev/null; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="sqlcmd 도구를 찾을 수 없습니다. SQL Server Command Line Tools 설치 필요\n\n"
-        inspection_summary+="검증 방법:\n"
-        inspection_summary+="SQL Server Configuration Manager에서 IP 주소 제한 확인"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # 방화벽 규칙 확인
-    inspection_summary="MSSQL 원격 접속 제한 확인\n\n"
-    inspection_summary+="검증 방법:\n\n"
-    inspection_summary+="1. SQL Server Configuration Manager:\n"
-    inspection_summary+="   - SQL Server Network Configuration > Protocols for MSSQLSERVER\n"
-    inspection_summary+="   - Properties > IP Addresses 탭\n"
-    inspection_summary+="   - IPAll > TCP Dynamic Ports: 비움\n"
-    inspection_summary+="   - IPAll > TCP Port: 특정 포트 지정\n\n"
-    inspection_summary+="2. Windows 방화벽 규칙 확인:\n"
-    inspection_summary+="   - PowerShell: Get-NetFirewallRule | Where-Object {\$_.DisplayName -like '*SQL*'}\n"
-    inspection_summary+="   -  특정 IP 주소에서만 허용하는 규칙 존재\n"
-    inspection_summary+="   - 취약: 모든 IP(0.0.0.0/0)에서 접속 허용\n\n"
-    inspection_summary+="조치 방법:\n"
-    inspection_summary+="1. SQL Server Configuration Manager에서 IP 제한 설정\n"
-    inspection_summary+="2. Windows Firewall에서 특정 IP만 허용하는 인바운드 규칙 생성\n"
-    inspection_summary+="3. 원격 접속이 필요없으면 TCP/IP 비활성화"
-
-    if command -v powershell.exe &> /dev/null; then
-        command_executed="powershell.exe -Command \"Get-NetFirewallRule | Where-Object {\\$_.DisplayName -like '*SQL*'} | Select-Object DisplayName, Enabled, Direction\""
-        command_result=$(powershell.exe -Command "Get-NetFirewallRule | Where-Object {\$_.DisplayName -like '*SQL*'} | Select-Object DisplayName, Enabled, Direction" 2>/dev/null || echo "")
-        if [ -n "$command_result" ]; then
-            inspection_summary+="\n\n검증 결과:\n${command_result}"
+    if state="$(query_mssql_catalog "$query")" &&
+       [[ "$state" =~ ^CIIP:D10:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
+        local total=$((10#${BASH_REMATCH[1]})) wildcard=$((10#${BASH_REMATCH[2]}))
+        if (( wildcard <= total )); then
+            evidence="활성 T-SQL TCP 리스너 ${total}개, 전체 인터페이스 바인딩 ${wildcard}개"
+            summary="리스너와 연결되는 실제 경로의 호스트 방화벽 및 네트워크 정책을 승인된 원격 IP 목록과 대조하세요."
         fi
     fi
-
-    diagnosis_result="MANUAL"
-    status="수동진단"
-
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+        "read-only SQL Server TCP listener state" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

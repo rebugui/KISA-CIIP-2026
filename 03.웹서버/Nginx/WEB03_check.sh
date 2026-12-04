@@ -48,8 +48,7 @@ diagnose() {
     local command_result="N/A"
     local command_executed="N/A"
 
-    # KISA 가이드라인 WEB-03 대상: Apache, IIS, JEUS, WebtoB only
-    inspection_summary="WEB-03(비밀번호파일권한관리) 항목의 KISA 가이드라인 점검 대상은 'Apache, IIS, JEUS, WebtoB'입니다. Nginx는 점검 대상이 아닙니다."
+    inspection_summary="KISA 가이드의 점검 대상은 Tomcat, IIS, JEUS입니다. Nginx는 해당 항목의 적용 대상이 아닙니다."
 
     # Run-all 모드 확인
     # 결과 저장 (run_all 모드는 라이브러리에서 판단)

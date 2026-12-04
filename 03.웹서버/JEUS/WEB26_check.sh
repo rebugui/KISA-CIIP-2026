@@ -1,0 +1,21 @@
+#!/bin/bash
+# KISA CIIP 2026 | JEUS | WEB-26 | 로그 디렉터리 및 파일 권한 설정
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/result_manager.sh"
+
+source "${LIB_DIR}/web_log_permissions.sh"
+
+ITEM_ID="WEB-26"
+ITEM_NAME="로그 디렉터리 및 파일 권한 설정"
+GUIDELINE_PURPOSE="로그 파일에 공격자에게 유용한 정보가 들어 있을 수 있으므로 권한 관리를 통해 비인가자에 의한 정보 유출, 로그 파일의 훼손 및 변조를 방지하기 위함"
+GUIDELINE_THREAT="로그 디렉터리 및 파일에 적절한 권한이 설정되어 있지 않은 경우, 비인가자가 로그 파일에 접근할 수 있으므로 사용자 및 시스템 정보 유출, 로그 파일 조작 등의 공격 위험이 존재함"
+GUIDELINE_CRITERIA_GOOD="로그 디렉터리 및 파일에 일반 사용자의 접근 권한이 없는 경우"
+GUIDELINE_CRITERIA_BAD="로그 디렉터리 및 파일에 일반 사용자의 접근 권한이 있는 경우"
+GUIDELINE_REMEDIATION="로그 디렉터리 및 파일에 일반 사용자 접근 권한 제거 설정"
+
+diagnose_web_log_permissions CIIP_JEUS_LOG_DIR "" "$@"

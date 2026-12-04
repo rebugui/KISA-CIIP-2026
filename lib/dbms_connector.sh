@@ -5,6 +5,8 @@
 
 set -euo pipefail
 
+source "$(dirname "${BASH_SOURCE[0]}")/oracle_catalog.sh"
+
 # DBMS 연결 상수
 DBMS_MAX_RETRIES=3
 DBMS_RETRY_INTERVAL=5
@@ -152,7 +154,7 @@ attempt_dbms_connection() {
                 fi
                 ;;
             oracle)
-                if echo "EXIT;" | sqlplus -s "${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}" &>/dev/null; then
+                if run_oracle_sql </dev/null &>/dev/null; then
                     connected=true
                 fi
                 ;;
@@ -197,8 +199,8 @@ execute_dbms_query() {
             status=$?
             ;;
         oracle)
-            result=$(timeout ${DBMS_CONNECTION_TIMEOUT} bash -c "echo \"${query};\" | sqlplus -s \"${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}\"" 2>&1)
-            status=$?
+            result=$(run_oracle_sql "${DBMS_CONNECTION_TIMEOUT}" <<< "${query};") || status=$?
+
             ;;
         mssql)
             result=$(timeout ${DBMS_CONNECTION_TIMEOUT} sqlcmd -S "${DBMS_HOST},${DBMS_PORT}" -U "${DBMS_USER}" -P "${DBMS_PASSWORD}" -d "${DBMS_DATABASE}" -Q "${query}" -h -1 2>&1)
@@ -382,18 +384,18 @@ diagnose_oracle() {
     # 연결 시도 (3회 재시도)
     local retry_count=0
     while [ $retry_count -lt $DBMS_MAX_RETRIES ]; do
-        if echo "SELECT 1 FROM DUAL;" | sqlplus -s "${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}" &>/dev/null; then
+        if echo "SELECT 1 FROM DUAL;" | run_oracle_sql &>/dev/null; then
             echo "  [OK] Oracle 연결 성공 (${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID})"
 
             # Oracle 버전 확인
-            local server_version=$(echo "SELECT * FROM V\$VERSION;" | sqlplus -s "${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}" 2>/dev/null | grep -E "Oracle|Release" | head -1)
+            local server_version=$(echo "SELECT * FROM V\$VERSION;" | run_oracle_sql 2>/dev/null | grep -E "Oracle|Release" | head -1)
             echo "  [INFO] Oracle 서버 버전: ${server_version}"
 
             # 보안 설정 확인 (기본 진단)
             echo "  [점검] Oracle 보안 설정 확인..."
 
             # 1) FAILED_LOGIN_ATTEMPTS 확인
-            local failed_attempts=$(echo "SELECT LIMIT FROM PROFILE\$ WHERE RESOURCE_NAME='FAILED_LOGIN_ATTEMPTS' AND PROFILE='DEFAULT';" | sqlplus -s "${DBMS_USER}/${DBMS_PASSWORD}@${DBMS_HOST}:${DBMS_PORT}/${DBMS_SID}" 2>/dev/null | grep -v "^$" | tail -1)
+            local failed_attempts=$(echo "SELECT LIMIT FROM PROFILE\$ WHERE RESOURCE_NAME='FAILED_LOGIN_ATTEMPTS' AND PROFILE='DEFAULT';" | run_oracle_sql 2>/dev/null | grep -v "^$" | tail -1)
             echo "  [INFO] FAILED_LOGIN_ATTEMPTS: ${failed_attempts}"
 
             return 0

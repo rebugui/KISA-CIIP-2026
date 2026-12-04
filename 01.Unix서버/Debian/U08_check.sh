@@ -45,69 +45,42 @@ GUIDELINE_REMEDIATION="관리자 그룹에 등록된 계정 확인 후 불필요
 # ============================================================================
 
 diagnose() {
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="로컬 관리자 그룹의 구성원을 확인할 수 없습니다."
+    local command_result="" counts
+    local command_executed="/etc/group의 GID 0 그룹과 /etc/passwd의 기본 GID 0 계정 대조"
 
-    # 진단 로직 구현
-    # 1. /etc/group 에서 root 그룹(GID 0) 행 추출
-    local root_group_row=""
-    root_group_row=$(grep "^root:" /etc/group 2>/dev/null || echo "")
-
-    local is_vulnerable=false
-    local vuln_details=""
-    local members=""
-
-    if [ -n "$root_group_row" ]; then
-        # Parse members (4th field)
-        members=$(echo "$root_group_row" | awk -F: '{print $4}')
-        
-        # Check if members exist other than potentially 'root' itself if explicitly listed
-        # Normally 'root' account has primary group root(0), so it might not be listed in /etc/group members list.
-        # But if it IS listed, or other users are listed, we verify them.
-        
-        local unauthorized_users=""
-        
-        if [ -n "$members" ]; then
-            IFS=',' read -ra ADDR <<< "$members"
-            for user in "${ADDR[@]}"; do
-                # Trim whitespace
-                user=$(echo "$user" | xargs)
-                if [ -n "$user" ] && [ "$user" != "root" ]; then
-                    # Any user other than 'root' in root group is potentially suspicious
-                    unauthorized_users="${unauthorized_users}${user}, "
-                    is_vulnerable=true
-                fi
-            done
-        fi
-        
-        if [ "$is_vulnerable" = true ]; then
-            vuln_details="root 그룹에 불필요한 계정 존재: ${unauthorized_users%, }"
-        fi
-    else
-        # root group check failed manually? Should not happen on standard Unix
-        # But if not found, it's an anomaly.
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="root 그룹 설정을 확인할 수 없음 (/etc/group)"
-    fi
-
-    command_result="${root_group_row}"
-    command_executed="grep '^root:' /etc/group"
-
-    # 최종 판정
-    if [ "$diagnosis_result" != "MANUAL" ]; then
-        if [ "$is_vulnerable" = true ]; then
+    if counts="$(awk -F: '
+        FILENAME == ARGV[1] {
+            if (NF != 4 || $3 !~ /^[0-9]+$/) { invalid++; next }
+            if ($3 !~ /^0+$/) next
+            groups++
+            if ($1 == "root") root_group++
+            count=split($4, names, ",")
+            for (i=1; i<=count; i++)
+                if (names[i] != "" && names[i] != "root") members[names[i]]=1
+            next
+        }
+        NF != 7 || $4 !~ /^[0-9]+$/ { invalid++; next }
+        $4 ~ /^0+$/ && $1 != "root" { members[$1]=1 }
+        END {
+            for (name in members) total++
+            printf "%d:%d:%d:%d", groups, root_group, total, invalid
+        }
+    ' /etc/group /etc/passwd 2>/dev/null)" &&
+       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        local groups="${BASH_REMATCH[1]}" root_group="${BASH_REMATCH[2]}"
+        local members="${BASH_REMATCH[3]}" invalid="${BASH_REMATCH[4]}"
+        command_result="로컬 GID 0 그룹 ${groups}개, root 외 기본·보조 구성원 ${members}명, 형식 오류 ${invalid}건"
+        if (( members > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
-            inspection_summary="${vuln_details}"
-        else
+            inspection_summary="로컬 GID 0 그룹에 root 외 기본 또는 보조 구성원이 있습니다."
+        elif (( groups == 1 && root_group == 1 && invalid == 0 )); then
             diagnosis_result="GOOD"
             status="양호"
-            inspection_summary="관리자 그룹(root)에 불필요한 계정이 존재하지 않음"
+            inspection_summary="로컬 root 그룹에 root 외 기본·보조 구성원이 없습니다."
         fi
     fi
 

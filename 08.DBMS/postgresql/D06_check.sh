@@ -17,16 +17,12 @@
 # ============================================================================
 
 set -euo pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
+source "${LIB_DIR}/dbms_account_sharing.sh"
 
 ITEM_ID="D-06"
 ITEM_NAME="DB사용자계정을개별적으로부여하여사용"
@@ -38,75 +34,25 @@ GUIDELINE_CRITERIA_GOOD="사용자별 계정을 사용하고 있는 경우"
 GUIDELINE_CRITERIA_BAD="공용 계정을 사용하고 있는 경우"
 GUIDELINE_REMEDIATION="사용자별 계정 생성 및 권한 부여"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+diagnose() (
+    local usage="${CIIP_POSTGRESQL_ACCOUNT_USAGE_EVIDENCE:-}" snapshot
+    local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
+    if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
+    local query="WITH accounts AS (SELECT rolname FROM pg_catalog.pg_roles WHERE rolcanlogin)
+        SELECT 'CIIP:D02:COUNT:' || COUNT(*) || ':END' FROM accounts
+        UNION ALL
+        SELECT 'CIIP:D02:ACCOUNT:' || rolname || ':END' FROM accounts
+        WHERE rolname !~ '[[:cntrl:]]';"
 
-    # FR-022: Check required tools
-    if ! check_postgresql_tools; then
-        handle_missing_tools "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-
-    local diagnosis_result="GOOD"
-    local status="양호"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local vulnerabilities_found=0
-
-    # Initialize PostgreSQL connection variables
-    init_postgresql_vars
-
-    # PostgreSQL 서비스 확인
-    if ! check_postgresql_service; then
-        handle_dbms_not_running "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-    # PostgreSQL 연결 시도 (FR-018)
-    if ! prompt_postgresql_connection; then
-        handle_dbms_connection_failed "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-    # 계정별 로그인 가능한 사용자 확인
-    local user_query="SELECT rolname, rolcanlogin FROM pg_roles WHERE rolcanlogin=true AND rolname!='postgres';"
-    command_executed="psql -h ${DB_HOST} -p ${DB_PORT} -U ${DB_ADMIN_USER} -d postgres -t -c \"${user_query}\""
-    command_result=$(PGPASSWORD="${DB_ADMIN_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -t -c "${user_query}" 2>/dev/null || echo "")
-
-    if [ -n "$command_result" ]; then
-        local user_count=$(echo "$command_result" | grep -v "^$" | wc -l)
-        if [ "$user_count" -gt 0 ]; then
-            # 개별 사용자 계정이 존재하는지 확인 (postgres 제외)
-            inspection_summary="양호: ${user_count}개의 사용자 계정이 개별적으로 부여됨"
-        else
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            inspection_summary="수동진단: postgres 외에 사용자 계정 없음. 공유 계정 사용 여부 확인 필요"
+    if [[ -f "$usage" && -r "$usage" ]] && snapshot="$(mktemp)"; then
+        trap 'rm -f -- "$snapshot"' EXIT
+        if PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+            "${connection[@]}" -d postgres -c "$query" </dev/null >"$snapshot" 2>/dev/null; then
+            diagnose_dbms_account_sharing "$snapshot" "$usage" ""
+            return
         fi
-    else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="수동진단: 사용자 계정 확인 불가. 공유 계정 사용 여부 수동 확인 필요"
     fi
+    diagnose_dbms_account_sharing "" "$usage" ""
+)
 
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

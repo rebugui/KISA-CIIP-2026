@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_snmp_service.sh"
 
 
 ITEM_ID="U-58"
@@ -49,65 +49,9 @@ GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 �
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_snmp_service AIX /etc
 
-    # 진단 로직 구현
-    # SNMP 서비스 활성화 여부 확인
-
-    local snmp_running=false
-    local service_details=""
-
-    # AIX SNMP 서비스 확인 (lssrc)
-    local snmp_service_list=("snmpd" "snmptrapd" "aixmibd")
-
-    for svc in "${snmp_service_list[@]}"; do
-        # 서비스 상태 확인
-        local svc_status=$(lssrc -s "$svc" 2>/dev/null | grep "${svc}" | awk '{print $2}' || echo "inoperative")
-        if [ "$svc_status" = "active" ]; then
-            snmp_running=true
-            service_details="${service_details}${svc}: active, "
-        fi
-    done || true
-
-    command_executed="lssrc -a | grep -E 'snmp|mib'"
-
-    # 프로세스 확인 (백업 방법)
-    if ! $snmp_running && command -v pgrep >/dev/null 2>&1; then
-        if pgrep -x "snmpd" >/dev/null 2>&1; then
-            snmp_running=true
-            service_details="${service_details}snmpd 프로세스 실행 중"
-            command_executed="${command_executed}; pgrep -x snmpd"
-        fi
-    fi
-
-    # 최종 판정
-    if [ "$snmp_running" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="SNMP 서비스가 활성화되어 있습니다 (${service_details%, }). 불필요한 경우 서비스를 중지하고 비활성화해야 합니다: systemctl stop snmpd; systemctl disable snmpd"
-        command_result="${service_details%, }"
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="SNMP 서비스가 비활성화되어 있습니다."
-        local lssrc_out=$(lssrc -s snmpd 2>/dev/null || echo "SNMP service not found")
-        local ss_out=$(ss -tuln | grep ":161 " 2>/dev/null || echo "Port 161 not listening")
-        command_result="[Command: lssrc -s snmpd]${newline}${lssrc_out}${newline}${newline}[Command: ss -tuln | grep :161]${newline}${ss_out}"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

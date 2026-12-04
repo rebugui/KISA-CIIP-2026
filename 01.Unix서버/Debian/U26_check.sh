@@ -47,87 +47,40 @@ GUIDELINE_REMEDIATION="major, minor number를 가지지 않는 device 파일 제
 
 # 진단 수행
 diagnose() {
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="/dev 파일 시스템을 모두 확인할 수 없습니다."
+    local command_result="" counts complete=true
+    local command_executed="find /dev -xdev로 장치 노드, 일반 파일, 일반 파일 링크 및 끊어진 링크 집계"
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /dev 디렉터리 내 존재하지 않는 device 파일(장치 파일 무결성) 점검
-
-    local invalid_dev_files=""
-    local invalid_count=0
-    local valid_count=0
-
-    # Capture raw find output for /dev directory
-    local dev_find_output=$(find /dev -maxdepth 1 2>/dev/null | head -100)
-    command_result="[Command: find /dev -maxdepth 1]${newline}${dev_find_output}"
-
-    # /dev 디렉터리가 존재하는지 확인
-    if [ ! -d "/dev" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="/dev 디렉터리 없음"
-        command_result="[Command: ls -ld /dev]${newline}Directory not found"
-        command_executed="ls -ld /dev"
-    else
-        # /dev 내 파일 검색하여 장치 파일 타입 확인
-        while IFS= read -r devfile; do
-            if [ -e "$devfile" ]; then
-                # 파일 타입 확인 (b: block device, c: character device)
-                local filetype=$(stat -c "%F" "$devfile" 2>/dev/null)
-
-                if [[ "$filetype" =~ "block special file" ]] || [[ "$filetype" =~ "character special file" ]]; then
-                    ((valid_count++)) || true
-                elif [ -f "$devfile" ] || [ -d "$devfile" ]; then
-                    # 알려진 정상 파일/디렉터리 예외 처리
-                    local basename=$(basename "$devfile")
-                    if [[ "$basename" == "."* ]] || [[ "$basename" == "shm" ]]; then
-                        # 숨깃 파일(.udev, .mdadm 등) 및 /dev/shm은 정상으로 간주
-                        ((valid_count++)) || true
-                        continue
-                    fi
-                    # 일반 파일이나 디렉터리인 경우 (장치 파일 아님)
-                    ((invalid_count++)) || true
-                    local perms=$(stat -c "%a" "$devfile" 2>/dev/null)
-                    local owner=$(stat -c "%U:%G" "$devfile" 2>/dev/null)
-                    invalid_dev_files="${invalid_dev_files}${devfile} (타입: ${filetype}, 권한: ${perms}, 소유자: ${owner}), "
+    if [[ -d /dev ]]; then
+        counts="$(find /dev -xdev \( -path /dev/mqueue -o -path /dev/shm \) -prune -o \
+            \( -type l -xtype f \) -printf 'filelink\n' -o \
+            \( -type b -o -type c -o -type f -o -xtype l \) -printf '%y\n' </dev/null 2>/dev/null |
+            awk '
+                /^[bc]$/ { devices++; next }
+                /^f$/ { files++; next }
+                /^filelink$/ { filelinks++; next }
+                /^l$/ { broken++; next }
+                { invalid++ }
+                END { printf "%d:%d:%d:%d:%d", devices, files, filelinks, broken, invalid }
+            ')" || complete=false
+        if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+            local devices="${BASH_REMATCH[1]}" files="${BASH_REMATCH[2]}"
+            local filelinks="${BASH_REMATCH[3]}" broken="${BASH_REMATCH[4]}" invalid="${BASH_REMATCH[5]}"
+            command_result="/dev 장치 노드 ${devices}개, 일반 파일 ${files}개, 일반 파일 링크 ${filelinks}개, 끊어졌거나 순환하는 링크 ${broken}개, 검색 완료 ${complete}"
+            if [[ "$complete" == true ]] && (( invalid == 0 )); then
+                if (( devices > 0 && files == 0 && filelinks == 0 && broken == 0 )); then
+                    diagnosis_result="GOOD"
+                    status="양호"
+                    inspection_summary="/dev 파일 시스템에서 일반 파일, 일반 파일 링크 또는 끊어진 링크를 발견하지 못했습니다."
+                elif (( files > 0 || filelinks > 0 || broken > 0 )); then
+                    inspection_summary="/dev의 일반 파일, 일반 파일 링크 및 끊어진 링크를 장치 설정과 운영 승인 내역에 대조하세요."
                 fi
-            else
-                # 심볼릭 링크 등 깨진 파일
-                ((invalid_count++)) || true
-                invalid_dev_files="${invalid_dev_files}${devfile} (존재하지 않음 또는 깨진 링크), "
             fi
-        done < <(find /dev -maxdepth 1 2>/dev/null | head -100) || true
-
-        # 결과 판정
-        if [ "$invalid_count" -eq 0 ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="/dev directory contains only valid device files (checked: ${valid_count} files)"
-            command_result="[Command: find /dev -maxdepth 1 -type b -o -type c]${newline}$(find /dev -maxdepth 1 -type b -o -type c 2>/dev/null | head -20)"
-            command_executed="find /dev -maxdepth 1 -type b -o -type c 2>/dev/null | wc -l"
-        else
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="/dev 디렉터리 내 비정상 파일 ${invalid_count}개 발견: ${invalid_dev_files%, }"
-            command_result="[Command: find /dev -maxdepth 1 ! -type b ! -type c]${newline}$(find /dev -maxdepth 1 ! -type b ! -type c 2>/dev/null | head -20)"
-            command_executed="find /dev -maxdepth 1 ! -type b ! -type c 2>/dev/null"
         fi
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

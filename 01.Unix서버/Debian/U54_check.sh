@@ -36,7 +36,7 @@ SEVERITY="중"
 
 # 가이드라인 정보
 GUIDELINE_PURPOSE="암호화되지 않은 FTP 서비스를 비활성화함으로써 계정 및 중요 정보 유출 방지하기 위함"
-GUIDELINE_THREAT="암호화되지 않은 FTP 서비스를 사용할 경우, 데이터가 평 문으로 전송되어 비인가자가 스니핑을 통해 계정 및 중요 정보를 외부로 유출할 위험이 존재함"
+GUIDELINE_THREAT="암호화되지 않은 FTP 서비스를 사용할 경우, 데이터가 평문으로 전송되어 비인가자가 스니핑을 통해 계정 및 중요 정보를 외부로 유출할 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="암호화되지 않은 FTP 서비스가 비활성화된 경우"
 GUIDELINE_CRITERIA_BAD="암호화되지 않은 FTP 서비스가 활성화된 경우"
 GUIDELINE_REMEDIATION="암호화되지 않은 FTP 서비스 중지 및 비활성화 설정"
@@ -46,88 +46,43 @@ GUIDELINE_REMEDIATION="암호화되지 않은 FTP 서비스 중지 및 비활성
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/linux_inet_services.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_linux_inet_services 'ftp' '21|990' '^(vsftpd|proftpd|pure-ftpd|in[.]ftpd|ftpd)$' \
+        ftp vsftpd proftpd pure-ftpd wu-ftpd
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # 암호화되지 않은 FTP 서비스 실행 여부 확인
-
-    local ftp_running=false
-    local ftp_details=""
-    local ftp_services_checked=""
-
-    # 1) 일반 FTP 서비스 확인 (vsftpd, proftpd, pure-ftpd, wu-ftpd)
-    local ftp_daemons=("vsftpd" "proftpd" "pure-ftpd" "wu-ftpd" "ftpd")
-
-    for daemon in "${ftp_daemons[@]}"; do
-        if systemctl list-unit-files | grep -q "^${daemon}.service"; then
-            ftp_services_checked="${ftp_services_checked}${daemon} "
-            local is_active=$(systemctl is-active "${daemon}" 2>/dev/null || echo "inactive")
-            local is_enabled=$(systemctl is-enabled "${daemon}" 2>/dev/null || echo "disabled")
-
-            if [ "$is_active" = "active" ]; then
-                ftp_running=true
-                ftp_details="${ftp_details}${daemon}: ${is_active} (enabled: ${is_enabled})${newline}"
-            fi
+    local file options found=0
+    for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
+        [[ -f "$file" ]] || continue
+        found=1
+        if options="$(awk -F= '
+            /^[[:space:]]*#/ { next }
+            {
+                gsub(/[[:space:]]/, "", $1)
+                gsub(/[[:space:]]/, "", $2)
+                if ($1 ~ /^(ssl_enable|force_local_logins_ssl|force_local_data_ssl|anonymous_enable)$/ &&
+                    $2 ~ /^(YES|NO)$/) values[$1]=$2
+            }
+            END {
+                printf "TLS=%s, 로컬 로그인 TLS 강제=%s, 로컬 데이터 TLS 강제=%s, 익명 접근=%s",
+                    values["ssl_enable"], values["force_local_logins_ssl"],
+                    values["force_local_data_ssl"], values["anonymous_enable"]
+            }
+        ' "$file" 2>/dev/null)"; then
+            command_result+=$'\n'"${file} ${options}"
+        else
+            command_result+=$'\n'"${file} 조회 불가"
         fi
-    done || true
-
-    # 2) inetd/xinetd 기반 FTP 확인
-    if [ -f /etc/xinetd.d/ftp ]; then
-        local xinetd_ftp=$(grep -E "^[\s]*disable" /etc/xinetd.d/ftp 2>/dev/null | awk '{print $2}')
-        if [ "$xinetd_ftp" = "no" ]; then
-            ftp_running=true
-            ftp_details="${ftp_details}inetd FTP: 활성화 (disable=no)${newline}"
-        fi
-        ftp_services_checked="${ftp_services_checked}inetd-ftp "
+    done
+    if [[ "$diagnosis_result" != GOOD ]] || (( found > 0 )); then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="실제 FTP 서비스의 평문 로그인과 데이터 전송 차단 여부를 확인하세요."
     fi
+    command_executed+=" 및 vsftpd의 TLS 관련 옵션 확인"
 
-    if [ -f /etc/inetd.conf ]; then
-        if grep -q "^ftp" /etc/inetd.conf 2>/dev/null; then
-            ftp_running=true
-            ftp_details="${ftp_details}inetd.conf ftp: 활성화${newline}"
-        fi
-    fi
-
-    # 3) 포트 확인 (FTP: 21)
-    if command -v ss &>/dev/null; then
-        local ftp_port=$(ss -tuln 2>/dev/null | grep ":21 " || echo "")
-        if [ -n "$ftp_port" ]; then
-            ftp_running=true
-            ftp_details="${ftp_details}FTP 포트 21 활성화${newline}"
-        fi
-    fi
-
-    command_executed="systemctl is-active vsftpd proftpd pure-ftpd; grep disable /etc/xinetd.d/ftp; ss -tuln | grep ':21 '"
-
-    # 최종 판정
-    if [ "$ftp_running" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="암호화되지 않은 FTP 서비스가 비활성화되어 있습니다."
-        command_result="[FTP Service Status]${newline}$(systemctl is-active ftpd 2>&1 || systemctl is-active vsftpd 2>&1 || systemctl is-active proftpd 2>&1 || echo 'FTP services not running')"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="암호화되지 않은 FTP 서비스가 활성화되어 있습니다. FTP는 평문으로 데이터를 전송하므로 SFTP/FTP over TLS로 전환하거나 서비스를 중지하세요."
-        command_result="${ftp_details}"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

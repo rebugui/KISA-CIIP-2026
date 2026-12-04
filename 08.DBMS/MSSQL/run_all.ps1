@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -11,125 +11,64 @@
 
 $ErrorActionPreference = 'Stop'
 
-# Script information
-$SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$SCRIPT_DIR = $PSScriptRoot
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 $CATEGORY = "DBMS"
 $PLATFORM = "MSSQL"
+. (Join-Path $LIB_DIR "result_manager.ps1")
 
-# Load library
-. "${LIB_DIR}\result_manager.ps1"
-
-# Set environment variable for run_all mode
+$items = @(1..26 | ForEach-Object { "D-{0:00}" -f $_ })
+$argumentsByItem = @{}
+if ($env:CIIP_RUN_ALL_ARGUMENTS) {
+    $argumentJson = Get-Content -LiteralPath $env:CIIP_RUN_ALL_ARGUMENTS -Raw -Encoding UTF8
+    $argumentMap = ConvertFrom-Json -InputObject $argumentJson -ErrorAction Stop
+    if ($argumentJson.TrimStart() -notmatch '^\{' -or $null -eq $argumentMap) {
+        throw "CIIP_RUN_ALL_ARGUMENTS에는 항목 ID를 문자열 배열에 연결하는 JSON 개체가 필요합니다."
+    }
+    foreach ($entry in $argumentMap.PSObject.Properties) {
+        if ($entry.Name -cnotin $items -or $entry.Value -isnot [array] -or
+            @($entry.Value | Where-Object { $_ -isnot [string] }).Count -gt 0) {
+            throw "CIIP_RUN_ALL_ARGUMENTS 항목 또는 인수 배열이 잘못되었습니다: $($entry.Name)"
+        }
+        $argumentsByItem[$entry.Name] = $entry.Value
+    }
+}
+$results = @()
+$failed = 0
+$TXT_FILE = Initialize-RunallTextFile -Category $CATEGORY -Platform $PLATFORM -ScriptDir $SCRIPT_DIR
+$previousMode = $env:POWERSHELL_RUNALL_MODE
 $env:POWERSHELL_RUNALL_MODE = "1"
 
-# Array to store results
-$results = @()
-$totalItems = 26
-$completedItems = 0
-$goodCount = 0
-$vulnCount = 0
-$manualCount = 0
-$naCount = 0
-
-# Function to display progress
-function Show-Progress {
-    param(
-        [int]$Current,
-        [int]$Total,
-        [string]$ItemId
-    )
-    $percent = [math]::Round(($Current / $Total) * 100, 1)
-    Write-Host "`r[$percent%] 진단 중: $itemId ($Current/$Total)" -NoNewline
-}
-
-# Get all check scripts
-$checkScripts = Get-ChildItem -Path $SCRIPT_DIR -Filter "D*_check.ps1" | Sort-Object Name
-
-if ($checkScripts.Count -eq 0) {
-    Write-Error "점검 스크립트를 찾을 수 없습니다."
-    exit 1
-}
-
-Write-Host "============================================================"
-Write-Host "KISA-CIIP-2026 MSSQL 취약점 진단 - 전체 항목"
-Write-Host "============================================================"
-Write-Host "카테고리: $CATEGORY"
-Write-Host "플랫폼: $PLATFORM"
-Write-Host "진단 항목: $($checkScripts.Count)개"
-Write-Host "시작 시간: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
-Write-Host "============================================================"
-Write-Host ""
-
-# Initialize text file
-$TXT_FILE = Initialize-RunallTextFile -Category $CATEGORY -Platform $PLATFORM -ScriptDir $SCRIPT_DIR
-
-# Run each check script
-foreach ($script in $checkScripts) {
-    $completedItems++
-    Show-Progress -Current $completedItems -Total $totalItems -ItemId $script.Name
-
-    try {
-        # Run the script and capture output
-        $output = & $script.FullName 2>&1 | Out-String
-
-        # Try to parse JSON from output
-        $jsonLine = $output | Select-String -Pattern '^\{.*\}$' | Select-Object -First 1
-
-        if ($jsonLine) {
-            try {
-                $jsonObj = $jsonLine.Line | ConvertFrom-Json
-                $results += $jsonLine.Line
-
-                # Update counters
-                switch ($jsonObj.final_result) {
-                    "GOOD" { $goodCount++ }
-                    "VULNERABLE" { $vulnCount++ }
-                    "MANUAL" { $manualCount++ }
-                    "N/A" { $naCount++ }
-                }
-
-                # Append to text file
-                Append-RunallTextResult -JsonObj $jsonLine.Line -TxtFile $TXT_FILE
-            }
-            catch {
-                # JSON parse failed, treat as error
-                $naCount++
-                $results += "{}"
-            }
+try {
+    foreach ($item in $items) {
+        Write-Host "진단 중 $item"
+        $script = Join-Path $SCRIPT_DIR (($item -replace "-", "") + "_check.ps1")
+        $checkArguments = @()
+        if ($argumentsByItem.ContainsKey($item)) {
+            $checkArguments = $argumentsByItem[$item]
         }
-        else {
-            # No JSON output found
-            $naCount++
-            $results += "{}"
+        $record = Get-RunallCheckResult -Path $script -ItemId $item -CheckArguments $checkArguments
+        if ($record.final_result -eq "ERROR") {
+            $failed++
+            Write-Warning "$item $($record.inspection.summary)"
         }
+        $json = $record | ConvertTo-Json -Depth 10
+        $results += $json
+        Append-RunallTextResult -JsonObj $json -TxtFile $TXT_FILE
     }
-    catch {
-        $naCount++
-        $results += "{}"
+}
+finally {
+    if ($null -eq $previousMode) {
+        Remove-Item Env:POWERSHELL_RUNALL_MODE -ErrorAction SilentlyContinue
+    }
+    else {
+        $env:POWERSHELL_RUNALL_MODE = $previousMode
     }
 }
 
-Write-Host ""
-Write-Host ""
+New-RunallAggregatedResults -Category $CATEGORY -Platform $PLATFORM -ScriptDir $SCRIPT_DIR `
+    -TotalItems $items.Count -ResultsJson $results
 
-# Generate aggregated results
-New-RunallAggregatedResults -Category $CATEGORY -Platform $PLATFORM -ScriptDir $SCRIPT_DIR -TotalItems $totalItems -ResultsJson $results
-
-Write-Host ""
-Write-Host "============================================================"
-Write-Host "진단 완료"
-Write-Host "============================================================"
-Write-Host "총 항목: $totalItems"
-Write-Host "양호: $goodCount"
-Write-Host "취약: $vulnCount"
-Write-Host "수동진단: $manualCount"
-Write-Host "N/A: $naCount"
-if ($totalItems -gt 0) {
-    $goodRate = [math]::Round(($goodCount * 100.0) / $totalItems, 1)
-    Write-Host "양호율: $goodRate%"
-}
-Write-Host "종료 시간: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
-Write-Host "============================================================"
-
+Write-Host "전체 $($items.Count)개 항목 처리, 실행 실패 ${failed}개"
+if ($failed) { exit 1 }
 exit 0

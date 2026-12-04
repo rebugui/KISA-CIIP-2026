@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -46,96 +45,12 @@ GUIDELINE_REMEDIATION="/etc/hosts.equiv, $HOME/.rhosts 파일 소유자 및 권�
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_r_command_trust.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_unix_r_command_trust /etc/passwd /etc/hosts.equiv
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # .rhosts, hosts.equiv 파일 사용 금지 확인
-
-    local rhosts_files=""
-    local rhosts_count=0
-    local hosts_equiv_exists=0
-    local hosts_equiv_details=""
-    local details=""
-
-    # Capture raw find output for .rhosts files
-    local rhosts_find=$(find /home -name '.rhosts' 2>/dev/null)
-    # Capture ls output for hosts.equiv
-    local hosts_equiv_ls=$(ls -l /etc/hosts.equiv 2>&1)
-    # Build command_result
-    command_result="[Command: find /home -name '.rhosts']${newline}${rhosts_find}${newline}${newline}[Command: ls -l /etc/hosts.equiv]${newline}${hosts_equiv_ls}"
-
-    # /etc/hosts.equiv 파일 확인
-    if [ -f "/etc/hosts.equiv" ]; then
-        ((hosts_equiv_exists++)) || true
-        local perms=$(perl -e 'if (-f $ARGV[0]) { printf "%04o\n", (stat($ARGV[0]))[2] & 07777; }' "/etc/hosts.equiv" 2>/dev/null)
-        local owner=$(perl -e 'if (-f $ARGV[0]) { $uid = (stat($ARGV[0]))[4]; $gid = (stat($ARGV[0]))[5]; $user = getpwuid($uid); $group = getgrgid($gid); print "$user:$group\n"; }' "/etc/hosts.equiv" 2>/dev/null)
-        local size=$(perl -e 'if (-f $ARGV[0]) { print (stat($ARGV[0]))[7]; }' "/etc/hosts.equiv" 2>/dev/null)
-
-        hosts_equiv_details="/etc/hosts.equiv 파일 존재 (권한: ${perms}, 소유자: ${owner}, 크기: ${size}bytes)"
-    fi
-
-    # 사용자 홈 디렉터리에서 .rhosts 파일 검색
-    while IFS= read -r user_line; do
-        local username=$(echo "$user_line" | cut -d: -f1)
-        local uid=$(echo "$user_line" | cut -d: -f3)
-        local home_dir=$(echo "$user_line" | cut -d: -f6)
-
-        # 홈 디렉터리가 존재하고, UID가 100 이상인 일반 사용자 확인 (Solaris)
-        if [ -d "$home_dir" ] && [ "$uid" -ge 100 ] 2>/dev/null; then
-            local rhosts_path="${home_dir}/.rhosts"
-
-            if [ -f "$rhosts_path" ]; then
-                ((rhosts_count++)) || true
-                local perms=$(perl -e 'if (-f $ARGV[0]) { printf "%04o\n", (stat($ARGV[0]))[2] & 07777; }' "$rhosts_path" 2>/dev/null)
-                local owner=$(perl -e 'if (-f $ARGV[0]) { $uid = (stat($ARGV[0]))[4]; $user = getpwuid($uid); print "$user\n"; }' "$rhosts_path" 2>/dev/null)
-                local size=$(perl -e 'if (-f $ARGV[0]) { print (stat($ARGV[0]))[7]; }' "$rhosts_path" 2>/dev/null)
-
-                rhosts_files="${rhosts_files}${rhosts_path} (권한: ${perms}, 소유자: ${owner}, 크기: ${size}bytes), "
-            fi
-        fi
-    done < /etc/passwd || true
-
-    # 결과 판정
-    if [ "$hosts_equiv_exists" -eq 0 ] && [ "$rhosts_count" -eq 0 ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary=".rhosts 및 hosts.equiv 파일 없음 (r 계정 사용 제어 양호)"
-        command_result="hosts.equiv: [not found], .rhosts: 0"
-        command_executed="find /home -name '.rhosts' 2>/dev/null; ls -l /etc/hosts.equiv 2>/dev/null"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        details=""
-
-        if [ "$hosts_equiv_exists" -gt 0 ]; then
-            details="${details}${hosts_equiv_details}. "
-        fi
-
-        if [ "$rhosts_count" -gt 0 ]; then
-            details="${details}.rhosts 파일 ${rhosts_count}개 발견: ${rhosts_files%, }. "
-        fi
-
-        inspection_summary="취약: ${details}"
-        command_result="hosts.equiv: ${hosts_equiv_exists}, .rhosts: ${rhosts_count}"
-        command_executed="find /home -name '.rhosts' 2>/dev/null; ls -l /etc/hosts.equiv 2>/dev/null"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

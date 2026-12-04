@@ -30,8 +30,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 
@@ -68,7 +66,7 @@ run_single_check() {
         echo "[WARN] 스크립트 파일 없음: ${script_file}" >&2
         FAILED_ITEMS+=("$item_id")
         rm -f "$tmp_output"
-        return 0
+        return 1
     fi
 
     # 진단 스크립트 실행 (출력 캡처)
@@ -110,25 +108,29 @@ run_single_check() {
     in_json { print }
     ' "$tmp_output")
 
-    if [ -n "$json_output" ]; then
-        # JSON 필드 추출
-        item_name=$(echo "$json_output" 2>/dev/null | grep -oP '"item_name":\s*"\K[^"]+' | head -1 || echo "")
-        final_result=$(echo "$json_output" 2>/dev/null | grep -oP '"final_result":\s*"\K[^"]+' | head -1 || echo "")
-
-        # inspection.summary 추출
-        summary=$(echo "$json_output" 2>/dev/null | grep -oP '"inspection":\s*\{[^}]*"summary":\s*"\K[^"]+' | head -1 || echo "")
-        if [ -z "$summary" ]; then
-            summary=$(echo "$json_output" 2>/dev/null | grep -oP '"summary":\s*"\K[^"]+' | head -1 || echo "진단 실패")
+    if [ "$exit_code" -eq 0 ]; then
+        local reported_id
+        reported_id=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"item_id":[[:space:]]*"\([^"]*\)".*/\1/p')
+        item_name=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"item_name":[[:space:]]*"\([^"]*\)".*/\1/p')
+        final_result=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"final_result":[[:space:]]*"\([^"]*\)".*/\1/p')
+        summary=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"summary":[[:space:]]*"\([^"]*\)".*/\1/p')
+        case "$final_result" in
+            GOOD|VULNERABLE|MANUAL|N/A) ;;
+            *) exit_code=1 ;;
+        esac
+        if [[ "$reported_id" != "$item_id" ]]; then
+            exit_code=1
         fi
-
-        RESULTS_JSON+=("$json_output")
     fi
 
-    # 결과 확인
-    if [ $exit_code -eq 0 ]; then
+    if [ "$exit_code" -eq 0 ]; then
+        RESULTS_JSON+=("$json_output")
         PASSED_ITEMS+=("$item_id")
     else
         FAILED_ITEMS+=("$item_id")
+        final_result="ERROR"
+        summary="진단 스크립트가 올바른 결과를 반환하지 않았습니다."
+        json_output=""
     fi
 
     # PC 형식으로 CLI 출력 (간단한 요약만)
@@ -206,13 +208,14 @@ main() {
         "${PLATFORM}" \
         "${SCRIPT_DIR}" \
         "${TOTAL_ITEMS}" \
-        "${RESULTS_JSON[@]}"
+        --failed-items ${FAILED_ITEMS[@]+"${FAILED_ITEMS[@]}"} -- \
+        ${RESULTS_JSON[@]+"${RESULTS_JSON[@]}"}
 
     echo ""
     echo "[완료] 전체 진단 완료"
     echo ""
 
-    return 0
+    (( ${#FAILED_ITEMS[@]} == 0 ))
 }
 
 # 스크립트 직접 실행 시에만 진단 수행

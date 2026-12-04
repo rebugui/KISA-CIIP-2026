@@ -23,11 +23,8 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="WEB-04"
 ITEM_NAME="웹서비스디렉터리리스팅방지설정"
@@ -40,129 +37,58 @@ GUIDELINE_CRITERIA_BAD="디렉터리 리스팅이 설정된 경우"
 GUIDELINE_REMEDIATION="디렉터리 리스팅 기능 차단 설정"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local scope="partial" base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
+    local diagnosis_result="MANUAL" status="수동진단" summary
+    local checked=0 enabled=0 incomplete=0 output=""
 
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local has_listings_true=false
-    local listings_config=""
-
-    # Tomcat 프로세스 확인
-    if command -v pgrep >/dev/null; then
-        if ! pgrep -f "catalina|tomcat" > /dev/null; then
-            diagnosis_result="N/A"
-            status="N/A"
-            inspection_summary="Tomcat 웹 서버가 실행 중이 아닙니다."
-            command_result="Tomcat process not found"
-            command_executed="pgrep -f 'catalina|tomcat'"
-
-            # Run-all 모드 확인
-            save_dual_result \
-                "${ITEM_ID}" \
-                "${ITEM_NAME}" \
-                "${status}" \
-                "${diagnosis_result}" \
-                "${inspection_summary}" \
-                "${command_result}" \
-                "${command_executed}" \
-                "${GUIDELINE_PURPOSE}" \
-                "${GUIDELINE_THREAT}" \
-                "${GUIDELINE_CRITERIA_GOOD}" \
-                "${GUIDELINE_CRITERIA_BAD}" \
-                "${GUIDELINE_REMEDIATION}"
-        
-            # 결과 저장 확인
-            verify_result_saved "${ITEM_ID}"
-            return 0
+    if [[ "${1:-}" == "--listing-response" ]]; then
+        shift
+        if (( $# >= 2 )) &&
+            output="$(PYTHONDONTWRITEBYTECODE=1 python3 "${LIB_DIR}/web_directory_index.py" --tomcat "$@" 2>/dev/null)" &&
+            [[ "$output" == "VULNERABLE" ]]; then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            summary="실제 디렉터리 응답에서 테스트 파일 목록이 노출됩니다."
+        else
+            summary="제출한 응답에서 테스트 파일 목록을 확인하지 못했습니다."
         fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
+        save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" "$summary" "" \
+            "Tomcat saved HTTP directory response" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+            "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+        verify_result_saved "$ITEM_ID"
+        return
     fi
 
-    # web.xml 위치 찾기
-    local web_xml_locations=(
-        "/etc/tomcat*/web.xml"
-        "/var/lib/tomcat*/conf/web.xml"
-        "/usr/share/tomcat*/conf/web.xml"
-    )
-
-    local found_file=""
-
-    for xml_pattern in "${web_xml_locations[@]}"; do
-        for xml_file in $xml_pattern; do
-            if [ -f "${xml_file}" ]; then
-                found_file="${xml_file}"
-                # default servlet의 listings 설정 확인
-                listings_config=$(grep -A2 "<servlet-name>default</servlet-name>" "${xml_file}" 2>/dev/null | grep -B1 -A1 "<param-name>listings</param-name>" || echo "")
-
-                # listings=true 확인
-                if echo "${listings_config}" | grep -q "<param-value>true</param-value>"; then
-                    has_listings_true=true
-                fi
-                break 2
-            fi
-        done
-    done
-
-    if [ -n "${found_file}" ]; then
-        command_executed="grep -A2 '<servlet-name>default</servlet-name>' ${found_file} 2>/dev/null | grep -B1 -A1 'listings' | head -5"
-        command_result="${listings_config:-No listings configuration found (default: false)}"
-    else
-        command_executed="ls /etc/tomcat*/web.xml /var/lib/tomcat*/conf/web.xml 2>/dev/null"
-        command_result="web.xml file not found"
-        diagnosis_result="UNKNOWN"
-        status="파일없음"
-        inspection_summary="web.xml 파일을 찾을 수 없습니다."
-
-        # Run-all 모드 확인
-        save_dual_result \
-            "${ITEM_ID}" \
-            "${ITEM_NAME}" \
-            "${status}" \
-            "${diagnosis_result}" \
-            "${inspection_summary}" \
-            "${command_result}" \
-            "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" \
-            "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" \
-            "${GUIDELINE_REMEDIATION}"
-    
-        # 결과 저장 확인
-        verify_result_saved "${ITEM_ID}"
-
-        return 0
+    if (( $# > 0 )); then
+        scope="complete"
+    elif [[ -n "${base}" ]]; then
+        set -- "${base}/conf/web.xml"
     fi
 
-    if [ "${has_listings_true}" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="디렉터리 리스팅이 true로 설정되어 있습니다. listings=false로 변경 권장."
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="디렉터리 리스팅이 비활성화되어 있거나 설정되지 않았습니다 (기본값: false). (보안 권고사항 준수)"
+    if command -v python3 >/dev/null 2>&1 &&
+        output="$(python3 "${LIB_DIR}/tomcat_web_descriptors.py" listings "${scope}" "$@")"; then
+        read -r diagnosis_result checked enabled incomplete <<< "${output}"
     fi
 
-    # Run-all 모드 확인
-    # 결과 저장 (run_all 모드는 라이브러리에서 판단)
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    case "${diagnosis_result}" in
+        GOOD)
+            status="양호"
+            summary="지정된 전체 배포 서술자에서 점검 대상 설정을 확인했습니다."
+            ;;
+        VULNERABLE)
+            status="취약"
+            summary="배포 서술자에 디렉터리 리스팅이 활성화되어 있습니다."
+            ;;
+        *)
+            summary="설정 범위 또는 활성 설정의 적용 조건을 수동으로 확인하세요."
+            ;;
+    esac
+
+    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}"         "${summary}" "범위=${scope}; 확인=${checked}; 활성=${enabled}; 추가 확인=${incomplete}"         "Tomcat 배포 서술자 XML 검사" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}"         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     verify_result_saved "${ITEM_ID}"
-
-    return 0
+    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
 }
 
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
-fi
+show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
+check_disk_space
+diagnose "$@"

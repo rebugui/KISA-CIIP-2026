@@ -37,80 +37,21 @@ SEVERITY="상"
 # 가이드라인 정보
 GUIDELINE_PURPOSE="/etc/shadow 파일을 관리자만 제어할 수 있게하여 비인가자들의 임의적인 파일 변조를 방지하기 위함"
 GUIDELINE_THREAT="/etc/shadow 파일에 저장된 암호화된 해시 값을 복호화하여(크래킹)비밀번호를 탈취할 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="/etc/shadow 파일의 소유자가 root이고, 권한이 400 이하인 경우"
-GUIDELINE_CRITERIA_BAD="/etc/shadow 파일의 소유자가 root가 아니거나, 권한이 400 이하가 아닌 경우"
-GUIDELINE_REMEDIATION="/etc/shadow 파일 소유자 및 권한 변경 설정"
+GUIDELINE_CRITERIA_GOOD="/etc/shadow 또는 플랫폼별 패스워드 저장소의 소유자가 root이고 권한이 0400 허용 범위인 경우"
+GUIDELINE_CRITERIA_BAD="/etc/shadow 또는 플랫폼별 패스워드 저장소의 소유자가 root가 아니거나 권한이 0400 허용 범위를 벗어난 경우"
+GUIDELINE_REMEDIATION="플랫폼별 패스워드 저장소를 확인하고 소유자와 권한을 가이드 기준에 맞게 조정"
 
 # ============================================================================
 # 진단 함수
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/linux_file_permissions.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_linux_root_file /etc/shadow 0400
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /etc/shadow 파일 소유자 및 권한 설정 확인 (600 또는 400, root:root)
-
-    local target_file="/etc/shadow"
-    local is_secure=false
-    local details=""
-
-    # Capture raw ls -l output
-    local ls_output=$(ls -l "$target_file" 2>/dev/null)
-    local stat_output=$(stat -c "%a %U:%G" "$target_file" 2>/dev/null)
-
-    # 파일 존재 확인
-    if [ ! -f "$target_file" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="/etc/shadow 파일 없음"
-        command_result="[Command: ls -l $target_file]${newline}${ls_output}"
-        command_executed="ls -l $target_file"
-    else
-        # 파일 권한 확인
-        local file_perms=$(stat -c "%a" "$target_file" 2>/dev/null)
-        local file_owner=$(stat -c "%U:%G" "$target_file" 2>/dev/null)
-
-        # 소유자 및 권한 확인 (600 또는 400)
-        if [ "$file_owner" = "root:root" ] && { [ "$file_perms" = "600" ] || [ "$file_perms" = "400" ]; }; then
-            is_secure=true
-            details="권한: $file_perms, 소유자: $file_owner"
-        else
-            details="권한: $file_perms, 소유자: $file_owner"
-        fi
-
-        # 최종 판정
-        if [ "$is_secure" = true ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="/etc/shadow 보안 설정 적절 ($details)"
-            command_result="[Command: ls -l $target_file]${newline}${ls_output}${newline}${newline}[Command: stat -c '%a %U:%G' $target_file]${newline}${stat_output}"
-            command_executed="ls -l $target_file; stat -c '%a %U:%G' $target_file"
-        else
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="/etc/shadow 보안 설정 부적절 ($details)"
-            command_result="[Command: ls -l $target_file]${newline}${ls_output}${newline}${newline}[Command: stat -c '%a %U:%G' $target_file]${newline}${stat_output}"
-            command_executed="ls -l $target_file; stat -c '%a %U:%G' $target_file"
-        fi
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

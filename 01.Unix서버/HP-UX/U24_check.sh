@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -46,90 +45,13 @@ GUIDELINE_REMEDIATION="환경 변수 파일의 일반 사용자 쓰기 권한 �
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_environment_permissions.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_unix_environment_permissions /etc/passwd /etc/profile /etc/environment \
+        /etc/bashrc /etc/bash.bashrc /etc/profile.d/*.sh
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # 사용자 환경변수 파일(.bashrc, .profile, .bash_profile, .bash_logout, etc.) 권한 점검
-
-    local vulnerable_files=""
-    local vulnerable_count=0
-    local checked_count=0
-    local env_files=".bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .profile .env .exrc .netrc"
-
-    # /etc/passwd에서 일반 사용자(UID >= 100)의 홈 디렉터리 확인 (HP-UX: 시스템 UID < 100) - 실제 명령어 결과 저장
-    local raw_output=""
-    while IFS= read -r user_line; do
-        local username=$(echo "$user_line" | cut -d: -f1)
-        local uid=$(echo "$user_line" | cut -d: -f3)
-        local home_dir=$(echo "$user_line" | cut -d: -f6)
-
-        # 홈 디렉터리가 존재하고, UID가 100 이상인 일반 사용자 확인
-        if [ -d "$home_dir" ] && [ "$uid" -ge 100 ] 2>/dev/null; then
-            # 환경변수 파일 권한 확인
-            for env_file in $env_files; do
-                local file_path="${home_dir}/${env_file}"
-
-                if [ -f "$file_path" ]; then
-                    ((checked_count++)) || true
-                    local perms=$(perl -e '@s=stat(shift); printf "%04o\n", $s[2] & 07777' "$file_path" 2>/dev/null)
-                    local owner=$(perl -e '@s=lstat(shift); printf "%s\n", getpwuid($s[4])' "$file_path" 2>/dev/null)
-                    local ls_output=$(ls -ld "$file_path" 2>/dev/null)
-                    raw_output="${raw_output}${ls_output}"$'\n'
-
-                    # 취약한 권한 확인: others에 읽기 또는 쓰기 권한이 있는 경우
-                    local last_char="${perms: -1}"
-
-                    if [ -n "$perms" ]; then
-                        # others에 쓰기 권한이 있거나(2,3,6,7), 소유자가 해당 사용자가 아닌 경우
-                        if [ "$owner" != "$username" ] || [ "$last_char" = "2" ] || [ "$last_char" = "3" ] || [ "$last_char" = "6" ] || [ "$last_char" = "7" ]; then
-                            ((vulnerable_count++)) || true
-                            vulnerable_files="${vulnerable_files}${file_path} (권한: ${perms}, 소유자: ${owner}), "
-                        fi
-                    fi
-                fi
-            done || true
-        fi
-    done < /etc/passwd || true
-
-    # 결과 판정
-    if [ "$vulnerable_count" -eq 0 ]; then
-        if [ "$checked_count" -eq 0 ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="사용자 환경변수 파일 없음 또는 모두 안전한 권한으로 설정됨"
-            command_result="[Command: find env files]${newline}No environment files found or all checked files are secure"
-            command_executed="awk -F: '\$3 >= 100 {print \$1, \$6}' /etc/passwd | while read user home; do find \"\$home\" -maxdepth 1 -name '.*' -type f 2>/dev/null; done | xargs perl -e 'for (@ARGV) {@s=lstat; printf \"%04o %s %s\\n\", \$s[2]&07777, getpwuid(\$s[4]), $_}' 2>/dev/null"
-        else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="사용자 환경변수 파일 ${checked_count}개 모두 안전한 권한으로 설정됨"
-            command_result="[Command: find env files]${newline}${raw_output}"
-            command_executed="awk -F: '\$3 >= 100 {print \$1, \$6}' /etc/passwd | while read user home; do find \"\$home\" -maxdepth 1 -name '.*' -type f 2>/dev/null; done | xargs perl -e 'for (@ARGV) {@s=lstat; printf \"%04o %s %s\\n\", \$s[2]&07777, getpwuid(\$s[4]), $_}' 2>/dev/null"
-        fi
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="취약한 환경변수 파일 ${vulnerable_count}개 발견: ${vulnerable_files%, }"
-        command_result="[Command: find env files]${newline}${raw_output}"
-        command_executed="awk -F: '\$3 >= 100 {print \$1, \$6}' /etc/passwd | while read user home; do find \"\$home\" -maxdepth 1 -name '.*' -type f 2>/dev/null; done | xargs perl -e 'for (@ARGV) {@s=lstat; printf \"%04o %s %s\\n\", \$s[2]&07777, getpwuid(\$s[4]), $_}' 2>/dev/null"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

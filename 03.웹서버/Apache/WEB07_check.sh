@@ -166,35 +166,40 @@ diagnose() {
         return 0
     fi
 
-    # Build find command
-    local find_cmd="find ${search_paths} -type f"
-    local first=true
+    local -a names=()
+    local default_pages=0 review=0 index found_files
     for pattern in "${patterns[@]}"; do
-        if [ "${first}" = true ]; then
-            find_cmd="${find_cmd} -name \"${pattern}\""
-            first=false
-        else
-            find_cmd="${find_cmd} -o -name \"${pattern}\""
+        if (( ${#names[@]} )); then
+            names+=(-o)
+        fi
+        names+=(-name "$pattern")
+    done
+    for web_dir in "${web_root_dirs[@]}"; do
+        if [[ "$web_dir" != /* || "$web_dir" == / || ! -r "$web_dir" || ! -x "$web_dir" ]]; then
+            review=$((review + 1))
+            continue
+        fi
+        index="$web_dir/index.html"
+        if [[ -f "$index" && ! -L "$index" && -r "$index" ]] &&
+            grep -Fq '<title>It works! Apache httpd</title>' "$index" &&
+            grep -Fq '<p>It works!</p>' "$index"; then
+            default_pages=$((default_pages + 1))
+        fi
+        if ! found_files="$(find -H "$web_dir" \( -type l -o \( -type f \( "${names[@]}" \) \) \) -print -quit 2>/dev/null)" ||
+            [[ -n "$found_files" ]]; then
+            review=$((review + 1))
         fi
     done
-    find_cmd="${find_cmd} 2>/dev/null | head -20"
-
-    command_executed="${find_cmd}"
-
-    # Execute find command
-    local found_files=$(eval "${find_cmd}" || true)
-
-    if [ -n "${found_files}" ]; then
-        command_result="${found_files}"
-        local file_count=$(echo "${found_files}" | wc -l)
+    command_executed="Apache document root and local default content inspection"
+    command_result="조회한 경로 ${#web_root_dirs[@]}개, 기본 시작 페이지 ${default_pages}개, 추가 확인 경로 ${review}개"
+    if (( default_pages )); then
         diagnosis_result="VULNERABLE"
         status="취약"
-        inspection_summary="웹 디렉터리에서 ${file_count}개의 불필요한 파일이 발견되었습니다. 백업 파일 bak, 샘플 파일, 테스트 파일 등은 삭제하세요. 보안 위험: 소스 코드 노출, 설정 정보 유출."
+        inspection_summary="웹 서비스 경로에서 Apache 기본 시작 페이지를 확인했습니다."
     else
-        command_result="No unnecessary files found"
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="웹 디렉터리에서 불필요한 파일 백업, 샘플, 테스트 파일 등이 발견되지 않았습니다. 보안 권고사항 준수"
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="실제 서비스 경로 목록과 발견된 파일 후보의 필요 여부를 확인하세요."
     fi
 
     # Run-all 모드 확인

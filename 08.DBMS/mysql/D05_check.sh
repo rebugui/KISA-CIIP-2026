@@ -21,12 +21,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
-
+source "${LIB_DIR}/mysql_catalog.sh"
 
 ITEM_ID="D-05"
 ITEM_NAME="비밀번호재사용에대한제약설정"
@@ -38,99 +34,61 @@ GUIDELINE_CRITERIA_GOOD="비밀번호 재사용 제한 설정을 적용한 경�
 GUIDELINE_CRITERIA_BAD="비밀번호 재사용 제한 설정을 적용하지 않은 경우"
 GUIDELINE_REMEDIATION="PASSWORD _REUSE _TIME, PASSWORD _REUSE _MAX 파라미터 설정"
 
-# MySQL 연결 정보 초기화 (fallback if library not loaded)
-DB_USER="${DB_USER:-root}"
-DB_PASSWORD="${DB_PASSWORD:-}"
-DB_HOST="${DB_HOST:-localhost}"
-DB_PORT="${DB_PORT:-3306}"
-DB_ADMIN_USER="${DB_ADMIN_USER:-${DB_USER}}"
-DB_ADMIN_PASS="${DB_ADMIN_PASS:-${DB_PASSWORD}}"
-
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local query stats total restricted unrestricted unknown
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="대상 MySQL에 연결할 수 있는 계정과 mysql.user 조회 권한을 확인하세요."
+    query="
+        WITH account_policy AS (
+            SELECT plugin,
+                   COALESCE(Password_reuse_history, @@GLOBAL.password_history) AS reuse_history,
+                   COALESCE(Password_reuse_time, @@GLOBAL.password_reuse_interval) AS reuse_days
+            FROM mysql.user
+            WHERE account_locked = 'N'
+              AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
+        ), classified AS (
+            SELECT CASE
+                WHEN plugin NOT IN ('caching_sha2_password','sha256_password','mysql_native_password')
+                    THEN 'UNKNOWN'
+                WHEN reuse_history > 0 OR reuse_days > 0 THEN 'RESTRICTED'
+                WHEN reuse_history = 0 AND reuse_days = 0 THEN 'UNRESTRICTED'
+                ELSE 'UNKNOWN'
+            END AS policy
+            FROM account_policy
+        )
+        SELECT COUNT(*),
+               COUNT(CASE WHEN policy = 'RESTRICTED' THEN 1 END),
+               COUNT(CASE WHEN policy = 'UNRESTRICTED' THEN 1 END)
+        FROM classified
+    "
 
-    # Initialize MySQL connection variables (only if library function exists)
-    if declare -f init_mysql_vars >/dev/null 2>&1; then
-        init_mysql_vars
-    fi
-
-    # FR-022: Check required tools (only if library function exists)
-    if declare -f check_mysql_tools >/dev/null 2>&1; then
-        if ! check_mysql_tools; then
-            if declare -f handle_missing_tools >/dev/null 2>&1; then
-                handle_missing_tools "mysql" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    if stats="$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$query" 2>/dev/null)" &&
+        [[ "$stats" =~ ^([0-9]{1,9})$'\t'([0-9]{1,9})$'\t'([0-9]{1,9})$ ]]; then
+        total=$((10#${BASH_REMATCH[1]}))
+        restricted=$((10#${BASH_REMATCH[2]}))
+        unrestricted=$((10#${BASH_REMATCH[3]}))
+        unknown=$((total - restricted - unrestricted))
+        if (( total && unknown >= 0 )); then
+            evidence="활성 계정 ${total}개, 재사용 제한 ${restricted}개, 재사용 제한 없음 ${unrestricted}개, 추가 확인 ${unknown}개"
+            if (( unrestricted )); then
+                result="VULNERABLE"
+                status="취약"
+                summary="비밀번호 재사용 횟수 및 기간 제한이 모두 해제된 활성 계정이 있습니다."
+            elif (( ! unknown )); then
+                result="GOOD"
+                status="양호"
+                summary="확인한 활성 계정에 비밀번호 재사용 제한이 적용됩니다."
+            else
+                summary="외부 인증 계정의 재사용 정책 또는 명확하지 않은 카탈로그 값을 확인하세요."
             fi
-            return 0
         fi
     fi
 
-    local diagnosis_result="MANUAL"
-    local status="수동진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # MySQL/MariaDB 서비스 확인 (only if library function exists)
-    if declare -f check_mysql_service >/dev/null 2>&1; then
-        if ! check_mysql_service; then
-            if declare -f handle_dbms_not_running >/dev/null 2>&1; then
-                handle_dbms_not_running "mysql" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            return 0
-        fi
-    fi
-
-    # MySQL 연결 시도 (FR-018) (only if library function exists)
-    if declare -f prompt_mysql_connection >/dev/null 2>&1; then
-        if ! prompt_mysql_connection; then
-            if declare -f handle_dbms_connection_failed >/dev/null 2>&1; then
-                handle_dbms_connection_failed "mysql" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            return 0
-        fi
-    fi
-
-    # MySQL Community Edition은 비밀번호 재사용 제한 기능을 기본 지원하지 않음
-    # MySQL Enterprise Edition의 password_history 플러그인 확인
-    local password_history_check="SHOW PLUGINS LIKE '%password%';"
-    command_executed="mysql -h ${DB_HOST} -P ${DB_PORT} -u ${DB_USER} -p*** -e \"${password_history_check}\""
-    command_result=$(mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e "${password_history_check}" 2>/dev/null | grep -i "password_history" || echo "")
-
-    if [ -z "$command_result" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="MySQL Community Edition은 비밀번호 재사용 제한 기능을 기본 지원하지 않음. MySQL Enterprise Edition 또는 애플리케이션 레벨 구현 필요"
-    else
-        # password_history 플러그인이 설치된 경우
-        local history_check="SHOW VARIABLES LIKE 'password_history%';"
-        command_result=$(mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e "${history_check}" 2>/dev/null || echo "")
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="password_history 플러그인 설치됨"
-    fi
-
-    # Save results (only if library function exists)
-    if declare -f save_dual_result >/dev/null 2>&1; then
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    fi
-
-    if declare -f verify_result_saved >/dev/null 2>&1; then
-        verify_result_saved "${ITEM_ID}"
-    fi
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "read-only mysql.user password reuse policy counts" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

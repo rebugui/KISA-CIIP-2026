@@ -7,132 +7,87 @@
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-11
-# @Category    : Server
+# @Category    : Web Server
 # @Platform    : Tomcat
 # @Severity    : 상
-# @Title       : 웹서비스링크사용금지
-# @Description : 웹 서비스에서의 심볼릭 링크 사용 금지 여부 점검
+# @Title       : 웹서비스경로설정
+# @Description : 웹 서비스 경로 설정 적절성 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==========================================================================
 
 set -euo pipefail
 
-# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
-
-# 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="WEB-11"
-ITEM_NAME="웹서비스링크사용금지"
+ITEM_NAME="웹서비스경로설정"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="웹 서비스 영역 내 불필요한 경로를 분리해 웹 서비스의 침해가 시스템 영역으로 확장될 가능성을 최소화하기 위함"
 GUIDELINE_THREAT="웹 서비스 경로를 기타 업무와 영역이 분리되지 않은 경로로 설정하거나, 불필요한 경로가 존재할 경우 외부에서 시스템 중요 파일이나 기능에 비인가 접근이 발생할 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="웹 서버 경로를 기타 업무와 영역이 분리된 경로로 설정 및 불필요한 경로가 존재하지 않는 경우"
 GUIDELINE_CRITERIA_BAD="웹 서버 경로를 기타 업무와 영역이 분리되지 않은 경로로 설정하거나 불필요한 경로가 있는 경우"
-GUIDELINE_REMEDIATION="웹 서버의 경로를 별도의 경로로 변경 및 불필요한 경로 제거 설정 (allowLinking false 설정)"
+GUIDELINE_REMEDIATION="웹 서버의 경로를 별도의 경로로 변경 및 불필요한 경로 제거 설정"
+
+resolve_root() {
+    [[ "$1" == /* && "$1" != *'$'* && ! "$1" =~ [[:cntrl:]] && -d "$1" ]] || return 1
+    (cd -- "$1" && pwd -P)
+}
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local policy="${CIIP_TOMCAT_APPROVED_ROOTS:-}" path resolved allowed match
+    local explicit=$# valid_policy=0 checked=0 violations=0 unresolved=0
+    local -a roots=("$@") approved=()
+    local result="MANUAL" status="수동진단"
+    local summary="가상 호스트별 실제 문서 루트와 기관의 승인 경로 목록을 확인하세요."
 
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local has_linking_enabled=false
-
-        # Process check (Updated for Docker)
-    if command -v pgrep >/dev/null; then
-    if ! pgrep -f "catalina|tomcat" > /dev/null; then
-        diagnosis_result="N/A"
-        status="N/A"
-        inspection_summary="Tomcat 웹 서버가 실행 중이 아닙니다."
-        command_result="Tomcat process not found"
-        command_executed="pgrep -f 'catalina|tomcat'"
-
-        # Run-all 모드 확인
-        save_dual_result \
-            "${ITEM_ID}" \
-            "${ITEM_NAME}" \
-            "${status}" \
-            "${diagnosis_result}" \
-            "${inspection_summary}" \
-            "${command_result}" \
-            "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" \
-            "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" \
-            "${GUIDELINE_REMEDIATION}"
-    
-        # 결과 저장 확인
-        verify_result_saved "${ITEM_ID}"
-
-        return 0
-    fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
-    fi
-
-    local context_xml_locations=(
-        "/etc/tomcat*/context.xml"
-        "/var/lib/tomcat*/conf/context.xml"
-        "/usr/share/tomcat*/conf/context.xml"
-    )
-
-    local linking_config=""
-
-    for xml_pattern in "${context_xml_locations[@]}"; do
-        for xml_file in $xml_pattern; do
-            if [ -f "${xml_file}" ]; then
-                local found_linking=$(grep -i "allowLinking" "${xml_file}" 2>/dev/null | grep -v "^\s*<!--" || true)
-                if [ -n "${found_linking}" ]; then
-                    linking_config="${found_linking}"
-                    if echo "${found_linking}" | grep -qi "true"; then
-                        has_linking_enabled=true
-                    fi
-                fi
-                break 2
+    if [[ -f "$policy" && -r "$policy" ]]; then
+        valid_policy=1
+        while IFS= read -r path || [[ -n "$path" ]]; do
+            if resolved="$(resolve_root "$path")"; then
+                approved+=("$resolved")
+            else
+                valid_policy=0
             fi
-        done
-    done
-
-    command_executed="grep -i 'allowLinking' /etc/tomcat*/context.xml 2>/dev/null | grep -v '^\\s*<!--' | head -3"
-    command_result="${linking_config:-No allowLinking found (default: false)}"
-
-    if [ "${has_linking_enabled}" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="allowLinking이 true로 설정되어 있습니다. 심볼릭 링크 사용 제한 권장."
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="allowLinking이 false로 설정되어 있거나 설정되지 않았습니다 (기본값: false). (보안 권고사항 준수)"
+        done < "$policy"
     fi
-
-    # Run-all 모드 확인
-    # 결과 저장 (run_all 모드는 라이브러리에서 판단)
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    for path in ${roots[@]+"${roots[@]}"}; do
+        if ! resolved="$(resolve_root "$path")"; then
+            unresolved=$((unresolved + 1))
+            continue
+        fi
+        checked=$((checked + 1))
+        case "$resolved" in
+            /)
+                violations=$((violations + 1))
+                continue
+                ;;
+        esac
+        if (( explicit && valid_policy && ${#approved[@]} )); then
+            match=0
+            for allowed in "${approved[@]}"; do
+                if [[ "$resolved" == "$allowed" ]]; then match=1; break; fi
+            done
+            if (( ! match )); then violations=$((violations + 1)); fi
+        else
+            unresolved=$((unresolved + 1))
+        fi
+    done
+    if (( violations )); then
+        result="VULNERABLE" status="취약"
+        summary="시스템 최상위 경로 또는 승인되지 않은 문서 루트가 확인되었습니다."
+    elif (( explicit && checked && ! unresolved )); then
+        result="GOOD" status="양호"
+        summary="제공된 모든 문서 루트의 실제 경로가 기관 승인 목록과 일치합니다."
+    fi
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
+        "확인한 문서 루트 ${checked}개, 기준 위반 ${violations}개, 확인 필요 ${unresolved}개" \
+        "reviewed Tomcat document roots" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose "$@"

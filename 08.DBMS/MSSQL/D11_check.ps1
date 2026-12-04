@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,8 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $LIB_DIR "mssql_login_inventory.ps1")
 
 # Parameters
 $ITEM_ID = "D-11"
@@ -40,106 +41,43 @@ $criteria_good = '시스템 테이블에 DBA만 접근 가능하도록 설정되
 $criteria_bad = '시스템 테이블에 DBA 외 일반 사용자 계정이 접근 가능하도록 설정되어 있는 경우'
 $remediation = '시스템 테이블에 일반 사용자 계정이 접근할 수 없도록 설정'
 
-# 변수 초기화
 $diagnosis_result = "MANUAL"
 $status = "수동진단"
-$inspection_summary = ""
+$inspection_summary = "대상 SQL Server 엔진과 master의 시스템 개체 권한 조회 범위를 확인하세요."
 $command_result = ""
-$commandExecuted = ""
+$commandExecuted = "read-only SQL Server master system object grants"
 
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
-
-if (-not $mssqlService) {
-    $diagnosis_result = "GOOD"
-    $status = "양호"
-    $inspection_summary = "MSSQL 서비스 미실행"
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결
-$serverName = $env:COMPUTERNAME
-$connectionSuccess = $false
+$grantQuery = @"
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+    SELECT COUNT_BIG(*) AS Total,
+           COUNT_BIG(CASE WHEN principal.name IN ('public', 'guest') THEN 1 END) AS Broad
+    FROM sys.database_permissions AS permission
+    JOIN sys.database_principals AS principal ON principal.principal_id = permission.grantee_principal_id
+    JOIN sys.system_objects AS object ON object.object_id = permission.major_id
+    WHERE permission.class = 1 AND permission.state IN ('G', 'W')
+      AND permission.permission_name IN ('SELECT', 'EXECUTE')
+      AND object.schema_id = SCHEMA_ID('sys');
+"@
 
 try {
-    $testQuery = "SELECT 1"
-    $result = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $testQuery -ErrorAction SilentlyContinue
-    if ($result) {
-        $connectionSuccess = $true
+    $serverName = Get-MssqlRunningInstanceName
+    Import-Module SqlServer -ErrorAction SilentlyContinue
+    $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database master -Query $grantQuery -ErrorAction Stop)
+    if ($rows.Count -ne 1 -or "$($rows[0].Total)" -cnotmatch '\A[0-9]{1,9}\z' -or
+        "$($rows[0].Broad)" -cnotmatch '\A[0-9]{1,9}\z') {
+        throw "Invalid SQL Server system object grant inventory."
     }
+    $total = [int]$rows[0].Total
+    $broad = [int]$rows[0].Broad
+    if ($broad -gt $total) {
+        throw "Inconsistent SQL Server system object grant counts."
+    }
+    $command_result = "master sys 개체에 기록된 SELECT·EXECUTE 직접 부여 ${total}건, public·guest 대상 ${broad}건"
+    $inspection_summary = "제품 기본 권한과 별도 부여를 구분하고 각 데이터베이스의 실효 접근을 DBA 승인 범위와 대조하세요."
 }
 catch {
-    $connectionSuccess = $false
+    $inspection_summary = "대상 인스턴스의 master 시스템 개체 권한을 확인할 수 없습니다."
 }
-
-if (-not $connectionSuccess) {
-    $diagnosis_result = "MANUAL"
-    $status = "수동진단"
-    $inspection_summary = "SQL Server 연결 실패 - 데이터베이스 관리자 비밀번호 확인 필요"
-    $command_result = "연결 실패: Server=$serverName"
-    $commandExecuted = "Invoke-Sqlcmd -ServerInstance $serverName -Database master"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# 진단 수행
-$inspection_summary = "MSSQL 시스템 테이블 접근 권한 점검`r`n`r`n"
-$inspection_summary += "검증 방법:`r`n`r`n"
-$inspection_summary += "1. 일반 사용자의 시스템 테이블 접근 권한 확인:`r`n"
-$inspection_summary += "   SELECT user_name(grantee_principal_id) AS principal_name,`r`n"
-$inspection_summary += "          class_desc, permission_name`r`n"
-$inspection_summary += "   FROM sys.database_permissions`r`n"
-$inspection_summary += "   WHERE major_id IN (SELECT object_id FROM sys.objects WHERE schema_id = SCHEMA_ID('sys'))`r`n"
-$inspection_summary += "   AND user_name(grantee_principal_id) NOT IN ('dbo', 'sysadmin', 'db_owner')`r`n`r`n"
-$inspection_summary += "2. public 역할에 부여된 시스템 테이블 권한 확인:`r`n"
-$inspection_summary += "   SELECT permission_name, state_desc`r`n"
-$inspection_summary += "   FROM sys.database_permissions`r`n"
-$inspection_summary += "   WHERE grantee_principal_id = DATABASE_PRINCIPAL_ID('public')`r`n"
-$inspection_summary += "   AND major_id IN (SELECT object_id FROM sys.objects WHERE schema_id = SCHEMA_ID('sys'))`r`n`r`n"
-$inspection_summary += "조치 방법:`r`n"
-$inspection_summary += "1. 불필요한 권한 확인 후 REVOKE 명령어로 제거`r`n"
-$inspection_summary += "2. REVOKE SELECT ON sys.table_name FROM [user_name]`r`n"
-$inspection_summary += "3. 시스템 뷰/저장 프로시저를 통해서만 접근 허용"
-
-$commandExecuted = "Invoke-Sqlcmd -ServerInstance $serverName -Database master -Query 'SELECT * FROM sys.database_permissions;'"
-
-$diagnosis_result = "MANUAL"
-$status = "수동진단"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

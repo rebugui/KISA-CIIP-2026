@@ -135,7 +135,8 @@ check_postgresql_service() {
         return 0  # Continue, but warn
     fi
 
-    if ! pg_isready -h "${DB_HOST}" -p "${DB_PORT}" &>/dev/null; then
+    if ! PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_isready -h "${DB_HOST}" -p "${DB_PORT}" \
+        -U "${DB_ADMIN_USER:-postgres}" -d postgres &>/dev/null; then
         return 1  # Service not running
     fi
     return 0  # Service running
@@ -492,7 +493,7 @@ handle_dbms_not_running() {
     # Get appropriate check command
     case "$dbms_type" in
         postgresql|postgres)
-            command_executed="pg_isready -h ${DB_HOST} -p ${DB_PORT}"
+            command_executed="pg_isready -h ${DB_HOST} -p ${DB_PORT} -U ${DB_ADMIN_USER:-postgres} -d postgres"
             ;;
         mysql|mariadb)
             command_executed="mysqladmin ping -h ${DB_HOST} -P ${DB_PORT}"

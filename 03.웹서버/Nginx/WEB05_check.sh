@@ -23,11 +23,8 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/nginx_feature_diagnostics.sh"
 
 ITEM_ID="WEB-05"
 ITEM_NAME="지정하지않은CGI/ISAPI실행제한"
@@ -39,123 +36,4 @@ GUIDELINE_CRITERIA_GOOD="CGI 스크립트를 사용하지 않거나 CGI 스크�
 GUIDELINE_CRITERIA_BAD="CGI 스크립트를 사용하고 CGI 스크립트가 실행 가능한 디렉터리를 제한하지 않은 경우"
 GUIDELINE_REMEDIATION="CGI 스크립트를 정해진 디렉터리 내에서만 실행할 수 있도록 설정"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local cgi_locations=""
-    local cgi_count=0
-    local has_unrestricted_cgi=false
-
-    # Process check (Updated for Docker)
-    if command -v pgrep >/dev/null; then
-    if ! pgrep -x "nginx" > /dev/null; then
-        diagnosis_result="N/A"
-        status="N/A"
-        inspection_summary="Nginx 웹 서버가 실행 중이 아닙니다."
-        command_result="Nginx process not found"
-        command_executed="pgrep -x nginx"
-
-        # Run-all 모드 확인
-        save_dual_result \
-            "${ITEM_ID}" \
-            "${ITEM_NAME}" \
-            "${status}" \
-            "${diagnosis_result}" \
-            "${inspection_summary}" \
-            "${command_result}" \
-            "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" \
-            "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" \
-            "${GUIDELINE_REMEDIATION}"
-    
-        # 결과 저장 확인
-        verify_result_saved "${ITEM_ID}"
-
-        return 0
-    fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
-    fi
-
-    local nginx_conf_locations=(
-        "/etc/nginx/nginx.conf"
-        "/etc/nginx/conf.d/*.conf"
-        "/etc/nginx/sites-enabled/*.conf"
-    )
-
-    for conf_pattern in "${nginx_conf_locations[@]}"; do
-        for conf_file in $conf_pattern; do
-            if [ -f "${conf_file}" ]; then
-                # Check for FastCGI/SCGI/UWSGI/CGI configurations
-                local found_cgi=$(grep -E "^\s*(fastcgi_pass|scgi_pass|uwsgi_pass|cgi_pass)" "${conf_file}" 2>/dev/null | grep -v "^\s*#" || true)
-                if [ -n "${found_cgi}" ]; then
-                    cgi_locations="${cgi_locations}"$'\n'"${conf_file}: ${found_cgi}"
-                    ((cgi_count++)) || true
-                fi
-            fi
-        done
-    done
-
-    command_executed="grep -E '^\\s*(fastcgi_pass|scgi_pass|uwsgi_pass|cgi_pass)' /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf 2>/dev/null | grep -v '^\\s*#' | head -10"
-    command_result="${cgi_locations:-No CGI configurations found}"
-
-    # If CGI is used, check if it's restricted to specific locations
-    if [ "${cgi_count}" -gt 0 ]; then
-        # Count how many CGI configurations are outside specific dedicated directories
-        local unrestricted_count=0
-        for conf_pattern in "${nginx_conf_locations[@]}"; do
-            for conf_file in $conf_pattern; do
-                if [ -f "${conf_file}" ]; then
-                    # Check if CGI is configured in root location or upload directories
-                    local found_unrestricted=$(grep -B5 -E "^\s*(fastcgi_pass|scgi_pass|uwsgi_pass|cgi_pass)" "${conf_file}" 2>/dev/null | grep -E "location.*(/|/uploads|/upload|/files)" | grep -v "^\s*#" | wc -l)
-                    if [ "${found_unrestricted}" -gt 0 ]; then
-                        ((unrestricted_count++)) || true
-                    fi
-                fi
-            done
-        done
-
-        if [ "${unrestricted_count}" -gt 0 ]; then
-            has_unrestricted_cgi=true
-        fi
-    fi
-
-    if [ "${cgi_count}" -eq 0 ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="CGI 스크립트가 사용되지 않습니다."
-    elif [ "${has_unrestricted_cgi}" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="CGI가 특정 디렉터리 외에서도 실행 가능합니다. CGI 실행 경로 제한 권장."
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="CGI가 특정 디렉터리로 제한되어 있습니다. (보안 권고사항 준수)"
-    fi
-
-    # Run-all 모드 확인
-    # 결과 저장 (run_all 모드는 라이브러리에서 판단)
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
-fi
+diagnose_nginx_feature cgi_gateway

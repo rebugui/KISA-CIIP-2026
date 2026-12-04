@@ -49,104 +49,71 @@ GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 메일 서비스 버전 확인
-    local mail_installed=false
-    local mail_info=""
-    local mail_version=""
-
-    # Raw command outputs
-    local sendmail_cmd_output=""
-    local postconf_cmd_output=""
-    local exim_cmd_output=""
-    local sendmail_svc_output=""
-    local postfix_svc_output=""
-    local exim_svc_output=""
-
-    # 1) Sendmail 확인
-    if command -v sendmail &>/dev/null; then
-        mail_installed=true
-        sendmail_cmd_output=$(sendmail -d0.4 -bv < /dev/null 2>&1 || echo "Command failed")
-        mail_version=$(echo "$sendmail_cmd_output" | grep "Version" | head -1 || echo "Unknown")
-        mail_info="${mail_info}Sendmail: ${mail_version}${newline}"
-    else
-        sendmail_cmd_output="sendmail 명령어 없음"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="메일 서버의 실제 실행 버전을 벤더 권고 및 기관 승인 버전과 대조하세요."
+    local command_result="" command_executed="dpkg-query 패키지 버전 및 /proc의 Exim SMTP 데몬 실행 파일 확인"
+    local package package_status version inventory="" installed=0 missing=0 exim_installed=false
+    local approved="${CIIP_DEBIAN_APPROVED_MTA_VERSIONS:-}" approval_available=false
+    if [[ -n "$approved" && -f "$approved" && -r "$approved" ]] &&
+       awk '
+           /^$/ { next }
+           /^(postfix|exim4-daemon-light|exim4-daemon-heavy|sendmail-bin)=[0-9A-Za-z.+:~_-]+$/ { valid++; next }
+           { invalid++ }
+           END { exit (invalid || !valid) }
+       ' "$approved"; then
+        approval_available=true
     fi
 
-    # 2) Postfix 확인
-    if command -v postconf &>/dev/null; then
-        mail_installed=true
-        postconf_cmd_output=$(postconf mail_version 2>/dev/null || echo "Command failed")
-        mail_version=$(echo "$postconf_cmd_output" | grep "mail_version" | awk '{print $3}' || echo "Unknown")
-        mail_info="${mail_info}Postfix: ${mail_version}${newline}"
-    else
-        postconf_cmd_output="postconf 명령어 없음"
+    if command -v dpkg-query >/dev/null 2>&1; then
+        for package in postfix exim4-daemon-light exim4-daemon-heavy sendmail-bin; do
+            if ! package_status="$(dpkg-query -W -f='${Status}|${Version}' "$package" 2>/dev/null)"; then
+                continue
+            fi
+            [[ "${package_status%%|*}" == "install ok installed" ]] || continue
+            version="${package_status#*|}"
+            [[ "$version" =~ ^[0-9A-Za-z.+:~_-]+$ ]] || continue
+            installed=$((installed + 1))
+            case "$package" in exim4-daemon-*) exim_installed=true ;; esac
+            inventory+="${package}=${version}"$'\n'
+            if [[ "$approval_available" == true ]] && ! grep -Fxq -- "$package=$version" "$approved"; then
+                missing=$((missing + 1))
+            fi
+        done
+        command_result="확인한 메일 서버 패키지 ${installed}개, 승인 목록 사용 ${approval_available}, 불일치 ${missing}개"$'\n'"${inventory%$'\n'}"
+        local proc_dir process_name argument exim_running=0 exim_verified=0 is_daemon
+        if [[ "$exim_installed" == true ]]; then
+            for proc_dir in /proc/[0-9]*; do
+                if ! { read -r process_name <"$proc_dir/comm"; } 2>/dev/null ||
+                   [[ "$process_name" != exim4 ]]; then
+                    continue
+                fi
+                is_daemon=false
+                while IFS= read -r -d '' argument; do
+                    case "$argument" in -bd|-bdf) is_daemon=true; break ;; esac
+                done 2>/dev/null <"$proc_dir/cmdline"
+                [[ "$is_daemon" == true ]] || continue
+                exim_running=$((exim_running + 1))
+                if [[ "$proc_dir/exe" -ef /usr/sbin/exim4 ]]; then
+                    exim_verified=$((exim_verified + 1))
+                fi
+            done
+            command_result+=$'\n'"실행 중 Exim SMTP 데몬 ${exim_running}개, 설치 실행 파일과 일치 ${exim_verified}개"
+        fi
+        if (( missing > 0 )); then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="기관 승인 목록과 일치하지 않는 메일 서버 패키지 버전이 있습니다."
+        elif [[ "$approval_available" == true && "$exim_installed" == true ]] &&
+             (( installed == 1 && exim_running > 0 && exim_verified == exim_running )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="확인한 Exim SMTP 데몬이 기관 승인 패키지의 설치 실행 파일을 사용하고 있습니다."
+        elif (( installed > 0 )) && [[ "$approval_available" == true ]]; then
+            inspection_summary="설치 패키지가 승인 버전과 일치합니다. 실제 데몬이 해당 빌드로 실행 중인지 확인하세요."
+        fi
     fi
 
-    # 3) Exim 확인
-    if command -v exim &>/dev/null; then
-        mail_installed=true
-        exim_cmd_output=$(exim --version 2>&1 || echo "Command failed")
-        mail_version=$(echo "$exim_cmd_output" | head -1 || echo "Unknown")
-        mail_info="${mail_info}Exim: ${mail_version}${newline}"
-    else
-        exim_cmd_output="exim 명령어 없음"
-    fi
-
-    # 4) 서비스 실행 확인
-    if systemctl is-active sendmail &>/dev/null; then
-        mail_installed=true
-        sendmail_svc_output="active"
-        mail_info="${mail_info}Sendmail 서비스 실행 중${newline}"
-    else
-        sendmail_svc_output="inactive or not installed"
-    fi
-
-    if systemctl is-active postfix &>/dev/null; then
-        mail_installed=true
-        postfix_svc_output="active"
-        mail_info="${mail_info}Postfix 서비스 실행 중\\n"
-    else
-        postfix_svc_output="inactive or not installed"
-    fi
-
-    if systemctl is-active exim4 &>/dev/null; then
-        mail_installed=true
-        exim_svc_output="active"
-        mail_info="${mail_info}Exim 서비스 실행 중\\n"
-    else
-        exim_svc_output="inactive or not installed"
-    fi
-
-    # 최종 판정
-    if [ "$mail_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="메일 서비스 미설치됨"
-        command_result="Mail service: [not used]${newline}${newline}[Sendmail]${newline}${sendmail_cmd_output}${newline}${newline}[Postfix]${newline}${postconf_cmd_output}${newline}${newline}[Exim]${newline}${exim_cmd_output}"
-        command_executed="command -v sendmail postconf exim; systemctl is-active sendmail postfix exim4"
-    else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="메일 서비스 설치됨 - 버전 확인 필요: 최신 보안 패치 적용 여부 수동 확인 권장"
-        command_result="${mail_info}${newline}${newline}[Sendmail Command Output]${newline}${sendmail_cmd_output}${newline}${newline}[Postfix Command Output]${newline}${postconf_cmd_output}${newline}${newline}[Exim Command Output]${newline}${exim_cmd_output}${newline}${newline}[Service Status]${newline}Sendmail: ${sendmail_svc_output}${newline}Postfix: ${postfix_svc_output}${newline}Exim: ${exim_svc_output}"
-        command_executed="sendmail -d0.4 -bv < /dev/null; postconf mail_version; exim --version; systemctl is-active sendmail postfix exim4"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -107,17 +107,21 @@ diagnose() {
 
     command_executed="grep -E '^\s*Options' /etc/apache2/apache2.conf /etc/httpd/conf/httpd.conf /etc/apache2/sites-enabled/*.conf 2>/dev/null | grep -v '^\s*#'"
 
-    if echo "${options_settings}" | grep -q "FollowSymLinks"; then
+    if grep -Eiq '[[:blank:]](\+?FollowSymLinks|All)([[:blank:]]|$)' <<< "$options_settings"; then
         followsymlinks_found=true
     fi
 
-    if echo "${options_settings}" | grep -q "\-FollowSymLinks"; then
+    if grep -Eiq '[[:blank:]]-FollowSymLinks([[:blank:]]|$)' <<< "$options_settings"; then
         followsymlinks_disabled=true
     fi
 
     command_result="${options_settings:-No Options found}"
 
-    if [ "${followsymlinks_found}" = true ] && [ "${followsymlinks_disabled}" = false ]; then
+    if [[ "$followsymlinks_found" == true && "$followsymlinks_disabled" == true ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="FollowSymLinks 허용과 차단 지시자가 함께 있습니다. 디렉터리별 유효 설정과 HTTP 응답을 확인하세요."
+    elif [[ "$followsymlinks_found" == true ]]; then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="Options에 FollowSymLinks가 활성화되어 있습니다. 심볼릭 링크 사용 제한이 필요합니다."
@@ -125,14 +129,18 @@ diagnose() {
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="Options -FollowSymLinks가 설정되어 있습니다. (보안 권고사항 준수)"
-    elif echo "${options_settings}" | grep -q "SymLinksIfOwnerMatch"; then
+    elif grep -Eiq '[[:blank:]]\+?SymLinksIfOwnerMatch([[:blank:]]|$)' <<< "$options_settings"; then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="SymLinksIfOwnerMatch가 설정되어 있습니다. 소유자 검증 후 심볼릭 링크 허용. (보안 권고사항 준수)"
-    else
+    elif [[ -n "$options_settings" ]]; then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="FollowSymLinks 설정이 발견되지 않았습니다. (보안 권고사항 준수)"
+    else
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="Options 지시자를 확인하지 못했습니다. Apache 기본값과 실제 포함 설정을 확인하세요."
     fi
 
     # Run-all 모드 확인

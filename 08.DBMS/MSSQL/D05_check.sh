@@ -22,14 +22,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
-
-# Initialize MSSQL connection variables
-init_mssql_vars
+source "${LIB_DIR}/mssql_catalog.sh"
 
 ITEM_ID="D-05"
 ITEM_NAME="비밀번호재사용에대한제약설정"
@@ -42,73 +36,31 @@ GUIDELINE_CRITERIA_BAD="비밀번호 재사용 제한 설정을 적용하지 않
 GUIDELINE_REMEDIATION="PASSWORD _REUSE _TIME, PASSWORD _REUSE _MAX 파라미터 설정"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local state
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="대상 SQL Server에서 활성 로그인의 정책 검사 설정과 비밀번호 재사용 기준을 확인하세요."
+    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D05:', COUNT(*), ':',
+               COUNT(CASE WHEN is_policy_checked = 0 THEN 1 END), ':END')
+        FROM sys.sql_logins WHERE is_disabled = 0;"
 
-    # FR-022: Check required tools
-    if ! check_mssql_tools; then
-        handle_missing_tools "mssql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-
-    local diagnosis_result="MANUAL"
-    local status="수동진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # MSSQL 서비스 확인
-    if command -v powershell.exe &> /dev/null; then
-        local mssql_running=$(powershell.exe -Command "Get-Service | Where-Object {\$_.Name -like '*SQL*' -and \$_.Status -eq 'Running'} | Measure-Object | Select-Object -ExpandProperty Count" 2>/dev/null || echo "0")
-
-        if [ "$mssql_running" = "0" ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="MSSQL 서비스 미실행"
-            save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            verify_result_saved "${ITEM_ID}"
-            return 0
+    if state="$(query_mssql_catalog "$query")" &&
+       [[ "$state" =~ ^CIIP:D05:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
+        local total=$((10#${BASH_REMATCH[1]})) bypass=$((10#${BASH_REMATCH[2]}))
+        if (( bypass <= total )); then
+            evidence="활성 SQL 로그인 ${total}개, 비밀번호 정책 검사 비활성 ${bypass}개"
+            if (( bypass )); then
+                result="VULNERABLE" status="취약"
+                summary="비밀번호 재사용 제한을 적용하는 데 필요한 정책 검사가 꺼진 활성 SQL 로그인이 있습니다."
+            else
+                summary="인증 정책의 비밀번호 이력 보존 설정과 실제 비밀번호 변경 경로에서 재사용 제한이 적용되는지 확인하세요."
+            fi
         fi
-    else
-        inspection_summary="MSSQL 진단 스크립트는 Windows 환경에서 실행해야 합니다"
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
     fi
-
-    # Windows 비밀번호 정책 확인
-    inspection_summary="MSSQL 비밀번호 재사용 제약 설정 확인\n\n"
-    inspection_summary+="검증 방법:\n"
-    inspection_summary+="1. Windows 로컬 보안 정책 실행:\n"
-    inspection_summary+="   - secpol.msc 실행\n"
-    inspection_summary+="   - 보안 설정 > 계정 정책 > 비밀번호 정책\n\n"
-    inspection_summary+="2. '비밀번호 기억(Enforce Password History)' 설정 확인:\n"
-    inspection_summary+="   -  0 이상의 값으로 설정 (예: 24 = 최근 24개 비밀번호 재사용 금지)\n"
-    inspection_summary+="   - 취약: 0으로 설정 (비밀번호 재사용 제한 없음)\n\n"
-    inspection_summary+="조치 방법:\n"
-    inspection_summary+="'비밀번호 기억' 값을 24 이상으로 설정\n"
-    inspection_summary+="- 기본값: 0 (최근 비밀번호 기억 안함)\n"
-    inspection_summary+="- 권장값: 24 (최근 24개 비밀번호 재사용 금지)\n\n"
-    inspection_summary+="참고: MSSQL은 Windows 비밀번호 정책을 따르므로 CHECK_POLICY와 CHECK_EXPIRATION 옵션이 활성화된 경우 Windows 정책이 적용됨"
-
-    command_executed="MSSQL 비밀번호 정책 확인 (수동 점검 필요)"
-    diagnosis_result="MANUAL"
-    status="수동진단"
-
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "read-only SQL Server login policy flags" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

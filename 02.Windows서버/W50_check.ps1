@@ -34,24 +34,14 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check CrashOnAuditFail setting
+$policyPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'
+$commandExecuted = "Get-ItemPropertyValue $policyPath CrashOnAuditFail"
 try {
-    $tempFile = Join-Path $env:TEMP "secedit_w50.tmp"
-
-    # Export security policy to temp file
-    $null = secedit /export /cfg $tempFile 2>&1
-
-    $content = Get-Content $tempFile -ErrorAction Stop
-    $crashOnAuditFail = 0
-
-    # Parse CrashOnAuditFail
-    if ($content -match 'CrashOnAuditFail\s*=\s*(\d+)') {
-        $crashOnAuditFail = [int]$matches[1]
+    $crashOnAuditFail = Get-ItemPropertyValue -LiteralPath $policyPath -Name CrashOnAuditFail -ErrorAction Stop
+    if ($crashOnAuditFail -isnot [int] -or $crashOnAuditFail -notin @(0, 1, 2)) {
+        throw 'CrashOnAuditFail 정책값의 형식 또는 범위를 확인하세요.'
     }
-
-    $output = "CrashOnAuditFail: $crashOnAuditFail"
-
-    # Clean up temp file
-    Remove-Item $tempFile -ErrorAction SilentlyContinue
+    $commandOutput = "CrashOnAuditFail: $crashOnAuditFail"
 
     # 0 = Disabled (GOOD), 1 = Enabled (VULNERABLE), 2 = Enabled (VULNERABLE)
     if ($crashOnAuditFail -eq 0) {
@@ -64,19 +54,14 @@ try {
         $status = "취약"
     }
 
-    $commandExecuted = "secedit /export 및 CrashOnAuditFail 값 확인"
-    $commandOutput = $output
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "secedit /export 및 CrashOnAuditFail 값 확인"
     $commandOutput = "진단 실패: $_"
 
-    # Clean up temp file if it exists
-    $tempFile = Join-Path $env:TEMP "secedit_w50.tmp"
-    Remove-Item $tempFile -ErrorAction SilentlyContinue
+
 }
 
 # 2. lib를 통한 결과 저장

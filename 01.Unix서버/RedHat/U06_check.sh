@@ -37,32 +37,124 @@ GUIDELINE_CRITERIA_BAD="su 명령어를 모든 사용자가 사용하도록 설�
 GUIDELINE_REMEDIATION="PAM 모듈 설정 또는 su 명령어 허용 그룹 생성 후 su 명령어 일반 사용자 권한 제거하도록 설정"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="su 기능 제한 설정이 적절히 적용되어 있습니다."
+    diagnosis_result="unknown"
+    local status="미진단"
+    local inspection_summary=""
     local command_result=""
-    local command_executed="grep 'pam_wheel.so' /etc/pam.d/su && grep 'wheel' /etc/group"
+    local command_executed=""
+    local newline=$'\n'
 
-    # 1. 실제 데이터 추출: PAM 설정 및 그룹 멤버 확인
-    local pam_check=$(grep "pam_wheel.so" /etc/pam.d/su | grep -v "^#" || echo "미설정")
-    local wheel_users=$(grep "^wheel:" /etc/group | cut -d: -f4)
+    # 진단 로직 구현
+    # Debian: /etc/pam.d/su 파일 설정 확인 (pam_wheel.so)
 
-    # 2. 판정 로직
-    if [ "$pam_check" = "미설정" ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="su 명령어 사용 제한(pam_wheel.so)이 설정되어 있지 않습니다."
+    local pam_file="/etc/pam.d/su"
+    local su_bin="/usr/bin/su" # or /bin/su
+    if [ ! -f "$su_bin" ]; then su_bin="/bin/su"; fi
+
+    local is_secure=false
+    local check_type=""
+    local pam_output=""
+    local wheel_group_output=""
+    local su_perm_output=""
+    local details=""
+
+    # Separate enforcing rules from comments and permissive control flags.
+    if [ -r "$pam_file" ]; then
+        pam_output="$(sed 's/#.*//' "$pam_file" |
+            grep -E '^[[:space:]]*auth[[:space:]]+(required|requisite)[[:space:]]+([^[:space:]]*/)?pam_wheel[.]so([[:space:]]|$)' || true)"
+        local rule group
+        while IFS= read -r rule; do
+            [[ -n "$rule" ]] || continue
+            if [[ "$rule" =~ (^|[[:space:]])(trust|deny)($|[[:space:]]) ]]; then
+                continue
+            fi
+            group="wheel"
+            if [[ "$rule" =~ (^|[[:space:]])group=([^[:space:]]+) ]]; then
+                group="${BASH_REMATCH[2]}"
+            fi
+            if getent group "$group" >/dev/null 2>&1; then
+                is_secure=true
+                check_type="PAM"
+                break
+            fi
+        done <<< "$pam_output"
     fi
 
-    # 3. command_result에 실제 데이터 기록
-    command_result="PAM 설정: [ ${pam_check} ] | wheel 그룹 멤버: [ ${wheel_users:-없음} ]"
+    # 2. File Permission Assessment (Alternative or Secondary)
+    local su_stat=$(ls -l "$su_bin" 2>/dev/null || true)
+    local su_perm=$(stat -Lc "%a" "$su_bin" 2>/dev/null || true)
+    local su_owner_group group_unverified=false root_group
+    su_owner_group="$(stat -Lc '%u:%g' "$su_bin" 2>/dev/null)" || su_owner_group=""
+
+    su_perm_output="[File: $su_bin]${newline}${su_stat}"
+
+    if [[ "$is_secure" == false && "$su_perm" =~ ^[0-7]{3,4}$ ]] &&
+        (( (8#$su_perm & 0001) == 0 )); then
+        group_unverified=true
+        if [[ "$su_owner_group" == 0:* ]] &&
+            { (( (8#$su_perm & 0010) == 0 )) ||
+              { [[ "$su_owner_group" == 0:0 ]] &&
+                root_group="$(getent group 0)" && [[ "$root_group" == *:0: ]] &&
+                awk -F: '$4 == 0 && $3 != 0 { found=1 } END { exit found }' /etc/passwd; }; }; then
+            is_secure=true
+            check_type="File Permission"
+        fi
+    fi
+
+    # 3. Wheel Group Check
+    if getent group wheel >/dev/null 2>&1; then
+        wheel_group_output="[Group: wheel]${newline}$(getent group wheel)"
+    else
+        wheel_group_output="[Group: wheel]${newline}Group not found"
+    fi
+
+    # Construct Raw Output
+    command_result="[File: $pam_file]${newline}$(grep "pam_wheel.so" "$pam_file" 2>/dev/null || echo "[pam_wheel.so not configured]")${newline}${newline}${su_perm_output}${newline}${newline}${wheel_group_output}"
+    command_executed="grep pam_wheel.so $pam_file; ls -l $su_bin; getent group wheel"
+
+    local interactive_accounts
+    interactive_accounts="$(awk -F: '
+        NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid=1; next }
+        $1 == "root" && $3+0 == 0 { root++; next }
+        $7 !~ /(^|\/)(nologin|false|sync|shutdown|halt)$/ { count++ }
+        END { if (invalid || root != 1) exit 1; print count+0 }
+    ' /etc/passwd 2>/dev/null)" || interactive_accounts=""
+    command_result+="${newline}root 외 로컬 대화형 계정 ${interactive_accounts:-확인 불가}개"
+    command_executed+="; /etc/passwd"
+
+    # 최종 판정
+    if [ "$is_secure" = true ]; then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="su 명령어가 특정 그룹(wheel) 또는 권한 제어를 통해 제한되고 있음 ($check_type)"
+    elif [[ ! "$su_perm" =~ ^[0-7]{3,4}$ || ! -r "$pam_file" ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="su 실행 파일 권한 또는 PAM 구성을 확인할 수 없습니다."
+    elif [[ "$group_unverified" == true ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="su 실행 파일의 소유자와 실행 권한을 가진 그룹의 승인 범위를 확인하세요."
+    elif [[ "$interactive_accounts" == 0 && "${CIIP_UNIX_SU_ROOT_ONLY:-}" == 1 ]]; then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="운영자가 root 전용 환경을 확인했고 로컬 목록에 root 외 대화형 계정이 없습니다."
+    elif [[ -z "$interactive_accounts" || "$interactive_accounts" == 0 ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="로컬 및 외부 계정을 검토해 일반 사용자가 없는 root 전용 환경 예외의 적용 여부를 확인하세요."
+    else
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="su 명령어 사용 제한(PAM pam_wheel.so 또는 파일 권한)이 설정되지 않음"
+    fi
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
         "${inspection_summary}" "${command_result}" "${command_executed}" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    
+
     verify_result_saved "${ITEM_ID}"
     return 0
 }

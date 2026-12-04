@@ -1,0 +1,47 @@
+#!/bin/bash
+# KISA CIIP 2026 | JEUS | WEB-01 | 기본 관리자 계정명
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/result_manager.sh"
+
+ITEM_ID="WEB-01"
+ITEM_NAME="Default 관리자 계정 명 변경"
+GUIDELINE_PURPOSE="기본 관리자 계정 명과 같은 알려진 계정 명을 유추하기 어려운 계정 명으로 변경 후 사용하여 공격자에 의한 추측 공격 및 무단 접근 등을 방지하고 보안을 강화하기 위함"
+GUIDELINE_THREAT="기본 관리자 계정 명을 변경하지 않고 사용할 경우, 공격자에 의한 계정 및 비밀번호 추측 공격이 가능하고, 이를 통해 불법적인 접근, 데이터 유출, 시스템 장애 등의 보안 사고가 발생할 수 있는 위험이 존재함"
+GUIDELINE_CRITERIA_GOOD="관리자 페이지를 사용하지 않거나, 계정 명이 기본 계정 명으로 설정되어 있지 않은 경우"
+GUIDELINE_CRITERIA_BAD="계정 명이 기본 계정 명으로 설정되어 있거나, 추측하기 쉬운 문자 조합으로 이루어진 계정 명을 사용하는 경우"
+GUIDELINE_REMEDIATION="기본 관리자 계정 명을 추측하기 어려운 계정 명으로 설정"
+
+# 운영 보안 도메인의 accounts.xml과 현재 관리자 권한이 있는 전체 계정 목록을 지정합니다.
+# 계정 목록에는 직접 권한과 그룹에서 상속된 콘솔 관리자 권한을 반영합니다.
+# 콘솔을 사용하지 않는 것으로 검증한 환경은 CIIP_JEUS_ADMIN_CONSOLE=DISABLED를 지정합니다.
+descriptor="${1:-}"
+if [[ -z "$descriptor" && -n "${CIIP_JEUS_SECURITY_DIR:-}" ]]; then
+    descriptor="${CIIP_JEUS_SECURITY_DIR%/}/accounts.xml"
+fi
+admins="${2:-${CIIP_JEUS_ADMIN_ACCOUNTS:-}}"
+result="MANUAL"
+status="수동진단"
+summary="운영 보안 도메인과 실제 관리자 권한 목록을 확인하세요."
+evidence=""
+if [[ "${CIIP_JEUS_ADMIN_CONSOLE:-}" == DISABLED ]]; then
+    result="GOOD"
+    status="양호"
+    summary="점검 증적에서 관리자 콘솔 비활성화를 확인했습니다."
+elif scan="$(PYTHONDONTWRITEBYTECODE=1 python3 "${LIB_DIR}/jeus_admin_accounts.py" "$descriptor" "$admins" 2>/dev/null)"; then
+    read -r result observed weak <<< "$scan"
+    evidence="관리자 ${observed}개, 기본·일반적인 이름 ${weak}개"
+    case "$result" in
+        GOOD) status="양호"; summary="확인한 관리자 계정에 기본 또는 일반적인 계정명이 없습니다." ;;
+        VULNERABLE) status="취약"; summary="기본 또는 추측하기 쉬운 관리자 계정명이 사용 중입니다." ;;
+    esac
+fi
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    "JEUS account descriptor and effective administrator membership" \
+    "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+    "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+verify_result_saved "$ITEM_ID"

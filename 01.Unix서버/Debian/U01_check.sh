@@ -74,13 +74,18 @@ diagnose() {
             ssh_active=true
             ssh_checked=true
             ssh_service_output="[SSH Service Status]${newline}$(systemctl status ssh 2>/dev/null | head -5 || systemctl status sshd 2>/dev/null | head -5)${newline}${newline}"
+        elif systemctl is-active --quiet ssh.socket sshd.socket 2>/dev/null; then
+            ssh_active=true
+            ssh_checked=true
+            ssh_service_output="[SSH Socket] systemd SSH 수신 소켓 활성${newline}${newline}"
         fi
     fi
 
     # 2. service 명령어 시도 (systemctl 실패 또는 미설치)
     if [ "$ssh_checked" = false ] && command -v service >/dev/null 2>&1; then
-        local ssh_status_output=$(service ssh status 2>&1 || service sshd status 2>&1 || echo "inactive")
-        if echo "$ssh_status_output" | grep -qE "running|active|is running"; then
+        local ssh_status_output
+        if ssh_status_output="$(service ssh status 2>&1)" ||
+           ssh_status_output="$(service sshd status 2>&1)"; then
             ssh_active=true
             ssh_checked=true
             ssh_service_output="[SSH Service Status]${newline}${ssh_status_output}${newline}${newline}"
@@ -89,14 +94,18 @@ diagnose() {
 
     # 3. 프로세스 확인 (최후의 수단)
     if [ "$ssh_checked" = false ]; then
-        local ssh_ps_output=$(ps aux 2>/dev/null | grep -E "sshd.*-D|sshd$" | grep -v grep || echo "")
-        if [ -n "$ssh_ps_output" ]; then
-            ssh_active=true
-            ssh_service_output="[SSH Process]${newline}${ssh_ps_output}${newline}${newline}"
-        fi
+        local process_file process_name
+        for process_file in /proc/[0-9]*/comm; do
+            if { IFS= read -r process_name < "$process_file"; } 2>/dev/null &&
+                [[ "$process_name" == sshd ]]; then
+                ssh_active=true
+                ssh_service_output="[SSH Process] /proc에서 sshd 확인${newline}${newline}"
+                break
+            fi
+        done
     fi
 
-    # Telnet 서비스 실행 확인 (telnetd, inetd, xinetd)
+    # Telnet 서비스 실행 확인 (서비스, 프로세스, 로컬 수신 포트)
     local telnet_checked=false
 
     # 1. systemctl 시도 (systemd 환경)
@@ -107,16 +116,6 @@ diagnose() {
             telnet_checked=true
             telnet_status_output=$(systemctl status telnetd 2>/dev/null | head -5)
         fi
-        if systemctl is-active --quiet inetd 2>/dev/null; then
-            telnet_active=true
-            telnet_checked=true
-            telnet_status_output="${telnet_status_output}${newline}$(systemctl status inetd 2>/dev/null | head -5)"
-        fi
-        if systemctl is-active --quiet xinetd 2>/dev/null; then
-            telnet_active=true
-            telnet_checked=true
-            telnet_status_output="${telnet_status_output}${newline}$(systemctl status xinetd 2>/dev/null | head -5)"
-        fi
         if [ -n "$telnet_status_output" ]; then
             telnet_service_output="[Telnet Service Status]${newline}${telnet_status_output}${newline}${newline}"
         fi
@@ -125,20 +124,10 @@ diagnose() {
     # 2. service 명령어 시도 (systemctl 실패 또는 미설치)
     if [ "$telnet_checked" = false ] && command -v service >/dev/null 2>&1; then
         local telnet_status_output=""
-        if service telnetd status 2>&1 | grep -qE "running|active"; then
+        if service telnetd status >/dev/null 2>&1; then
             telnet_active=true
             telnet_checked=true
             telnet_status_output=$(service telnetd status 2>&1)
-        fi
-        if service inetd status 2>&1 | grep -qE "running|active"; then
-            telnet_active=true
-            telnet_checked=true
-            telnet_status_output="${telnet_status_output}${newline}$(service inetd status 2>&1)"
-        fi
-        if service xinetd status 2>&1 | grep -qE "running|active"; then
-            telnet_active=true
-            telnet_checked=true
-            telnet_status_output="${telnet_status_output}${newline}$(service xinetd status 2>&1)"
         fi
         if [ -n "$telnet_status_output" ]; then
             telnet_service_output="[Telnet Service Status]${newline}${telnet_status_output}${newline}${newline}"
@@ -164,7 +153,7 @@ diagnose() {
         inspection_summary="SSH/Telnet 서비스 미사용으로 root 원격 접속 불가"
 
         command_result="[SSH Service Status]${newline}$(systemctl status ssh 2>&1 | head -3 || service ssh status 2>&1 | head -3)${newline}${newline}[Telnet Service Status]${newline}$(systemctl status telnetd 2>&1 | head -3 || service telnetd status 2>&1 | head -3 || echo 'Telnet service not found')"
-        command_executed="service ssh status; service telnetd/inetd/xinetd status"
+        command_executed="SSH 서비스·systemd 소켓·프로세스 및 Telnet 서비스·프로세스·TCP 23 수신 상태 확인"
     else
         # ==========================================================================
         # 서비스 실행 중인 경우 상세 진단
@@ -181,44 +170,24 @@ diagnose() {
     if [ "$ssh_active" = true ]; then
         local sshd_config_file="/etc/ssh/sshd_config"
 
-        # SSH 설정 파일 존재 확인
-        if [ ! -f "$sshd_config_file" ]; then
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            inspection_summary="SSH 설정 파일 없음 (${sshd_config_file})"
-
-            ssh_config_output="파일 없음"
-            ssh_secure=false
-        else
-            # PermitRootLogin 설정 확인 (주석 포함)
-            local ssh_config_commented=$(grep -E "^[\s]*#*[\s]*PermitRootLogin" "$sshd_config_file" 2>/dev/null | head -1 || true)
-            ssh_config_output=$(grep -E "^[\s]*PermitRootLogin" "$sshd_config_file" 2>/dev/null | grep -v "^#" | head -1 || true)
-            local permit_root_setting=$(echo "$ssh_config_output" | awk '{print $2}')
-
-            if [ -z "$permit_root_setting" ]; then
-                config_details="[SSH] PermitRootLogin 설정 없음 (기본값: yes)"
-                ssh_secure=false
-                # 주석으로 된 설정이 있으면 보여주기
-                if [ -n "$ssh_config_commented" ]; then
-                    ssh_config_output="${ssh_config_commented} (주석 처리됨)"
-                else
-                    ssh_config_output="설정 없음 (기본값 yes 사용)"
-                fi
+        local ssh_effective=""
+        local ssh_manual=false
+        if ssh_effective="$(sshd -T -f "$sshd_config_file" 2>/dev/null)"; then
+            ssh_config_output="$(awk '$1 == "permitrootlogin" {print}' <<< "$ssh_effective")"
+            config_details="[SSH] ${ssh_config_output:-PermitRootLogin 조회 불가}"
+            if grep -iqE '^[[:space:]]*(Include|Match)([[:space:]]|=)' "$sshd_config_file"; then
+                ssh_manual=true
+                config_details+=" (Include 또는 Match의 적용 범위 확인 필요)"
             else
-                config_details="[SSH] PermitRootLogin ${permit_root_setting}"
-                case "$permit_root_setting" in
-                    no|prohibit-password|without-password)
-                        ssh_secure=true
-                        ;;
-                    yes)
-                        ssh_secure=false
-                        ;;
-                    *)
-                        config_details="${config_details} (알 수 없는 설정)"
-                        ssh_secure=false
-                        ;;
+                case "$ssh_config_output" in
+                    'permitrootlogin no') ssh_secure=true ;;
+                    'permitrootlogin yes'|'permitrootlogin prohibit-password'|'permitrootlogin without-password'|'permitrootlogin forced-commands-only') ;;
+                    *) ssh_manual=true ;;
                 esac
             fi
+        else
+            ssh_manual=true
+            config_details="[SSH] 유효 설정 조회 실패"
         fi
     else
         # SSH 서비스 미실행: 양호로 처리
@@ -297,25 +266,29 @@ diagnose() {
     # SSH 부분
     if [ "$ssh_active" = true ]; then
         command_result="${ssh_service_output}[/etc/ssh/sshd_config]${newline}${ssh_config_output}${newline}${newline}"
-        command_executed="service ssh status; grep -E '^[\\s]*PermitRootLogin' /etc/ssh/sshd_config"
+        command_executed="systemctl·service·/proc에서 SSH 서비스·소켓 확인; sshd -T -f /etc/ssh/sshd_config"
     else
-        command_result="[SSH Service Status]${newline}$(systemctl status ssh 2>&1 | head -3 || service ssh status 2>&1 | head -3)${newline}${newline}"
+        command_result="[SSH Service Status]${newline}$(systemctl status ssh 2>&1 | head -3 || service ssh status 2>&1 | head -3 || printf '%s' 'SSH service not found')${newline}${newline}"
         command_executed="service ssh status"
     fi
 
     # Telnet 부분 추가
     if [ "$telnet_active" = true ]; then
         command_result="${command_result}${telnet_service_output}[/etc/securetty]${newline}${securetty_output}${newline}${newline}[/etc/pam.d/login]${newline}${pam_login_output}"
-        command_executed="${command_executed}; service telnetd/inetd/xinetd status; grep -E '^[\\s]*pts' /etc/securetty; grep -E '^[\\s]*auth.*required.*pam_securetty.so' /etc/pam.d/login"
+        command_executed="${command_executed}; Telnet 서비스·프로세스 및 TCP 23 수신 상태 확인; /etc/securetty 및 /etc/pam.d/login 조회"
     else
         command_result="${command_result}[Telnet Service Status]${newline}$(systemctl status telnetd 2>&1 | head -3 || service telnetd status 2>&1 | head -3 || echo 'Telnet service not found')"
-        command_executed="${command_executed}; service telnetd/inetd/xinetd status"
+        command_executed="${command_executed}; Telnet 서비스·프로세스 및 TCP 23 수신 상태 확인"
     fi
 
     # -------------------------------------------------------------------------
     # 5. 최종 판정
     # -------------------------------------------------------------------------
-    if [ "$is_secure" = true ]; then
+    if [[ "${ssh_manual:-false}" == true && "$telnet_secure" == true ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="root 계정 원격 접속 제한 추가 확인 필요 (${config_details})"
+    elif [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="root 계정 원격 접속 제한 적절 (${config_details})"

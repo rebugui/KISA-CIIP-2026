@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -46,75 +45,12 @@ GUIDELINE_REMEDIATION="automountd 서비스 비활성화 설정"
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_automount.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_unix_automount Solaris /etc/rc.config.d/nfsconf /etc/vfstab /etc/auto_master /etc/auto.master
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # automountd/autofs 비활성화 확인
-    local automount_running=false
-    local automount_info=""
-
-    # 1) autofs 서비스 확인 (Solaris SMF)
-    if svcs autofs 2>/dev/null | grep -q "online"; then
-        automount_info="${automount_info}autofs 서비스: online\\n"
-        automount_running=true
-    else
-        automount_info="${automount_info}autofs 서비스: 미실행\\n"
-    fi
-
-    # 2) automountd 서비스 확인 (Solaris SMF)
-    if svcs automountd 2>/dev/null | grep -q "online"; then
-        automount_info="${automount_info}automountd 서비스: online\\n"
-        automount_running=true
-    else
-        automount_info="${automount_info}automountd 서비스: 미실행\\n"
-    fi
-
-    # 3) /etc/vfstab 확인 (automount 엔트리)
-    if [ -f /etc/vfstab ]; then
-        local automount_entries=$(grep "automount" /etc/vfstab 2>/dev/null || echo "")
-        if [ -n "$automount_entries" ]; then
-            automount_info="${automount_info}/etc/vfstab automount 엔트리 발견\\n${automount_entries}\\n"
-            automount_running=true
-        fi
-    fi
-
-    # 4) autofs 설정 파일 확인 (Solaris uses /etc/auto_master)
-    if [ -f /etc/auto_master ]; then
-        automount_info="${automount_info}autofs 설정 파일 존재\\n"
-        automount_info="${automount_info}$(head -5 /etc/auto_master 2>/dev/null)\\n"
-        automount_running=true
-    fi
-
-    # 최종 판정
-    if [ "$automount_running" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="automount 서비스 비활성화됨"
-        command_result="automount not used"
-        command_executed="svcs autofs automountd; cat /etc/auto_master 2>/dev/null"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="automount 서비스 활성화됨"
-        command_result="${automount_info}"
-        command_executed="svcs autofs automountd; cat /etc/auto_master 2>/dev/null; grep automount /etc/vfstab"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

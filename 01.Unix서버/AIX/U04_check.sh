@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -34,8 +33,8 @@ ITEM_NAME="패스워드 파일 보호"
 SEVERITY="상"
 
 # 가이드라인 정보 (Spaces added for readability)
-GUIDELINE_PURPOSE="일부 오래된 시스템의 경우 /etc/passwd 파일에 비밀번호가 평 문으로 저장되므로 사용자 계정 비밀번호가 암호화되어 저장되어 있는지 점검하여 비인가자의 비밀번호 파일 접근 시에도 사용자 계정 비밀번호가 안전하게 관리되고 있는지 확인하기 위함"
-GUIDELINE_THREAT="사용자 계정 비밀번호가 저장된 파일이 유출 또는 탈취 시 평 문으로 저장된 비밀번호 정보가 노출 위험이 존재함"
+GUIDELINE_PURPOSE="일부 오래된 시스템의 경우 /etc/passwd 파일에 비밀번호가 평문으로 저장되므로 사용자 계정 비밀번호가 암호화되어 저장되어 있는지 점검하여 비인가자의 비밀번호 파일 접근 시에도 사용자 계정 비밀번호가 안전하게 관리되고 있는지 확인하기 위함"
+GUIDELINE_THREAT="사용자 계정 비밀번호가 저장된 파일이 유출 또는 탈취 시 평문으로 저장된 비밀번호 정보가 노출 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="쉐도우 비밀번호를 사용하거나, 비밀번호를 암호화하여 저장하는 경우"
 GUIDELINE_CRITERIA_BAD="쉐도우 비밀번호를 사용하지 않고, 비밀번호를 암호화하여 저장하지 않는 경우"
 GUIDELINE_REMEDIATION="비밀번호 암호화 저장· 관리 설정"
@@ -75,7 +74,7 @@ diagnose() {
         # 비밀번호 필드가 '!'가 아닌 경우 확인
         if [ -n "$password" ] && [ "$password" != "!" ] && [ "$password" != "*" ]; then
              all_users_shadow=false
-             non_shadow_users="${non_shadow_users}${username}(pw_field:${password:0:1}...), "
+             non_shadow_users="${non_shadow_users}${username}, "
         fi
     done < "$passwd_file"
 
@@ -88,10 +87,9 @@ diagnose() {
         ls_shadow_output="[FILE NOT FOUND: ${shadow_file}]"
     fi
 
-    local passwd_sample=$(awk -F: '{print $1 ":" $2 ":..."}' "$passwd_file" | head -5)
     
-    command_result="${ls_shadow_output}${newline}${newline}[FILE: ${passwd_file} (Top 5 entries)]${newline}${passwd_sample}"
-    command_executed="ls -l ${shadow_file}; awk -F: '{print \$1 \":\" \$2 \":...\"}' ${passwd_file} | head -5"
+    command_result="${ls_shadow_output}"
+    command_executed="계정 파일 보호 표식 및 비밀번호 저장소 확인"
 
     if [ -n "$non_shadow_users" ]; then
          command_result="${command_result}${newline}${newline}[Warning: Non-Secure Users]${newline}${non_shadow_users%, }"

@@ -17,144 +17,75 @@
 # ============================================================================
 
 set -euo pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
+source "${LIB_DIR}/postgresql_catalog_scan.sh"
 
 ITEM_ID="D-21"
-ITEM_NAME="DBMS COPY 파일 접근 권한 점검"
+ITEM_NAME="인가되지 않은 GRANT OPTION 사용 제한"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="GRANTOPTION을 ROLE에 의해 설정하여 권한의 남용을 방지하고, 안정성을 확보하기 위함"
 GUIDELINE_THREAT="일반 사용자에게 GRANT OPTION이 부여된 경우, 일반 사용자가 Object 소유자인 것과 같이 다른 일반 사용자에게 권한을 부여할 수 있어 권한의 무분별한 확산으로 인한 중요 정보의 유출 등의 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="WITH _GRANT _OPTION이 ROLE에 의하여 설정된 경우"
-GUIDELINE_CRITERIA_BAD="WITH _GRANT _OPTION이 ROLE에 의하여 설정되지 않은 경우"
-GUIDELINE_REMEDIATION="WITH _GRANT _OPTION이 ROLE에 의하여 설정되도록 변경"
-
-# PostgreSQL 연결 정보 초기화
-DB_ADMIN_USER="${DB_ADMIN_USER:-postgres}"
-DB_ADMIN_PASS="${DB_ADMIN_PASS:-}"
-DB_HOST="${DB_HOST:-localhost}"
-DB_PORT="${DB_PORT:-5432}"
-
-# PostgreSQL 연결 프롬프트 (FR-018)
-check_postgresql_connection() {
-    if [ -z "${DB_ADMIN_PASS}" ] && [ -t 0 ]; then
-        echo "[INFO] PostgreSQL 연결 정보 입력이 필요합니다."
-        read -p "PostgreSQL Host [${DB_HOST}]: " input_host
-        DB_HOST="${input_host:-$DB_HOST}"
-
-        read -p "PostgreSQL Port [${DB_PORT}]: " input_port
-        DB_PORT="${input_port:-$DB_PORT}"
-
-        read -p "PostgreSQL Username [${DB_ADMIN_USER}]: " input_user
-        DB_ADMIN_USER="${input_user:-$DB_ADMIN_USER}"
-
-        read -s -p "PostgreSQL Password: " input_pass
-        echo ""
-        DB_ADMIN_PASS="${input_pass}"
-    fi
-
-    # 3회 재시도 로직
-    local retry_count=0
-    local max_retries=3
-
-    while [ $retry_count -lt $max_retries ]; do
-        # Try Unix socket connection first (peer authentication in Docker)
-        if psql -U "${DB_ADMIN_USER}" -d postgres -c "SELECT 1;" &>/dev/null; then
-            echo "[INFO] PostgreSQL 연결 성공 (Unix socket)"
-            export DB_ADMIN_USER DB_ADMIN_PASS DB_HOST DB_PORT
-            return 0
-        fi
-
-        # Fall back to TCP connection with password
-        if PGPASSWORD="${DB_ADMIN_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -c "SELECT 1;" &>/dev/null; then
-            echo "[INFO] PostgreSQL 연결 성공 (TCP)"
-            export DB_ADMIN_USER DB_ADMIN_PASS DB_HOST DB_PORT
-            return 0
-        fi
-
-        ((retry_count++)) || true
-        if [ $retry_count -lt $max_retries ]; then
-            echo "[WARN] PostgreSQL 연결 실패 (${retry_count}/${max_retries}). 2초 후 재시도..."
-            sleep 2
-        fi
-    done
-
-    return 1
-}
+GUIDELINE_CRITERIA_GOOD="WITH GRANT OPTION이 ROLE에 의하여 설정된 경우"
+GUIDELINE_CRITERIA_BAD="WITH GRANT OPTION이 ROLE에 의하여 설정되지 않은 경우"
+GUIDELINE_REMEDIATION="WITH GRANT OPTION이 ROLE에 의하여 설정되도록 변경"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local result="MANUAL" status="수동진단" summary
+    local checked findings incomplete
+    local query="WITH current_db AS (
+        SELECT datdba, datacl FROM pg_catalog.pg_database WHERE datname=current_database()
+    ), object_acl AS (
+        SELECT c.relowner AS owner, c.relacl AS acl FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp_)'
+        UNION ALL
+        SELECT c.relowner, a.attacl FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
+        WHERE a.attnum > 0 AND NOT a.attisdropped
+          AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp_)'
+        UNION ALL
+        SELECT p.proowner, p.proacl FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp_)'
+        UNION ALL
+        SELECT CASE WHEN n.nspowner=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='pg_database_owner')
+                    THEN d.datdba ELSE n.nspowner END, n.nspacl
+        FROM pg_catalog.pg_namespace n CROSS JOIN current_db d
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp_)'
+        UNION ALL
+        SELECT ty.typowner, ty.typacl FROM pg_catalog.pg_type ty
+        JOIN pg_catalog.pg_namespace n ON n.oid=ty.typnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp_)'
+        UNION ALL
+        SELECT d.datdba, d.datacl FROM current_db d
+    )
+    SELECT 'CIIP:D21:' || COUNT(*) || ':END'
+    FROM object_acl x CROSS JOIN LATERAL pg_catalog.aclexplode(x.acl) a
+    JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
+    WHERE a.is_grantable AND a.grantee <> x.owner AND r.rolcanlogin AND NOT r.rolsuper;"
 
-    # FR-022: Check required tools
-    if ! check_postgresql_tools; then
-        handle_missing_tools "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
+    read -r checked findings incomplete < <(scan_postgresql_catalogs "$query" \
+        '^CIIP:D21:(0|[1-9][0-9]{0,9}):END$' 'CIIP:D21:0:END')
+    if (( findings )); then
+        result="VULNERABLE" status="취약"
+        summary="일반 로그인 역할에 직접 부여된 객체 권한 재부여 옵션이 있습니다."
+    elif (( checked && ! incomplete )); then
+        result="GOOD" status="양호"
+        summary="점검한 테이블·열·루틴·스키마·타입·데이터베이스에 일반 로그인 역할로 직접 부여된 재부여 옵션이 없습니다."
+    else
+        summary="일부 데이터베이스의 객체 권한을 확인할 수 없습니다."
     fi
-
-
-    local diagnosis_result="GOOD"
-    local status="양호"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    if ! pg_isready -h "${DB_HOST}" -p "${DB_PORT}" &>/dev/null; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="PostgreSQL 서비스 미실행"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # PostgreSQL에서는 기본적으로 superuser만 파일 접근 가능
-    diagnosis_result="GOOD"
-    status="양호"
-    inspection_summary=" COPY 파일 접근이 superuser로 제한됨 (PostgreSQL 기본설정)"
-    command_executed="psql -h ${DB_HOST} -p ${DB_PORT} -U ${DB_ADMIN_USER} -d postgres -t -c \"SELECT rolname FROM pg_roles WHERE rolcanlogin=true AND rolname!='postgres' LIMIT 20;\""
-
-    # Try Unix socket connection first (peer authentication in Docker)
-    command_result=$(psql -U "${DB_ADMIN_USER}" -d postgres -t -c "SELECT rolname FROM pg_roles WHERE rolcanlogin=true AND rolname!='postgres' LIMIT 20;" 2>/dev/null || echo "")
-
-    # Fall back to TCP connection with password
-    if [ -z "$command_result" ]; then
-        command_result=$(PGPASSWORD="${DB_ADMIN_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -t -c "SELECT rolname FROM pg_roles WHERE rolcanlogin=true AND rolname!='postgres' LIMIT 20;" 2>/dev/null || echo "")
-    fi
-
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
+        "확인한 데이터베이스 ${checked}개 / 직접 재부여 확인 ${findings}개 / 추가 확인 ${incomplete}개" \
+        "read-only PostgreSQL object grant option ACLs" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    # PostgreSQL 연결 확인 (FR-018)
-    if ! check_postgresql_connection; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-            "PostgreSQL 연결 실패 - 데이터베이스 관리자 비밀번호 확인 필요" \
-            "연결 실패: User=${DB_ADMIN_USER}, Host=${DB_HOST}:${DB_PORT}" \
-            "psql -U ${DB_ADMIN_USER} -h ${DB_HOST} -p ${DB_PORT} -d postgres" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 1
-    fi
-
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

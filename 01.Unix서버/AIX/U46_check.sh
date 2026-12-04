@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_mail_queue.sh"
 
 
 ITEM_ID="U-46"
@@ -49,97 +49,9 @@ GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_mail_queue /etc /usr
 
-    # 일반 사용자의 메일 서비스 실행 방지 확인
-    local mail_restricted=false
-    local restriction_info=""
-
-    # 1) Sendmail: smrsh 확인
-    if [ -f /etc/mail/smrsh ]; then
-        restriction_info="${restriction_info}Sendmail smrsh 설치됨\\n"
-        if command -v smrsh &>/dev/null; then
-            mail_restricted=true
-            restriction_info="${restriction_info}smrsh: 사용 가능한 명령어 제한됨\\n"
-        fi
-    fi
-
-    # Sendmail 설정에서 restrict-mailrun 확인
-    if [ -f /etc/mail/sendmail.cf ] || [ -f /etc/sendmail.cf ]; then
-        local conf_file="/etc/mail/sendmail.cf"
-        [ ! -f "$conf_file" ] && conf_file="/etc/sendmail.cf"
-
-        local privacy_options=$(grep -i "PrivacyOptions" "$conf_file" | grep -v "^#" | head -1)
-        restriction_info="${restriction_info}Sendmail PrivacyOptions: ${privacy_options}\\n"
-
-        if echo "$privacy_options" | grep -q "restrict-mailrun"; then
-            mail_restricted=true
-            restriction_info="${restriction_info}restrict-mailrun 설정됨\\n"
-        fi
-    fi
-
-    # 2) Postfix: mail_owner 확인
-    if command -v postconf &>/dev/null; then
-        local mail_owner=$(postconf mail_owner 2>/dev/null | grep "mail_owner" | awk '{print $3}')
-        restriction_info="${restriction_info}Postfix mail_owner: ${mail_owner}\\n"
-
-        if [ "$mail_owner" = "postfix" ] || [ "$mail_owner" = "mail" ]; then
-            mail_restricted=true
-            restriction_info="${restriction_info}mail_owner가 특정 사용자로 설정됨\\n"
-        fi
-
-        # authorized_mail_users 확인
-        local auth_users=$(postconf authorized_mail_users 2>/dev/null | grep "authorized_mail_users" | awk '{print $3}')
-        if [ -n "$auth_users" ]; then
-            restriction_info="${restriction_info}authorized_mail_users: ${auth_users}\\n"
-        fi
-
-        # authorized_submit_users 확인
-        local submit_users=$(postconf authorized_submit_users 2>/dev/null | grep "authorized_submit_users" | awk '{print $3}')
-        if [ -n "$submit_users" ]; then
-            restriction_info="${restriction_info}authorized_submit_users: ${submit_users}\\n"
-            mail_restricted=true
-        fi
-    fi
-
-    # 3) 메일 큐 디렉토리 권한 확인 (AIX: stat -c 미지원, perl 사용)
-    local mailq_dirs=("/var/spool/mqueue" "/var/spool/postfix" "/var/mail")
-    for dir in "${mailq_dirs[@]}"; do
-        if [ -d "$dir" ]; then
-            local perms=$(perl -le 'printf "%04o\n", (stat shift)[2] & 07777' "$dir" 2>/dev/null || echo "000")
-            local owner=$(perl -le 'print +(getpwuid((stat shift)[4]))[0]' "$dir" 2>/dev/null || echo "unknown")
-            restriction_info="${restriction_info}${dir}: ${perms}, ${owner}\\n"
-        fi
-    done || true
-
-    # 최종 판정
-    if [ "$mail_restricted" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="일반 사용자의 메일 서비스 실행 제한됨"
-        command_result="${restriction_info}"
-        command_executed="postconf mail_owner authorized_submit_users; grep -i 'PrivacyOptions' /etc/mail/sendmail.cf 2>/dev/null"
-    else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="메일 서비스 접근 제한 설정 수동 확인 필요"
-        command_result="${restriction_info}"
-        command_executed="postconf mail_owner; grep -i 'PrivacyOptions' /etc/mail/sendmail.cf"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

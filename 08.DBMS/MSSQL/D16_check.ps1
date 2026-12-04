@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 # Parameters
@@ -43,102 +43,50 @@ $remediation = 'Windows 인증 모드 사용'
 # 변수 초기화
 $diagnosis_result = "MANUAL"
 $status = "수동진단"
-$inspection_summary = ""
+$inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
-$commandExecuted = ""
+$commandExecuted = "Get-Service (SQL Server Database Engine)"
 
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
-
-if (-not $mssqlService) {
-    $diagnosis_result = "GOOD"
-    $status = "양호"
-    $inspection_summary = "MSSQL 서비스 미실행"
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결
-$serverName = $env:COMPUTERNAME
-$connectionSuccess = $false
+$query = @"
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+    SELECT CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly')) AS Mode,
+        CONVERT(int, is_disabled) AS Disabled, CONVERT(int, is_policy_checked) AS Policy
+    FROM sys.sql_logins WHERE principal_id = 1 AND sid = 0x01;
+"@
 
 try {
-    $testQuery = "SELECT 1"
-    $result = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $testQuery -ErrorAction SilentlyContinue
-    if ($result) {
-        $connectionSuccess = $true
-    }
-}
-catch {
-    $connectionSuccess = $false
-}
-
-# 진단 수행
-$inspection_summary = "MSSQL 인증 모드 점검`r`n`r`n"
-$inspection_summary += "검증 방법:`r`n"
-$inspection_summary += "1. SQL Server Management Studio:`r`n"
-$inspection_summary += "   - 서버 우클릭 > Properties > Security`r`n"
-$inspection_summary += "   - Server authentication 확인`r`n`r`n"
-$inspection_summary += "2. 레지스트리 확인:`r`n"
-$inspection_summary += "   - 경로: HKLM\SOFTWARE\Microsoft\Microsoft SQL Server\MSSQLXX.MSSQLServer\SuperSocketNetLib`r`n"
-$inspection_summary += "   - 값 이름: LoginMode`r`n"
-$inspection_summary += "   - 1: Windows 인증만 (양호)`r`n"
-$inspection_summary += "   - 2: 혼합 모드 (취약)`r`n`r`n"
-$inspection_summary += "3. T-SQL 확인:`r`n"
-$inspection_summary += "   SELECT SERVERPROPERTY('IsIntegratedSecurityOnly') AS IsWindowsOnly;`r`n"
-$inspection_summary += "   - 1: Windows 인증만 (양호)`r`n"
-$inspection_summary += "   - 0: 혼합 모드 (취약)`r`n`r`n"
-$inspection_summary += "조치 방법:`r`n"
-$inspection_summary += "1. SSMS: Server Properties > Security > Windows Authentication mode 선택`r`n"
-$inspection_summary += "2. T-SQL:`r`n"
-$inspection_summary += "   EXEC xp_instance_regwrite N'HKEY_LOCAL_MACHINE',`r`n"
-$inspection_summary += "   N'Software\Microsoft\MSSQLServer\MSSQLServer', N'LoginMode', REG_DWORD, 1;`r`n"
-$inspection_summary += "3. 서비스 재시작 필요"
-
-if ($connectionSuccess) {
-    $authModeQuery = "SELECT SERVERPROPERTY('IsIntegratedSecurityOnly') AS IsWindowsOnly;"
-    $commandExecuted = "Invoke-Sqlcmd -ServerInstance $serverName -Database master -Query `"$authModeQuery`""
-
-    try {
-        $authResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $authModeQuery -ErrorAction SilentlyContinue
-        if ($authResult) {
-            $isWindowsOnly = $authResult.IsWindowsOnly
-            $command_result = "IsIntegratedSecurityOnly: $isWindowsOnly"
-
-            if ($isWindowsOnly -eq 1) {
-                $inspection_summary += "`r`n`r`n검증 결과: Windows 인증 모드만 사용 (양호)"
-                $diagnosis_result = "GOOD"
-                $status = "양호"
-            } else {
-                $inspection_summary += "`r`n`r`n검증 결과: 혼합 인증 모드 사용 (취약)"
-                $diagnosis_result = "VULNERABLE"
-                $status = "취약"
+    $services = @(Get-Service -ErrorAction Stop | Where-Object {
+        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
+    } | Select-Object -First 2)
+    if ($services.Count -eq 1 -and $env:COMPUTERNAME) {
+        $serverName = $env:COMPUTERNAME
+        if ($services[0].Name -like 'MSSQL$*') {
+            $serverName += '\' + $services[0].Name.Substring(6)
+        }
+        $inspection_summary = "대상 인스턴스의 인증 모드와 기본 관리자 로그인 상태를 확인할 수 없습니다."
+        Import-Module SqlServer -ErrorAction SilentlyContinue
+        $commandExecuted = "read-only SQL Server authentication mode and built-in login policy"
+        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $query -ErrorAction Stop)
+        if ($rows.Count -eq 1) {
+            $row = $rows[0]
+            $state = "$($row.Mode):$($row.Disabled):$($row.Policy)"
+            if ($state -match '\A[01]:[01]:[01]\z') {
+                $command_result = "통합 인증 전용=$($row.Mode), 기본 관리자 로그인 비활성=$($row.Disabled), 비밀번호 정책 적용=$($row.Policy)"
+                $inspection_summary = "대상 인증 정책과 기본 관리자 로그인에 적용되는 비밀번호 정책의 강도를 확인하세요."
+                if ($state -like '1:1:*') {
+                    $diagnosis_result = "GOOD"
+                    $status = "양호"
+                    $inspection_summary = "통합 인증 전용이며 기본 관리자 로그인이 비활성화되어 있습니다."
+                } elseif ($state -eq '0:0:0') {
+                    $diagnosis_result = "VULNERABLE"
+                    $status = "취약"
+                    $inspection_summary = "혼합 인증 모드에서 활성 기본 관리자 로그인에 비밀번호 정책을 적용하지 않습니다."
+                }
             }
         }
     }
-    catch {
-        $inspection_summary += "`r`n`r`n검증 결과: 확인 실패 (수동 진단 필요)"
-        $command_result = $_.Exception.Message
-    }
 }
+catch { }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

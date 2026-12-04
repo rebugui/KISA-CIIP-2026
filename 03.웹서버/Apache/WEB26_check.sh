@@ -23,11 +23,7 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="WEB-26"
 ITEM_NAME="로그디렉터리및파일권한설정"
@@ -39,122 +35,6 @@ GUIDELINE_CRITERIA_GOOD="로그 디렉터리 및 파일에 일반 사용자의 �
 GUIDELINE_CRITERIA_BAD="로그 디렉터리 및 파일에 일반 사용자의 접근 권한이 있는 경우"
 GUIDELINE_REMEDIATION="로그 디렉터리 및 파일에 일반 사용자 접근 권한 제거 설정"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+source "${LIB_DIR}/web_log_permissions.sh"
 
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local has_vulnerable_perms=false
-
-    # Process check - Apache must be running to check logs
-    local apache_running=false
-    if command -v pgrep >/dev/null 2>&1; then
-        if pgrep -x "httpd" >/dev/null 2>&1 || pgrep -x "apache2" >/dev/null 2>&1; then
-            apache_running=true
-        fi
-    else
-        # Fallback to ps if pgrep not available
-        if ps aux 2>/dev/null | grep -E 'httpd|apache2' | grep -v grep | grep -q "httpd\|apache2"; then
-            apache_running=true
-        fi
-    fi
-
-    # If Apache not running, return N/A
-    if [ "$apache_running" = false ]; then
-        diagnosis_result="N/A"
-        status="N/A"
-        inspection_summary="Apache 웹 서버가 실행 중이 아닙니다."
-        command_result="Apache process not found"
-        command_executed="pgrep -x 'httpd|apache2'"
-
-        save_dual_result \
-            "${ITEM_ID}" \
-            "${ITEM_NAME}" \
-            "${status}" \
-            "${diagnosis_result}" \
-            "${inspection_summary}" \
-            "${command_result}" \
-            "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" \
-            "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" \
-            "${GUIDELINE_REMEDIATION}"
-
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # Check log file and directory permissions
-    # Apache log directories vary by distribution
-    local default_log_dirs=("/var/log/apache2" "/var/log/httpd" "/etc/httpd/logs")
-    local log_files_checked=""
-    local log_dirs_checked=""
-
-    for log_dir in "${default_log_dirs[@]}"; do
-        if [ -d "${log_dir}" ]; then
-            # Check directory permission
-            local dir_perm=$(stat -c "%a" "${log_dir}" 2>/dev/null || echo "")
-            if [ -n "${dir_perm}" ]; then
-                log_dirs_checked="${log_dirs_checked}"$'\n'"[DIR] ${log_dir}: ${dir_perm}"
-                # Check if directory permission is too permissive (not 700 or 750)
-                if [ "${dir_perm}" != "700" ] && [ "${dir_perm}" != "750" ]; then
-                    has_vulnerable_perms=true
-                fi
-            fi
-
-            # Check log files in directory
-            for log_file in "${log_dir}"/*.log "${log_dir}"/*.log.*; do
-                if [ -f "${log_file}" ]; then
-                    local file_perm=$(stat -c "%a" "${log_file}" 2>/dev/null || echo "")
-                    if [ -n "${file_perm}" ]; then
-                        log_files_checked="${log_files_checked}"$'\n'"[FILE] ${log_file}: ${file_perm}"
-                        # Check if file permission is too permissive (not 600 or 640)
-                        if [ "${file_perm}" != "600" ] && [ "${file_perm}" != "640" ]; then
-                            has_vulnerable_perms=true
-                        fi
-                    fi
-                fi
-            done
-        fi
-    done
-
-    command_executed="stat -c '%a' /var/log/apache2/*.log 2>/dev/null; stat -c '%a' /var/log/httpd/*.log 2>/dev/null; stat -c '%a' /etc/httpd/logs/*.log 2>/dev/null; stat -c '%a' /var/log/apache2 2>/dev/null; stat -c '%a' /var/log/httpd 2>/dev/null; stat -c '%a' /etc/httpd/logs 2>/dev/null"
-    command_result="${log_files_checked}${log_dirs_checked:-No log files found}"
-
-    # Determine result based on permission check
-    if [ -z "${log_files_checked}" ] && [ -z "${log_dirs_checked}" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="로그 파일 또는 디렉터리를 찾을 수 없습니다. Apache 로그 경로(/var/log/apache2 또는 /var/log/httpd)를 확인하고 권한을 수동으로 검토하세요. 권장: 파일 600/640, 디렉터리 700/750"
-    elif [ "${has_vulnerable_perms}" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="로그 파일 또는 디렉터리 권한이 기준보다 취약합니다. 로그 파일은 600 또는 640, 로그 디렉터리는 700 또는 750 권한으로 설정하세요. chmod 명령어로 권한을 수정하세요."
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="로그 파일 및 디렉터리 권한이 적절하게 설정되어 있습니다. (보안 권고사항 준수)"
-    fi
-
-    # Run-all 모드 확인
-    # 결과 저장 (run_all 모드는 라이브러리에서 판단)
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose_web_log_permissions CIIP_APACHE_LOG_DIR httpd.pid "$@"

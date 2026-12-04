@@ -11,7 +11,7 @@
 # @Platform    : Solaris (Oracle)
 # @Severity    : 상
 # @Title       : crontab 설정 파일 권한 설정 미흡
-# @Description : /etc/crontab 권한 600 확인
+# @Description : Solaris crontab·at 명령과 관련 파일의 소유자 및 권한 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -46,115 +45,12 @@ GUIDELINE_REMEDIATION="crontab 및 at 명령어 파일 권한 750 이하,cron �
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_schedule_permissions.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_unix_schedule_permissions /usr/bin /etc/cron.d /var/spool/cron/crontabs /var/spool/cron/atjobs
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # crontab 파일 권한 확인 (Solaris: /var/spool/cron/crontabs 사용)
-    local crontab_files=(
-        "/etc/cron.deny"
-        "/etc/cron.allow"
-        "/etc/at.deny"
-        "/etc/at.allow"
-    )
-
-    local is_secure=true
-    local issues=()
-    local file_info=""
-
-    for file in "${crontab_files[@]}"; do
-        if [ -f "$file" ]; then
-            local perms=$(perl -e 'if (-f $ARGV[0]) { printf "%04o\n", (stat($ARGV[0]))[2] & 07777; }' "$file" 2>/dev/null || echo "000")
-            local owner=$(perl -e 'if (-f $ARGV[0]) { $uid = (stat($ARGV[0]))[4]; print getpwuid($uid); }' "$file" 2>/dev/null || echo "unknown")
-
-            file_info="${file_info}${file}: 권한=${perms}, 소유자=${owner}\\n"
-
-            # cron.deny, at.deny는 600 이하 권장 (Solaris: /etc/crontab 없음)
-            if [[ "$file" =~ (cron.deny|at.deny)$ ]]; then
-                if [ "$perms" != "600" ] && [ "$perms" != "400" ]; then
-                    is_secure=false
-                    issues+=("${file} 권한=${perms} (600 권장)")
-                fi
-                # root 소유여부 확인
-                if [ "$owner" != "root" ]; then
-                    is_secure=false
-                    issues+=("${file} 소유자=${owner} (root여야 함)")
-                fi
-            fi
-
-            # cron.allow, at.allow는 600 권장
-            if [[ "$file" =~ (cron.allow|at.allow)$ ]]; then
-                if [ "$perms" != "600" ] && [ "$perms" != "400" ]; then
-                    is_secure=false
-                    issues+=("${file} 권한=${perms} (600 권장)")
-                fi
-                if [ "$owner" != "root" ]; then
-                    is_secure=false
-                    issues+=("${file} 소유자=${owner} (root여야 함)")
-                fi
-            fi
-        fi
-    done || true
-
-    # /etc/cron.d 디렉토리 내 파일 권한 확인 (Solaris: /var/spool/cron/crontabs 사용)
-    if [ -d /etc/cron.d ]; then
-        file_info="${file_info}\\n/etc/cron.d 디렉토리 파일:\\n"
-        while IFS= read -r -d '' file; do
-            local perms=$(perl -e 'if (-f $ARGV[0]) { printf "%04o\n", (stat($ARGV[0]))[2] & 07777; }' "$file" 2>/dev/null || echo "000")
-            local owner=$(perl -e 'if (-f $ARGV[0]) { $uid = (stat($ARGV[0]))[4]; print getpwuid($uid); }' "$file" 2>/dev/null || echo "unknown")
-            file_info="${file_info}  $(basename "$file"): ${perms}, ${owner}\\n"
-
-            if [ "$perms" != "600" ] && [ "$perms" != "400" ]; then
-                is_secure=false
-                issues+=("cron.d/$(basename "$file") 권한=${perms}")
-            fi
-        done < <(find /etc/cron.d -type f -print0 2>/dev/null) || true
-    fi
-
-    # Solaris: /var/spool/cron/crontabs 확인
-    if [ -d /var/spool/cron/crontabs ]; then
-        file_info="${file_info}\\n/var/spool/cron/crontabs 디렉토리 파일:\\n"
-        while IFS= read -r -d '' file; do
-            local perms=$(perl -e 'if (-f $ARGV[0]) { printf "%04o\n", (stat($ARGV[0]))[2] & 07777; }' "$file" 2>/dev/null || echo "000")
-            local owner=$(perl -e 'if (-f $ARGV[0]) { $uid = (stat($ARGV[0]))[4]; print getpwuid($uid); }' "$file" 2>/dev/null || echo "unknown")
-            file_info="${file_info}  $(basename "$file"): ${perms}, ${owner}\\n"
-
-            if [ "$perms" != "600" ] && [ "$perms" != "400" ]; then
-                is_secure=false
-                issues+=("crontabs/$(basename "$file") 권한=${perms}")
-            fi
-        done < <(find /var/spool/cron/crontabs -type f -print0 2>/dev/null) || true
-    fi
-
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="crontab 관련 파일 권한 적절함"
-        command_result="${file_info}"
-        command_executed="perl -e 'for $f (@ARGV) { if (-f $f) { printf \"%04o %s\\n\", (stat($f))[2] & 07777, (getpwuid((stat($f))[4]))[0]; } }' /etc/cron.deny /etc/cron.allow /etc/at.deny /etc/at.allow 2>/dev/null"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="crontab 파일 권한 미흡: ${issues[*]}"
-        command_result="${file_info}"
-        command_executed="perl -e 'for $f (@ARGV) { if (-f $f) { printf \"%04o %s\\n\", (stat($f))[2] & 07777, (getpwuid((stat($f))[4]))[0]; } }' /etc/cron.deny /etc/cron.allow /etc/at.deny /etc/at.allow 2>/dev/null; find /var/spool/cron/crontabs -type f 2>/dev/null"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

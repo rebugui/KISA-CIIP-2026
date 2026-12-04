@@ -49,110 +49,27 @@ GUIDELINE_REMEDIATION="OS에 기본으로 제공하는 방화벽 애플리케이
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /etc/hosts.allow, hosts.deny TCP Wrappers 접속 제한 확인
-
-    local hosts_allow_exists=0
-    local hosts_deny_exists=0
-    local hosts_allow_content=""
-    local hosts_deny_content=""
-    local tcp_wrappers_enabled=0
-    local details=""
-
-    # Capture file contents for raw output
-    local hosts_allow_ls=$(ls -l /etc/hosts.allow 2>&1)
-    local hosts_deny_ls=$(ls -l /etc/hosts.deny 2>&1)
-    local hosts_allow_cat=$(cat /etc/hosts.allow 2>/dev/null || echo "파일 없음")
-    local hosts_deny_cat=$(cat /etc/hosts.deny 2>/dev/null || echo "파일 없음")
-
-    # Build command_result
-    command_result="[File: /etc/hosts.allow]${newline}${hosts_allow_ls}${newline}${newline}${hosts_allow_cat}${newline}${newline}[File: /etc/hosts.deny]${newline}${hosts_deny_ls}${newline}${newline}${hosts_deny_cat}"
-
-    # /etc/hosts.allow 확인
-    if [ -f "/etc/hosts.allow" ]; then
-        ((hosts_allow_exists++)) || true
-        local perms=$(stat -c "%a" "/etc/hosts.allow" 2>/dev/null)
-        local owner=$(stat -c "%U:%G" "/etc/hosts.allow" 2>/dev/null)
-
-        # 파일 내용 확인 (주석 및 빈줄 제외)
-        local content_lines=$(grep -v "^#" /etc/hosts.allow 2>/dev/null | grep -v "^$" | wc -l)
-
-        if [ "$content_lines" -gt 0 ]; then
-            ((tcp_wrappers_enabled++)) || true
-            hosts_allow_content="/etc/hosts.allow: ${content_lines}개 규칙 (권한: ${perms}, 소유자: ${owner})"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실제 수신 서비스가 사용하는 방화벽·접근제어 정책을 기관의 허용 IP 및 포트 목록과 대조하세요."
+    local command_result="" command_executed="TCP Wrappers 규칙 집계 및 nft list ruleset 조회"
+    local file rules nft_ruleset
+    for file in /etc/hosts.allow /etc/hosts.deny; do
+        if [[ -f "$file" ]] &&
+           rules="$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
+            command_result+="${file} 유효 내용 행 ${rules}개"$'\n'
+        else
+            command_result+="${file} 조회 불가 또는 파일 없음"$'\n'
         fi
-    fi
+    done
 
-    # /etc/hosts.deny 확인
-    if [ -f "/etc/hosts.deny" ]; then
-        ((hosts_deny_exists++)) || true
-        local perms=$(stat -c "%a" "/etc/hosts.deny" 2>/dev/null)
-        local owner=$(stat -c "%U:%G" "/etc/hosts.deny" 2>/dev/null)
-
-        # 파일 내용 확인 (주석 및 빈줄 제외)
-        local content_lines=$(grep -v "^#" /etc/hosts.deny 2>/dev/null | grep -v "^$" | wc -l)
-
-        if [ "$content_lines" -gt 0 ]; then
-            hosts_deny_content="/etc/hosts.deny: ${content_lines}개 규칙 (권한: ${perms}, 소유자: ${owner})"
-        fi
-    fi
-
-    # 결과 판정
-    if [ "$hosts_allow_exists" -eq 0 ] && [ "$hosts_deny_exists" -eq 0 ]; then
-        # TCP Wrappers 설정 파일 없음 (최신 시스템에서는 firewalld/ufw 사용)
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="TCP Wrappers 설정 파일 없음 (최신 시스템에서는 firewalld, ufw 등 사용 권장)"
-        command_result="[FILE NOT FOUND: /etc/hosts.allow /etc/hosts.deny]"
-        command_executed="ls -l /etc/hosts.allow /etc/hosts.deny 2>/dev/null"
-    elif [ "$tcp_wrappers_enabled" -eq 0 ] && [ "$hosts_allow_exists" -gt 0 ]; then
-        # hosts.allow는 있으나 규칙 없음
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="hosts.allow 파일 존재하나 규칙 없음. 접속 제한 미설정 상태"
-        command_result="hosts.allow: [empty file], hosts.deny: ${hosts_deny_content:-[FILE NOT FOUND]}"
-        command_executed="grep -v '^#' /etc/hosts.allow | grep -v '^$' 2>/dev/null | wc -l"
-    elif [ "$hosts_deny_exists" -eq 0 ]; then
-        # hosts.allow만 있고 hosts.deny 없음
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="hosts.deny 파일 없음. 기본 거부 정책 미설정 상태"
-        command_result="hosts.allow: ${hosts_allow_content}, hosts.deny: [FILE NOT FOUND]"
-        command_executed="ls -l /etc/hosts.deny 2>/dev/null"
+    if nft_ruleset="$(nft list ruleset 2>/dev/null)"; then
+        rules="$(awk '/^[[:space:]]*type[[:space:]].*hook[[:space:]]+input([[:space:];]|$)/ { n++ } END { print n+0 }' <<< "$nft_ruleset")"
+        command_result+="nftables input 훅 선언 ${rules}개"
     else
-        # 둘 다 존재
-        diagnosis_result="GOOD"
-        status="양호"
-        details=""
-
-        if [ -n "$hosts_allow_content" ]; then
-            details="${details}${hosts_allow_content}. "
-        fi
-
-        if [ -n "$hosts_deny_content" ]; then
-            details="${details}${hosts_deny_content}. "
-        fi
-
-        inspection_summary="TCP Wrappers 설정 파일 존재 및 접속 제한 설정됨 (${details})"
-        command_result="hosts.allow: ${hosts_allow_content:-[empty file]}, hosts.deny: ${hosts_deny_content:-[empty file]}"
-        command_executed="cat /etc/hosts.allow /etc/hosts.deny 2>/dev/null | grep -v '^#' | grep -v '^$' | wc -l"
+        command_result+="nftables 실행 규칙 조회 불가"
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

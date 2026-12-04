@@ -10,27 +10,22 @@
 # @ID          : D-10
 # @Category    : DBMS (Database Management System)
 # @Platform    : PostgreSQL
-# @Severity    : 중
+# @Severity    : 상
 # @Title       : 원격에서DB서버로의접속제한
 # @Description : 불필요한 접속 경로 제한 및 접근 통제
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
 set -euo pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
 
 ITEM_ID="D-10"
 ITEM_NAME="원격에서DB서버로의접속제한"
-SEVERITY="중"
+SEVERITY="상"
 
 GUIDELINE_PURPOSE="지정된 IP 주소만 DB 서버에 접근 가능하도록 설정되어 있는지 점검하여 비인가자의 DB 서버 접근을 원천적으로 차단하고자함"
 GUIDELINE_THREAT="DB 서버 접속 시 IP 주소 제한이 적용되지 않은 경우 비인가자가 내·외부 망 위치에 상관없이 DB 서버에 접근할 수 있는 위험이 존재함"
@@ -39,108 +34,44 @@ GUIDELINE_CRITERIA_BAD="DB 서버에 지정된 IP 주소에서만 접근 가능�
 GUIDELINE_REMEDIATION="DB 서버에 대해 지정된 IP 주소에서만 접근 가능하도록 설정"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local state
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="대상 PostgreSQL 서버의 실행 중인 listen_addresses 설정을 확인하세요."
+    # IPv6 loopback can be fully written out or compress one or more zero groups.
+    local query="WITH listeners AS (
+        SELECT lower(btrim(value)) AS address
+        FROM unnest(string_to_array(current_setting('listen_addresses'), ',')) AS a(value)
+    )
+    SELECT 'CIIP:D10:' || CASE WHEN NOT EXISTS (
+        SELECT 1 FROM listeners
+        WHERE address NOT IN ('', 'localhost', '127.0.0.1')
+          AND address !~ '^(0{1,4}:){7}0{0,3}1$'
+          AND NOT (
+              address ~ '^(0{1,4}(:0{1,4})*)?::(0{1,4}:)*0{0,3}1$'
+              AND length(address) - length(replace(address, ':', '')) <= 7
+          )
+    ) THEN 'LOCAL' ELSE 'REMOTE' END || ':END';"
+    local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
+    if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
 
-    # FR-022: Check required tools
-    if ! check_postgresql_tools; then
-        handle_missing_tools "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
+    if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+        "${connection[@]}" -d postgres -c "$query" </dev/null 2>/dev/null)"; then
+        case "$state" in
+            CIIP:D10:LOCAL:END)
+                result="GOOD" status="양호"
+                evidence="로컬 소켓 또는 루프백만 수신하도록 구성"
+                summary="실행 중인 PostgreSQL의 수신 설정이 로컬 접속으로 제한됩니다."
+                ;;
+            CIIP:D10:REMOTE:END)
+                evidence="비루프백 주소가 포함된 수신 설정"
+                summary="적용 중인 pg_hba 규칙과 방화벽에서 기관의 허용 IP만 접속 가능한지 확인하세요."
+                ;;
+        esac
     fi
-
-
-    local diagnosis_result="GOOD"
-    local status="양호"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local vulnerabilities_found=0
-
-    # Initialize PostgreSQL connection variables
-    init_postgresql_vars
-
-    # PostgreSQL 서비스 확인
-    if ! check_postgresql_service; then
-        handle_dbms_not_running "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-    # PostgreSQL 연결 시도 (FR-018)
-    if ! prompt_postgresql_connection; then
-        handle_dbms_connection_failed "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-    # pg_hba.conf 위치 확인
-    local pg_hba_path=$(PGPASSWORD="${DB_ADMIN_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -t -c "SHOW hba_file;" 2>/dev/null | xargs || echo "")
-
-    if [ -n "$pg_hba_path" ] && [ -f "$pg_hba_path" ]; then
-        # 원격 접속 설정 확인 (0.0.0.0/0 또는 ::/0)
-        local remote_access=$(grep -E "^\s*host\s+all\s+all\s+0\.0\.0\.0/0\s+" "$pg_hba_path" 2>/dev/null || echo "")
-        local remote_access_cidr=$(grep -E "^\s*host\s+all\s+all\s+::/0\s+" "$pg_hba_path" 2>/dev/null || echo "")
-
-        if [ -n "$remote_access" ] || [ -n "$remote_access_cidr" ]; then
-            ((vulnerabilities_found++)) || true
-            inspection_summary="취약: 모든 원격 호스트 접속 허용됨 (0.0.0.0/0 또는 ::/0)"
-        else
-            # 특정 호스트만 허용되는지 확인
-            local remote_host_access=$(grep -E "^\s*host\s+" "$pg_hba_path" | grep -v "127\.0\.0\.1" | grep -v "::1" | grep -v "localhost" || echo "")
-            if [ -n "$remote_host_access" ]; then
-                inspection_summary="양호: 특정 원격 호스트만 접속 허용됨"
-            else
-                inspection_summary="양호: 원격 접속 제한됨 (로컬만 허용)"
-            fi
-        fi
-    else
-        # pg_hba.conf를 찾을 수 없는 경우 기본 위치 확인
-        local default_paths=("/etc/postgresql/*/main/pg_hba.conf" "/var/lib/pgsql/data/pg_hba.conf" "/usr/local/pgsql/data/pg_hba.conf")
-        local found_conf=0
-
-        for path in "${default_paths[@]}"; do
-            if ls $path &>/dev/null; then
-                found_conf=1
-                pg_hba_path=$(ls $path 2>/dev/null | head -1)
-                break
-            fi
-        done
-
-        if [ $found_conf -eq 1 ] && [ -f "$pg_hba_path" ]; then
-            local remote_access=$(grep -E "^\s*host\s+all\s+all\s+0\.0\.0\.0/0\s+" "$pg_hba_path" 2>/dev/null || echo "")
-            if [ -n "$remote_access" ]; then
-                ((vulnerabilities_found++)) || true
-                inspection_summary="취약: 모든 원격 호스트 접속 허용됨"
-            else
-                inspection_summary=" 원격 접속 제한됨"
-            fi
-        else
-            inspection_summary="수동진단: pg_hba.conf 파일 위치 확인 필요"
-        fi
-    fi
-
-    if [ $vulnerabilities_found -gt 0 ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-    fi
-    command_executed="grep host ${pg_hba_path:-/etc/postgresql/*/main/pg_hba.conf}"
-
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "read-only PostgreSQL effective listen_addresses" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 # Parameters
@@ -34,65 +34,58 @@ if (-not (Test-RunallMode)) {
 }
 
 # GUIDELINE 정보
-$purpose = '데이터 베이스의 주요 파일에 관리자를 제외한 일반 사용자의 파일 수정 권한을 제거함으로써 비인가자에 의한 DBMS 주요 파일 변경이나 삭제를 방지하고 주요 정보 유출을 방지할 수 있음'
+$purpose = '데이터베이스의 주요 파일에 관리자를 제외한 일반 사용자의 파일 수정 권한을 제거함으로써 비인가자에 의한 DBMS 주요 파일 변경이나 삭제를 방지하고 주요 정보 유출을 방지할 수 있음'
 $threat = '데이터베이스 주요 파일에 비인가자가 접근하여 수정 및 삭제 시 데이터베이스 운영에 장애가 발생할 수 있으며 계정 비밀번호 정보 등 중요 정보의 유출 위험이 존재함'
 $criteria_good = '주요 설정 파일 및 디렉터리의 권한 설정 시 일반 사용자의 수정 권한을 제거한 경우'
 $criteria_bad = '주요 설정 파일 및 디렉터리의 권한 설정 시 일반 사용자의 수정 권한을 제거하지 않은 경우'
 $remediation = '주요 설정 파일 및 디렉터리의 권한 설정 변경'
 
-# 변수 초기화
 $diagnosis_result = "MANUAL"
 $status = "수동진단"
-$inspection_summary = ""
-$command_result = ""
-$commandExecuted = ""
+$inspection_summary = "실제 SQL Server 주요 파일과 상위 디렉터리 및 레지스트리의 ACL을 확인하고 일반 사용자의 수정 권한을 검토하세요."
+$commandExecuted = "Get-Acl -LiteralPath (SQL Server files and parent directories)"
 $resultDetails = @()
+$paths = @($args)
 
-# MSSQL 데이터 파일 권한 확인
-try {
-    # 기본 데이터 경로 확인
+if ($paths.Count -eq 0 -and $env:ProgramFiles) {
     $dataPath = Join-Path $env:ProgramFiles "Microsoft SQL Server\MSSQL\Data"
+    if (Test-Path -LiteralPath $dataPath) {
+        $paths = @(Get-ChildItem -LiteralPath $dataPath -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -in '.mdf', '.ndf', '.ldf' } |
+            Select-Object -ExpandProperty FullName)
+    }
+}
 
-    if (Test-Path $dataPath) {
-        $resultDetails += "MSSQL 데이터 경로: $dataPath"
+$checkedPaths = @{}
+foreach ($path in $paths) {
+    try {
+        $item = Get-Item -LiteralPath $path -ErrorAction Stop
+        $parent = Split-Path -Parent $item.FullName
+    }
+    catch {
+        $resultDetails += "경로 확인 실패: $path"
+        continue
+    }
 
-        # mdf/ldf 파일 확인
-        $dbFiles = Get-ChildItem -Path $dataPath -Filter "*.mdf" -ErrorAction SilentlyContinue
-        if ($dbFiles) {
-            foreach ($file in $dbFiles) {
-                $acl = Get-Acl $file.FullName
-                $owner = $acl.Owner
-                $resultDetails += "$($file.Name): 소유자=$owner"
+    foreach ($candidate in @($item.FullName, $parent)) {
+        if (-not $candidate -or $checkedPaths.ContainsKey($candidate)) { continue }
+        $checkedPaths[$candidate] = $true
+        try {
+            $acl = Get-Acl -LiteralPath $candidate -ErrorAction Stop
+            $resultDetails += "${candidate}: 소유자=$($acl.Owner)"
+            foreach ($rule in $acl.Access) {
+                $resultDetails += "  $($rule.IdentityReference): $($rule.AccessControlType), $($rule.FileSystemRights), 상속=$($rule.IsInherited)"
             }
+        }
+        catch {
+            $resultDetails += "ACL 조회 실패: $candidate"
         }
     }
 }
-catch {
-    $resultDetails += "파일 권한 확인 실패: $($_.Exception.Message)"
+if ($paths.Count -eq 0) {
+    $inspection_summary = "점검 파일을 찾지 못했습니다. 실제 SQL Server 주요 파일 또는 디렉터리 경로를 인수로 지정하세요."
 }
-
-$inspection_summary = "MSSQL 주요 파일 접근 권한 점검`r`n`r`n"
-$inspection_summary += "검증 방법:`r`n"
-$inspection_summary += "1. 데이터 파일 경로:`r`n"
-$inspection_summary += "   - %PROGRAMFILES%\Microsoft SQL Server\MSSQL\Data\`r`n"
-$inspection_summary += "2. 파일 권한 확인 (icacls 명령):`r`n"
-$inspection_summary += "   icacls ""$env:ProgramFiles\Microsoft SQL Server\MSSQL\Data\*.mdf""`r`n`r`n"
-$inspection_summary += "권장 권한:`r`n"
-$inspection_summary += "- SQL Server 서비스 계정: 완전 제어`r`n"
-$inspection_summary += "- 관리자: 완전 제어`r`n"
-$inspection_summary += "- 기타 사용자: 권한 없음`r`n`r`n"
-$inspection_summary += "조치 방법:`r`n"
-$inspection_summary += "1. 파일 탐색기 > 파일 우클릭 > 속성 > 보안`r`n"
-$inspection_summary += "2. SQL Server 서비스 계정 외 권한 제거`r`n"
-$inspection_summary += "3. 상속 사용 안 함 > 명시적 권한만 부여`r`n`r`n"
-$inspection_summary += "검증 결과:`r`n"
-$inspection_summary += ($resultDetails -join "`r`n")
-
-$commandExecuted = "Get-Acl ""$env:ProgramFiles\Microsoft SQL Server\MSSQL\Data\*.mdf"" | Format-List"
 $command_result = $resultDetails -join "`n"
-
-$diagnosis_result = "MANUAL"
-$status = "수동진단"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

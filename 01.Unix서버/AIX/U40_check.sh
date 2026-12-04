@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -46,122 +45,12 @@ GUIDELINE_REMEDIATION="NFS 서비스를 사용하지 않는 경우 서비스 중
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_nfs_access.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_unix_nfs_access AIX /etc/exports
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # NFS 접근 통제 확인
-    local nfs_installed=false
-    local is_secure=true
-    local issues=()
-    local exports_info=""
-
-    # 1) NFS 서비스 설치 확인
-    if [ -f /etc/exports ]; then
-        nfs_installed=true
-        exports_info="NFS exports 파일 존재\\n\\n"
-
-        # exports 파일 내용 확인
-        if [ -s /etc/exports ]; then
-            exports_info="${exports_info}$(cat /etc/exports)\\n\\n"
-
-            # 각 exports 라인 확인
-            while IFS= read -r line; do
-                # 주석和无용行 무시
-                [[ "$line" =~ ^#.*$ ]] && continue
-                [[ -z "$line" ]] && continue
-
-                # 취약한 옵션 확인
-                if ! echo "$line" | grep -q "ro"; then
-                    if echo "$line" | grep -q "rw"; then
-                        is_secure=false
-                        issues+=("쓰기 권한(rw) 허용됨: $line")
-                    fi
-                fi
-
-                # root_squash 확인 (없으면 취약)
-                if ! echo "$line" | grep -q "root_squash"; then
-                    if echo "$line" | grep -q "no_root_squash"; then
-                        is_secure=false
-                        issues+=("root 권한 승급 가능(no_root_squash): $line")
-                    else
-                        # 기본값은 root_squash지만 명시적인 것이 좋음
-                        issues+=("root_squash 옵션 미명시: $line")
-                    fi
-                fi
-
-                # sync 확인
-                if ! echo "$line" | grep -q "sync"; then
-                    if echo "$line" | grep -q "async"; then
-                        issues+=("비동기 모드(async) 사용: $line")
-                    fi
-                fi
-
-                # insecure 옵션 확인 (1024 이상 포트 허용)
-                if echo "$line" | grep -q "insecure"; then
-                    is_secure=false
-                    issues+=("insecure 옵션 사용: $line")
-                fi
-            done < /etc/exports || true
-        else
-            exports_info="${exports_info}exports 파일이 비어있음 (안전)\\n"
-        fi
-    fi
-
-    # 2) NFS 서비스 실행 확인
-    if lssrc -s nfs-server 2>/dev/null | grep -q "active" &>/dev/null || lssrc -s nfs-kernel-server 2>/dev/null | grep -q "active" &>/dev/null; then
-        nfs_installed=true
-        exports_info="${exports_info}NFS 서비스 실행 중\\n"
-    fi
-
-    # 3) 포트 확인 (NFS: 2049, mountd: 20048)
-    if command -v ss &>/dev/null; then
-        local nfs_port=$(ss -tuln | grep -E ":2049 |:20048 " || echo "")
-        if [ -n "$nfs_port" ]; then
-            nfs_installed=true
-            exports_info="${exports_info}NFS 포트 활성화 (2049/20048)\\n"
-        fi
-    fi
-
-    # 최종 판정
-    if [ "$nfs_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="NFS 서비스 미사용"
-        local lssrc_out=$(lssrc -s nfs-server nfs-kernel-server 2>/dev/null || echo "NFS services not found")
-        local ss_out=$(ss -tuln | grep -E ':2049|:20048' 2>/dev/null || echo "NFS ports not listening")
-        command_result="[Command: lssrc -s nfs-server]${newline}${lssrc_out}${newline}${newline}[Command: ss -tuln | grep NFS ports]${newline}${ss_out}"
-        command_executed="lssrc -s nfs-server 2>/dev/null | grep -q "active" nfs-kernel-server; ss -tuln | grep -E ':2049|:20048'"
-    elif [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="NFS 접근 통제 적절히 설정됨"
-        command_result="${exports_info}"
-        command_executed="cat /etc/exports; lssrc -s nfs-server" 2>/dev/null | grep -q "active"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="NFS 접근 통제 미흡: ${issues[*]}"
-        local cat_exports=$(cat /etc/exports 2>/dev/null || echo "File not readable")
-        local exportfs_out=$(exportfs -v 2>/dev/null || echo "exportfs failed")
-        command_result="[Command: cat /etc/exports]${newline}${cat_exports}${newline}${newline}[Command: exportfs -v]${newline}${exportfs_out}"
-        command_executed="cat /etc/exports; exportfs -v 2>/dev/null"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -10,8 +10,8 @@
 # @Category    : Unix Server
 # @Platform    : Debian
 # @Severity    : 상
-# @Title       : r 계열 서비스 비활성화
-# @Description : rsh, rlogin, rexec 서비스 비활성화 확인
+# @Title       : NIS, NIS+ 점검
+# @Description : NIS 데몬 실행 상태와 NSS 설정 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -31,7 +31,7 @@ source "${LIB_DIR}/metadata_parser.sh"
 
 
 ITEM_ID="U-43"
-ITEM_NAME="r 계열 서비스 비활성화"
+ITEM_NAME="NIS, NIS+ 점검"
 SEVERITY="상"
 
 # 가이드라인 정보
@@ -47,110 +47,51 @@ GUIDELINE_REMEDIATION="NIS 관련 서비스 비활성화 설정"
 
 # 진단 수행
 diagnose() {
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="NIS 사용 여부를 모두 확인할 수 없습니다."
+    local command_result="" command_executed="NIS 데몬과 systemd 상태, NSS 및 yp.conf 조회"
+    local active=0 enabled=0 nisplus=0 nss="" yp_config=0 process_file process_name svc
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # rsh, rlogin, rexec 서비스 상태 확인
-
-    local is_secure=true
-    local service_status=""
-    local active_services=()
-
-    # 확인할 r 계열 서비스 목록
-    local r_services=("rsh" "rlogin" "rexec")
-
-    for service in "${r_services[@]}"; do
-        # systemd로 서비스 상태 확인
-        if systemctl list-unit-files | grep -q "^${service}.service"; then
-            local state=$(systemctl is-active "$service" 2>/dev/null || echo "unknown")
-            local enabled=$(systemctl is-enabled "$service" 2>/dev/null || echo "unknown")
-
-            if [ "$state" = "active" ]; then
-                is_secure=false
-                active_services+=("${service} (active)")
+    for svc in ypbind.service ypserv.service yppasswdd.service ypxfrd.service; do
+        if systemctl is-active --quiet "$svc" 2>/dev/null; then active=1; fi
+        if systemctl is-enabled --quiet "$svc" 2>/dev/null; then enabled=1; fi
+    done
+    if [[ -r /proc/self/comm ]]; then
+        for process_file in /proc/[0-9]*/comm; do
+            if { read -r process_name <"$process_file"; } 2>/dev/null; then
+                case "$process_name" in
+                    ypbind|ypserv|rpc.yppasswdd|rpc.ypxfrd|ypxfrd) active=1 ;;
+                    rpc.nisd|nisd) nisplus=1 ;;
+                esac
             fi
-
-            service_status="${service_status}${service}: ${state} (${enabled})${newline}"
-        elif command -v service &>/dev/null; then
-            # service 명령어로 확인
-            local state=$(service "$service" status 2>&1 | grep -E "running|active" || echo "")
-            if [ -n "$state" ]; then
-                is_secure=false
-                active_services+=("${service} (active)")
-            fi
-            service_status="${service_status}${service}: $([ -n "$state" ] && echo "active" || echo "inactive/not installed")${newline}"
-        fi
-    done || true
-
-    # xinetd 기반 서비스 확인 (rsh, rlogin, rexec)
-    if [ -f /etc/xinetd.d/rsh ] || [ -f /etc/xinetd.d/rlogin ] || [ -f /etc/xinetd.d/rexec ]; then
-        for xinetd_service in rsh rlogin rexec; do
-            local xinetd_file="/etc/xinetd.d/${xinetd_service}"
-            if [ -f "$xinetd_file" ]; then
-                local disabled=$(grep -E "^disable" "$xinetd_file" | awk '{print $2}')
-                if [ "$disabled" = "no" ]; then
-                    is_secure=false
-                    active_services+=("${xinetd_service} (xinetd enabled)")
-                    service_status="${service_status}${xinetd_service}: xinetd로 활성화됨${newline}"
-                else
-                    service_status="${service_status}${xinetd_service}: xinetd로 비활성화됨${newline}"
-                fi
-            fi
-        done || true
+        done
     fi
-
-    # /etc/inetd.conf 확인 (레거시 시스템)
-    if [ -f /etc/inetd.conf ]; then
-        local inetd_r=$(grep -E "^(rsh|rlogin|rexec)" /etc/inetd.conf || echo "")
-        if [ -n "$inetd_r" ]; then
-            is_secure=false
-            active_services+=("r services in inetd.conf")
-            service_status="${service_status}r 계열 서비스: inetd.conf에서 활성화됨${newline}"
+    nss="$(awk '
+        { sub(/#.*/, ""); sub(/^[^:]*:/, "") }
+        { for (i=1; i<=NF; i++) if ($i == "nis") sources++ }
+        END { print sources+0 }
+    ' /etc/nsswitch.conf 2>/dev/null)" || nss=""
+    if [[ -e /etc/yp.conf || -L /etc/yp.conf ]]; then
+        if [[ -f /etc/yp.conf ]]; then
+            yp_config="$(awk '{ sub(/#.*/, "") } NF { n++ } END { print n+0 }' /etc/yp.conf 2>/dev/null)" || yp_config=""
+        else
+            yp_config=""
         fi
     fi
-
-    # 포트 확인 (rsh: 514, rlogin: 513, rexec: 512)
-    if command -v ss &>/dev/null; then
-        local rsh_port=$(ss -tuln | grep -E ":514 " || echo "")
-        local rlogin_port=$(ss -tuln | grep -E ":513 " || echo "")
-        local rexec_port=$(ss -tuln | grep -E ":512 " || echo "")
-
-        if [ -n "$rsh_port" ] || [ -n "$rlogin_port" ] || [ -n "$rexec_port" ]; then
-            is_secure=false
-            service_status="${service_status}r 계열 포트 활성화 감지${newline}"
-        fi
-    fi
-
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="r 계열 서비스 비활성화됨"
-        command_result="${service_status}"
-        command_executed="systemctl is-active rsh rlogin rexec; cat /etc/xinetd.d/rsh /etc/xinetd.d/rlogin /etc/xinetd.d/rexec 2>/dev/null"
-    else
+    command_result="NIS 데몬 실행 근거 ${active}, 기동 등록 근거 ${enabled}, NIS+ 실행 근거 ${nisplus}, NSS nis 항목 ${nss:-조회 불가}, yp.conf 설정 ${yp_config:-조회 불가}"
+    if (( active > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
-        inspection_summary="r 계열 서비스 활성화됨: ${active_services[*]}"
-        command_result="${service_status}"
-        command_executed="systemctl is-active rsh rlogin rexec; cat /etc/xinetd.d/rsh /etc/xinetd.d/rlogin /etc/xinetd.d/rexec 2>/dev/null"
+        inspection_summary="NIS 데몬이 실행 중입니다."
+    elif [[ -r /proc/self/comm && "$nss" == 0 && "$yp_config" == 0 && "$enabled" == 0 ]]; then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="확인한 범위에서 NIS 실행 또는 활성 설정을 찾지 못했습니다."
+    elif [[ "$enabled" == 1 || "$nss" =~ ^[1-9][0-9]*$ || "$yp_config" =~ ^[1-9][0-9]*$ ]]; then
+        inspection_summary="NIS 기동 또는 클라이언트 설정이 있습니다. 실제 연결 및 사용 여부를 확인하세요."
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -1,0 +1,47 @@
+#!/bin/bash
+# KISA CIIP 2026 | JEUS | WEB-12 | 웹 별칭 제한
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/result_manager.sh"
+
+ITEM_ID="WEB-12"
+ITEM_NAME="웹 서비스 링크 사용 금지"
+GUIDELINE_PURPOSE="무분별한 심볼 릭 링크, 별칭(aliases) 등을 제거하여 허용하지 않은 경로에서의 접근을 차단해 경로 검증을 우회한 시스템 파일 접근을 방지하기 위함"
+GUIDELINE_THREAT="보안상 민감한 내용이 포함되어 있는 파일이 악의적인 사용자에게 노출될 경우 침해 사고로 이어질 위험이 존재함 접근을 허용한 웹 디렉터리 내에 서버의 다른 디렉터리나 파일들에 접근할 수 있는 심볼 릭 링크, aliases, 바로가기 등이 존재하는 경우 해당 링크를 통해 허용하지 않은 다른 디렉터리에 액세스할 수 있는 위험이 존재함"
+GUIDELINE_CRITERIA_GOOD="심볼 릭 링크,aliases, 바로가기 등의 링크 사용을 허용하지 않는 경우"
+GUIDELINE_CRITERIA_BAD="심볼 릭 링크,aliases, 바로가기 등의 링크 사용을 허용하는 경우"
+GUIDELINE_REMEDIATION="웹 서비스 링크 사용 제한 설정"
+
+# 운영 설정 파일과 서비스 루트를 함께 지정합니다. 루트마다 --document-root PATH를 사용합니다.
+if [[ $# == 0 && -n "${CIIP_JEUS_WEB_DESCRIPTOR:-}" ]]; then
+    set -- "$CIIP_JEUS_WEB_DESCRIPTOR"
+fi
+result="MANUAL"
+status="수동진단"
+summary="운영에 적용된 전체 설정 파일과 Python 3을 확인하세요."
+evidence=""
+if [[ $# -gt 0 ]] && scan="$(PYTHONDONTWRITEBYTECODE=1 python3 "${LIB_DIR}/web_aliases.py" JEUS "$@" 2>/dev/null)"; then
+    read -r result checked enabled incomplete roots links roots_incomplete <<< "$scan"
+    evidence="설정 ${checked}개, 별칭 사용 ${enabled}개, 확인 불가 ${incomplete}개. 서비스 루트 ${roots}개, 링크 ${links}개, 확인 불가 ${roots_incomplete}개"
+    case "$result" in
+        MANUAL)
+            summary="설정과 서비스 루트가 모두 포함되었는지 확인하고 발견된 링크의 실제 허용 여부를 점검하세요."
+            ;;
+        GOOD)
+            status="양호"
+            summary="제공된 운영 설정과 서비스 루트에서 별칭과 심볼릭 링크가 발견되지 않았습니다."
+            ;;
+        VULNERABLE)
+            status="취약"
+            summary="제공된 운영 설정에서 웹 경로 별칭을 확인했습니다."
+            ;;
+    esac
+fi
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    "read-only web alias configuration review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+verify_result_saved "$ITEM_ID"

@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 # Parameters
@@ -40,141 +40,57 @@ $criteria_good = 'xp_cmdshell이 비활성화되어 있거나, 활성화되어 �
 $criteria_bad = 'xp_cmdshell이 활성화되어 있고, 양호의 조건을 만족하지 않는 경우'
 $remediation = 'xp_cmdshell 설정 값을 0 또는 False로 설정'
 
-# 변수 초기화
 $diagnosis_result = "MANUAL"
 $status = "수동진단"
-$inspection_summary = ""
+$inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
-$commandExecuted = ""
-$resultDetails = @()
+$commandExecuted = "Get-Service (SQL Server Database Engine)"
 
-# SQL Server 모듈 로드
-try {
-    Import-Module SqlServer -ErrorAction SilentlyContinue
-}
-catch {
-    # SqlServer 모듈이 없으면 sqlcmd 사용
-}
-
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
-
-if (-not $mssqlService) {
-    $diagnosis_result = "MANUAL"
-    $status = "수동진단"
-    $inspection_summary = "MSSQL 서비스 미실행 (서비스 시작 후 수동 확인 필요)"
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결
-$serverName = $env:COMPUTERNAME
-$connectionSuccess = $false
-
-try {
-    $testQuery = "SELECT 1"
-    $result = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $testQuery -ErrorAction SilentlyContinue
-    if ($result) {
-        $connectionSuccess = $true
-    }
-}
-catch {
-    $connectionSuccess = $false
-}
-
-if ($connectionSuccess) {
-    # 1. xp_cmdshell 활성화 상태 확인
-    try {
-        $configQuery = "EXEC sp_configure 'show advanced options', 1; RECONFIGURE; EXEC sp_configure 'xp_cmdshell';"
-        $configResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $configQuery -ErrorAction SilentlyContinue
-
-        if ($configResult) {
-            $runValue = $configResult.run_value
-            $configValue = $configResult.config_value
-            $resultDetails += "xp_cmdshell run_value: $runValue"
-            $resultDetails += "xp_cmdshell config_value: $configValue"
-
-            if ($runValue -eq 1) {
-                $resultDetails += "xp_cmdshell이 활성화되어 있음 (취약)"
-                $diagnosis_result = "VULNERABLE"
-                $status = "취약"
-            }
-            else {
-                $resultDetails += "xp_cmdshell이 비활성화되어 있음 (양호)"
-                $diagnosis_result = "GOOD"
-                $status = "양호"
-            }
-        }
-    }
-    catch {
-        $resultDetails += "xp_cmdshell 설정 확인 실패: $($_.Exception.Message)"
-    }
-
-    # 2. xp_cmdshell 실행 권한 확인
-    try {
-        $permQuery = @"
-SELECT dp.name AS UserName, dp.type_desc AS UserType
-FROM sys.database_permissions pe
-JOIN sys.database_principals dp ON pe.grantee_principal_id = dp.principal_id
-JOIN sys.objects obj ON pe.major_id = obj.object_id
-WHERE obj.name = 'xp_cmdshell'
-  AND pe.permission_name = 'EXECUTE'
-  AND dp.name NOT IN ('public')
+$query = @"
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+    SELECT CONVERT(int, value_in_use) AS Enabled,
+        CASE WHEN EXISTS (
+            SELECT 1 FROM sys.database_permissions
+            WHERE class = 1 AND major_id = OBJECT_ID(N'sys.xp_cmdshell')
+                AND grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public')
+                AND permission_name = 'EXECUTE' AND state IN ('G','W')
+        ) THEN 1 ELSE 0 END AS PublicExecute
+    FROM sys.configurations WHERE name = 'xp_cmdshell';
 "@
-        $permResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $permQuery -ErrorAction SilentlyContinue
 
-        if ($permResult) {
-            $resultDetails += "xp_cmdshell 실행 권한 계정:"
-            foreach ($row in $permResult) {
-                $resultDetails += "  - $($row.UserName) ($($row.UserType))"
+try {
+    $services = @(Get-Service -ErrorAction Stop | Where-Object {
+        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
+    } | Select-Object -First 2)
+    if ($services.Count -eq 1 -and $env:COMPUTERNAME) {
+        $serverName = $env:COMPUTERNAME
+        if ($services[0].Name -like 'MSSQL$*') {
+            $serverName += '\' + $services[0].Name.Substring(6)
+        }
+        $inspection_summary = "대상 인스턴스의 xp_cmdshell 실행 설정과 권한을 조회할 수 없습니다."
+        Import-Module SqlServer -ErrorAction SilentlyContinue
+        $commandExecuted = "read-only SQL Server configuration and public grant"
+        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $query -ErrorAction Stop)
+        if ($rows.Count -eq 1) {
+            $row = $rows[0]
+            $state = "$($row.Enabled):$($row.PublicExecute)"
+            if ($state -match '\A[01]:[01]\z') {
+                $command_result = "xp_cmdshell 실행 설정=$($row.Enabled), public 직접 실행 권한=$($row.PublicExecute)"
+                $inspection_summary = "xp_cmdshell이 활성화되어 있습니다. 상속된 public 실행 권한과 애플리케이션 연동 계정의 sysadmin 권한을 확인하세요."
+                if ($state -like '0:*') {
+                    $diagnosis_result = "GOOD"
+                    $status = "양호"
+                    $inspection_summary = "xp_cmdshell의 실행 설정이 비활성화되어 있습니다."
+                } elseif ($state -eq '1:1') {
+                    $diagnosis_result = "VULNERABLE"
+                    $status = "취약"
+                    $inspection_summary = "xp_cmdshell이 활성화되어 있고 public에 직접 실행 권한을 부여했습니다."
+                }
             }
         }
     }
-    catch {
-        $resultDetails += "xp_cmdshell 권한 확인 실패: $($_.Exception.Message)"
-    }
 }
-
-# 최종 판정
-if ($diagnosis_result -eq "MANUAL") {
-    if (-not $connectionSuccess) {
-        $inspection_summary = "SQL Server 연결 실패 - 수동 확인 필요`r`n`r`n"
-        $inspection_summary += "검증 방법:`r`n"
-        $inspection_summary += "1. SSMS에서 새 쿼리 실행:`r`n"
-        $inspection_summary += "   EXEC sp_configure 'show advanced options', 1; RECONFIGURE;`r`n"
-        $inspection_summary += "   EXEC sp_configure 'xp_cmdshell';`r`n"
-        $inspection_summary += "2. run_value가 0이면 양호, 1이면 취약`r`n`r`n"
-        $inspection_summary += "조치 방법:`r`n"
-        $inspection_summary += "   EXEC sp_configure 'xp_cmdshell', 0; RECONFIGURE;"
-        $command_result = "연결 실패: Server=$serverName"
-    }
-}
-else {
-    $inspection_summary = "MSSQL xp_cmdshell 사용 제한 점검`r`n`r`n"
-    $inspection_summary += "검증 결과:`r`n"
-    $inspection_summary += ($resultDetails -join "`r`n")
-    $command_result = $resultDetails -join "`n"
-}
-
-$commandExecuted = "EXEC sp_configure 'show advanced options', 1; RECONFIGURE; EXEC sp_configure 'xp_cmdshell';"
+catch { }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

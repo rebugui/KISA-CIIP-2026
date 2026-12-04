@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_login_banner.sh"
 
 
 ITEM_ID="U-62"
@@ -49,104 +49,9 @@ GUIDELINE_REMEDIATION="Telnet,FTP,SMTP,DNS 서비스를 사용하는 경우 설�
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_login_banner Solaris /etc
 
-    # 진단 로직 구현
-    # 로그인 시 경고 메시지 설정 확인
-
-    local issue_file=""
-    local issue_net_file=""
-    local has_warning=false
-    local warning_details=""
-    local raw_output=""
-
-    # 1) /etc/issue 파일 확인 (로컬 로그인 시 경고 메시지)
-    if [ -f /etc/issue ]; then
-        local issue_content=$(cat /etc/issue 2>/dev/null)
-        if [ -n "$issue_content" ]; then
-            # 경고 메시지 키워드 확인
-            if echo "$issue_content" | grep -qiE "warning|unauthorized|access|prohibited|경고|무단|접속금지"; then
-                has_warning=true
-                issue_file="존재함 (경고 메시지 포함)"
-            else
-                issue_file="존재함 (경고 메시지 없음)"
-            fi
-        else
-            issue_file="비어있음"
-        fi
-    else
-        issue_file="없음"
-    fi
-
-    # 2) /etc/issue.net 파일 확인 (원격 SSH 로그인 시 경고 메시지)
-    if [ -f /etc/issue.net ]; then
-        local issue_net_content=$(cat /etc/issue.net 2>/dev/null)
-        if [ -n "$issue_net_content" ]; then
-            # 경고 메시지 키워드 확인
-            if echo "$issue_net_content" | grep -qiE "warning|unauthorized|access|prohibited|경고|무단|접속금지"; then
-                has_warning=true
-                issue_net_file="존재함 (경고 메시지 포함)"
-            else
-                issue_net_file="존재함 (경고 메시지 없음)"
-            fi
-        else
-            issue_net_file="비어있음"
-        fi
-    else
-        issue_net_file="없음"
-    fi
-
-    # 3) SSH Banner 설정 확인 (SSH를 통한 로그인 시)
-    local ssh_banner=""
-    if [ -f /etc/ssh/sshd_config ]; then
-        ssh_banner=$(grep -E "^[\s]*Banner" /etc/ssh/sshd_config 2>/dev/null | grep -v "^#" | awk '{print $2}')
-        if [ -n "$ssh_banner" ]; then
-            if [ -f "$ssh_banner" ]; then
-                has_warning=true
-                ssh_banner="설정됨 (${ssh_banner})"
-            else
-                ssh_banner="설정됨 (파일 없음: ${ssh_banner})"
-            fi
-        else
-            ssh_banner="설정 안됨"
-        fi
-    fi
-
-    # Capture raw command output
-    raw_output=$(echo "=== /etc/issue ===" && cat /etc/issue 2>/dev/null && echo -e "\n=== /etc/issue.net ===" && cat /etc/issue.net 2>/dev/null && echo -e "\n=== SSH Banner ===" && grep -E "^[\s]*Banner" /etc/ssh/sshd_config 2>/dev/null | grep -v "^#" || echo "No banner configured")
-
-    # 최종 판정
-    if [ "$has_warning" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        warning_details="/etc/issue: ${issue_file}, /etc/issue.net: ${issue_net_file}"
-        [ -n "$ssh_banner" ] && warning_details="${warning_details}, SSH Banner: ${ssh_banner}"
-        inspection_summary="로그인 경고 메시지가 설정됨: ${warning_details}"
-        command_result="${raw_output}"
-        command_executed="cat /etc/issue /etc/issue.net 2>/dev/null; grep '^Banner' /etc/ssh/sshd_config 2>/dev/null"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        warning_details="/etc/issue: ${issue_file}, /etc/issue.net: ${issue_net_file}"
-        [ -n "$ssh_banner" ] && warning_details="${warning_details}, SSH Banner: ${ssh_banner}"
-        inspection_summary="로그인 경고 메시지가 설정되지 않음: ${warning_details}"
-        command_result="${raw_output}"
-        command_executed="cat /etc/issue /etc/issue.net 2>/dev/null; grep '^Banner' /etc/ssh/sshd_config 2>/dev/null"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

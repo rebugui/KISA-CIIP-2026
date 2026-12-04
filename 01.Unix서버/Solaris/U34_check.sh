@@ -10,8 +10,8 @@
 # @Category    : Unix Server
 # @Platform    : Solaris (Oracle)
 # @Severity    : 상
-# @Title       : 로그온 시도 횟수 제한
-# @Description : faillock 설정 확인 deny <= 5
+# @Title       : Finger 서비스 비활성화
+# @Description : Finger 서비스의 비활성화 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -23,15 +23,15 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_inet_services.sh"
 
 
 ITEM_ID="U-34"
-ITEM_NAME="로그온 시도 횟수 제한"
+ITEM_NAME="Finger 서비스 비활성화"
 SEVERITY="상"
 
 # 가이드라인 정보
@@ -49,88 +49,9 @@ GUIDELINE_REMEDIATION="Finger 서비스 비활성화 설정"
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_inet_services Solaris finger /etc/inetd.conf
 
-    # 진단 로직 구현
-    # Solaris: /etc/default/passwd에서 RETRIES 확인
-
-    local is_secure=false
-    local config_details=""
-    local deny_value=""
-
-    # Solaris: /etc/default/passwd에서 RETRIES 설정 확인
-    if [ -f /etc/default/passwd ]; then
-        local retries_setting=$(grep "^RETRIES=" /etc/default/passwd | awk -F= '{print $2}' | tr -d ' ')
-        if [ -n "$retries_setting" ]; then
-            deny_value=$retries_setting
-            if [ "$deny_value" -le 5 ]; then
-                is_secure=true
-            fi
-            config_details="/etc/default/passwd: RETRIES=${deny_value}"
-        else
-            # 기본값 확인 (Solaris는 보통 3-5회)
-            deny_value="3"
-            config_details="/etc/default/passwd: 기본값 RETRIES=3 (설정 없음)"
-            is_secure=true
-        fi
-    else
-        # PAM 폴백 (Solaris는 PAM도 지원)
-        local pam_files=(
-            "/etc/pam.d/common-auth"
-            "/etc/pam.d/system-auth"
-            "/etc/pam.d/login"
-        )
-
-        for pam_file in "${pam_files[@]}"; do
-            if [ -f "$pam_file" ]; then
-                if grep -q "pam_faillock.so" "$pam_file"; then
-                    deny_value=$(grep "pam_faillock.so" "$pam_file" | grep -oP 'deny=\K[0-9]+' | head -1)
-                    if [ -n "$deny_value" ]; then
-                        if [ "$deny_value" -le 5 ]; then
-                            is_secure=true
-                        fi
-                        config_details="pam_faillock.so: deny=${deny_value}"
-                    fi
-                    break
-                fi
-            fi
-        done || true
-    fi
-
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="로그온 시도 횟수 제한 적절히 설정됨 (RETRIES=${deny_value} <= 5)"
-        command_result="${config_details}"
-        command_executed="grep '^RETRIES' /etc/default/passwd; grep pam_faillock.so /etc/pam.d/common-auth"
-    elif [ -n "$deny_value" ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="로그온 시도 횟수 제한 설정됨但 임계값 초과 (RETRIES=${deny_value} > 5)"
-        command_result="${config_details}"
-        command_executed="grep '^RETRIES' /etc/default/passwd"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="로그온 시도 횟수 제한 미설정"
-        command_result="RETRIES setting not found"
-        command_executed="ls -la /etc/default/passwd 2>/dev/null; grep pam_faillock.so /etc/pam.d/common-auth"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

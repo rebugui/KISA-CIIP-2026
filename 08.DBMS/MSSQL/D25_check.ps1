@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 # Parameters
@@ -34,115 +34,56 @@ if (-not (Test-RunallMode)) {
 }
 
 # GUIDELINE 정보
-$purpose = '안전한 버전의 데이터 베이스를 사용하여 알려진 보안 취약점으로 인한 공격을 차단하기 위함'
+$purpose = '안전한 버전의 데이터베이스를 사용하여 알려진 보안 취약점으로 인한 공격을 차단하기 위함'
 $threat = '안전하지 않은 버전을 사용할 경우, 알려진 보안 취약점을 통해 시스템에 침투하거나 데이터의 탈취, 악성 코드 감염 및 서비스 중단 등의 보안 사고를 초래할 위험이 존재함'
 $criteria_good = '보안 패치가 적용된 버전을 사용하는 경우'
 $criteria_bad = '보안 패치가 적용되지 않는 버전을 사용하는 경우'
 $remediation = '보안 패치가 적용된 버전으로 업데이트'
 
-# 변수 초기화
 $diagnosis_result = "MANUAL"
 $status = "수동진단"
-$inspection_summary = ""
+$inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진의 대상 인스턴스를 확인하세요."
 $command_result = ""
-$commandExecuted = ""
-$resultDetails = @()
-
-# SQL Server 모듈 로드
-try {
-    Import-Module SqlServer -ErrorAction SilentlyContinue
-}
-catch {
-    # SqlServer 모듈이 없으면 sqlcmd 사용
-}
-
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
-
-if (-not $mssqlService) {
-    $diagnosis_result = "MANUAL"
-    $status = "수동진단"
-    $inspection_summary = "MSSQL 서비스 미실행 (서비스 시작 후 수동 확인 필요)"
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결
-$serverName = $env:COMPUTERNAME
-$connectionSuccess = $false
+$commandExecuted = "Get-Service (SQL Server Database Engine)"
+$versionQuery = "SELECT SERVERPROPERTY('productversion') AS ProductVersion, SERVERPROPERTY('productlevel') AS ProductLevel, SERVERPROPERTY('edition') AS Edition;"
 
 try {
-    $testQuery = "SELECT 1"
-    $result = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $testQuery -ErrorAction SilentlyContinue
-    if ($result) {
-        $connectionSuccess = $true
-    }
-}
-catch {
-    $connectionSuccess = $false
-}
-
-if ($connectionSuccess) {
-    # 버전 확인
-    try {
-        $versionQuery = "SELECT SERVERPROPERTY('productversion') AS ProductVersion, SERVERPROPERTY('productlevel') AS ProductLevel, SERVERPROPERTY('edition') AS Edition;"
-        $versionResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $versionQuery -ErrorAction SilentlyContinue
-
-        if ($versionResult) {
-            $productVersion = $versionResult.ProductVersion
-            $productLevel = $versionResult.ProductLevel
-            $edition = $versionResult.Edition
-            $majorVersion = [int]($productVersion.Split('.')[0])
-
-            $resultDetails += "SQL Server 버전: $productVersion"
-            $resultDetails += "에디션: $edition"
-            $resultDetails += "업데이트 레벨: $productLevel"
+    $services = @(Get-Service -ErrorAction Stop | Where-Object {
+        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
+    } | Select-Object -First 2)
+    if ($services.Count -eq 1 -and $env:COMPUTERNAME) {
+        $serverName = $env:COMPUTERNAME
+        if ($services[0].Name -like 'MSSQL$*') {
+            $serverName += '\' + $services[0].Name.Substring(6)
+        }
+        $inspection_summary = "SQL Server에 연결하거나 실행 빌드를 조회할 수 없습니다."
+        Import-Module SqlServer -ErrorAction SilentlyContinue
+        $commandExecuted = $versionQuery
+        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $versionQuery -ErrorAction Stop)
+        if ($rows.Count -eq 1 -and "$($rows[0].ProductVersion)" -match '\A[0-9]+(\.[0-9]+){3}\z') {
+            $command_result = @(
+                "SQL Server 버전: $($rows[0].ProductVersion)"
+                "에디션: $($rows[0].Edition)"
+                "업데이트 레벨: $($rows[0].ProductLevel)"
+            ) -join "`n"
+            $approvedBuild = $env:CIIP_MSSQL_APPROVED_BUILD
+            $inspection_summary = "Microsoft 보안 권고를 검토하고 대상 인스턴스의 기관 승인 빌드를 CIIP_MSSQL_APPROVED_BUILD에 지정하세요."
+            if ($approvedBuild -match '\A[0-9]+(\.[0-9]+){3}\z') {
+                $command_result += "`n기관 승인 빌드: $approvedBuild"
+                if ([string]$rows[0].ProductVersion -ceq $approvedBuild) {
+                    $diagnosis_result = "GOOD"
+                    $status = "양호"
+                    $inspection_summary = "실행 빌드가 기관의 승인 빌드와 일치합니다."
+                } else {
+                    $diagnosis_result = "VULNERABLE"
+                    $status = "취약"
+                    $inspection_summary = "실행 빌드가 이 인스턴스에 지정된 기관의 승인 빌드와 일치하지 않습니다."
+                }
+            }
         }
     }
-    catch {
-        $resultDetails += "버전 확인 실패: $($_.Exception.Message)"
-    }
 }
-
-$inspection_summary = "SQL Server 보안패치 적용 확인 (수동진단 권장)`r`n`r`n"
-$inspection_summary += "검증 방법:`r`n"
-$inspection_summary += "1. 현재 버전 확인:`r`n"
-$inspection_summary += "   SELECT SERVERPROPERTY('productversion') AS ProductVersion;`r`n`r`n"
-$inspection_summary += "2. 최신 버전 확인:`r`n"
-$inspection_summary += "   - Microsoft SQL Server Downloads: https://learn.microsoft.com/en-us/sql/sql-server/sql-server-downloads`r`n"
-$inspection_summary += "   - Latest Update: https://sqlserverupdates.org/`r`n`r`n"
-$inspection_summary += "조치 방법:`r`n"
-$inspection_summary += "1. SQL Server Downloads 또는 SQL Server Updates에서 최신 CU/SP 확인`r`n"
-$inspection_summary += "2. 누적 업데이트(CU) 또는 서비스 팩(SP) 다운로드`r`n"
-$inspection_summary += "3. 테스트 환경에서 업데이트 검증`r`n"
-$inspection_summary += "4. 프로덕션 환경에 업데이트 적용`r`n"
-$inspection_summary += "5. 주기적 업데이트 (분기 1회 이상 권장)`r`n`r`n"
-$inspection_summary += "검증 결과:`r`n"
-$inspection_summary += ($resultDetails -join "`r`n")
-
-$commandExecuted = "SELECT SERVERPROPERTY('productversion') AS ProductVersion;"
-$command_result = $resultDetails -join "`n"
-
-$diagnosis_result = "MANUAL"
-$status = "수동진단"
+catch { }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

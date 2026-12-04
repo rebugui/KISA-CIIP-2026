@@ -36,7 +36,7 @@ SEVERITY="중"
 
 # 가이드라인 정보
 GUIDELINE_PURPOSE="로그 파일을 관리자만 제어할 수 있게하여 비인가자의 임의적인 파일 훼손 및 변조를 방지하기 위함"
-GUIDELINE_THREAT="로그에 대한 접근 통제가 미흡할 경우, 비인가자가 로그에서 정보를 획득하거나로 그 자체를 변조할 수 있는 위험이 존재함"
+GUIDELINE_THREAT="로그에 대한 접근 통제가 미흡할 경우, 비인가자가 로그에서 정보를 획득하거나 로그 자체를 변조할 수 있는 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="디렉터리 내 로그 파일의 소유자가 root이고, 권한이 644 이하인 경우"
 GUIDELINE_CRITERIA_BAD="디렉터리 내 로그 파일의 소유자가 root가 아니거나, 권한이 644를 초과하는 경우"
 GUIDELINE_REMEDIATION="디렉터리 내 로그 파일 소유자 및 권한 변경 설정"
@@ -46,149 +46,12 @@ GUIDELINE_REMEDIATION="디렉터리 내 로그 파일 소유자 및 권한 변�
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_log_permissions.sh"
+
 diagnose() {
+    local status inspection_summary command_result command_executed
+    audit_unix_log_permissions "/var/log"
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /var/log 디렉터리 소유자 및 권한 설정 확인
-
-    local log_dir="/var/log"
-    local is_secure=false
-    local details=""
-    local raw_output=""
-
-    # 디렉터리 존재 확인
-    if [ ! -d "$log_dir" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="/var/log 디렉터리가 존재하지 않습니다"
-        raw_output=$(ls -ld /var/log 2>&1)
-        command_result="[Command: ls -ld /var/log]${newline}${raw_output}"
-        command_executed="ls -ld /var/log"
-
-        echo ""
-      #  echo "진단 결과: ${status}"
-      # echo "판정: ${diagnosis_result}"
-      # echo "설명: ${inspection_summary}"
-        echo ""
-
-        # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-        # Run-all 모드 확인
-        save_dual_result \
-            "${ITEM_ID}" \
-            "${ITEM_NAME}" \
-            "${status}" \
-            "${diagnosis_result}" \
-            "${inspection_summary}" \
-            "${command_result}" \
-            "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" \
-            "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" \
-            "${GUIDELINE_REMEDIATION}"
-
-        # 결과 저장 확인
-        verify_result_saved "${ITEM_ID}"
-
-
-        return 0
-    fi
-
-    # Capture raw output for /var/log directory and files
-    raw_output=$(echo "=== /var/log Directory Info ===" && stat -c "%a %U %G" /var/log 2>/dev/null && echo -e "\n=== Critical Log Files ===" && ls -la /var/log/syslog /var/log/auth.log /var/log/kern.log 2>/dev/null && echo -e "\n=== World-Writable Files ===" && find /var/log -type f -perm -o+w 2>/dev/null | head -5 || echo "None found")
-
-    # 권한 및 소유자 확인
-    local perms=$(stat -c "%a" "$log_dir" 2>/dev/null || echo "000")
-    local owner=$(stat -c "%U" "$log_dir" 2>/dev/null || echo "unknown")
-    local group=$(stat -c "%G" "$log_dir" 2>/dev/null || echo "unknown")
-
-    details="권한: ${perms}, 소유자: ${owner}:${group}"
-
-    # 보안 판정 (권한 700 또는 750 (디렉토리), 소유자 root)
-    if [ "$owner" = "root" ]; then
-        if [[ "$perms" =~ ..0$ ]] || [[ "$perms" =~ ..5$ ]]; then  # Others have no write/execute (mostly) or just read/execute?
-        # Usually 755 is default for /var/log in some old systems but 750/700 is better.
-        # Guideline says 644 for files. For Dir, it implies access control.
-
-           # Check for world writable files
-           local insecure_files=$(find "$log_dir" -type f -perm -o+w 2>/dev/null | head -5)
-
-           if [ -n "$insecure_files" ]; then
-                is_secure=false
-                details="${details}, World-writable files found: ${insecure_files}..."
-           else
-                # Check specific critical logs
-                local critical_logs=("syslog" "auth.log" "kern.log" "daemon.log" "mail.log")
-                local crit_issue=false
-
-                for log in "${critical_logs[@]}"; do
-                    if [ -f "$log_dir/$log" ]; then
-                        local l_perm=$(stat -c "%a" "$log_dir/$log")
-                        local l_owner=$(stat -c "%U" "$log_dir/$log")
-
-                        # Expected: 600 or 640. 644 is arguably OK if info leakage is not critical, but guideline says <= 644.
-                        # If > 644 (e.g. 666), bad.
-
-                        if [ "$l_owner" != "root" ] && [ "$l_owner" != "syslog" ]; then
-                            # Allow syslog user owner
-                            crit_issue=true
-                            details="${details}, ${log} owner invalid ($l_owner)"
-                        fi
-
-                        # Check if group/others writable
-                        if [[ "$l_perm" =~ .2. ]] || [[ "$l_perm" =~ ..2 ]] || [[ "$l_perm" =~ .6. ]] || [[ "$l_perm" =~ ..6 ]]; then
-                             crit_issue=true
-                             details="${details}, ${log} writable by group/others ($l_perm)"
-                        fi
-                    fi
-                done || true
-
-                if [ "$crit_issue" = true ]; then
-                    is_secure=false
-                else
-                    is_secure=true
-                fi
-           fi
-        else
-            is_secure=false
-            details="${details} (디렉토리 권한 취약)"
-        fi
-    else
-        is_secure=false
-        details="${details} (디렉토리 소유자 취약)"
-    fi
-
-    command_executed="stat -c '%a %U %G' /var/log && find /var/log -type f -perm -o+w"
-
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="/var/log 디렉터리 및 주요 로그 파일 설정이 양호합니다 (${details})"
-        command_result="${raw_output}"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="/var/log 설정 미흡 (${details})"
-        command_result="${raw_output}"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

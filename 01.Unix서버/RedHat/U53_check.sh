@@ -37,96 +37,41 @@ GUIDELINE_CRITERIA_BAD="FTP 접속 배너에 노출되는 정보가 있는 경�
 GUIDELINE_REMEDIATION="FTP 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 FTP 서비스 사용 시 FTP 설정 파일을 통해 접속 배너 설정 ※ 접속 배너에 서비스 이름이나 버전 정보를 노출하지 않는 것을 권고"
 
 diagnose() {
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    local ftp_banner_issue=false
-    local banner_details=""
-    local ftp_config_files=()
-    local raw_output=""
-
-    # FTP 설정 파일 검색 (RedHat 표준 경로)
-    if [ -f /etc/vsftpd/vsftpd.conf ]; then
-        ftp_config_files+=("/etc/vsftpd/vsftpd.conf")
-    fi
-    if [ -f /etc/vsftpd.conf ]; then
-        ftp_config_files+=("/etc/vsftpd.conf")
-    fi
-    if [ -f /etc/proftpd.conf ]; then
-        ftp_config_files+=("/etc/proftpd.conf")
-    fi
-    if [ -f /etc/proftpd/proftpd.conf ]; then
-        ftp_config_files+=("/etc/proftpd/proftpd.conf")
-    fi
-
-    # 각 설정 파일에서 배너 정보 확인
-    for config_file in "${ftp_config_files[@]}"; do
-        local banner_value=""
-
-        # Capture raw grep output for each config file
-        local grep_output=$(grep -E "ftpd_banner|ServerIdent|banner_file" "$config_file" 2>/dev/null | grep -v "^#" || echo "")
-        if [ -n "$grep_output" ]; then
-            raw_output="${raw_output}[${config_file}]${newline}${grep_output}${newline}"
-        fi
-
-        # vsftpd 배너 설정 확인
-        if [[ "$config_file" == *"vsftpd"* ]]; then
-            banner_value=$(grep -E "^[\s]*ftpd_banner|^[\s]*banner_file" "$config_file" 2>/dev/null | grep -v "^#" | head -1)
-            if [ -n "$banner_value" ]; then
-                # 배너에 버전 정보가 포함되어 있는지 확인
-                if echo "$banner_value" | grep -qiE "version|vsftpd|proftpd"; then
-                    ftp_banner_issue=true
-                    banner_details="${banner_details}${config_file}: ${banner_value}, "
-                fi
-            fi
-        fi
-
-        # proftpd 배너 설정 확인
-        if [[ "$config_file" == *"proftpd"* ]]; then
-            banner_value=$(grep -E "^[\s]*ServerIdent" "$config_file" 2>/dev/null | grep -v "^#" | head -1)
-            if [ -n "$banner_value" ]; then
-                if echo "$banner_value" | grep -qiE "On|PROFTPD"; then
-                    ftp_banner_issue=true
-                    banner_details="${banner_details}${config_file}: ${banner_value}, "
-                fi
-            fi
-        fi
-    done || true
-
-    if [ "$ftp_banner_issue" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="FTP 배너에 버전/시스템 정보 노출: ${banner_details%, }"
-        command_result="${raw_output}"
-        command_executed="grep -E 'ftpd_banner|ServerIdent' /etc/vsftpd/vsftpd.conf /etc/vsftpd.conf /etc/proftpd/proftpd.conf 2>/dev/null"
-    else
-        # FTP 서비스가 설치되지 않았거나 배너가 적절하게 설정됨
-        local ftp_installed=false
-        for config_file in "${ftp_config_files[@]}"; do
-            ftp_installed=true
-            break
-        done || true
-
-        if [ "$ftp_installed" = true ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="FTP 배너 정보가 제거되거나 적절하게 설정됨"
-            command_result="${raw_output:-No banner settings found}"
-            command_executed="grep -E 'ftpd_banner|ServerIdent' /etc/vsftpd/vsftpd.conf /etc/vsftpd.conf /etc/proftpd/proftpd.conf 2>/dev/null"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실행 중인 FTP 서비스의 접속 배너에서 제품명·버전·시스템 정보가 노출되는지 확인하세요."
+    local command_result="" command_executed="FTP 기본 설정의 배너 관련 지시자 조회"
+    local file counts
+    for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
+        [[ -f "$file" ]] || continue
+        if counts="$(awk -F= '
+            /^[[:space:]]*#/ { next }
+            $1 ~ /^[[:space:]]*ftpd_banner[[:space:]]*$/ && $2 ~ /[^[:space:]]/ { banners++ }
+            $1 ~ /^[[:space:]]*banner_file[[:space:]]*$/ && $2 ~ /[^[:space:]]/ { files++ }
+            END { printf "%d:%d", banners, files }
+        ' "$file" 2>/dev/null)" &&
+           [[ "$counts" =~ ^([0-9]+):([0-9]+)$ ]]; then
+            command_result+="${file} 사용자 지정 배너 ${BASH_REMATCH[1]}건, 배너 파일 지정 ${BASH_REMATCH[2]}건"$'\n'
         else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="FTP 서비스가 설치되지 않음"
-            command_result="FTP: [not installed]"
-            command_executed="ls /etc/vsftpd/vsftpd.conf /etc/vsftpd.conf /etc/proftpd/proftpd.conf 2>/dev/null"
+            command_result+="${file} 설정 조회 불가"$'\n'
         fi
+    done
+    if [[ -f /etc/proftpd/proftpd.conf ]] &&
+       counts="$(awk '
+           tolower($1) == "serverident" {
+               mode=tolower($2)
+               if (mode == "off") disabled++
+               else if (mode == "on" && ($3 == "" || $3 ~ /^#/)) standard++
+               else if (mode == "on") custom++
+               else unknown++
+           }
+           END { printf "%d:%d:%d:%d", standard, disabled, custom, unknown }
+       ' /etc/proftpd/proftpd.conf 2>/dev/null)" &&
+       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        command_result+="ProFTPD ServerIdent 기본 On ${BASH_REMATCH[1]}건, Off ${BASH_REMATCH[2]}건, 사용자 지정 On ${BASH_REMATCH[3]}건, 추가 확인 ${BASH_REMATCH[4]}건"$'\n'
     fi
-
-    command_result=$(echo "$command_result" | tr -d '\n\r')
+    command_result="${command_result%$'\n'}"
+    command_result="${command_result:-기본 경로에서 FTP 배너 설정을 확인하지 못했습니다.}"
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

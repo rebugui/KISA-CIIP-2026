@@ -3,31 +3,36 @@
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
-# @Last Updated: 2026-04-20
+# @Last Updated: 2026-01-16
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-12
-# @Category    : UNIX > 1. 계정 관리
-# @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
-# @Severity    : (하)
-# @Title       : 세션 종료 시간 설정
-# @Description : 사용자 쉘에 대한 환경설정 파일에서 Session Timeout 설정 여부 점검
+# @Category    : Unix Server
+# @Platform    : RedHat
+# @Severity    : 하
+# @Title       : 세션 종료시간 설정
+# @Description : TMOUT 설정 확인 (/etc/profile, /etc/bash.bashrc, /etc/bashrc, /etc/profile.d/)
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
 set -euo pipefail
 
+# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
+# 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/command_validator.sh"
+source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
 
+
 ITEM_ID="U-12"
-ITEM_NAME="세션 종료 시간 설정"
-SEVERITY="(하)"
+ITEM_NAME="세션 종료시간 설정"
+SEVERITY="하"
 
 # 가이드라인 정보
 GUIDELINE_PURPOSE="사용자의 고의 또는 실수로 시스템에 계정이 접속된 상태로 방치됨을 차단하기 위함"
@@ -36,54 +41,115 @@ GUIDELINE_CRITERIA_GOOD="Session Timeout이 600초(10분)이하로 설정된 경
 GUIDELINE_CRITERIA_BAD="Session Timeout이 600초(10분)이하로 설정되지 않은 경우"
 GUIDELINE_REMEDIATION="600초(10분)동안 입력이 없는 경우 접속된 Session을 끊도록 설정"
 
+# ============================================================================
+# 진단 함수
+# ============================================================================
+
+# 진단 수행
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="세션 종료 시간이 600초 이하로 적절히 설정되어 있습니다."
-    local command_result=""
-    local command_executed="grep -iE 'TMOUT' /etc/profile /etc/bashrc /etc/profile.d/*.sh"
-
-    # 1. 실제 데이터 추출: TMOUT 변수 확인 (여러 소스 검사)
-    local tmout_val="미설정"
-    local all_sources="/etc/profile /etc/bashrc"
-    # profile.d 글로브 확장
-    for f in /etc/profile.d/*.sh; do
-        [ -f "$f" ] && all_sources="$all_sources $f"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="전역 Bash 시작 파일의 TMOUT 설정을 확인할 수 없습니다."
+    local command_result="" counts
+    local command_executed="/etc/profile, /etc/bash.bashrc, /etc/bashrc, /etc/profile.d/*.sh의 TMOUT 설정 확인"
+    local files=() file
+    for file in /etc/profile /etc/bash.bashrc /etc/bashrc /etc/profile.d/*.sh; do
+        [[ -f "$file" ]] && files+=("$file")
     done
-    for src in $all_sources; do
-        local found=$(grep -iE "^(export\s+)?TMOUT=" "$src" 2>/dev/null | head -1 | sed -E 's/^(export\s+)?TMOUT=//i' | tr -d '[:space:]' || true)
-        if [ -n "$found" ]; then
-            tmout_val="$found"
-            break
+
+    if (( ${#files[@]} )) &&
+       counts="$(awk '
+            # A literal assignment in a file with other commands may be conditional.
+            function finish_file() {
+                if (other_commands && (file_compliant || file_out_of_range))
+                    complex += file_compliant + file_out_of_range
+                else {
+                    compliant += file_compliant
+                    out_of_range += file_out_of_range
+                }
+                file_compliant = file_out_of_range = other_commands = 0
+            }
+            FNR == 1 { finish_file() }
+            /^[[:space:]]*(#|$)/ { next }
+            /^[[:blank:]]*export[[:blank:]]+TMOUT([[:blank:]]+#.*)?[[:blank:]]*$/ {
+                export_seen = 1
+                next
+            }
+            /^[[:blank:]]*((export|readonly)[[:blank:]]+)?TMOUT=[0-9]+([[:blank:]]+#.*)?[[:blank:]]*$/ {
+                value=$0
+                sub(/^.*TMOUT=/, "", value)
+                sub(/[^0-9].*$/, "", value)
+                if (value+0 >= 1 && value+0 <= 600) file_compliant++
+                else file_out_of_range++
+                next
+            }
+            /(^|[^[:alnum:]_])TMOUT([^[:alnum:]_]|$)/ { complex++ }
+            { other_commands = 1 }
+            END {
+                finish_file()
+                if (export_seen && !compliant && !out_of_range && !complex) complex++
+                printf "%d:%d:%d", compliant, out_of_range, complex
+            }
+       ' "${files[@]}" 2>/dev/null)" &&
+       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        local compliant="${BASH_REMATCH[1]}" out_of_range="${BASH_REMATCH[2]}"
+        local complex="${BASH_REMATCH[3]}"
+        command_result="전역 Bash 설정에서 1~600초 지정 ${compliant}건, 범위 밖 ${out_of_range}건, 실행 조건 확인 필요 ${complex}건"
+        if (( complex > 0 || (compliant > 0 && out_of_range > 0) )); then
+            inspection_summary="세션별 시작 파일의 실행 순서와 실제 TMOUT 적용값을 확인하세요."
+        elif (( compliant > 0 )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="확인한 전역 Bash 시작 파일에서 TMOUT이 1~600초로 설정되어 있습니다."
+        else
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="확인한 전역 Bash 시작 파일에 1~600초의 TMOUT 설정이 없습니다."
         fi
-    done
-
-    # 2. 판정 로직
-    if [ "$tmout_val" = "미설정" ] || [ "$tmout_val" -gt 600 ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="세션 종료 시간이 설정되지 않았거나 600초를 초과합니다."
     fi
 
-    # 3. command_result에 실제 TMOUT 설정값 기록
-    command_result="설정된 TMOUT 값: [ ${tmout_val} ]"
-
+    # 결과 생성
     save_dual_result \
-        "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    
+        "${ITEM_ID}" \
+        "${ITEM_NAME}" \
+        "${status}" \
+        "${diagnosis_result}" \
+        "${inspection_summary}" \
+        "${command_result}" \
+        "${command_executed}" \
+        "${GUIDELINE_PURPOSE}" \
+        "${GUIDELINE_THREAT}" \
+        "${GUIDELINE_CRITERIA_GOOD}" \
+        "${GUIDELINE_CRITERIA_BAD}" \
+        "${GUIDELINE_REMEDIATION}"
+
+    # 결과 저장 확인
     verify_result_saved "${ITEM_ID}"
+
     return 0
 }
 
+# ============================================================================
+# 메인 실행
+# ============================================================================
+
 main() {
+    # 진단 시작 표시
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    [ "$EUID" -ne 0 ] && { echo "root 권한이 필요합니다."; exit 1; }
+
+    # 디스크 공간 확인
+    check_disk_space
+
+    # 진단 수행
     diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
-    exit 0
+
+    # 진단 완료 표시
+    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
+
+    return 0
 }
 
-main "$@"
+# 스크립트 직접 실행 시에만 진단 수행
+if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+    main "$@"
+fi

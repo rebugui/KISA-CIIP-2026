@@ -21,12 +21,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
-
+source "${LIB_DIR}/mysql_catalog.sh"
 
 ITEM_ID="D-08"
 ITEM_NAME="안전한암호화알고리즘사용"
@@ -38,135 +34,46 @@ GUIDELINE_CRITERIA_GOOD="해시 알고리즘 SHA-256 이상의 암호화 알고�
 GUIDELINE_CRITERIA_BAD="해시 알고리즘 SHA-256 미만의 암호화 알고리즘을 사용하고 있는 경우"
 GUIDELINE_REMEDIATION="SHA-256 이상의 암호화 알고리즘 적용"
 
-# MySQL 연결 정보 초기화 (fallback if library not loaded)
-DB_USER="${DB_USER:-root}"
-DB_PASSWORD="${DB_PASSWORD:-}"
-DB_HOST="${DB_HOST:-localhost}"
-DB_PORT="${DB_PORT:-3306}"
-DB_ADMIN_USER="${DB_ADMIN_USER:-${DB_USER}}"
-DB_ADMIN_PASS="${DB_ADMIN_PASS:-${DB_PASSWORD}}"
-
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local query stats total strong weak unknown
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="대상 MySQL에 연결할 수 있는 계정과 mysql.user 조회 권한을 확인하세요."
+    query="
+        SELECT COUNT(*),
+               COUNT(CASE WHEN plugin IN ('caching_sha2_password','sha256_password') THEN 1 END),
+               COUNT(CASE WHEN plugin IN ('mysql_native_password','mysql_old_password') THEN 1 END)
+        FROM mysql.user
+        WHERE account_locked = 'N'
+          AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
+    "
 
-    # Initialize MySQL connection variables (only if library function exists)
-    if declare -f init_mysql_vars >/dev/null 2>&1; then
-        init_mysql_vars
-    fi
-
-    # FR-022: Check required tools (only if library function exists)
-    if declare -f check_mysql_tools >/dev/null 2>&1; then
-        if ! check_mysql_tools; then
-            if declare -f handle_missing_tools >/dev/null 2>&1; then
-                handle_missing_tools "mysql" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    if stats="$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$query" 2>/dev/null)" &&
+        [[ "$stats" =~ ^([0-9]{1,9})$'\t'([0-9]{1,9})$'\t'([0-9]{1,9})$ ]]; then
+        total=$((10#${BASH_REMATCH[1]}))
+        strong=$((10#${BASH_REMATCH[2]}))
+        weak=$((10#${BASH_REMATCH[3]}))
+        unknown=$((total - strong - weak))
+        if (( total && unknown >= 0 )); then
+            evidence="활성 계정 ${total}개, SHA-256 이상 ${strong}개, 레거시 플러그인 ${weak}개, 추가 확인 ${unknown}개"
+            if (( weak )); then
+                result="VULNERABLE"
+                status="취약"
+                summary="활성 계정에서 SHA-256 기준에 미달하는 인증 플러그인을 확인했습니다."
+            elif (( ! unknown )); then
+                result="GOOD"
+                status="양호"
+                summary="확인한 활성 계정이 모두 SHA-256 기반 인증 플러그인을 사용합니다."
+            else
+                summary="기타 인증 플러그인의 알고리즘 또는 외부 인증 방식을 확인하세요."
             fi
-            return 0
         fi
     fi
 
-    local diagnosis_result="MANUAL"
-    local status="수동진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # MySQL/MariaDB 서비스 확인 (only if library function exists)
-    if declare -f check_mysql_service >/dev/null 2>&1; then
-        if ! check_mysql_service; then
-            if declare -f handle_dbms_not_running >/dev/null 2>&1; then
-                handle_dbms_not_running "mysql" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            return 0
-        fi
-    fi
-
-    # MySQL 연결 시도 (FR-018) (only if library function exists)
-    if declare -f prompt_mysql_connection >/dev/null 2>&1; then
-        if ! prompt_mysql_connection; then
-            if declare -f handle_dbms_connection_failed >/dev/null 2>&1; then
-                handle_dbms_connection_failed "mysql" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            return 0
-        fi
-    fi
-
-    # ==========================================================================
-    # 1. 기본 인증 플러그인 확인 (SHA-256 이상)
-    # ==========================================================================
-    local auth_plugin_query="SHOW VARIABLES LIKE 'default_authentication_plugin';"
-    command_executed="mysql -e \"${auth_plugin_query}; SELECT user,host,plugin FROM mysql.user WHERE plugin IN ('mysql_native_password') AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema');\""
-    local default_plugin=$(mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e "${auth_plugin_query}" 2>/dev/null | tail -n +2 | awk '{print $2}' || echo "")
-
-    # ==========================================================================
-    # 2. 기존 사용자 인증 방식 확인
-    # ==========================================================================
-    local weak_auth_query="SELECT user, host, plugin FROM mysql.user WHERE plugin = 'mysql_native_password' AND user NOT IN ('mysql.sys', 'mysql.session', 'mysql.infoschema', 'debian-sys-maint');"
-    local weak_users=$(mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e "${weak_auth_query}" 2>/dev/null | tail -n +2 || echo "")
-
-    local details="기본 플러그인: ${default_plugin:-확인불가}"
-
-    if [ -n "$weak_users" ]; then
-        local weak_count=$(echo "$weak_users" | grep -v "^$" | wc -l)
-        details="${details}, SHA-1 인증 사용자: ${weak_count}개"
-    fi
-
-    # ==========================================================================
-    # 3. 판정
-    # ==========================================================================
-    if [ "$default_plugin" = "caching_sha2_password" ] || [ "$default_plugin" = "sha256_password" ]; then
-        # 기본 플러그인이 SHA-256 이상인 경우
-        if [ -n "$weak_users" ]; then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="기본 인증은 SHA-256이나 일부 계정이 SHA-1(mysql_native_password) 사용 중: ${details}"
-            command_result="${details}${newline}취약 계정:${newline}${weak_users}"
-        else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="모든 계정이 SHA-256 이상 해시 알고리즘 사용 중: ${details}"
-            command_result="${details}"
-        fi
-    elif [ "$default_plugin" = "mysql_native_password" ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="기본 인증 플러그인이 SHA-1(mysql_native_password)입니다. SHA-256 이상 권장: ${details}"
-        command_result="${details}"
-    else
-        # 플러그인 확인 불가 또는 알 수 없는 플러그인
-        if [ -n "$weak_users" ]; then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="SHA-1(mysql_native_password) 사용 계정 존재: ${details}"
-            command_result="${details}${newline}취약 계정:${newline}${weak_users}"
-        else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="SHA-1 미사용: ${details}"
-            command_result="${details}"
-        fi
-    fi
-
-    # Save results (only if library function exists)
-    if declare -f save_dual_result >/dev/null 2>&1; then
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    fi
-    if declare -f verify_result_saved >/dev/null 2>&1; then
-        verify_result_saved "${ITEM_ID}"
-    fi
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "read-only mysql.user authentication plugin counts" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

@@ -3,80 +3,122 @@
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
-# @Last Updated: 2026-04-20
+# @Last Updated: 2026-01-16
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-21
-# @Category    : UNIX > 2. 파일 및 디렉토리 관리
-# @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
-# @Severity    : (상)
-# @Title       : /etc/syslog.conf 파일 소유자 및 권한 설정
-# @Description : 로그 설정 파일(/etc/syslog.conf 또는 /etc/rsyslog.conf)의 소유자 및 권한 설정 점검
+# @Category    : Unix Server
+# @Platform    : RedHat
+# @Severity    : 상
+# @Title       : /etc/(r)syslog.conf 파일 소유자 및 권한 설정
+# @Description : root:root 644 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
 set -euo pipefail
 
+# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
+# 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/command_validator.sh"
+source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
 
-ITEM_ID="U-21"
-ITEM_NAME="/etc/syslog.conf 파일 소유자 및 권한 설정"
-SEVERITY="(상)"
 
-# 가이드라인 정보 (PDF 가이드 내용 반영)
+ITEM_ID="U-21"
+ITEM_NAME="/etc/(r)syslog.conf 파일 소유자 및 권한 설정"
+SEVERITY="상"
+
+# 가이드라인 정보
 GUIDELINE_PURPOSE="/etc/(r)syslog.conf 파일의 권한 적절성을 점검하여, 비인가자의 임의적인 /etc/(r)syslog.conf 파일 변조를 방지하기 위함"
 GUIDELINE_THREAT="/etc/(r)syslog.conf 파일의 설정 내용을 참조하여 로그의 저장 위치가 노출되며 로그를 기록하지 않도록 설정하거나 대량의 로그를 기록하게하여 시스템과 부하를 유도할 수 있는 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="/etc/(r)syslog.conf 파일의 소유자가 root(또는 bin, sys)이고, 권한이 640 이하인 경우"
 GUIDELINE_CRITERIA_BAD="/etc/(r)syslog.conf 파일의 소유자가 root(또는 bin, sys)가 아니거나, 권한이 640 이하가 아닌 경우"
 GUIDELINE_REMEDIATION="/etc/(r)syslog.conf 파일 소유자 및 권한 변경 설정"
 
+# ============================================================================
+# 진단 함수
+# ============================================================================
+
+# 진단 수행
+source "${LIB_DIR}/linux_file_permissions.sh"
+
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="로그 설정 파일의 소유자 및 권한 설정이 적절합니다."
-    local command_result=""
-    local command_executed="ls -l /etc/syslog.conf /etc/rsyslog.conf"
+    local status="" inspection_summary="" command_result="" command_executed=""
+    local file evidence="" checked=0 failed=0 unknown=0
+    for file in /etc/syslog.conf /etc/rsyslog.conf; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        audit_linux_root_file "$file" 0640 true
+        case "$diagnosis_result" in
+            GOOD) checked=$((checked + 1)) ;;
+            VULNERABLE) checked=$((checked + 1)); failed=$((failed + 1)) ;;
+            *) unknown=$((unknown + 1)) ;;
+        esac
+        evidence+="${command_result:-$file 조회 불가}"$'\n'
+    done
 
-    # 1. 실제 데이터 추출 (OS에 따라 syslog.conf 또는 rsyslog.conf 사용)
-    local target="/etc/rsyslog.conf"
-    [ ! -f "$target" ] && target="/etc/syslog.conf"
-
-    if [ -f "$target" ]; then
-        local owner=$(stat -c "%U" "$target")
-        local perm=$(stat -c "%a" "$target")
-        local ls_out=$(ls -l "$target")
-
-        # 2. 판정 로직: 소유자 root 및 권한 640 이하
-        if [ "$owner" != "root" ] || [ "$perm" -gt 640 ]; then
-            status="취약"
-            diagnosis_result="VULNERABLE"
-            inspection_summary="로그 설정 파일의 소유자 또는 권한 설정이 부적절합니다."
-        fi
-        command_result="설정 현황: [ ${ls_out} ]"
-    else
-        command_result="로그 설정 파일(/etc/syslog.conf 또는 rsyslog.conf)이 존재하지 않습니다."
+    diagnosis_result="MANUAL"
+    status="수동진단"
+    inspection_summary="기본 경로의 설정 파일을 확인할 수 없습니다. syslog 및 rsyslog 사용 여부와 실제 설정 경로를 확인하세요."
+    command_executed="stat -L -c '%u:%a:%U' /etc/syslog.conf /etc/rsyslog.conf"
+    command_result="${evidence%$'\n'}"
+    if (( failed > 0 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="root·bin·sys 소유 또는 0640 권한 기준을 충족하지 않는 설정 파일이 있습니다."
+    elif (( checked > 0 && unknown == 0 )); then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="확인한 기본 경로의 syslog 및 rsyslog 설정 파일이 소유자와 권한 기준을 충족합니다."
     fi
 
     save_dual_result \
-        "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    
+        "${ITEM_ID}" \
+        "${ITEM_NAME}" \
+        "${status}" \
+        "${diagnosis_result}" \
+        "${inspection_summary}" \
+        "${command_result}" \
+        "${command_executed}" \
+        "${GUIDELINE_PURPOSE}" \
+        "${GUIDELINE_THREAT}" \
+        "${GUIDELINE_CRITERIA_GOOD}" \
+        "${GUIDELINE_CRITERIA_BAD}" \
+        "${GUIDELINE_REMEDIATION}"
+
+    # 결과 저장 확인
+    verify_result_saved "${ITEM_ID}"
+
+
     return 0
 }
 
+# ============================================================================
+# 메인 실행
+# ============================================================================
+
 main() {
+    # 진단 시작 표시
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    [ "$EUID" -ne 0 ] && exit 1
+
+    # 디스크 공간 확인
+    check_disk_space
+
+    # 진단 수행
     diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
+
+    # 진단 완료 표시
+    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
+
+    return 0
 }
 
-main "$@"
+# 스크립트 직접 실행 시에만 진단 수행
+if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+    main "$@"
+fi

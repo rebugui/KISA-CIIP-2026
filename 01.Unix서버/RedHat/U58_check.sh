@@ -36,85 +36,58 @@ GUIDELINE_CRITERIA_BAD="SNMP 서비스를 사용하는 경우"
 GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="SNMP 서비스가 비활성화되어 있습니다."
+    diagnosis_result="unknown"
+    local status="미진단"
+    local inspection_summary=""
     local command_result=""
-    local command_executed="systemctl is-active snmpd; ss -tuln | grep ':161 '; rpm -qa | grep net-snmp"
+    local units=(snmpd.service snmptrapd.service net-snmp.service)
+    local unit proc_stat proc_line process_name process_state
+    local readable_processes=0
+    local command_executed="systemctl is-active (SNMP units); /proc/<pid>/stat"
 
-    local snmp_running=false
-    local details=""
-
-    # ==========================================================================
-    # 1. systemd 서비스 확인
-    # ==========================================================================
     if command -v systemctl >/dev/null 2>&1; then
-        if systemctl is-active --quiet snmpd 2>/dev/null; then
-            snmp_running=true
-            local is_enabled=$(systemctl is-enabled snmpd 2>/dev/null || echo "unknown")
-            details="${details}snmpd: active (enabled: ${is_enabled}). "
-        fi
-    fi
-
-    # ==========================================================================
-    # 2. 프로세스 확인 (백업)
-    # ==========================================================================
-    if [ "$snmp_running" = false ]; then
-        local snmp_ps=$(ps aux 2>/dev/null | grep -E "snmpd" | grep -v grep || true)
-        if [ -n "$snmp_ps" ]; then
-            snmp_running=true
-            details="${details}snmpd 프로세스 실행 중. "
-        fi
-    fi
-
-    # ==========================================================================
-    # 3. 포트 161 listening 확인
-    # ==========================================================================
-    if [ "$snmp_running" = false ]; then
-        if command -v ss >/dev/null 2>&1; then
-            if ss -tuln 2>/dev/null | grep -q ":161 "; then
-                snmp_running=true
-                details="${details}포트 161 listening. "
+        for unit in "${units[@]}"; do
+            if systemctl is-active --quiet "$unit" 2>/dev/null; then
+                command_result="${command_result:+$command_result, }$unit: active"
             fi
-        elif command -v netstat >/dev/null 2>&1; then
-            if netstat -tuln 2>/dev/null | grep -q ":161 "; then
-                snmp_running=true
-                details="${details}포트 161 listening. "
-            fi
-        fi
+        done
     fi
 
-    # ==========================================================================
-    # 4. net-snmp 패키지 설치 확인 (보조 정보)
-    # ==========================================================================
-    local snmp_installed=""
-    if command -v rpm >/dev/null 2>&1; then
-        if rpm -qa 2>/dev/null | grep -q "net-snmp"; then
-            snmp_installed="net-snmp 패키지 설치됨"
+    for proc_stat in /proc/[0-9]*/stat; do
+        if ! { IFS= read -r proc_line < "$proc_stat"; } 2>/dev/null; then
+            continue
         fi
-    fi
+        readable_processes=$((readable_processes + 1))
+        # The final closing parenthesis separates comm from the process state.
+        process_state=${proc_line##*) }
+        process_name=${proc_line%)*}
+        process_name=${process_name#*(}
+        case "$process_state" in
+            Z\ *|X\ *) continue ;;
+        esac
+        case "$process_name" in
+            snmpd|snmptrapd)
+                command_result="${command_result:+$command_result, }실행 프로세스: $process_name"
+                break
+                ;;
+        esac
+    done
 
-    # ==========================================================================
-    # 5. 판정
-    # ==========================================================================
-    if [ "$snmp_running" = true ]; then
-        status="취약"
+    if [[ -n "$command_result" ]]; then
         diagnosis_result="VULNERABLE"
-        inspection_summary="SNMP 서비스가 활성화되어 있습니다. ${details}${snmp_installed:+(${snmp_installed})}"
-        command_result="${details}${snmp_installed:+, ${snmp_installed}}"
-    else
-        status="양호"
+        status="취약"
+        inspection_summary="SNMP 서비스가 실행 중입니다. 업무상 필요한 경우 운영 목적과 보호 설정을 확인하세요."
+    elif [[ $readable_processes -gt 0 && $EUID -eq 0 ]]; then
         diagnosis_result="GOOD"
-        if [ -n "$snmp_installed" ]; then
-            inspection_summary="SNMP 서비스는 비활성화되어 있으나 패키지는 설치됨 (${snmp_installed})"
-            command_result="SNMP Service: [inactive], Package: [installed]"
-        else
-            inspection_summary="SNMP 서비스가 설치되어 있지 않거나 비활성화됨"
-            command_result="SNMP Service: [inactive or not installed]"
-        fi
+        status="양호"
+        inspection_summary="현재 실행 환경에서 활성 SNMP 서비스와 실행 중인 SNMP 데몬이 확인되지 않았습니다."
+        command_result="활성 SNMP 유닛 및 실행 중인 표준 SNMP 데몬 없음"
+    else
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="전체 프로세스 상태를 확인할 수 없어 SNMP 서비스 실행 여부를 검토해야 합니다."
+        command_result="프로세스 목록 조회 실패 또는 실행 권한 제한"
     fi
-
-    command_result=$(echo "$command_result" | tr -d '\n\r')
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

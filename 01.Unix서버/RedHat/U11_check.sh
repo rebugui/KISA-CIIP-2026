@@ -30,44 +30,17 @@ ITEM_NAME="사용자 Shell 점검"
 SEVERITY="(하)"
 
 # 가이드라인 정보
-GUIDELINE_PURPOSE="로그인이 불필요한 계정에 부여된 쉘을 제거하여, 로그인이 필요하지 않은 계정을 통한 시스템 명령어를 실행하지 못하게하기 위함"
+GUIDELINE_PURPOSE="로그인이 불필요한 계정에 부여된 쉘을 제거하여, 로그인이 필요하지 않은 계정을 통한 시스템 명령어를 실행하지 못하게 하기 위함"
 GUIDELINE_THREAT="로그인이 불필요한 계정에 쉘이 부여될 경우, 비인가자가 해당 기본 계정으로 시스템에 접근 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="로그인이 필요하지 않은 계정에/bin/false(/sbin/nologin)쉘이 부여된 경우"
-GUIDELINE_CRITERIA_BAD="로그인이 필요하지 않은 계정에/bin/false(/sbin/nologin)쉘이 부여되지 않은 경우"
-GUIDELINE_REMEDIATION="로그인이 필요하지 않은 계정에 대해/bin/false(/sbin/nologin)쉘부여 설정"
+GUIDELINE_CRITERIA_GOOD="로그인이 필요하지 않은 계정에 /bin/false(/sbin/nologin)쉘이 부여된 경우"
+GUIDELINE_CRITERIA_BAD="로그인이 필요하지 않은 계정에 /bin/false(/sbin/nologin)쉘이 부여되지 않은 경우"
+GUIDELINE_REMEDIATION="로그인이 필요하지 않은 계정에 대해 /bin/false(/sbin/nologin)쉘부여 설정"
+
+source "${LIB_DIR}/unix_system_shells.sh"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="로그인이 불필요한 계정에 제한적인 쉘이 정상 부여되어 있습니다."
-    local command_result=""
-    local command_executed="cat /etc/passwd | grep -E '^(daemon|bin|sys|adm|listen|nobody|nobody4|noaccess|diag|operator|games|gopher)'"
-
-    # 1. 실제 데이터 추출: 주요 시스템 계정 쉘 확인
-    local target_accounts=("daemon" "bin" "sys" "adm" "listen" "nobody" "nobody4" "noaccess" "diag" "operator" "games" "gopher")
-    local vulnerable_found=""
-    local evidence=""
-
-    for acc in "${target_accounts[@]}"; do
-        local shell_val=$(grep "^${acc}:" /etc/passwd | cut -d: -f7)
-        if [ -n "$shell_val" ]; then
-            evidence+="${acc}(${shell_val}) "
-            if [[ ! "$shell_val" =~ (nologin|false)$ ]]; then
-                vulnerable_found+="${acc} "
-            fi
-        fi
-    done
-
-    # 2. 판정 로직
-    if [ -n "$vulnerable_found" ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="일부 시스템 계정에 유효한 쉘이 부여되어 있습니다."
-    fi
-
-    # 3. command_result에 실제 계정별 쉘 상태 기록
-    command_result="계정별 쉘 현황: [ ${evidence:-없음} ]"
-
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_system_account_shells
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
         "${inspection_summary}" "${command_result}" "${command_executed}" \

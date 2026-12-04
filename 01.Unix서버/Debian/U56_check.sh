@@ -11,7 +11,7 @@
 # @Platform    : Debian
 # @Severity    : 하
 # @Title       : FTP 서비스 접근 제어 설정
-# @Description : /etc/ftpusers 설정 확인
+# @Description : FTP 접속 원본의 IP 주소·호스트 제한 설정 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -49,105 +49,51 @@ GUIDELINE_REMEDIATION="FTP 서비스를 사용하지 않는 경우 서비스 중
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # FTP 서비스 접근 제어 설정 확인
-
-    local ftp_installed=false
-    local access_configured=false
-    local access_details=""
-    local config_files=""
-    local raw_output=""
-
-    # Capture raw output from FTP config files
-    raw_output=$(cat /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd/proftpd.conf /etc/ftpusers /etc/ftpdusers 2>/dev/null || echo "No FTP config files found")
-
-    # FTP 설정 파일 확인
-    if [ -f /etc/vsftpd.conf ] || [ -f /etc/vsftpd/vsftpd.conf ]; then
-        ftp_installed=true
-        local vsftpd_conf="/etc/vsftpd.conf"
-        [ ! -f "$vsftpd_conf" ] && vsftpd_conf="/etc/vsftpd/vsftpd.conf"
-
-        # vsftpd 접근 제어 확인
-        # 1) /etc/ftpusers 또는 /etc/vsftpd.ftpusers 확인
-        if [ -f /etc/ftpusers ]; then
-            local blocked_users=$(wc -l < /etc/ftpusers 2>/dev/null)
-            if [ "$blocked_users" -gt 0 ]; then
-                access_configured=true
-                access_details="/etc/ftpusers에 ${blocked_users}개 차단된 사용자"
-                config_files="${config_files}/etc/ftpusers "
-            fi
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실제 FTP 수신 주소와 방화벽·서버 접근 정책을 승인된 원본 IP 또는 호스트 목록과 대조하세요."
+    local command_result="" command_executed="FTP 호스트 접근 관련 설정 및 nftables 입력 훅 조회"
+    local file count rules
+    for file in /etc/hosts.allow /etc/hosts.deny; do
+        [[ -f "$file" ]] || continue
+        if count="$(awk -F: '
+            /^[[:space:]]*#/ { next }
+            $1 ~ /(^|[[:space:],])(vsftpd|proftpd|pure-ftpd|ftpd|in[.]ftpd|ALL)([[:space:],]|$)/ { n++ }
+            END { print n+0 }
+        ' "$file" 2>/dev/null)"; then
+            command_result+="${file} FTP 관련 데몬 규칙 후보 ${count}행"$'\n'
         fi
-
-        # 2) vsftpd.conf에서 userlist_deny, userlist_file 확인
-        if grep -q "^userlist_enable=YES" "$vsftpd_conf" 2>/dev/null; then
-            access_configured=true
-            local userlist_file=$(grep "^userlist_file" "$vsftpd_conf" 2>/dev/null | awk '{print $2}' | head -1)
-            if [ -n "$userlist_file" ] && [ -f "$userlist_file" ]; then
-                local userlist_count=$(wc -l < "$userlist_file" 2>/dev/null)
-                access_details="${access_details}, ${userlist_file}에 ${userlist_count}개 사용자"
-            fi
-            config_files="${config_files}${vsftpd_conf} "
-        fi
+    done
+    if [[ -f /etc/proftpd/proftpd.conf ]] &&
+       count="$(awk '
+           /^[[:space:]]*#/ { next }
+           {
+               line=tolower($0)
+               sub(/[[:space:]]*#.*/, "", line)
+               directive=tolower($1)
+           }
+           line ~ /^[[:space:]]*<limit[[:space:]]/ {
+               login=(line ~ /[[:space:]]login([[:space:]]|>)/)
+               next
+           }
+           line ~ /^[[:space:]]*<[/]limit[[:space:]]*>/ { login=0; next }
+           directive ~ /^(allow|deny|allowall|denyall)$/ {
+               total++
+               if (login && directive ~ /^allow/) allowed++
+               if (login && directive ~ /^deny/) denied++
+           }
+           END { printf "%d:%d:%d", total, allowed, denied }
+       ' /etc/proftpd/proftpd.conf 2>/dev/null)" &&
+       [[ "$count" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        command_result+="ProFTPD 기본 설정의 접근 제어 지시자 ${BASH_REMATCH[1]}건, LOGIN 허용 ${BASH_REMATCH[2]}건, LOGIN 거부 ${BASH_REMATCH[3]}건"$'\n'
     fi
-
-    if [ -f /etc/proftpd/proftpd.conf ]; then
-        ftp_installed=true
-        # proftpd 접근 제어 확인
-        if grep -qE "^[\s]*<Limit.*LOGIN>" /etc/proftpd/proftpd.conf 2>/dev/null; then
-            access_configured=true
-            access_details="${access_details}, proftpd <Limit LOGIN> 설정됨"
-        fi
-        config_files="${config_files}/etc/proftpd/proftpd.conf "
-    fi
-
-    # /etc/ftpusers 또는 /etc/ftpdusers 확인 (일반적인 FTP 차단 파일)
-    for users_file in /etc/ftpusers /etc/ftpdusers; do
-        if [ -f "$users_file" ]; then
-            ftp_installed=true
-            local user_count=$(grep -v "^#" "$users_file" 2>/dev/null | grep -v "^$" | wc -l)
-            if [ "$user_count" -gt 0 ]; then
-                access_configured=true
-                access_details="${access_details}, ${users_file}에 ${user_count}개 차단 사용자"
-                config_files="${config_files}${users_file} "
-            fi
-        fi
-    done || true
-
-    if [ "$ftp_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="FTP 서비스가 설치되지 않음"
-        command_result="FTP: [not installed]"
-        command_executed="ls /etc/{vsftpd*,proftpd*,ftpusers} 2>/dev/null"
-    elif [ "$access_configured" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="FTP 접근 제어가 설정됨: ${access_details#, }"
-        command_result="${raw_output}"
-        command_executed="cat ${config_files} 2>/dev/null | grep -E 'userlist|ftpusers'"
+    if rules="$(nft list ruleset 2>/dev/null)"; then
+        count="$(awk '/^[[:space:]]*type[[:space:]].*hook[[:space:]]+input([[:space:];]|$)/ { n++ } END { print n+0 }' <<< "$rules")"
+        command_result+="nftables input 훅 선언 ${count}개"
     else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="FTP 접근 제어가 설정되지 않음 (root 등 관리자 계정 접근 가능)"
-        command_result="${raw_output}"
-        command_executed="cat /etc/{vsftpd*,proftpd*,ftpusers,ftpdusers} 2>/dev/null"
+        command_result+="nftables 실행 규칙 조회 불가"
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

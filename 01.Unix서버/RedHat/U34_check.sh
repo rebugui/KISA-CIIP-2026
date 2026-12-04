@@ -36,55 +36,54 @@ GUIDELINE_CRITERIA_GOOD="Finger 서비스가 비활성화된 경우"
 GUIDELINE_CRITERIA_BAD="Finger 서비스가 활성화된 경우"
 GUIDELINE_REMEDIATION="Finger 서비스 비활성화 설정"
 
+source "${LIB_DIR}/linux_inet_services.sh"
+
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="Finger 서비스가 비활성화되어 있습니다."
-    local command_result=""
-    local command_executed="ps -ef | grep fingerd; ls /etc/xinetd.d/finger"
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_linux_inet_services 'finger' '79' '^(in[.])?fingerd$' finger fingerd
 
-    # 1. 프로세스 실행 여부 확인
-    local finger_ps=$(ps -ef | grep -i "fingerd" | grep -v grep || echo "")
-    
-    # 2. xinetd/inetd 설정 확인 (비활성화 여부)
-    local xinetd_file="/etc/xinetd.d/finger"
-    local xinetd_status=""
-    if [ -f "$xinetd_file" ]; then
-        xinetd_status=$(grep -i "disable" "$xinetd_file" | xargs || echo "설정 없음")
-    fi
-
-    # 3. 판정 로직
-    if [ -n "$finger_ps" ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="Finger 서비스 프로세스가 실행 중입니다."
-    elif [ -f "$xinetd_file" ] && [[ "$xinetd_status" != *"yes"* ]]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="Finger 서비스가 xinetd에서 활성화되어 있습니다."
-    fi
-
-    # 4. 결과 기록 및 개행 제거 (JSON 보호)
-    command_result="[Process: ${finger_ps:-None}] [xinetd: ${xinetd_status:-None}]"
-    command_result=$(echo "$command_result" | tr -d '\n\r')
-
-    # 12개의 인자를 모두 전달하여 안정성 확보
     save_dual_result \
-        "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    
+        "${ITEM_ID}" \
+        "${ITEM_NAME}" \
+        "${status}" \
+        "${diagnosis_result}" \
+        "${inspection_summary}" \
+        "${command_result}" \
+        "${command_executed}" \
+        "${GUIDELINE_PURPOSE}" \
+        "${GUIDELINE_THREAT}" \
+        "${GUIDELINE_CRITERIA_GOOD}" \
+        "${GUIDELINE_CRITERIA_BAD}" \
+        "${GUIDELINE_REMEDIATION}"
+
+    # 결과 저장 확인
     verify_result_saved "${ITEM_ID}"
+
+
     return 0
 }
 
+# ============================================================================
+# 메인 실행
+# ============================================================================
+
 main() {
+    # 진단 시작 표시
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    [ "$EUID" -ne 0 ] && { echo "root 권한이 필요합니다."; exit 1; }
+
+    # 디스크 공간 확인
+    check_disk_space
+
+    # 진단 수행
     diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
-    exit 0
+
+    # 진단 완료 표시
+    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
+
+    return 0
 }
 
-main "$@"
+# 스크립트 직접 실행 시에만 진단 수행
+if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+    main "$@"
+fi

@@ -32,60 +32,58 @@ SEVERITY="(상)"
 # 가이드라인 정보
 GUIDELINE_PURPOSE="FTP 계정의 쉘을 통한 시스템 접근을 차단하기 위함"
 GUIDELINE_THREAT="FTP 기본 계정에 쉘이 부여될 경우, 비인가자가 해당 기본 계정으로 시스템에 접근할 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="FTP 계정에/bin/false(/sbin/nologin)쉘이 부여된 경우"
-GUIDELINE_CRITERIA_BAD="FTP 계정에/bin/false(/sbin/nologin)쉘이 부여되어 있지 않은 경우"
-GUIDELINE_REMEDIATION="FTP 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 FTP 서비스 사용 시 FTP 계정에/bin/false 쉘부여 설정"
+GUIDELINE_CRITERIA_GOOD="FTP 계정에 /bin/false(/sbin/nologin)쉘이 부여된 경우"
+GUIDELINE_CRITERIA_BAD="FTP 계정에 /bin/false(/sbin/nologin)쉘이 부여되어 있지 않은 경우"
+GUIDELINE_REMEDIATION="FTP 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 FTP 서비스 사용 시 FTP 계정에 /bin/false 쉘부여 설정"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="FTP 계정에 제한 쉘이 부여되어 있거나 FTP 계정이 존재하지 않습니다."
-    local command_result=""
-    local command_executed="grep -iE '(ftp|anonymous)' /etc/passwd"
-
-    local restricted_shells="/bin/false /sbin/nologin /usr/sbin/nologin"
-    local ftp_accounts=""
-    local vulnerable_accounts=""
-
-    # 1. /etc/passwd에서 FTP 관련 계정 추출
-    if [ -f "/etc/passwd" ]; then
-        while IFS=: read -r user _ uid _ _ home shell; do
-            # FTP 관련 계정 확인 (ftp, anonymous 등)
-            if echo "$user" | grep -qiE '^(ftp|anonymous)'; then
-                ftp_accounts+="${user}:${shell}, "
-
-                # 쉘이 제한 쉘인지 확인
-                local is_restricted=false
-                for rshell in $restricted_shells; do
-                    if [ "$shell" = "$rshell" ]; then
-                        is_restricted=true
-                        break
-                    fi
-                done
-
-                if [ "$is_restricted" = false ]; then
-                    vulnerable_accounts+="${user}(쉘: ${shell}), "
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실제 FTP 서비스 계정과 해당 계정의 로그인 셸을 확인하세요."
+    local command_result="" command_executed="로컬 FTP 계정과 vsftpd ftp_username의 로그인 셸 조회"
+    local config configured username entry shell checked=0 violations=0 unresolved=0
+    local -A accounts=([ftp]=1 [anonymous]=1)
+    for config in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
+        [[ -f "$config" ]] || continue
+        if configured="$(awk -F= '$1 ~ /^[[:space:]]*ftp_username[[:space:]]*$/ {
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2
+        }' "$config" 2>/dev/null)"; then
+            while IFS= read -r username; do
+                [[ -n "$username" ]] || continue
+                if [[ "$username" =~ ^[A-Za-z0-9_.-]+$ ]]; then
+                    accounts["$username"]=2
+                else
+                    unresolved=$((unresolved + 1))
                 fi
+            done <<< "$configured"
+        else
+            unresolved=$((unresolved + 1))
+        fi
+    done
+    if [[ -r /etc/passwd ]]; then
+        for username in "${!accounts[@]}"; do
+            if entry="$(awk -F: -v name="$username" '$1 == name && NF == 7 { print $7; n++ } END { if (n != 1) exit 1 }' /etc/passwd)"; then
+                shell="$entry"
+                checked=$((checked + 1))
+                case "$shell" in
+                    /bin/false|/usr/bin/false|/sbin/nologin|/usr/sbin/nologin) ;;
+                    *) violations=$((violations + 1)) ;;
+                esac
+            elif [[ "${accounts[$username]}" == 2 ]]; then
+                unresolved=$((unresolved + 1))
             fi
-        done < /etc/passwd
+        done
+        command_result="확인된 로컬 FTP 계정 ${checked}개, 로그인 차단 셸 미설정 ${violations}개, 추가 확인 ${unresolved}건"
+        if (( violations > 0 )); then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="확인한 FTP 계정에 로그인 차단 셸이 설정되어 있지 않습니다."
+        elif (( checked > 0 && unresolved == 0 )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="확인한 로컬 FTP 계정에 로그인 차단 셸이 설정되어 있습니다."
+        fi
     fi
-
-    # 2. 판정 로직
-    if [ -z "$ftp_accounts" ]; then
-        # FTP 계정이 아예 없는 경우
-        command_result="FTP 관련 계정이 존재하지 않습니다."
-    elif [ -n "$vulnerable_accounts" ]; then
-        # 제한 쉘이 아닌 FTP 계정이 존재하는 경우
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="FTP 계정에 실제 쉘이 부여되어 있습니다."
-        command_result="실제 쉘 부여 계정: [ ${vulnerable_accounts} ]"
-    else
-        command_result="모든 FTP 계정에 제한 쉘이 부여되어 있습니다. [ ${ftp_accounts} ]"
-    fi
-
-    # [보정] JSON 파싱 에러 방지
-    command_result=$(echo "$command_result" | tr -d '\n\r')
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

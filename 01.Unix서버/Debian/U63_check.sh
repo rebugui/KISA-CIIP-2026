@@ -37,8 +37,8 @@ SEVERITY="중"
 # 가이드라인 정보
 GUIDELINE_PURPOSE="비인가자가 관리자 권한을 남용하여 시스템 손상, 악성 코드 실행, 민감한 데이터 유출 등의 보안 위협을 방지하기 위함"
 GUIDELINE_THREAT="sudo 명령어 접근을 제한하지 않을 경우, 비인가자가 관리자 권한으로 허가되지 않은 명령어를 사용하여 루트 권한 오용, 악성 코드 실행, 데이터 유출 등의 시도를 할 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="/etc/sudoers 파일 소유자가 root이고, 파일 권한이 640인 경우"
-GUIDELINE_CRITERIA_BAD="/etc/sudoers 파일 소유자가 root가 아니거나, 파일 권한이 640을 초과하는 경우"
+GUIDELINE_CRITERIA_GOOD="/etc/sudoers 파일 소유자가 root이고, 파일 권한이 0640의 허용 비트 범위인 경우"
+GUIDELINE_CRITERIA_BAD="/etc/sudoers 파일 소유자가 root가 아니거나, 파일 권한이 0640의 허용 비트 범위를 벗어난 경우"
 GUIDELINE_REMEDIATION="/etc/sudoers 파일 소유자 및 권한 변경 설정"
 
 # ============================================================================
@@ -46,116 +46,12 @@ GUIDELINE_REMEDIATION="/etc/sudoers 파일 소유자 및 권한 변경 설정"
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_file_permissions.sh"
+
 diagnose() {
+    local status inspection_summary command_result command_executed
+    audit_unix_root_file "/etc/sudoers" 0640
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # sudo 명령어 접근 관리 확인
-
-    local sudo_installed=false
-    local sudoers_issues=false
-    local issue_details=""
-    local raw_output=""
-
-    # 1) sudo 설치 여부 확인
-    if command -v sudo >/dev/null 2>&1; then
-        sudo_installed=true
-    fi
-
-    if [ "$sudo_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="sudo가 설치되지 않음 (root만 권한 관리)"
-        command_result="sudo: [not installed]"
-        command_executed="which sudo"
-    else
-        # Capture raw sudoers file info
-        raw_output=$(stat -c "%a:%U:%G" /etc/sudoers 2>/dev/null && ls -la /etc/sudoers.d/ 2>/dev/null || echo "No sudoers files")
-
-        # 2) sudoers 파일 확인
-        local sudoers_files=("/etc/sudoers" "/etc/sudoers.d/*" "/etc/sudoers.tmp")
-
-        # 2-1) sudoers 파일 권한 확인 (440 또는 더 엄격해야 함)
-        for sudoers_file in /etc/sudoers /etc/sudoers.d/*; do
-            if [ -f "$sudoers_file" ]; then
-                local perms=$(stat -c "%a" "$sudoers_file" 2>/dev/null)
-                local owner=$(stat -c "%U:%G" "$sudoers_file" 2>/dev/null)
-
-                # 권한이 640 이하이고 소유자가 root:root인지 확인
-                if [ "$perms" -gt 640 ] 2>/dev/null; then
-                    sudoers_issues=true
-                    issue_details="${issue_details}${sudoers_file} 권한 ${perms} (640 이하 권장), "
-                fi
-
-                if [ "$owner" != "root:root" ]; then
-                    sudoers_issues=true
-                    issue_details="${issue_details}${sudoers_file} 소유자 ${owner} (root:root 권장), "
-                fi
-            fi
-        done || true
-
-        # 2-2) 취약한 sudoers 규칙 확인
-        # ALL 권한을 가진 사용자/그룹 확인
-        local all_privilege=$(grep -v "^#" /etc/sudoers 2>/dev/null | grep -v "^$" | grep -E "ALL=\(ALL\) ALL|ALL=\(ALL:ALL\) ALL")
-        if [ -n "$all_privilege" ]; then
-            # root는 제외
-            local non_root_all=$(echo "$all_privilege" | grep -v "root")
-            if [ -n "$non_root_all" ]; then
-                sudoers_issues=true
-                issue_details="${issue_details}모든 권한을 가진 비-root 사용자: ${non_root_all}, "
-            fi
-        fi
-
-        # 2-3) 암호 없이 sudo 사용 가능한 규칙 확인 (NOPASSWD)
-        local nopasswd_rules=$(grep -v "^#" /etc/sudoers 2>/dev/null | grep -i "NOPASSWD")
-        if [ -n "$nopasswd_rules" ]; then
-            sudoers_issues=true
-            issue_details="${issue_details}암호 없는 sudo 규칙: ${nopasswd_rules}, "
-        fi
-
-        # 2-4) sudoers.d 디렉토리 내 파일 확인
-        if [ -d /etc/sudoers.d ]; then
-            local sudoers_d_files=$(ls /etc/sudoers.d/* 2>/dev/null)
-            if [ -n "$sudoers_d_files" ]; then
-                for file in $sudoers_d_files; do
-                    local file_perms=$(stat -c "%a" "$file" 2>/dev/null)
-                    if [ "$file_perms" -gt 640 ] 2>/dev/null; then
-                        sudoers_issues=true
-                        issue_details="${issue_details}${file} 권한 ${file_perms}, "
-                    fi
-                done || true
-            fi
-        fi
-
-        # 2-5) sudo 로깅 설정 확인
-        if ! grep -qE "Defaults.*logfile|Defaults.*log_output" /etc/sudoers 2>/dev/null; then
-            # 로깅이 설정되지 않음 (정보성, 취약으로 판단하지 않음)
-            issue_details="${issue_details}sudo 로깅 설정 없음, "
-        fi
-
-        if [ "$sudoers_issues" = true ]; then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="sudoers 설정에 보안 문제 존재: ${issue_details%, }"
-            command_result="${raw_output}"
-            command_executed="ls -la /etc/sudoers /etc/sudoers.d/ 2>/dev/null; grep -E 'ALL.*ALL|NOPASSWD' /etc/sudoers 2>/dev/null"
-        else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="sudoers 설정이 안전하게 구성됨 (권한 ${raw_output%%:*}, root:root)"
-            command_result="${raw_output}"
-            command_executed="stat -c '%a:%U:%G' /etc/sudoers 2>/dev/null"
-        fi
-    fi
-
-    # 결과 생성
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

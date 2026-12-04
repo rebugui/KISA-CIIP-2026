@@ -10,6 +10,15 @@ RESULT_DIR_BASE="results"
 DATE_SUFFIX=$(date +%Y%m%d)
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
 
+result_timestamp() {
+    local timestamp
+    if timestamp="$(date -Iseconds 2>/dev/null)" && [[ -n "$timestamp" ]]; then
+        printf '%s\n' "$timestamp"
+    else
+        LC_ALL=C date -u '+%Y-%m-%dT%H:%M:%SZ'
+    fi
+}
+
 # Run-all 모드 확인 (다중 환경 변수 지원 - PowerShell 표준화)
 # 향후 표준: UNIX_RUNALL_MODE 사용 권장
 # 하위 호환성: 기존 환경 변수들도 지원 (WS/PC/DBMS_RUNALL_MODE)
@@ -20,12 +29,26 @@ is_runall_mode() {
     [ "${DBMS_RUNALL_MODE:-0}" = "1" ]
 }
 
-# JSON 문자열 이스케이프 헬퍼 함수
-# 백슬래시, 쿼트, TAB, 줄바꿈을 이스케이프
+# Escape JSON string content while preserving UTF-8 and line boundaries.
 escape_json_string() {
-    local input="$1"
-    # printf와 sed를 사용하여 이스케이프
-    printf '%s' "$input" | sed 's/\\/\\\\/g; s/"/\\"/g; s/\t/\\t/g' | awk '{printf "%s", $0} END {printf ""}' | tr '\n' '\\n'
+    LC_ALL=C awk '
+        BEGIN {
+            for (code = 1; code < 32; code++) {
+                escapes[sprintf("%c", code)] = sprintf("\\u%04x", code)
+            }
+            escapes["\t"] = "\\t"
+            escapes["\r"] = "\\r"
+            escapes["\\"] = "\\\\"
+            escapes["\""] = "\\\""
+        }
+        {
+            if (NR > 1) printf "%s", "\\n"
+            for (i = 1; i <= length($0); i++) {
+                char = substr($0, i, 1)
+                printf "%s", (char in escapes ? escapes[char] : char)
+            }
+        }
+    ' <<< "$1"
 }
 
 # JSON 내용만 생성 (T027 - mode check 없음)
@@ -43,26 +66,15 @@ generate_json_content() {
     local guideline_criteria_bad="${11}"
     local guideline_remediation="${12}"
 
-    # 모든 텍스트 필드 이스케이프
-    inspection_summary=$(escape_json_string "$inspection_summary")
-    guideline_purpose=$(escape_json_string "$guideline_purpose")
-    guideline_threat=$(escape_json_string "$guideline_threat")
-    guideline_criteria_good=$(escape_json_string "$guideline_criteria_good")
-    guideline_criteria_bad=$(escape_json_string "$guideline_criteria_bad")
-    guideline_remediation=$(escape_json_string "$guideline_remediation")
-    command_executed=$(escape_json_string "$command_executed")
+    local field
+    for field in item_id item_name status final_result inspection_summary command_result \
+        command_executed guideline_purpose guideline_threat guideline_criteria_good \
+        guideline_criteria_bad guideline_remediation; do
+        printf -v "$field" '%s' "$(escape_json_string "${!field}")"
+    done
 
-    # command_result는 while loop로 이스케이프 (줄바꿈을 \\n으로 변환)
-    local escaped_result=""
-    local newline=""
-    while IFS= read -r line; do
-        # 백슬래시, 쿼트, TAB 이스케이프
-        line="${line//\\/\\\\}"
-        line="${line//\"/\\\"}"
-        line="${line//$'\t'/\\t}"
-        escaped_result="${escaped_result}${newline}${line}"
-        newline="\\\\n"
-    done <<< "$command_result"
+    local hostname
+    hostname=$(escape_json_string "$(get_hostname)")
 
     cat << EOF
 {
@@ -74,7 +86,7 @@ generate_json_content() {
   },
   "final_result": "${final_result}",
   "command": "${command_executed}",
-  "command_result": "${escaped_result}",
+  "command_result": "${command_result}",
   "guideline": {
     "purpose": "${guideline_purpose}",
     "security_threat": "${guideline_threat}",
@@ -82,8 +94,8 @@ generate_json_content() {
     "judgment_criteria_bad": "${guideline_criteria_bad}",
     "remediation": "${guideline_remediation}"
   },
-  "timestamp": "$(date -Iseconds)",
-  "hostname": "$(get_hostname)"
+  "timestamp": "$(result_timestamp)",
+  "hostname": "${hostname}"
 }
 EOF
 }
@@ -98,7 +110,7 @@ create_result_file_path() {
     local hostname=$(get_hostname)
 
     # 날짜별 폴더 생성 (FR-003: results/YYYYMMDD/ 구조)
-    mkdir -p "${platform_dir}"
+    mkdir -p "${platform_dir}" || return 1
 
     # 결과 파일 경로 반환: {HOSTNAME}_{ITEM_ID}_result_{YYYYMMDD}_{HHMMSS}
     echo "${platform_dir}/${hostname}_${item_id}_result_${TIMESTAMP}"
@@ -119,8 +131,6 @@ save_json_result() {
     local guideline_criteria_bad="${11}"
     local guideline_remediation="${12}"
 
-    local result_path=$(create_result_file_path "${item_id}")
-
     # JSON 결과 생성 (generate_json_content 함수 호출 - escaping 포함)
     local json_content=$(generate_json_content \
         "${item_id}" \
@@ -138,12 +148,14 @@ save_json_result() {
 
     # Run-all 모드: stdout으로 JSON만 출력, 파일 생성 안함
     if is_runall_mode; then
-        echo "$json_content"
+        printf '%s\n' "$json_content"
         return 0
     fi
 
     # 개별 실행 모드: 파일로 저장
-    echo "$json_content" > "${result_path}.json"
+    local result_path
+    result_path=$(create_result_file_path "${item_id}") || return 1
+    printf '%s\n' "$json_content" > "${result_path}.json" || return 1
 
     # JSON 유효성 검증 (jq가 있을 경우)
     if command -v jq &>/dev/null; then
@@ -172,8 +184,6 @@ save_text_result() {
     local guideline_criteria_bad="${11:-}"
     local guideline_remediation="${12:-}"
 
-    local result_path=$(create_result_file_path "${item_id}")
-
     # Run-all 모드: 파일 생성 안함
     if is_runall_mode; then
         return 0
@@ -181,7 +191,9 @@ save_text_result() {
 
     # 개별 실행 모드: 파일로 저장
     # Appendix C 형식으로 텍스트 결과 생성 (PC run_all 표준 형식)
-    cat > "${result_path}.txt" << EOF
+    local result_path
+    result_path=$(create_result_file_path "${item_id}") || return 1
+    cat > "${result_path}.txt" << EOF || return 1
 ============================================================
 [${item_id}] ${item_name}
 ============================================================
@@ -217,12 +229,13 @@ save_dual_result() {
     # Run-all 모드: JSON만 stdout로 직접 출력 (변수 할당 없이)
     if is_runall_mode; then
         save_json_result "$@"
-        return 0
+        return $?
     fi
 
     # 개별 실행 모드: 파일로 저장 후 경로 출력
-    local json_path=$(save_json_result "$@")
-    local text_path=$(save_text_result "$@")
+    local text_path
+    save_json_result "$@" >/dev/null || return 1
+    text_path=$(save_text_result "$@") || return 1
 
     #echo "JSON: ${json_path}"
     #echo "Text: ${text_path}"
@@ -238,14 +251,14 @@ save_dual_result() {
 # 결과 파일 존재 확인 (FR-003: 생성 실패 시 exit 1)
 verify_result_saved() {
     local item_id="$1"
-    local result_path=$(create_result_file_path "${item_id}")
-
     # Run-all 모드: 파일 확인 건너뜀
     if is_runall_mode; then
         return 0
     fi
 
     # 개별 실행 모드: 파일 존재 확인
+    local result_path
+    result_path=$(create_result_file_path "${item_id}") || exit 1
     if [ ! -f "${result_path}.json" ] || [ ! -f "${result_path}.txt" ]; then
         echo "❌ 치명적 오류: 결과 파일 생성 실패" >&2
         echo "예상 경로: ${result_path}" >&2
@@ -420,27 +433,24 @@ append_runall_text_result() {
     local txt_file="$2"
 
     # JSON 필드 추출
-    local item_id=$(echo "$json_obj" 2>/dev/null | grep -oP '"item_id":\s*"\K[^"]+' | head -1) || echo ""
-    local item_name=$(echo "$json_obj" 2>/dev/null | grep -oP '"item_name":\s*"\K[^"]+' | head -1) || echo ""
+    local item_id=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"item_id":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
+    local item_name=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"item_name":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
 
     # inspection 객체에서 추출
-    local summary=$(echo "$json_obj" 2>/dev/null | grep -oP '"inspection":\s*\{[^}]*"summary":\s*"\K[^"]+' | head -1 || echo "")
-    if [ -z "$summary" ]; then
-        summary=$(echo "$json_obj" 2>/dev/null | grep -oP '"summary":\s*"\K[^"]+' | head -1) || echo ""
-    fi
+    local summary=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"summary":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
 
-    local command=$(echo "$json_obj" 2>/dev/null | grep -oP '"command":\s*"\K[^"]+' | head -1) || echo ""
-    local command_result=$(echo "$json_obj" 2>/dev/null | grep -oP '"command_result":\s*"\K[^"]+' | head -1 || echo "")
+    local command=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"command":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
+    local command_result=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"command_result":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
     # \r\n 이스케이프 문자를 실제 줄바꿈으로 변환
     command_result=$(echo "$command_result" | sed 's/\\r\\n/\n/g; s/\\n/\n/g; s/\\r/\r/g')
-    local final_result=$(echo "$json_obj" 2>/dev/null | grep -oP '"final_result":\s*"\K[^"]+' | head -1) || echo ""
+    local final_result=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"final_result":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
 
     # guideline 객체에서 추출 (단순화된 패턴)
-    local guideline_purpose=$(echo "$json_obj" 2>/dev/null | grep -oP '"purpose":\s*"\K[^"]+' | tail -1 || echo "")
-    local guideline_threat=$(echo "$json_obj" 2>/dev/null | grep -oP '"security_threat":\s*"\K[^"]+' | tail -1 || echo "")
-    local guideline_criteria_good=$(echo "$json_obj" 2>/dev/null | grep -oP '"judgment_criteria_good":\s*"\K[^"]+' | tail -1 || echo "")
-    local guideline_criteria_bad=$(echo "$json_obj" 2>/dev/null | grep -oP '"judgment_criteria_bad":\s*"\K[^"]+' | tail -1 || echo "")
-    local guideline_remediation=$(echo "$json_obj" 2>/dev/null | grep -oP '"remediation":\s*"\K[^"]+' | tail -1 || echo "")
+    local guideline_purpose=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"purpose":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
+    local guideline_threat=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"security_threat":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
+    local guideline_criteria_good=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"judgment_criteria_good":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
+    local guideline_criteria_bad=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"judgment_criteria_bad":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
+    local guideline_remediation=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"remediation":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
 
     # TXT 형식으로 append (PC run_all과 동일한 형식)
     cat >> "${txt_file}" << EOF
@@ -482,41 +492,31 @@ create_runall_aggregated_results() {
     local total_items="$4"
     shift 4
 
-    # passed_items 배열 첫 번째 요소로 배열 크기 계산
-    # 첫 번째 배열: passed_items
-    # 두 번째 배열: failed_items
-    # 세 번째 배열: results_json
+    local failed_ids=()
+    if [[ "${1:-}" == "--failed-items" ]]; then
+        shift
+        while (( $# )) && [[ "$1" != "--" ]]; do
+            [[ "$1" =~ ^U-[0-9]{2}$ ]] || return 1
+            failed_ids+=("$1")
+            shift
+        done
+        [[ "${1:-}" == "--" ]] || return 1
+        shift
+    fi
 
-    # 모든 인자를 받아서 처리
-    local all_args=("$@")
-    local total_args=${#all_args[@]}
-
-    # 첫 번째 배열(passed_items)의 크기는 passed_count와 동일
-    # 첫 번째 배열과 두 번째 배열(failed_items)의 크기 합은 results_json보다 작음
-    # 우리는 RESULTS_JSON 배열의 크기를 알고 있음 (total_items와 동일)
-
-    # passed_items와 failed_items를 분리하기 위해 구분자 사용
-    # 각 배열의 크기는 호출자가 알고 있으므로, 모든 인자를 results_json으로 처리
-    # passed_items와 failed_items는 결과에서 추출
-
-    local passed_items_array=()
-    local failed_items_array=()
     local results_json_array=()
-
-    # 첫 번째 배열은 passed_items (passed_count만큼)
-    # 두 번째 배열은 failed_items (failed_count만큼)
-    # 나머지는 results_json
 
     # 실제로는 RESULTS_JSON의 각 항목에서 final_result를 확인하여 분류
     local good_items_array=()  # 양호 (GOOD)
     local vuln_items_array=()  # 취약 (VULNERABLE)
     local manual_items_array=() # 수동진단 (MANUAL)
-    local error_items_array=()  # 진단 실패/N/A
+    local na_items_array=()
+    local error_items_array=()
 
-    for json_obj in "${all_args[@]}"; do
+    for json_obj in "$@"; do
         # JSON 파싱
-        local item_id=$(echo "$json_obj" 2>/dev/null | grep -oP '"item_id":\s*"\K[^"]+' | head -1 || echo "")
-        local final_result=$(echo "$json_obj" 2>/dev/null | grep -oP '"final_result":\s*"\K[^"]+' | head -1 || echo "")
+        local item_id=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"item_id":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
+        local final_result=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"final_result":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
 
         results_json_array+=("$json_obj")
 
@@ -531,6 +531,9 @@ create_runall_aggregated_results() {
             "MANUAL")
                 manual_items_array+=("$item_id")
                 ;;
+            "N/A")
+                na_items_array+=("$item_id")
+                ;;
             *)
                 error_items_array+=("$item_id")
                 ;;
@@ -540,8 +543,12 @@ create_runall_aggregated_results() {
     local good_count=${#good_items_array[@]}
     local vuln_count=${#vuln_items_array[@]}
     local manual_count=${#manual_items_array[@]}
+    local na_count=${#na_items_array[@]}
     local error_count=${#error_items_array[@]}
-    local total_count=$((good_count + vuln_count + manual_count + error_count))
+    local total_count=$((good_count + vuln_count + manual_count + na_count + error_count))
+    if (( total_count < total_items )); then
+        error_count=$((error_count + total_items - total_count))
+    fi
 
     local hostname=$(get_hostname)
     local timestamp=$(date +%Y%m%d_%H%M%S)
@@ -558,34 +565,41 @@ create_runall_aggregated_results() {
             good_rate=$(awk "BEGIN {printf \"%.1f\", ($good_count * 100.0) / $total_items}")
         fi
 
+        # Bash before 4.4 treats direct expansion of empty arrays as unset under nounset.
         cat >> "${TXT_FILE}" << EOF
 
 총 항목: ${total_items}
 양호: ${good_count}
 취약: ${vuln_count}
-N/A: ${error_count}
+N/A: ${na_count}
+진단 실패: ${error_count}
 수동: ${manual_count}
 양호율: ${good_rate}%
 
 -----------------------------------------------------------------
 양호 항목 (${good_count}개)
 -----------------------------------------------------------------
-$(printf '%s\n' "${good_items_array[@]}")
+$(printf '%s\n' ${good_items_array[@]+"${good_items_array[@]}"})
 
 -----------------------------------------------------------------
 취약 항목 (${vuln_count}개)
 -----------------------------------------------------------------
-$(printf '%s\n' "${vuln_items_array[@]}")
+$(printf '%s\n' ${vuln_items_array[@]+"${vuln_items_array[@]}"})
 
 -----------------------------------------------------------------
 수동 진단 항목 (${manual_count}개)
 -----------------------------------------------------------------
-$(printf '%s\n' "${manual_items_array[@]}")
+$(printf '%s\n' ${manual_items_array[@]+"${manual_items_array[@]}"})
 
 -----------------------------------------------------------------
-진단 실패/N/A 항목 (${error_count}개)
+해당 없음 항목 (${na_count}개)
 -----------------------------------------------------------------
-$(printf '%s\n' "${error_items_array[@]}")
+$(printf '%s\n' ${na_items_array[@]+"${na_items_array[@]}"})
+
+-----------------------------------------------------------------
+진단 실패 항목 (${error_count}개)
+-----------------------------------------------------------------
+$(printf '%s\n' ${error_items_array[@]+"${error_items_array[@]}"})
 
 EOF
         # 텍스트 파일에 푸터 추가
@@ -607,22 +621,33 @@ EOF
         echo "{"
         echo "  \"category\": \"${category}\","
         echo "  \"platform\": \"${platform}\","
+        echo '  "runtime": "sh",'
         echo "  \"total_items\": ${total_items},"
         echo "  \"good_items\": ${good_count},"
         echo "  \"vulnerable_items\": ${vuln_count},"
         echo "  \"manual_items\": ${manual_count},"
+        echo "  \"not_applicable_items\": ${na_count},"
         echo "  \"error_items\": ${error_count},"
-        echo "  \"timestamp\": \"$(date -Iseconds 2>/dev/null || date)\","
+        echo "  \"timestamp\": \"$(result_timestamp)\","
         echo "  \"hostname\": \"${hostname}\","
+        if (( ${#failed_ids[@]} )); then
+            echo '  "execution_errors": ['
+            local index
+            for ((index=0; index<${#failed_ids[@]}; index++)); do
+                (( index == 0 )) || printf ',\n'
+                printf '    {"item_id":"%s","reason":"check failed or returned no valid result"}' "${failed_ids[index]}"
+            done
+            printf '\n  ],\n'
+        fi
         echo "  \"items\": ["
         local first=true
-        for json_obj in "${results_json_array[@]}"; do
+        for json_obj in ${results_json_array[@]+"${results_json_array[@]}"}; do
             if [ "$first" = true ]; then
                 first=false
             else
                 echo ","
             fi
-            echo "$json_obj" | sed 's/^/    /'
+            printf '%s\n' "$json_obj" | sed 's/^/    /'
         done
         echo ""
         echo "  ]"

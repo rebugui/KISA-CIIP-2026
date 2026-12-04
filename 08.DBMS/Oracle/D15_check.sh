@@ -16,25 +16,12 @@
 # ============================================================================
 
 set -euo pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/dbms_connector.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
-
-# Oracle 연결 정보 초기화 (fallback if library not loaded)
-ORACLE_USER="${ORACLE_USER:-system}"
-ORACLE_PASSWORD="${ORACLE_PASSWORD:-manager}"
-ORACLE_HOST="${ORACLE_HOST:-localhost}"
-ORACLE_PORT="${ORACLE_PORT:-1521}"
-ORACLE_SID="${ORACLE_SID:-ORCL}"
-ORACLE_SYSDBA="${ORACLE_SYSDBA:-sys as sysdba}"
+source "${LIB_DIR}/oracle_file_permissions.sh"
 
 ITEM_ID="D-15"
 ITEM_NAME="관리자이외의사용자가오라클리스너의접속을통해리스너로그및trace파일에대한변경제한"
@@ -47,63 +34,87 @@ GUIDELINE_CRITERIA_BAD="Listener 관련 설정 파일에 대한 권한이 일반
 GUIDELINE_REMEDIATION="주요 파일 및 로그 파일에 대한 권한을 관리자로 제한"
 
 diagnose() {
-    diagnosis_result="unknown"  # Global variable (not local)
-    local status="수동진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
+    local -a checked_paths=()
+    local listener="${CIIP_ORACLE_LISTENER:-LISTENER}"
+    local output config log alias oracle_owner="" binary setting="UNKNOWN"
+    local start_date start_epoch="" config_epoch="" config_age="시작 시각 비교 불가"
+    local result="MANUAL" status="수동진단" evidence=""
+    local checked=0 writable=0 uncertain=0 predates_start=0
+    local summary="지정한 리스너의 설정 경로와 관리 변경 제한을 확인하세요."
 
-    # Initialize Oracle connection variables (only if library function exists)
-    if declare -f init_oracle_vars >/dev/null 2>&1; then
-        init_oracle_vars
-    fi
-
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    # FR-022: Check required tools (only if library function exists)
-    if declare -f check_oracle_tools >/dev/null 2>&1; then
-        if ! check_oracle_tools; then
-            if declare -f handle_missing_tools >/dev/null 2>&1; then
-                handle_missing_tools "oracle" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
+       output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; then
+        alias="$(sed -nE 's/^Alias[[:blank:]]+([^[:space:]]+)[[:space:]]*$/\1/p' <<< "$output")"
+        config="$(sed -nE 's/^Listener Parameter File[[:blank:]]+(\/.*)$/\1/p' <<< "$output")"
+        log="$(sed -nE 's/^Listener Log File[[:blank:]]+(\/.*)$/\1/p' <<< "$output")"
+        alias="$(printf '%s' "$alias" | tr '[:lower:]' '[:upper:]')"
+        if [[ "$alias" == "$(printf '%s' "$listener" | tr '[:lower:]' '[:upper:]')" &&
+              "$config" == /* && ! "$config" =~ [[:cntrl:]] && -f "$config" && -r "$config" ]]; then
+            if binary="$(command -v tnslsnr)" && [[ "$binary" == /* ]]; then
+                oracle_owner="$(stat -Lc '%u' -- "$binary" 2>/dev/null ||
+                                stat -Lf '%u' "$binary" 2>/dev/null)" || oracle_owner=""
             fi
-            return 0
+            check_path "$config"
+            if [[ "$log" == /* && -f "$log" ]]; then
+                check_path "$log"
+            else
+                uncertain=$((uncertain + 1))
+            fi
+            setting="$(LC_ALL=C awk -v name="$listener" '
+                BEGIN { key="ADMIN_RESTRICTIONS_" toupper(name) }
+                {
+                    sub(/#.*/, "")
+                    line=toupper($0)
+                    sub(/^[[:space:]]*/, "", line)
+                    sub(/[[:space:]]*$/, "", line)
+                    split(line, parts, "=")
+                    field=parts[1]
+                    sub(/[[:space:]]*$/, "", field)
+                    if (field == "IFILE") included=1
+                    if (field == key) {
+                        matches++
+                        value=parts[2]
+                        sub(/^[[:space:]]*/, "", value)
+                        if (line ~ /=.*=/ || (value != "ON" && value != "OFF")) invalid=1
+                    }
+                }
+                END {
+                    if (included || matches > 1 || invalid) print "UNKNOWN"
+                    else if (matches == 1) print value
+                    else print "OFF"
+                }
+            ' < "$config")" || setting="UNKNOWN"
+            start_date="$(sed -nE 's/^Start Date[[:blank:]]+([0-9]{2}-[A-Z]{3}-[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2})[[:blank:]]*$/\1/p' <<< "$output")"
+            if [[ -n "$start_date" ]]; then
+                start_epoch="$(LC_ALL=C date -d "$start_date" +%s 2>/dev/null ||
+                               LC_ALL=C date -j -f '%d-%b-%Y %H:%M:%S' "$start_date" +%s 2>/dev/null)" || start_epoch=""
+            fi
+            config_epoch="$(stat -Lc '%Y' -- "$config" 2>/dev/null ||
+                            stat -Lf '%m' "$config" 2>/dev/null)" || config_epoch=""
+            if [[ "$start_epoch" =~ ^[0-9]+$ && "$config_epoch" =~ ^[0-9]+$ ]]; then
+                config_age="설정 파일이 리스너 시작 시각 이후 또는 같은 초에 수정됨"
+                if (( config_epoch < start_epoch )); then
+                    predates_start=1
+                    config_age="설정 파일이 리스너 시작 전에 수정됨"
+                fi
+            fi
+            evidence="ADMIN_RESTRICTIONS 설정값 ${setting}, ${config_age}, 권한 조회 ${checked}건, 공개 쓰기 ${writable}건, 추가 확인 ${uncertain}건"
+            if [[ "$setting" == OFF ]] && (( predates_start && writable )); then
+                result="VULNERABLE" status="취약"
+                summary="리스너 설정의 관리 변경 제한이 꺼져 있고 관련 파일 또는 경로에 공개 쓰기 권한이 있습니다."
+            elif [[ "$setting" == ON && -n "$oracle_owner" ]] &&
+                 (( predates_start && ! writable && ! uncertain )); then
+                result="GOOD" status="양호"
+                summary="리스너 설정 파일에서 관리 변경 제한이 활성화되어 있고 설정·로그 경로의 수정 권한이 제한됩니다."
+            else
+                summary="리스너 관리 변경 제한과 설정·로그·trace 경로의 실제 수정 권한을 함께 확인하세요."
+            fi
         fi
     fi
-
-    local diagnosis_result="MANUAL" status="수동진단" inspection_summary="" command_result="" command_executed=""
-
-    if ! systemctl is-active oracle &>/dev/null && ! pgrep -f "ora_pmon" &>/dev/null; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="Oracle 서비스 미실행"
-        if declare -f save_dual_result >/dev/null 2>&1; then
-            save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        fi
-        if declare -f verify_result_saved >/dev/null 2>&1; then
-            verify_result_saved "${ITEM_ID}"
-        fi
-        return 0
-    fi
-
-    inspection_summary="Oracle 리스너 로그 및 trace 파일 접근권한 확인 필요 (수동진단 권장). 확인 대상: listener.log, listener.trc, *.trc 파일. 권장: oracle 소유, 644 또는 600 권한"
-    diagnosis_result="MANUAL"
-    status="수동진단"
-
-        if declare -f save_dual_result >/dev/null 2>&1; then
-            save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        fi
-    if declare -f verify_result_saved >/dev/null 2>&1; then
-        verify_result_saved "${ITEM_ID}"
-    fi
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "lsnrctl status, read-only listener.ora and stat" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

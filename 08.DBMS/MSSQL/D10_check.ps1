@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,8 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $LIB_DIR "mssql_login_inventory.ps1")
 
 # Parameters
 $ITEM_ID = "D-10"
@@ -40,69 +41,37 @@ $criteria_good = 'DB 서버에 지정된 IP 주소에서만 접근 가능하도�
 $criteria_bad = 'DB 서버에 지정된 IP 주소에서만 접근 가능하도록 제한하지 않은 경우'
 $remediation = 'DB 서버에 대해 지정된 IP 주소에서만 접근 가능하도록 설정'
 
-# 변수 초기화
 $diagnosis_result = "MANUAL"
 $status = "수동진단"
-$inspection_summary = ""
+$inspection_summary = "대상 SQL Server 엔진과 리스너 조회 권한을 확인하세요."
 $command_result = ""
-$commandExecuted = ""
+$commandExecuted = "read-only SQL Server TCP listener state"
 
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
+$listenerQuery = @"
+SELECT COUNT_BIG(*) AS Total,
+       COUNT_BIG(CASE WHEN ip_address IN ('0.0.0.0', '::') THEN 1 END) AS Wildcard
+FROM sys.dm_tcp_listener_states WHERE type = 0 AND state = 0;
+"@
 
-if (-not $mssqlService) {
-    $diagnosis_result = "GOOD"
-    $status = "양호"
-    $inspection_summary = "MSSQL 서비스 미실행"
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
+try {
+    $serverName = Get-MssqlRunningInstanceName
+    Import-Module SqlServer -ErrorAction SilentlyContinue
+    $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database master -Query $listenerQuery -ErrorAction Stop)
+    if ($rows.Count -ne 1 -or "$($rows[0].Total)" -cnotmatch '\A[0-9]{1,9}\z' -or
+        "$($rows[0].Wildcard)" -cnotmatch '\A[0-9]{1,9}\z') {
+        throw "Invalid SQL Server listener inventory."
+    }
+    $total = [int]$rows[0].Total
+    $wildcard = [int]$rows[0].Wildcard
+    if ($wildcard -gt $total) {
+        throw "Inconsistent SQL Server listener counts."
+    }
+    $command_result = "활성 T-SQL TCP 리스너 ${total}개, 전체 인터페이스 바인딩 ${wildcard}개"
+    $inspection_summary = "리스너의 실제 접근 경로에서 적용되는 Windows 방화벽과 네트워크 정책을 승인된 원격 IP 목록과 대조하세요."
 }
-
-# 방화벽 규칙 확인
-$inspection_summary = "MSSQL 원격 접속 제한 확인`r`n`r`n"
-$inspection_summary += "검증 방법:`r`n`r`n"
-$inspection_summary += "1. SQL Server Configuration Manager:`r`n"
-$inspection_summary += "   - SQL Server Network Configuration > Protocols for MSSQLSERVER`r`n"
-$inspection_summary += "   - Properties > IP Addresses 탭`r`n"
-$inspection_summary += "   - IPAll > TCP Dynamic Ports: 비움`r`n"
-$inspection_summary += "   - IPAll > TCP Port: 특정 포트 지정`r`n`r`n"
-$inspection_summary += "2. Windows 방화벽 규칙 확인:`r`n"
-$inspection_summary += "   - PowerShell: Get-NetFirewallRule | Where-Object {`$_.DisplayName -like ''*SQL*''}`r`n"
-$inspection_summary += "   - 양호: 특정 IP 주소에서만 허용하는 규칙 존재`r`n"
-$inspection_summary += "   - 취약: 모든 IP(0.0.0.0/0)에서 접속 허용`r`n`r`n"
-$inspection_summary += "조치 방법:`r`n"
-$inspection_summary += "1. SQL Server Configuration Manager에서 IP 제한 설정`r`n"
-$inspection_summary += "2. Windows Firewall에서 특정 IP만 허용하는 인바운드 규칙 생성`r`n"
-$inspection_summary += "3. 원격 접속이 필요없으면 TCP/IP 비활성화"
-
-$commandExecuted = "Get-NetFirewallRule | Where-Object {`$_.DisplayName -like '*SQL*'} | Select-Object DisplayName, Enabled, Direction"
-$firewallRules = Get-NetFirewallRule | Where-Object { $_.DisplayName -like '*SQL*' } | Select-Object DisplayName, Enabled, Direction | Out-String
-
-if ($firewallRules) {
-    $inspection_summary += "`r`n`r`n검증 결과:`r`n$firewallRules"
-    $command_result = $firewallRules
+catch {
+    $inspection_summary = "대상 인스턴스의 활성 리스너를 확인할 수 없습니다."
 }
-
-$diagnosis_result = "MANUAL"
-$status = "수동진단"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

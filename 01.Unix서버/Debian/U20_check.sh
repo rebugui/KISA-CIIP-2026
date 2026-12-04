@@ -46,80 +46,37 @@ GUIDELINE_REMEDIATION="/etc/(x)inetd.conf 파일 소유자 및 권한 변경 설
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/linux_file_permissions.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    local file evidence="" checked=0 failed=0 unknown=0
+    for file in /etc/inetd.conf /etc/xinetd.conf; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        audit_linux_root_file "$file" 0600
+        case "$diagnosis_result" in
+            GOOD) checked=$((checked + 1)) ;;
+            VULNERABLE) checked=$((checked + 1)); failed=$((failed + 1)) ;;
+            *) unknown=$((unknown + 1)) ;;
+        esac
+        evidence+="${command_result:-$file 조회 불가}"$'\n'
+    done
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /etc/(x)inetd.conf 파일 소유자 및 권한 설정 확인 (600, root:root)
-
-    local target_file=""
-    local is_secure=false
-    local details=""
-
-    # 대체 파일 확인 (xinetd.conf 우선, 없으면 inetd.conf)
-    if [ -f "/etc/xinetd.conf" ]; then
-        target_file="/etc/xinetd.conf"
-    elif [ -f "/etc/inetd.conf" ]; then
-        target_file="/etc/inetd.conf"
-    fi
-
-    # Capture command outputs for both files
-    local ls_xinetd=$(ls -l /etc/xinetd.conf 2>/dev/null || echo "No /etc/xinetd.conf")
-    local ls_inetd=$(ls -l /etc/inetd.conf 2>/dev/null || echo "No /etc/inetd.conf")
-    local stat_output=""
-
-    # 파일 존재 확인
-    if [ -z "$target_file" ] || [ ! -f "$target_file" ]; then
+    diagnosis_result="MANUAL"
+    status="수동진단"
+    inspection_summary="기본 경로의 설정 파일을 확인할 수 없습니다. inetd 및 xinetd 사용 여부와 실제 설정 경로를 확인하세요."
+    command_executed="stat -L -c '%u:%a' /etc/inetd.conf /etc/xinetd.conf"
+    command_result="${evidence%$'\n'}"
+    if (( failed > 0 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="root 소유 또는 0600 권한 기준을 충족하지 않는 설정 파일이 있습니다."
+    elif (( checked > 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="inetd/xinetd 설정 파일 없음 (서비스 미사용)"
-        command_result="[Command: ls -l /etc/xinetd.conf]${newline}${ls_xinetd}${newline}${newline}[Command: ls -l /etc/inetd.conf]${newline}${ls_inetd}"
-        command_executed="ls -l /etc/inetd.conf /etc/xinetd.conf 2>&1"
-    else
-        stat_output=$(stat -c "%a %U:%G" "$target_file" 2>/dev/null)
-        # 파일 권한 확인
-        local file_perms=$(stat -c "%a" "$target_file" 2>/dev/null)
-        local file_owner=$(stat -c "%U:%G" "$target_file" 2>/dev/null)
-
-        # 소유자 및 권한 확인 (600 이하)
-        if [ "$file_owner" = "root:root" ] && [ "$file_perms" -le 600 ]; then
-            is_secure=true
-            details="파일: $target_file, 권한: $file_perms, 소유자: $file_owner"
-        else
-            details="파일: $target_file, 권한: $file_perms, 소유자: $file_owner"
-        fi
-
-        # 최종 판정
-        if [ "$is_secure" = true ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="inetd.conf 보안 설정 적절 ($details)"
-            command_result="[Command: ls -l $target_file]${newline}$(ls -l $target_file 2>/dev/null)${newline}${newline}[Command: stat -c '%a %U:%G' $target_file]${newline}${stat_output}"
-            command_executed="stat -c '%a %U:%G' $target_file"
-        else
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="inetd.conf 보안 설정 부적절 ($details)"
-            command_result="[Command: ls -l $target_file]${newline}$(ls -l $target_file 2>/dev/null)${newline}${newline}[Command: stat -c '%a %U:%G' $target_file]${newline}${stat_output}"
-            command_executed="stat -c '%a %U:%G' $target_file"
-        fi
+        inspection_summary="확인한 기본 경로의 inetd 및 xinetd 설정 파일이 소유자와 권한 기준을 충족합니다."
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

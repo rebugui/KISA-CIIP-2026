@@ -24,6 +24,7 @@ source "${LIB_DIR}/common.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_snmp_acl.sh"
 
 ITEM_ID="U-61"
 ITEM_NAME="SNMP 서비스 접근 제어 설정"
@@ -35,32 +36,10 @@ GUIDELINE_CRITERIA_GOOD="SNMP 서비스에 접근 제어 설정이 되어 있는
 GUIDELINE_CRITERIA_BAD="SNMP 서비스에 접근 제어 설정이 되어 있지 않은 경우"
 GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 SNMP 서비스 사용 시 SNMP 접근 제어 설정하도록 설정"
 
+
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="SNMP 접근 제어 설정이 적절하게 구성되어 있습니다."
-    local command_result=""
-    local command_executed="grep -Ei 'com2sec|sec.name' /etc/snmp/snmpd.conf"
-
-    if [ -f "/etc/snmp/snmpd.conf" ]; then
-        # com2sec 기반 접근 제어 확인 (SNMPv1/v2c)
-        local com2sec_check=$(grep -Ei "com2sec|sec.name" /etc/snmp/snmpd.conf | grep "default" | grep -v "^#" || echo "")
-        # VACM 기반 접근 제어 확인 (SNMPv3 및 고급 설정)
-        local vacm_check=$(grep -v "^#" /etc/snmp/snmpd.conf | grep -Ei "^[[:space:]]*access[[:space:]]" | grep -Ei "exact\s+all\s" || echo "")
-
-        if [ -n "$com2sec_check" ]; then
-            status="취약"
-            diagnosis_result="VULNERABLE"
-            inspection_summary="SNMP 서비스가 'default'(모든 호스트) 대역에 대해 허용되어 있습니다."
-            command_result="취약한 설정: [ ${com2sec_check} ]"
-        elif [ -n "$vacm_check" ]; then
-            status="취약"
-            diagnosis_result="VULNERABLE"
-            inspection_summary="SNMP VACM 설정이 과도하게 허용되어 있습니다."
-            command_result="취약한 VACM 설정: [ ${vacm_check} ]"
-        fi
-    fi
-    command_result=$(echo "${command_result:-접근 제어 양호}" | tr -d '\n\r')
+    local status inspection_summary command_result command_executed
+    audit_unix_snmp_acl RedHat /etc
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

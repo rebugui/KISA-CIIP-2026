@@ -45,59 +45,33 @@ GUIDELINE_REMEDIATION="UID가 0으로 설정된 계정을 0 이외의 중복되�
 # ============================================================================
 
 diagnose() {
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="/etc/passwd의 UID 0 계정을 확인할 수 없습니다."
+    local command_result="" counts
+    local command_executed="/etc/passwd 전체에서 숫자 UID 0 계정 분류"
 
-    # 진단 로직 구현
-    # UID 0인 계정이 root만 있는지 확인 (Debian /etc/passwd)
-    
-    local uid_zero_accounts=""
-    local non_root_uid_zero=false
-    
-    # /etc/passwd에서 UID 0인 계정 찾기
-    local raw_output=$(awk -F: '$3 == "0" {print $1 ":" $3}' /etc/passwd 2>/dev/null)
-    
-    command_result="${raw_output}"
-    command_executed="awk -F: '\$3 == \"0\" {print \$1 \":\" \$3}' /etc/passwd"
-
-    if [ -z "$raw_output" ]; then
-        # UID 0 계정이 없는 경우 (비정상)
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="/etc/passwd 파일에서 UID 0 계정을 찾을 수 없음"
-    else
-        local uid_zero_count=0
-        local non_root_list=""
-        
-        while IFS= read -r line; do
-            if [ -n "$line" ]; then
-                uid_zero_count=$((uid_zero_count + 1))
-                local username=$(echo "$line" | cut -d: -f1)
-                
-                if [ "$username" != "root" ]; then
-                    non_root_uid_zero=true
-                    non_root_list="${non_root_list}${username}, "
-                fi
-            fi
-        done <<< "$raw_output"
-        
-        if [ "$non_root_uid_zero" = true ]; then
+    if counts="$(awk -F: '
+        NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { malformed++; next }
+        $3 ~ /^0+$/ && $1 == "root" { root++; next }
+        $3 ~ /^0+$/ { other++ }
+        END { printf "%d:%d:%d", root, other, malformed }
+    ' /etc/passwd 2>/dev/null)" &&
+       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        local roots="${BASH_REMATCH[1]}" other="${BASH_REMATCH[2]}" malformed="${BASH_REMATCH[3]}"
+        command_result="로컬 UID 0의 root 레코드 ${roots}건, root 외 레코드 ${other}건, 형식 오류 ${malformed}건"
+        if (( other > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
-            inspection_summary="root 외 UID 0인 계정 존재: ${non_root_list%, }"
-        else
+            inspection_summary="root 외 로컬 UID 0 계정이 있습니다."
+        elif (( roots == 1 && malformed == 0 )); then
             diagnosis_result="GOOD"
             status="양호"
-            inspection_summary="UID 0인 계정이 root만 존재함"
+            inspection_summary="/etc/passwd에서 UID 0은 root 계정에만 부여되어 있습니다."
+        else
+            inspection_summary="/etc/passwd의 형식 오류 또는 root 레코드 수를 확인하세요."
         fi
     fi
-
-    # 크로스 플랫폼 참고
-    # ※ AIX, HP-UX, Solaris: 모두 /etc/passwd 파일 확인 동일
 
     # 결과 저장
     save_dual_result \

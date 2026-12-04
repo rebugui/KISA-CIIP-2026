@@ -46,90 +46,62 @@ GUIDELINE_REMEDIATION="환경 변수 파일의 일반 사용자 쓰기 권한 �
 # ============================================================================
 
 # 진단 수행
+inspect_environment_file() {
+    local file="$1" expected_owner="$2" metadata owner mode
+    [[ -e "$file" || -L "$file" ]] || return 0
+    if [[ ! -f "$file" ]] ||
+        ! metadata="$(stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
+        [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
+        unknown=$((unknown + 1))
+        return
+    fi
+    owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}"
+    checked=$((checked + 1))
+    if (( (10#$owner != 0 && 10#$owner != 10#$expected_owner) || (8#$mode & 0022) != 0 )); then
+        violations=$((violations + 1))
+    fi
+}
+
 diagnose() {
-
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # 사용자 환경변수 파일(.bashrc, .profile, .bash_profile, .bash_logout, etc.) 권한 점검
-
-    local vulnerable_files=""
-    local vulnerable_count=0
-    local checked_count=0
-    local env_files=".bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .profile .env .exrc .netrc"
-
-    # /etc/passwd에서 일반 사용자(UID >= 1000)의 홈 디렉터리 확인 - 실제 명령어 결과 저장
-    local raw_output=""
-    while IFS= read -r user_line; do
-        local username=$(echo "$user_line" | cut -d: -f1)
-        local uid=$(echo "$user_line" | cut -d: -f3)
-        local home_dir=$(echo "$user_line" | cut -d: -f6)
-
-        # 홈 디렉터리가 존재하고, UID가 1000 이상인 일반 사용자 확인
-        if [ -d "$home_dir" ] && [ "$uid" -ge 1000 ] 2>/dev/null; then
-            # 환경변수 파일 권한 확인
-            for env_file in $env_files; do
-                local file_path="${home_dir}/${env_file}"
-
-                if [ -f "$file_path" ]; then
-                    ((checked_count++)) || true
-                    local perms=$(stat -c "%a" "$file_path" 2>/dev/null)
-                    local owner=$(stat -c "%U" "$file_path" 2>/dev/null)
-                    local ls_output=$(ls -ld "$file_path" 2>/dev/null)
-                    raw_output="${raw_output}${ls_output}"$'\n'
-
-                    # 취약한 권한 확인: others에 읽기 또는 쓰기 권한이 있는 경우
-                    local last_char="${perms: -1}"
-
-                    if [ -n "$perms" ]; then
-                        # others에 쓰기 권한이 있거나(2,3,6,7), 소유자가 해당 사용자가 아닌 경우
-                        if [ "$owner" != "$username" ] || [ "$last_char" = "2" ] || [ "$last_char" = "3" ] || [ "$last_char" = "6" ] || [ "$last_char" = "7" ]; then
-                            ((vulnerable_count++)) || true
-                            vulnerable_files="${vulnerable_files}${file_path} (권한: ${perms}, 소유자: ${owner}), "
-                        fi
-                    fi
-                fi
-            done || true
-        fi
-    done < /etc/passwd || true
-
-    # 결과 판정
-    if [ "$vulnerable_count" -eq 0 ]; then
-        if [ "$checked_count" -eq 0 ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="사용자 환경변수 파일 없음 또는 모두 안전한 권한으로 설정됨"
-            command_result="[Command: find env files]${newline}No environment files found or all checked files are secure"
-            command_executed="awk -F: '\$3 >= 1000 {print \$1, \$6}' /etc/passwd | while read user home; do find \"\$home\" -maxdepth 1 -name '.*' -type f 2>/dev/null; done | xargs stat -c '%a:%U:%n' 2>/dev/null"
-        else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="사용자 환경변수 파일 ${checked_count}개 모두 안전한 권한으로 설정됨"
-            command_result="[Command: find env files]${newline}${raw_output}"
-            command_executed="awk -F: '\$3 >= 1000 {print \$1, \$6}' /etc/passwd | while read user home; do find \"\$home\" -maxdepth 1 -name '.*' -type f 2>/dev/null; done | xargs stat -c '%a:%U:%n' 2>/dev/null"
-        fi
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="로컬 계정의 홈 환경 설정을 모두 확인할 수 없습니다."
+    local command_result="" command_executed="시스템 및 로컬 계정 홈 환경 파일의 대상 UID·쓰기 권한 조회"
+    local env_files=(.bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
+    local uid home name file
+    local checked=0 violations=0 unknown=0
+    for file in /etc/profile /etc/environment /etc/bashrc /etc/bash.bashrc /etc/profile.d/*.sh; do
+        inspect_environment_file "$file" 0
+    done
+    if [[ -r /etc/passwd ]]; then
+        while IFS=: read -r _ _ uid _ _ home _; do
+            if [[ ! "$uid" =~ ^[0-9]+$ || "$home" != /* ]]; then
+                unknown=$((unknown + 1))
+                continue
+            fi
+            [[ -d "$home" ]] || continue
+            if [[ ! -x "$home" ]]; then
+                unknown=$((unknown + 1))
+                continue
+            fi
+            for name in "${env_files[@]}"; do
+                inspect_environment_file "$home/$name" "$uid"
+            done
+        done </etc/passwd
     else
+        unknown=$((unknown + 1))
+    fi
+    command_result="환경 파일 ${checked}건, 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"
+    if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
-        inspection_summary="취약한 환경변수 파일 ${vulnerable_count}개 발견: ${vulnerable_files%, }"
-        command_result="[Command: find env files]${newline}${raw_output}"
-        command_executed="awk -F: '\$3 >= 1000 {print \$1, \$6}' /etc/passwd | while read user home; do find \"\$home\" -maxdepth 1 -name '.*' -type f 2>/dev/null; done | xargs stat -c '%a:%U:%n' 2>/dev/null"
+        inspection_summary="환경 파일에 허용되지 않은 소유자 또는 그룹·기타 사용자 쓰기 권한이 있습니다."
+    elif (( checked > 0 && unknown == 0 )); then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="확인한 시스템 및 로컬 홈의 환경 파일 소유자와 쓰기 권한이 기준을 충족합니다."
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

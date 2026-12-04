@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 # Parameters
@@ -34,7 +34,7 @@ if (-not (Test-RunallMode)) {
 }
 
 # GUIDELINE 정보
-$purpose = 'Audit Table 접근 권한을 관리자 계정으로 제한함으로써 비인가자가 감사 데이터의 수정, 삭제하는 것을 방지하고, 감사 기록 의무 결성과 신뢰성을 보장하기 위함'
+$purpose = 'Audit Table 접근 권한을 관리자 계정으로 제한함으로써 비인가자가 감사 데이터의 수정, 삭제하는 것을 방지하고, 감사 기록의 무결성과 신뢰성을 보장하기 위함'
 $threat = 'Audit Table이 데이터베이스 관리자 계정에 속하지 않을 경우, 비인가자가 감사 데이터의 수정, 삭제 등을 수행할 수 있으므로 보안 사고 발생 시 원인 분석이 불가능하게 되며, 이로 인해 재발 방지를 위한 조치를 할 수 없으므로 동일 유형의 공격이 반복되거나 시스템 취약점의 악용이 반복될 위험이 존재함'
 $criteria_good = 'AuditTable 접근 권한이 관리자 계정으로 설정한 경우'
 $criteria_bad = 'AuditTable 접근 권한이 일반 계정으로 설정한 경우'
@@ -43,102 +43,49 @@ $remediation = 'AuditTable 접근 권한을 관리자 계정으로 제한'
 # 변수 초기화
 $diagnosis_result = "MANUAL"
 $status = "수동진단"
-$inspection_summary = ""
+$inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
-$commandExecuted = ""
-$resultDetails = @()
+$commandExecuted = "Get-Service (SQL Server Database Engine)"
 
-# SQL Server 모듈 로드
-try {
-    Import-Module SqlServer -ErrorAction SilentlyContinue
-}
-catch {
-    # SqlServer 모듈이 없으면 sqlcmd 사용
-}
-
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
-
-if (-not $mssqlService) {
-    $diagnosis_result = "GOOD"
-    $status = "양호"
-    $inspection_summary = "MSSQL 서비스 미실행"
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결
-$serverName = $env:COMPUTERNAME
-$connectionSuccess = $false
+$auditQuery = @"
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+    SELECT
+        COUNT(CASE WHEN permission_name = 'VIEW SERVER SECURITY AUDIT' THEN 1 END) AS AuditReaders,
+        COUNT(CASE WHEN permission_name = 'CONTROL SERVER' THEN 1 END) AS ServerControllers,
+        COUNT(CASE WHEN permission_name = 'ALTER ANY SERVER AUDIT' THEN 1 END) AS AuditEditors,
+        COUNT(CASE WHEN principal.type = 'R' THEN 1 END) AS RoleGrants,
+        (SELECT COUNT(*) FROM sys.server_audits WHERE is_state_enabled = 1) AS EnabledAudits
+    FROM sys.server_permissions AS permission
+    JOIN sys.server_principals AS principal ON principal.principal_id = permission.grantee_principal_id
+    WHERE permission.class = 100 AND permission.state IN ('G','W')
+      AND permission.permission_name IN ('VIEW SERVER SECURITY AUDIT', 'CONTROL SERVER', 'ALTER ANY SERVER AUDIT');
+"@
 
 try {
-    $testQuery = "SELECT 1"
-    $result = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $testQuery -ErrorAction SilentlyContinue
-    if ($result) {
-        $connectionSuccess = $true
-    }
-}
-catch {
-    $connectionSuccess = $false
-}
-
-if ($connectionSuccess) {
-    # SQL Server Audit 상태 확인
-    try {
-        $auditQuery = "SELECT name, is_state_enabled FROM sys.server_audits;"
-        $auditResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $auditQuery -ErrorAction SilentlyContinue
-
-        if ($auditResult) {
-            foreach ($audit in $auditResult) {
-                $state = if ($audit.is_state_enabled -eq 1) { "활성화" } else { "비활성화" }
-                $resultDetails += "$($audit.name): $state"
+    $services = @(Get-Service -ErrorAction Stop | Where-Object {
+        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
+    } | Select-Object -First 2)
+    if ($services.Count -eq 1 -and $env:COMPUTERNAME) {
+        $serverName = $env:COMPUTERNAME
+        if ($services[0].Name -like 'MSSQL$*') {
+            $serverName += '\' + $services[0].Name.Substring(6)
+        }
+        $inspection_summary = "대상 인스턴스의 감사 관련 서버 권한을 조회할 수 없습니다."
+        Import-Module SqlServer -ErrorAction SilentlyContinue
+        $commandExecuted = "read-only SQL Server audit permission inventory"
+        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $auditQuery -ErrorAction Stop)
+        if ($rows.Count -eq 1) {
+            $row = $rows[0]
+            $counts = @($row.AuditReaders, $row.ServerControllers, $row.AuditEditors, $row.RoleGrants, $row.EnabledAudits)
+            if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0 -and
+                [long]$row.RoleGrants -le ([long]$row.AuditReaders + [long]$row.ServerControllers + [long]$row.AuditEditors)) {
+                $command_result = "VIEW SERVER SECURITY AUDIT $($row.AuditReaders)건, CONTROL SERVER $($row.ServerControllers)건, ALTER ANY SERVER AUDIT $($row.AuditEditors)건 (서버 역할에 부여 $($row.RoleGrants)건 포함), 활성 감사 $($row.EnabledAudits)개"
+                $inspection_summary = "감사 권한의 직접 부여와 역할 상속, 감사 사양 및 저장소 접근을 승인 목록과 대조하세요."
             }
         }
     }
-    catch {
-        $resultDetails += "감사 상태 확인 실패: $($_.Exception.Message)"
-    }
 }
-
-$inspection_summary = "MSSQL 감사 테이블 접근 권한 점검`r`n`r`n"
-$inspection_summary += "이 항목은 Oracle AUD$ 테이블 전용 항목입니다. MSSQL은 SQL Server Audit 기능을 사용합니다.`r`n`r`n"
-$inspection_summary += "검증 방법:`r`n"
-$inspection_summary += "1. 서버 감사(Server Audit) 확인:`r`n"
-$inspection_summary += "   SELECT name, is_state_enabled FROM sys.server_audits;`r`n`r`n"
-$inspection_summary += "2. 감사 로그 접근 권한 확인:`r`n"
-$inspection_summary += "   SELECT server_principal_name, permission_name`r`n"
-$inspection_summary += "   FROM sys.server_permissions`r`n"
-$inspection_summary += "   WHERE class = 'SERVER' AND permission_name = 'CONTROL SERVER';`r`n`r`n"
-$inspection_summary += "조치 방법:`r`n"
-$inspection_summary += "1. sysadmin 역할의 멤버만 감사 로그에 접근하도록 제한`r`n"
-$inspection_summary += "2. CONTROL SERVER 권한을 최소한으로 부여`r`n"
-$inspection_summary += "3. 감사 로그 파일 위치 보안 (NTFS 권한 설정)`r`n`r`n"
-$inspection_summary += "검증 결과:`r`n"
-$inspection_summary += ($resultDetails -join "`r`n")
-
-$commandExecuted = "SELECT * FROM sys.dm_server_audit_status;"
-$command_result = $resultDetails -join "`n"
-
-$diagnosis_result = "MANUAL"
-$status = "수동진단"
+catch { }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

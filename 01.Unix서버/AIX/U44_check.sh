@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_inet_services.sh"
 
 
 ITEM_ID="U-44"
@@ -49,97 +49,9 @@ GUIDELINE_REMEDIATION="불필요한 tftp, talk, ntalk 서비스 비활성화 설
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_inet_services AIX tftp-talk /etc/inetd.conf /etc/xinetd.d
 
-    # tftp, talk 서비스 비활성화 확인
-    local services_running=false
-    local service_info=""
-    local running_services=()
-
-    # 1) tftp 서비스 확인 (AIX: inetd 또는 lssrc)
-    local tftp_state=$(lssrc -s tftp 2>/dev/null | grep tftp | awk '{print $2}' || echo "inoperative")
-    service_info="${service_info}tftp: ${tftp_state}\\n"
-    if [ "$tftp_state" = "active" ]; then
-        services_running=true
-        running_services+=("tftp")
-    fi
-
-    # tftp (inetd 기반) 확인
-    if [ -f /etc/inetd.conf ]; then
-        local tftp_entry=$(grep "^tftp" /etc/inetd.conf 2>/dev/null | grep -v "^#" || echo "")
-        if [ -n "$tftp_entry" ]; then
-            services_running=true
-            running_services+=("tftp(inetd)")
-            service_info="${service_info}inetd tftp 활성화됨\\n"
-        fi
-    fi
-
-    # 2) talk/ntalk 서비스 확인 (AIX에서는 일반적으로 사용하지 않음)
-    for svc in talk ntalk; do
-        local svc_state=$(lssrc -s "$svc" 2>/dev/null | grep "$svc" | awk '{print $2}' || echo "inoperative")
-        service_info="${service_info}${svc}: ${svc_state}\\n"
-        if [ "$svc_state" = "active" ]; then
-            services_running=true
-            running_services+=("$svc")
-        fi
-    done || true
-
-    # talkd/ntalkd (inetd 기반) 확인
-    if [ -f /etc/inetd.conf ]; then
-        local talk_services=$(grep -E "^talk|^ntalk" /etc/inetd.conf 2>/dev/null | grep -v "^#" || echo "")
-        if [ -n "$talk_services" ]; then
-            services_running=true
-            running_services+=("talk(inetd)")
-            service_info="${service_info}inetd talk 활성화됨\\n"
-        fi
-    fi
-
-    # 3) 포트 확인 (tftp: 69/udp, talk: 517/518)
-    if command -v ss &>/dev/null; then
-        local tftp_port=$(ss -uln | grep ":69 " || echo "")
-        local talk_port=$(ss -tuln | grep -E ":517 |:518 " || echo "")
-
-        if [ -n "$tftp_port" ]; then
-            services_running=true
-            service_info="${service_info}UDP 포트 69 (tftp) 활성화\\n"
-        fi
-
-        if [ -n "$talk_port" ]; then
-            services_running=true
-            service_info="${service_info}포트 517/518 (talk) 활성화\\n"
-        fi
-    fi
-
-    # 최종 판정
-    if [ "$services_running" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="tftp, talk 서비스 비활성화됨"
-        local lssrc_out=$(lssrc -s tftp 2>/dev/null || echo "Service not found")
-        local ss_out=$(ss -tuln | grep -E ':69|:517|:518' 2>/dev/null || echo "Ports not listening")
-        command_result="[Command: lssrc -s tftp]${newline}${lssrc_out}${newline}${newline}[Command: ss -tuln | grep tftp/talk]${newline}${ss_out}"
-        command_executed="lssrc -s tftp 2>/dev/null | grep -q "active" talk ntalk; ss -tuln | grep -E ':69|:517|:518'"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="불필요한 서비스 활성화됨: ${running_services[*]}"
-        command_result="${service_info}"
-        command_executed="lssrc -s tftp 2>/dev/null | grep -q "active" talk ntalk; grep -E '^talk|^ntalk' /etc/inetd.conf"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

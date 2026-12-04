@@ -49,90 +49,52 @@ GUIDELINE_REMEDIATION="NFS 서비스를 사용하지 않는 경우 서비스 중
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # NFS 서비스 비활성화 여부 점검
-    # 가이드라인: 불필요한 NFS 서비스 관련 데몬이 비활성화된 경우 양호
-
-    local nfs_active=false
-    local active_services=""
-    local raw_output=""
-
-    # NFS 관련 서비스 목록
-    local nfs_services=("nfs-server" "nfs-server.service" "nfs-kernel-server" "nfs" "nfsserver" "rpcbind" "rpc-statd" "rpc-mountd")
-    local nfs_daemons=("nfsd" "rpc.nfsd" "rpc.mountd" "rpc.statd" "rpcbind")
-
-    # 1) systemctl 확인
-    if command -v systemctl >/dev/null 2>&1 && systemctl --version >/dev/null 2>&1; then
-        for svc in nfs-server nfs-kernel-server nfs; do
-            if systemctl is-active --quiet "$svc" 2>/dev/null; then
-                nfs_active=true
-                active_services="${active_services}${svc} "
-                raw_output="${raw_output}[systemctl] ${svc} 실행 중${newline}"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="NFS 서버 실행 상태와 기관의 서비스 승인 여부를 확인하세요."
+    local command_result="" command_executed="NFS 서버 상태·프로세스·커널 스레드 및 공유 설정 확인"
+    local svc process_file process_name threads="" active=0 configured=0 unknown=0 file count
+    for svc in nfs-kernel-server nfs-server nfs-ganesha; do
+        if systemctl is-active --quiet "$svc" 2>/dev/null ||
+           { [[ -x "/etc/init.d/$svc" ]] && service "$svc" status >/dev/null 2>&1; }; then
+            active=1
+        fi
+    done
+    if [[ -r /proc/self/comm ]]; then
+        for process_file in /proc/[0-9]*/comm; do
+            if { read -r process_name <"$process_file"; } 2>/dev/null; then
+                case "$process_name" in nfsd|rpc.nfsd|rpc.mountd|ganesha.nfsd) active=1; break ;; esac
             fi
         done
-    fi
-
-    # 2) service 명령어 확인
-    if [ "$nfs_active" = false ] && command -v service >/dev/null 2>&1; then
-        for svc in nfs nfs-kernel-server nfs-server; do
-            local svc_output=$(service "$svc" status 2>&1 || echo "")
-            if echo "$svc_output" | grep -qE "running|active|is running"; then
-                nfs_active=true
-                active_services="${active_services}${svc} "
-                raw_output="${raw_output}[service] ${svc}: ${svc_output}${newline}"
-            fi
-        done
-    fi
-
-    # 3) 프로세스 확인
-    if [ "$nfs_active" = false ]; then
-        for daemon in "${nfs_daemons[@]}"; do
-            local daemon_ps=$(ps aux 2>/dev/null | grep -E "$daemon" | grep -v grep || echo "")
-            if [ -n "$daemon_ps" ]; then
-                nfs_active=true
-                active_services="${active_services}${daemon} "
-                raw_output="${raw_output}[Process] ${daemon}:${newline}${daemon_ps}${newline}"
-            fi
-        done
-    fi
-
-    # 4) NFS 마운트 및 export 확인 (정보성)
-    local exports=""
-    if [ -f /etc/exports ]; then
-        exports=$(grep -v "^#" /etc/exports 2>/dev/null | grep -v "^$" || echo "")
-    fi
-    local mount_output=$(mount 2>/dev/null | grep -E "type nfs" || echo "")
-
-    # NFS 패키지 설치 확인
-    local nfs_pkg=""
-    if command -v dpkg >/dev/null 2>&1; then
-        nfs_pkg=$(dpkg -l 2>/dev/null | grep -E "nfs-kernel-server|nfs-common" | grep "^ii" || echo "")
-    fi
-
-    # 최종 판정
-    if [ "$nfs_active" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="NFS 서비스가 활성화됨: ${active_services}"
-        command_result="${raw_output}[Exports]${exports:-없음}${newline}[Mounts]${mount_output:-없음}${newline}[Package]${nfs_pkg:-미설치}"
-        command_executed="systemctl status nfs-server nfs-kernel-server 2>/dev/null; ps aux | grep nfsd; cat /etc/exports 2>/dev/null"
     else
+        unknown=$((unknown + 1))
+    fi
+    if [[ -r /proc/fs/nfsd/threads ]]; then
+        if read -r threads </proc/fs/nfsd/threads && [[ "$threads" =~ ^[0-9]+$ ]]; then
+            if (( 10#$threads > 0 )); then active=1; fi
+        else
+            unknown=$((unknown + 1))
+        fi
+    fi
+
+    for file in /etc/exports /etc/exports.d/*.exports; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        if [[ -f "$file" ]] &&
+            count="$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
+            configured=$((configured + count))
+        else
+            unknown=$((unknown + 1))
+        fi
+    done
+    command_result="NFS 서버 실행 근거 ${active}, 공유 설정 행 ${configured}개, 조회 실패 ${unknown}건"
+    if (( active == 0 && configured == 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="NFS 서비스가 비활성화됨"
-        command_result="${raw_output}[Exports]${exports:-없음}${newline}[Mounts]${mount_output:-없음}${newline}[Package]${nfs_pkg:-미설치}"
-        command_executed="systemctl status nfs-server nfs-kernel-server 2>/dev/null; ps aux | grep nfsd"
+        inspection_summary="확인한 호스트 범위에서 NFS 서버 실행 또는 공유 설정을 찾지 못했습니다."
+    elif (( active == 0 && configured > 0 )); then
+        inspection_summary="NFS 공유 설정은 있으나 서버 실행을 확인하지 못했습니다. 기동 정책과 승인 내역을 대조하세요."
     fi
 
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

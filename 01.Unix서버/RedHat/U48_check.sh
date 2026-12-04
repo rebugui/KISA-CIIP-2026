@@ -36,26 +36,49 @@ GUIDELINE_CRITERIA_BAD="noexpn, novrfy 옵션이 설정되어 있지 않은 경�
 GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 메일 서비스 사용 시 메일 서비스 설정 파일에 noexpn,novrfy 또는 goaway 옵션 추가 설정"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="EXPN, VRFY 명령어 제한 설정이 적절합니다."
-    local command_result=""
-    local command_executed="grep 'PrivacyOptions' /etc/mail/sendmail.cf"
-
-    local cf_file="/etc/mail/sendmail.cf"
-    if [ -f "$cf_file" ]; then
-        local privacy_opts=$(grep "O PrivacyOptions" "$cf_file" | cut -d= -f2 || echo "")
-        if [[ ! "$privacy_opts" =~ "noexpn" ]] || [[ ! "$privacy_opts" =~ "novrfy" ]]; then
-            status="취약"
-            diagnosis_result="VULNERABLE"
-            inspection_summary="PrivacyOptions 설정에서 noexpn 또는 novrfy 옵션이 누락되었습니다."
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실행 중인 SMTP 데몬에서 EXPN과 VRFY가 제한되는지 확인하세요."
+    local command_result="" command_executed="Postfix VRFY 옵션, Exim SMTP 명령 ACL, Sendmail PrivacyOptions 조회"
+    local setting option file
+    if command -v postconf >/dev/null 2>&1; then
+        if setting="$(postconf -h disable_vrfy_command 2>/dev/null)" &&
+           [[ "$setting" == yes || "$setting" == no ]]; then
+            command_result+="Postfix disable_vrfy_command=${setting}"$'\n'
+        else
+            command_result+="Postfix VRFY 설정 조회 불가"$'\n'
         fi
-        command_result="PrivacyOptions 설정 값: [ ${privacy_opts} ]"
-    else
-        command_result="메일 설정 파일(/etc/mail/sendmail.cf)이 없습니다."
     fi
-
-    command_result=$(echo "$command_result" | tr -d '\n\r')
+    local exim_command
+    if exim_command="$(command -v exim4 || command -v exim)"; then
+        for option in acl_smtp_expn acl_smtp_vrfy; do
+            if setting="$(timeout 5 "$exim_command" -bP "$option" 2>/dev/null)" &&
+               [[ "$setting" =~ ^${option}[[:space:]]*=[[:space:]]*([^[:space:]].*)?$ ]]; then
+                if [[ -n "${BASH_REMATCH[1]}" ]]; then
+                    command_result+="Exim ${option} 설정됨"$'\n'
+                else
+                    command_result+="Exim ${option} 미설정"$'\n'
+                fi
+            else
+                command_result+="Exim ${option} 조회 불가"$'\n'
+            fi
+        done
+    fi
+    for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
+        [[ -f "$file" ]] || continue
+        if setting="$(awk '
+            /^[[:space:]]*O[[:space:]]+PrivacyOptions[[:space:]]*=/ {
+                sub(/^[^=]*=/, "")
+                noexpn=($0 ~ /(^|[[:space:],])(noexpn|goaway)([[:space:],]|$)/)
+                novrfy=($0 ~ /(^|[[:space:],])(novrfy|goaway)([[:space:],]|$)/)
+            }
+            END { printf "noexpn=%d, novrfy=%d", noexpn, novrfy }
+        ' "$file" 2>/dev/null)"; then
+            command_result+="Sendmail ${setting}"$'\n'
+        fi
+    done
+    command_result="${command_result%$'\n'}"
+    command_result="${command_result:-기본 경로에서 SMTP 명령 제한 설정을 확인하지 못했습니다.}"
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

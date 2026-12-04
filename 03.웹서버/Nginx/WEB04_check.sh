@@ -23,11 +23,8 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/nginx_feature_diagnostics.sh"
 
 ITEM_ID="WEB-04"
 ITEM_NAME="웹서비스디렉터리리스팅방지설정"
@@ -39,98 +36,4 @@ GUIDELINE_CRITERIA_GOOD="디렉터리 리스팅이 설정되지 않은 경우"
 GUIDELINE_CRITERIA_BAD="디렉터리 리스팅이 설정된 경우"
 GUIDELINE_REMEDIATION="디렉터리 리스팅 기능 차단 설정"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local has_autoindex_on=false
-    local autoindex_settings=""
-
-    # Process check (Updated for Docker)
-    if command -v pgrep >/dev/null; then
-    if ! pgrep -x "nginx" > /dev/null; then
-        diagnosis_result="N/A"
-        status="N/A"
-        inspection_summary="Nginx 웹 서버가 실행 중이 아닙니다."
-        command_result="Nginx process not found"
-        command_executed="pgrep -x nginx"
-
-        # Run-all 모드 확인
-        save_dual_result \
-            "${ITEM_ID}" \
-            "${ITEM_NAME}" \
-            "${status}" \
-            "${diagnosis_result}" \
-            "${inspection_summary}" \
-            "${command_result}" \
-            "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" \
-            "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" \
-            "${GUIDELINE_REMEDIATION}"
-    
-        # 결과 저장 확인
-        verify_result_saved "${ITEM_ID}"
-
-        return 0
-    fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
-    fi
-
-    local nginx_conf_locations=(
-        "/etc/nginx/nginx.conf"
-        "/etc/nginx/conf.d/*.conf"
-        "/etc/nginx/sites-enabled/*.conf"
-    )
-
-    for conf_pattern in "${nginx_conf_locations[@]}"; do
-        for conf_file in $conf_pattern; do
-            if [ -f "${conf_file}" ]; then
-                local found_autoindex=$(grep -E "^\s*autoindex" "${conf_file}" 2>/dev/null | grep -v "^\s*#" || true)
-                if [ -n "${found_autoindex}" ]; then
-                    autoindex_settings="${autoindex_settings}"$'\n'"${found_autoindex}"
-                    if echo "${found_autoindex}" | grep -qi "on"; then
-                        has_autoindex_on=true
-                    fi
-                fi
-            fi
-        done
-    done
-
-    command_executed="grep -E '^\\s*autoindex' /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf 2>/dev/null | grep -v '^\\s*#' | head -5"
-    command_result="${autoindex_settings:-autoindex not set (default: off)}"
-
-    if [ "${has_autoindex_on}" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="autoindex가 on으로 설정되어 있습니다. 디렉터리 내 파일 목록이 노출될 수 있습니다. autoindex off; 설정 권장."
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="autoindex가 off로 설정되었거나 설정되지 않았습니다 (기본값: off). 디렉터리 리스팅이 차단되어 있습니다."
-    fi
-
-    # Run-all 모드 확인
-    # 결과 저장 (run_all 모드는 라이브러리에서 판단)
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
-fi
+diagnose_nginx_feature autoindex "" "$@"

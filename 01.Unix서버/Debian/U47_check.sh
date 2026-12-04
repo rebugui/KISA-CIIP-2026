@@ -49,95 +49,41 @@ GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 스팸 메일 릴레이 제한 확인
-    local relay_restricted=false
-    local relay_info=""
-
-    # 1) Sendmail 릴레이 제한 확인
-    if [ -f /etc/mail/sendmail.cf ] || [ -f /etc/sendmail.cf ]; then
-        local conf_file="/etc/mail/sendmail.cf"
-        [ ! -f "$conf_file" ] && conf_file="/etc/sendmail.cf"
-
-        # PrivacyOptions 확인
-        local privacy_options=$(grep -i "^O PrivacyOptions" "$conf_file" | grep -v "^#" || echo "")
-        relay_info="${relay_info}Sendmail PrivacyOptions:${newline}${privacy_options}${newline}"
-
-        if echo "$privacy_options" | grep -qi "goaway"; then
-            relay_restricted=true
-            relay_info="${relay_info}goaway 옵션으로 릴레이 제한됨${newline}"
-        fi
-
-        # access.db 파일 확인
-        if [ -f /etc/mail/access.db ] || [ -f /etc/mail/access ]; then
-            relay_restricted=true
-            relay_info="${relay_info}Sendmail access DB 존재${newline}"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실제 SMTP 데몬에서 허용된 발신 네트워크·인증·수신자 정책과 릴레이 거부 동작을 확인하세요."
+    local command_result="" command_executed="Postfix 릴레이 제한, Exim 수신자 ACL과 Sendmail 접근 맵 참조 조회"
+    local settings setting count file
+    if command -v postconf >/dev/null 2>&1; then
+        if settings="$(postconf -h smtpd_relay_restrictions smtpd_recipient_restrictions 2>/dev/null)"; then
+            count="$(awk '{ gsub(/,/, " "); for(i=1;i<=NF;i++) if ($i ~ /^(reject|defer)_unauth_destination$/) n++ } END {print n+0}' <<< "$settings")"
+            command_result+="Postfix 비인가 목적지 제한 지시자 ${count}개"$'\n'
+        else
+            command_result+="Postfix 릴레이 설정 조회 불가"$'\n'
         fi
     fi
-
-    # 2) Postfix 릴레이 제한 확인
-    if command -v postconf &>/dev/null; then
-        # smtpd_relay_restrictions 확인
-        local relay_restrictions=$(postconf smtpd_relay_restrictions 2>/dev/null | grep "smtpd_relay_restrictions")
-        relay_info="${relay_info}Postfix smtpd_relay_restrictions:${newline}${relay_restrictions}${newline}"
-
-        if echo "$relay_restrictions" | grep -q "permit_mynetworks"; then
-            relay_restricted=true
-            relay_info="${relay_info}permit_mynetworks로 제한됨${newline}"
+    local exim_command
+    if exim_command="$(command -v exim4 || command -v exim)"; then
+        if setting="$(timeout 5 "$exim_command" -bP acl_smtp_rcpt 2>/dev/null)" &&
+           [[ "$setting" =~ ^acl_smtp_rcpt[[:space:]]*=[[:space:]]*([^[:space:]].*)?$ ]]; then
+            if [[ -n "${BASH_REMATCH[1]}" ]]; then
+                command_result+="Exim SMTP 수신자 ACL 설정됨"$'\n'
+            else
+                command_result+="Exim SMTP 수신자 ACL 미설정"$'\n'
+            fi
+        else
+            command_result+="Exim SMTP 수신자 ACL 조회 불가"$'\n'
         fi
-
-        if echo "$relay_restrictions" | grep -q "reject_unauth_destination"; then
-            relay_restricted=true
-            relay_info="${relay_info}reject_unauth_destination로 제한됨${newline}"
+    fi
+    for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
+        [[ -f "$file" ]] || continue
+        if count="$(awk '/^[[:space:]]*Kaccess[[:space:]]/ {n++} END {print n+0}' "$file" 2>/dev/null)"; then
+            command_result+="Sendmail 접근 맵 선언 ${count}개"$'\n'
         fi
+    done
+    command_result="${command_result%$'\n'}"
+    command_result="${command_result:-기본 경로에서 메일 서버의 릴레이 설정을 조회하지 못했습니다.}"
 
-        # smtpd_recipient_restrictions 확인 (구버전)
-        local recipient_restrictions=$(postconf smtpd_recipient_restrictions 2>/dev/null | grep "smtpd_recipient_restrictions")
-        relay_info="${relay_info}smtpd_recipient_restrictions:${newline}${recipient_restrictions}${newline}"
-
-        # mynetworks 설정 확인
-        local mynetworks=$(postconf mynetworks 2>/dev/null | grep "mynetworks" | awk '{print $3}')
-        relay_info="${relay_info}mynetworks: ${mynetworks}${newline}"
-
-        # relay_domains 확인
-        local relay_domains=$(postconf relay_domains 2>/dev/null | grep "relay_domains" | awk '{print $3}')
-        relay_info="${relay_info}relay_domains: ${relay_domains}${newline}"
-    fi
-
-    # 3) open relay 테스트 (기본 확인만)
-    if command -v nc &>/dev/null; then
-        relay_info="${relay_info}open relay 테스트는 수동으로 수행 필요${newline}"
-    fi
-
-    # 최종 판정
-    if [ "$relay_restricted" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="메일 릴레이 제한 설정됨"
-        command_result="${relay_info}"
-        command_executed="postconf smtpd_relay_restrictions smtpd_recipient_restrictions mynetworks relay_domains"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="메일 릴레이 제한 미흡 - open relay 가능성"
-        command_result="${relay_info}"
-        command_executed="postconf smtpd_relay_restrictions; grep -i 'PrivacyOptions' /etc/mail/sendmail.cf 2>/dev/null"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

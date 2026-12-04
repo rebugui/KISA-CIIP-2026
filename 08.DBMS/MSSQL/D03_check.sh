@@ -17,19 +17,12 @@
 # ============================================================================
 
 set -euo pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
-
-# Initialize MSSQL connection variables
-init_mssql_vars
+source "${LIB_DIR}/mssql_catalog.sh"
 
 ITEM_ID="D-03"
 ITEM_NAME="비밀번호 사용기간 및 복잡도를 기관의 정책에 맞도록 설정"
@@ -42,98 +35,32 @@ GUIDELINE_CRITERIA_BAD="기관 정책에 맞게 비밀번호 사용 기간 및 �
 GUIDELINE_REMEDIATION="기관 정책에 맞게 비밀번호 사용 기간 및 복잡 도 정책 설정"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local state
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="활성 SQL 로그인 전체의 비밀번호 정책 설정을 조회할 수 있는지 확인하세요."
+    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D03:', COUNT(*), ':',
+            COUNT(CASE WHEN is_policy_checked = 0 THEN 1 END), ':',
+            COUNT(CASE WHEN is_expiration_checked = 0 THEN 1 END), ':END')
+        FROM sys.sql_logins WHERE is_disabled = 0;"
 
-    # FR-022: Check required tools
-    if ! check_mssql_tools; then
-        handle_missing_tools "mssql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-
-    local diagnosis_result="GOOD"
-    local status="양호"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local vulnerabilities_found=0
-
-    if command -v powershell.exe &> /dev/null; then
-        local mssql_running=$(powershell.exe -Command "Get-Service | Where-Object {\$_.Name -like '*SQL*' -and \$_.Status -eq 'Running'} | Measure-Object | Select-Object -ExpandProperty Count" 2>/dev/null || echo "0")
-        if [ "$mssql_running" = "0" ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="MSSQL 서비스 미실행"
-            save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            verify_result_saved "${ITEM_ID}"
-            return 0
-        fi
-    else
-        inspection_summary="MSSQL 진단 스크립트는 Windows 환경에서 실행해야 합니다"
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    if ! command -v sqlcmd &> /dev/null; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="sqlcmd 도구를 찾을 수 없습니다. SQL Server Command Line Tools 설치 필요"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    local policy_query="SELECT name, is_policy_checked, is_expiration_checked FROM sys.sql_logins WHERE type = 'S' AND name NOT LIKE '##%';"
-    command_executed="sqlcmd -S localhost -E -Q \"${policy_query}\""
-    command_result=$(sqlcmd -S localhost -E -Q "${policy_query}" -h -1 -W 2>/dev/null || echo "")
-
-    if [ -n "$command_result" ]; then
-        local no_policy=$(echo "$command_result" | grep -v "Rows affected" | grep -v "^\s*$" | awk -F', ' '{print $1", "$2}' | grep ", 0$" || echo "")
-        if [ -n "$no_policy" ]; then
-            ((vulnerabilities_found++)) || true
-            inspection_summary+="취약: 비밀번호 정책 비활성화된 계정 존재; "
-        fi
-        local no_expiration=$(echo "$command_result" | grep -v "Rows affected" | grep -v "^\s*$" | awk -F', ' '{print $1", "$3}' | grep ", 0$" || echo "")
-        if [ -n "$no_expiration" ]; then
-            ((vulnerabilities_found++)) || true
-            inspection_summary+="취약: 비밀번호 만료 정책 비활성화된 계정 존재; "
+    if state="$(query_mssql_catalog "$query")" &&
+        [[ "$state" =~ ^CIIP:D03:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
+        local total=$((10#${BASH_REMATCH[1]})) policy_off=$((10#${BASH_REMATCH[2]})) expiry_off=$((10#${BASH_REMATCH[3]}))
+        if (( policy_off <= total && expiry_off <= total )); then
+            evidence="활성 SQL 로그인 ${total}개, 정책 검사 비활성 ${policy_off}개, 만료 검사 비활성 ${expiry_off}개"
+            if (( policy_off || expiry_off )); then
+                result="VULNERABLE" status="취약"
+                summary="비밀번호 정책 또는 만료 검사가 꺼진 활성 SQL 로그인이 있습니다."
+            else
+                summary="플랫폼에 실제 적용되는 복잡도·최대 사용 기간을 기관 정책과 대조하세요."
+            fi
         fi
     fi
-
-    if [ $vulnerabilities_found -gt 0 ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="비밀번호 정책이 적절히 설정됨"
-    fi
-
-    command_executed="sqlcmd -S localhost -E -Q \"비밀번호 정책 점검\""
-
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "read-only SQL Server login password policy flags" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
-
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

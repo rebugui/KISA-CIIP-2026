@@ -28,6 +28,8 @@ source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/linux_filesystem_scan.sh"
+source "${LIB_DIR}/linux_file_permissions.sh"
 
 
 ITEM_ID="U-25"
@@ -47,109 +49,9 @@ GUIDELINE_REMEDIATION="worldwritable 파일 존재 여부를 확인하고 불필
 
 # 진단 수행
 diagnose() {
+    local status inspection_summary command_result command_executed
+    audit_linux_world_writable "$@"
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # world-writable 파일 (전체 쓰기 권한) 점검
-
-    local ww_files=""
-    local ww_count=0
-    local sys_dirs="/ /home /tmp /var /usr /opt /etc /boot"
-
-    # 시스템 주요 디렉터리에서 world-writable 파일 검색 - 실제 명령어 결과 저장
-    local raw_files_output=""
-    for dir in $sys_dirs; do
-        if [ -d "$dir" ]; then
-            local dir_output=$(find "$dir" -perm -2 -type f 2>/dev/null | head -30 || true)
-            if [ -n "$dir_output" ]; then
-                raw_files_output="${raw_files_output}${dir_output}"$'\n'
-            fi
-            while IFS= read -r file; do
-                if [ -n "$file" ]; then
-                    ((ww_count++)) || true
-                    local perms=$(stat -c "%a" "$file" 2>/dev/null)
-                    local owner=$(stat -c "%U:%G" "$file" 2>/dev/null)
-                    local filetype="file"
-
-                    if [ -d "$file" ]; then
-                        filetype="dir"
-                    fi
-
-                    # 특정 예외 디렉터리 (/tmp, /var/tmp, /var/mail 등)는 제외
-                    if [[ ! "$file" =~ ^/tmp ]] && [[ ! "$file" =~ ^/var/tmp ]] && [[ ! "$file" =~ ^/var/mail ]] && [[ ! "$file" =~ ^/dev/shm ]] && [[ ! "$file" =~ ^/mnt ]] && [[ ! "$file" =~ ^/media ]]; then
-                        ww_files="${ww_files}${file} (${filetype}, 권한: ${perms}, 소유자: ${owner}), "
-                    fi
-                fi
-            done <<< "$dir_output" || true
-        fi
-    done || true
-
-    # world-writable 디렉터리 검색 - 실제 명령어 결과 저장
-    local ww_dirs=""
-    local ww_dir_count=0
-    local raw_dirs_output=""
-
-    for dir in $sys_dirs; do
-        if [ -d "$dir" ]; then
-            local dir_output=$(find "$dir" -perm -2 -type d 2>/dev/null | head -20 || true)
-            if [ -n "$dir_output" ]; then
-                raw_dirs_output="${raw_dirs_output}${dir_output}"$'\n'
-            fi
-            while IFS= read -r dirpath; do
-                if [ -n "$dirpath" ]; then
-                    ((ww_dir_count++)) || true
-                    local perms=$(stat -c "%a" "$dirpath" 2>/dev/null)
-                    local owner=$(stat -c "%U:%G" "$dirpath" 2>/dev/null)
-
-                    # 예외 디렉터리 제외
-                    if [[ ! "$dirpath" =~ ^/tmp$ ]] && [[ ! "$dirpath" =~ ^/var/tmp$ ]] && [[ ! "$dirpath" =~ ^/var/mail$ ]] && [[ ! "$dirpath" =~ ^/dev/shm$ ]] && [[ ! "$dirpath" =~ ^/mnt ]] && [[ ! "$dirpath" =~ ^/media ]]; then
-                        ww_dirs="${ww_dirs}${dirpath} (권한: ${perms}, 소유자: ${owner}), "
-                    fi
-                fi
-            done <<< "$dir_output" || true
-        fi
-    done || true
-
-    # 결과 판정
-    if [ "$ww_count" -eq 0 ] && [ "$ww_dir_count" -eq 0 ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="world-writable 파일 및 디렉터리 없음 (예외: /tmp, /var/tmp 등 제외)"
-        command_result="[Command: find world-writable files]${newline}${raw_files_output}${newline}${newline}[Command: find world-writable directories]${newline}${raw_dirs_output}"
-        command_executed="find / /home /tmp /var /usr /opt /etc /boot -perm -2 -type f 2>/dev/null; find / /home /tmp /var /usr /opt /etc /boot -perm -2 -type d 2>/dev/null"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        local details=""
-
-        if [ "$ww_count" -gt 0 ]; then
-            details="${details}world-writable 파일 ${ww_count}개: ${ww_files%, }. "
-        fi
-
-        if [ "$ww_dir_count" -gt 0 ]; then
-            details="${details}world-writable 디렉터리 ${ww_dir_count}개: ${ww_dirs%, }. "
-        fi
-
-        inspection_summary="취약: ${details}"
-        command_result="[Command: find world-writable files]${newline}${raw_files_output}${newline}${newline}[Command: find world-writable directories]${newline}${raw_dirs_output}"
-        command_executed="find / /home /tmp /var /usr /opt /etc /boot -perm -2 -type f 2>/dev/null; find / /home /tmp /var /usr /opt /etc /boot -perm -2 -type d 2>/dev/null"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \
@@ -183,7 +85,7 @@ main() {
     check_disk_space
 
     # 진단 수행
-    diagnose
+    diagnose "$@"
 
     # 진단 완료 표시
     show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"

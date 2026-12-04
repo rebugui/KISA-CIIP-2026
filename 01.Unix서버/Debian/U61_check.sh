@@ -28,6 +28,7 @@ source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_snmp_acl.sh"
 
 
 ITEM_ID="U-61"
@@ -46,127 +47,11 @@ GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 �
 # ============================================================================
 
 # 진단 수행
+
 diagnose() {
+    local status inspection_summary command_result command_executed
+    audit_unix_snmp_acl Debian /etc
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # SNMP 접근 제어 설정 확인
-
-    local snmpd_installed=false
-    local has_acl=false
-    local acl_details=""
-    local snmp_conf="/etc/snmp/snmpd.conf"
-    local raw_output=""
-
-    # 1) SNMP 설치 여부 확인
-    if [ -f "$snmp_conf" ] || command -v snmpd >/dev/null 2>&1; then
-        snmpd_installed=true
-    fi
-
-    if [ "$snmpd_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="SNMP 서비스가 설치되지 않음"
-        command_result="SNMP: [not installed]"
-        command_executed="ls ${snmp_conf} 2>/dev/null"
-    elif [ ! -f "$snmp_conf" ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="SNMP 설정 파일이 존재하지 않음"
-        raw_output=$(ls /etc/snmp/*.conf 2>/dev/null || echo "No SNMP config files found")
-        command_result="${raw_output}"
-        command_executed="ls /etc/snmp/*.conf 2>/dev/null"
-    else
-        # Capture raw SNMP config
-        raw_output=$(cat "$snmp_conf" 2>/dev/null | grep -v "^#" | grep -v "^$" | head -20 || echo "Empty or unreadable")
-
-        # 2) SNMP 접근 제어 설정 확인
-
-        # 2-1) VACM (View-based Access Control Model) 설정 확인
-        if grep -qiE "view|access.*ronContext|access.*rwuserContext" "$snmp_conf" 2>/dev/null; then
-            has_acl=true
-            acl_details="${acl_details}VACM 설정 있음, "
-        fi
-
-        # 2-2) Community String별 접근 제어 확인
-        if grep -qiE "com2sec.*[^0-9.]+|rocommunity|rwcommunity" "$snmp_conf" 2>/dev/null | grep -qE "source"; then
-            has_acl=true
-            acl_details="${acl_details}Community별 IP 제한 있음, "
-        fi
-
-        # 2-3) SNMP 접근 허용 IP/네트워크 확인
-        # snmpd.conf에서 소스 IP 제한이 있는지 확인
-        local com2sec_lines=$(grep -i "^com2sec" "$snmp_conf" 2>/dev/null | grep -v "^#")
-        if [ -n "$com2sec_lines" ]; then
-            # "default" (모든 IP)인지 특정 IP/네트워크인지 확인
-            if echo "$com2sec_lines" | grep -q "default"; then
-                acl_details="${acl_details}com2sec에 'default' 사용 (모든 IP 허용), "
-            else
-                has_acl=true
-                acl_details="${acl_details}com2sec에 IP 제한 설정됨, "
-            fi
-        fi
-
-        # 2-4) whiltelist/blacklist 설정 확인
-        if [ -f /etc/snmp/snmpd.d/custom.conf ]; then
-            if grep -qiE "whitelist|blacklist|allow|deny" /etc/snmp/snmpd.d/custom.conf 2>/dev/null; then
-                has_acl=true
-                acl_details="${acl_details}IP 필터링 설정 있음, "
-            fi
-        fi
-
-        # 3) Listen 주소 확인
-        local listen_lines=$(grep -iE "^agentAddress|listen" "$snmp_conf" 2>/dev/null | grep -v "^#")
-        if [ -n "$listen_lines" ]; then
-            if echo "$listen_lines" | grep -qE "127.0.0.1|localhost"; then
-                has_acl=true
-                acl_details="${acl_details}localhost만 listen, "
-            elif echo "$listen_lines" | grep -q "0.0.0.0"; then
-                acl_details="${acl_details}모든 인터페이스 listen (0.0.0.0), "
-            fi
-        fi
-
-        # 4) SNMP v3 사용자별 접근 제어 확인
-        if grep -qiE "rouser|rwuser" "$snmp_conf" 2>/dev/null; then
-            # v3 사용자에 대한 접근 권한 설정 확인
-            local rouser_lines=$(grep -iE "^rouser|^rwuser" "$snmp_conf" 2>/dev/null | grep -v "^#")
-            if [ -n "$rouser_lines" ]; then
-                has_acl=true
-                acl_details="${acl_details}v3 사용자 접근 제어 설정됨, "
-            fi
-        fi
-
-        # 최종 판정
-        if [ "$has_acl" = true ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="SNMP 접근 제어가 적절하게 설정됨: ${acl_details%, }"
-            command_result="${raw_output}"
-            command_executed="grep -E 'com2sec|rouser|rwuser|agentAddress' ${snmp_conf}"
-        else
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="SNMP 접근 제어가 설정되지 않음 (모든 접근 허용 가능): ${acl_details:-접근 제어 없음}"
-            command_result="${raw_output}"
-            command_executed="grep -v '^#' ${snmp_conf} | grep -E 'com2sec|rouuser|rwuser|agentAddress'"
-        fi
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

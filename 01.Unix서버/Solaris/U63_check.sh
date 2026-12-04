@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -37,8 +36,8 @@ SEVERITY="중"
 # 가이드라인 정보
 GUIDELINE_PURPOSE="비인가자가 관리자 권한을 남용하여 시스템 손상, 악성 코드 실행, 민감한 데이터 유출 등의 보안 위협을 방지하기 위함"
 GUIDELINE_THREAT="sudo 명령어 접근을 제한하지 않을 경우, 비인가자가 관리자 권한으로 허가되지 않은 명령어를 사용하여 루트 권한 오용, 악성 코드 실행, 데이터 유출 등의 시도를 할 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="/etc/sudoers 파일 소유자가 root이고, 파일 권한이 640인 경우"
-GUIDELINE_CRITERIA_BAD="/etc/sudoers 파일 소유자가 root가 아니거나, 파일 권한이 640을 초과하는 경우"
+GUIDELINE_CRITERIA_GOOD="/etc/sudoers 파일 소유자가 root이고, 파일 권한이 0640의 허용 비트 범위인 경우"
+GUIDELINE_CRITERIA_BAD="/etc/sudoers 파일 소유자가 root가 아니거나, 파일 권한이 0640의 허용 비트 범위를 벗어난 경우"
 GUIDELINE_REMEDIATION="/etc/sudoers 파일 소유자 및 권한 변경 설정"
 
 # ============================================================================
@@ -46,119 +45,12 @@ GUIDELINE_REMEDIATION="/etc/sudoers 파일 소유자 및 권한 변경 설정"
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_file_permissions.sh"
+
 diagnose() {
+    local status inspection_summary command_result command_executed
+    audit_unix_root_file "/etc/sudoers" 0640
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # sudo 명령어 접근 관리 확인
-
-    local sudo_installed=false
-    local sudoers_issues=false
-    local issue_details=""
-
-    # 1) sudo 설치 여부 확인
-    if command -v sudo >/dev/null 2>&1; then
-        sudo_installed=true
-    fi
-
-    if [ "$sudo_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="sudo가 설치되지 않음 (root만 권한 관리)"
-        command_result="sudo: [not installed]"
-        command_executed="which sudo"
-    else
-        # 2) sudoers 파일 확인
-        local sudoers_files=("/etc/sudoers" "/etc/sudoers.d/*" "/etc/sudoers.tmp")
-
-        # 2-1) sudoers 파일 권한 확인 (440 또는 더 엄격해야 함)
-        for sudoers_file in /etc/sudoers /etc/sudoers.d/*; do
-            if [ -f "$sudoers_file" ]; then
-                local perms=$(perl -e 'printf "%04o\n", (stat)[2] & 07777' "$sudoers_file" 2>/dev/null)
-                local owner=$(perl -e 'print getpwuid((stat)[4]) . ":" . getgrgid((stat)[5])' "$sudoers_file" 2>/dev/null)
-
-                # 권한이 440이거나 소유자가 root:root가 아닌 경우
-                if [ "$perms" != "440" ] && [ "$perms" != "400" ]; then
-                    sudoers_issues=true
-                    issue_details="${issue_details}${sudoers_file} 권한 ${perms} (440 권장), "
-                fi
-
-                if [ "$owner" != "root:root" ]; then
-                    sudoers_issues=true
-                    issue_details="${issue_details}${sudoers_file} 소유자 ${owner} (root:root 권장), "
-                fi
-            fi
-        done || true
-
-        # 2-2) 취약한 sudoers 규칙 확인
-        # ALL 권한을 가진 사용자/그룹 확인
-        local all_privilege=$(grep -v "^#" /etc/sudoers 2>/dev/null | grep -v "^$" | grep -E "ALL=\(ALL\) ALL|ALL=\(ALL:ALL\) ALL")
-        if [ -n "$all_privilege" ]; then
-            # root는 제외
-            local non_root_all=$(echo "$all_privilege" | grep -v "root")
-            if [ -n "$non_root_all" ]; then
-                sudoers_issues=true
-                issue_details="${issue_details}모든 권한을 가진 비-root 사용자: ${non_root_all}, "
-            fi
-        fi
-
-        # 2-3) 암호 없이 sudo 사용 가능한 규칙 확인 (NOPASSWD)
-        local nopasswd_rules=$(grep -v "^#" /etc/sudoers 2>/dev/null | grep -i "NOPASSWD")
-        if [ -n "$nopasswd_rules" ]; then
-            sudoers_issues=true
-            issue_details="${issue_details}암호 없는 sudo 규칙: ${nopasswd_rules}, "
-        fi
-
-        # 2-4) sudoers.d 디렉토리 내 파일 확인
-        if [ -d /etc/sudoers.d ]; then
-            local sudoers_d_files=$(ls /etc/sudoers.d/* 2>/dev/null)
-            if [ -n "$sudoers_d_files" ]; then
-                for file in $sudoers_d_files; do
-                    local file_perms=$(perl -e 'printf "%04o\n", (stat)[2] & 07777' "$file" 2>/dev/null)
-                    if [ "$file_perms" != "440" ] && [ "$file_perms" != "400" ]; then
-                        sudoers_issues=true
-                        issue_details="${issue_details}${file} 권한 ${file_perms}, "
-                    fi
-                done || true
-            fi
-        fi
-
-        # 2-5) sudo 로깅 설정 확인
-        if ! grep -qE "Defaults.*logfile|Defaults.*log_output" /etc/sudoers 2>/dev/null; then
-            # 로깅이 설정되지 않음 (정보성, 취약으로 판단하지 않음)
-            issue_details="${issue_details}sudo 로깅 설정 없음, "
-        fi
-
-        if [ "$sudoers_issues" = true ]; then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="sudoers 설정에 보안 문제 존재: ${issue_details%, }"
-            command_result="${issue_details%, }"
-            command_executed="ls -la /etc/sudoers /etc/sudoers.d/ 2>/dev/null; grep -E 'ALL.*ALL|NOPASSWD' /etc/sudoers 2>/dev/null"
-        else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="sudoers 설정이 안전하게 구성됨 (권한 440, root:root)"
-            command_result="sudoers: secure configuration"
-            command_executed="perl -e 'printf \"%04o\n\", (stat)[2] & 07777' /etc/sudoers 2>/dev/null; ls -la /etc/sudoers"
-        fi
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

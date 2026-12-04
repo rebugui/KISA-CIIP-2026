@@ -82,10 +82,13 @@ diagnose() {
 
     for pam_file in "${pam_auth_files[@]}"; do
         if [ -f "$pam_file" ]; then
-            # pam_faillock.so check
-            if grep -E "pam_faillock.so|pam_tally2.so" "$pam_file" | grep -v "^#" > /dev/null 2>&1; then
+            local auth_pattern='^[[:space:]]*-?auth[[:space:]]'
+            local module_pattern='[[:space:]]([^[:space:]]*/)?pam_(faillock|tally2)[.]so([[:space:]]|$)'
+            raw_pam_output="$(sed 's/#.*//' "$pam_file" |
+                grep -E "$auth_pattern" | grep -E "$module_pattern" |
+                grep -E 'pam_tally2[.]so([[:space:]]|$)|pam_faillock[.]so[[:space:]].*[[:space:]]authfail([[:space:]]|$)|pam_faillock[.]so[[:space:]]+authfail([[:space:]]|$)' || true)"
+            if [[ -n "$raw_pam_output" ]]; then
                 matched_pam_file="$pam_file"
-                raw_pam_output=$(grep -E "pam_faillock.so|pam_tally2.so" "$pam_file" 2>/dev/null | grep -v "^#" || echo "")
 
                 # Determine which module
                 if echo "$raw_pam_output" | grep -q "pam_faillock.so"; then
@@ -95,14 +98,14 @@ diagnose() {
                 fi
 
                 # Extract deny value
-                deny_val=$(echo "$raw_pam_output" | grep -oE 'deny=[0-9]+' | cut -d= -f2 | head -1 || echo "")
+                deny_val=$(echo "$raw_pam_output" | grep -oE '(^|[[:space:]])deny=[0-9]+([[:space:]]|$)' | cut -d= -f2 | tr -d '[:space:]' | head -1 || echo "")
 
                 if [ -n "$deny_val" ]; then
-                    if [ "$deny_val" -le 10 ]; then
+                    if [ "$deny_val" -ge 1 ] && [ "$deny_val" -le 10 ]; then
                         is_secure=true
                         config_details="${pam_module_name} deny=${deny_val}"
                     else
-                        config_details="${pam_module_name} deny=${deny_val} (기준 10회 초과)"
+                        config_details="${pam_module_name} deny=${deny_val} (허용 범위 1~10회 이탈)"
                     fi
                 else
                     config_details="${pam_module_name} deny 설정 없음"
@@ -118,8 +121,8 @@ diagnose() {
         if [ -z "$deny_val" ]; then
             conf_output=$(grep -E "^deny" "/etc/security/faillock.conf" 2>/dev/null | grep -v "^#" || echo "")
             local conf_deny=$(echo "$conf_output" | cut -d= -f2 | tr -d ' ')
-            if [ -n "$conf_deny" ]; then
-                if [ "$conf_deny" -le 10 ]; then
+            if [[ "$conf_deny" =~ ^[0-9]+$ ]]; then
+                if [ "$conf_deny" -ge 1 ] && [ "$conf_deny" -le 10 ]; then
                     is_secure=true
                     config_details="${config_details:-pam_faillock.so} (conf: deny=${conf_deny})"
                 else

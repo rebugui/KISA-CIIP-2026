@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 source "${LIB_DIR}/common.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="U-18"
 ITEM_NAME="/etc/shadow 파일 소유자 및 권한 설정"
@@ -32,47 +31,27 @@ SEVERITY="(상)"
 # 가이드라인 정보 (PDF 43페이지 내용 반영)
 GUIDELINE_PURPOSE="/etc/shadow 파일을 관리자만 제어할 수 있게하여 비인가자들의 임의적인 파일 변조를 방지하기 위함"
 GUIDELINE_THREAT="/etc/shadow 파일에 저장된 암호화된 해시 값을 복호화하여(크래킹)비밀번호를 탈취할 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="/etc/shadow 파일의 소유자가 root이고, 권한이 400 이하인 경우"
-GUIDELINE_CRITERIA_BAD="/etc/shadow 파일의 소유자가 root가 아니거나, 권한이 400 이하가 아닌 경우"
-GUIDELINE_REMEDIATION="/etc/shadow 파일 소유자 및 권한 변경 설정"
+GUIDELINE_CRITERIA_GOOD="/etc/shadow 또는 플랫폼별 패스워드 저장소의 소유자가 root이고 권한이 0400 허용 범위인 경우"
+GUIDELINE_CRITERIA_BAD="/etc/shadow 또는 플랫폼별 패스워드 저장소의 소유자가 root가 아니거나 권한이 0400 허용 범위를 벗어난 경우"
+GUIDELINE_REMEDIATION="플랫폼별 패스워드 저장소를 확인하고 소유자와 권한을 가이드 기준에 맞게 조정"
+
+source "${LIB_DIR}/linux_file_permissions.sh"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="/etc/shadow 파일의 소유자 및 권한 설정이 적절합니다."
-    local command_result=""
-    local command_executed="ls -l /etc/shadow"
+    local status inspection_summary command_result command_executed
+    audit_linux_root_file /etc/shadow 0400
 
-    local file_path="/etc/shadow"
-    if [ -f "$file_path" ]; then
-        local owner_name=$(stat -c "%U" "$file_path")
-        local file_perm=$(stat -c "%a" "$file_path")
-        local ls_out=$(ls -l "$file_path")
-
-        if [ "$owner_name" != "root" ] || [ "$file_perm" -gt 400 ]; then
-            status="취약"
-            diagnosis_result="VULNERABLE"
-            inspection_summary="/etc/shadow 파일의 소유자 또는 권한 설정이 부적절합니다."
-        fi
-        command_result="설정 현황: [ ${ls_out} ]"
-    else
-        command_result="/etc/shadow 파일이 존재하지 않습니다."
-    fi
-
-    save_dual_result \
-        "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" \
+        "$inspection_summary" "$command_result" "$command_executed" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
 main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    [ "$EUID" -ne 0 ] && exit 1
+    show_diagnosis_start "$ITEM_ID" "$ITEM_NAME"
     diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
+    show_diagnosis_complete "$ITEM_ID" "$diagnosis_result"
 }
 
 main "$@"

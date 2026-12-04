@@ -36,116 +36,50 @@ GUIDELINE_CRITERIA_BAD="FTP 서버에 접근 제어 설정을 적용하지 않�
 GUIDELINE_REMEDIATION="FTP 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 FTP 서비스 사용 시 접근 제어 설정"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="FTP 서비스 접근 제어가 적절합니다."
-    local command_result=""
-    local command_executed="grep -E 'userlist|tcp_wrappers' /etc/vsftpd/vsftpd.conf; cat /etc/hosts.allow /etc/hosts.deny 2>/dev/null"
-
-    local ftp_installed=false
-    local access_configured=false
-    local details=""
-
-    # ==========================================================================
-    # 1. FTP 서비스 설치 여부 확인
-    # ==========================================================================
-    if rpm -qa 2>/dev/null | grep -q "vsftpd\|proftpd\|pure-ftpd"; then
-        ftp_installed=true
-    fi
-
-    if [ "$ftp_installed" = false ]; then
-        status="양호"
-        diagnosis_result="GOOD"
-        inspection_summary="FTP 서비스가 설치되어 있지 않습니다."
-        command_result="FTP: [not installed]"
-        command_executed="rpm -qa | grep -E 'vsftpd|proftpd|pure-ftpd'"
-
-        save_dual_result \
-            "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-            "${inspection_summary}" "${command_result}" "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # ==========================================================================
-    # 2. vsftpd 접근 제어 확인
-    # ==========================================================================
-    if [ -f /etc/vsftpd/vsftpd.conf ] || [ -f /etc/vsftpd.conf ]; then
-        local vsftpd_conf="/etc/vsftpd/vsftpd.conf"
-        [ ! -f "$vsftpd_conf" ] && vsftpd_conf="/etc/vsftpd.conf"
-
-        # userlist_enable 확인
-        if grep -q "^userlist_enable=YES" "$vsftpd_conf" 2>/dev/null; then
-            access_configured=true
-            local userlist_file=$(grep "^userlist_file" "$vsftpd_conf" 2>/dev/null | awk '{print $2}' | head -1)
-            if [ -n "$userlist_file" ] && [ -f "$userlist_file" ]; then
-                local userlist_count=$(grep -v "^#" "$userlist_file" 2>/dev/null | grep -v "^$" | wc -l)
-                details="${details}[vsftpd] userlist 활성화 (${userlist_file}: ${userlist_count}개 계정). "
-            else
-                details="${details}[vsftpd] userlist_enable=YES. "
-            fi
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실제 FTP 수신 주소와 방화벽·서버 접근 정책을 승인된 원본 IP 또는 호스트 목록과 대조하세요."
+    local command_result="" command_executed="FTP 호스트 접근 관련 설정 및 nftables 입력 훅 조회"
+    local file count rules
+    for file in /etc/hosts.allow /etc/hosts.deny; do
+        [[ -f "$file" ]] || continue
+        if count="$(awk -F: '
+            /^[[:space:]]*#/ { next }
+            $1 ~ /(^|[[:space:],])(vsftpd|proftpd|pure-ftpd|ftpd|in[.]ftpd|ALL)([[:space:],]|$)/ { n++ }
+            END { print n+0 }
+        ' "$file" 2>/dev/null)"; then
+            command_result+="${file} FTP 관련 데몬 규칙 후보 ${count}행"$'\n'
         fi
-
-        # tcp_wrappers 확인
-        if grep -q "^tcp_wrappers=YES" "$vsftpd_conf" 2>/dev/null; then
-            if [ -f /etc/hosts.allow ] || [ -f /etc/hosts.deny ]; then
-                local hosts_allow=$(grep -v "^#" /etc/hosts.allow 2>/dev/null | grep -v "^$" | grep -i "vsftpd" || true)
-                local hosts_deny=$(grep -v "^#" /etc/hosts.deny 2>/dev/null | grep -v "^$" | grep -i "vsftpd" || true)
-                if [ -n "$hosts_allow" ] || [ -n "$hosts_deny" ]; then
-                    access_configured=true
-                    details="${details}[vsftpd] tcp_wrappers 설정됨. "
-                fi
-            fi
-        fi
+    done
+    if [[ -f /etc/proftpd/proftpd.conf ]] &&
+       count="$(awk '
+           /^[[:space:]]*#/ { next }
+           {
+               line=tolower($0)
+               sub(/[[:space:]]*#.*/, "", line)
+               directive=tolower($1)
+           }
+           line ~ /^[[:space:]]*<limit[[:space:]]/ {
+               login=(line ~ /[[:space:]]login([[:space:]]|>)/)
+               next
+           }
+           line ~ /^[[:space:]]*<[/]limit[[:space:]]*>/ { login=0; next }
+           directive ~ /^(allow|deny|allowall|denyall)$/ {
+               total++
+               if (login && directive ~ /^allow/) allowed++
+               if (login && directive ~ /^deny/) denied++
+           }
+           END { printf "%d:%d:%d", total, allowed, denied }
+       ' /etc/proftpd/proftpd.conf 2>/dev/null)" &&
+       [[ "$count" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        command_result+="ProFTPD 기본 설정의 접근 제어 지시자 ${BASH_REMATCH[1]}건, LOGIN 허용 ${BASH_REMATCH[2]}건, LOGIN 거부 ${BASH_REMATCH[3]}건"$'\n'
     fi
-
-    # ==========================================================================
-    # 3. proftpd 접근 제어 확인
-    # ==========================================================================
-    if [ -f /etc/proftpd.conf ] || [ -f /etc/proftpd/proftpd.conf ]; then
-        local proftpd_conf="/etc/proftpd.conf"
-        [ ! -f "$proftpd_conf" ] && proftpd_conf="/etc/proftpd/proftpd.conf"
-
-        if grep -qE "^[\s]*<Limit.*LOGIN>" "$proftpd_conf" 2>/dev/null; then
-            access_configured=true
-            details="${details}[proftpd] <Limit LOGIN> 설정됨. "
-        fi
-
-        if grep -qE "^[\s]*<Limit.*ALL>" "$proftpd_conf" 2>/dev/null; then
-            access_configured=true
-            details="${details}[proftpd] <Limit ALL> 설정됨. "
-        fi
-    fi
-
-    # ==========================================================================
-    # 4. /etc/hosts.allow / hosts.deny 확인 (일반적)
-    # ==========================================================================
-    if [ -f /etc/hosts.allow ]; then
-        local ftp_rules=$(grep -v "^#" /etc/hosts.allow 2>/dev/null | grep -v "^$" | grep -iE "ftp|vsftpd|proftpd" || true)
-        if [ -n "$ftp_rules" ]; then
-            access_configured=true
-            details="${details}[hosts.allow] FTP 관련 규칙 존재. "
-        fi
-    fi
-
-    # ==========================================================================
-    # 5. 판정
-    # ==========================================================================
-    if [ "$access_configured" = true ]; then
-        status="양호"
-        diagnosis_result="GOOD"
-        inspection_summary="FTP 접근 제어가 설정되어 있습니다. (${details})"
+    if rules="$(nft list ruleset 2>/dev/null)"; then
+        count="$(awk '/^[[:space:]]*type[[:space:]].*hook[[:space:]]+input([[:space:];]|$)/ { n++ } END { print n+0 }' <<< "$rules")"
+        command_result+="nftables input 훅 선언 ${count}개"
     else
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="FTP 접근 제어가 설정되지 않았습니다."
+        command_result+="nftables 실행 규칙 조회 불가"
     fi
-
-    command_result="${details:-FTP 접근 제어 미설정}"
-    command_result=$(echo "$command_result" | tr -d '\n\r')
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

@@ -23,11 +23,7 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="WEB-01"
 ITEM_NAME="Default관리자계정명변경"
@@ -39,101 +35,32 @@ GUIDELINE_CRITERIA_GOOD="관리자 페이지를 사용하지 않거나, 계정 �
 GUIDELINE_CRITERIA_BAD="계정 명이 기본 계정 명으로 설정되어 있거나, 추측하기 쉬운 문자 조합으로 이루어진 계정 명을 사용하는 경우"
 GUIDELINE_REMEDIATION="기본 관리자 계정 명을 추측하기 어려운 계정 명으로 설정"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local has_default_account=false
-
-    # Tomcat 프로세스 확인
-    if command -v pgrep >/dev/null; then
-        if ! pgrep -f "catalina|tomcat" > /dev/null; then
-            diagnosis_result="N/A"
-            status="N/A"
-            inspection_summary="Tomcat 웹 서버가 실행 중이 아닙니다."
-            command_result="Tomcat process not found"
-            command_executed="pgrep -f 'catalina|tomcat'"
-
-            # Run-all 모드 확인
-            save_dual_result \
-                "${ITEM_ID}" \
-                "${ITEM_NAME}" \
-                "${status}" \
-                "${diagnosis_result}" \
-                "${inspection_summary}" \
-                "${command_result}" \
-                "${command_executed}" \
-                "${GUIDELINE_PURPOSE}" \
-                "${GUIDELINE_THREAT}" \
-                "${GUIDELINE_CRITERIA_GOOD}" \
-                "${GUIDELINE_CRITERIA_BAD}" \
-                "${GUIDELINE_REMEDIATION}"
-        
-            # 결과 저장 확인
-            verify_result_saved "${ITEM_ID}"
-    
-
-            return 0
-        fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
-    fi
-
-    # tomcat-users.xml 위치 찾기
-    local tomcat_users_locations=(
-        "/etc/tomcat*/tomcat-users.xml"
-        "/var/lib/tomcat*/conf/tomcat-users.xml"
-        "/usr/share/tomcat*/conf/tomcat-users.xml"
-    )
-
-    local user_entries=""
-
-    for xml_pattern in "${tomcat_users_locations[@]}"; do
-        for xml_file in $xml_pattern; do
-            if [ -f "${xml_file}" ]; then
-                # 기본 계정명(tomcat, admin) 확인
-                local default_users=$(grep -E 'username="(tomcat|admin)' "${xml_file}" 2>/dev/null | grep -v "^\s*<!--" || true)
-                if [ -n "${default_users}" ]; then
-                    user_entries="${default_users}"
-                    has_default_account=true
-                fi
-                break 2
-            fi
-        done
-    done
-
-    command_executed="grep -E 'username=\"(tomcat|admin)\"' /etc/tomcat*/tomcat-users.xml 2>/dev/null | grep -v '^\\s*<!--' | head -3"
-    command_result="${user_entries:-No default accounts found}"
-
-    if [ "${has_default_account}" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="기본 관리자 계정명(tomcat, admin)이 사용 중입니다. 추측하기 어려운 계정명으로 변경 권장."
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="기본 관리자 계정명이 사용되고 있지 않습니다. (보안 권고사항 준수)"
-    fi
-
-    # Run-all 모드 확인
-    # 결과 저장 (run_all 모드는 라이브러리에서 판단)
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
+base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
+account_file="${1:-}"
+if [[ -z "$account_file" && "$base" == /* ]]; then
+    account_file="${base%/}/conf/tomcat-users.xml"
 fi
+
+result="MANUAL"
+status="수동진단"
+summary="실제 관리 애플리케이션의 Realm과 계정 파일을 확인하세요."
+evidence=""
+if (( $# <= 1 )) && [[ -n "$account_file" ]] &&
+    findings="$(PYTHONDONTWRITEBYTECODE=1 python3 "${LIB_DIR}/tomcat_manager_accounts.py" "$account_file" 2>/dev/null)"; then
+    evidence="기본 이름을 사용하는 관리 계정 ${findings}건"
+    if (( findings )); then
+        result="VULNERABLE"
+        status="취약"
+        summary="Tomcat 관리 역할에 기본 계정명이 지정되어 있습니다."
+    elif [[ "${CIIP_TOMCAT_MANAGER_SCOPE:-}" == complete ]]; then
+        result="GOOD"
+        status="양호"
+        summary="확인한 전체 XML 관리 계정에서 기본 계정명 사용이 발견되지 않았습니다."
+    fi
+fi
+
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    "read-only Tomcat management account inventory" "$GUIDELINE_PURPOSE" \
+    "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
+    "$GUIDELINE_REMEDIATION"
+verify_result_saved "$ITEM_ID"

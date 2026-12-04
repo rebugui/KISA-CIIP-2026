@@ -21,12 +21,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
-
+source "${LIB_DIR}/mysql_catalog.sh"
 
 ITEM_ID="D-10"
 ITEM_NAME="원격에서DB서버로의접속제한"
@@ -38,145 +34,71 @@ GUIDELINE_CRITERIA_GOOD="DB 서버에 지정된 IP 주소에서만 접근 가능
 GUIDELINE_CRITERIA_BAD="DB 서버에 지정된 IP 주소에서만 접근 가능하도록 제한하지 않은 경우"
 GUIDELINE_REMEDIATION="DB 서버에 대해 지정된 IP 주소에서만 접근 가능하도록 설정"
 
-# MySQL 연결 정보 초기화 (fallback if library not loaded)
-DB_USER="${DB_USER:-root}"
-DB_PASSWORD="${DB_PASSWORD:-}"
-DB_HOST="${DB_HOST:-localhost}"
-DB_PORT="${DB_PORT:-3306}"
-DB_ADMIN_USER="${DB_ADMIN_USER:-${DB_USER}}"
-DB_ADMIN_PASS="${DB_ADMIN_PASS:-${DB_PASSWORD}}"
+local_bind() {
+    local value="$1" address colons
+    local expanded_loopback='^(0{1,4}:){7}0{0,3}1$'
+    local compressed_loopback='^(0{1,4}(:0{1,4})*)?::(0{1,4}:)*0{0,3}1$'
+    local -a addresses
+    [[ -n "$value" && "$value" != *, && "$value" != ,* && "$value" != *,,* ]] || return 1
+    IFS=, read -r -a addresses <<< "$value"
+    for address in "${addresses[@]}"; do
+        if [[ "$address" =~ ^127(\.[0-9]{1,3}){3}$ || "$address" =~ $expanded_loopback ]]; then
+            continue
+        fi
+        colons="${address//[^:]/}"
+        [[ "$address" =~ $compressed_loopback && ${#colons} -le 7 ]] || return 1
+    done
+}
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    # Initialize MySQL connection variables (only if library function exists)
-    if declare -f init_mysql_vars >/dev/null 2>&1; then
-        init_mysql_vars
-    fi
-
-    # FR-022: Check required tools (only if library function exists)
-    if declare -f check_mysql_tools >/dev/null 2>&1; then
-        if ! check_mysql_tools; then
-            if declare -f handle_missing_tools >/dev/null 2>&1; then
-                handle_missing_tools "mysql" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    local stats skip bind admin x_active x_bind wildcard exposure=0 admin_exposure=0 unresolved=0
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="대상 MySQL의 일반·관리·X 프로토콜 리스너와 접근 정책을 확인하세요."
+    if stats="$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "
+        SELECT CONCAT_WS('|', @@GLOBAL.skip_networking, @@GLOBAL.bind_address,
+            COALESCE(@@GLOBAL.admin_address, ''),
+            EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.PLUGINS
+                    WHERE PLUGIN_NAME = 'mysqlx' AND PLUGIN_STATUS = 'ACTIVE'),
+            COALESCE((SELECT VARIABLE_VALUE FROM performance_schema.global_variables
+                      WHERE VARIABLE_NAME = 'mysqlx_bind_address'), ''),
+            (SELECT COUNT(*) FROM mysql.user WHERE account_locked = 'N' AND Host IN ('%', '')))
+    " 2>/dev/null)" &&
+        [[ "$stats" =~ ^([01])\|([^\|[:cntrl:]]+)\|([^\|[:cntrl:]]*)\|([01])\|([^\|[:cntrl:]]*)\|([0-9]{1,9})$ ]]; then
+        skip="${BASH_REMATCH[1]}"
+        bind="${BASH_REMATCH[2]}"
+        admin="${BASH_REMATCH[3]}"
+        x_active="${BASH_REMATCH[4]}"
+        x_bind="${BASH_REMATCH[5]}"
+        wildcard=$((10#${BASH_REMATCH[6]}))
+        if [[ "$skip" == 0 ]] && ! local_bind "$bind"; then exposure=1; fi
+        if [[ -n "$admin" ]] && ! local_bind "$admin"; then admin_exposure=1; fi
+        if [[ "$x_active" == 1 ]]; then
+            if [[ -z "$x_bind" ]]; then
+                unresolved=1
+            elif ! local_bind "$x_bind"; then
+                exposure=1
             fi
-            return 0
         fi
-    fi
-
-    local diagnosis_result="GOOD"
-    local status="양호"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local vulnerabilities_found=0
-
-    # MySQL/MariaDB 서비스 확인 (only if library function exists)
-    if declare -f check_mysql_service >/dev/null 2>&1; then
-        if ! check_mysql_service; then
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            inspection_summary="MySQL/MariaDB 서비스가 실행 중이지 않습니다. 서비스 시작 후 진단이 필요합니다."
-            command_result="MySQL/MariaDB service not running"
-            command_executed="mysqladmin ping -h ${DB_HOST} -P ${DB_PORT}"
-            # Save results (only if library function exists)
-            if declare -f save_dual_result >/dev/null 2>&1; then
-                save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            if declare -f verify_result_saved >/dev/null 2>&1; then
-                verify_result_saved "${ITEM_ID}"
-            fi
-            return 0
-        fi
-    fi
-
-    # 1. bind-address 설정 확인
-    local bind_address_query="SHOW VARIABLES LIKE 'bind_address';"
-    command_executed="mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e \"${bind_address_query}\""
-    command_result=$(mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e "${bind_address_query}" 2>/dev/null || echo "")
-
-    local bind_vulnerable=0
-    if [ -n "$command_result" ]; then
-        local bind_value=$(echo "$command_result" | tail -n +2 | awk '{print $2}' | head -1)
-        if [ "$bind_value" = "0.0.0.0" ] || [ "$bind_value" = "::" ]; then
-            ((vulnerabilities_found++)) || true
-            bind_vulnerable=1
-            inspection_summary+="취약: bind_address가 ${bind_value}로 설정되어 모든 IP에서 접속 가능\n"
+        evidence="비루프백 일반·X 리스너 ${exposure}, 비루프백 관리 리스너 ${admin_exposure}, 리스너 확인 필요 ${unresolved}, 모든 호스트 허용 활성 계정 ${wildcard}개"
+        if (( exposure && wildcard )); then
+            result="VULNERABLE"
+            status="취약"
+            summary="MySQL 설정에 비루프백 일반 또는 X 리스너와 모든 호스트를 허용하는 활성 계정이 함께 있습니다."
+        elif (( admin_exposure )); then
+            summary="비루프백 관리 리스너에 대한 SERVICE_CONNECTION_ADMIN 유효 권한과 허용 접속 경로를 확인하세요."
+        elif (( ! exposure && ! unresolved )); then
+            result="GOOD"
+            status="양호"
+            summary="확인한 MySQL 리스너가 비활성화되어 있거나 루프백으로 제한됩니다."
         else
-            inspection_summary+=" bind_address가 ${bind_value}로 제한됨\n"
+            summary="실제 원격 경로와 허용 호스트, 방화벽 접근 정책을 확인하세요."
         fi
     fi
-
-    # 2. 원격 접속 가능한 사용자 확인 (host='%' 또는 host='0.0.0.0')
-    local remote_access_query="SELECT user, host FROM mysql.user WHERE host IN ('%', '0.0.0.0', '::') ORDER BY user, host;"
-    command_executed+="; mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e \"${remote_access_query}\""
-    local remote_result=$(mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e "${remote_access_query}" 2>/dev/null || echo "")
-    command_result+=$'\n\n'$'\n'"$remote_result"
-
-    local remote_count=0
-    if [ -n "$remote_result" ]; then
-        remote_count=$(echo "$remote_result" | tail -n +2 | grep -v "^$" | wc -l)
-        if [ "$remote_count" -gt 0 ]; then
-            ((vulnerabilities_found++)) || true
-            local remote_users=$(echo "$remote_result" | tail -n +2 | grep -v "^$" | head -5 | tr '\n' ', ')
-            inspection_summary+="취약: ${remote_count}개 계정이 모든 원격 호스트(%)에서 접속 가능: ${remote_users}\n"
-        else
-            inspection_summary+=" 모든 원격 호스트 접속 허용(%) 사용자 없음\n"
-        fi
-    fi
-
-    # 3. 포트 설정 확인 (기본 3306)
-    local port_query="SHOW VARIABLES LIKE 'port';"
-    local port_result=$(mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e "${port_query}" 2>/dev/null || echo "")
-    if [ -n "$port_result" ]; then
-        local port_value=$(echo "$port_result" | tail -n +2 | awk '{print $2}' | head -1)
-        inspection_summary+="정보: MySQL 포트 = ${port_value}\n"
-    fi
-
-    if [ $vulnerabilities_found -gt 0 ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="원격 접속 제한 미준수:\n${inspection_summary}"
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="원격 접속이 적절하게 제한됨\n${inspection_summary}"
-    fi
-
-    # Save results (only if library function exists)
-    if declare -f save_dual_result >/dev/null 2>&1; then
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    fi
-    if declare -f verify_result_saved >/dev/null 2>&1; then
-        verify_result_saved "${ITEM_ID}"
-    fi
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "read-only MySQL listener settings and host scope totals" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    # MySQL 연결 확인 (FR-018) (only if library function exists)
-    if declare -f check_mysql_connection >/dev/null 2>&1; then
-        if ! check_mysql_connection; then
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            if declare -f save_dual_result >/dev/null 2>&1; then
-                save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-                    "MySQL 연결 실패 - 데이터베이스 관리자 비밀번호 확인 필요" \
-                    "연결 실패: User=${DB_USER}, Host=${DB_HOST}:${DB_PORT}" \
-                    "mysql -u ${DB_USER} -h ${DB_HOST} -P ${DB_PORT}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            return 1
-        fi
-    fi
-
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

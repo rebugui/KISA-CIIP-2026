@@ -24,6 +24,8 @@ source "${LIB_DIR}/common.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/linux_filesystem_scan.sh"
+source "${LIB_DIR}/unix_orphan_ownership.sh"
 
 ITEM_ID="U-15"
 ITEM_NAME="파일 및 디렉터리 소유자 설정"
@@ -37,24 +39,8 @@ GUIDELINE_CRITERIA_BAD="소유자가 존재하지 않는 파일 및 디렉터리
 GUIDELINE_REMEDIATION="소유자가 존재하지 않는 파일 및 디렉터리 제거 또는 소유자 변경 설정"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="소유자 없는 파일이 발견되지 않았습니다."
-    local command_result=""
-    local command_executed="find / -nouser -o -nogroup"
-
-    # 1. 실제 데이터 추출: 소유자가 없거나 그룹이 없는 파일 검색
-    local nouser_found=$(find / \( -nouser -o -nogroup \) -xdev -ls 2>/dev/null | head -n 5 | awk '{print $11}' | xargs)
-
-    # 2. 판정 로직
-    if [ -n "$nouser_found" ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="소유자가 존재하지 않는 파일 및 디렉터리가 발견되었습니다."
-    fi
-
-    # 3. command_result에 실제 파일 경로 기록
-    command_result="발견된 파일(최대5개): [ ${nouser_found:-없음} ]"
+    local status inspection_summary command_result command_executed
+    audit_linux_orphan_ownership
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

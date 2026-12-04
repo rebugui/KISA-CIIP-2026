@@ -3,66 +3,140 @@
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
-# @Last Updated: 2026-01-28
+# @Last Updated: 2026-01-16
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-39
-# @Category    : UNIX > 3. 서비스 관리
-# @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
-# @Severity    : (상)
+# @Category    : Unix Server
+# @Platform    : RedHat
+# @Severity    : 상
 # @Title       : 불필요한 NFS 서비스 비활성화
-# @Description : 시스템 보안 강화를 위해 사용하지 않는 NFS 서비스의 활성화 여부 점검
+# @Description : NFS 서비스 비활성화 여부 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
 set -euo pipefail
 
+# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
+# 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/command_validator.sh"
+source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
 
+
 ITEM_ID="U-39"
 ITEM_NAME="불필요한 NFS 서비스 비활성화"
-SEVERITY="(상)"
+SEVERITY="상"
 
+# 가이드라인 정보
 GUIDELINE_PURPOSE="NFS(Network File System) 서비스는 한 서버의 파일을 많은 서비스 서버들이 공유하여 사용할 때 이용하는 서비스지만 이를 이용한 침해 사고 위험성이 높으므로 사용하지 않는 경우 중지하기 위함"
 GUIDELINE_THREAT="NFS 서비스는 서버의 디스크를 클라이언트와 공유하는 서비스로 적정한 보안 설정이 적용되어 있지 않다면 불필요한 파일 공유로 인한 유출 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="불필요한 NFS 서비스 관련 데몬 이 비활성화된 경우"
 GUIDELINE_CRITERIA_BAD="불필요한 NFS 서비스 관련 데몬이 활성화된 경우"
 GUIDELINE_REMEDIATION="NFS 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 ※ 로컬 서버에 마운트되어 있는 디렉터리 제거 및 공유 디렉터리 제거 후 서비스 중지 가능"
 
+# ============================================================================
+# 진단 함수
+# ============================================================================
+
+# 진단 수행
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="NFS 관련 서비스가 비활성화되어 있습니다."
-    local command_result=""
-    local command_executed="ps -ef | grep -E 'nfsd|mountd'"
 
-    # 1. 실제 데이터 추출
-    local nfs_procs=$(ps -ef | grep -Ei "nfsd|mountd" | grep -v grep || echo "")
 
-    # 2. 판정 로직
-    if [ -n "$nfs_procs" ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="불필요한 NFS 서비스가 활성화되어 있습니다."
-        command_result="실행 중인 프로세스: [ $(echo $nfs_procs | awk '{print $8}' | xargs) ]"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="NFS 서버 실행 상태와 기관의 서비스 승인 여부를 확인하세요."
+    local command_result="" command_executed="NFS 서버 상태·프로세스·커널 스레드 및 공유 설정 확인"
+    local svc process_file process_name threads="" active=0 configured=0 unknown=0 file count
+    for svc in nfs-kernel-server nfs-server nfs-ganesha; do
+        if systemctl is-active --quiet "$svc" 2>/dev/null ||
+           { [[ -x "/etc/init.d/$svc" ]] && service "$svc" status >/dev/null 2>&1; }; then
+            active=1
+        fi
+    done
+    if [[ -r /proc/self/comm ]]; then
+        for process_file in /proc/[0-9]*/comm; do
+            if { read -r process_name <"$process_file"; } 2>/dev/null; then
+                case "$process_name" in nfsd|rpc.nfsd|rpc.mountd|ganesha.nfsd) active=1; break ;; esac
+            fi
+        done
     else
-        command_result="NFS 관련 서비스가 실행 중이지 않습니다."
+        unknown=$((unknown + 1))
+    fi
+    if [[ -r /proc/fs/nfsd/threads ]]; then
+        if read -r threads </proc/fs/nfsd/threads && [[ "$threads" =~ ^[0-9]+$ ]]; then
+            if (( 10#$threads > 0 )); then active=1; fi
+        else
+            unknown=$((unknown + 1))
+        fi
+    fi
+
+    for file in /etc/exports /etc/exports.d/*.exports; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        if [[ -f "$file" ]] &&
+            count="$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
+            configured=$((configured + count))
+        else
+            unknown=$((unknown + 1))
+        fi
+    done
+    command_result="NFS 서버 실행 근거 ${active}, 공유 설정 행 ${configured}개, 조회 실패 ${unknown}건"
+    if (( active == 0 && configured == 0 && unknown == 0 )); then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="확인한 호스트 범위에서 NFS 서버 실행 또는 공유 설정을 찾지 못했습니다."
+    elif (( active == 0 && configured > 0 )); then
+        inspection_summary="NFS 공유 설정은 있으나 서버 실행을 확인하지 못했습니다. 기동 정책과 승인 내역을 대조하세요."
     fi
 
     save_dual_result \
-        "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    
+        "${ITEM_ID}" \
+        "${ITEM_NAME}" \
+        "${status}" \
+        "${diagnosis_result}" \
+        "${inspection_summary}" \
+        "${command_result}" \
+        "${command_executed}" \
+        "${GUIDELINE_PURPOSE}" \
+        "${GUIDELINE_THREAT}" \
+        "${GUIDELINE_CRITERIA_GOOD}" \
+        "${GUIDELINE_CRITERIA_BAD}" \
+        "${GUIDELINE_REMEDIATION}"
+
+    # 결과 저장 확인
+    verify_result_saved "${ITEM_ID}"
+
+
     return 0
 }
 
-main() { [ "$EUID" -ne 0 ] && exit 1; diagnose; }
-main "$@"
+# ============================================================================
+# 메인 실행
+# ============================================================================
+
+main() {
+    # 진단 시작 표시
+    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
+
+    # 디스크 공간 확인
+    check_disk_space
+
+    # 진단 수행
+    diagnose
+
+    # 진단 완료 표시
+    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
+
+    return 0
+}
+
+# 스크립트 직접 실행 시에만 진단 수행
+if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+    main "$@"
+fi

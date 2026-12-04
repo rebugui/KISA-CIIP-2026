@@ -46,101 +46,38 @@ GUIDELINE_REMEDIATION="crontab 및 at 명령어 파일 권한 750 이하,cron �
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/linux_file_permissions.sh"
+
 diagnose() {
-
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # crontab 파일 권한 확인
-    local crontab_files=(
-        "/etc/crontab"
-        "/etc/cron.deny"
-        "/etc/cron.allow"
-        "/etc/at.deny"
-        "/etc/at.allow"
-    )
-
-    local is_secure=true
-    local issues=()
-    local file_info=""
-
-    for file in "${crontab_files[@]}"; do
-        if [ -f "$file" ]; then
-            local perms=$(stat -c "%a" "$file" 2>/dev/null || echo "000")
-            local owner=$(stat -c "%U" "$file" 2>/dev/null || echo "unknown")
-
-            file_info="${file_info}${file}: 권한=${perms}, 소유자=${owner}${newline}"
-
-            # /etc/crontab, cron.deny, at.deny는 600 이하 권장
-            if [[ "$file" =~ (crontab|cron.deny|at.deny)$ ]]; then
-                if [ "$perms" != "600" ] && [ "$perms" != "400" ]; then
-                    is_secure=false
-                    issues+=("${file} 권한=${perms} (600 권장)")
-                fi
-                # root 소유여부 확인
-                if [ "$owner" != "root" ]; then
-                    is_secure=false
-                    issues+=("${file} 소유자=${owner} (root여야 함)")
-                fi
-            fi
-
-            # cron.allow, at.allow는 600 권장
-            if [[ "$file" =~ (cron.allow|at.allow)$ ]]; then
-                if [ "$perms" != "600" ] && [ "$perms" != "400" ]; then
-                    is_secure=false
-                    issues+=("${file} 권한=${perms} (600 권장)")
-                fi
-                if [ "$owner" != "root" ]; then
-                    is_secure=false
-                    issues+=("${file} 소유자=${owner} (root여야 함)")
-                fi
-            fi
-        fi
-    done || true
-
-    # /etc/cron.d 디렉토리 내 파일 권한 확인
-    if [ -d /etc/cron.d ]; then
-        file_info="${file_info}${newline}/etc/cron.d 디렉토리 파일:${newline}"
-        while IFS= read -r -d '' file; do
-            local perms=$(stat -c "%a" "$file" 2>/dev/null || echo "000")
-            local owner=$(stat -c "%U" "$file" 2>/dev/null || echo "unknown")
-            file_info="${file_info}  $(basename "$file"): ${perms}, ${owner}${newline}"
-
-            if [ "$perms" != "600" ] && [ "$perms" != "400" ]; then
-                is_secure=false
-                issues+=("cron.d/$(basename "$file") 권한=${perms}")
-            fi
-        done < <(find /etc/cron.d -type f -print0 2>/dev/null) || true
-    fi
-
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="crontab 관련 파일 권한 적절함"
-        command_result="${file_info}"
-        command_executed="stat -c '%a %U' /etc/crontab /etc/cron.deny /etc/cron.allow /etc/at.deny /etc/at.allow 2>/dev/null"
-    else
+    local status="" inspection_summary="" command_result="" command_executed=""
+    local file mode checked=0 violations=0 unknown=0 evidence=""
+    for file in /usr/bin/crontab /usr/bin/at /usr/bin/atq /usr/bin/atrm /usr/bin/batch /etc/crontab /etc/cron.allow /etc/cron.deny /etc/at.allow /etc/at.deny /etc/cron.d/*; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        mode=0640
+        case "$file" in /usr/bin/*) mode=0750 ;; esac
+        audit_linux_root_file "$file" "$mode"
+        case "$diagnosis_result" in
+            GOOD) checked=$((checked + 1)) ;;
+            VULNERABLE) checked=$((checked + 1)); violations=$((violations + 1)) ;;
+            *) unknown=$((unknown + 1)) ;;
+        esac
+        evidence+="${command_result:-$file 조회 불가}"$'\n'
+    done
+    diagnosis_result="MANUAL"
+    status="수동진단"
+    inspection_summary="cron 및 at의 기본 경로와 실제 사용 여부를 확인하세요."
+    command_result="조회 ${checked}건, 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"$'\n'"${evidence%$'\n'}"
+    command_executed="crontab 및 at 실행 파일과 관련 설정 파일의 UID·권한 조회"
+    if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
-        inspection_summary="crontab 파일 권한 미흡: ${issues[*]}"
-        command_result="${file_info}"
-        command_executed="stat -c '%a %U' /etc/crontab /etc/cron.deny /etc/cron.allow 2>/dev/null; find /etc/cron.d -type f -exec stat -c '%n %a %U' {} \\;"
+        inspection_summary="cron 또는 at 관련 파일이 소유자 또는 권한 기준을 충족하지 않습니다."
+    elif (( checked > 0 && unknown == 0 )); then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="확인한 cron 및 at 실행 파일과 설정 파일의 소유자와 권한이 기준을 충족합니다."
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

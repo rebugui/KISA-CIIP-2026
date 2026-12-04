@@ -35,26 +35,11 @@ GUIDELINE_CRITERIA_GOOD="불필요하거나 의심스러운 숨겨진 파일 및
 GUIDELINE_CRITERIA_BAD="불필요하거나 의심스러운 숨겨진 파일 및 디렉토리를 제거하지 않은 경우"
 GUIDELINE_REMEDIATION="ls-al 명령어로 숨겨진 파일 존재 파악 후 불법적이거나 의심스러운 파일을 제거하도록 설정"
 
+source "${LIB_DIR}/linux_hidden_home_entries.sh"
+
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="의심스러운 숨겨진 파일이 발견되지 않았습니다."
-    local command_result=""
-    local command_executed="find /tmp /var/tmp -name '.*' -type f"
-
-    # 1. 파일 탐색 (정상적인 파일 몇 개는 제외하는 필터 추가 가능)
-    local hidden_files
-    hidden_files=$(find /tmp /var/tmp -name ".*" -type f 2>/dev/null | grep -vE ".X11-unix|.ICE-unix|.Test-unix" | head -n 10)
-
-    if [ -n "$hidden_files" ]; then
-        # 파일이 발견되면 수동 점검을 위해 '취약' 또는 '검토필요'로 변경
-        status="취약" # KISA 가이드에 따라 일단 '발견' 시 취약으로 분류 후 소명
-        diagnosis_result="VULNERABLE"
-        inspection_summary="임시 디렉터리 내에 숨겨진 파일이 존재합니다. 악성 여부를 수동으로 확인하십시오."
-        command_result=$(echo -e "발견된 숨김 파일 리스트:\n${hidden_files}")
-    else
-        command_result="임시 디렉토리 내에 숨겨진 파일이 없습니다."
-    fi
+    local status inspection_summary command_result command_executed
+    audit_linux_hidden_home_entries
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

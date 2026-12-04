@@ -14,6 +14,8 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([string[]]$PhysicalRoot)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
@@ -27,20 +29,90 @@ $SEVERITY = "하"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-try {
-    # IIS symbolic links 확인 (기본적으로 비활성화)
-    $finalResult = "GOOD"
-    $summary = "IIS는 기본적으로 symbolic link 사용이 비활성화되어 있습니다. 별도 설정이 없으면 링크 사용이 제한됩니다. (보안 권고사항 준수)"
-    $status = "양호"
-    $commandExecuted = "IIS does not support symbolic links by default"
-    $commandOutput = "Symbolic Links: Not supported by default in IIS"
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "IIS 사이트 및 가상 디렉터리의 실제 경로를 확인하고, 웹 루트 아래 링크와 별칭의 접근 범위를 검토하세요."
+$commandExecuted = "IIS virtual directory and NTFS reparse-point review"
+$commandOutput = ""
 
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "N/A"
-    $commandOutput = "진단 실패: $_"
+if (-not $PhysicalRoot -and $env:OS -eq "Windows_NT" -and $env:windir) {
+    $manager = $null
+    try {
+        $assembly = Join-Path $env:windir "System32\inetsrv\Microsoft.Web.Administration.dll"
+        Add-Type -Path $assembly
+        $manager = New-Object Microsoft.Web.Administration.ServerManager
+        $discovered = foreach ($site in $manager.Sites) {
+            foreach ($application in $site.Applications) {
+                foreach ($directory in $application.VirtualDirectories) {
+                    if ($directory.PhysicalPath) {
+                        [Environment]::ExpandEnvironmentVariables($directory.PhysicalPath)
+                    }
+                }
+            }
+        }
+        $PhysicalRoot = @($discovered | Sort-Object -Unique)
+        if (-not $PhysicalRoot) {
+            $commandOutput = "IIS 설정에서 실제 경로를 찾지 못했습니다."
+        }
+    } catch {
+        $commandOutput = "IIS 사이트와 가상 디렉터리의 실제 경로를 자동 조회할 수 없습니다."
+    } finally {
+        if ($manager) { $manager.Dispose() }
+    }
+}
+
+if ($PhysicalRoot) {
+    $shortcuts = 0
+    $links = 0
+    $unreadable = 0
+    $nonLocal = 0
+    foreach ($path in $PhysicalRoot) {
+        if ($env:OS -eq "Windows_NT") {
+            if ($path -notmatch '^[A-Za-z]:[\\/]') {
+                $nonLocal++
+                continue
+            }
+            try {
+                $drive = [System.IO.DriveInfo]::new($path.Substring(0, 2))
+                if ($drive.DriveType -eq [System.IO.DriveType]::Network) {
+                    $nonLocal++
+                    continue
+                }
+            } catch {
+                $unreadable++
+                continue
+            }
+        }
+        $pending = [System.Collections.Generic.Stack[string]]::new()
+        $pending.Push($path)
+        while ($pending.Count -gt 0) {
+            $current = $pending.Pop()
+            try {
+                $directory = Get-Item -LiteralPath $current -Force
+                if (-not $directory.PSIsContainer -or $directory.PSProvider.Name -ne "FileSystem") {
+                    $unreadable++
+                    continue
+                }
+                if ($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                    $links++
+                    continue
+                }
+                foreach ($entry in Get-ChildItem -LiteralPath $directory.FullName -Force) {
+                    if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                        $links++
+                    } elseif ($entry.PSIsContainer) {
+                        $pending.Push($entry.FullName)
+                    } elseif ($entry.Extension -in ".lnk", ".url") {
+                        $shortcuts++
+                    }
+                }
+            } catch {
+                $unreadable++
+            }
+        }
+    }
+    $commandExecuted = "Get-Item; Get-ChildItem (literal IIS physical roots)"
+    $commandOutput = "지정 경로 $($PhysicalRoot.Count)개, 바로가기 확장자 파일 ${shortcuts}개, 재분석 지점 ${links}개, 조회 실패 ${unreadable}개, 별도 확인 경로 ${nonLocal}개"
 }
 
 # 가이드라인 변수

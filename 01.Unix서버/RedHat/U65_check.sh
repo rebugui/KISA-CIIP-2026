@@ -35,36 +35,11 @@ GUIDELINE_CRITERIA_GOOD="NTP 및 시각 동기화 설정이 기준에 따라 적
 GUIDELINE_CRITERIA_BAD="NTP 및 시각 동기화 설정이 기준에 따라 적용되어 있지 않은 경우"
 GUIDELINE_REMEDIATION="NTP 설정 및 동기화 주기 설정"
 
+source "${LIB_DIR}/linux_time_sync.sh"
+
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="NTP 서비스가 정상적으로 동작 중입니다."
-    local command_result=""
-    local command_executed="chronyc sources || ntpq -p"
-    
-    # 1. 실행 결과 저장
-    local cmd_out
-    cmd_out=$(chronyc sources 2>&1 || ntpq -p 2>&1 || echo "NTP_SERVICE_NOT_FOUND")
-
-    # 2. 판정 로직 
-    # - 에러 메시지(Cannot talk to daemon, Connection refused 등)가 포함된 경우
-    # - 혹은 동기화 서버 리스트가 아예 없는 경우
-    if [[ "$cmd_out" == "NTP_SERVICE_NOT_FOUND" ]]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="NTP 서비스가 설치되어 있지 않습니다."
-    elif [[ "$cmd_out" =~ "Cannot talk to daemon" ]] || [[ "$cmd_out" =~ "Connection refused" ]]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="NTP 데몬이 응답하지 않습니다. 서비스 상태를 확인하십시오."
-    elif ! echo "$cmd_out" | grep -qE '^\*|^o'; then
-        # 동기화 중임을 나타내는 기호(* 또는 o)가 개별 라인에 없는 경우
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="NTP 서버와 동기화가 이루어지지 않고 있습니다."
-    fi
-
-    command_result="[NTP Status]\n${cmd_out}"
+    local status inspection_summary command_result command_executed
+    audit_linux_time_sync
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

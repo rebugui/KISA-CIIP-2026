@@ -22,10 +22,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/db_connection_helpers.sh"
 
 ITEM_ID="D-04"
@@ -38,75 +35,6 @@ GUIDELINE_CRITERIA_GOOD="관리자 권한이 필요한 계정 및 그룹에만 �
 GUIDELINE_CRITERIA_BAD="관리자 권한이 필요 없는 계정 및 그룹에 관리자 권한이 부여된 경우"
 GUIDELINE_REMEDIATION="관리자 권한이 필요한 계정 및 그룹에만 관리자 권한 부여"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    # FR-022: Check required tools
-    if ! check_postgresql_tools; then
-        handle_missing_tools "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-
-    local diagnosis_result="GOOD"
-    local status="양호"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # Initialize PostgreSQL connection variables
-    init_postgresql_vars
-
-    # PostgreSQL 서비스 확인
-    if ! check_postgresql_service; then
-        handle_dbms_not_running "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-    # PostgreSQL 연결 시도 (FR-018)
-    if ! prompt_postgresql_connection; then
-        handle_dbms_connection_failed "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-    # superuser 권한 확인
-    local superuser_query="SELECT rolname FROM pg_roles WHERE rolsuper=true;"
-    command_executed="psql -h ${DB_HOST} -p ${DB_PORT} -U ${DB_ADMIN_USER} -d postgres -c \"${superuser_query}\""
-    command_result=$(PGPASSWORD="${DB_ADMIN_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -c "${superuser_query}" 2>/dev/null || echo "")
-
-    # 결과 분석
-    local superuser_count=0
-    if [ -n "$command_result" ]; then
-        # 헤더 제외하고 실제 rolname만 카운트
-        superuser_count=$(echo "$command_result" | grep -v "^$" | grep -v "rolname" | wc -l)
-    fi
-
-    if [ "$superuser_count" -le 1 ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="SUPERUSER 권한 계정 ${superuser_count}개 (양호 - postgres만 보유)"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="SUPERUSER 권한 계정 ${superuser_count}개 (취약 - 최소화 권장): $(echo "$command_result" | grep -v "rolname" | tr '\n' ', ')"
-    fi
-
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+source "${LIB_DIR}/postgresql_role_policy.sh"
+diagnose_postgresql_role_policy CIIP_POSTGRES_APPROVED_SUPERUSERS \
+    "${CIIP_POSTGRES_APPROVED_SUPERUSERS:-}" "SUPERUSER 역할" "SELECT rolname FROM pg_catalog.pg_roles WHERE rolsuper"

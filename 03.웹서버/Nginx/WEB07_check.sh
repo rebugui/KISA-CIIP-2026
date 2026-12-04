@@ -17,17 +17,11 @@
 
 set -euo pipefail
 
-# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
-
-# 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/nginx_feature_diagnostics.sh"
 
 ITEM_ID="WEB-07"
 ITEM_NAME="웹서비스경로내불필요한파일제거"
@@ -39,97 +33,69 @@ GUIDELINE_CRITERIA_GOOD="기본으로 생성되는 불필요한 파일 및 디�
 GUIDELINE_CRITERIA_BAD="기본으로 생성되는 불필요한 파일 및 디렉터리가 존재하는 경우"
 GUIDELINE_REMEDIATION="불필요한 파일 및 디렉터리를 제거하도록 설정"
 
+is_nginx_welcome_page() {
+    local path="$1"
+    [[ -f "$path" && -r "$path" ]] &&
+        grep -Fq '<title>Welcome to nginx!</title>' "$path" &&
+        grep -Fq '<h1>Welcome to nginx!</h1>' "$path"
+}
+
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="배포 설정 및 승인 자료를 대조해 웹 서비스 경로 목록을 지정하세요."
+    local config kind root filename index candidates checked=0 default_pages=0 review=0
+    local explicit=$#
+    local -a roots=("$@")
 
-    local diagnosis_result="MANUAL"
-    local status="수동진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local unnecessary_files=""
-    local file_count=0
-
-    # Process check (Updated for Docker)
-    if command -v pgrep >/dev/null; then
-    if ! pgrep -x "nginx" > /dev/null; then
-        diagnosis_result="N/A"
-        status="N/A"
-        inspection_summary="Nginx 웹 서버가 실행 중이 아닙니다."
-        command_result="Nginx process not found"
-        command_executed="pgrep -x nginx"
-        # Run-all 모드 확인
-        save_dual_result \
-            "${ITEM_ID}" \
-            "${ITEM_NAME}" \
-            "${status}" \
-            "${diagnosis_result}" \
-            "${inspection_summary}" \
-            "${command_result}" \
-            "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" \
-            "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" \
-            "${GUIDELINE_REMEDIATION}"
-    
-        # 결과 저장 확인
-        verify_result_saved "${ITEM_ID}"
-
-        return 0
-    fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
-    fi
-
-    # Find document root from nginx configuration
-    local doc_roots=$(grep -rhE "^\s*root.*;" /etc/nginx/ 2>/dev/null | grep -v "^\s*#" | awk '{print $2}' | sed 's/;//' | sort -u | head -5 || true)
-
-    if [ -z "${doc_roots}" ]; then
-        doc_roots="/usr/share/nginx/html /var/www/html"
-    fi
-
-    # Check for unnecessary files in document roots
-    for doc_root in ${doc_roots}; do
-        if [ -d "${doc_root}" ]; then
-            # Check for backup files, sample files, test files
-            local found_files=$(find "${doc_root}" -type f \( -name "*.bak" -o -name "*.old" -o -name "*.tmp" -o -name "*.orig" -o -name "*sample*" -o -name "*test*" -o -name "*.backup" -o -name "*.swp" -o -name "README*" -o -name "INSTALL*" \) 2>/dev/null | head -10 || true)
-
-            if [ -n "${found_files}" ]; then
-                unnecessary_files="${unnecessary_files}"$'\n'"${found_files}"
-                file_count=$(echo "${unnecessary_files}" | wc -l)
+    if (( ! explicit )) && config="$(scan_nginx_config document_paths)"; then
+        while IFS=$'\t' read -r kind root; do
+            [[ -n "$root" ]] || continue
+            if [[ "$kind" == alias && "$root" == /* && "$root" != *'$'* && -f "$root" ]]; then
+                checked=$((checked + 1))
+                if [[ ! -L "$root" ]] && is_nginx_welcome_page "$root"; then
+                    default_pages=$((default_pages + 1))
+                else
+                    review=$((review + 1))
+                fi
+            else
+                roots+=("$root")
             fi
+        done <<< "$config"
+    fi
+    for root in ${roots[@]+"${roots[@]}"}; do
+        if [[ "$root" != /* || "$root" == / || "$root" =~ [[:cntrl:]] ||
+              ! -d "$root" || ! -r "$root" || ! -x "$root" ]]; then
+            review=$((review + 1))
+            continue
+        fi
+        checked=$((checked + 1))
+        for filename in index.html index.nginx-debian.html; do
+            index="$root/$filename"
+            if is_nginx_welcome_page "$index"; then
+                default_pages=$((default_pages + 1))
+            elif [[ -L "$index" || ( -e "$index" && ! -r "$index" ) ]]; then
+                review=$((review + 1))
+            fi
+        done
+        if ! candidates="$(find -H "$root" \( -type l -o -name '*.bak' -o -name '*.old' -o -name '*.orig' -o -name '*.swp' -o -name '*.backup' \) -print 2>/dev/null)" ||
+           [[ -n "$candidates" ]]; then
+            review=$((review + 1))
         fi
     done
-
-    command_executed="find /usr/share/nginx/html /var/www/html -type f \\( -name '*.bak' -o -name '*.old' -o -name '*.tmp' -o -name '*sample*' \\) 2>/dev/null | head -10"
-    command_result="${unnecessary_files:-No unnecessary files found}"
-
-    if [ "${file_count}" -eq 0 ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="불필요한 파일(백업, 테스트, 샘플 파일 등)이 발견되지 않았습니다."
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="${file_count}개의 불필요한 파일이 발견되었습니다. 샘플, 백업, 테스트 파일 등을 제거하세요."
+    evidence="조회한 경로 ${checked}개, 기본 시작 페이지 ${default_pages}개, 추가 확인 경로 ${review}개"
+    if (( default_pages )); then
+        result="VULNERABLE" status="취약"
+        summary="웹 서비스 경로에서 Nginx 기본 시작 페이지를 확인했습니다."
+    elif (( explicit && checked && ! review )); then
+        result="GOOD" status="양호"
+        summary="제공된 웹 서비스 경로에서 Nginx 기본 시작 페이지와 백업 파일 후보가 확인되지 않았습니다."
+    elif (( checked )); then
+        summary="서비스 경로 목록과 백업 파일 또는 링크 후보의 용도를 확인하세요."
     fi
-
-    # Run-all 모드 확인
-    # 결과 저장 (run_all 모드는 라이브러리에서 판단)
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "local nginx configuration and document root files" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
-fi
+diagnose "$@"

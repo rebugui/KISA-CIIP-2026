@@ -47,95 +47,67 @@ GUIDELINE_REMEDIATION="/etc/hosts.equiv, $HOME/.rhosts 파일 소유자 및 권�
 
 # 진단 수행
 diagnose() {
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="로컬 홈의 r 서비스 신뢰 파일을 모두 확인할 수 없습니다."
+    local command_result="" command_executed="hosts.equiv와 로컬 계정 홈의 .rhosts 소유권, 권한, 와일드카드 조회"
+    local files=(/etc/hosts.equiv) expected_owners=(0)
+    local uid home file metadata owner mode rules index
+    local service_state="${CIIP_R_COMMAND_SERVICE_STATE:-UNKNOWN}"
+    local checked=0 violations=0 unknown=0
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # .rhosts, hosts.equiv 파일 사용 금지 확인
-
-    local rhosts_files=""
-    local rhosts_count=0
-    local hosts_equiv_exists=0
-    local hosts_equiv_details=""
-    local details=""
-
-    # Capture raw find output for .rhosts files
-    local rhosts_find=$(find /home -name '.rhosts' 2>/dev/null)
-    # Capture ls output for hosts.equiv
-    local hosts_equiv_ls=$(ls -l /etc/hosts.equiv 2>&1)
-    # Build command_result
-    command_result="[Command: find /home -name '.rhosts']${newline}${rhosts_find}${newline}${newline}[Command: ls -l /etc/hosts.equiv]${newline}${hosts_equiv_ls}"
-
-    # /etc/hosts.equiv 파일 확인
-    if [ -f "/etc/hosts.equiv" ]; then
-        ((hosts_equiv_exists++)) || true
-        local perms=$(stat -c "%a" "/etc/hosts.equiv" 2>/dev/null)
-        local owner=$(stat -c "%U:%G" "/etc/hosts.equiv" 2>/dev/null)
-        local size=$(stat -c "%s" "/etc/hosts.equiv" 2>/dev/null)
-
-        hosts_equiv_details="/etc/hosts.equiv 파일 존재 (권한: ${perms}, 소유자: ${owner}, 크기: ${size}bytes)"
-    fi
-
-    # 사용자 홈 디렉터리에서 .rhosts 파일 검색
-    while IFS= read -r user_line; do
-        local username=$(echo "$user_line" | cut -d: -f1)
-        local uid=$(echo "$user_line" | cut -d: -f3)
-        local home_dir=$(echo "$user_line" | cut -d: -f6)
-
-        # 홈 디렉터리가 존재하고, UID가 1000 이상인 일반 사용자 확인
-        if [ -d "$home_dir" ] && [ "$uid" -ge 1000 ] 2>/dev/null; then
-            local rhosts_path="${home_dir}/.rhosts"
-
-            if [ -f "$rhosts_path" ]; then
-                ((rhosts_count++)) || true
-                local perms=$(stat -c "%a" "$rhosts_path" 2>/dev/null)
-                local owner=$(stat -c "%U" "$rhosts_path" 2>/dev/null)
-                local size=$(stat -c "%s" "$rhosts_path" 2>/dev/null)
-
-                rhosts_files="${rhosts_files}${rhosts_path} (권한: ${perms}, 소유자: ${owner}, 크기: ${size}bytes), "
+    if [[ -r /etc/passwd ]]; then
+        while IFS=: read -r _ _ uid _ _ home _; do
+            if [[ ! "$uid" =~ ^[0-9]+$ || "$home" != /* ]]; then
+                unknown=$((unknown + 1))
+                continue
             fi
+            if [[ -d "$home" && ! -x "$home" ]]; then
+                unknown=$((unknown + 1))
+                continue
+            fi
+            files+=("$home/.rhosts")
+            expected_owners+=("$uid")
+        done </etc/passwd
+        for index in "${!files[@]}"; do
+            file="${files[index]}"
+            [[ -e "$file" || -L "$file" ]] || continue
+            if [[ -L "$file" || ! -f "$file" ]] ||
+               ! metadata="$(stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
+               [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
+                unknown=$((unknown + 1))
+                continue
+            fi
+            owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" uid="${expected_owners[index]}"
+            if ! rules="$(awk '/^[[:space:]]*#/ { next }
+                $1 ~ /^\+|\+$/ || $2 ~ /^\+|\+$/ { wildcards++ }
+                END { print wildcards+0 }' "$file" 2>/dev/null)"; then
+                unknown=$((unknown + 1))
+                continue
+            fi
+            checked=$((checked + 1))
+            if (( (10#$owner != 0 && 10#$owner != 10#$uid) || (8#$mode & ~0600) != 0 || rules > 0 )); then
+                violations=$((violations + 1))
+            fi
+        done
+        command_result="r 서비스 신뢰 파일 ${checked}건, 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"
+        if [[ "$service_state" == INACTIVE ]]; then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="rlogin, rsh, rexec 서비스가 사용되지 않는 것으로 확인했습니다."
+        elif (( violations > 0 )) && [[ "$service_state" == ACTIVE ]]; then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="r 서비스가 사용 중이고 신뢰 파일의 소유권·권한 또는 와일드카드 기준을 위반했습니다."
+        elif (( violations > 0 )); then
+            inspection_summary="신뢰 파일의 소유권·권한 또는 전체 허용 규칙에 문제가 있습니다. r 서비스에서 해당 파일을 사용하는지 확인하세요."
+        elif (( unknown == 0 )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="확인한 기본 경로의 r 서비스 신뢰 파일이 없거나 소유권·권한·전체 허용 규칙 기준을 충족합니다."
         fi
-    done < /etc/passwd || true
-
-    # 결과 판정
-    if [ "$hosts_equiv_exists" -eq 0 ] && [ "$rhosts_count" -eq 0 ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary=".rhosts 및 hosts.equiv 파일 없음 (r 계정 사용 제어 양호)"
-        command_result="[No .rhosts or hosts.equiv files found]"
-        command_executed="find /home -name '.rhosts' 2>/dev/null; ls -l /etc/hosts.equiv 2>/dev/null"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        details=""
-
-        if [ "$hosts_equiv_exists" -gt 0 ]; then
-            details="${details}${hosts_equiv_details}. "
-        fi
-
-        if [ "$rhosts_count" -gt 0 ]; then
-            details="${details}.rhosts 파일 ${rhosts_count}개 발견: ${rhosts_files%, }. "
-        fi
-
-        inspection_summary="취약: ${details}"
-        command_result="hosts.equiv: ${hosts_equiv_exists} found, .rhosts: ${rhosts_count} found"
-        command_executed="find /home -name '.rhosts' 2>/dev/null; ls -l /etc/hosts.equiv 2>/dev/null"
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -25,7 +25,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 source "${LIB_DIR}/common.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="U-16"
 ITEM_NAME="/etc/passwd 파일 소유자 및 권한 설정"
@@ -38,56 +37,23 @@ GUIDELINE_CRITERIA_GOOD="/etc/passwd 파일의 소유자가 root이고, 권한�
 GUIDELINE_CRITERIA_BAD="/etc/passwd 파일의 소유자가 root가 아니거나, 권한이 644 이하가 아닌 경우"
 GUIDELINE_REMEDIATION="/etc/passwd 파일 소유자 및 권한 변경 설정"
 
+source "${LIB_DIR}/linux_file_permissions.sh"
+
 diagnose() {
-    # 파싱 안정성을 위한 초기값 설정
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="/etc/passwd 파일의 소유자 및 권한 설정이 적절합니다."
-    local command_result=""
-    local command_executed="ls -l /etc/passwd"
+    local status inspection_summary command_result command_executed
+    audit_linux_root_file /etc/passwd 0644
 
-    # 1. 실제 데이터 추출
-    local file_path="/etc/passwd"
-    if [ -f "$file_path" ]; then
-        local owner_name=$(stat -c "%U" "$file_path")
-        local file_perm=$(stat -c "%a" "$file_path")
-        local ls_out=$(ls -l "$file_path")
-
-        # 2. 판정 로직: 소유자 root 및 권한 644 이하 체크
-        # 권한 체크는 각 자리수별로 비교 (644 이하: 100단위 <=6, 10단위 <=4, 1단위 <=4)
-        if [ "$owner_name" != "root" ] || [ "$file_perm" -gt 644 ]; then
-            status="취약"
-            diagnosis_result="VULNERABLE"
-            inspection_summary="/etc/passwd 파일의 소유자가 root가 아니거나 권한 설정(644)이 부적절합니다."
-        fi
-
-        # 3. 결과 기록 (JSON 보호를 위한 개행 제거)
-        command_result="소유자: ${owner_name}, 권한: ${file_perm}, 상세: ${ls_out}"
-        command_result=$(echo "$command_result" | tr -d '\n\r')
-    else
-        status="N/A"
-        diagnosis_result="ERROR"
-        inspection_summary="/etc/passwd 파일을 찾을 수 없습니다."
-        command_result="파일 없음"
-    fi
-
-    # U-02와 동일하게 12개의 인자를 모두 전달
-    save_dual_result \
-        "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    
-    verify_result_saved "${ITEM_ID}"
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" \
+        "$inspection_summary" "$command_result" "$command_executed" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
 main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    [ "$EUID" -ne 0 ] && { echo "root 권한이 필요합니다."; exit 1; }
+    show_diagnosis_start "$ITEM_ID" "$ITEM_NAME"
     diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
-    exit 0
+    show_diagnosis_complete "$ITEM_ID" "$diagnosis_result"
 }
 
 main "$@"

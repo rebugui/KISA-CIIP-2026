@@ -39,28 +39,56 @@ GUIDELINE_CRITERIA_BAD="공유 서비스에 대해 익명 접근을 허용한 �
 GUIDELINE_REMEDIATION="공유 서비스의 익명 접근 제한 설정"
 
 diagnose() {
-    # [중요] 파싱 에러 방지를 위한 기존 변수 초기값 유지
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="공유 서비스의 익명 접근 제한 설정이 적절합니다."
-    local command_result=""
-    local command_executed="grep -i 'guest ok' /etc/samba/smb.conf"
-
-    # 1. 실제 데이터 추출 (Samba 예시)
-    local samba_conf="/etc/samba/smb.conf"
-    local anonymous_samba=""
-    if [ -f "$samba_conf" ]; then
-        anonymous_samba=$(grep -i "guest ok" "$samba_conf" | grep -i "yes" || echo "")
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="FTP, Samba 및 NFS의 활성 구성을 확인하고 익명 접근 허용 여부를 대조하세요."
+    local command_result="" command_executed="FTP·Samba·NFS의 기본 설정에서 익명 및 게스트 접근 관련 증적 조회"
+    local file count observed=0
+    for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd/proftpd.conf /etc/samba/smb.conf /etc/exports; do
+        [[ -f "$file" ]] || continue
+        if count="$(awk -v file="$file" '
+            { sub(/^[[:space:]]*/, ""); line=tolower($0) }
+            line ~ /^[#;]/ || line == "" { next }
+            file ~ /vsftpd/ && line ~ /^anonymous_enable[[:space:]]*=[[:space:]]*yes[[:space:]]*$/ { n++ }
+            file ~ /proftpd/ && line ~ /^<anonymous([[:space:]]|>)/ { n++ }
+            file ~ /samba/ && line ~ /^(guest ok|public)[[:space:]]*=[[:space:]]*(yes|true|1)[[:space:]]*$/ { n++ }
+            file == "/etc/exports" { n++ }
+            END { print n+0 }
+        ' "$file" 2>/dev/null)"; then
+            observed=$((observed + 1))
+            command_result+="${file}: 관련 설정 행 ${count}개"$'\n'
+        else
+            command_result+="${file}: 조회 불가"$'\n'
+        fi
+    done
+    if [[ -f /etc/pure-ftpd/conf/NoAnonymous ]]; then
+        local setting
+        if setting="$(< /etc/pure-ftpd/conf/NoAnonymous)" && [[ "$setting" == 1 || "$setting" == 0 ]]; then
+            observed=$((observed + 1))
+            command_result+="Pure-FTPd NoAnonymous=${setting}"$'\n'
+        fi
     fi
-
-    # 2. 판정 로직
-    if [ -n "$anonymous_samba" ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="Samba 서비스에 익명 접근(Guest)이 허용되어 있습니다."
-        command_result="취약 설정 발견: [ $anonymous_samba ]"
-    else
-        command_result="Samba/FTP 등 주요 서비스에 익명 접근 설정이 발견되지 않았습니다."
+    if [[ -f /etc/samba/smb.conf ]] && command -v testparm >/dev/null 2>&1; then
+        local samba_config
+        if samba_config="$(LC_ALL=C testparm -s /etc/samba/smb.conf 2>/dev/null)"; then
+            local guest_allowed guest_only guest_mapping
+            read -r guest_allowed guest_only guest_mapping < <(awk -F= '
+                tolower($1) ~ /^[[:space:]]*guest ok[[:space:]]*$/ &&
+                tolower($2) ~ /^[[:space:]]*yes[[:space:]]*$/ { allowed++ }
+                tolower($1) ~ /^[[:space:]]*guest only[[:space:]]*$/ &&
+                tolower($2) ~ /^[[:space:]]*yes[[:space:]]*$/ { only++ }
+                tolower($1) ~ /^[[:space:]]*map to guest[[:space:]]*$/ &&
+                tolower($2) !~ /^[[:space:]]*(never)?[[:space:]]*$/ { mapping++ }
+                END { print allowed+0, only+0, mapping+0 }
+            ' <<< "$samba_config")
+            command_result+="Samba 구문 검증 결과 guest ok = Yes 선언 ${guest_allowed}개"$'\n'
+            command_result+="Samba guest only = Yes 선언 ${guest_only}개, map to guest 매핑 선언 ${guest_mapping}개"$'\n'
+        else
+            command_result+="Samba 설정 구문 검증 실패"$'\n'
+        fi
+    fi
+    if (( observed == 0 )); then
+        command_result+="기본 경로에서 읽을 수 있는 공유 서비스 설정을 확인하지 못했습니다."
     fi
 
     save_dual_result \

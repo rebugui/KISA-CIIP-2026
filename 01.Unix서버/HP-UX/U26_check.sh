@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -46,84 +45,12 @@ GUIDELINE_REMEDIATION="major, minor number를 가지지 않는 device 파일 제
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_device_inventory.sh"
+
 diagnose() {
+    local status inspection_summary command_result command_executed
+    audit_unix_device_inventory /dev ';'
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /dev 디렉터리 내 존재하지 않는 device 파일(장치 파일 무결성) 점검
-
-    local invalid_dev_files=""
-    local invalid_count=0
-    local valid_count=0
-
-    # Capture raw find output for /dev directory
-    local dev_find_output=$(find /dev -maxdepth 1 2>/dev/null | head -100)
-    command_result="[Command: find /dev -maxdepth 1]${newline}${dev_find_output}"
-
-    # /dev 디렉터리가 존재하는지 확인
-    if [ ! -d "/dev" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="/dev 디렉터리 없음"
-        local ls_output=$(ls -ld /dev 2>/dev/null || echo "Directory not found: /dev")
-        command_result="[Command: ls -ld /dev]${newline}${ls_output}"
-        command_executed="ls -ld /dev"
-    else
-        # /dev 내 파일 검색하여 장치 파일 타입 확인
-        while IFS= read -r devfile; do
-            if [ -e "$devfile" ]; then
-                # 파일 타입 확인 (b: block device, c: character device)
-                local filetype=$(perl -e '$mode = (stat("'$devfile'"))[2]; printf "%s\n", S_ISBLK($mode) ? "block special file" : S_ISCHR($mode) ? "character special file" : S_ISREG($mode) ? "regular file" : S_ISDIR($mode) ? "directory" : "unknown"' 2>/dev/null)
-
-                if [[ "$filetype" =~ "block special file" ]] || [[ "$filetype" =~ "character special file" ]]; then
-                    ((valid_count++)) || true
-                elif [ -f "$devfile" ] || [ -d "$devfile" ]; then
-                    # 일반 파일이나 디렉터리인 경우 (장치 파일 아님)
-                    ((invalid_count++)) || true
-                    local perms=$(perl -e '@stat=stat("'$devfile'"); printf "%04o\n", $stat[2] & 07777' 2>/dev/null)
-                    local owner=$(perl -e '@stat=lstat("'$devfile'"); $uid=$stat[4]; $gid=$stat[5]; $user=getpwuid($uid); $group=getgrgid($gid); print "$user:$group"' 2>/dev/null)
-                    invalid_dev_files="${invalid_dev_files}${devfile} (타입: ${filetype}, 권한: ${perms}, 소유자: ${owner}), "
-                fi
-            else
-                # 심볼릭 링크 등 깨진 파일
-                ((invalid_count++)) || true
-                invalid_dev_files="${invalid_dev_files}${devfile} (존재하지 않음 또는 깨진 링크), "
-            fi
-        done < <(find /dev -maxdepth 1 2>/dev/null | head -100) || true
-
-        # 결과 판정
-        if [ "$invalid_count" -eq 0 ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="/dev 디렉터리 내 모든 파일이 정상적인 장치 파일임 (확인된 장치 파일: ${valid_count}개)"
-            local dev_check=$(find /dev -maxdepth 1 -type b -o -type c 2>/dev/null | wc -l)
-            command_result="[Command: find /dev -maxdepth 1 -type b -o -type c]${newline}$(find /dev -maxdepth 1 -type b -o -type c 2>/dev/null | head -20)"
-            command_executed="find /dev -maxdepth 1 -type b -o -type c 2>/dev/null | wc -l"
-        else
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="/dev 디렉터리 내 비정상 파일 ${invalid_count}개 발견: ${invalid_dev_files%, }"
-            local invalid_check=$(find /dev -maxdepth 1 ! -type b ! -type c 2>/dev/null | head -20)
-            command_result="[Command: find /dev -maxdepth 1 ! -type b ! -type c]${newline}${invalid_check}"
-            command_executed="find /dev -maxdepth 1 ! -type b ! -type c 2>/dev/null"
-        fi
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

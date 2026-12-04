@@ -1,0 +1,40 @@
+#!/bin/bash
+# KISA CIIP 2026 | JEUS | WEB-02 | 관리자 비밀번호 저장 설정
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/result_manager.sh"
+
+ITEM_ID="WEB-02"
+ITEM_NAME="취약한 비밀번호 사용 제한"
+GUIDELINE_PURPOSE="관리자 계정의 비밀번호가 복잡 도 기준에 맞게 적용되어 있는지 점검하여, 비인가자에 의한 비밀번호 유추 공격 및 관리자 권한 탈취 등을 방지하기 위함"
+GUIDELINE_THREAT="관리자 계정의 비밀번호를 취약하게 설정하여 사용하는 경우, 비인가자의 비밀번호 유추 공격으로 관리자 권한 탈취 및 시스템 침입 등의 위험이 존재함"
+GUIDELINE_CRITERIA_GOOD="관리자 비밀번호가 암호화되어 있거나, 유추하기 어려운 비밀번호로 설정된 경우"
+GUIDELINE_CRITERIA_BAD="관리자 비밀번호가 암호화되어 있지 않거나, 유추하기 쉬운 비밀번호로 설정된 경우"
+GUIDELINE_REMEDIATION="복잡 도 기준에 맞는 추측하기 어려운 비밀번호 설정"
+
+# 운영 accounts.xml과 현재 관리자 권한을 가진 계정의 전체 목록을 지정합니다.
+descriptor="${1:-}"
+if [[ -z "$descriptor" && -n "${CIIP_JEUS_SECURITY_DIR:-}" ]]; then
+    descriptor="${CIIP_JEUS_SECURITY_DIR%/}/accounts.xml"
+fi
+admins="${2:-${CIIP_JEUS_ADMIN_ACCOUNTS:-}}"
+result="MANUAL"
+status="수동진단"
+summary="운영 보안 도메인과 전체 관리자 계정의 유효 저장 알고리즘을 확인하세요."
+evidence=""
+if scan="$(PYTHONDONTWRITEBYTECODE=1 python3 "${LIB_DIR}/jeus_password_storage.py" "$descriptor" "$admins" 2>/dev/null)"; then
+    read -r result strong weak unknown <<< "$scan"
+    evidence="SHA-256 이상 저장 표시 ${strong}개, 취약한 저장 표시 ${weak}개, 확인 필요 ${unknown}개"
+    case "$result" in
+        GOOD) status="양호"; summary="확인한 관리자 계정의 저장 형식이 SHA-256 이상입니다." ;;
+        VULNERABLE) status="취약"; summary="관리자 비밀번호에 평문 또는 가이드 기준에 미달하는 저장 방식이 확인됐습니다." ;;
+    esac
+fi
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    "read-only JEUS password storage algorithm review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+verify_result_saved "$ITEM_ID"

@@ -49,101 +49,58 @@ GUIDELINE_REMEDIATION="공유 서비스의 익명 접근 제한 설정"
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # FTP 익명 접근 제한 확인
-    local ftp_installed=false
-    local anonymous_enabled=false
-    local ftp_config=""
-    local issues=()
-
-    # 1) FTP 서비스 설치 확인
-    if command -v vsftpd &>/dev/null || command -v proftpd &>/dev/null || command -v pure-ftpd &>/dev/null; then
-        ftp_installed=true
-
-        # vsftpd 확인
-        if [ -f /etc/vsftpd.conf ]; then
-            local anonymous_enable=$(grep -i "^anonymous_enable" /etc/vsftpd.conf | awk '{print $2}' | head -1)
-            local anon_enable=$(grep -i "^anon_enable" /etc/vsftpd.conf | awk '{print $2}' | head -1)
-
-            if [ "$anonymous_enable" = "YES" ] || [ "$anon_enable" = "YES" ]; then
-                anonymous_enabled=true
-                issues+=("vsftpd 익명 접근 허용됨")
-            fi
-
-            ftp_config="${ftp_config}$(grep -iE '^anonymous_enable|^anon_enable' /etc/vsftpd.conf 2>/dev/null || echo 'vsftpd: 설정 없음')${newline}"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="FTP, Samba 및 NFS의 활성 구성을 확인하고 익명 접근 허용 여부를 대조하세요."
+    local command_result="" command_executed="FTP·Samba·NFS의 기본 설정에서 익명 및 게스트 접근 관련 증적 조회"
+    local file count observed=0
+    for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd/proftpd.conf /etc/samba/smb.conf /etc/exports; do
+        [[ -f "$file" ]] || continue
+        if count="$(awk -v file="$file" '
+            { sub(/^[[:space:]]*/, ""); line=tolower($0) }
+            line ~ /^[#;]/ || line == "" { next }
+            file ~ /vsftpd/ && line ~ /^anonymous_enable[[:space:]]*=[[:space:]]*yes[[:space:]]*$/ { n++ }
+            file ~ /proftpd/ && line ~ /^<anonymous([[:space:]]|>)/ { n++ }
+            file ~ /samba/ && line ~ /^(guest ok|public)[[:space:]]*=[[:space:]]*(yes|true|1)[[:space:]]*$/ { n++ }
+            file == "/etc/exports" { n++ }
+            END { print n+0 }
+        ' "$file" 2>/dev/null)"; then
+            observed=$((observed + 1))
+            command_result+="${file}: 관련 설정 행 ${count}개"$'\n'
+        else
+            command_result+="${file}: 조회 불가"$'\n'
         fi
-
-        # ProFTPD 확인
-        if [ -f /etc/proftpd/proftpd.conf ]; then
-            local anonymous=$(grep -i "<Anonymous" /etc/proftpd/proftpd.conf)
-            if [ -n "$anonymous" ]; then
-                anonymous_enabled=true
-                issues+=("ProFTPD 익명 접근 허용됨")
-            fi
-            ftp_config="${ftp_config}$(grep -iA5 '<Anonymous' /etc/proftpd/proftpd.conf 2>/dev/null || echo 'proftpd: 설정 없음')${newline}"
-        fi
-
-        # Pure-FTPD 확인
-        if [ -f /etc/pure-ftpd/conf/NoAnonymous ]; then
-            local no_anonymous=$(cat /etc/pure-ftpd/conf/NoAnonymous 2>/dev/null)
-            if [ "$no_anonymous" != "1" ]; then
-                anonymous_enabled=true
-                issues+=("Pure-FTPD 익명 접근 허용됨")
-            fi
-            ftp_config="${ftp_config}Pure-FTPD: NoAnonymous=${no_anonymous}${newline}"
+    done
+    if [[ -f /etc/pure-ftpd/conf/NoAnonymous ]]; then
+        local setting
+        if setting="$(< /etc/pure-ftpd/conf/NoAnonymous)" && [[ "$setting" == 1 || "$setting" == 0 ]]; then
+            observed=$((observed + 1))
+            command_result+="Pure-FTPd NoAnonymous=${setting}"$'\n'
         fi
     fi
-
-    # 2) FTP 서비스 실행 확인
-    if systemctl is-active vsftpd &>/dev/null || systemctl is-active proftpd &>/dev/null || systemctl is-active pure-ftpd &>/dev/null; then
-        ftp_installed=true
-        ftp_config="${ftp_config}FTP 서비스 실행 중${newline}"
-    fi
-
-    # 3) 포트 확인 (FTP: 21)
-    if command -v ss &>/dev/null; then
-        local ftp_port=$(ss -tuln | grep ":21 " || echo "")
-        if [ -n "$ftp_port" ]; then
-            ftp_installed=true
-            ftp_config="${ftp_config}FTP 포트 21 활성화\\n"
+    if [[ -f /etc/samba/smb.conf ]] && command -v testparm >/dev/null 2>&1; then
+        local samba_config
+        if samba_config="$(LC_ALL=C testparm -s /etc/samba/smb.conf 2>/dev/null)"; then
+            local guest_allowed guest_only guest_mapping
+            read -r guest_allowed guest_only guest_mapping < <(awk -F= '
+                tolower($1) ~ /^[[:space:]]*guest ok[[:space:]]*$/ &&
+                tolower($2) ~ /^[[:space:]]*yes[[:space:]]*$/ { allowed++ }
+                tolower($1) ~ /^[[:space:]]*guest only[[:space:]]*$/ &&
+                tolower($2) ~ /^[[:space:]]*yes[[:space:]]*$/ { only++ }
+                tolower($1) ~ /^[[:space:]]*map to guest[[:space:]]*$/ &&
+                tolower($2) !~ /^[[:space:]]*(never)?[[:space:]]*$/ { mapping++ }
+                END { print allowed+0, only+0, mapping+0 }
+            ' <<< "$samba_config")
+            command_result+="Samba 구문 검증 결과 guest ok = Yes 선언 ${guest_allowed}개"$'\n'
+            command_result+="Samba guest only = Yes 선언 ${guest_only}개, map to guest 매핑 선언 ${guest_mapping}개"$'\n'
+        else
+            command_result+="Samba 설정 구문 검증 실패"$'\n'
         fi
     fi
-
-    # 최종 판정
-    if [ "$ftp_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="FTP 서비스 미설치됨"
-        command_result="[FTP Service Check]${newline}$(command -v vsftpd 2>&1 || echo 'vsftpd not found')${newline}$(command -v proftpd 2>&1 || echo 'proftpd not found')${newline}$(command -v pure-ftpd 2>&1 || echo 'pure-ftpd not found')${newline}${newline}[Service Status]${newline}$(systemctl is-active vsftpd 2>&1 || echo 'inactive')${newline}$(systemctl is-active proftpd 2>&1 || echo 'inactive')${newline}$(systemctl is-active pure-ftpd 2>&1 || echo 'inactive')"
-        command_executed="command -v vsftpd proftpd pure-ftpd; systemctl is-active vsftpd proftpd pure-ftpd"
-    elif [ "$anonymous_enabled" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="FTP 익명 접근 허용됨: ${issues[*]}"
-        command_result="${ftp_config}"
-        command_executed="grep -iE 'anonymous_enable|<Anonymous' /etc/vsftpd.conf /etc/proftpd/proftpd.conf 2>/dev/null"
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="FTP 익명 접근 제한됨"
-        command_result="${ftp_config}"
-        command_executed="grep -iE 'anonymous_enable|<Anonymous' /etc/vsftpd.conf /etc/proftpd/proftpd.conf 2>/dev/null"
+    if (( observed == 0 )); then
+        command_result+="기본 경로에서 읽을 수 있는 공유 서비스 설정을 확인하지 못했습니다."
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

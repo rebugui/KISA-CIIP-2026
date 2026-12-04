@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -67,7 +66,7 @@ diagnose() {
 
     # 1) /etc/profile에서 TMOUT 설정 확인
     if [ -f /etc/profile ]; then
-        tmout_value=$(grep "^TMOUT=" /etc/profile 2>/dev/null | sed 's/TMOUT=//' | sed 's/export TMOUT=//' | head -1)
+        tmout_value=$(sed -n '/^TMOUT=/{s/^TMOUT=//;p;q;}' /etc/profile 2>/dev/null || true)
         if [ -n "$tmout_value" ]; then
             # 숫자 값 추출 (주석 제거)
             tmout_value=$(echo "$tmout_value" | grep -oE '^[0-9]+' 2>/dev/null || echo "")
@@ -107,7 +106,8 @@ diagnose() {
     fi
 
     # 최종 판정
-    if [ -n "$tmout_value" ] && [ "$tmout_value" -le 600 ] 2>/dev/null; then
+    if [ -n "$tmout_value" ] && [ "$tmout_value" -ge 1 ] 2>/dev/null &&
+       [ "$tmout_value" -le 600 ] 2>/dev/null; then
         is_secure=true
     fi
 

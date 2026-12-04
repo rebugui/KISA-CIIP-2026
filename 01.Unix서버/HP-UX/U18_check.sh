@@ -11,7 +11,7 @@
 # @Platform    : HP-UX
 # @Severity    : 상
 # @Title       : /etc/shadow 파일 소유자 및 권한 설정
-# @Description : root:root 600 또는 400 확인
+# @Description : HP-UX 패스워드 저장소의 소유자 및 권한 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -23,11 +23,8 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 
 ITEM_ID="U-18"
@@ -37,9 +34,9 @@ SEVERITY="상"
 # 가이드라인 정보
 GUIDELINE_PURPOSE="/etc/shadow 파일을 관리자만 제어할 수 있게하여 비인가자들의 임의적인 파일 변조를 방지하기 위함"
 GUIDELINE_THREAT="/etc/shadow 파일에 저장된 암호화된 해시 값을 복호화하여(크래킹)비밀번호를 탈취할 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="/etc/shadow 파일의 소유자가 root이고, 권한이 400 이하인 경우"
-GUIDELINE_CRITERIA_BAD="/etc/shadow 파일의 소유자가 root가 아니거나, 권한이 400 이하가 아닌 경우"
-GUIDELINE_REMEDIATION="/etc/shadow 파일 소유자 및 권한 변경 설정"
+GUIDELINE_CRITERIA_GOOD="/etc/shadow 또는 플랫폼별 패스워드 저장소의 소유자가 root이고 권한이 0400 허용 범위인 경우"
+GUIDELINE_CRITERIA_BAD="/etc/shadow 또는 플랫폼별 패스워드 저장소의 소유자가 root가 아니거나 권한이 0400 허용 범위를 벗어난 경우"
+GUIDELINE_REMEDIATION="플랫폼별 패스워드 저장소를 확인하고 소유자와 권한을 가이드 기준에 맞게 조정"
 
 # ============================================================================
 # 진단 함수
@@ -49,69 +46,38 @@ GUIDELINE_REMEDIATION="/etc/shadow 파일 소유자 및 권한 변경 설정"
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
+    local target_file=""
+    local metadata
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="HP-UX 패스워드 저장소의 소유자와 권한을 확인할 수 없습니다."
     local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local command_executed="Perl stat (HP-UX password store metadata)"
 
-    # 진단 로직 구현
-    # /etc/shadow 파일 소유자 및 권한 설정 확인 (600 또는 400, root:root)
+    local shadow="/etc/shadow" trusted="/tcb/files/auth"
+    if [[ -d "$trusted" && ! -L "$trusted" && ! -e "$shadow" && ! -L "$shadow" ]]; then
+        target_file="$trusted"
+    elif [[ -f "$shadow" && ! -L "$shadow" && ! -e "$trusted" && ! -L "$trusted" ]]; then
+        target_file="$shadow"
+    fi
 
-    local target_file="/etc/shadow"
-    local is_secure=false
-    local details=""
-
-    # Capture raw ls -l output
-    local ls_output=$(ls -l "$target_file" 2>/dev/null)
-    local stat_output=$(perl -e '@s=stat(shift); printf "%04o %s:%s\n", $s[2] & 07777, getpwuid($s[4]), getgrgid($s[5])' "$target_file" 2>/dev/null)
-
-    # 파일 존재 확인
-    if [ ! -f "$target_file" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="/etc/shadow 파일 없음"
-        command_result="[Command: ls -l $target_file]${newline}${ls_output}"
-        command_executed="ls -l $target_file"
-    else
-        # 파일 권한 확인 (HP-UX compatible)
-        # HP-UX: stat -c format not supported, use perl
-        local perms_octal=$(perl -e '@s=stat(shift); printf "%04o\n", $s[2] & 07777' "$target_file" 2>/dev/null)
-        local file_owner=$(perl -e '($dev,$ino,$mode,$nlink,$uid,$gid)=stat(shift); print getpwuid($uid).":".getgrgid($gid)' "$target_file" 2>/dev/null)
-
-        # 소유자 및 권한 확인 (600 또는 400)
-        if [ "$file_owner" = "root:root" ] && { [ "$perms_octal" = "0600" ] || [ "$perms_octal" = "0400" ]; }; then
-            is_secure=true
-            details="권한: $perms_octal, 소유자: $file_owner"
-        else
-            details="권한: $perms_octal, 소유자: $file_owner"
-        fi
-
-        # 최종 판정
-        if [ "$is_secure" = true ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="/etc/shadow 보안 설정 적절 ($details)"
-            command_result="[Command: ls -l $target_file]${newline}${ls_output}${newline}${newline}[Command: perl -e 'printf \"%04o %s:%s\", (stat)[2]&07777, getpwuid((stat)[4]), getgrgid((stat)[5])' $target_file]${newline}${stat_output}"
-            command_executed="ls -l $target_file; perl -e 'printf \"%04o %s:%s\\n\", (stat(shift))[2]&07777, getpwuid((stat(shift))[4]), getgrgid((stat(shift))[5])' $target_file"
-        else
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="/etc/shadow 보안 설정 부적절 ($details)"
-            command_result="[Command: ls -l $target_file]${newline}${ls_output}${newline}${newline}[Command: perl -e 'printf \"%04o %s:%s\", (stat)[2]&07777, getpwuid((stat)[4]), getgrgid((stat)[5])' $target_file]${newline}${stat_output}"
-            command_executed="ls -l $target_file; perl -e 'printf \"%04o %s:%s\\n\", (stat(shift))[2]&07777, getpwuid((stat(shift))[4]), getgrgid((stat(shift))[5])' $target_file"
+    if [[ -n "$target_file" ]]; then
+        metadata=$(perl -e 'my @s = stat(shift); @s or exit 1; printf "%d:%04o", $s[4], $s[2] & 07777' "$target_file" 2>/dev/null) || metadata=""
+        if [[ "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
+            local owner=${BASH_REMATCH[1]} mode=${BASH_REMATCH[2]}
+            command_result="${target_file} 소유자 UID ${owner}, 권한 ${mode}"
+            if [[ "$owner" != 0 ]] || (( (8#$mode & ~0400) != 0 )); then
+                diagnosis_result="VULNERABLE"
+                status="취약"
+                inspection_summary="HP-UX 패스워드 저장소 소유자가 root가 아니거나 0400의 허용 비트를 벗어났습니다."
+            else
+                diagnosis_result="GOOD"
+                status="양호"
+                inspection_summary="HP-UX 패스워드 저장소 소유자가 root이고 권한이 0400 허용 범위입니다."
+            fi
         fi
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

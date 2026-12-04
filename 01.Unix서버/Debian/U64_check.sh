@@ -39,7 +39,7 @@ GUIDELINE_PURPOSE="주기적인 패치 적용을 통해 시스템 안정성 및 
 GUIDELINE_THREAT="최신 보안 패치가 적용되지 않을 경우, 이미 알려진 취약점을 통하여 공격자에 의해 시스템 침해 사고 발생할 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="패치 적용 정책을 수립하여 주기적으로 패치 관리를 하고 있으며, 패치 관련 내용을 확인하고 적용하였을 경우"
 GUIDELINE_CRITERIA_BAD="패치 적용 정책이 미수립되었거나 주기적으로 패치 관리를 하지 않는 경우"
-GUIDELINE_REMEDIATION="OS 관리자, 서비스 개발자가 패치 적용에 따른 서비스 영향 정도를 파악하여 OS 관리자 및 벤더에서 적용하도록 설정 ※ OS 패치의 경우 지속해서 취약점이 발표되고 있으므로 O/S 관리자, 서비스 개발자가 패치 적용에 따른 서비스 영향 정도를 정확히 파악하여 주기적인 패치 적용 정책을 수립하여 적용해야함"
+GUIDELINE_REMEDIATION="OS 관리자, 서비스 개발자가 패치 적용에 따른 서비스 영향 정도를 파악하여 OS 관리자 및 벤더에서 적용하도록 설정 ※ OS 패치의 경우 지속해서 취약점이 발표되고 있으므로 O/S 관리자, 서비스 개발자가 패치 적용에 따른 서비스 영향 정도를 정확히 파악하여 주기적인 패치 적용 정책을 수립하여 적용해야 함"
 
 # ============================================================================
 # 진단 함수
@@ -49,108 +49,57 @@ GUIDELINE_REMEDIATION="OS 관리자, 서비스 개발자가 패치 적용에 따
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status="수동진단"
+    local inspection_summary="패치 정책, 적용 주기 및 보안 권고별 적용 내역을 확인하세요."
+    local command_executed="uname -r, apt list --upgradable, apt-config shell, APT 인덱스와 dpkg 로그 확인"
+    local command_result kernel catalog counts indices=0 file periodic upgrade
+    diagnosis_result="MANUAL"
 
-    # 진단 로직 구현
-    # 주기적 보안 패치 및 벤더 권고 사항 적용 확인
-
-    local kernel_version=""
-    local package_updates=0
-    local security_updates=0
-    local last_update_info=""
-    local details=""
-    local raw_output=""
-
-    # 1) 커널 버전 확인
-    kernel_version=$(uname -r 2>/dev/null)
-
-    # 2) 업데이트 가능한 패키지 확인 (Debian/Ubuntu)
-    if command -v apt >/dev/null 2>&1; then
-        # apt list --upgradable로 업데이트 가능한 패키지 확인
-        local update_list=$(apt list --upgradable 2>/dev/null | grep -v "^Listing")
-
-        if [ -n "$update_list" ]; then
-            package_updates=$(echo "$update_list" | wc -l)
-
-            # 보안 업데이트만 필터링
-            security_updates=$(echo "$update_list" | grep -i "security" | wc -l)
+    kernel=$(uname -r 2>/dev/null)
+    command_result="실행 커널 ${kernel:-조회 불가}"
+    for file in /var/lib/apt/lists/*_Packages*; do
+        if [[ -s "$file" ]]; then
+            indices=$((indices + 1))
         fi
+    done
+    command_result+=$'\n'"로컬 APT 패키지 인덱스 ${indices}개"
 
-        # Capture raw output for apt
-        raw_output=$(echo "=== Kernel Version ===" && uname -r && echo -e "\n=== Upgradable Packages ===" && apt list --upgradable 2>/dev/null | head -20)
-
-        # 마지막 업데이트 시간 확인 (/var/cache/apt/archives/의 최신 파일)
-        if [ -d /var/cache/apt/archives/ ]; then
-            local last_update_file=$(ls -lt /var/cache/apt/archives/*.deb 2>/dev/null | head -1 | awk '{print $NF}')
-            if [ -n "$last_update_file" ]; then
-                last_update_info=$(stat -c "%y" "$last_update_file" 2>/dev/null | cut -d'.' -f1)
-            fi
-        fi
-
-        details="커널: ${kernel_version}, 업데이트 가능한 패키지: ${package_updates}개"
-        [ "$security_updates" -gt 0 ] && details="${details} (보안: ${security_updates}개)"
-        [ -n "$last_update_info" ] && details="${details}, 마지막 업데이트: ${last_update_info}"
-
-    elif command -v yum >/dev/null 2>&1; then
-        # RHEL/CentOS의 경우
-        local update_list=$(yum check-update 2>/dev/null | grep -v "^$" | grep -v "Loaded plugins" | grep -v "^$" | tail -n +2)
-
-        if [ -n "$update_list" ]; then
-            package_updates=$(echo "$update_list" | wc -l)
-            security_updates=$(echo "$update_list" | grep -i "security" | wc -l)
-        fi
-
-        # Capture raw output for yum
-        raw_output=$(echo "=== Kernel Version ===" && uname -r && echo -e "\n=== Yum Check Update ===" && yum check-update 2>/dev/null | head -20)
-
-        # 마지막 yum history 확인
-        local last_yum=$(yum history list 2>/dev/null | head -5 | tail -1 | awk '{print $1" "$3" "$4" "$5" "$6" "$7}')
-        [ -n "$last_yum" ] && last_update_info="$last_yum"
-
-        details="커널: ${kernel_version}, 업데이트 가능: ${package_updates}개"
-        [ "$security_updates" -gt 0 ] && details="${details} (보안: ${security_updates}개)"
-        [ -n "$last_update_info" ] && details="${details}, 마지막 업데이트: ${last_update_info}"
-
+    if (( indices == 0 )); then
+        command_result+=$'\n'"업데이트 후보 확인 불가 (로컬 인덱스 없음)"
+    elif catalog=$(LC_ALL=C timeout 20 apt list --upgradable 2>/dev/null); then
+        counts=$(awk '
+            $1 ~ /\// && /\[upgradable from:/ {
+                count++
+                if ($1 ~ /[-]security([,/]|$)/) security++
+            }
+            END { printf "업데이트 후보 %d개, 보안 저장소 표시 후보 %d개", count+0, security+0 }
+        ' <<< "$catalog")
+        command_result+=$'\n'"${counts} (로컬 인덱스 기준)"
     else
-        # 다른 배포판의 경우 커널 버전만 확인
-        raw_output=$(echo "=== Kernel Version ===" && uname -r)
-        details="커널: ${kernel_version}, 패키지 매니저: 확인 불가"
+        command_result+=$'\n'"업데이트 후보 조회 실패"
     fi
 
-    # 3) 판정
-    if [ "$security_updates" -gt 0 ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="보안 업데이트 ${security_updates}개 적용 필요: ${details}"
-        command_result="${raw_output}"
-        command_executed="uname -r; apt list --upgradable 2>/dev/null | head -20"
-    elif [ "$package_updates" -gt 10 ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="일반 업데이트 ${package_updates}개 미적용 (시스템 업데이트 권장): ${details}"
-        command_result="${raw_output}"
-        command_executed="uname -r; apt list --upgradable 2>/dev/null | wc -l"
+    if periodic=$(timeout 10 apt-config shell update APT::Periodic::Update-Package-Lists \
+        unattended APT::Periodic::Unattended-Upgrade 2>/dev/null); then
+        if [[ -n "$periodic" ]]; then
+            command_result+=$'\n'"APT 주기 설정 조회됨 (정책과 실행 이력 별도 확인)"
+        else
+            command_result+=$'\n'"APT 패키지 목록 갱신 및 무인 업데이트 주기 미지정"
+        fi
     else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="시스템이 최신 상태임: ${details}"
-        command_result="${raw_output}"
-        command_executed="uname -r; apt list --upgradable 2>/dev/null | wc -l"
+        command_result+=$'\n'"APT 주기 설정 조회 불가"
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
+    if [[ -f /var/log/dpkg.log ]] && upgrade=$(awk '
+        $3 == "upgrade" && NF >= 6 && $5 != $6 &&
+        $1 ~ /^[0-9-]+$/ && $2 ~ /^[0-9:]+$/ { last=$1 " " $2 }
+        END { print last }
+    ' /var/log/dpkg.log 2>/dev/null); then
+        command_result+=$'\n'"현재 dpkg 로그의 마지막 패키지 버전 변경 ${upgrade:-기록 없음}"
+    else
+        command_result+=$'\n'"현재 dpkg 로그 조회 불가"
+    fi
 
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -39,26 +39,26 @@ GUIDELINE_CRITERIA_BAD="접속을 허용할 특정 호스트에 대한 IP 주소
 GUIDELINE_REMEDIATION="OS에 기본으로 제공하는 방화벽 애플리케이션이나 TCP Wrapper와 같은 호스트별 서비스 제한 애플리케이션을 사용하여 접근 허용 IP 등록 설정"
 
 diagnose() {
-    # [중요] 파싱 에러 방지를 위한 기존 변수 초기값 유지
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="접속 IP 및 포트 제한 설정이 적절합니다."
-    local command_result=""
-    local command_executed="cat /etc/hosts.allow /etc/hosts.deny"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실제 수신 서비스가 사용하는 방화벽·접근제어 정책을 기관의 허용 IP 및 포트 목록과 대조하세요."
+    local command_result="" command_executed="TCP Wrappers 규칙 집계 및 nft list ruleset 조회"
+    local file rules nft_ruleset
+    for file in /etc/hosts.allow /etc/hosts.deny; do
+        if [[ -f "$file" ]] &&
+           rules="$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
+            command_result+="${file} 유효 내용 행 ${rules}개"$'\n'
+        else
+            command_result+="${file} 조회 불가 또는 파일 없음"$'\n'
+        fi
+    done
 
-    # 1. 실제 데이터 추출: TCP Wrapper 설정 확인
-    local allow_content=$(cat /etc/hosts.allow 2>/dev/null | grep -v "^#" | xargs || echo "empty")
-    local deny_content=$(cat /etc/hosts.deny 2>/dev/null | grep -v "^#" | xargs || echo "empty")
-
-    # 2. 판정 로직: hosts.deny에 ALL: ALL 설정이 있는지 확인 (기본적인 접근 차단 정책)
-    if ! grep -qi "ALL: ALL" /etc/hosts.deny 2>/dev/null; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="접속 IP 및 포트 제한 설정(TCP Wrapper)이 미흡합니다."
+    if nft_ruleset="$(nft list ruleset 2>/dev/null)"; then
+        rules="$(awk '/^[[:space:]]*type[[:space:]].*hook[[:space:]]+input([[:space:];]|$)/ { n++ } END { print n+0 }' <<< "$nft_ruleset")"
+        command_result+="nftables input 훅 선언 ${rules}개"
+    else
+        command_result+="nftables 실행 규칙 조회 불가"
     fi
-
-    # 3. command_result에 실제 설정값 기록 (증적 데이터)
-    command_result="[hosts.allow]: ${allow_content} | [hosts.deny]: ${deny_content}"
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

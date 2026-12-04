@@ -11,7 +11,7 @@
 # @Platform    : Solaris
 # @Severity    : 하
 # @Title       : 불필요한 계정 제거
-# @Description : 불필요한 기본 계정 및 장기 미사용 계정(90일 이상) 존재 여부 점검
+# @Description : 로컬 계정의 업무상 승인 여부와 로그인 기록 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -21,118 +21,102 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="U-07"
 ITEM_NAME="불필요한 계정 제거"
-SEVERITY="하"
 
 GUIDELINE_PURPOSE="불필요한 계정이 존재하는지 점검하여 관리되지 않은 계정에 의한 침입에 대비하는지 확인하기 위함"
-GUIDELINE_THREAT="로그인이 가능하고 현재 사용하지 않는 불필요한 계정은 사용 중인 계정보다 상대적으로 관리가 취약하여 공격자의 목표가 되어 계정이 탈취될 수 있는 위험이 존재함(퇴직, 전직, 휴직 등의 사유 발생 시 즉시 권한을 회수하는 것을 권고함)"
+GUIDELINE_THREAT="로그인이 가능하고 현재 사용하지 않는 불필요한 계정은 사용 중인 계정보다 상대적으로 관리가 취약하여 공격자의 목표가 되어 계정이 탈취될 수 있는 위험이 존재함(퇴직, 전직, 휴직 등의 사유 발생 시 즉시 권한을 회수하는 것을 권고 함)"
 GUIDELINE_CRITERIA_GOOD="불필요한 계정이 존재하지 않는 경우"
 GUIDELINE_CRITERIA_BAD="불필요한 계정이 존재하는 경우"
 GUIDELINE_REMEDIATION="시스템에 존재하는 계정 확인 후 불필요한 계정 제거하도록 설정"
 
 diagnose() {
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local account_file="${CIIP_SOLARIS_PASSWD_FILE:-/etc/passwd}"
+    local policy="${CIIP_UNIX_APPROVED_LOCAL_ACCOUNTS:-}" policy_input=/dev/null
+    local history="" history_available=false counts total candidates matched excess valid_policy
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="로컬 계정의 업무상 필요 여부를 기관 승인 목록과 대조하세요."
 
-    local is_vulnerable=false
-    local unused_accounts=""
-    
-    local checkable_accounts=""
-    if [ -f /etc/passwd ]; then
-        checkable_accounts=$(awk -F: '$3 >= 1000 && $7 !~ /nologin|false/ {print $1}' /etc/passwd 2>/dev/null || echo "")
+    if [[ -n "$policy" && -f "$policy" && -r "$policy" ]]; then
+        policy_input="$policy"
     fi
-    
-    local recent_login_accounts=""
-    local inactive_threshold_days=90
-    
-    if command -v last >/dev/null 2>&1; then
-        recent_login_accounts=$(last 2>/dev/null | awk -v days="$inactive_threshold_days" '
-            NR>1 && $1 !~ /^(reboot|shutdown|wtmp)$/ {
-                # Solaris last format: user tty date time
-                print $1
-            }
-        ' | sort -u || echo "")
-    fi
-    
-    if [ -n "$checkable_accounts" ]; then
-        while IFS= read -r account; do
-            [ -z "$account" ] && continue
-            if [ -z "$recent_login_accounts" ] || ! echo "$recent_login_accounts" | grep -qw "^${account}$"; then
-                unused_accounts="${unused_accounts}${account} "
-                is_vulnerable=true
-            fi
-        done <<< "$checkable_accounts"
-    fi
-    
-    local passwd_check_output=""
-    local last_check_output=""
-    
-    passwd_check_output="점검 대상 계정 (UID>=1000, 로그인 가능):"
-    if [ -n "$checkable_accounts" ]; then
-        passwd_check_output="${passwd_check_output}${newline}$(echo "$checkable_accounts" | tr '\n' ' ')"
+    if command -v last >/dev/null 2>&1 && history=$(LC_ALL=C last -n 1000 2>/dev/null); then
+        history_available=true
     else
-        passwd_check_output="${passwd_check_output}${newline}없음"
+        history=""
     fi
-    
-    if command -v last >/dev/null 2>&1; then
-        last_check_output="로그인 이력이 있는 계정 (last):"
-        if [ -n "$recent_login_accounts" ]; then
-            last_check_output="${last_check_output}${newline}$(echo "$recent_login_accounts" | tr '\n' ' ')"
+
+    if [[ -f "$account_file" && -r "$account_file" ]] &&
+        counts=$(LC_ALL=C awk -F: '
+            FILENAME == ARGV[1] {
+                sub(/\r$/, "")
+                if ($0 == "") next
+                if ($0 ~ /[[:space:]:]/ || ("name:" $0) in approved) policy_invalid=1
+                approved["name:" $0]=1
+                entries++
+                next
+            }
+            FILENAME == ARGV[2] {
+                if (split($0, fields, /[[:space:]]+/) >= 3) history["name:" fields[1]]=1
+                next
+            }
+            NF != 7 || $1 == "" || $1 ~ /[[:space:]]/ || $3 !~ /^[0-9]+$/ || seen[$1]++ {
+                invalid=1
+                next
+            }
+            {
+                key="name:" $1
+                total++
+                if (!(key in approved)) excess++
+                if ($3+0 >= 100 && $3+0 != 60001 && $3+0 != 60002 && $3+0 != 65534 &&
+                    $7 !~ /(^|\/)(nologin|false)$/) {
+                    candidates++
+                    if (key in history) matched++
+                }
+            }
+            END {
+                if (invalid || !total) exit 1
+                print total, candidates+0, matched+0, excess+0, (entries>0 && !policy_invalid)
+            }
+        ' /dev/fd/3 /dev/fd/4 /dev/fd/5 3< "$policy_input" 4<<< "$history" 5< "$account_file"); then
+        read -r total candidates matched excess valid_policy <<< "$counts"
+        evidence="로컬 계정 ${total}개, 일반 로그인 후보 ${candidates}개"
+        if [[ "$history_available" == true ]]; then
+            evidence+=", 최근 1000개 이내 last 기록에서 일치 ${matched}개"
         else
-            last_check_output="${last_check_output}${newline}없음"
+            evidence+=", last 조회 불가"
+        fi
+        if (( valid_policy )); then
+            evidence+=", 승인 목록에 없는 계정 ${excess}개"
+            if (( excess )); then
+                result="VULNERABLE"
+                status="취약"
+                summary="기관의 승인 목록에 없는 로컬 계정이 있습니다."
+            else
+                result="GOOD"
+                status="양호"
+                summary="모든 로컬 계정이 기관의 승인 목록에 포함되어 있습니다."
+            fi
+        elif [[ -n "$policy" ]]; then
+            summary="승인 목록을 읽을 수 있는지 확인하고 계정명을 중복 없이 한 줄에 하나씩 지정하세요."
         fi
     else
-        last_check_output="last 명령어 없음"
-    fi
-    
-    command_result="[Check 1: /etc/passwd 필터링]${newline}${passwd_check_output}${newline}${newline}[Check 2: last (Solaris)]${newline}${last_check_output}"
-    command_executed="awk -F: '\$3 >= 1000 && \$7 !~ /nologin|false/ {print \$1}' /etc/passwd; last"
-
-    if [ "$is_vulnerable" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        unused_accounts=$(echo "$unused_accounts" | tr -s ' ' | sed 's/^ *//;s/ *$//')
-        inspection_summary="90일 이상 미사용 계정 발견: ${unused_accounts}"
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="90일 이상 미사용 계정 없음 (시스템 계정 및 로그인 불가 계정은 점검 대상에서 제외됨)"
+        summary="로컬 계정 파일을 읽을 수 있는지와 계정 행 형식을 확인하세요."
     fi
 
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    verify_result_saved "${ITEM_ID}"
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "/etc/passwd, last -n 1000, 기관 승인 목록" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
 main() {
     show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
     check_disk_space
     diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
     return 0
 }
 

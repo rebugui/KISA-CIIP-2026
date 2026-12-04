@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_mail_smtp.sh"
 
 
 ITEM_ID="U-47"
@@ -49,95 +49,9 @@ GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_mail_relay /etc
 
-    # 스팸 메일 릴레이 제한 확인
-    local relay_restricted=false
-    local relay_info=""
-
-    # 1) Sendmail 릴레이 제한 확인
-    if [ -f /etc/mail/sendmail.cf ] || [ -f /etc/sendmail.cf ]; then
-        local conf_file="/etc/mail/sendmail.cf"
-        [ ! -f "$conf_file" ] && conf_file="/etc/sendmail.cf"
-
-        # PrivacyOptions 확인
-        local privacy_options=$(grep -i "^O PrivacyOptions" "$conf_file" | grep -v "^#" || echo "")
-        relay_info="${relay_info}Sendmail PrivacyOptions:\\n${privacy_options}\\n"
-
-        if echo "$privacy_options" | grep -qi "goaway"; then
-            relay_restricted=true
-            relay_info="${relay_info}goaway 옵션으로 릴레이 제한됨\\n"
-        fi
-
-        # access.db 파일 확인
-        if [ -f /etc/mail/access.db ] || [ -f /etc/mail/access ]; then
-            relay_restricted=true
-            relay_info="${relay_info}Sendmail access DB 존재\\n"
-        fi
-    fi
-
-    # 2) Postfix 릴레이 제한 확인
-    if command -v postconf &>/dev/null; then
-        # smtpd_relay_restrictions 확인
-        local relay_restrictions=$(postconf smtpd_relay_restrictions 2>/dev/null | grep "smtpd_relay_restrictions")
-        relay_info="${relay_info}Postfix smtpd_relay_restrictions:\\n${relay_restrictions}\\n"
-
-        if echo "$relay_restrictions" | grep -q "permit_mynetworks"; then
-            relay_restricted=true
-            relay_info="${relay_info}permit_mynetworks로 제한됨\\n"
-        fi
-
-        if echo "$relay_restrictions" | grep -q "reject_unauth_destination"; then
-            relay_restricted=true
-            relay_info="${relay_info}reject_unauth_destination로 제한됨\\n"
-        fi
-
-        # smtpd_recipient_restrictions 확인 (구버전)
-        local recipient_restrictions=$(postconf smtpd_recipient_restrictions 2>/dev/null | grep "smtpd_recipient_restrictions")
-        relay_info="${relay_info}smtpd_recipient_restrictions:\\n${recipient_restrictions}\\n"
-
-        # mynetworks 설정 확인
-        local mynetworks=$(postconf mynetworks 2>/dev/null | grep "mynetworks" | awk '{print $3}')
-        relay_info="${relay_info}mynetworks: ${mynetworks}\\n"
-
-        # relay_domains 확인
-        local relay_domains=$(postconf relay_domains 2>/dev/null | grep "relay_domains" | awk '{print $3}')
-        relay_info="${relay_info}relay_domains: ${relay_domains}\\n"
-    fi
-
-    # 3) open relay 테스트 (기본 확인만)
-    if command -v nc &>/dev/null; then
-        relay_info="${relay_info}open relay 테스트는 수동으로 수행 필요\\n"
-    fi
-
-    # 최종 판정
-    if [ "$relay_restricted" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="메일 릴레이 제한 설정됨"
-        command_result="${relay_info}"
-        command_executed="postconf smtpd_relay_restrictions smtpd_recipient_restrictions mynetworks relay_domains"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="메일 릴레이 제한 미흡 - open relay 가능성"
-        command_result="${relay_info}"
-        command_executed="postconf smtpd_relay_restrictions; grep -i 'PrivacyOptions' /etc/mail/sendmail.cf 2>/dev/null"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

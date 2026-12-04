@@ -28,33 +28,47 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
 try {
     # IIS WebDAV 설치 및 활성화 확인
-    $sites = Get-Website
+    $role = Get-WindowsFeature -Name Web-DAV-Publishing -ErrorAction Stop
+    if ($role.InstallState -notin @('Installed', 'Available', 'Removed')) {
+        throw 'WebDAV 역할 서비스의 설치 상태를 확인할 수 없습니다.'
+    }
     $webdavEnabled = $false
     $siteInfo = @()
 
     # WebDAV 모듈 설치 확인
-    $webdavInstalled = Get-WebModule -Name "WebDAVModule" -ErrorAction SilentlyContinue
+    $webdavInstalled = $role.InstallState -eq 'Installed'
 
     if ($webdavInstalled) {
+        $sites = @(Get-Website -ErrorAction Stop)
+        if ($sites.Count -eq 0) { throw '조회된 IIS 웹 사이트가 없습니다.' }
+        $unknownSites = 0
         foreach ($site in $sites) {
             $siteName = $site.Name
 
             # WebDAV 설정 확인
-            $webdavSettings = Get-WebConfiguration -Filter "/system.webServer/webdav/authoring" -Location $siteName -ErrorAction SilentlyContinue
-            if ($webdavSettings -and $webdavSettings.Enabled -eq "true") {
+            try {
+                $setting = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $siteName -Filter 'system.webServer/webdav/authoring' -Name enabled -ErrorAction Stop
+                $enabled = [bool]::Parse([string]$setting.Value)
+            } catch {
+                $unknownSites++
+                continue
+            }
+            if ($enabled) {
                 $webdavEnabled = $true
                 $siteInfo += "Site: $siteName, WebDAV: Enabled"
             }
         }
     }
 
-    $commandExecuted = "Get-WebModule -Name 'WebDAVModule'; Get-WebConfiguration -Filter '/system.webServer/webdav/authoring'"
+    $commandExecuted = "Get-WindowsFeature Web-DAV-Publishing; Get-WebConfigurationProperty (WebDAV authoring enabled)"
 
     if ($webdavEnabled) {
         $finalResult = "VULNERABLE"
         $summary = "WebDAV가 활성화되어 있습니다: " + ($siteInfo -join ", ")
         $status = "취약"
         $commandOutput = $siteInfo -join "`n"
+    } elseif ($webdavInstalled -and $unknownSites -gt 0) {
+        throw "WebDAV 설정을 확인하지 못한 사이트 수: $unknownSites"
     } elseif ($webdavInstalled) {
         $finalResult = "GOOD"
         $summary = "WebDAV가 설치되어 있지만 비활성화되어 있습니다. (보안 권고사항 준수)"
@@ -71,7 +85,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-WebModule -Name 'WebDAVModule'; Get-WebConfiguration -Filter '/system.webServer/webdav/authoring'"
+    $commandExecuted = "Get-WindowsFeature Web-DAV-Publishing; Get-WebConfigurationProperty (WebDAV authoring enabled)"
     $commandOutput = "진단 실패: $_"
 }
 

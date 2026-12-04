@@ -1,0 +1,134 @@
+#!/bin/bash
+# Inspect service configuration and local listeners without connecting to them.
+
+audit_linux_inet_services() {
+    local names="$1" port_pattern="$2" daemon_pattern="$3"
+    shift 3
+    local services=("$@")
+    diagnosis_result="GOOD"
+    status="양호"
+    inspection_summary="확인한 기본 설정과 서비스 상태에서 대상 서비스가 활성화되어 있지 않습니다."
+    command_executed="inetd·xinetd 설정, systemd 서비스·소켓 상태, 데몬 이름, 로컬 수신 포트 조회"
+    local service file config listeners
+    local enabled=0 unresolved=0
+    local inetd_enabled=0 inetd_numeric=0 xinetd_scope=0
+
+    if [[ -e /etc/inetd.conf ]]; then
+        if config="$(awk -v names="$names" -v ports="$port_pattern" '
+            /^[[:space:]]*#/ { next }
+            {
+                service = $1
+                sub(/^.+:/, "", service)
+                if (service ~ ("^(" names ")(/(tcp|udp)6?)?$")) n++
+                else if (NF >= 6 && $3 ~ /^(tcp|udp)(4|6|46)?(,|$)/ &&
+                         service ~ /^[0-9]+$/ && (service + 0) ~ ("^(" ports ")$")) numeric++
+            }
+            END { print n+0, numeric+0 }
+        ' /etc/inetd.conf 2>/dev/null)"; then
+            read -r inetd_enabled inetd_numeric <<< "$config"
+            enabled=$((enabled + inetd_enabled))
+            unresolved=$((unresolved + inetd_numeric))
+        else
+            unresolved=$((unresolved + 1))
+        fi
+    fi
+    if [[ -e /etc/xinetd.conf || -L /etc/xinetd.conf ]]; then
+        if [[ ! -f /etc/xinetd.conf ]] || ! xinetd_scope="$(awk -v names="$names" -v standard="/etc/xinetd.d" '
+            { sub(/#.*/, "") }
+            $1 == "include" { n++ }
+            $1 == "includedir" {
+                sub(/\/+$/, "", $2)
+                if ($2 != standard) n++
+            }
+            $1 == "service" {
+                sub(/\{$/, "", $2)
+                if ($2 ~ ("^(" names ")$")) n++
+            }
+            END { print n+0 }
+        ' /etc/xinetd.conf 2>/dev/null)"; then
+            xinetd_scope=1
+        fi
+        unresolved=$((unresolved + xinetd_scope))
+    fi
+    for service in "${services[@]}"; do
+        file="/etc/xinetd.d/$service"
+        if [[ -e "$file" ]]; then
+            if config="$(awk -F= '
+                { sub(/#.*/, "") }
+                tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ {
+                    gsub(/[[:space:]]/, "", $2)
+                    value = tolower($2)
+                    if (!seen[value]++) print value
+                }
+            ' "$file" 2>/dev/null)"; then
+                case "$config" in
+                    yes) ;;
+                    no) enabled=$((enabled + 1)) ;;
+                    *) unresolved=$((unresolved + 1)) ;;
+                esac
+            else
+                unresolved=$((unresolved + 1))
+            fi
+        fi
+        if systemctl is-active --quiet "$service.service" "$service.socket" 2>/dev/null; then
+            enabled=$((enabled + 1))
+        fi
+    done
+
+    local process_file process_name
+    if [[ -n "$daemon_pattern" && -r /proc/self/comm ]]; then
+        for process_file in /proc/[0-9]*/comm; do
+            if { read -r process_name <"$process_file"; } 2>/dev/null && [[ "$process_name" =~ $daemon_pattern ]]; then
+                enabled=$((enabled + 1))
+            fi
+        done
+    fi
+
+    local ports=0
+    if listeners="$(ss -H -tuln 2>/dev/null)"; then
+        ports="$(awk -v ports="$port_pattern" '$5 ~ (":(" ports ")$") { n++ } END { print n+0 }' <<< "$listeners")"
+    elif [[ -r /proc/net/tcp && -r /proc/net/udp ]]; then
+        local -a tables=(/proc/net/tcp /proc/net/udp)
+        for file in /proc/net/tcp6 /proc/net/udp6; do
+            [[ ! -r "$file" ]] || tables+=("$file")
+        done
+        if ! ports="$(awk -v ports="$port_pattern" '
+            function hex_to_dec(value,    i, digit, sum) {
+                value=toupper(value)
+                for (i=1; i<=length(value); i++) {
+                    digit=index("0123456789ABCDEF", substr(value,i,1))-1
+                    if (digit < 0) return -1
+                    sum=sum*16+digit
+                }
+                return sum
+            }
+            FNR > 1 && ($4 == "0A" || (FILENAME ~ /udp6?$/ && $3 ~ /^0+:0000$/)) {
+                split($2, address, ":")
+                if (hex_to_dec(address[2]) ~ ("^(" ports ")$")) n++
+            }
+            END { print n+0 }
+        ' "${tables[@]}" 2>/dev/null)"; then
+            ports=0
+            unresolved=$((unresolved + 1))
+        fi
+    else
+        unresolved=$((unresolved + 1))
+    fi
+    command_result="대상 서비스 활성 근거 ${enabled}건, 설정 확인 필요 ${unresolved}건, 해당 기본 포트 수신 ${ports}건"
+    if (( inetd_numeric > 0 )); then
+        command_result+=" / inetd 숫자 포트의 서비스 확인 필요"
+    fi
+    if (( xinetd_scope > 0 )); then
+        command_result+=" / xinetd 추가 설정 범위 확인 필요"
+    fi
+    if (( enabled > 0 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="대상 서비스가 활성 상태이거나 실행 가능한 설정으로 등록되어 있습니다."
+    elif (( unresolved > 0 || ports > 0 )); then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="대상 서비스의 실제 설정 또는 기본 포트를 사용 중인 서비스를 확인하세요."
+    fi
+
+}

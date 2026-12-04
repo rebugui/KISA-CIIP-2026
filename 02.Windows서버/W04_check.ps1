@@ -38,21 +38,11 @@ if (-not (Test-RunallMode)) {
 # 1. Check account lockout threshold
 try {
     $output = net accounts 2>&1 | Out-String
-    $threshold = 0
-    $found = $false
-
-    # Try Korean pattern
-    if ($output -match '잠금 임계값\s*:\s*(\d+)') {
-        $threshold = [int]$matches[1]
-        $found = $true
-    }
-    # Try English pattern
-    elseif ($output -match 'LockoutThreshold\s*:\s*(\d+)') {
-        $threshold = [int]$matches[1]
-        $found = $true
-    }
-
-    if ($found) {
+    $pattern = '(?im)^[ \t]*(?:잠금 임계값|Lockout[ \t]*threshold)[ \t]*:[ \t]*(\d+|Never)[ \t]*\r?$'
+    $rows = [regex]::Matches($output, $pattern)
+    if ($LASTEXITCODE -eq 0 -and $rows.Count -eq 1) {
+        $value = $rows[0].Groups[1].Value
+        $threshold = if ($value -eq 'Never') { 0 } else { [int]$value }
         if ($threshold -gt 0 -and $threshold -le 5) {
             $finalResult = "GOOD"
             $summary = "계정 잠금 임계값이 5회 이하로 적절히 설정됨 (비밀번호 추측 공격 방지)"
@@ -64,9 +54,9 @@ try {
         }
         $commandOutput = "Lockout Threshold: $threshold"
     } else {
-        $finalResult = "VULNERABLE"
-        $summary = "계정 잠금 임계값을 확인할 수 없음 (기본값 0으로 간주)"
-        $status = "취약"
+        $finalResult = "MANUAL"
+        $summary = "계정 잠금 임계값을 확인할 수 없어 정책 조회가 필요합니다."
+        $status = "수동진단"
         $commandOutput = "Lockout threshold not found in output"
     }
 

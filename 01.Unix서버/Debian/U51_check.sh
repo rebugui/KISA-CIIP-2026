@@ -49,98 +49,47 @@ GUIDELINE_REMEDIATION="DNS 서비스를 사용하지 않는 경우 서비스 중
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # DNS 동적 업데이트 설정 제한 확인
-    local dns_configured=false
-    local is_secure=true
-    local dns_info=""
-    local issues=()
-
-    # BIND 설정 파일 경로 확인
-    local bind_conf="/etc/bind/named.conf"
-    local bind_conf_local="/etc/bind/named.conf.local"
-    local bind_conf_opts="/etc/bind/named.conf.options"
-
-    for conf_file in "$bind_conf" "$bind_conf_local" "$bind_conf_opts"; do
-        if [ -f "$conf_file" ]; then
-            dns_configured=true
-            dns_info="${dns_info}${conf_file} 확인:${newline}"
-
-            # allow-update 설정 확인
-            local allow_update=$(grep -i "allow-update" "$conf_file" | grep -v "^//" | grep -v "^#" || echo "")
-            if [ -n "$allow_update" ]; then
-                dns_info="${dns_info}${allow_update}${newline}"
-
-                # "any" 확인
-                if echo "$allow_update" | grep -qi "allow-update.*{.*any.*;"; then
-                    is_secure=false
-                    issues+=("allow-update가 'any'로 설정됨 (취약)")
-                elif echo "$allow_update" | grep -qi "allow-update.*{.*none.*;"; then
-                    dns_info="${dns_info}allow-update가 'none'으로 설정됨 (안전)${newline}"
-                else
-                    # 키 기반 업데이트인 경우 확인
-                    if echo "$allow_update" | grep -qi "key"; then
-                        dns_info="${dns_info}allow-update가 키로 제한됨${newline}"
-                    else
-                        is_secure=false
-                        issues+=("allow-update가 IP로 제한됨 (키 기반 권장)")
-                    fi
-                fi
-            else
-                # 기본값은 none이므로 안전함
-                dns_info="${dns_info}allow-update 설정 없음 (기본값 none, 안전)${newline}"
-            fi
-
-            # update-policy 확인 (더 안전한 대안)
-            local update_policy=$(grep -i "update-policy" "$conf_file" | grep -v "^//" | grep -v "^#" || echo "")
-            if [ -n "$update_policy" ]; then
-                dns_info="${dns_info}${update_policy}${newline}"
-                dns_info="${dns_info}update-policy 사용됨 (안전)${newline}"
-            fi
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실행 중인 DNS의 영역별 업데이트 정책을 승인된 클라이언트와 인증 키 정책에 대조하세요."
+    local command_result="" command_executed="named-checkconf -p -x의 allow-update 선언 집계"
+    local file config counts
+    local -a candidates=(/etc/bind/named.conf /etc/named.conf)
+    if [[ -n "${CIIP_BIND_CONFIG:-}" ]]; then
+        candidates=()
+        if [[ "$CIIP_BIND_CONFIG" == /* && -f "$CIIP_BIND_CONFIG" ]]; then
+            candidates+=("$CIIP_BIND_CONFIG")
+        else
+            command_result="CIIP_BIND_CONFIG에 읽을 수 있는 절대 파일 경로를 지정하세요."
         fi
-    done || true
-
-    # DNS 서비스 실행 확인
-    if systemctl is-active named &>/dev/null || systemctl is-active bind9 &>/dev/null; then
-        dns_configured=true
-        dns_info="${dns_info}\\nDNS 서비스 실행 중\\n"
     fi
+    for file in "${candidates[@]}"; do
+        [[ -f "$file" ]] || continue
+        if config="$(timeout 10 named-checkconf -p -x "$file" 2>/dev/null)"; then
+            counts="$(awk '
+                /^[[:space:]]*update-policy[[:space:]]/ { policies++ }
+                /^[[:space:]]*allow-update[[:space:]]+[{]/ { collecting=1; declarations++; statement="" }
+                collecting {
+                    statement=statement $0
+                    if ($0 ~ /[}][[:space:]]*;/) {
+                        gsub(/[[:space:]"]/, "", statement)
+                        if (statement == "allow-update{any;};") unrestricted++
+                        if (statement == "allow-update{none;};") denied++
+                        collecting=0
+                    }
+                }
+                END { printf "%d:%d:%d:%d", declarations, unrestricted, denied, policies }
+            ' <<< "$config")"
+            if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+                command_result+="${file} allow-update ${BASH_REMATCH[1]}건, 전체 허용 선언 ${BASH_REMATCH[2]}건, 전면 차단 선언 ${BASH_REMATCH[3]}건, update-policy 선언 ${BASH_REMATCH[4]}건"$'\n'
+            fi
+        else
+            command_result+="${file} BIND 설정 해석 실패"$'\n'
+        fi
+    done
+    command_result="${command_result%$'\n'}"
+    command_result="${command_result:-기본 경로에서 읽을 수 있는 BIND 설정을 확인하지 못했습니다.}"
 
-    # 최종 판정
-    if [ "$dns_configured" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="DNS 서비스 미설치됨"
-        command_result="[DNS Service Status]${newline}$(systemctl is-active named 2>&1 || echo 'inactive')${newline}$(systemctl is-active bind9 2>&1 || echo 'inactive')"
-        command_executed="systemctl is-active named bind9"
-    elif [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="DNS 동적 업데이트 제한 적절히 설정됨"
-        command_result="${dns_info}"
-        command_executed="grep -i 'allow-update|update-policy' /etc/bind/named.conf*"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="DNS 동적 업데이트 제한 미흡: ${issues[*]}"
-        command_result="${dns_info}${newline}[Issues: ${issues[*]}]"
-        command_executed="grep -i 'allow-update|update-policy' /etc/bind/named.conf*"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -11,7 +11,7 @@
 # @Platform    : Debian
 # @Severity    : 하
 # @Title       : 세션 종료시간 설정
-# @Description : TMOUT 설정 확인 (/etc/profile, /etc/bash.bashrc, /etc/profile.d/)
+# @Description : TMOUT 설정 확인 (/etc/profile, /etc/bash.bashrc, /etc/bashrc, /etc/profile.d/)
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -47,72 +47,65 @@ GUIDELINE_REMEDIATION="600초(10분)동안 입력이 없는 경우 접속된 Ses
 
 # 진단 수행
 diagnose() {
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # 세션 종료시간(TMOUT) 설정 확인
-    # GOOD: TMOUT이 600초(10분) 이하로 설정된 경우
-    # VULNERABLE: TMOUT이 설정되지 않았거나 600초를 초과하는 경우
-
-    local tmout_value=""
-    local raw_output=""
-
-    # 설정 파일에서 TMOUT 값 추출 (/etc/profile, /etc/bash.bashrc, /etc/profile.d/)
-    for cfg_file in /etc/profile /etc/bash.bashrc; do
-        if [ -f "$cfg_file" ]; then
-            local file_tmout=$(grep -E "^\s*(export\s+)?TMOUT=" "$cfg_file" 2>/dev/null | tail -1 | sed -E 's/.*TMOUT=([0-9]+).*/\1/' || echo "")
-            if [ -n "$file_tmout" ]; then
-                tmout_value="$file_tmout"
-                raw_output="${raw_output}[${cfg_file}] TMOUT=${file_tmout}${newline}"
-            fi
-        fi
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="전역 Bash 시작 파일의 TMOUT 설정을 확인할 수 없습니다."
+    local command_result="" counts
+    local command_executed="/etc/profile, /etc/bash.bashrc, /etc/bashrc, /etc/profile.d/*.sh의 TMOUT 설정 확인"
+    local files=() file
+    for file in /etc/profile /etc/bash.bashrc /etc/bashrc /etc/profile.d/*.sh; do
+        [[ -f "$file" ]] && files+=("$file")
     done
 
-    # /etc/profile.d/ 스크립트 확인
-    if [ -d /etc/profile.d ]; then
-        for pfile in /etc/profile.d/*.sh; do
-            [ -f "$pfile" ] || continue
-            local file_tmout=$(grep -E "^\s*(export\s+)?TMOUT=" "$pfile" 2>/dev/null | tail -1 | sed -E 's/.*TMOUT=([0-9]+).*/\1/' || echo "")
-            if [ -n "$file_tmout" ]; then
-                tmout_value="$file_tmout"
-                raw_output="${raw_output}[${pfile}] TMOUT=${file_tmout}${newline}"
-            fi
-        done 2>/dev/null || true
-    fi
-
-    # 현재 환경변수 TMOUT도 확인 (우선순위 높음)
-    if [ -n "${TMOUT:-}" ]; then
-        tmout_value="${TMOUT}"
-        raw_output="${raw_output}[환경변수] TMOUT=${TMOUT}${newline}"
-    fi
-
-    if [ -z "$raw_output" ]; then
-        raw_output="TMOUT 설정 없음${newline}확인경로: /etc/profile, /etc/bash.bashrc, /etc/profile.d/*.sh"
-    fi
-
-    command_result="${raw_output}"
-    command_executed="grep -rE 'TMOUT=' /etc/profile /etc/bash.bashrc /etc/profile.d/ 2>/dev/null"
-
-    # 최종 판정
-    if [ -n "$tmout_value" ]; then
-        if [ "$tmout_value" -le 600 ] 2>/dev/null; then
+    if (( ${#files[@]} )) &&
+       counts="$(awk '
+            # A literal assignment in a file with other commands may be conditional.
+            function finish_file() {
+                if (other_commands && (file_compliant || file_out_of_range))
+                    complex += file_compliant + file_out_of_range
+                else {
+                    compliant += file_compliant
+                    out_of_range += file_out_of_range
+                }
+                file_compliant = file_out_of_range = other_commands = 0
+            }
+            FNR == 1 { finish_file() }
+            /^[[:space:]]*(#|$)/ { next }
+            /^[[:blank:]]*export[[:blank:]]+TMOUT([[:blank:]]+#.*)?[[:blank:]]*$/ {
+                export_seen = 1
+                next
+            }
+            /^[[:blank:]]*((export|readonly)[[:blank:]]+)?TMOUT=[0-9]+([[:blank:]]+#.*)?[[:blank:]]*$/ {
+                value=$0
+                sub(/^.*TMOUT=/, "", value)
+                sub(/[^0-9].*$/, "", value)
+                if (value+0 >= 1 && value+0 <= 600) file_compliant++
+                else file_out_of_range++
+                next
+            }
+            /(^|[^[:alnum:]_])TMOUT([^[:alnum:]_]|$)/ { complex++ }
+            { other_commands = 1 }
+            END {
+                finish_file()
+                if (export_seen && !compliant && !out_of_range && !complex) complex++
+                printf "%d:%d:%d", compliant, out_of_range, complex
+            }
+       ' "${files[@]}" 2>/dev/null)" &&
+       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        local compliant="${BASH_REMATCH[1]}" out_of_range="${BASH_REMATCH[2]}"
+        local complex="${BASH_REMATCH[3]}"
+        command_result="전역 Bash 설정에서 1~600초 지정 ${compliant}건, 범위 밖 ${out_of_range}건, 실행 조건 확인 필요 ${complex}건"
+        if (( complex > 0 || (compliant > 0 && out_of_range > 0) )); then
+            inspection_summary="세션별 시작 파일의 실행 순서와 실제 TMOUT 적용값을 확인하세요."
+        elif (( compliant > 0 )); then
             diagnosis_result="GOOD"
             status="양호"
-            inspection_summary="세션 종료시간이 적절히 설정됨 (TMOUT=${tmout_value}초, 600초 이하)"
+            inspection_summary="확인한 전역 Bash 시작 파일에서 TMOUT이 1~600초로 설정되어 있습니다."
         else
             diagnosis_result="VULNERABLE"
             status="취약"
-            inspection_summary="세션 종료시간이 너무 김 (TMOUT=${tmout_value}초, 600초 이하 권장)"
+            inspection_summary="확인한 전역 Bash 시작 파일에 1~600초의 TMOUT 설정이 없습니다."
         fi
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="세션 종료시간이 설정되지 않음 (보안 위험)"
     fi
 
     # 결과 생성

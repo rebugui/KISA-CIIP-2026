@@ -46,80 +46,37 @@ GUIDELINE_REMEDIATION="/etc/(x)inetd.conf 파일 소유자 및 권한 변경 설
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/linux_file_permissions.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    local file evidence="" checked=0 failed=0 unknown=0
+    for file in /etc/inetd.conf /etc/xinetd.conf; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        audit_linux_root_file "$file" 0600
+        case "$diagnosis_result" in
+            GOOD) checked=$((checked + 1)) ;;
+            VULNERABLE) checked=$((checked + 1)); failed=$((failed + 1)) ;;
+            *) unknown=$((unknown + 1)) ;;
+        esac
+        evidence+="${command_result:-$file 조회 불가}"$'\n'
+    done
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /etc/(x)inetd.conf 파일 소유자 및 권한 설정 확인 (RedHat: xinetd 사용)
-
-    local target_file=""
-    local is_secure=false
-    local details=""
-
-    # RedHat: xinetd.conf 우선 확인 (RedHat 표준)
-    if [ -f "/etc/xinetd.conf" ]; then
-        target_file="/etc/xinetd.conf"
-    elif [ -f "/etc/inetd.conf" ]; then
-        target_file="/etc/inetd.conf"
-    fi
-
-    # Capture command outputs
-    local ls_output=$(ls -l /etc/inetd.conf /etc/xinetd.conf 2>&1)
-    local stat_output=""
-
-    # 파일 존재 확인
-    if [ -z "$target_file" ] || [ ! -f "$target_file" ]; then
+    diagnosis_result="MANUAL"
+    status="수동진단"
+    inspection_summary="기본 경로의 설정 파일을 확인할 수 없습니다. inetd 및 xinetd 사용 여부와 실제 설정 경로를 확인하세요."
+    command_executed="stat -L -c '%u:%a' /etc/inetd.conf /etc/xinetd.conf"
+    command_result="${evidence%$'\n'}"
+    if (( failed > 0 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="root 소유 또는 0600 권한 기준을 충족하지 않는 설정 파일이 있습니다."
+    elif (( checked > 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="xinetd 설정 파일 없음 (서비스 미사용)"
-        command_result="[Command: ls -l /etc/inetd.conf /etc/xinetd.conf]${newline}${ls_output}"
-        command_executed="ls -l /etc/inetd.conf /etc/xinetd.conf 2>&1"
-    else
-        # RedHat: stat -c 사용 가능
-        if [ -x "$(command -v stat)" ]; then
-            stat_output=$(stat -c "%a:%U:%G" "$target_file" 2>/dev/null)
-        else
-            stat_output=$(ls -l "$target_file" 2>/dev/null | awk '{print $1":"$3":"$4}')
-        fi
-
-        # 파일 권한 확인 (RedHat: stat -c 사용)
-        local file_perms=$(stat -c "%a" "$target_file" 2>/dev/null || echo "0000")
-        local file_owner=$(stat -c "%U" "$target_file" 2>/dev/null || echo "unknown")
-        local file_group=$(stat -c "%G" "$target_file" 2>/dev/null || echo "unknown")
-
-        # 소유자 및 권한 확인 (권한이 600 이하이면 양호)
-        if [ "$file_owner" = "root" ] && [ "$file_perms" -le 600 ] 2>/dev/null; then
-            is_secure=true
-            details="파일: $target_file, 권한: $file_perms, 소유자: ${file_owner}:${file_group}"
-        else
-            details="파일: $target_file, 권한: $file_perms, 소유자: ${file_owner}:${file_group}"
-        fi
-
-        # 최종 판정
-        if [ "$is_secure" = true ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="(x)inetd.conf 보안 설정 적절 ($details)"
-            command_result="[Command: ls -l /etc/inetd.conf /etc/xinetd.conf]${newline}${ls_output}${newline}${newline}[Command: stat -c '%a:%U:%G' $target_file]${newline}${stat_output}"
-            command_executed="ls -l /etc/inetd.conf /etc/xinetd.conf; stat -c '%a:%U:%G' $target_file"
-        else
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="(x)inetd.conf 보안 설정 부적절 ($details)"
-            command_result="[Command: ls -l /etc/inetd.conf /etc/xinetd.conf]${newline}${ls_output}${newline}${newline}[Command: stat -c '%a:%U:%G' $target_file]${newline}${stat_output}"
-            command_executed="ls -l /etc/inetd.conf /etc/xinetd.conf; stat -c '%a:%U:%G' $target_file"
-        fi
+        inspection_summary="확인한 기본 경로의 inetd 및 xinetd 설정 파일이 소유자와 권한 기준을 충족합니다."
     fi
 
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \
@@ -136,6 +93,7 @@ diagnose() {
 
     # 결과 저장 확인
     verify_result_saved "${ITEM_ID}"
+
 
     return 0
 }

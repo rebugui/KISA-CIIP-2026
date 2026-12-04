@@ -49,97 +49,56 @@ GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 일반 사용자의 메일 서비스 실행 방지 확인
-    local mail_restricted=false
-    local restriction_info=""
-
-    # 1) Sendmail: smrsh 확인
-    if [ -f /etc/mail/smrsh ]; then
-        restriction_info="${restriction_info}Sendmail smrsh 설치됨${newline}"
-        if command -v smrsh &>/dev/null; then
-            mail_restricted=true
-            restriction_info="${restriction_info}smrsh: 사용 가능한 명령어 제한됨${newline}"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="대상 메일 서버 종류와 일반 사용자의 큐 관리 권한을 확인하세요."
+    local command_result="" command_executed="postsuper·exiqgrep 실행 권한 및 Sendmail PrivacyOptions 조회"
+    local file mode evidence="" checked=0 violations=0 unknown=0
+    for file in /usr/sbin/postsuper /usr/sbin/exiqgrep /usr/bin/exiqgrep; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        if [[ -f "$file" ]] && mode="$(stat -Lc '%a' -- "$file" 2>/dev/null)" &&
+           [[ "$mode" =~ ^[0-7]{1,4}$ ]]; then
+            checked=$((checked + 1))
+            evidence+="${file} 권한 ${mode}"$'\n'
+            if [[ "$file" == /usr/sbin/postsuper ]]; then
+                unknown=$((unknown + 1))
+                evidence+="Postfix 큐 관리 권한은 postsuper 내부의 관리자 검사와 대조 필요"$'\n'
+            elif (( (8#$mode & 0001) != 0 )); then
+                violations=$((violations + 1))
+            fi
+        else
+            unknown=$((unknown + 1))
         fi
-    fi
+    done
 
-    # Sendmail 설정에서 restrict-mailrun 확인
-    if [ -f /etc/mail/sendmail.cf ] || [ -f /etc/sendmail.cf ]; then
-        local conf_file="/etc/mail/sendmail.cf"
-        [ ! -f "$conf_file" ] && conf_file="/etc/sendmail.cf"
-
-        local privacy_options=$(grep -i "PrivacyOptions" "$conf_file" | grep -v "^#" | head -1)
-        restriction_info="${restriction_info}Sendmail PrivacyOptions: ${privacy_options}${newline}"
-
-        if echo "$privacy_options" | grep -q "restrict-mailrun"; then
-            mail_restricted=true
-            restriction_info="${restriction_info}restrict-mailrun 설정됨${newline}"
+    local options
+    for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        if [[ -f "$file" ]] && options="$(awk '
+            /^[[:space:]]*O[[:space:]]+PrivacyOptions[[:space:]]*=/ {
+                sub(/^[^=]*=/, "")
+                found=($0 ~ /(^|[[:space:],])restrictqrun([[:space:],]|$)/)
+            }
+            END { print found+0 }
+        ' "$file" 2>/dev/null)"; then
+            checked=$((checked + 1))
+            evidence+="Sendmail restrictqrun=${options}"$'\n'
+            if [[ "$options" == 0 ]]; then violations=$((violations + 1)); fi
+        else
+            unknown=$((unknown + 1))
         fi
-    fi
-
-    # 2) Postfix: mail_owner 확인
-    if command -v postconf &>/dev/null; then
-        local mail_owner=$(postconf mail_owner 2>/dev/null | grep "mail_owner" | awk '{print $3}')
-        restriction_info="${restriction_info}Postfix mail_owner: ${mail_owner}${newline}"
-
-        if [ "$mail_owner" = "postfix" ] || [ "$mail_owner" = "mail" ]; then
-            mail_restricted=true
-            restriction_info="${restriction_info}mail_owner가 특정 사용자로 설정됨${newline}"
-        fi
-
-        # authorized_mail_users 확인
-        local auth_users=$(postconf authorized_mail_users 2>/dev/null | grep "authorized_mail_users" | awk '{print $3}')
-        if [ -n "$auth_users" ]; then
-            restriction_info="${restriction_info}authorized_mail_users: ${auth_users}${newline}"
-        fi
-
-        # authorized_submit_users 확인
-        local submit_users=$(postconf authorized_submit_users 2>/dev/null | grep "authorized_submit_users" | awk '{print $3}')
-        if [ -n "$submit_users" ]; then
-            restriction_info="${restriction_info}authorized_submit_users: ${submit_users}${newline}"
-            mail_restricted=true
-        fi
-    fi
-
-    # 3) 메일 큐 디렉토리 권한 확인
-    local mailq_dirs=("/var/spool/mqueue" "/var/spool/postfix" "/var/mail")
-    for dir in "${mailq_dirs[@]}"; do
-        if [ -d "$dir" ]; then
-            local perms=$(stat -c "%a" "$dir" 2>/dev/null || echo "000")
-            local owner=$(stat -c "%U" "$dir" 2>/dev/null || echo "unknown")
-            restriction_info="${restriction_info}${dir}: ${perms}, ${owner}${newline}"
-        fi
-    done || true
-
-    # 최종 판정
-    if [ "$mail_restricted" = true ]; then
+    done
+    command_result="확인 ${checked}건, 큐 관리 권한 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"$'\n'"${evidence%$'\n'}"
+    if (( violations > 0 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="메일 큐 관리 명령의 기타 사용자 실행 또는 Sendmail의 큐 실행 제한을 확인한 결과 기준을 충족하지 않습니다."
+    elif (( checked > 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="일반 사용자의 메일 서비스 실행 제한됨"
-        command_result="${restriction_info}"
-        command_executed="postconf mail_owner authorized_submit_users; grep -i 'PrivacyOptions' /etc/mail/sendmail.cf 2>/dev/null"
-    else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="메일 서비스 접근 제한 설정 수동 확인 필요"
-        command_result="${restriction_info}"
-        command_executed="postconf mail_owner; grep -i 'PrivacyOptions' /etc/mail/sendmail.cf"
+        inspection_summary="조회한 기본 경로의 메일 큐 관리 제한이 기준을 충족합니다."
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

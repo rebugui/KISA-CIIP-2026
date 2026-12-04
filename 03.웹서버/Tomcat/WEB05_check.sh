@@ -23,11 +23,8 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="WEB-05"
 ITEM_NAME="지정하지않은CGI/ISAPI실행제한"
@@ -40,133 +37,43 @@ GUIDELINE_CRITERIA_BAD="CGI 스크립트를 사용하고 CGI 스크립트가 실
 GUIDELINE_REMEDIATION="CGI 스크립트를 정해진 디렉터리 내에서만 실행할 수 있도록 설정"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local scope="partial" base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
+    local diagnosis_result="MANUAL" status="수동진단" summary
+    local checked=0 enabled=0 incomplete=0 output=""
 
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local has_cgi_enabled=false
-    local cgi_config=""
-
-    # Tomcat 프로세스 확인
-    if command -v pgrep >/dev/null; then
-        if ! pgrep -f "catalina|tomcat" > /dev/null; then
-            diagnosis_result="N/A"
-            status="N/A"
-            inspection_summary="Tomcat 웹 서버가 실행 중이 아닙니다."
-            command_result="Tomcat process not found"
-            command_executed="pgrep -f 'catalina|tomcat'"
-
-            # Run-all 모드 확인
-            save_dual_result \
-                "${ITEM_ID}" \
-                "${ITEM_NAME}" \
-                "${status}" \
-                "${diagnosis_result}" \
-                "${inspection_summary}" \
-                "${command_result}" \
-                "${command_executed}" \
-                "${GUIDELINE_PURPOSE}" \
-                "${GUIDELINE_THREAT}" \
-                "${GUIDELINE_CRITERIA_GOOD}" \
-                "${GUIDELINE_CRITERIA_BAD}" \
-                "${GUIDELINE_REMEDIATION}"
-        
-            # 결과 저장 확인
-            verify_result_saved "${ITEM_ID}"
-            return 0
-        fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
+    if (( $# > 0 )); then
+        scope="complete"
+    elif [[ -n "${base}" ]]; then
+        local -a deployed=()
+        shopt -s nullglob
+        deployed=("$base"/webapps/*/WEB-INF/web.xml)
+        set -- "$base/conf/web.xml" ${deployed[@]+"${deployed[@]}"}
     fi
 
-    # web.xml 위치 찾기
-    local web_xml_locations=(
-        "/etc/tomcat*/web.xml"
-        "/var/lib/tomcat*/conf/web.xml"
-        "/usr/share/tomcat*/conf/web.xml"
-    )
+    if command -v python3 >/dev/null 2>&1 &&
+        output="$(python3 "${LIB_DIR}/tomcat_web_descriptors.py" cgi "${scope}" "$@")"; then
+        read -r diagnosis_result checked enabled incomplete <<< "${output}"
+    fi
 
-    local found_file=""
-
-    for xml_pattern in "${web_xml_locations[@]}"; do
-        for xml_file in $xml_pattern; do
-            if [ -f "${xml_file}" ]; then
-                found_file="${xml_file}"
-
-                # CGI servlet 정의 확인 (주석 제외)
-                local cgi_servlet=$(grep "<servlet-name>cgi</servlet-name>" "${xml_file}" 2>/dev/null | grep -v "^\s*<!--" || true)
-
-                # CGI servlet 매핑 확인 (주석 제외)
-                local cgi_mapping=$(grep -A1 "<servlet-name>cgi</servlet-name>" "${xml_file}" 2>/dev/null | grep "<url-pattern>" | grep -v "^\s*<!--" || true)
-
-                if [ -n "${cgi_servlet}" ] && [ -n "${cgi_mapping}" ]; then
-                    cgi_config="CGI Servlet: ${cgi_servlet}\\nMapping: ${cgi_mapping}"
-                    has_cgi_enabled=true
-                fi
-                break 2
+    case "${diagnosis_result}" in
+        GOOD)
+            status="양호"
+            summary="지정된 전체 배포 서술자에서 점검 대상 설정을 확인했습니다."
+            ;;
+        *)
+            if (( enabled )); then
+                summary="CGI 매핑이 있습니다. 실행 디렉터리와 업로드 경로의 분리 및 쓰기 권한을 확인하세요."
+            else
+                summary="전체 배포 서술자와 CGI 매핑의 적용 범위를 확인하세요."
             fi
-        done
-    done
+            ;;
+    esac
 
-    if [ -n "${found_file}" ]; then
-        command_executed="grep -A1 '<servlet-name>cgi</servlet-name>' ${found_file} 2>/dev/null | grep -v '^\\s*<!--' | head -5"
-        command_result="${cgi_config:-CGI not configured or commented out}"
-    else
-        command_executed="ls /etc/tomcat*/web.xml /var/lib/tomcat*/conf/web.xml 2>/dev/null"
-        command_result="web.xml file not found"
-        diagnosis_result="UNKNOWN"
-        status="파일없음"
-        inspection_summary="web.xml 파일을 찾을 수 없습니다."
-
-        # Run-all 모드 확인
-        save_dual_result \
-            "${ITEM_ID}" \
-            "${ITEM_NAME}" \
-            "${status}" \
-            "${diagnosis_result}" \
-            "${inspection_summary}" \
-            "${command_result}" \
-            "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" \
-            "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" \
-            "${GUIDELINE_REMEDIATION}"
-    
-        # 결과 저장 확인
-        verify_result_saved "${ITEM_ID}"
-
-        return 0
-    fi
-
-    if [ "${has_cgi_enabled}" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="CGI servlet이 활성화되어 있습니다. CGI servlet 및 매핑을 주석 처리하거나 제거하여 CGI 실행을 제한하세요."
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="CGI servlet이 비활성화되어 있거나 설정되지 않았습니다. (보안 권고사항 준수)"
-    fi
-
-    # Run-all 모드 확인
-    # 결과 저장 (run_all 모드는 라이브러리에서 판단)
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}"         "${summary}" "범위=${scope}; 확인=${checked}; 활성=${enabled}; 추가 확인=${incomplete}"         "Tomcat 배포 서술자 XML 검사" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}"         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     verify_result_saved "${ITEM_ID}"
-
-    return 0
+    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
 }
 
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
-fi
+show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
+check_disk_space
+diagnose "$@"

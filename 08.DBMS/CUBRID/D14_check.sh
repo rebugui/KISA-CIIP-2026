@@ -1,0 +1,134 @@
+#!/bin/bash
+# KISA CIIP 2026 | CUBRID | D-14 | 주요 설정 파일 권한
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/result_manager.sh"
+
+ITEM_ID="D-14"
+ITEM_NAME="데이터베이스의 주요 설정 파일, 비밀번호 파일 등과 같은 주요 파일들의 접근 권한이 적절하게 설정"
+GUIDELINE_PURPOSE="데이터베이스의 주요 파일에 관리자를 제외한 일반 사용자의 파일 수정 권한을 제거함으로써 비인가자에 의한 DBMS 주요 파일 변경이나 삭제를 방지하고 주요 정보 유출을 방지할 수 있음"
+GUIDELINE_THREAT="데이터베이스 주요 파일에 비인가자가 접근하여 수정 및 삭제 시 데이터베이스 운영에 장애가 발생할 수 있으며 계정 비밀번호 정보 등 중요 정보의 유출 위험이 존재함"
+GUIDELINE_CRITERIA_GOOD="주요 설정 파일 및 디렉터리의 권한 설정 시 일반 사용자의 수정 권한을 제거한 경우"
+GUIDELINE_CRITERIA_BAD="주요 설정 파일 및 디렉터리의 권한 설정 시 일반 사용자의 수정 권한을 제거하지 않은 경우"
+GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 변경"
+
+read_mode() {
+    local mode
+    if ! mode="$(stat -c '%a' "$1" 2>/dev/null)"; then
+        mode="$(stat -f '%Op' "$1" 2>/dev/null)" || return 1
+        [[ "$mode" =~ ^[0-7]{5,6}$ ]] || return 1
+        mode="${mode: -4}"
+    fi
+    [[ "$mode" =~ ^[0-7]{1,4}$ ]] || return 1
+    printf '%s' "$mode"
+}
+
+read_owner() {
+    local owner
+    owner="$(stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1" 2>/dev/null)" || return 1
+    [[ "$owner" =~ ^[0-9]+$ ]] || return 1
+    printf '%s' "$owner"
+}
+
+has_uncertain_acl() {
+    local listing permissions
+    local flags=-ld
+    if [[ "$(uname -s)" == Darwin ]]; then flags=-lde; fi
+    listing="$(LC_ALL=C ls "$flags" "$1" 2>/dev/null)" || return 0
+    read -r permissions _ <<< "$listing"
+    [[ "$permissions" == *+ || "$listing" == *$'\n'* ]]
+}
+
+diagnose() {
+    local home="${CUBRID:-}" config_dir config file_mode dir_mode home_mode
+    local server server_owner="" server_mode bin_owner bin_mode owner path owners_unverified=0 acls_unverified=0
+    local physical_home parent_mode parents_unverified=0 writable_parents=0
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="CUBRID 설치 경로와 conf/cubrid.conf의 권한을 확인하세요."
+
+    home="${home%/}"
+    config_dir="$home/conf"
+    config="$config_dir/cubrid.conf"
+    server="$home/bin/cub_server"
+    if [[ "$home" == /* && "$home" != / && ! -L "$home" && -d "$config_dir" && ! -L "$config_dir" &&
+          -f "$config" && ! -L "$config" ]] &&
+        file_mode="$(read_mode "$config")" && dir_mode="$(read_mode "$config_dir")" &&
+        home_mode="$(read_mode "$home")"; then
+        evidence="설치 디렉터리: ${home_mode}"$'\n'"conf: ${dir_mode}"$'\n'"cubrid.conf: ${file_mode}"
+        if [[ ! -L "$home/bin" && -f "$server" && ! -L "$server" ]] &&
+            bin_mode="$(read_mode "$home/bin")" && server_mode="$(read_mode "$server")" &&
+            (( ((8#$bin_mode | 8#$server_mode) & 0022) == 0 )) &&
+            ! has_uncertain_acl "$home/bin" && ! has_uncertain_acl "$server" &&
+            bin_owner="$(read_owner "$home/bin")" && owner="$(read_owner "$server")" &&
+            [[ "$bin_owner" == 0 || "$bin_owner" == "$owner" ]]; then
+            server_owner="$owner"
+        fi
+        for path in "$home" "$config_dir" "$config"; do
+            if ! owner="$(read_owner "$path")" || [[ "$owner" != 0 && "$owner" != "$server_owner" ]]; then
+                owners_unverified=$((owners_unverified + 1))
+            fi
+            if has_uncertain_acl "$path"; then
+                acls_unverified=$((acls_unverified + 1))
+            fi
+        done
+        if physical_home="$(cd -P -- "$home" 2>/dev/null && pwd -P)" && [[ "$physical_home" == "$home" ]]; then
+            path="$home"
+            while [[ "$path" != / ]]; do
+                path="${path%/*}"
+                path="${path:-/}"
+                if parent_mode="$(read_mode "$path")"; then
+                    # A trusted sticky directory protects entries owned by trusted users.
+                    if (( (8#$parent_mode & 01000) == 0 )); then
+                        if (( (8#$parent_mode & 0003) == 0003 )); then
+                            writable_parents=$((writable_parents + 1))
+                        elif (( (8#$parent_mode & 0022) != 0 )); then
+                            parents_unverified=$((parents_unverified + 1))
+                        fi
+                    fi
+                else
+                    parents_unverified=$((parents_unverified + 1))
+                fi
+                if ! owner="$(read_owner "$path")" || [[ "$owner" != 0 && "$owner" != "$server_owner" ]]; then
+                    owners_unverified=$((owners_unverified + 1))
+                fi
+                if has_uncertain_acl "$path"; then
+                    acls_unverified=$((acls_unverified + 1))
+                fi
+            done
+        else
+            parents_unverified=$((parents_unverified + 1))
+        fi
+        evidence+=$'\n'"설치 실행 파일 UID: ${server_owner:-확인 불가}, 소유자 추가 확인: ${owners_unverified}건, ACL 추가 확인: ${acls_unverified}건"
+        evidence+=$'\n'"기타 사용자 변경 가능 상위 경로: ${writable_parents}건, 상위 경로 추가 확인: ${parents_unverified}건"
+        if (( (8#$file_mode & 0002) != 0 ||
+              (8#$dir_mode & 0003) == 0003 || (8#$home_mode & 0003) == 0003 )); then
+            result="VULNERABLE"
+            status="취약"
+            summary="CUBRID 설정 파일 또는 설치·설정 디렉터리에 모든 사용자 쓰기 권한이 있습니다."
+        elif (( writable_parents )); then
+            result="VULNERABLE"
+            status="취약"
+            summary="설치 상위 디렉터리에서 기타 사용자가 하위 경로 항목을 변경할 수 있습니다."
+        elif [[ -n "$server_owner" ]] &&
+             (( ! owners_unverified && ! acls_unverified && ! parents_unverified &&
+                ((8#$dir_mode | 8#$home_mode) & 0022) == 0 &&
+                (8#$file_mode == 0600 || 8#$file_mode == 0640) )); then
+            result="GOOD"
+            status="양호"
+            summary="cubrid.conf 권한이 600 또는 640이고 설치·설정 디렉터리에 그룹·기타 사용자 쓰기 권한이 없습니다."
+        else
+            summary="설정 파일 및 설치 경로와 그 상위 디렉터리의 소유자, ACL 및 수정 권한을 확인하세요."
+        fi
+    fi
+
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "stat (CUBRID home, parent directories, conf, cubrid.conf)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
+}
+
+diagnose

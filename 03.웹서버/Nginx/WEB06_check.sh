@@ -23,11 +23,8 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/nginx_feature_diagnostics.sh"
 
 ITEM_ID="WEB-06"
 ITEM_NAME="웹서비스상위디렉터리접근제한설정"
@@ -39,99 +36,4 @@ GUIDELINE_CRITERIA_GOOD="상위 디렉터리 접근 기능을 제거한 경우"
 GUIDELINE_CRITERIA_BAD="상위 디렉터리 접근 기능을 제거하지 않은 경우"
 GUIDELINE_REMEDIATION="상위 디렉터리 접근 기능 제거 설정"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    local diagnosis_result="MANUAL"
-    local status="수동진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local has_try_files=false
-    local path_traversal_protection=""
-
-    # Process check (Updated for Docker)
-    if command -v pgrep >/dev/null; then
-    if ! pgrep -x "nginx" > /dev/null; then
-        diagnosis_result="N/A"
-        status="N/A"
-        inspection_summary="Nginx 웹 서버가 실행 중이 아닙니다."
-        command_result="Nginx process not found"
-        command_executed="pgrep -x nginx"
-
-        # Run-all 모드 확인
-        save_dual_result \
-            "${ITEM_ID}" \
-            "${ITEM_NAME}" \
-            "${status}" \
-            "${diagnosis_result}" \
-            "${inspection_summary}" \
-            "${command_result}" \
-            "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" \
-            "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" \
-            "${GUIDELINE_REMEDIATION}"
-    
-        # 결과 저장 확인
-        verify_result_saved "${ITEM_ID}"
-
-        return 0
-    fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
-    fi
-
-    local nginx_conf_locations=(
-        "/etc/nginx/nginx.conf"
-        "/etc/nginx/conf.d/*.conf"
-        "/etc/nginx/sites-enabled/*.conf"
-    )
-
-    for conf_pattern in "${nginx_conf_locations[@]}"; do
-        for conf_file in $conf_pattern; do
-            if [ -f "${conf_file}" ]; then
-                # Check for try_files directive (helps prevent directory traversal)
-                local found_try_files=$(grep -E "^\s*try_files" "${conf_file}" 2>/dev/null | grep -v "^\s*#" || true)
-                if [ -n "${found_try_files}" ]; then
-                    path_traversal_protection="${path_traversal_protection}"$'\n'"${conf_file}: ${found_try_files}"
-                    has_try_files=true
-                fi
-            fi
-        done
-    done
-
-    command_executed="grep -E '^\\s*try_files' /etc/nginx/nginx.conf /etc/nginx/conf.d/*.conf 2>/dev/null | grep -v '^\\s*#' | head -5"
-    command_result="${path_traversal_protection:-No try_files configuration found}"
-
-    # Nginx by default does not allow directory traversal (../) in URLs
-    # However, improper alias or root configurations can bypass this
-    if [ "${has_try_files}" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="try_files 지시어가 사용되어 경로 검증이 강화되어 있습니다. Nginx는 기본적으로 상위 디렉터리 접근(..)을 차단합니다."
-    else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="Nginx는 기본적으로 상위 디렉터리 접근(../)을 차단하지만, alias나 root 설정이 적절한지 수동 검토가 필요합니다. 별도의 경로 조작 테스트 권장."
-    fi
-
-    # Run-all 모드 확인
-    # 결과 저장 (run_all 모드는 라이브러리에서 판단)
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
-fi
+diagnose_nginx_feature auth_basic

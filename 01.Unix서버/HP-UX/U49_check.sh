@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_dns_patch.sh"
 
 
 ITEM_ID="U-49"
@@ -49,74 +49,9 @@ GUIDELINE_REMEDIATION="DNS 서비스를 사용하지 않는 경우 서비스 중
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_dns_patch HP-UX
 
-    # DNS 보안 버전 패치 확인
-    local dns_installed=false
-    local dns_info=""
-
-    # 1) BIND(named) 설치 및 버전 확인
-    if command -v named &>/dev/null; then
-        dns_installed=true
-        local bind_version=$(named -v 2>/dev/null || echo "Unknown")
-        dns_info="${dns_info}BIND 버전: ${bind_version}\\n"
-
-        # 버전에서 메이저/마이너 번호 추출
-        local version_number=$(echo "$bind_version" | grep -oP '\d+\.\d+' | head -1)
-        dns_info="${dns_info}버전 번호: ${version_number}\\n"
-    fi
-
-    # 2) bind9-utils 확인
-    if swlist | grep -q "bind9"; then
-        dns_installed=true
-        local bind_version=$(swlist | grep "bind9" | awk '{print $3}' | head -1)
-        dns_info="${dns_info}설치된 bind9 버전: ${bind_version}\\n"
-    fi
-
-    # 3) DNS 서비스 실행 확인
-    if /sbin/init.d/named status 2>/dev/null | grep -q "running" &>/dev/null || /sbin/init.d/bind9 status 2>/dev/null | grep -q "running" &>/dev/null; then
-        dns_installed=true
-        dns_info="${dns_info}DNS 서비스 실행 중\\n"
-    fi
-
-    # 4) 포트 확인 (DNS: 53)
-    if command -v ss &>/dev/null; then
-        local dns_port=$(ss -tuln | grep ":53 " || echo "")
-        if [ -n "$dns_port" ]; then
-            dns_installed=true
-            dns_info="${dns_info}DNS 포트 53 활성화\\n"
-        fi
-    fi
-
-    # 최종 판정
-    if [ "$dns_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="DNS 서비스 미설치됨"
-        local dns_check=$(command -v named 2>/dev/null; /sbin/init.d/named status 2>/dev/null | head -2; ss -tuln 2>/dev/null | grep ':53' || echo "DNS service not found")
-        command_result="${dns_check}"
-        command_executed="command -v named; /sbin/init.d/named status 2>/dev/null | grep -q "running" bind9; ss -tuln | grep ':53'"
-    else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="DNS 서비스 설치됨 - 최신 보안 패치 적용 여부 수동 확인 필요"
-        command_result="${dns_info}"
-        command_executed="named -v; swlist | grep bind9"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

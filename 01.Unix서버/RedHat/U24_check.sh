@@ -1,53 +1,149 @@
 #!/bin/bash
 # ============================================================================
-# @ID          : U-24
-# @Title       : 사용자, 시스템 환경변수 파일 소유자 및 권한 설정
+# @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
+# @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
+# @Version: 1.0.1
+# @Last Updated: 2026-01-16
 # ============================================================================
+# [점검 항목 상세]
+# @ID          : U-24
+# @Category    : Unix Server
+# @Platform    : RedHat
+# @Severity    : 상
+# @Title       : 사용자, 시스템 환경변수 파일 소유자 및 권한 설정
+# @Description : .bashrc, .profile 등 권한 확인
+# @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
+# ==============================================================================
 
 set -euo pipefail
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; LIB_DIR="${SCRIPT_DIR}/../../lib"
-source "${LIB_DIR}/common.sh"; source "${LIB_DIR}/result_manager.sh"; source "${LIB_DIR}/output_mode.sh"; source "${LIB_DIR}/metadata_parser.sh"
 
-ITEM_ID="U-24"; ITEM_NAME="사용자, 시스템 환경변수 파일 소유자 및 권한 설정"; SEVERITY="(상)"
+# 스크립트 디렉토리 설정
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${SCRIPT_DIR}/../../lib"
+
+# 필수 라이브러리 로드
+source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/command_validator.sh"
+source "${LIB_DIR}/timeout_handler.sh"
+source "${LIB_DIR}/result_manager.sh"
+source "${LIB_DIR}/output_mode.sh"
+source "${LIB_DIR}/metadata_parser.sh"
+
+
+ITEM_ID="U-24"
+ITEM_NAME="사용자, 시스템 환경변수 파일 소유자 및 권한 설정"
+SEVERITY="상"
+
+# 가이드라인 정보
 GUIDELINE_PURPOSE="비인가자의 환경 변수 조작으로 인한 보안 위험이 존재함"
 GUIDELINE_THREAT="홈 디렉터리 내의 사용자 파일 및 사용자별 시스템 시작 파일 등과 같은 환경 변수 파일의 접근 권한 설정이 적절하지 않을 경우, 비인가자가 환경 변수 파일을 변조하여 정상 사용 중인 사용자의 서비스가 제한될 수 있는 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="홈 디렉터리 환경 변수 파일 소유자가 root 또는 해당 계정으로 지정되어 있고, 홈 디렉터리 환경 변수 파일에 root 계정과 소유자만 쓰기 권한이 부여된 경우"
 GUIDELINE_CRITERIA_BAD="소유자불일치또는others쓰기권한있음"
 GUIDELINE_REMEDIATION="환경 변수 파일의 일반 사용자 쓰기 권한 제거하도록 설정"
 
+# ============================================================================
+# 진단 함수
+# ============================================================================
+
+# 진단 수행
+inspect_environment_file() {
+    local file="$1" expected_owner="$2" metadata owner mode
+    [[ -e "$file" || -L "$file" ]] || return 0
+    if [[ ! -f "$file" ]] ||
+        ! metadata="$(stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
+        [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
+        unknown=$((unknown + 1))
+        return
+    fi
+    owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}"
+    checked=$((checked + 1))
+    if (( (10#$owner != 0 && 10#$owner != 10#$expected_owner) || (8#$mode & 0022) != 0 )); then
+        violations=$((violations + 1))
+    fi
+}
+
 diagnose() {
-    local status="양호"; diagnosis_result="GOOD"
-    local inspection_summary="환경변수 파일의 소유자 및 권한 설정이 적절합니다."
-    local command_result=""
-    local check_files=("/etc/profile" "/etc/bashrc" "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.profile")
-    local vulnerable=""
-    local cmd_output=""
-
-    # Build actual command output
-    for f in "${check_files[@]}"; do
-        if [ -f "$f" ]; then
-            cmd_output+="$(stat -c "%a %U %G %n" "$f")"$'\n'
-        fi
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="로컬 계정의 홈 환경 설정을 모두 확인할 수 없습니다."
+    local command_result="" command_executed="시스템 및 로컬 계정 홈 환경 파일의 대상 UID·쓰기 권한 조회"
+    local env_files=(.bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
+    local uid home name file
+    local checked=0 violations=0 unknown=0
+    for file in /etc/profile /etc/environment /etc/bashrc /etc/bash.bashrc /etc/profile.d/*.sh; do
+        inspect_environment_file "$file" 0
     done
-    local command_executed="stat -c '%a:%U:%n' /etc/profile /etc/bashrc \$HOME/.bash_profile \$HOME/.bashrc \$HOME/.profile"
-
-    for f in "${check_files[@]}"; do
-        if [ -f "$f" ]; then
-            local perm=$(stat -c "%a" "$f")
-            if [ "${perm:2:1}" -gt 4 ]; then # Other write or read/write check
-                vulnerable+="$f "
+    if [[ -r /etc/passwd ]]; then
+        while IFS=: read -r _ _ uid _ _ home _; do
+            if [[ ! "$uid" =~ ^[0-9]+$ || "$home" != /* ]]; then
+                unknown=$((unknown + 1))
+                continue
             fi
-        fi
-    done
-
-    if [ -n "$vulnerable" ]; then
-        status="취약"; diagnosis_result="VULNERABLE"
-        inspection_summary="환경변수 파일 중 타인 쓰기 권한이 허용된 파일이 존재합니다."
-        command_result="취약 파일: [ $vulnerable ]"
+            [[ -d "$home" ]] || continue
+            if [[ ! -x "$home" ]]; then
+                unknown=$((unknown + 1))
+                continue
+            fi
+            for name in "${env_files[@]}"; do
+                inspect_environment_file "$home/$name" "$uid"
+            done
+        done </etc/passwd
     else
-        command_result="환경변수 파일 권한 양호"
+        unknown=$((unknown + 1))
+    fi
+    command_result="환경 파일 ${checked}건, 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"
+    if (( violations > 0 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="환경 파일에 허용되지 않은 소유자 또는 그룹·기타 사용자 쓰기 권한이 있습니다."
+    elif (( checked > 0 && unknown == 0 )); then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="확인한 시스템 및 로컬 홈의 환경 파일 소유자와 쓰기 권한이 기준을 충족합니다."
     fi
 
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    save_dual_result \
+        "${ITEM_ID}" \
+        "${ITEM_NAME}" \
+        "${status}" \
+        "${diagnosis_result}" \
+        "${inspection_summary}" \
+        "${command_result}" \
+        "${command_executed}" \
+        "${GUIDELINE_PURPOSE}" \
+        "${GUIDELINE_THREAT}" \
+        "${GUIDELINE_CRITERIA_GOOD}" \
+        "${GUIDELINE_CRITERIA_BAD}" \
+        "${GUIDELINE_REMEDIATION}"
+
+    # 결과 저장 확인
+    verify_result_saved "${ITEM_ID}"
+
+
+    return 0
 }
-main() { diagnose; }; main "$@"
+
+# ============================================================================
+# 메인 실행
+# ============================================================================
+
+main() {
+    # 진단 시작 표시
+    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
+
+    # 디스크 공간 확인
+    check_disk_space
+
+    # 진단 수행
+    diagnose
+
+    # 진단 완료 표시
+    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
+
+    return 0
+}
+
+# 스크립트 직접 실행 시에만 진단 수행
+if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
+    main "$@"
+fi

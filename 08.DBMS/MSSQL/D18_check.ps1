@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 # Parameters
@@ -40,124 +40,55 @@ $criteria_good = 'DBA 계정의 Role이 Public으로 설정되지 않은 경우'
 $criteria_bad = 'DBA 계정의 Role이 Public으로 설정된 경우'
 $remediation = 'DBA 계정의 Role 설정에서 Public 그룹 권한 취소'
 
-# 변수 초기화
-$diagnosis_result = "MANUAL"
-$status = "수동진단"
-$inspection_summary = ""
+$database = 'master'
+if ($args.Count -gt 0 -and $args[0]) {
+    $database = [string]$args[0]
+}
+$inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
-$commandExecuted = ""
-$resultDetails = @()
+$commandExecuted = "Get-Service (SQL Server Database Engine)"
 
-# SQL Server 모듈 로드
-try {
-    Import-Module SqlServer -ErrorAction SilentlyContinue
-}
-catch {
-    # SqlServer 모듈이 없으면 sqlcmd 사용
-}
-
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
-
-if (-not $mssqlService) {
-    $diagnosis_result = "GOOD"
-    $status = "양호"
-    $inspection_summary = "MSSQL 서비스 미실행"
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결
-$serverName = $env:COMPUTERNAME
-$connectionSuccess = $false
-
-try {
-    $testQuery = "SELECT 1"
-    $result = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $testQuery -ErrorAction SilentlyContinue
-    if ($result) {
-        $connectionSuccess = $true
-    }
-}
-catch {
-    $connectionSuccess = $false
-}
-
-if ($connectionSuccess) {
-    # public 역할 권한 확인
-    try {
-        $publicRoleQuery = @"
-SELECT
-    dp.state_desc,
-    dp.permission_name,
-    dp.class_desc,
-    OBJECT_NAME(dp.major_id) AS object_name
-FROM sys.database_permissions dp
-WHERE dp.grantee_principal_id = DATABASE_PRINCIPAL_ID('public')
-  AND dp.permission_name NOT IN ('CONNECT')
-ORDER BY dp.permission_name;
+$query = @"
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+    SELECT
+        COUNT(CASE WHEN permission.class = 1 AND object.is_ms_shipped = 0 THEN 1 END) AS ObjectGrants,
+        COUNT(CASE WHEN permission.class = 3 THEN 1 END) AS SchemaGrants,
+        COUNT(CASE WHEN permission.class = 0 AND permission.permission_name <> 'CONNECT' THEN 1 END) AS DatabaseGrants
+    FROM sys.database_permissions AS permission
+    LEFT JOIN sys.objects AS object ON permission.class = 1 AND object.object_id = permission.major_id
+    WHERE permission.class IN (0,1,3) AND permission.state IN ('G','W')
+        AND permission.grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public');
 "@
-        $publicRoleResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $publicRoleQuery -ErrorAction SilentlyContinue
 
-        if ($publicRoleResult) {
-            $publicPermissions = @($publicRoleResult)
-            $resultDetails += "public 역할 부여 권한 수: $($publicPermissions.Count)"
-            foreach ($perm in $publicPermissions) {
-                $resultDetails += "  - $($perm.permission_name) on $($perm.object_name)"
+try {
+    $services = @(Get-Service -ErrorAction Stop | Where-Object {
+        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
+    } | Select-Object -First 2)
+    if ($services.Count -eq 1 -and $env:COMPUTERNAME) {
+        $serverName = $env:COMPUTERNAME
+        if ($services[0].Name -like 'MSSQL$*') {
+            $serverName += '\' + $services[0].Name.Substring(6)
+        }
+        $inspection_summary = "선택한 데이터베이스에서 public의 개체 권한을 조회할 수 없습니다."
+        Import-Module SqlServer -ErrorAction SilentlyContinue
+        $commandExecuted = "read-only SQL Server public grants by scope"
+        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database $database -Query $query -ErrorAction Stop)
+        if ($rows.Count -eq 1) {
+            $row = $rows[0]
+            $counts = @($row.ObjectGrants, $row.SchemaGrants, $row.DatabaseGrants)
+            if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0) {
+                $command_result = "public 직접 부여 사용자 개체·열 $($row.ObjectGrants)건, 스키마 $($row.SchemaGrants)건, 데이터베이스(CONNECT 제외) $($row.DatabaseGrants)건"
+                $inspection_summary = "선택한 데이터베이스($database)의 public 권한을 기관 승인 목록과 대조하세요. 다른 데이터베이스는 이름을 첫 번째 인수로 전달해 각각 조회하세요."
             }
-        } else {
-            $resultDetails += "public 역할: 최소 권한만 부여 (양호)"
         }
     }
-    catch {
-        $resultDetails += "public 역할 확인 실패: $($_.Exception.Message)"
-    }
 }
-
-$inspection_summary = "MSSQL public 역할 권한 점검`r`n`r`n"
-$inspection_summary += "이 항목은 Oracle PUBLIC role 전용 항목입니다. MSSQL은 public 역할이 존재하지만 Oracle과 다른 권한 모델을 사용합니다.`r`n`r`n"
-$inspection_summary += "검증 방법:`r`n"
-$inspection_summary += "1. public 역할 권한 확인:`r`n"
-$inspection_summary += "   SELECT permission_name, state_desc`r`n"
-$inspection_summary += "   FROM sys.database_permissions`r`n"
-$inspection_summary += "   WHERE grantee_principal_id = DATABASE_PRINCIPAL_ID('public');`r`n`r`n"
-$inspection_summary += "2. 서버 수준 public 권한 확인:`r`n"
-$inspection_summary += "   SELECT class_desc, permission_name, state_desc`r`n"
-$inspection_summary += "   FROM sys.server_permissions`r`n"
-$inspection_summary += "   WHERE grantee_principal_id = SUSER_SID('public');`r`n`r`n"
-$inspection_summary += "조치 방법:`r`n"
-$inspection_summary += "1. 불필요한 권한 제거: REVOKE [permission] TO public;`r`n"
-$inspection_summary += "2. public 역할에서 CONNECT SQL만 유지 권장`r`n`r`n"
-$inspection_summary += "검증 결과:`r`n"
-$inspection_summary += ($resultDetails -join "`r`n")
-
-$commandExecuted = "SELECT * FROM sys.database_permissions WHERE grantee_principal_id = DATABASE_PRINCIPAL_ID('public');"
-$command_result = $resultDetails -join "`n"
-
-$diagnosis_result = "MANUAL"
-$status = "수동진단"
+catch { }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
-    -Status $status `
-    -FinalResult $diagnosis_result `
+    -Status "수동진단" `
+    -FinalResult "MANUAL" `
     -InspectionSummary $inspection_summary `
     -CommandResult $command_result `
     -CommandExecuted $commandExecuted `
@@ -169,6 +100,6 @@ Save-DualResult -ItemId $ITEM_ID `
     -ScriptDir $SCRIPT_DIR
 
 Write-Host ""
-Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
+Write-Host "진단 완료: $ITEM_ID (MANUAL)"
 
 exit 0

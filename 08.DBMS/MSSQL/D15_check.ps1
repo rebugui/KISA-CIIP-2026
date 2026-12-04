@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 # Parameters
@@ -41,7 +41,7 @@ $criteria_bad = 'Listener 관련 설정 파일에 대한 권한이 일반 사용
 $remediation = '주요 파일 및 로그 파일에 대한 권한을 관리자로 제한'
 
 # 변수 초기화
-$diagnosis_result = "NA"
+$diagnosis_result = "N/A"
 $status = "N/A"
 $inspection_summary = "이 항목은 Oracle에만 해당되는 점검 항목입니다. MSSQL에서는 해당 사항 없음"
 $command_result = "N/A - Oracle-specific feature not applicable to MSSQL"

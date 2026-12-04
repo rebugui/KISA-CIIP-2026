@@ -14,6 +14,8 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([string[]]$HeaderPath)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
@@ -27,66 +29,53 @@ $SEVERITY = "하"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-try {
-    # IIS Server Header 및 Version 정보 확인
-    $sites = Get-Website
-    $serverHeaderExposed = $false
-    $siteInfo = @()
-
-    foreach ($site in $sites) {
-        $siteName = $site.Name
-        $path = $site.PhysicalPath
-
-        # web.config에서 customHeaders 확인
-        $webConfig = Join-Path $path "web.config"
-        if (Test-Path $webConfig) {
-            [xml]$config = Get-Content $webConfig
-            $httpProtocol = $config.configuration.'system.webServer'.httpProtocol
-            if ($httpProtocol) {
-                $serverHeaderRemoved = $false
-                foreach ($header in $httpProtocol.customHeaders.Collection) {
-                    if ($header.name -eq "Server" -and $header.value -eq "") {
-                        $serverHeaderRemoved = $true
-                        break
-                    }
-                }
-                if (-not $serverHeaderRemoved) {
-                    $serverHeaderExposed = $true
-                    $siteInfo += "Site: $siteName, Server Header: Exposed"
-                }
-            } else {
-                $serverHeaderExposed = $true
-                $siteInfo += "Site: $siteName, Server Header: Exposed (default)"
+if (-not $HeaderPath -and $env:CIIP_IIS_RESPONSE_HEADERS) {
+    $configuredPaths = $env:CIIP_IIS_RESPONSE_HEADERS
+    if ($configuredPaths.TrimStart().StartsWith("[")) {
+        try {
+            $paths = @(ConvertFrom-Json -InputObject $configuredPaths -ErrorAction Stop)
+            if ($paths.Count -gt 0 -and @($paths | Where-Object {
+                $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_)
+            }).Count -eq 0) {
+                $HeaderPath = $paths
             }
-        } else {
-            $serverHeaderExposed = $true
-            $siteInfo += "Site: $siteName, Server Header: Exposed (no config)"
+        } catch {
+            $HeaderPath = @()
         }
-    }
-
-    # URL Rewrite 모듈 설치 확인
-    $rewriteInstalled = Get-WebModule -Name "RewriteModule" -ErrorAction SilentlyContinue
-
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter '/system.webServer/httpProtocol/customHeaders'"
-
-    if ($serverHeaderExposed) {
-        $finalResult = "VULNERABLE"
-        $summary = "Server 헤더 정보가 노출되고 있습니다: " + ($siteInfo -join ", ")
-        $status = "취약"
-        $commandOutput = $siteInfo -join "`n"
     } else {
-        $finalResult = "GOOD"
-        $summary = "Server 헤더 정보가 제한되어 있습니다. (보안 권고사항 준수)"
-        $status = "양호"
-        $commandOutput = "Server Header: Removed or restricted on all sites"
+        $HeaderPath = @($configuredPaths)
     }
+}
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "IIS 바인딩별 정상 응답과 오류 응답의 헤더 증적을 확인하세요."
+$commandExecuted = "saved HTTP response header review"
+$commandOutput = ""
 
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter '/system.webServer/httpProtocol/customHeaders'"
-    $commandOutput = "진단 실패: $_"
+if ($HeaderPath) {
+    $python = Get-Command python3, python -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
+    if ($python) {
+        $parser = Join-Path $LIB_DIR "web_response_headers.py"
+        try {
+            $scan = & $python.Source $parser @HeaderPath 2>$null
+            if ($LASTEXITCODE -eq 0 -and "$scan" -match '^(GOOD|VULNERABLE|MANUAL) ([0-9]+) ([0-9]+) ([0-9]+)$') {
+                $finalResult = $Matches[1]
+                $commandOutput = "확인한 증적 $($Matches[2])개, 서버 정보 노출 $($Matches[3])건, 확인 필요 $($Matches[4])개"
+                if ($finalResult -eq "GOOD") {
+                    $status = "양호"
+                    $summary = "제공된 정상 및 오류 응답 헤더에서 버전이나 운영체제 정보가 보이지 않습니다."
+                } elseif ($finalResult -eq "VULNERABLE") {
+                    $status = "취약"
+                    $summary = "응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다."
+                }
+            }
+        } catch {
+            $commandOutput = "응답 헤더 증적을 분석할 수 없습니다."
+        }
+    } else {
+        $commandOutput = "응답 헤더 증적 분석에는 Python 3이 필요합니다."
+    }
 }
 
 # 가이드라인 변수

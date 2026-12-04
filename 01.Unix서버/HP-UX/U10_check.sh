@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -44,55 +43,11 @@ GUIDELINE_REMEDIATION="동일한 UID를 가진 사용자 계정의 UID 를 중�
 # 진단 함수
 # ============================================================================
 
+source "${LIB_DIR}/unix_uid_inventory.sh"
+
 diagnose() {
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # 1. /etc/passwd에서 중복된 UID 찾기
-    
-    local duplicate_output=""
-    local has_duplicates=false
-    local duplicates_summary=""
-
-    # Find Duplicate UIDs using awk (compatible with HP-UX awk)
-    local duplicate_lines
-    duplicate_lines=$(awk -F: '
-        NR==FNR {count[$3]++; next} 
-        count[$3]>1 {print $0}
-    ' /etc/passwd /etc/passwd 2>/dev/null)
-
-    if [ -n "$duplicate_lines" ]; then
-        has_duplicates=true
-        duplicate_output="[Duplicate UID Accounts Found]${newline}${duplicate_lines}"
-        
-        local duplicate_uids
-        duplicate_uids=$(echo "$duplicate_lines" | cut -d: -f3 | sort -u | tr '\n' ',' | sed 's/,$//')
-        duplicates_summary="중복 UID 발견: ${duplicate_uids}"
-    else
-        duplicate_output="[Duplicate UID Check]${newline}No duplicate UIDs found."
-    fi
-
-    # Raw command result
-    command_result="${duplicate_output}"
-    command_executed="awk -F: '...' /etc/passwd"
-
-    # 최종 판정
-    if [ "$has_duplicates" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="동일한 UID를 사용하는 계정이 존재합니다. (${duplicates_summary})"
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="동일한 UID를 사용하는 계정이 존재하지 않음"
-    fi
-
-    # 결과 저장
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_duplicate_local_uids
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

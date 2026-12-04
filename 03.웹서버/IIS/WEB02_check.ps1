@@ -41,118 +41,21 @@ $GUIDELINE_REMEDIATION = "복잡도 기준에 맞는 추측하기 어려운 비�
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-try {
-    # IIS 웹서버 관리자 계정 확인
-    # 1. IIS Manager 사용자 (IIS Manager Users)
-    # 2. FTP 관리자 계정 (FTP Administrators)
-    # 3. Application Pool Identity 계정
-
-    $commandOutput = ""
-    $commandExecuted = ""
-    $hasVulnerablePassword = $false
-
-    # 1. Windows 계정 정책 확인 (IIS는 Windows 계정 사용)
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "IIS 관리에 사용되는 Windows·도메인 계정과 IIS Manager 사용자에 실제 적용되는 비밀번호 정책을 확인하세요."
+$commandExecuted = "net accounts"
+$commandOutput = "Windows 로컬 계정 정책을 조회할 수 없습니다."
+$net = Get-Command net.exe -CommandType Application -ErrorAction SilentlyContinue
+if ($net) {
     try {
-        $passwordPolicy = net accounts | Select-String -Pattern "Password"
-        if ($passwordPolicy) {
-            $commandOutput += "=== Windows Password Policy ===`r`n"
-            $commandOutput += $passwordPolicy | Out-String
-            $commandOutput += "`r`n"
-
-            # 비밀번호 복잡도 정책 확인
-            $complexityEnabled = $passwordPolicy | Select-String -Pattern "Complexity"
-            if ($complexityEnabled -and $complexityEnabled.ToString() -match "Yes") {
-                $commandOutput += "[양호] 비밀번호 복잡도 요구사항이 활성화되어 있습니다.`r`n"
-            } else {
-                $commandOutput += "[취약] 비밀번호 복잡도 요구사항이 비활성화되어 있습니다.`r`n"
-                $hasVulnerablePassword = $true
-            }
-
-            # 비밀번호 최소 길이 확인
-            $minLength = $passwordPolicy | Select-String -Pattern "Minimum password length"
-            if ($minLength -and $minLength.ToString() -match "(\d+)") {
-                $length = [int]$matches[1]
-                if ($length -ge 8) {
-                    $commandOutput += "[양호] 최소 비밀번호 길이: ${length}자`r`n"
-                } else {
-                    $commandOutput += "[취약] 최소 비밀번호 길이가 8자 미만입니다: ${length}자`r`n"
-                    $hasVulnerablePassword = $true
-                }
-            }
+        $policy = & $net.Source accounts 2>$null
+        if ($LASTEXITCODE -eq 0 -and $policy) {
+            $commandOutput = ($policy -join "`n")
         }
-        $commandExecuted += "net accounts; "
     } catch {
-        $commandOutput += "[WARN] Windows 계정 정책 확인 실패: $_`r`n"
+        $commandOutput = "Windows 로컬 계정 정책을 조회할 수 없습니다."
     }
-
-    # 2. IIS Application Pool Identity 계정 확인
-    try {
-        import-module WebAdministration -ErrorAction SilentlyContinue
-        $appPools = Get-ChildItem IIS:\AppPools -ErrorAction SilentlyContinue
-        if ($appPools) {
-            $commandOutput += "`r`n=== IIS Application Pool Identities ===`r`n"
-            foreach ($pool in $appPools) {
-                $identity = $pool.processModel.identityType
-                $username = $pool.processModel.userName
-                $commandOutput += "Pool: $($pool.Name), Identity: $identity"
-                if ($username -and $username -ne "") {
-                    $commandOutput += ", User: $username"
-                }
-                $commandOutput += "`r`n"
-
-                # ApplicationPoolIdentity 또는 LocalSystem, NetworkService 등 사용 확인
-                if ($identity -eq "ApplicationPoolIdentity" -or $identity -eq "LocalSystem" -or $identity -eq "NetworkService") {
-                    # 기본 identity 사용은 양호 (별도 비밀번호 없음)
-                } elseif ($username -and $username -ne "") {
-                    # 사용자 지정 계정 사용 시 Windows 계정 정책 따름
-                    $commandOutput += "  [INFO] 사용자 지정 계정 사용: Windows 계정 정책 적용`r`n"
-                }
-            }
-        }
-        $commandExecuted += "Get-ChildItem IIS:\AppPools; "
-    } catch {
-        $commandOutput += "`r`n[WARN] IIS Application Pool 확인 실패: $_`r`n"
-    }
-
-    # 3. IIS Manager 사용자 확인 (IIS 7.0+)
-    try {
-        $iisManagerUsers = Get-WebConfiguration -Filter "/system.ftpServer/security/authorization" -PSPath "MACHINE/WEBROOT/APPHOST" -ErrorAction SilentlyContinue
-        # IIS Manager Users는 레지스트리 또는 Administration.config 파일에 저장
-        $adminConfig = "$env:WINDIR\System32\inetsrv\config\administration.config"
-        if (Test-Path $adminConfig) {
-            $commandOutput += "`r`n=== IIS Manager Users Configuration ===`r`n"
-            $adminConfigContent = Get-Content $adminConfig | Select-String -Pattern "credentials" -Context 0,10
-            if ($adminConfigContent) {
-                $commandOutput += $adminConfigContent | Out-String
-                $commandOutput += "  [INFO] IIS Manager 사용자는 administration.config 파일에 암호화되어 저장됩니다.`r`n"
-            } else {
-                $commandOutput += "  [양호] IIS Manager 사용자가 구성되지 않았습니다.`r`n"
-            }
-        }
-        $commandExecuted += "Get-Content $env:WINDIR\System32\inetsrv\config\administration.config; "
-    } catch {
-        $commandOutput += "`r`n[WARN] IIS Manager 사용자 확인 실패: $_`r`n"
-    }
-
-    # 최종 판정
-    if ($hasVulnerablePassword) {
-        $finalResult = "VULNERABLE"
-        $summary = "Windows 비밀번호 정책이 취약합니다. 비밀번호 복잡도 요구사항을 활성화하고 최소 길이를 8자 이상으로 설정하세요."
-        $status = "취약"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "Windows 비밀번호 정책이 적절하게 설정되어 있습니다. IIS는 Windows 계정 정책을 따릅니다."
-        $status = "양호"
-    }
-
-    $commandExecuted = $commandExecuted.TrimEnd('; ')
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: IIS 비밀번호 정책 확인 중 오류 발생. 수동으로 확인하세요: 1) Windows 계정 정책 (net accounts) 2) IIS Manager 사용자 3) Application Pool Identity"
-    $status = "수동진단"
-    $commandExecuted = "N/A"
-    $commandOutput = "진단 실패: $_"
 }
 
 # ============================================================================

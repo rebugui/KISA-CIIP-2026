@@ -43,7 +43,7 @@ diagnose() {
     diagnosis_result="GOOD"
     local inspection_summary="root 계정 원격 접속 제한 설정이 적절합니다."
     local command_result=""
-    local command_executed="systemctl is-active sshd; grep -i 'PermitRootLogin' /etc/ssh/sshd_config"
+    local command_executed="systemctl 및 /proc에서 SSH 서비스·소켓 확인; sshd -T -f /etc/ssh/sshd_config; Telnet 서비스·프로세스 및 TCP 23 수신 프로세스 확인"
 
     local newline=$'\n'
 
@@ -52,18 +52,28 @@ diagnose() {
     # ==========================================================================
     local ssh_active=false
     local telnet_active=false
+    local process_file process_name
 
     # SSH 서비스 확인
-    if systemctl is-active --quiet sshd 2>/dev/null; then
+    if systemctl is-active --quiet sshd.service ssh.service sshd.socket ssh.socket 2>/dev/null; then
         ssh_active=true
-    elif ps aux 2>/dev/null | grep -E "[s]shd" >/dev/null 2>&1; then
-        ssh_active=true
+    else
+        for process_file in /proc/[0-9]*/comm; do
+            if { IFS= read -r process_name < "$process_file"; } 2>/dev/null &&
+                [[ "$process_name" == sshd ]]; then
+                ssh_active=true
+                break
+            fi
+        done
     fi
 
     # Telnet 서비스 확인
-    if systemctl is-active --quiet telnetd 2>/dev/null || systemctl is-active --quiet xinetd 2>/dev/null; then
+    if systemctl is-active --quiet telnetd.service telnet.socket 2>/dev/null; then
         telnet_active=true
     elif ps aux 2>/dev/null | grep -E "in\.telnetd|telnetd" | grep -v grep >/dev/null 2>&1; then
+        telnet_active=true
+    elif ss -H -ltnp 'sport = :23' 2>/dev/null |
+        grep -E 'users:.*\("(inetd|xinetd|telnetd|in\.telnetd)",' >/dev/null; then
         telnet_active=true
     fi
 
@@ -85,71 +95,63 @@ diagnose() {
     # 3. 서비스 실행 중인 경우 상세 진단
     # ==========================================================================
     local ssh_secure=true
+    local ssh_review=false
     local telnet_secure=true
+    local telnet_review=false
     local details=""
 
     # --- SSH 진단 ---
     if [ "$ssh_active" = true ]; then
-        local sshd_config="/etc/ssh/sshd_config"
-        if [ -f "$sshd_config" ]; then
-            local ssh_val=$(grep -i "^PermitRootLogin" "$sshd_config" 2>/dev/null | awk '{print $2}' | head -1 || true)
-            if [ -z "$ssh_val" ]; then
-                # 설정 라인이 없으면 주석이나 미설정 → 기본값 확인 필요
-                ssh_secure=false
-                details="${details}[SSH] PermitRootLogin 미설정 (기본값). "
-            else
-                case "$ssh_val" in
-                    no|prohibit-password|without-password)
-                        details="${details}[SSH] PermitRootLogin=${ssh_val} (양호). "
-                        ;;
-                    yes)
-                        ssh_secure=false
-                        details="${details}[SSH] PermitRootLogin=yes (취약). "
-                        ;;
-                    *)
-                        ssh_secure=false
-                        details="${details}[SSH] PermitRootLogin=${ssh_val} (확인필요). "
-                        ;;
-                esac
-            fi
+        local sshd_config="/etc/ssh/sshd_config" ssh_effective ssh_val ssh_scoped_config
+        if ! ssh_effective=$(sshd -T -f "$sshd_config" 2>/dev/null); then
+            ssh_review=true
+            details="[SSH] 유효 설정 조회 불가. "
+        elif ! ssh_scoped_config=$(awk '
+            tolower($0) ~ /^[[:space:]]*(include|match)([[:space:]=]|$)/ { scoped=1 }
+            END { print scoped+0 }
+        ' "$sshd_config" 2>/dev/null) || [[ "$ssh_scoped_config" != 0 ]]; then
+            ssh_review=true
+            details="[SSH] Include·Match 적용 범위 및 접속 조건별 root 접속 정책 확인 필요. "
         else
-            # sshd_config 파일 자체가 없음 → MANUAL 처리
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            inspection_summary="SSH 설정 파일(${sshd_config})이 없습니다."
-            command_result="[SSH] 설정 파일 없음"
-            save_dual_result \
-                "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-                "${inspection_summary}" "${command_result}" "${command_executed}" \
-                "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-                "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            verify_result_saved "${ITEM_ID}"
-            return 0
+            ssh_val=$(awk '$1 == "permitrootlogin" { print $2; exit }' <<< "$ssh_effective")
+            case "$ssh_val" in
+                no)
+                    details="[SSH] PermitRootLogin=no (양호). "
+                    ;;
+                yes|prohibit-password|without-password|forced-commands-only)
+                    ssh_secure=false
+                    details="[SSH] PermitRootLogin=${ssh_val} (취약). "
+                    ;;
+                *)
+                    ssh_review=true
+                    details="[SSH] 유효 PermitRootLogin 값 확인 필요. "
+                    ;;
+            esac
         fi
     fi
 
     # --- Telnet 진단 ---
     if [ "$telnet_active" = true ]; then
-        local securetty_pts=$(grep -E "^pts/" /etc/securetty 2>/dev/null || true)
-        if [ -n "$securetty_pts" ]; then
+        if grep -Eq '^[[:space:]]*pts/' /etc/securetty 2>/dev/null; then
             telnet_secure=false
             details="${details}[Telnet] /etc/securetty에 pts 설정 존재 (취약). "
         else
-            details="${details}[Telnet] /etc/securetty에 pts 설정 없음 (양호). "
+            telnet_review=true
+            details="${details}[Telnet] /etc/securetty 및 실제 로그인 PAM 정책의 root 차단 여부 확인 필요. "
         fi
     fi
 
     # ==========================================================================
     # 4. 종합 판정
     # ==========================================================================
-    if [ "$ssh_secure" = true ] && [ "$telnet_secure" = true ]; then
-        status="양호"
-        diagnosis_result="GOOD"
-        inspection_summary="root 계정 원격 접속 제한 적절 (${details})"
-    else
+    if [[ "$ssh_secure" == false || "$telnet_secure" == false ]]; then
         status="취약"
         diagnosis_result="VULNERABLE"
         inspection_summary="root 계정 원격 접속 제한 미설정 또는 부적절 (${details})"
+    elif [[ "$ssh_review" == true || "$telnet_review" == true ]]; then
+        status="수동진단"
+        diagnosis_result="MANUAL"
+        inspection_summary="접속 조건에 적용되는 root 계정 원격 접속 제한을 확인하세요."
     fi
 
     command_result="${details}"

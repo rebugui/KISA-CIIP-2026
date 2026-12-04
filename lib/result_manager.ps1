@@ -794,6 +794,50 @@ ${commandResult}
     }
 }
 
+# Accept exactly one result from a child check's success stream.
+function Get-RunallCheckResult {
+    param([string]$Path, [string]$ItemId, [string[]]$CheckArguments = @())
+
+    $reason = "스크립트 누락"
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        $reason = "스크립트 실행 실패"
+        try {
+            $output = @(& $Path @CheckArguments 2>&1)
+            if ($?) {
+                $reason = "결과 JSON 누락, 중복 또는 항목 불일치"
+                $parsed = @(
+                    foreach ($entry in $output) {
+                        if ($entry -isnot [string] -or -not $entry.TrimStart().StartsWith("{")) { continue }
+                        try { $entry | ConvertFrom-Json -ErrorAction Stop } catch { continue }
+                    }
+                )
+                if ($parsed.Count -eq 1 -and $parsed[0].item_id -ceq $ItemId -and
+                    $parsed[0].final_result -cin @("GOOD", "VULNERABLE", "MANUAL", "N/A")) {
+                    $record = $parsed[0]
+                    $expectedStatus = @{
+                        GOOD = "양호"
+                        VULNERABLE = "취약"
+                        MANUAL = "수동진단"
+                        "N/A" = "N/A"
+                    }[$record.final_result]
+                    if (-not $record.PSObject.Properties["inspection"] -or
+                        $record.inspection.status -ceq $expectedStatus) {
+                        return $record
+                    }
+                    $reason = "inspection.status와 final_result 불일치"
+                }
+            }
+        }
+        catch { }
+    }
+    return @{
+        item_id = $ItemId
+        item_name = $ItemId
+        final_result = "ERROR"
+        inspection = @{ summary = $reason }
+    }
+}
+
 # 통합 결과 파일 생성 (최종 JSON + 텍스트 푸터)
 # 사용법: New-RunallAggregatedResults -Category $Category -Platform $Platform -ScriptDir $ScriptDir -TotalItems $totalItems -ResultsJson $resultsJsonArray
 function New-RunallAggregatedResults {
@@ -842,12 +886,14 @@ function New-RunallAggregatedResults {
     $goodItemsArray = @()       # 양호 (GOOD)
     $vulnItemsArray = @()       # 취약 (VULNERABLE)
     $manualItemsArray = @()      # 수동진단 (MANUAL)
-    $errorItemsArray = @()       # 진단 실패/N/A
+    $naItemsArray = @()          # 해당 없음 (N/A)
+    $errorItemsArray = @()       # 진단 실패
+    $executionErrors = @()
     $resultsJsonArray = @()
 
     foreach ($jsonObj in $ResultsJson) {
         try {
-            $parsed = $jsonObj | ConvertFrom-Json
+            $parsed = $jsonObj | ConvertFrom-Json -ErrorAction Stop
             $resultsJsonArray += $parsed
 
             # final_result에 따라 분류
@@ -861,13 +907,21 @@ function New-RunallAggregatedResults {
                 "MANUAL" {
                     $manualItemsArray += $parsed.item_id
                 }
+                "N/A" {
+                    $naItemsArray += $parsed.item_id
+                }
                 default {
                     $errorItemsArray += $parsed.item_id
+                    $reason = $parsed.inspection.summary
+                    if ([string]::IsNullOrWhiteSpace($reason)) { $reason = "진단 결과 오류" }
+                    $executionErrors += @{ item_id = $parsed.item_id; reason = $reason }
                 }
             }
         }
         catch {
-            Write-Warning "JSON 파싱 실패: $_"
+            $errorItemsArray += "잘못된 JSON 결과"
+            $executionErrors += @{ item_id = $null; reason = "잘못된 JSON 결과" }
+            Write-Warning "결과 JSON을 해석할 수 없습니다."
         }
     }
 
@@ -875,7 +929,7 @@ function New-RunallAggregatedResults {
     $vulnCount = $vulnItemsArray.Count
     $manualCount = $manualItemsArray.Count
     $errorCount = $errorItemsArray.Count
-    $totalCount = $goodCount + $vulnCount + $manualCount + $errorCount
+    $naCount = $naItemsArray.Count
 
     # 통계를 텍스트 파일에 append
     if ($Script:TXT_FILE -and (Test-Path $Script:TXT_FILE)) {
@@ -886,7 +940,8 @@ function New-RunallAggregatedResults {
 총 항목: ${TotalItems}
 양호: ${goodCount}
 취약: ${vulnCount}
-N/A: ${errorCount}
+해당 없음: ${naCount}
+진단 실패: ${errorCount}
 수동: ${manualCount}
 양호율: ${goodRate}%
 
@@ -906,7 +961,12 @@ $($vulnItemsArray -join "`n")
 $($manualItemsArray -join "`n")
 
 -----------------------------------------------------------------
-진단 실패/N/A 항목 (${errorCount}개)
+해당 없음 항목 (${naCount}개)
+-----------------------------------------------------------------
+$($naItemsArray -join "`n")
+
+-----------------------------------------------------------------
+진단 실패 항목 (${errorCount}개)
 -----------------------------------------------------------------
 $($errorItemsArray -join "`n")
 
@@ -933,11 +993,14 @@ $($errorItemsArray -join "`n")
     $jsonContent = @{
         category = $Category
         platform = $Platform
+        runtime = "ps1"
         total_items = $TotalItems
         good_items = $goodCount
         vulnerable_items = $vulnCount
         manual_items = $manualCount
+        not_applicable_items = $naCount
         error_items = $errorCount
+        execution_errors = $executionErrors
         timestamp = (Get-Date).ToString("o")
         hostname = $hostname
         items = $resultsJsonArray

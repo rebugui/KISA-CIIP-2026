@@ -34,34 +34,72 @@ GUIDELINE_PURPOSE="시스템에 불필요한 그룹이 존재하는지 점검하
 GUIDELINE_THREAT="계정이 존재하지 않거나 불필요한 그룹이 존재하는 경우, 해당 그룹의 소유로 설정된 파일을 통한 권한 남용 또는 의도치 않은 권한 부여, 보안 감사 및 관리의 어려움 등의 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="시스템 관리나 운용에 불필요한 그룹이 제거된 경우"
 GUIDELINE_CRITERIA_BAD="시스템 관리나 운용에 불필요한 그룹이 존재하는 경우"
-GUIDELINE_REMEDIATION="불필요한 그룹이 존재하는 경우 관리자와 검토하여 제거하도록 설정 ※ /etc/group 파일과/etc/passwd 파일을 비교하여 점검하기를 권고함"
+GUIDELINE_REMEDIATION="불필요한 그룹이 존재하는 경우 관리자와 검토하여 제거하도록 설정 ※ /etc/group 파일과 /etc/passwd 파일을 비교하여 점검하기를 권고 함"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="불필요한 그룹이 발견되지 않았습니다."
-    local command_result=""
-    local command_executed="cat /etc/group | cut -d: -f3"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="로컬 계정과 그룹을 조회할 수 없습니다."
+    local command_result="" counts
+    local command_executed="/etc/passwd 기본 GID 및 /etc/group 보조 구성원 대조"
 
-    # 1. 실제 데이터 추출: /etc/group에서 사용자가 배정되지 않은 그룹 확인
-    local ghost_groups=""
-    while IFS=: read -r gname gpass gid gmembers; do
-        if [ "$gid" -ge 1000 ]; then # 일반 사용자 그룹 범위 대상
-            if ! grep -q ":${gid}:" /etc/passwd && [ -z "$gmembers" ]; then
-                ghost_groups+="${gname}(${gid}) "
-            fi
-        fi
-    done < /etc/group
-
-    # 2. 판정 로직
-    if [ -n "$ghost_groups" ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="계정이 존재하지 않는 그룹이 발견되었습니다."
+    if counts="$(awk -F: '
+        FILENAME == ARGV[1] {
+            if (NF != 7 || $1 == "" || $4 !~ /^[0-9]+$/) { invalid++; next }
+            accounts[$1]=1
+            primary[$4+0]=1
+            next
+        }
+        NF != 4 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid++; next }
+        {
+            groups++
+            if ($3+0 in primary) next
+            n=split($4, members, ",")
+            for (i=1; i<=n; i++) if (members[i] in accounts) next
+            candidates++
+        }
+        END { if (invalid || !groups) exit 1; printf "%d:%d", groups, candidates }
+    ' /etc/passwd /etc/group 2>/dev/null)" &&
+       [[ "$counts" =~ ^([0-9]+):([0-9]+)$ ]]; then
+        command_result="로컬 그룹 ${BASH_REMATCH[1]}개, 로컬 기본·보조 구성원 미확인 ${BASH_REMATCH[2]}개"
+        inspection_summary="구성원이 확인되지 않은 그룹의 서비스 사용 여부, 파일 소유권 및 외부 계정 연결을 기관 기준과 대조하세요."
     fi
 
-    # 3. command_result에 실제 데이터 기록
-    command_result="발견된 그룹: [ ${ghost_groups:-없음} ]"
+    local approved="${CIIP_UNIX_APPROVED_LOCAL_GROUPS:-}" comparison
+    if [[ -n "$approved" ]]; then
+        [[ "$approved" == /* ]] || approved="$PWD/$approved"
+        if [[ -f "$approved" && -r "$approved" ]] &&
+           comparison="$(awk -F: '
+                FILENAME == ARGV[1] {
+                    sub(/\r$/, "")
+                    if ($0 == "") next
+                    if ($0 ~ /[[:space:]:]/) invalid++
+                    else { approved[$0]=1; entries++ }
+                    next
+                }
+                NF != 4 || $1 == "" || $3 !~ /^[0-9]+$/ || seen[$1]++ { invalid++; next }
+                { groups++; if (!($1 in approved)) missing++ }
+                END {
+                    if (invalid || !groups || !entries) exit 1
+                    printf "%d:%d", groups, missing
+                }
+           ' "$approved" /etc/group 2>/dev/null)" &&
+           [[ "$comparison" =~ ^([0-9]+):([0-9]+)$ ]]; then
+            local total="${BASH_REMATCH[1]}" missing="${BASH_REMATCH[2]}"
+            command_result+=" / 승인 목록과 대조한 로컬 그룹 ${total}개, 미승인 ${missing}개"
+            if (( missing )); then
+                diagnosis_result="VULNERABLE"
+                status="취약"
+                inspection_summary="기관의 승인 목록에 없는 로컬 그룹이 있습니다."
+            else
+                diagnosis_result="GOOD"
+                status="양호"
+                inspection_summary="모든 로컬 그룹이 기관의 승인 목록에 포함되어 있습니다."
+            fi
+        else
+            inspection_summary="승인 목록 또는 로컬 그룹 파일을 확인할 수 없습니다. 승인 그룹명을 한 줄에 하나씩 지정하세요."
+        fi
+    fi
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

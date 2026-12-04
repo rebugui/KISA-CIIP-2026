@@ -23,11 +23,8 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/apache_config_inventory.sh"
 
 ITEM_ID="WEB-10"
 ITEM_NAME="불필요한프록시설정제한"
@@ -40,125 +37,24 @@ GUIDELINE_CRITERIA_BAD="불필요한 Proxy 설정을 제한하지 않은 경우"
 GUIDELINE_REMEDIATION="불필요한 Proxy 설정 존재 여부 점검 및 제한 설정"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local proxy_settings=""
-    local proxy_count=0
-
-    # Apache 프로세스 확인
-        # Process check
-    if command -v pgrep >/dev/null; then
-        if ! pgrep -x "httpd" > /dev/null && ! pgrep -x "apache2" > /dev/null; then
-            diagnosis_result="N/A"
-            status="N/A"
-            inspection_summary="Apache 웹 서버가 실행 중이 아닙니다."
-            command_result="Apache process not found"
-            command_executed="pgrep -x httpd; pgrep -x apache2"
-            # Run-all 모드 확인
-
-            # Run-all 모드 확인
-            save_dual_result \
-                "${ITEM_ID}" \
-                "${ITEM_NAME}" \
-                "${status}" \
-                "${diagnosis_result}" \
-                "${inspection_summary}" \
-                "${command_result}" \
-                "${command_executed}" \
-                "${GUIDELINE_PURPOSE}" \
-                "${GUIDELINE_THREAT}" \
-                "${GUIDELINE_CRITERIA_GOOD}" \
-                "${GUIDELINE_CRITERIA_BAD}" \
-                "${GUIDELINE_REMEDIATION}"
-
-            # 결과 저장 확인
-            verify_result_saved "${ITEM_ID}"
-
-            return 0
-        fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
-    fi
-
-    local apache_conf_locations=(
-        "/etc/apache2/apache2.conf"
-        "/etc/httpd/conf/httpd.conf"
-        "/usr/local/apache2/conf/httpd.conf"
-        "/etc/apache2/sites-enabled/*.conf"
-        "/etc/httpd/conf.d/*.conf"
-    )
-
-    # Apache 설정 파일에서 Proxy 지시어 확인
-    for conf_pattern in "${apache_conf_locations[@]}"; do
-        for conf_file in $conf_pattern; do
-            if [ -f "${conf_file}" ]; then
-                # ProxyPass, ProxyPassReverse, ProxyRequests 지시어 확인 (주석 제외)
-                local found_proxy=$(grep -E "^\s*(ProxyPass|ProxyPassReverse|ProxyRequests)" "${conf_file}" 2>/dev/null | grep -v "^\s*#" || true)
-                if [ -n "${found_proxy}" ]; then
-                    proxy_settings="${proxy_settings}"$'\n'"${found_proxy}"
-                    proxy_count=$((proxy_count + 1))
-                fi
-            fi
-        done
-    done
-
-    command_executed="grep -E '^\s*(ProxyPass|ProxyPassReverse|ProxyRequests)' /etc/apache2/apache2.conf /etc/httpd/conf/httpd.conf /etc/apache2/sites-enabled/*.conf 2>/dev/null | grep -v '^\s*#'"
-
-    if [ ${proxy_count} -eq 0 ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="불필요한 Proxy 설정이 발견되지 않았습니다. (보안 권고사항 준수)"
-        command_result="No proxy settings found"
-    else
-        # ProxyRequests On인 경우 취약
-        if echo "${proxy_settings}" | grep -iq "ProxyRequests.*On"; then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="ProxyRequests On 설정이 발견되었습니다. Forward Proxy 활성화로 인한 보안 위험."
-            command_result="${proxy_settings}"
+    local count
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="실제 Apache 주 설정과 포함 파일을 확인하세요."
+    local proxy_pattern='^[[:blank:]]*(proxypass(match|reverse)?|proxyremote(match)?|balancermember)[[:blank:]]|^[[:blank:]]*proxyrequests[[:blank:]]+"?on([[:blank:]"]|$)|^[[:blank:]]*sethandler[[:blank:]]+"?proxy:|^[[:blank:]]*rewriterule[[:blank:]].*[[][[:blank:]]*([^]]*,[[:blank:]]*)?(p|proxy)[[:blank:]]*(,|[]])'
+    if count="$(scan_apache_directives "$proxy_pattern")"; then
+        evidence="프록시 지시자 ${count}건"
+        if (( count )); then
+            summary="프록시 설정의 적용 범위와 업무 필요성을 검토하세요."
         else
-            # ProxyPass/ProxyPassReverse만 있는 경우 (Reverse Proxy)
-            diagnosis_result="GOOD"
+            result="GOOD"
             status="양호"
-            inspection_summary="Reverse Proxy 설정만 존재합니다 (${proxy_count}개). Forward Proxy는 비활성화되어 있습니다."
-            command_result="${proxy_settings}"
+            summary="Apache 주 설정과 포함 파일에서 프록시 지시자를 찾지 못했습니다."
         fi
     fi
-
-    # Run-all 모드 확인
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    # 결과 저장 확인
-    verify_result_saved "${ITEM_ID}"
-
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "Apache DUMP_INCLUDES and proxy directive inventory" "$GUIDELINE_PURPOSE" \
+        "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

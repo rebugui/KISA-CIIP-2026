@@ -31,127 +31,30 @@ SEVERITY="(중)"
 
 GUIDELINE_PURPOSE="SNMP 서비스의 Community String의 복잡성 설정을 통해 비인가자의 비밀번호 추측 공격에 대비하기 위함"
 GUIDELINE_THREAT="Community String에 복잡성 설정이 되어 있지 않을 경우, 비인가자가 비밀번호 추측 공격을 통해 계정 탈취 시 환경 설정 파일 열람 및 수정, 각종 정보 수집, 관리자 권한 획득 등 다양한 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="SNMP Community String 기본값인 'public', 'private'이 아닌 영문자, 숫자 포함 10자리 이상 또는 영문자, 숫자, 특수문자 포함 8자리 이상인 경우"
-GUIDELINE_CRITERIA_BAD="아래의 내용 중 하나라도 해당되는 경우 1. SNMP Community String 기본값인 'public', 'private'일 경우 2. 영문자, 숫자 포함 10자리 미만인 경우 3. 영문자, 숫자, 특수문자 포함 8자리 미만인 경우"
-GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 SNMP 서비스 사용 시 Community String 기본값이 아닌 복잡한 값으로 설정"
+GUIDELINE_CRITERIA_GOOD="SNMP Community String 기본값인 'public', 'private'이 아닌 영문자, 숫자 포함 10 자리 이상 또는 영문자, 숫자, 특수 문자 포함 8 자리 이상인 경우 ※ SNMPv3의 경우 별도 인증 기능을 사용하고, 해당 비밀번호가 복잡 도를 만족하는 경우 양호"
+GUIDELINE_CRITERIA_BAD="아래의 내용 중 하나라도 해당되는 경우 1. SNMP Community String 기본값인'public', 'private'일 경우 2. 영문자, 숫자 포함 10 자리 미만인 경우 3. 영문자, 숫자, 특수 문자 포함 8 자리 미만인 경우"
+GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 SNMP 서비스 사용 시 SNMP Community String 기본값인 'public', 'private'이 아닌 영문자, 숫자 포함 10 자리 이상 또는 영문자, 숫자, 특수 문자 포함 8 자리 이상으로 설정"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="SNMP Community String 복잡성 설정이 적절합니다."
-    local command_result=""
-    local command_executed="grep -v '^#' /etc/snmp/snmpd.conf | grep -iE 'rocommunity|rwcommunity'"
-
-    local snmpd_conf="/etc/snmp/snmpd.conf"
-
-    # ==========================================================================
-    # 1. SNMP 서비스 실행 여부 확인
-    # ==========================================================================
-    local snmp_running=false
-    if systemctl is-active --quiet snmpd 2>/dev/null; then
-        snmp_running=true
-    elif ps aux 2>/dev/null | grep -E "snmpd" | grep -v grep >/dev/null 2>&1; then
-        snmp_running=true
-    fi
-
-    if [ "$snmp_running" = false ]; then
-        status="양호"
-        diagnosis_result="GOOD"
-        inspection_summary="SNMP 서비스가 비활성화되어 있습니다."
-        command_result="SNMP Service: [inactive]"
-
-        save_dual_result \
-            "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-            "${inspection_summary}" "${command_result}" "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # ==========================================================================
-    # 2. snmpd.conf 파일 확인
-    # ==========================================================================
-    if [ ! -f "$snmpd_conf" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="SNMP 서비스가 실행 중이나 설정 파일을 찾을 수 없습니다."
-        command_result="snmpd.conf 파일 없음"
-
-        save_dual_result \
-            "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-            "${inspection_summary}" "${command_result}" "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # ==========================================================================
-    # 3. Community String 복잡성 검증
-    # ==========================================================================
-    local issues=""
-    local community_lines=$(grep -v "^#" "$snmpd_conf" 2>/dev/null | grep -iE "^(rocommunity|rcommunity|rwcommunity|community)" || true)
-
-    if [ -z "$community_lines" ]; then
-        # SNMPv3만 사용하거나 community 설정 없음
-        local v3_lines=$(grep -v "^#" "$snmpd_conf" 2>/dev/null | grep -iE "createUser|rouser|rwuser" || true)
-        if [ -n "$v3_lines" ]; then
-            inspection_summary="SNMPv3 인증 모드 사용 중 (Community String 미사용)."
-            command_result="SNMPv3 설정 감지됨"
-        else
-            inspection_summary="Community String 설정이 없습니다."
-            command_result="Community String: [none]"
-        fi
-    else
-        while IFS= read -r line; do
-            # community string 값 추출 (두 번째 필드)
-            local comm_string=$(echo "$line" | awk '{print $2}' | head -1)
-
-            if [ -z "$comm_string" ]; then
-                continue
-            fi
-
-            # 기본값 검사
-            if [ "$comm_string" = "public" ] || [ "$comm_string" = "private" ]; then
-                issues="${issues}[${comm_string}] 기본 Community String 사용. "
-                continue
-            fi
-
-            # 복잡성 검증
-            local has_alpha=$(echo "$comm_string" | grep -cE '[a-zA-Z]' || echo 0)
-            local has_digit=$(echo "$comm_string" | grep -cE '[0-9]' || echo 0)
-            local has_special=$(echo "$comm_string" | grep -cE '[^a-zA-Z0-9]' || echo 0)
-            local length=${#comm_string}
-
-            # 영문+숫자 10자리 이상 또는 영문+숫자+특수 8자리 이상
-            local complex_enough=false
-            if [ "$has_alpha" -gt 0 ] && [ "$has_digit" -gt 0 ] && [ "$length" -ge 10 ] && [ "$has_special" -eq 0 ]; then
-                complex_enough=true
-            fi
-            if [ "$has_alpha" -gt 0 ] && [ "$has_digit" -gt 0 ] && [ "$has_special" -gt 0 ] && [ "$length" -ge 8 ]; then
-                complex_enough=true
-            fi
-
-            if [ "$complex_enough" = false ]; then
-                issues="${issues}[${comm_string}] 복잡성 부족 (길이:${length}, 영문:${has_alpha}, 숫자:${has_digit}, 특수:${has_special}). "
-            fi
-        done <<< "$community_lines"
-
-        if [ -n "$issues" ]; then
-            status="취약"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실제 SNMP 에이전트의 구성 범위와 인증 정책을 확인하세요."
+    local command_result="" command_executed="Net-SNMP의 기본 설정에서 community 필드의 복잡성만 집계"
+    local counts
+    if counts="$(LC_ALL=C awk -v dialect=net -f "${LIB_DIR}/snmp_community_policy.awk" /etc/snmp/snmpd.conf 2>/dev/null)" &&
+       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        local checked="${BASH_REMATCH[1]}" weak="${BASH_REMATCH[2]}" unresolved="${BASH_REMATCH[3]}"
+        command_result="SNMP community 확인 ${checked}건, 복잡성 기준 미충족 ${weak}건, 추가 확인 ${unresolved}건"
+        if (( weak > 0 )); then
             diagnosis_result="VULNERABLE"
-            inspection_summary="Community String 복잡성 기준 미달: ${issues}"
-            command_result="${issues}"
-        else
-            inspection_summary="모든 Community String이 복잡성 기준을 만족합니다."
-            command_result="Community Strings: [복잡성 검증 통과]"
+            status="취약"
+            inspection_summary="기본 SNMP 설정에 복잡성 기준을 충족하지 않는 community가 있습니다."
+        elif (( checked > 0 && unresolved == 0 )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="기본 설정에서 확인한 community가 복잡성 기준을 충족합니다."
         fi
     fi
-
-    command_result=$(echo "$command_result" | tr -d '\n\r')
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

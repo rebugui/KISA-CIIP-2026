@@ -47,97 +47,59 @@ GUIDELINE_REMEDIATION="사용자별 홈 디렉토리 소유주를 해당 계정�
 
 # 진단 수행
 diagnose() {
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="로컬 로그인 계정의 홈 디렉터리 권한을 모두 확인할 수 없습니다."
+    local command_result="" command_executed="/etc/passwd의 로그인 계정과 홈 디렉터리 UID·권한 대조"
+    local uid_min uid home shell metadata owner mode permissions listing checked=0 violations=0 unknown=0
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /etc/passwd에서 사용자 홈 디렉토리 확인 후 소유자 및 권한 점검
-
-    local insecure_homedirs=""
-    local total_users=0
-    local checked_users=0
-    local system_gid_threshold=1000
-    local raw_stat_output=""
-
-    # /etc/passwd 파일 파싱
-    while IFS=: read -r username password uid gid gecos home shell; do
-        ((total_users++)) || true
-
-        # 시스템 계정 제외 (UID >= 1000인 일반 사용자만 확인)
-        if [ "$uid" -lt "$system_gid_threshold" ]; then
-            continue
-        fi
-
-        # 로그인 쉘이 없는 계정 제외 (/bin/false, /sbin/nologin)
-        if [ "$shell" = "/bin/false" ] || [ "$shell" = "/sbin/nologin" ]; then
-            continue
-        fi
-
-        ((checked_users++)) || true
-
-        # 홈 디렉토리 존재 확인
-        if [ ! -d "$home" ]; then
-            continue
-        fi
-
-        # 홈 디렉토리 소유자 확인
-        local owner=$(stat -c "%U" "$home" 2>/dev/null || echo "unknown")
-        local perms=$(stat -c "%a" "$home" 2>/dev/null || echo "000")
-
-        # stat 결과 누적
-        raw_stat_output="${raw_stat_output}${home}: owner=${owner}, perms=${perms}"$'\n'
-
-        # 타사용자 쓰기 권한 확인 (others의 write 권한)
-        local has_others_write=false
-        if [[ "$perms" =~ [0-9][0-9][2367]$ ]]; then
-            has_others_write=true
-        fi
-
-        # 보안 판정: 소유자가 해당 사용자가 아니거나, 타사용자 쓰기 권한이 있는 경우
-        if [ "$owner" != "$username" ] || [ "$has_others_write" = true ]; then
-            local reason=""
-            if [ "$owner" != "$username" ]; then
-                reason="소유자: ${owner}"
+    uid_min="$(awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
+    uid_min="${uid_min:-1000}"
+    if [[ -r /etc/passwd ]]; then
+        while IFS=: read -r _ _ uid _ _ home shell; do
+            case "${shell##*/}" in false|nologin|null) continue ;; esac
+            if [[ ! "$uid" =~ ^[0-9]+$ ]]; then
+                unknown=$((unknown + 1))
+                continue
             fi
-            if [ "$has_others_write" = true ]; then
-                if [ -n "$reason" ]; then
-                    reason="${reason}, "
+            if (( 10#$uid != 0 && 10#$uid < 10#$uid_min )); then
+                continue
+            fi
+            if [[ "$home" != /* || ! -d "$home" ]] ||
+               ! metadata="$(stat -Lc '%u:%a' -- "$home" 2>/dev/null)" ||
+               [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
+                unknown=$((unknown + 1))
+                continue
+            fi
+            owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}"
+            checked=$((checked + 1))
+            if (( 10#$owner != 10#$uid || (8#$mode & 0002) != 0 )); then
+                violations=$((violations + 1))
+            elif (( (8#$mode & 0020) != 0 )); then
+                unknown=$((unknown + 1))
+            elif listing="$(LC_ALL=C ls -Ld -- "$home" 2>/dev/null)"; then
+                read -r permissions _ <<< "$listing"
+                if [[ "$permissions" == *+ ]]; then
+                    unknown=$((unknown + 1))
                 fi
-                reason="${reason}타사용자쓰기권한있음"
+            else
+                unknown=$((unknown + 1))
             fi
-            insecure_homedirs="${insecure_homedirs}${username}(${home}: ${reason}), "
+        done </etc/passwd
+        command_result="root 및 UID_MIN 이상 로그인 계정 홈 ${checked}건, 소유권·권한 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"
+        if (( violations > 0 )); then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="해당 계정 소유가 아니거나 기타 사용자 쓰기가 허용된 홈 디렉터리가 있습니다."
+        elif (( checked > 0 && unknown == 0 )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="확인한 로컬 로그인 계정의 홈 디렉터리 소유권과 기타 사용자 쓰기 권한이 기준을 충족합니다."
+        elif (( unknown > 0 )); then
+            inspection_summary="누락된 홈 디렉터리, 그룹 쓰기 권한 및 확장 ACL에서 다른 사용자의 쓰기 가능 여부를 확인하세요."
         fi
-    done < /etc/passwd || true
-
-    command_executed="while IFS=: read -r user pw uid gid gecos home shell; do stat -c '%U %a' \"\$home\" 2>/dev/null; done < /etc/passwd" || true
-
-    # 최종 판정
-    if [ -z "$insecure_homedirs" ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="모든 사용자의 홈 디렉토리가 적절하게 설정되어 있습니다. (확인된 사용자: ${checked_users}명, 시스템 계정 제외)"
-        command_result="[stat -c '%U %a' outputs for UID>=1000 users]"$'\n'"${raw_stat_output}"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="일부 사용자의 홈 디렉토리 권한 또는 소유자가 부적절합니다: ${insecure_homedirs%, }. 홈 디렉토리 소유자를 해당 계정으로 변경하고 타사용자 쓰기 권한을 제거하세요: chown <user> <home> && chmod o-w <home>"
-        command_result="[stat -c '%U %a' outputs for UID>=1000 users]"$'\n'"${raw_stat_output}"
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

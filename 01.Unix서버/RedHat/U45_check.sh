@@ -105,9 +105,9 @@ diagnose() {
 
     # 최종 판정
     if [ "$mail_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="메일 서비스 미설치됨"
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="기본 명령과 서비스 조회에서 메일 서버를 확인하지 못했습니다. 실제 사용 여부를 확인하세요."
         local cmd_check=$(command -v sendmail postconf exim 2>&1 || echo "No mail commands found")
         local svc_check=$(systemctl is-active --quiet sendmail 2>/dev/null && echo "Sendmail: active" || echo "Sendmail: inactive"; systemctl is-active --quiet postfix 2>/dev/null && echo "Postfix: active" || echo "Postfix: inactive"; systemctl is-active --quiet exim 2>/dev/null && echo "Exim: active" || echo "Exim: inactive")
         command_result="[Command: command -v sendmail postconf exim]${newline}${cmd_check}${newline}${newline}[Command: systemctl is-active mail services]${newline}${svc_check}"
@@ -118,6 +118,60 @@ diagnose() {
         inspection_summary="메일 서비스 설치됨 - 버전 확인 필요: 최신 보안 패치 적용 여부 수동 확인 권장"
         command_result="${mail_info}${newline}${newline}[Sendmail Command Output]${newline}${sendmail_cmd_output}${newline}${newline}[Postfix Command Output]${newline}${postconf_cmd_output}${newline}${newline}[Exim Command Output]${newline}${exim_cmd_output}${newline}${newline}[Service Status]${newline}Sendmail: ${sendmail_svc_output}${newline}Postfix: ${postfix_svc_output}${newline}Exim: ${exim_svc_output}"
         command_executed="sendmail -d0.4 -bv < /dev/null; postconf mail_version; exim --version; systemctl is-active --quiet sendmail postfix exim"
+    fi
+
+    local package version missing=0
+    local -A installed=() matched=([postfix]=0 [sendmail]=0 [exim]=0)
+    local approved="${CIIP_REDHAT_APPROVED_MTA_VERSIONS:-}"
+    local approval_available=false
+    if [[ -n "$approved" && -f "$approved" && -r "$approved" ]] &&
+       awk '
+           /^$/ { next }
+           /^(postfix|sendmail|exim)=[0-9]+:[0-9A-Za-z.+~_-]+$/ { valid++; next }
+           { invalid++ }
+           END { exit (invalid || !valid) }
+       ' "$approved"; then
+        approval_available=true
+    fi
+    for package in postfix sendmail exim; do
+        if version="$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' -- "$package" 2>/dev/null)" &&
+           [[ "$version" =~ ^[0-9A-Za-z.+:~_-]+$ ]]; then
+            installed["$package"]=1
+            command_result+="${newline}${package}=${version}"
+            if [[ "$approval_available" == true ]] && ! grep -Fxq -- "$package=$version" "$approved"; then
+                missing=$((missing + 1))
+            fi
+        fi
+    done
+    command_executed+="; rpm -q postfix/sendmail/exim"
+
+    if (( ${#installed[@]} > 0 )); then
+        local proc_dir executable
+        for proc_dir in /proc/[0-9]*; do
+            executable="$(readlink "$proc_dir/exe" 2>/dev/null)" || continue
+            case "$executable" in
+                /usr/libexec/postfix/master) package=postfix ;;
+                /usr/sbin/sendmail.sendmail) package=sendmail ;;
+                /usr/sbin/exim) package=exim ;;
+                *) continue ;;
+            esac
+            if [[ "${installed[$package]:-}" == 1 && "$proc_dir/exe" -ef "$executable" &&
+                  "$(rpm -qf --qf '%{NAME}' -- "$executable" 2>/dev/null)" == "$package" ]]; then
+                matched["$package"]=$((matched[$package] + 1))
+            fi
+        done
+        for package in postfix sendmail exim; do
+            [[ "${installed[$package]:-}" == 1 ]] || continue
+            command_result+="${newline}${package} RPM 실행 파일과 일치하는 프로세스 ${matched[$package]}개"
+        done
+        command_executed+="; /proc 실행 파일 및 메일 서버 RPM 소유권 확인"
+    fi
+
+    command_result+="${newline}승인 목록 사용 ${approval_available}, 불일치 ${missing}개"
+    if (( missing > 0 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="기관 승인 목록과 일치하지 않는 메일 서버 RPM 버전이 있습니다."
     fi
 
     save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"

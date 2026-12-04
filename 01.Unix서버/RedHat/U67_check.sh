@@ -34,7 +34,7 @@ SEVERITY="(중)"
 
 # 가이드라인 정보
 GUIDELINE_PURPOSE="로그 파일을 관리자만 제어할 수 있게하여 비인가자의 임의적인 파일 훼손 및 변조를 방지하기 위함"
-GUIDELINE_THREAT="로그에 대한 접근 통제가 미흡할 경우, 비인가자가 로그에서 정보를 획득하거나로 그 자체를 변조할 수 있는 위험이 존재함"
+GUIDELINE_THREAT="로그에 대한 접근 통제가 미흡할 경우, 비인가자가 로그에서 정보를 획득하거나 로그 자체를 변조할 수 있는 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="디렉터리 내 로그 파일의 소유자가 root이고, 권한이 644 이하인 경우"
 GUIDELINE_CRITERIA_BAD="디렉터리 내 로그 파일의 소유자가 root가 아니거나, 권한이 644를 초과하는 경우"
 GUIDELINE_REMEDIATION="디렉터리 내 로그 파일 소유자 및 권한 변경 설정"
@@ -44,106 +44,12 @@ GUIDELINE_REMEDIATION="디렉터리 내 로그 파일 소유자 및 권한 변�
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_log_permissions.sh"
+
 diagnose() {
+    local status inspection_summary command_result command_executed
+    audit_unix_log_permissions "/var/log"
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /var/log 디렉터리 소유자 및 권한 설정 확인
-
-    local log_dir="/var/log"
-    local is_secure=false
-    local details=""
-    local raw_output=""
-
-    # 디렉터리 존재 확인
-    if [ ! -d "$log_dir" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="/var/log 디렉터리가 존재하지 않습니다"
-        command_result="[Command: ls -ld /var/log]${newline}Directory not found"
-        command_executed="ls -ld /var/log"
-
-        save_dual_result \
-            "${ITEM_ID}" \
-            "${ITEM_NAME}" \
-            "${status}" \
-            "${diagnosis_result}" \
-            "${inspection_summary}" \
-            "${command_result}" \
-            "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" \
-            "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" \
-            "${GUIDELINE_REMEDIATION}"
-
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # Capture raw output for /var/log directory and files (RedHat uses stat)
-    raw_output=$(echo "=== /var/log Directory Info ===" && ls -ld /var/log 2>/dev/null && echo -e "\n=== Critical Log Files ===" && ls -la /var/log/syslog 2>/dev/null && echo -e "\n=== World-Writable Files ===" && find /var/log -type f -perm -o+w 2>/dev/null | head -5 || echo "None found")
-
-    # 권한 및 소유자 확인 (RedHat: stat -c 지원)
-    local dir_perms=$(stat -c "%a" "$log_dir" 2>/dev/null || echo "0000")
-    local dir_owner=$(stat -c "%U" "$log_dir" 2>/dev/null || echo "unknown")
-    local dir_group=$(stat -c "%G" "$log_dir" 2>/dev/null || echo "unknown")
-
-    details="디렉토리 권한: ${dir_perms}, 소유자: ${dir_owner}:${dir_group}"
-
-    # 디렉토리 소유자 확인
-    if [ "$dir_owner" != "root" ]; then
-        is_secure=false
-        details="${details} (디렉토리 소유자가 root가 아님)"
-    else
-        # 개별 로그 파일 소유자 및 권한 확인 (RedHat: stat -c 지원)
-        local vulnerable_files=""
-        for logfile in "$log_dir"/*; do
-            if [ -f "$logfile" ]; then
-                local f_owner=$(stat -c "%U" "$logfile" 2>/dev/null || echo "unknown")
-                local f_perms=$(stat -c "%a" "$logfile" 2>/dev/null || echo "0000")
-
-                # 소유자가 root가 아니거나 권한이 644 초과인 경우 취약
-                if [ "$f_owner" != "root" ] && [ "$f_owner" != "syslog" ]; then
-                    vulnerable_files="${vulnerable_files}$(basename "$logfile")(owner:${f_owner}) "
-                elif [ "$f_perms" -gt 644 ] 2>/dev/null; then
-                    vulnerable_files="${vulnerable_files}$(basename "$logfile")(perm:${f_perms}) "
-                fi
-            fi
-        done
-
-        if [ -z "$vulnerable_files" ]; then
-            is_secure=true
-        else
-            is_secure=false
-            details="${details}, 취약 파일: ${vulnerable_files}"
-        fi
-    fi
-
-    command_executed="stat -c '%a %U %G' /var/log && find /var/log -type f -exec stat -c '%a %U %n' {} \; 2>/dev/null | head -20"
-
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="/var/log 디렉터리 및 주요 로그 파일 설정이 양호합니다 (${details})"
-        command_result="${raw_output}"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="/var/log 설정 미흡 (${details})"
-        command_result="${raw_output}"
-    fi
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

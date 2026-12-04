@@ -22,14 +22,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
+source "${LIB_DIR}/mssql_catalog.sh"
 
-# Initialize MSSQL connection variables
-init_mssql_vars
 ITEM_ID="D-18"
 ITEM_NAME="응용프로그램또는DBA계정의Role이Public으로설정되지않도록조정"
 SEVERITY="상"
@@ -41,68 +36,30 @@ GUIDELINE_CRITERIA_GOOD="DBA 계정의 Role이 Public으로 설정되지 않은 
 GUIDELINE_CRITERIA_BAD="DBA 계정의 Role이 Public으로 설정된 경우"
 GUIDELINE_REMEDIATION="DBA 계정의 Role 설정에서 Public 그룹 권한 취소"
 
-# ============================================================================
-# 진단 함수
-# ============================================================================
-
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local database="${1:-${CIIP_MSSQL_DATABASE:-master}}" state evidence=""
+    local summary="선택한 데이터베이스에서 public의 개체 권한을 조회할 수 없습니다."
+    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D18:',
+            COUNT(CASE WHEN permission.class = 1 AND object.is_ms_shipped = 0 THEN 1 END), ':',
+            COUNT(CASE WHEN permission.class = 3 THEN 1 END), ':',
+            COUNT(CASE WHEN permission.class = 0 AND permission.permission_name <> 'CONNECT' THEN 1 END),
+            ':END')
+        FROM sys.database_permissions AS permission
+        LEFT JOIN sys.objects AS object ON permission.class = 1 AND object.object_id = permission.major_id
+        WHERE permission.class IN (0,1,3) AND permission.state IN ('G','W')
+            AND permission.grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public');"
 
-    # FR-022: Check required tools
-    if ! check_mssql_tools; then
-        handle_missing_tools "mssql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
+    if state="$(query_mssql_catalog "$query" "$database")" &&
+       [[ "$state" =~ ^CIIP:D18:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
+        evidence="public 직접 부여 사용자 개체·열 ${BASH_REMATCH[1]}건, 스키마 ${BASH_REMATCH[2]}건, 데이터베이스(CONNECT 제외) ${BASH_REMATCH[3]}건"
+        summary="선택한 데이터베이스의 public 권한을 기관 승인 목록과 대조하세요. 다른 데이터베이스는 CIIP_MSSQL_DATABASE 또는 첫 번째 인수로 지정해 조회하세요."
     fi
 
-
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # D-18은 Oracle PUBLIC role 전용 항목
-    # MSSQL은 public 역할이 있지만 Oracle과 다른 권한 모델을 사용하므로 N/A 처리
-    # (MSSQL public 역할은 기본적으로 모든 사용자에게 부여되지만 최소 권한만 가짐)
-
-    diagnosis_result="N/A"
-    status="N/A"
-    inspection_summary="이 항목은 Oracle PUBLIC role 전용 항목입니다. MSSQL은 public 역할이 존재하지만 Oracle과 다른 권한 모델을 사용합니다. MSSQL public 역할 점검: SELECT class_desc, permission_name FROM sys.server_permissions WHERE grantee_principal_id = SUSER_SID(N'public');. 불필요한 권한 제거: REVOKE [permission] TO public;. 권장: public 역할에서 CONNECT SQL만 허용하고 나머지는 제거."
-    command_result="MSSQL uses 'public' role with different permission model than Oracle"
-    command_executed="SELECT * FROM fn_my_permissions(NULL, 'SERVER') WHERE permission_name = 'CONNECT SQL';"
-
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+        "read-only SQL Server public grants by scope" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-# ============================================================================
-# 메인 실행
-# ============================================================================
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose "$@"

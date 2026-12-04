@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -46,82 +45,12 @@ GUIDELINE_REMEDIATION="/etc/(x)inetd.conf 파일 소유자 및 권한 변경 설
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_file_permissions.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_unix_config_files 0600 false /etc/inetd.conf /etc/xinetd.conf
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /etc/inetd.conf 파일 소유자 및 권한 설정 확인 (AIX: 600, root:system)
-    # AIX는 주로 inetd를 사용하며 xinetd는 드물게 사용
-
-    local target_file=""
-    local is_secure=false
-    local details=""
-
-    # AIX: inetd.conf 우선 확인 (AIX 표준)
-    if [ -f "/etc/inetd.conf" ]; then
-        target_file="/etc/inetd.conf"
-    elif [ -f "/etc/xinetd.conf" ]; then
-        target_file="/etc/xinetd.conf"
-    fi
-
-    # Capture command outputs
-    local ls_output=$(ls -l /etc/inetd.conf /etc/xinetd.conf 2>&1)
-    local stat_output=""
-
-    # 파일 존재 확인
-    if [ -z "$target_file" ] || [ ! -f "$target_file" ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="inetd 설정 파일 없음 (서비스 미사용)"
-        command_result="[Command: ls -l /etc/inetd.conf /etc/xinetd.conf]${newline}${ls_output}"
-        command_executed="ls -l /etc/inetd.conf /etc/xinetd.conf 2>&1"
-    else
-        stat_output=$(perl -e 'printf "%04o %s:%s\n", (stat)[2] & 07777, getpwuid((stat)[4]), getgrgid((stat)[5])' "$target_file" 2>/dev/null)
-        # 파일 권한 확인 (AIX: ls -l 사용)
-        local file_info=$(ls -l "$target_file" 2>/dev/null)
-        local file_perms=$(perl -e 'printf "%04o", (stat)[2] & 07777' "$target_file" 2>/dev/null || echo "0000")
-        local file_owner=$(echo "$file_info" | awk '{print $3}')
-        local file_group=$(echo "$file_info" | awk '{print $4}')
-
-        # 소유자 및 권한 확인 (AIX: root만 확인, 그룹은 system 또는 root)
-        if [ "$file_owner" = "root" ] && [ "$file_perms" = "0600" ]; then
-            is_secure=true
-            details="파일: $target_file, 권한: $file_perms, 소유자: ${file_owner}:${file_group}"
-        else
-            details="파일: $target_file, 권한: $file_perms, 소유자: ${file_owner}:${file_group}"
-        fi
-
-        # 최종 판정
-        if [ "$is_secure" = true ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="inetd.conf 보안 설정 적절 ($details)"
-            command_result="[Command: ls -l /etc/inetd.conf /etc/xinetd.conf]${newline}${ls_output}${newline}${newline}[Command: perl -e 'printf \"%04o %s:%s\", (stat)[2] & 07777, getpwuid((stat)[4]), getgrgid((stat)[5])' $target_file]${newline}${stat_output}"
-            command_executed="ls -l /etc/inetd.conf /etc/xinetd.conf; perl -e 'printf \"%04o %s:%s\", (stat)[2] & 07777, getpwuid((stat)[4]), getgrgid((stat)[5])' $target_file"
-        else
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="inetd.conf 보안 설정 부적절 ($details)"
-            command_result="[Command: ls -l /etc/inetd.conf /etc/xinetd.conf]${newline}${ls_output}${newline}${newline}[Command: perl -e 'printf \"%04o %s:%s\", (stat)[2] & 07777, getpwuid((stat)[4]), getgrgid((stat)[5])' $target_file]${newline}${stat_output}"
-            command_executed="ls -l /etc/inetd.conf /etc/xinetd.conf; perl -e 'printf \"%04o %s:%s\", (stat)[2] & 07777, getpwuid((stat)[4]), getgrgid((stat)[5])' $target_file"
-        fi
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

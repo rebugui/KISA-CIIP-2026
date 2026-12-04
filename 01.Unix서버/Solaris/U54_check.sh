@@ -23,11 +23,11 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
 source "${LIB_DIR}/metadata_parser.sh"
+source "${LIB_DIR}/unix_ftp_transport.sh"
 
 
 ITEM_ID="U-54"
@@ -36,7 +36,7 @@ SEVERITY="중"
 
 # 가이드라인 정보
 GUIDELINE_PURPOSE="암호화되지 않은 FTP 서비스를 비활성화함으로써 계정 및 중요 정보 유출 방지하기 위함"
-GUIDELINE_THREAT="암호화되지 않은 FTP 서비스를 사용할 경우, 데이터가 평 문으로 전송되어 비인가자가 스니핑을 통해 계정 및 중요 정보를 외부로 유출할 위험이 존재함"
+GUIDELINE_THREAT="암호화되지 않은 FTP 서비스를 사용할 경우, 데이터가 평문으로 전송되어 비인가자가 스니핑을 통해 계정 및 중요 정보를 외부로 유출할 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="암호화되지 않은 FTP 서비스가 비활성화된 경우"
 GUIDELINE_CRITERIA_BAD="암호화되지 않은 FTP 서비스가 활성화된 경우"
 GUIDELINE_REMEDIATION="암호화되지 않은 FTP 서비스 중지 및 비활성화 설정"
@@ -49,70 +49,9 @@ GUIDELINE_REMEDIATION="암호화되지 않은 FTP 서비스 중지 및 비활성
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local status inspection_summary command_result command_executed
+    audit_unix_ftp_transport Solaris /etc
 
-    # 진단 로직 구현
-    # 암호화되지 않은 FTP 서비스 실행 여부 확인
-
-    local ftp_running=false
-    local ftp_details=""
-    local ftp_services_checked=""
-
-    # 1) Solaris SMF FTP 서비스 확인 (in.ftpd, vsftpd, proftpd, pure-ftpd)
-    local ftp_daemons=("svc:/network/ftp" "svc:/network/vsftpd" "svc:/network/proftpd" "svc:/network/pure-ftpd")
-
-    for daemon in "${ftp_daemons[@]}"; do
-        if svcs "${daemon}" 2>/dev/null | grep -q "online"; then
-            ftp_running=true
-            ftp_details="${ftp_details}${daemon}: online\\n"
-        fi
-    done || true
-
-    # 2) inetd 기반 FTP 확인 (Solaris)
-    if [ -f /etc/inetd.conf ]; then
-        if grep -q "^ftp" /etc/inetd.conf 2>/dev/null; then
-            ftp_running=true
-            ftp_details="${ftp_details}inetd.conf ftp: 활성화\\n"
-        fi
-    fi
-
-    # 3) 포트 확인 (FTP: 21) - Solaris는 netstat 사용
-    if command -v netstat &>/dev/null; then
-        local ftp_port=$(netstat -an 2>/dev/null | grep "\.21 " || echo "")
-        if [ -n "$ftp_port" ]; then
-            ftp_running=true
-            ftp_details="${ftp_details}FTP 포트 21 활성화\\n"
-        fi
-    fi
-
-    command_executed="svcs network/ftp network/vsftpd network/proftpd 2>/dev/null; grep '^ftp' /etc/inetd.conf 2>/dev/null; netstat -an | grep '\.21 '"
-
-    # 최종 판정
-    if [ "$ftp_running" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="암호화되지 않은 FTP 서비스가 비활성화되어 있습니다."
-        command_result="FTP service not running"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="암호화되지 않은 FTP 서비스가 활성화되어 있습니다. FTP는 평문으로 데이터를 전송하므로 SFTP/FTP over TLS로 전환하거나 서비스를 중지하세요."
-        command_result="${ftp_details}"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

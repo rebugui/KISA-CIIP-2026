@@ -49,97 +49,78 @@ GUIDELINE_REMEDIATION="설정 파일에 UMASK 값을 022로 설정"
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="전역 UMASK와 대상 로그인 세션의 적용값을 확인하세요."
+    local command_result="" command_executed="전역·로컬 로그인 계정의 Bash 시작 파일과 /etc/login.defs의 UMASK 항목 조회"
+    local files=() file output value context uid_min uid home shell invalid=0 safe=0 weak=0
+    local -A reviewed_homes=()
+    for file in /etc/profile /etc/bash.bashrc /etc/bashrc /etc/profile.d/*.sh /etc/login.defs; do
+        [[ -f "$file" ]] && files+=("$file")
+    done
 
-    # 진단 로직 구현
-    # UMASK 022 또는 027 확인
-
-    local is_secure=false
-    local umask_details=""
-    local config_files_checked=0
-
-    # Capture raw grep output for all umask settings
-    local umask_grep=$(grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc /root/.profile 2>/dev/null | grep -v "^[[:space:]]*#" || echo "No umask settings found")
-    command_result="[Command: grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc /root/.profile]${newline}${umask_grep}"
-
-    # UMASK 설정 확인 대상 파일 목록
-    local umask_files=(
-        "/etc/profile"
-        "/etc/bash.bashrc"
-        "/etc/profile.d/*.sh"
-        "/root/.bashrc"
-        "/root/.profile"
-        "/etc/default/login"
-    )
-
-    # 각 설정 파일에서 UMASK 값 추출
-    declare -A found_umasks
-
-    for umask_file in "${umask_files[@]}"; do
-        # 와일드카드 처리
-        for actual_file in $umask_file; do
-            if [ -f "$actual_file" ]; then
-                ((config_files_checked++)) || true
-                # umask 또는 UMASK 키워드로 검색 (주석 제외)
-                local umask_value=$(grep "^[[:space:]]*umask" "$actual_file" 2>/dev/null | grep -v "^[[:space:]]*#" | awk '{print $2}' | head -1)
-
-                if [ -n "$umask_value" ]; then
-                    found_umasks["$actual_file"]="$umask_value"
-                fi
+    uid_min="$(awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
+    uid_min="${uid_min:-1000}"
+    if [[ -r /etc/passwd ]]; then
+        while IFS=: read -r _ _ uid _ _ home shell; do
+            case "${shell##*/}" in false|nologin|null) continue ;; esac
+            if [[ ! "$uid" =~ ^[0-9]+$ ]]; then
+                invalid=$((invalid + 1))
+                continue
             fi
-        done 2>/dev/null || true
-    done 2>/dev/null || true
-
-    # 발견된 UMASK 값 검증
-    local insecure_found=false
-    local secure_found=false
-    local all_umask_values=""
-
-    for file in "${!found_umasks[@]}"; do
-        local value="${found_umasks[$file]}"
-        all_umask_values="${all_umask_values}${file}: ${value}, "
-
-        # UMASk 값 검증 (022, 027 권장)
-        if [ "$value" = "022" ] || [ "$value" = "027" ]; then
-            secure_found=true
-        else
-            insecure_found=true
-        fi
-    done || true
-
-    # 최종 판정
-    if [ $config_files_checked -eq 0 ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="UMASK 설정 파일을 찾을 수 없음 (시스템 기본값 확인 필요)"
-        command_executed="grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null"
-    elif [ "$insecure_found" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="부적절한 UMASK 설정 존재: ${all_umask_values%, } (022 또는 027 권장)"
-        command_result="${umask_grep}"
-        command_executed="grep -h '^umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null"
-    elif [ "$secure_found" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="적절한 UMASK 설정됨: ${all_umask_values%, } (022 또는 027)"
-        command_result="${umask_grep}"
-        command_executed="grep -h '^umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null"
+            if (( 10#$uid != 0 && 10#$uid < 10#$uid_min )); then
+                continue
+            fi
+            if [[ "$home" != /* || ! -d "$home" ]]; then
+                invalid=$((invalid + 1))
+                continue
+            fi
+            [[ -z "${reviewed_homes[$home]+set}" ]] || continue
+            reviewed_homes["$home"]=1
+            for file in "$home"/.bash_profile "$home"/.bash_login "$home"/.profile "$home"/.bashrc; do
+                [[ -f "$file" ]] && files+=("$file")
+            done
+        done </etc/passwd
     else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="UMASK 설정 없음 (기본값 확인 필요: 보통 022)"
-        command_result="${umask_grep}"
-        command_executed="grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null"
+        invalid=$((invalid + 1))
     fi
 
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
+    if (( ${#files[@]} )) &&
+       output="$(awk '
+            { sub(/#.*/, "") }
+            FILENAME == "/etc/login.defs" && $1 == "UMASK" {
+                if (NF == 2) print $2; else print "unknown"
+                next
+            }
+            FILENAME != "/etc/login.defs" && $1 == "umask" {
+                if (NF == 2) print $2; else print "unknown"
+                next
+            }
+            FILENAME != "/etc/login.defs" && /(^|[^[:alnum:]_])umask([^[:alnum:]_]|$)/ { print "unknown" }
+       ' "${files[@]}" 2>/dev/null)"; then
+        while IFS= read -r value; do
+            [[ -n "$value" ]] || continue
+            if [[ ! "$value" =~ ^[0-7]{1,4}$ ]] || (( 8#$value > 0777 )); then
+                invalid=$((invalid + 1))
+            elif (( (8#$value & 0022) == 0022 )); then
+                safe=$((safe + 1))
+            else
+                weak=$((weak + 1))
+            fi
+        done <<< "$output"
+        context="$(umask)"
+        command_result="진단 프로세스 UMASK ${context}, 설정 중 그룹·기타 쓰기 차단 ${safe}건, 미차단 ${weak}건, 해석 불가 ${invalid}건"
+        if (( invalid == 0 && weak > 0 && safe == 0 )); then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="확인한 UMASK 설정에서 그룹 또는 기타 사용자의 쓰기 권한을 차단하지 않습니다."
+        elif (( invalid == 0 && safe > 0 && weak == 0 )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="확인한 UMASK 설정이 그룹과 기타 사용자의 쓰기 권한을 차단합니다."
+        fi
+    fi
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

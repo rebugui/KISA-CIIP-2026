@@ -23,16 +23,12 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 
 ITEM_ID="U-02"
 ITEM_NAME="비밀번호 관리 정책 설정"
-SEVERITY="상"
 
 # 가이드라인 정보
 GUIDELINE_PURPOSE="사용자의 비밀번호 복잡성과 주기적 변경을 통해 시스템 보안을 강화하기 위함"
@@ -47,228 +43,105 @@ GUIDELINE_REMEDIATION="root 계정을 포함한 사용자 계정의 비밀번호
 
 # 진단 수행
 diagnose() {
+    local policy="${CIIP_SOLARIS_PASSWORD_DEFAULTS_FILE:-/etc/default/passwd}"
+    local service="svc:/system/account-policy:default"
+    local state="" stencil="" settings="" source="/etc/default/passwd"
+    local property key value parsed evidence="" usable=true
+    local result="MANUAL" status="수동진단"
+    local summary="비밀번호 정책의 값과 현재 적용되는 설정을 확인하세요."
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
+    if [[ -z "${CIIP_SOLARIS_PASSWORD_DEFAULTS_FILE:-}" ]] && command -v svcs >/dev/null 2>&1; then
+        state=$(svcs -H -o state "$service" 2>/dev/null || true)
+        if [[ "$state" == online ]]; then
+            stencil=$(svcprop -p config/etc_default_passwd/disabled "$service" 2>/dev/null || true)
+            case "$stencil" in
+                true|false) ;;
+                *) usable=false ;;
+            esac
+        elif [[ -n "$state" && "$state" != disabled ]]; then
+            usable=false
+        fi
+    fi
 
-    # 진단 로직 구현
-    # 1) PAM 복잡성 설정 확인 (pam_pwquality.so 또는 pam_cracklib.so)
-    # 2) /etc/login.defs의 PASS_MAX_DAYS, PASS_MIN_DAYS 확인
-
-    local is_secure=false
-    local config_details=""
-    local found_pam_module=false
-    local complexity_ok=false
-    local age_ok=false
-
-    # Raw command outputs
-    local pam_output=""
-    local login_defs_output=""
-    local newline=$'\n'
-
-    # ============================================================================
-    # 1) PAM 복잡성 설정 확인
-    # ============================================================================
-    local pam_files=(
-        "/etc/pam.d/common-password"
-        "/etc/pam.d/system-auth"
-        "/etc/pam.d/passwd"
-    )
-
-    local active_pam_file=""
-    local pam_module=""
-
-    for pam_file in "${pam_files[@]}"; do
-        if [ -f "$pam_file" ]; then
-            # pam_pwquality.so 또는 pam_cracklib.so 확인
-            if grep -q "pam_pwquality.so" "$pam_file"; then
-                pam_module="pam_pwquality.so"
-                found_pam_module=true
-                active_pam_file="$pam_file"
-                break
-            elif grep -q "pam_cracklib.so" "$pam_file"; then
-                pam_module="pam_cracklib.so"
-                found_pam_module=true
-                active_pam_file="$pam_file"
+    if [[ "$usable" == true && "$stencil" == false ]]; then
+        source="SMF account-policy: password/complexity, password/aging_defaults, password/history"
+        for property in PASSLENGTH:complexity/passlength MINUPPER:complexity/min_upper \
+            MINLOWER:complexity/min_lower MINDIGIT:complexity/min_digit MINSPECIAL:complexity/min_special \
+            MINNONALPHA:complexity/min_nonalpha \
+            WHITESPACE:complexity/whitespace HISTORY:history MINDAYS:aging_defaults/min_days MAXDAYS:aging_defaults/max_days; do
+            key="${property%%:*}"
+            if ! value=$(svcprop -p "password/${property#*:}" "$service" 2>/dev/null) || [[ "$value" == *$'\n'* ]]; then
+                usable=false
                 break
             fi
-        fi
-    done || true
-
-    if [ "$found_pam_module" = true ]; then
-        # PAM 설정의 raw output 저장
-        pam_output=$(grep -E "^[\s]*password.*${pam_module}" "$active_pam_file" 2>/dev/null || echo "")
-
-        # 각 설정값 추출
-        local minlen=$(echo "$pam_output" | grep -oP 'minlen=\K[0-9]+' | head -1)
-        local ucredit=$(echo "$pam_output" | grep -oP 'ucredit=\K-?[0-9]+' | head -1)
-        local lcredit=$(echo "$pam_output" | grep -oP 'lcredit=\K-?[0-9]+' | head -1)
-        local dcredit=$(echo "$pam_output" | grep -oP 'dcredit=\K-?[0-9]+' | head -1)
-        local ocredit=$(echo "$pam_output" | grep -oP 'ocredit=\K-?[0-9]+' | head -1)
-
-        config_details="[PAM 복잡성] ${pam_module}: "
-        config_details="${config_details}minlen=${minlen:-미설정}, "
-        config_details="${config_details}ucredit=${ucredit:-미설정}, "
-        config_details="${config_details}lcredit=${lcredit:-미설정}, "
-        config_details="${config_details}dcredit=${dcredit:-미설정}, "
-        config_details="${config_details}ocredit=${ocredit:-미설정}"
-
-        # 판정: 모든 설정이 적절한지 확인
-        # minlen >= 8, ucredit <= -1, lcredit <= -1, dcredit <= -1, ocredit <= -1
-        local minlen_ok=false
-        local ucredit_ok=false
-        local lcredit_ok=false
-        local dcredit_ok=false
-        local ocredit_ok=false
-
-        if [ -n "$minlen" ] && [ "$minlen" -ge 8 ]; then
-            minlen_ok=true
-        fi
-
-        if [ -n "$ucredit" ] && [ "$ucredit" -le -1 ]; then
-            ucredit_ok=true
-        fi
-
-        if [ -n "$lcredit" ] && [ "$lcredit" -le -1 ]; then
-            lcredit_ok=true
-        fi
-
-        if [ -n "$dcredit" ] && [ "$dcredit" -le -1 ]; then
-            dcredit_ok=true
-        fi
-
-        if [ -n "$ocredit" ] && [ "$ocredit" -le -1 ]; then
-            ocredit_ok=true
-        fi
-
-        # 모든 조건 충족 시 양호
-        if [ "$minlen_ok" = true ] && [ "$ucredit_ok" = true ] && \
-           [ "$lcredit_ok" = true ] && [ "$dcredit_ok" = true ] && \
-           [ "$ocredit_ok" = true ]; then
-            complexity_ok=true
-        fi
-    else
-        config_details="[PAM 복잡성] 모듈 미설치 (pam_pwquality.so 또는 pam_cracklib.so 없음)"
-        # 원본 grep 출력 저장 (검사한 모든 파일의 결과)
-        local all_pam_checks=""
-        for check_file in "${pam_files[@]}"; do
-            if [ -f "$check_file" ]; then
-                local file_output=$(grep -E "pam_pwquality.so|pam_cracklib.so" "$check_file" 2>/dev/null || echo "")
-                if [ -n "$file_output" ]; then
-                    all_pam_checks="${all_pam_checks}[${check_file}]${newline}${file_output}${newline}${newline}"
-                fi
-            fi
+            settings+="$key=$value"$'\n'
         done
-        if [ -z "$all_pam_checks" ]; then
-            pam_output="검사한 모든 PAM 파일에서 pam_pwquality.so 또는 pam_cracklib.so 미발견"
+    elif [[ "$usable" == true ]]; then
+        if [[ ! -f "$policy" || ! -r "$policy" ]] || ! settings=$(cat "$policy"); then
+            usable=false
+        fi
+    fi
+
+    if [[ "$usable" == true ]] && parsed=$(LC_ALL=C awk -v smf="$stencil" '
+        BEGIN { keys="PASSLENGTH MINUPPER MINLOWER MINDIGIT MINSPECIAL MINNONALPHA HISTORY WHITESPACE MINDAYS MAXDAYS MINWEEKS MAXWEEKS" }
+        /^[[:blank:]]*#/ { next }
+        index($0, "=") {
+            key=$0
+            sub(/=.*/, "", key)
+            gsub(/[[:blank:]]/, "", key)
+            key=toupper(key)
+            if (index(" " keys " ", " " key " ") == 0 || key == "") next
+            if (seen[key]++) invalid=1
+            sub(/^[^=]*=[[:blank:]]*/, "")
+            sub(/[[:blank:]]*#.*/, "")
+            sub(/[[:blank:]]*$/, "")
+            if ($0 == "") next
+            if (key == "WHITESPACE") {
+                value=toupper($0)
+                if (value == "FALSE") value="NO"
+                if (value == "TRUE") value="YES"
+                if (value !~ /^(YES|NO)$/) invalid=1
+            } else {
+                value=$0
+                if (value !~ /^(-1|[0-9]+)$/ || length(value)>9) invalid=1
+            }
+            values[key]=value
+        }
+        END {
+            days=("MINDAYS" in values || "MAXDAYS" in values)
+            weeks=("MINWEEKS" in values || "MAXWEEKS" in values)
+            if (invalid || (days && weeks)) exit 1
+            if (("MINNONALPHA" in values) && ("MINDIGIT" in values || "MINSPECIAL" in values) &&
+                (smf != "false" || (values["MINNONALPHA"]+0>0 &&
+                    (values["MINDIGIT"]+0>0 || values["MINSPECIAL"]+0>0)))) exit 1
+            min_age=days ? values["MINDAYS"] : 7*values["MINWEEKS"]
+            max_age=days ? values["MAXDAYS"] : 7*values["MAXWEEKS"]
+            good=(values["PASSLENGTH"]+0>=8 && values["MINUPPER"]+0>=1 && values["MINLOWER"]+0>=1 &&
+                  values["MINDIGIT"]+0>=1 && values["MINSPECIAL"]+0>=1 && values["HISTORY"]+0>=4 &&
+                  values["WHITESPACE"]=="NO" && min_age>=1 && max_age>=min_age && max_age<=90)
+            printf "%s", (good ? "GOOD" : "VULNERABLE")
+            count=split(keys, order, " ")
+            for (i=1; i<=count; i++) {
+                key=order[i]
+                if (key in values) printf " %s=%s", key, values[key]
+            }
+            print ""
+        }
+    ' <<< "$settings"); then
+        result="${parsed%% *}"
+        if [[ "$parsed" == *" "* ]]; then evidence="${parsed#* }"; fi
+        if [[ "$result" == GOOD ]]; then
+            status="양호"
+            summary="기본 비밀번호의 복잡성, 사용 기간과 재사용 제한이 기준을 충족합니다."
         else
-            pam_output="${all_pam_checks}"
+            status="취약"
+            summary="기본 비밀번호의 복잡성, 사용 기간 또는 재사용 제한이 기준을 충족하지 않습니다."
         fi
     fi
 
-    # ============================================================================
-    # 2) 비밀번호 사용 기간 확인 (/etc/default/passwd for Solaris)
-    # ============================================================================
-    local passwd_policy_file="/etc/default/passwd"
-    local pass_max_days=""
-    local pass_min_days=""
-
-    if [ -f "$passwd_policy_file" ]; then
-        # Raw output 저장 (Solaris uses PASSWEEKS, MAXWEEKS, MINWEEKS)
-        login_defs_output=$(grep -E "^[\s]*(MAXWEEKS|MINWEEKS|PASSWEEKS)" "$passwd_policy_file" 2>/dev/null || echo "")
-
-        # Solaris uses weeks, convert to days
-        local max_weeks=$(grep "^MAXWEEKS" "$passwd_policy_file" 2>/dev/null | awk '{print $2}')
-        local min_weeks=$(grep "^MINWEEKS" "$passwd_policy_file" 2>/dev/null | awk '{print $2}')
-
-        if [ -n "$max_weeks" ]; then
-            pass_max_days=$((max_weeks * 7))
-        fi
-        if [ -n "$min_weeks" ]; then
-            pass_min_days=$((min_weeks * 7))
-        fi
-
-        config_details="${config_details} | [사용 기간] MAXWEEKS=${max_weeks:-미설정}(${pass_max_days:-N/A}일), MINWEEKS=${min_weeks:-미설정}(${pass_min_days:-N/A}일)"
-
-        # 판정: PASS_MAX_DAYS <= 90, PASS_MIN_DAYS >= 1
-        local max_days_ok=false
-        local min_days_ok=false
-
-        if [ -n "$pass_max_days" ] && [ "$pass_max_days" -le 90 ]; then
-            max_days_ok=true
-        fi
-
-        if [ -n "$pass_min_days" ] && [ "$pass_min_days" -ge 1 ]; then
-            min_days_ok=true
-        fi
-
-        if [ "$max_days_ok" = true ] && [ "$min_days_ok" = true ]; then
-            age_ok=true
-        fi
-    else
-        config_details="${config_details} | [사용 기간] /etc/default/passwd 파일 없음"
-        # 원본 ls -l 출력 저장 (파일 존재 여부 확인)
-        login_defs_output=$(ls -l "$passwd_policy_file" 2>/dev/null || echo "파일 없음: ${passwd_policy_file}")
-    fi
-
-    # ============================================================================
-    # 최종 판정
-    # ============================================================================
-    # 복잡성 설정과 사용 기간 설정 모두 확인되어야 양호
-    if [ "$complexity_ok" = true ] && [ "$age_ok" = true ]; then
-        is_secure=true
-    fi
-
-    if [ "$found_pam_module" = false ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="비밀번호 복잡성 정책 미설정 (PAM 모듈 없음)"
-    elif [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="비밀번호 관리 정책 적절하게 설정됨 (${config_details})"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="비밀번호 관리 정책 부적절하게 설정됨 (${config_details})"
-    fi
-
-    # 명령어 실행 결과 결합 (raw output)
-    command_result="[PAM Password File: ${active_pam_file:-[not found]}]${newline}${pam_output}${newline}${newline}"
-    command_result="${command_result}[/etc/default/passwd]${newline}${login_defs_output}"
-
-    command_executed="grep -E 'pam_pwquality.so|pam_cracklib.so' /etc/pam.d/common-password /etc/pam.d/system-auth; grep -E '^(MAX|MIN)WEEKS' /etc/default/passwd"
-
-    #echo ""
-    #echo "진단 결과: ${status}"
-    #echo "판정: ${diagnosis_result}"
-    #echo "설명: ${inspection_summary}"
-    #echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    # 결과 저장 확인
-    verify_result_saved "${ITEM_ID}"
-
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "$source" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
 # ============================================================================
@@ -284,9 +157,6 @@ main() {
 
     # 진단 수행
     diagnose
-
-    # 진단 완료 표시
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
 
     return 0
 }

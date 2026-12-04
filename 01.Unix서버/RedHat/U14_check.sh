@@ -17,6 +17,9 @@
 
 set -euo pipefail
 
+U14_SESSION_PATH="${CIIP_U14_SESSION_PATH-${PATH-}}"
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
@@ -44,10 +47,15 @@ diagnose() {
     local command_executed="echo \$PATH"
 
     # 1. 실제 데이터 추출
-    local current_path=$PATH
+    local current_path="$U14_SESSION_PATH"
 
     # 2. 판정 로직: 맨 앞(.) 또는 중간(:.:) 확인
-    if [[ "$current_path" =~ ^\.: ]] || [[ "$current_path" =~ :\.: ]] || [[ "$current_path" =~ :: ]]; then
+    if [[ -z "$current_path" ]]; then
+        status="수동진단"
+        diagnosis_result="MANUAL"
+        inspection_summary="root의 PATH를 확인할 수 없습니다. 관리자 로그인 환경에서 실행하세요."
+    elif [[ "$current_path" == "." || "$current_path" == :* || "$current_path" == .:* ||
+            "$current_path" == *:.:* || "$current_path" == *::* ]]; then
         status="취약"
         diagnosis_result="VULNERABLE"
         inspection_summary="PATH 환경변수에 '.' 이 맨 앞이나 중간에 포함되어 있습니다."

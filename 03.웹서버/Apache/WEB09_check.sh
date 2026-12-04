@@ -23,11 +23,7 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="WEB-09"
 ITEM_NAME="웹서비스프로세스권한제한"
@@ -39,102 +35,6 @@ GUIDELINE_CRITERIA_GOOD="웹 프로세스(웹 서비스)가 관리자 권한이 
 GUIDELINE_CRITERIA_BAD="웹프로세스가root또는Administrator권한으로구동"
 GUIDELINE_REMEDIATION="웹 서비스 프로세스 구동 시 관리자 권한이 아닌 운영에 필요한 최소한의 권한을 가진 계정으로 구동 설정"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+source "${LIB_DIR}/web_worker_account.sh"
 
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local apache_user=""
-    local is_root=false
-
-    # Apache 프로세스 확인
-    # Process check (Updated for Docker)
-    if command -v pgrep >/dev/null && ! pgrep -x "httpd" > /dev/null && ! pgrep -x "apache2" > /dev/null; then
-        diagnosis_result="N/A"
-        status="N/A"
-        inspection_summary="Apache 웹 서버가 실행 중이 아닙니다."
-        command_result="Apache process not found"
-        command_executed="pgrep -x httpd; pgrep -x apache2"
-        # Run-all 모드 확인
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    # 결과 저장 확인
-    verify_result_saved "${ITEM_ID}"
-
-        return 0
-    fi
-
-    # Apache 프로세스 실행 사용자 확인 (httpd 또는 apache2)
-    # 부모 프로세스(master)는 root로 실행되는 것이 정상임
-    # 자식 프로세스(worker)가 root로 실행되면 취약
-    local root_child=false
-    local child_count=0
-
-    if pgrep -x "httpd" > /dev/null; then
-        # head -1은 부모 프로세스(root)이므로 건너뛰고 나머지 확인
-        while IFS= read -r user; do
-            child_count=$((child_count + 1))
-            if [ "$child_count" -gt 1 ] && [ "$user" = "root" ]; then
-                root_child=true
-                break
-            fi
-        done < <(ps aux | grep '[h]ttpd' | awk '{print $1}')
-    elif pgrep -x "apache2" > /dev/null; then
-        while IFS= read -r user; do
-            child_count=$((child_count + 1))
-            if [ "$child_count" -gt 1 ] && [ "$user" = "root" ]; then
-                root_child=true
-                break
-            fi
-        done < <(ps aux | grep '[a]pache2' | awk '{print $1}')
-    fi
-
-    command_executed="ps aux | grep -E 'httpd|apache2' | awk '{print \$1}'"
-    command_result="$(ps aux | grep -E '[h]ttpd|[a]pache2' | awk '{print $1}' | tr '\n' ' ')"
-
-    if [ $child_count -le 1 ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="Apache 프로세스 실행 사용자를 확인할 수 없습니다. 수동 확인이 필요합니다."
-    elif [ "$root_child" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        is_root=true
-        inspection_summary="Apache 자식 프로세스(worker)가 root 권한으로 구동 중입니다. 보안 권고사항 미준수."
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="Apache 자식 프로세스가 root 이외의 계정으로 구동 중입니다. (보안 권고사항 준수)"
-    fi
-
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
-fi
+diagnose_web_worker_account Apache "${CIIP_APACHE_WORKER_UID:-}" httpd apache2

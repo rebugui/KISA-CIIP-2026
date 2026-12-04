@@ -36,7 +36,7 @@ SEVERITY="중"
 
 # 가이드라인 정보
 GUIDELINE_PURPOSE="root 계정의 FTP 직접 접속을 제한하여 root 비밀번호 정보 노출을 방지하기 위함"
-GUIDELINE_THREAT="FTP 서비스에 root 계정으로 접근할 경우, 데이터가 평 문으로 전송되어 비인가자가 스니핑을 통해 관리자 계정 및 중요 정보를 외부로 유출할 위험이 존재함"
+GUIDELINE_THREAT="FTP 서비스에 root 계정으로 접근할 경우, 데이터가 평문으로 전송되어 비인가자가 스니핑을 통해 관리자 계정 및 중요 정보를 외부로 유출할 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="root 계정 접속을 차단한 경우"
 GUIDELINE_CRITERIA_BAD="root 계정 접속을 허용한 경우"
 GUIDELINE_REMEDIATION="FTP 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 FTP 서비스 사용 시 root 계정으로 직접 접속할 수 없도록 설정"
@@ -49,91 +49,58 @@ GUIDELINE_REMEDIATION="FTP 서비스를 사용하지 않는 경우 서비스 중
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # ftpusers 파일 설정 확인
-
-    # 시스템 계정 목록 (FTP 접속이 제한되어야 할 계정)
-    local system_accounts=("root" "bin" "daemon" "adm" "lp" "sync" "shutdown" "halt" "mail" "news" "uucp" "operator" "games" "gopher" "ftp" "nobody" "sys")
-
-    # ftpusers 파일 위치 확인 (다양한 경로 지원)
-    local ftpusers_files=("/etc/ftpusers" "/etc/vsftpd/ftpusers" "/etc/pure-ftpd/ftpusers" "/etc/proftpd/ftpusers")
-    local found_file=""
-    local file_content=""
-
-    for file in "${ftpusers_files[@]}"; do
-        if [ -f "$file" ]; then
-            found_file="$file"
-            file_content=$(cat "$file" 2>/dev/null || echo "")
-            break
-        fi
-    done || true
-
-    command_executed="ls -la /etc/ftpusers /etc/vsftpd/ftpusers /etc/pure-ftpd/ftpusers 2>/dev/null"
-
-    # 최종 판정
-    if [ -z "$found_file" ]; then
-        # ftpusers 파일이 존재하지 않음
-        # FTP 서비스가 설치되어 있는지 확인
-        if systemctl list-unit-files | grep -qE "vsftpd|proftpd|pure-ftpd|ftpd.service" 2>/dev/null; then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="ftpusers 파일이 존재하지 않습니다. FTP 서비스가 실행 중이므로 ftpusers 파일을 생성하고 시스템 계정을 등록하세요."
-            command_result="[FILE NOT FOUND: ftpusers] (searched paths: ${ftpusers_files[*]})"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실행 중인 FTP 데몬이 root 차단 목록을 실제로 사용하는지 확인하세요."
+    local command_result="" command_executed="기본 ftpusers 파일의 활성 root 항목, vsftpd PAM 차단 규칙과 사용자 거부 목록 조회"
+    local file count observed=0
+    for file in /etc/ftpusers /etc/vsftpd/ftpusers /etc/pure-ftpd/ftpusers /etc/proftpd/ftpusers; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        observed=$((observed + 1))
+        if [[ -f "$file" ]] && count="$(awk '
+            { sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
+            $0 == "root" { n++ }
+            END { print n+0 }
+        ' "$file" 2>/dev/null)"; then
+            command_result+="${file} root 차단 항목 ${count}건"$'\n'
         else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="FTP 서비스가 설치되어 있지 않음 (ftpusers 불필요)"
-            command_result="FTP Service: [not installed], ftpusers: [FILE NOT FOUND]"
+            command_result+="${file} 조회 불가"$'\n'
         fi
-    elif [ -z "$file_content" ] || [ $(echo "$file_content" | grep -v "^#" | grep -v "^$" | wc -l) -eq 0 ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="ftpusers 파일이 비어있습니다(${found_file}). 시스템 계정(root, bin, daemon 등)을 등록하세요."
-        command_result="File: ${found_file}, Content: [empty] or only comments"
-    else
-        # 파일이 존재하고 내용이 있는 경우
-        # 주요 시스템 계정이 등록되어 있는지 확인
-        local missing_accounts=()
-        local registered_accounts=""
-
-        for account in "${system_accounts[@]}"; do
-            # /etc/passwd에 계정이 존재하는지 먼저 확인
-            if grep -q "^${account}:" /etc/passwd 2>/dev/null; then
-                # ftpusers 파일에 등록되어 있는지 확인
-                if echo "$file_content" | grep -qx "${account}"; then
-                    registered_accounts="${registered_accounts}${account} "
-                else
-                    missing_accounts+=("$account")
-                fi
-            fi
-        done || true
-
-        command_result="File: ${found_file}${newline}Registered accounts: ${registered_accounts:-[none]}"
-
-        if [ ${#missing_accounts[@]} -eq 0 ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="ftpusers 파일에 주요 시스템 계정이 적절하게 등록되어 있습니다(${found_file})."
-        else
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            local missing_list=""
-            for acc in "${missing_accounts[@]}"; do
-                missing_list="${missing_list}${acc}, "
-            done || true
-            inspection_summary="ftpusers 파일에 일부 시스템 계정이 미등록되어 있습니다(${found_file}): ${missing_list%, }"
-            command_result="${command_result}${newline}Unregistered accounts: ${missing_list%, }"
-        fi
+    done
+    if (( observed == 0 )); then
+        command_result+="기본 경로의 ftpusers를 찾지 못했습니다."$'\n'
     fi
+    if [[ -f /etc/pam.d/vsftpd ]] && count="$(awk '
+        { sub(/#.*/, "") }
+        $1 == "auth" && $2 ~ /^(required|requisite)$/ && $3 ~ /(^|\/)pam_listfile[.]so$/ {
+            user=deny=file=0
+            for (i=4;i<=NF;i++) {
+                if ($i == "item=user") user=1
+                if ($i == "sense=deny") deny=1
+                if ($i == "file=/etc/ftpusers") file=1
+            }
+            if (user && deny && file) n++
+        }
+        END { print n+0 }
+    ' /etc/pam.d/vsftpd 2>/dev/null)"; then
+        command_result+="vsftpd PAM의 /etc/ftpusers 차단 규칙 ${count}건"$'\n'
+    fi
+    local config userlist
+    for config in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
+        [[ -f "$config" ]] || continue
+        userlist="$(awk -F= '
+            $1 == "userlist_enable" { enable=$2 }
+            $1 == "userlist_deny" { deny=$2 }
+            $1 == "userlist_file" { file=$2 }
+            END { if (enable == "YES" && (deny == "" || deny == "YES") && file ~ /^\//) print file }
+        ' "$config" 2>/dev/null)" || continue
+        if [[ -n "$userlist" && -f "$userlist" ]] &&
+           count="$(awk '$0 == "root" { n++ } END { print n+0 }' "$userlist" 2>/dev/null)"; then
+            command_result+="vsftpd 사용자 거부 목록의 root 항목 ${count}건"$'\n'
+        fi
+    done
+    command_result="${command_result%$'\n'}"
 
-    # 결과 생성
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

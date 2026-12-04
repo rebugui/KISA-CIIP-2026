@@ -46,118 +46,77 @@ GUIDELINE_REMEDIATION="NFS 서비스를 사용하지 않는 경우 서비스 중
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/linux_file_permissions.sh"
+
 diagnose() {
-
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # NFS 접근 통제 확인
-    local nfs_installed=false
-    local is_secure=true
-    local issues=()
-    local exports_info=""
-
-    # 1) NFS 서비스 설치 확인
-    if [ -f /etc/exports ]; then
-        nfs_installed=true
-        exports_info="NFS exports 파일 존재${newline}${newline}"
-
-        # exports 파일 내용 확인
-        if [ -s /etc/exports ]; then
-            exports_info="${exports_info}$(cat /etc/exports)${newline}${newline}"
-
-            # 각 exports 라인 확인
-            while IFS= read -r line; do
-                # 주석和无용行 무시
-                [[ "$line" =~ ^#.*$ ]] && continue
-                [[ -z "$line" ]] && continue
-
-                # 취약한 옵션 확인
-                if ! echo "$line" | grep -q "ro"; then
-                    if echo "$line" | grep -q "rw"; then
-                        is_secure=false
-                        issues+=("쓰기 권한(rw) 허용됨: $line")
-                    fi
-                fi
-
-                # root_squash 확인 (없으면 취약)
-                if ! echo "$line" | grep -q "root_squash"; then
-                    if echo "$line" | grep -q "no_root_squash"; then
-                        is_secure=false
-                        issues+=("root 권한 승급 가능(no_root_squash): $line")
-                    else
-                        # 기본값은 root_squash지만 명시적인 것이 좋음
-                        issues+=("root_squash 옵션 미명시: $line")
-                    fi
-                fi
-
-                # sync 확인
-                if ! echo "$line" | grep -q "sync"; then
-                    if echo "$line" | grep -q "async"; then
-                        issues+=("비동기 모드(async) 사용: $line")
-                    fi
-                fi
-
-                # insecure 옵션 확인 (1024 이상 포트 허용)
-                if echo "$line" | grep -q "insecure"; then
-                    is_secure=false
-                    issues+=("insecure 옵션 사용: $line")
-                fi
-            done < /etc/exports || true
+    local status="" inspection_summary="" command_result="" command_executed=""
+    local file counts rows=0 unrestricted=0 unsafe_options=0 bad_permissions=0 unknown=0
+    for file in /etc/exports /etc/exports.d/*.exports; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        audit_linux_root_file "$file" 0644
+        case "$diagnosis_result" in
+            VULNERABLE) bad_permissions=$((bad_permissions + 1)) ;;
+            MANUAL) unknown=$((unknown + 1)); continue ;;
+        esac
+        if counts="$(awk '
+            { sub(/#.*/, "") }
+            NF == 0 { next }
+            { rows++ }
+            /["\\]/ { unknown++; next }
+            {
+                for (i=2; i<=NF; i++) {
+                    client=$i
+                    sub(/[(].*$/, "", client)
+                    if (client == "*" || client == "0.0.0.0/0" || client == "::/0" || client == "") broad++
+                    if ($i ~ /[(,](no_root_squash|insecure)([,)]|$)/) unsafe++
+                }
+            }
+            END { printf "%d:%d:%d:%d", rows, broad, unsafe, unknown }
+        ' "$file" 2>/dev/null)" &&
+           [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+            rows=$((rows + BASH_REMATCH[1]))
+            unrestricted=$((unrestricted + BASH_REMATCH[2]))
+            unsafe_options=$((unsafe_options + BASH_REMATCH[3]))
+            unknown=$((unknown + BASH_REMATCH[4]))
         else
-            exports_info="${exports_info}exports 파일이 비어있음 (안전)${newline}"
+            unknown=$((unknown + 1))
         fi
+    done
+    local ganesha_config="/etc/ganesha/ganesha.conf" ganesha_evidence=""
+    if [[ -e "$ganesha_config" || -L "$ganesha_config" ]]; then
+        audit_linux_root_file "$ganesha_config" 0644
+        case "$diagnosis_result" in
+            VULNERABLE) bad_permissions=$((bad_permissions + 1)) ;;
+            MANUAL) unknown=$((unknown + 1)) ;;
+        esac
+        ganesha_evidence=" / NFS-Ganesha 기본 설정 파일 확인, 공유·클라이언트 정책은 추가 대조 필요"
     fi
 
-    # 2) NFS 서비스 실행 확인
-    if systemctl is-active nfs-server &>/dev/null || systemctl is-active nfs-kernel-server &>/dev/null; then
-        nfs_installed=true
-        exports_info="${exports_info}NFS 서비스 실행 중${newline}"
+    local exports active_exports
+    if command -v dbus-send >/dev/null 2>&1 &&
+       exports="$(LC_ALL=C dbus-send --system --print-reply --reply-timeout=2000 \
+           --dest=org.ganesha.nfsd /org/ganesha/nfsd/ExportMgr \
+           org.ganesha.nfsd.exportmgr.ShowExports 2>/dev/null)" &&
+       active_exports="$(awk '
+           /^[[:space:]]*uint16[[:space:]]+[0-9]+[[:space:]]*$/ && $2 > 0 { count++ }
+           END { print count+0 }
+       ' <<< "$exports")"; then
+        ganesha_evidence+=" / NFS-Ganesha 실행 공유 ${active_exports}개"
+    elif [[ -n "$ganesha_evidence" ]]; then
+        ganesha_evidence+=" / NFS-Ganesha 실행 공유 조회 불가"
     fi
 
-    # 3) 포트 확인 (NFS: 2049, mountd: 20048)
-    if command -v ss &>/dev/null; then
-        local nfs_port=$(ss -tuln | grep -E ":2049 |:20048 " || echo "")
-        if [ -n "$nfs_port" ]; then
-            nfs_installed=true
-            exports_info="${exports_info}NFS 포트 활성화 (2049/20048)${newline}"
-        fi
-    fi
-
-    # 최종 판정
-    if [ "$nfs_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="NFS 서비스 미사용"
-        command_result="NFS: disabled"
-        command_executed="systemctl is-active nfs-server nfs-kernel-server; ss -tuln | grep -E ':2049|:20048'"
-    elif [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="NFS 접근 통제 적절히 설정됨"
-        command_result="${exports_info}"
-        command_executed="cat /etc/exports; systemctl is-active nfs-server"
-    else
+    diagnosis_result="MANUAL"
+    status="수동진단"
+    inspection_summary="활성 NFS 공유의 클라이언트 제한과 권한을 기관 승인 목록에 대조하세요."
+    command_result="공유 설정 ${rows}행, 전체 허용 또는 클라이언트 미지정 옵션 ${unrestricted}건, no_root_squash·insecure ${unsafe_options}건, 권한 기준 미충족 ${bad_permissions}건, 추가 확인 ${unknown}건${ganesha_evidence}"
+    command_executed="기본 NFS exports 접근 설정, 설정 권한 및 NFS-Ganesha D-Bus 공유 수 조회"
+    if (( bad_permissions > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
-        inspection_summary="NFS 접근 통제 미흡: ${issues[*]}"
-        command_result="${exports_info}"
-        command_executed="cat /etc/exports; exportfs -v 2>/dev/null"
+        inspection_summary="기본 NFS 설정 파일 중 소유자 또는 0644 권한 기준을 벗어난 파일이 있습니다."
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

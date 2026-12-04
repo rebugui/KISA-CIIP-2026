@@ -22,14 +22,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
-
-# Initialize MSSQL connection variables
-init_mssql_vars
+source "${LIB_DIR}/mssql_catalog.sh"
 
 ITEM_ID="D-11"
 ITEM_NAME="DBA이외의인가되지않은사용자가시스템테이블에접근할수없도록설정"
@@ -42,75 +36,33 @@ GUIDELINE_CRITERIA_BAD="시스템 테이블에 DBA 외 일반 사용자 계정�
 GUIDELINE_REMEDIATION="시스템 테이블에 일반 사용자 계정이 접근할 수 없도록 설정"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local state evidence=""
+    local summary="master의 권한을 조회할 수 없습니다. 연결과 조회 계정의 권한을 확인하세요."
+    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D11:', COUNT(*), ':',
+            COUNT(CASE WHEN principal.name IN ('public', 'guest') THEN 1 END), ':END')
+        FROM sys.database_permissions AS permission
+        JOIN sys.database_principals AS principal
+            ON principal.principal_id = permission.grantee_principal_id
+        JOIN sys.system_objects AS object
+            ON object.object_id = permission.major_id
+        WHERE permission.class = 1 AND permission.state IN ('G', 'W')
+            AND permission.permission_name IN ('SELECT', 'EXECUTE')
+            AND object.schema_id = SCHEMA_ID('sys');"
 
-    # FR-022: Check required tools
-    if ! check_mssql_tools; then
-        handle_missing_tools "mssql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-
-    local diagnosis_result="MANUAL"
-    local status="수동진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # MSSQL 서비스 확인
-    if command -v powershell.exe &> /dev/null; then
-        local mssql_running=$(powershell.exe -Command "Get-Service | Where-Object {\$_.Name -like '*SQL*' -and \$_.Status -eq 'Running'} | Measure-Object | Select-Object -ExpandProperty Count" 2>/dev/null || echo "0")
-
-        if [ "$mssql_running" = "0" ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="MSSQL 서비스 미실행"
-            save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            verify_result_saved "${ITEM_ID}"
-            return 0
+    if state="$(query_mssql_catalog "$query")" &&
+       [[ "$state" =~ ^CIIP:D11:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
+        local total=$((10#${BASH_REMATCH[1]})) broad=$((10#${BASH_REMATCH[2]}))
+        if (( broad <= total )); then
+            evidence="master sys 개체에 기록된 SELECT·EXECUTE 직접 부여 ${total}건, public·guest 대상 ${broad}건"
+            summary="제품 기본 권한과 별도 부여 권한을 구분하고, 각 데이터베이스의 역할 상속과 시스템 테이블에 대한 실효 접근을 DBA 승인 범위와 대조하세요."
         fi
-    else
-        inspection_summary="MSSQL 진단 스크립트는 Windows 환경에서 실행해야 합니다"
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
     fi
 
-    inspection_summary="MSSQL 시스템 테이블 접근 권한 점검\n\n"
-    inspection_summary="검증 방법:\n\n"
-    inspection_summary="1. 일반 사용자의 시스템 테이블 접근 권한 확인:\n"
-    inspection_summary+="   SELECT user_name(grantee_principal_id) AS principal_name,\n"
-    inspection_summary+="          class_desc, permission_name\n"
-    inspection_summary+="   FROM sys.database_permissions\n"
-    inspection_summary+="   WHERE major_id IN (SELECT object_id FROM sys.objects WHERE schema_id = SCHEMA_ID('sys'))\n"
-    inspection_summary+="   AND user_name(grantee_principal_id) NOT IN ('dbo', 'sysadmin', 'db_owner')\n\n"
-    inspection_summary="2. public 역할에 부여된 시스템 테이블 권한 확인:\n"
-    inspection_summary+="   SELECT permission_name, state_desc\n"
-    inspection_summary+="   FROM sys.database_permissions\n"
-    inspection_summary+="   WHERE grantee_principal_id = DATABASE_PRINCIPAL_ID('public')\n"
-    inspection_summary+="   AND major_id IN (SELECT object_id FROM sys.objects WHERE schema_id = SCHEMA_ID('sys'))\n\n"
-    inspection_summary="조치 방법:\n"
-    inspection_summary+="1. 불필요한 권한 확인 후 REVOKE 명령어로 제거\n"
-    inspection_summary+="2. REVOKE SELECT ON sys.table_name FROM [user_name]\n"
-    inspection_summary+="3. 시스템 뷰/저장 프로시저를 통해서만 접근 허용"
-
-    diagnosis_result="MANUAL"
-    status="수동진단"
-
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+        "read-only SQL Server master system object grants" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

@@ -17,16 +17,12 @@
 # ============================================================================
 
 set -euo pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
+source "${LIB_DIR}/postgresql_catalog_scan.sh"
 
 ITEM_ID="D-11"
 ITEM_NAME="DBA이외의인가되지않은사용자가시스템테이블에접근할수없도록설정"
@@ -39,67 +35,73 @@ GUIDELINE_CRITERIA_BAD="시스템 테이블에 DBA 외 일반 사용자 계정�
 GUIDELINE_REMEDIATION="시스템 테이블에 일반 사용자 계정이 접근할 수 없도록 설정"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    # FR-022: Check required tools
-    if ! check_postgresql_tools; then
-        handle_missing_tools "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-    local diagnosis_result="GOOD" status="양호" inspection_summary="" command_result="" command_executed=""
-
-    # Initialize PostgreSQL connection variables
-    init_postgresql_vars
-
-    # PostgreSQL 서비스 확인
-    if ! check_postgresql_service; then
-        handle_dbms_not_running "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-    # PostgreSQL 연결 시도 (FR-018)
-    if ! prompt_postgresql_connection; then
-        handle_dbms_connection_failed "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-    # PostgreSQL에서 시스템 카탈로그 접근 권한 확인
-    # pg_catalog 스키마의 테이블에 대한 권한 확인
-    local priv_query="SELECT grantee, privilege_type FROM information_schema.role_table_grants WHERE table_schema='pg_catalog' AND table_name IN ('pg_user', 'pg_roles', 'pg_shadow') AND grantee!='PUBLIC';"
-    command_executed="psql -h ${DB_HOST} -p ${DB_PORT} -U ${DB_ADMIN_USER} -d postgres -c \"${priv_query}\""
-    command_result=$(PGPASSWORD="${DB_ADMIN_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -c "${priv_query}" 2>/dev/null || echo "")
-
-    # 시스템 카탈로그에 대한 과도한 권한 확인
-    local excess_priv_query="SELECT grantee, table_name, privilege_type FROM information_schema.role_table_grants WHERE table_schema='pg_catalog' AND grantee NOT IN ('postgres', 'PUBLIC') AND privilege_type IN ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER');"
-    local excess_priv_result=$(PGPASSWORD="${DB_ADMIN_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -c "${excess_priv_query}" 2>/dev/null || echo "")
-
-    if [ -n "$excess_priv_result" ] && echo "$excess_priv_result" | grep -v "^$" | grep -v "grantee" | grep -q -v "^$"; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="취약: DBA 외 사용자가 시스템 테이블에 과도한 권한 보유"
+    local checked=0 findings=0 incomplete=0
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="대상 PostgreSQL 시스템 카탈로그의 유효 권한을 확인하세요."
+    local query="WITH catalog_relations AS (
+        SELECT c.oid, c.relname, c.relowner, c.relacl FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'pg_catalog' AND c.relkind IN ('r','p','v','m','f')
+    ), protected AS (
+        SELECT oid FROM catalog_relations WHERE relname IN ('pg_authid', 'pg_shadow')
+    ), catalog_acl AS (
+        SELECT oid, relowner, 0 AS subid, relacl AS acl FROM catalog_relations WHERE relacl IS NOT NULL
+        UNION ALL
+        SELECT c.oid, c.relowner, a.attnum, a.attacl FROM catalog_relations c
+        JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+        WHERE a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
+    ), added_grants AS (
+        SELECT DISTINCT current_acl.grantee
+        FROM catalog_acl c
+        CROSS JOIN LATERAL pg_catalog.aclexplode(c.acl) current_acl
+        LEFT JOIN pg_catalog.pg_init_privs init ON init.classoid = 'pg_catalog.pg_class'::regclass
+            AND init.objoid = c.oid AND init.objsubid = c.subid
+        WHERE current_acl.grantee <> c.relowner
+          AND NOT EXISTS (
+              SELECT 1 FROM pg_catalog.aclexplode(init.initprivs) original
+              WHERE original.grantee IN (0, current_acl.grantee)
+                AND original.privilege_type = current_acl.privilege_type
+                AND (original.is_grantable OR NOT current_acl.is_grantable)
+          )
+    ), privileged AS (
+        SELECT candidate.oid FROM pg_catalog.pg_roles candidate
+        WHERE EXISTS (
+            SELECT 1 FROM protected p
+            WHERE has_table_privilege(candidate.oid, p.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER')
+               OR has_any_column_privilege(candidate.oid, p.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+        )
+    )
+    SELECT 'CIIP:D11:' || (SELECT COUNT(*) FROM protected) || ':' ||
+        COUNT(*) FILTER (WHERE EXISTS (
+            SELECT 1 FROM privileged p WHERE p.oid = r.oid OR pg_has_role(r.oid, p.oid,
+                CASE WHEN current_setting('server_version_num')::integer >= 160000
+                     THEN 'SET' ELSE 'MEMBER' END)
+        )) || ':' ||
+        COUNT(*) FILTER (WHERE EXISTS (
+            SELECT 1 FROM added_grants a
+            WHERE CASE WHEN a.grantee = 0 THEN TRUE ELSE
+                pg_has_role(r.oid, a.grantee, 'USAGE') OR pg_has_role(r.oid, a.grantee,
+                    CASE WHEN current_setting('server_version_num')::integer >= 160000
+                         THEN 'SET' ELSE 'MEMBER' END)
+            END
+        )) || ':END'
+    FROM pg_catalog.pg_roles r WHERE r.rolcanlogin AND NOT r.rolsuper;"
+    read -r checked findings incomplete < <(scan_postgresql_catalogs "$query" \
+        '^CIIP:D11:2:(0|[1-9][0-9]{0,9}):(0|[1-9][0-9]{0,9}):END$' 'CIIP:D11:2:0:0:END')
+    evidence="확인한 데이터베이스 ${checked}개 / 비관리자 접근 확인 ${findings}개 / 추가 확인 ${incomplete}개"
+    if (( findings )); then
+        result="VULNERABLE" status="취약"
+        summary="보호된 인증 카탈로그 또는 추가된 카탈로그 권한에 비관리자 접근이 확인되었습니다."
+    elif (( checked && ! incomplete )); then
+        result="GOOD" status="양호"
+        summary="접속 가능한 모든 데이터베이스에서 대상 카탈로그에 대한 비관리자 접근이 확인되지 않았습니다."
     else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="양호: 시스템 테이블 접근이 DBA로 제한됨"
+        summary="일부 데이터베이스의 카탈로그 권한을 확인할 수 없습니다."
     fi
-
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "read-only PostgreSQL effective catalog privileges and initial ACLs" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

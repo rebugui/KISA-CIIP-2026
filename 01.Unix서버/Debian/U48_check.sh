@@ -39,118 +39,49 @@ GUIDELINE_CRITERIA_BAD="noexpn, novrfy 옵션이 설정되어 있지 않은 경�
 GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 메일 서비스 사용 시 메일 서비스 설정 파일에 noexpn,novrfy 또는 goaway 옵션 추가 설정"
 
 diagnose() {
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # ==========================================================================
-    # 1. SMTP 서비스 실행 여부 확인
-    # ==========================================================================
-    local smtp_running=false
-    local smtp_service=""
-
-    if systemctl is-active --quiet postfix 2>/dev/null; then
-        smtp_running=true
-        smtp_service="postfix"
-    elif systemctl is-active --quiet sendmail 2>/dev/null; then
-        smtp_running=true
-        smtp_service="sendmail"
-    elif systemctl is-active --quiet exim4 2>/dev/null; then
-        smtp_running=true
-        smtp_service="exim4"
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실행 중인 SMTP 데몬에서 EXPN과 VRFY가 제한되는지 확인하세요."
+    local command_result="" command_executed="Postfix VRFY 옵션, Exim SMTP 명령 ACL, Sendmail PrivacyOptions 조회"
+    local setting option file
+    if command -v postconf >/dev/null 2>&1; then
+        if setting="$(postconf -h disable_vrfy_command 2>/dev/null)" &&
+           [[ "$setting" == yes || "$setting" == no ]]; then
+            command_result+="Postfix disable_vrfy_command=${setting}"$'\n'
+        else
+            command_result+="Postfix VRFY 설정 조회 불가"$'\n'
+        fi
     fi
-
-    command_executed="systemctl is-active postfix sendmail exim4; grep 'PrivacyOptions' /etc/mail/sendmail.cf 2>/dev/null; postconf smtpd_discard_ehlo_keywords 2>/dev/null"
-
-    # ==========================================================================
-    # 2. SMTP 미사용 시 양호
-    # ==========================================================================
-    if [ "$smtp_running" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="SMTP 서비스가 실행 중이지 않습니다."
-        command_result="SMTP Service: [inactive]"
-
-        save_dual_result \
-            "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-            "${inspection_summary}" "${command_result}" "${command_executed}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
-            "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    # ==========================================================================
-    # 3. SMTP 실행 중인 경우 expn/vrfy 설정 확인
-    # ==========================================================================
-    local expn_secure=false
-    local vrfy_secure=false
-    local details=""
-
-    if [ "$smtp_service" = "sendmail" ]; then
-        # sendmail: /etc/mail/sendmail.cf PrivacyOptions 확인
-        local cf_file="/etc/mail/sendmail.cf"
-        if [ -f "$cf_file" ]; then
-            local privacy_opts=$(grep "O PrivacyOptions" "$cf_file" 2>/dev/null | sed 's/.*=//' || echo "")
-            if echo "$privacy_opts" | grep -qi "goaway"; then
-                expn_secure=true
-                vrfy_secure=true
-                details="PrivacyOptions에 goaway 설정됨"
+    local exim_command
+    if exim_command="$(command -v exim4 || command -v exim)"; then
+        for option in acl_smtp_expn acl_smtp_vrfy; do
+            if setting="$(timeout 5 "$exim_command" -bP "$option" 2>/dev/null)" &&
+               [[ "$setting" =~ ^${option}[[:space:]]*=[[:space:]]*([^[:space:]].*)?$ ]]; then
+                if [[ -n "${BASH_REMATCH[1]}" ]]; then
+                    command_result+="Exim ${option} 설정됨"$'\n'
+                else
+                    command_result+="Exim ${option} 미설정"$'\n'
+                fi
             else
-                echo "$privacy_opts" | grep -qi "noexpn" && expn_secure=true
-                echo "$privacy_opts" | grep -qi "novrfy" && vrfy_secure=true
-                details="PrivacyOptions: ${privacy_opts:-미설정}"
+                command_result+="Exim ${option} 조회 불가"$'\n'
             fi
-        fi
-    elif [ "$smtp_service" = "postfix" ]; then
-        # postfix: 기본적으로 expn/vrfy 비활성화
-        local discard_ehlo=$(postconf smtpd_discard_ehlo_keywords 2>/dev/null | awk -F= '{print $2}' | xargs || echo "")
-        local disable_vrfy=$(postconf disable_vrfy_command 2>/dev/null | awk -F= '{print $2}' | xargs || echo "")
-        if [ "$disable_vrfy" = "yes" ]; then
-            vrfy_secure=true
-        fi
-        # postfix는 기본적으로 expn/vrfy 차단
-        expn_secure=true
-        vrfy_secure=true
-        details="Postfix (기본 expn/vrfy 차단), disable_vrfy_command=${disable_vrfy:-기본값}"
-    elif [ "$smtp_service" = "exim4" ]; then
-        # exim: /etc/exim4/exim4.conf 또는 update-exim4.conf
-        local exim_conf=""
-        [ -f /etc/exim4/exim4.conf.template ] && exim_conf="/etc/exim4/exim4.conf.template"
-        [ -f /etc/exim4/exim4.conf ] && exim_conf="/etc/exim4/exim4.conf"
-        if [ -n "$exim_conf" ] && [ -f "$exim_conf" ]; then
-            if grep -qi "expn" "$exim_conf" 2>/dev/null && grep -qi "deny" "$exim_conf" 2>/dev/null; then
-                expn_secure=true
-            fi
-            if grep -qi "vrfy" "$exim_conf" 2>/dev/null && grep -qi "deny" "$exim_conf" 2>/dev/null; then
-                vrfy_secure=true
-            fi
-            details="Exim4 설정 확인 완료"
-        fi
+        done
     fi
-
-    # ==========================================================================
-    # 4. 판정
-    # ==========================================================================
-    if [ "$expn_secure" = true ] && [ "$vrfy_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="SMTP 서비스의 expn, vrfy 명령어가 제한되어 있습니다. (${details})"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        local missing=""
-        [ "$expn_secure" = false ] && missing="noexpn "
-        [ "$vrfy_secure" = false ] && missing="${missing}novrfy "
-        inspection_summary="SMTP 서비스(${smtp_service})에서 ${missing}옵션이 설정되지 않았습니다."
-    fi
-
-    command_result="${details}"
-    command_result=$(echo "$command_result" | tr -d '\n\r')
+    for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
+        [[ -f "$file" ]] || continue
+        if setting="$(awk '
+            /^[[:space:]]*O[[:space:]]+PrivacyOptions[[:space:]]*=/ {
+                sub(/^[^=]*=/, "")
+                noexpn=($0 ~ /(^|[[:space:],])(noexpn|goaway)([[:space:],]|$)/)
+                novrfy=($0 ~ /(^|[[:space:],])(novrfy|goaway)([[:space:],]|$)/)
+            }
+            END { printf "noexpn=%d, novrfy=%d", noexpn, novrfy }
+        ' "$file" 2>/dev/null)"; then
+            command_result+="Sendmail ${setting}"$'\n'
+        fi
+    done
+    command_result="${command_result%$'\n'}"
+    command_result="${command_result:-기본 경로에서 SMTP 명령 제한 설정을 확인하지 못했습니다.}"
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

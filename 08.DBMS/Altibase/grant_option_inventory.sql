@@ -1,0 +1,10 @@
+-- Execute in an authorized session with full catalog visibility.
+WITH grantees AS (
+    SELECT DISTINCT CASE WHEN g.GRANTEE_ID = 0 THEN 'PUBLIC' ELSE u.USER_NAME END AS name
+    FROM SYSTEM_.SYS_GRANT_OBJECT_ g
+    LEFT JOIN SYSTEM_.SYS_USERS_ u ON u.USER_ID = g.GRANTEE_ID
+    WHERE g.WITH_GRANT_OPTION = 1
+)
+SELECT 'CIIP:D21:COUNT:' || TRIM(TO_CHAR(COUNT(*))) || ':END' AS CIIP_EVIDENCE FROM grantees
+UNION ALL
+SELECT 'CIIP:D21:ACCOUNT:' || name || ':END' FROM grantees;

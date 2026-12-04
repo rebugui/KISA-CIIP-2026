@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 # Parameters
@@ -40,170 +40,63 @@ $criteria_good = '해시 알고리즘 SHA-256 이상의 암호화 알고리즘�
 $criteria_bad = '해시 알고리즘 SHA-256 미만의 암호화 알고리즘을 사용하고 있는 경우'
 $remediation = 'SHA-256 이상의 암호화 알고리즘 적용'
 
-# 변수 초기화
 $diagnosis_result = "MANUAL"
 $status = "수동진단"
-$inspection_summary = ""
+$inspection_summary = "대상 SQL Server의 전체 로그인 검증 형식을 읽을 수 있는 관리자 권한을 확인하세요."
 $command_result = ""
-$commandExecuted = ""
-$resultDetails = @()
+$commandExecuted = "read-only SQL Server verifier format counts"
 
-# SQL Server 모듈 로드
+$query = @'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+    SELECT COUNT(*) AS Total,
+           COUNT(CASE WHEN SUBSTRING(password_hash, 1, 1) IN (0x02, 0x03) THEN 1 END) AS Strong,
+           COUNT(CASE WHEN SUBSTRING(password_hash, 1, 1) = 0x01 THEN 1 END) AS Weak
+    FROM sys.sql_logins WHERE is_disabled = 0;
+'@
+
 try {
     Import-Module SqlServer -ErrorAction SilentlyContinue
-}
-catch {
-    # SqlServer 모듈이 없으면 sqlcmd 사용
-}
-
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
-
-if (-not $mssqlService) {
-    $diagnosis_result = "GOOD"
-    $status = "양호"
-    $inspection_summary = "MSSQL 서비스 미실행"
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결
-$serverName = $env:COMPUTERNAME
-$connectionSuccess = $false
-
-try {
-    $testQuery = "SELECT 1"
-    $result = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $testQuery -ErrorAction SilentlyContinue
-    if ($result) {
-        $connectionSuccess = $true
-    }
-}
-catch {
-    $connectionSuccess = $false
-}
-
-if (-not $connectionSuccess) {
-    $diagnosis_result = "MANUAL"
-    $status = "수동진단"
-    $inspection_summary = "SQL Server 연결 실패 - 데이터베이스 관리자 비밀번호 확인 필요. SQL Server Management Studio에서 다음 쿼리 실행: SELECT name, password_hash FROM sys.sql_logins;"
-    $command_result = "연결 실패: Server=$serverName"
-    $commandExecuted = "Invoke-Sqlcmd -ServerInstance $serverName -Database master"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# 진단 수행
-try {
-    # SQL Server 버전 확인
-    $versionQuery = "SELECT SERVERPROPERTY('productversion') AS ProductVersion, SERVERPROPERTY('productlevel') AS ProductLevel, SERVERPROPERTY('edition') AS Edition;"
-    $versionResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $versionQuery -ErrorAction SilentlyContinue
-
-    if ($versionResult) {
-        $productVersion = $versionResult.ProductVersion
-        $majorVersion = [int]($productVersion.Split('.')[0])
-
-        $resultDetails += "SQL Server 버전: $($versionResult.Edition) ($productVersion)"
-
-        # MSSQL 2012 (11.x) 이상은 SHA-512 사용
-        if ($majorVersion -ge 11) {
-            $resultDetails += "암호화 알고리즘: SHA-512 (양호)"
+    $service = Get-Service -ErrorAction Stop | Where-Object {
+        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
+    } | Select-Object -First 2
+    if (@($service).Count -eq 1 -and $env:COMPUTERNAME) {
+        $serverName = $env:COMPUTERNAME
+        if ($service.Name -like 'MSSQL$*') {
+            $serverName += '\' + $service.Name.Substring(6)
         }
-        elseif ($majorVersion -ge 10) {
-            $resultDetails += "암호화 알고리즘: SHA-512 (양호, MSSQL 2008)"
-        }
-        else {
-            $resultDetails += "암호화 알고리즘: SHA-1 (취약, MSSQL 2005 이전)"
-            $diagnosis_result = "VULNERABLE"
-            $status = "취약"
+        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $query -ErrorAction Stop)
+        if ($rows.Count -eq 1 -and "$($rows[0].Total)" -match '^[0-9]{1,9}$' -and
+            "$($rows[0].Strong)" -match '^[0-9]{1,9}$' -and "$($rows[0].Weak)" -match '^[0-9]{1,9}$') {
+            $total = [int]$rows[0].Total
+            $strong = [int]$rows[0].Strong
+            $weak = [int]$rows[0].Weak
+            $unknown = $total - $strong - $weak
+            if ($unknown -ge 0) {
+                $command_result = "활성 SQL 로그인 ${total}개, 버전 2·3 검증값 ${strong}개, 버전 1 검증값 ${weak}개, 확인 필요 ${unknown}개"
+                if ($weak -gt 0) {
+                    $diagnosis_result = "VULNERABLE"
+                    $status = "취약"
+                    $inspection_summary = "활성 SQL 로그인에 레거시 비밀번호 검증 형식이 남아 있습니다."
+                }
+                elseif ($total -gt 0 -and $unknown -eq 0) {
+                    $diagnosis_result = "GOOD"
+                    $status = "양호"
+                    $inspection_summary = "활성 SQL 로그인에 SHA-512 기반 검증 형식이 적용됩니다."
+                }
+            }
         }
     }
-
-    $inspection_summary = "MSSQL 암호화 알고리즘 확인`r`n`r`n"
-    $inspection_summary += "암호화 알고리즘 정보:`r`n"
-    $inspection_summary += "- MSSQL 2012 이상: SHA-512 (32bit Salt 적용) - 양호`r`n"
-    $inspection_summary += "- MSSQL 2008: SHA-512 - 양호`r`n"
-    $inspection_summary += "- MSSQL 2005 이전: SHA-1 - 취약`r`n`r`n"
-    $inspection_summary += "검증 방법:`r`n"
-    $inspection_summary += "1. SQL Server 버전 확인:`r`n"
-    $inspection_summary += "   SELECT SERVERPROPERTY('productversion') AS ProductVersion;`r`n`r`n"
-    $inspection_summary += "2. 비밀번호 해시 확인:`r`n"
-    $inspection_summary += "   SELECT name, password_hash FROM sys.sql_logins;`r`n`r`n"
-    $inspection_summary += "참고: MSSQL 2012 이상에서는 기본적으로 SHA-512를 사용하므로 추가 설정 불필요`r`n`r`n"
-    $inspection_summary += ($resultDetails -join "`r`n")
 }
 catch {
-    $diagnosis_result = "MANUAL"
-    $status = "수동진단"
-    $inspection_summary = "SQL Server 진단 중 오류 발생: $($_.Exception.Message). 수동으로 확인하세요."
-    $command_result = $_.Exception.Message
-    $commandExecuted = "Invoke-Sqlcmd -ServerInstance $serverName -Database master"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
+    $inspection_summary = "SQL Server 서비스 또는 로그인 검증 형식 통계를 조회할 수 없습니다."
 }
-
-if ($diagnosis_result -eq "MANUAL") {
-    $diagnosis_result = "GOOD"
-    $status = "양호"
-}
-
-$commandExecuted = "Invoke-Sqlcmd -ServerInstance $serverName -Database master -Query 'SELECT SERVERPROPERTY(''productversion'');'"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `
     -InspectionSummary $inspection_summary `
-    -CommandResult ($resultDetails -join "`n") `
+    -CommandResult $command_result `
     -CommandExecuted $commandExecuted `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `

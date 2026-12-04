@@ -38,23 +38,13 @@ if (-not (Test-RunallMode)) {
 # 1. Check account lockout duration and reset time
 try {
     $output = net accounts 2>&1 | Out-String
-    $duration = 0
-    $reset = 0
-
-    # Try Korean patterns first
-    if ($output -match '잠금 기간.*:\s*(\d+)') {
-        $duration = [int]$matches[1]
+    $durationRows = [regex]::Matches($output, '(?im)^[ \t]*(?:Lockout[ \t]*duration|잠금 기간)(?:[ \t]*\([^\r\n:]*\))?[ \t]*:[ \t]*(\d+)[ \t]*\r?$')
+    $resetRows = [regex]::Matches($output, '(?im)^[ \t]*(?:Lockout observation window|ResetTime|잠금 카운터 재설정(?: 시간)?)(?:[ \t]*\([^\r\n:]*\))?[ \t]*:[ \t]*(\d+)[ \t]*\r?$')
+    if ($LASTEXITCODE -ne 0 -or $durationRows.Count -ne 1 -or $resetRows.Count -ne 1) {
+        throw '계정 잠금 기간과 잠금 카운터 재설정 시간을 확인할 수 없습니다.'
     }
-    elseif ($output -match 'LockoutDuration.*:\s*(\d+)') {
-        $duration = [int]$matches[1]
-    }
-
-    if ($output -match '잠금 카운터 재설정.*:\s*(\d+)') {
-        $reset = [int]$matches[1]
-    }
-    elseif ($output -match 'ResetTime.*:\s*(\d+)') {
-        $reset = [int]$matches[1]
-    }
+    $duration = [int]$durationRows[0].Groups[1].Value
+    $reset = [int]$resetRows[0].Groups[1].Value
 
     if ($duration -ge 60 -and $reset -ge 60) {
         $finalResult = "GOOD"

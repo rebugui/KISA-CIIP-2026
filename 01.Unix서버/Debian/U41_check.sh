@@ -49,95 +49,42 @@ GUIDELINE_REMEDIATION="automountd 서비스 비활성화 설정"
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="자동 마운트 설정과 실제 서비스 상태를 대조하세요."
+    local command_result="" command_executed="서비스 상태·프로세스 이름·mountinfo·fstab 조회"
+    local active=0 enabled=0 schedules=0 mount_count="" process_file process_name
 
-    # automountd/autofs 비활성화 확인
-    local automount_running=false
-    local automount_info=""
-
-    # 1) autofs 서비스 확인
-    if systemctl list-unit-files | grep -q "^autofs.service"; then
-        local active=$(systemctl is-active autofs 2>/dev/null || echo "inactive")
-        local enabled=$(systemctl is-enabled autofs 2>/dev/null || echo "disabled")
-
-        automount_info="${automount_info}autofs 서비스: ${active}, ${enabled}${newline}"
-
-        if [ "$active" = "active" ]; then
-            automount_running=true
-        fi
+    if systemctl is-active --quiet autofs.service amd.service automountd.service 2>/dev/null; then
+        active=1
     fi
-
-    # 2) amd(Automount Daemon) 서비스 확인
-    if systemctl list-unit-files | grep -q "^amd.service"; then
-        local active=$(systemctl is-active amd 2>/dev/null || echo "inactive")
-        local enabled=$(systemctl is-enabled amd 2>/dev/null || echo "disabled")
-
-        automount_info="${automount_info}amd 서비스: ${active}, ${enabled}${newline}"
-
-        if [ "$active" = "active" ]; then
-            automount_running=true
-        fi
+    if systemctl is-enabled --quiet autofs.service amd.service automountd.service 2>/dev/null; then
+        enabled=1
     fi
-
-    # 3) automountd 서비스 확인 (legacy)
-    if systemctl list-unit-files | grep -q "automount"; then
-        while read -r svc state; do
-            if [[ "$svc" =~ automount ]]; then
-                local active=$(systemctl is-active "$svc" 2>/dev/null || echo "inactive")
-                automount_info="${automount_info}${svc}: ${active}${newline}"
-                if [ "$active" = "active" ]; then
-                    automount_running=true
-                fi
+    if [[ -r /proc/self/comm ]]; then
+        for process_file in /proc/[0-9]*/comm; do
+            if { read -r process_name <"$process_file"; } 2>/dev/null; then
+                case "$process_name" in automount|automountd|amd) active=1; break ;; esac
             fi
-        done < <(systemctl list-unit-files | grep automount) || true
+        done
     fi
-
-    # 4) /etc/fstab 확인 (automount 엔트리)
-    if [ -f /etc/fstab ]; then
-        local automount_entries=$(grep "automount" /etc/fstab 2>/dev/null || echo "")
-        if [ -n "$automount_entries" ]; then
-            automount_info="${automount_info}/etc/fstab automount 엔트리 발견${newline}${automount_entries}${newline}"
-            automount_running=true
-        fi
-    fi
-
-    # 5) autofs 설정 파일 확인
-    if [ -f /etc/auto.master ] || [ -f /etc/auto.master.d/*.conf ]; then
-        automount_info="${automount_info}autofs 설정 파일 존재\\n"
-        if [ -f /etc/auto.master ]; then
-            automount_info="${automount_info}$(head -5 /etc/auto.master 2>/dev/null)\\n"
-        fi
-        automount_running=true
-    fi
-
-    # 최종 판정
-    if [ "$automount_running" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="automount 서비스 비활성화됨"
-        command_result="[Automount Service Check]${newline}$(systemctl list-unit-files 2>/dev/null | grep -E 'autofs|amd|automount' || echo 'No automount services found')${newline}${newline}[Service Status]${newline}$(systemctl is-active autofs 2>&1 || echo 'inactive')${newline}$(systemctl is-active amd 2>&1 || echo 'inactive')"
-        command_executed="systemctl list-unit-files | grep -E 'autofs|amd|automount'; systemctl is-active autofs amd"
-    else
+    schedules="$(awk '
+        /^[[:space:]]*#/ { next }
+        $4 ~ /(^|,)x-systemd[.]automount(,|$)/ || $3 == "autofs" { n++ }
+        END { print n+0 }
+    ' /etc/fstab 2>/dev/null)" || schedules=""
+    mount_count="$(awk '/ - autofs / { n++ } END { print n+0 }' /proc/self/mountinfo 2>/dev/null)" || mount_count=""
+    command_result="자동 마운트 데몬 실행 근거 ${active}, 기동 등록 근거 ${enabled}, fstab 설정 ${schedules:-조회 불가}건, autofs 마운트 ${mount_count:-조회 불가}건"
+    if (( active > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
-        inspection_summary="automount 서비스 활성화됨"
-        command_result="${automount_info}"
-        command_executed="systemctl is-active autofs amd; cat /etc/auto.master 2>/dev/null; grep automount /etc/fstab"
+        inspection_summary="자동 마운트 데몬이 실행 중입니다."
+    elif [[ -r /proc/self/comm && "$enabled" == 0 && "$schedules" == 0 && "$mount_count" == 0 ]]; then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="확인한 호스트 범위에서 자동 마운트 데몬이나 활성 마운트를 찾지 못했습니다."
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

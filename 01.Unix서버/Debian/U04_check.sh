@@ -34,8 +34,8 @@ ITEM_NAME="패스워드 파일 보호"
 SEVERITY="상"
 
 # 가이드라인 정보 (Spaces added for readability)
-GUIDELINE_PURPOSE="일부 오래된 시스템의 경우 /etc/passwd 파일에 비밀번호가 평 문으로 저장되므로 사용자 계정 비밀번호가 암호화되어 저장되어 있는지 점검하여 비인가자의 비밀번호 파일 접근 시에도 사용자 계정 비밀번호가 안전하게 관리되고 있는지 확인하기 위함"
-GUIDELINE_THREAT="사용자 계정 비밀번호가 저장된 파일이 유출 또는 탈취 시 평 문으로 저장된 비밀번호 정보가 노출 위험이 존재함"
+GUIDELINE_PURPOSE="일부 오래된 시스템의 경우 /etc/passwd 파일에 비밀번호가 평문으로 저장되므로 사용자 계정 비밀번호가 암호화되어 저장되어 있는지 점검하여 비인가자의 비밀번호 파일 접근 시에도 사용자 계정 비밀번호가 안전하게 관리되고 있는지 확인하기 위함"
+GUIDELINE_THREAT="사용자 계정 비밀번호가 저장된 파일이 유출 또는 탈취 시 평문으로 저장된 비밀번호 정보가 노출 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="쉐도우 비밀번호를 사용하거나, 비밀번호를 암호화하여 저장하는 경우"
 GUIDELINE_CRITERIA_BAD="쉐도우 비밀번호를 사용하지 않고, 비밀번호를 암호화하여 저장하지 않는 경우"
 GUIDELINE_REMEDIATION="비밀번호 암호화 저장· 관리 설정"
@@ -45,71 +45,33 @@ GUIDELINE_REMEDIATION="비밀번호 암호화 저장· 관리 설정"
 # ============================================================================
 
 diagnose() {
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="/etc/passwd의 비밀번호 필드 상태를 확인할 수 없습니다."
     local command_result=""
-    local command_executed=""
-    local newline=$'\n'
+    local command_executed="/etc/passwd 비밀번호 필드 분류 및 /etc/shadow 존재 확인"
+    local counts
 
-    # 진단 로직 구현
-    # /etc/passwd 파일의 비밀번호 필드가 'x' 또는 '*'인지 확인
-    
-    local shadow_file="/etc/shadow"
-    local passwd_file="/etc/passwd"
-    local shadow_exists=false
-    local all_users_shadow=true
-    local non_shadow_users=""
-    local total_users=0
-
-    # 1) /etc/shadow 파일 존재 확인
-    if [ -f "$shadow_file" ]; then
-        shadow_exists=true
-    fi
-
-    # 2) /etc/passwd 파일의 각 사용자 비밀번호 필드(두 번째 필드) 확인
-    while IFS=: read -r username password uid uid_number gid gecos home shell; do
-        ((total_users++)) || true
-        
-        # 비밀번호 필드가 'x' 또는 '*'가 아닌 경우 확인
-        if [ -n "$password" ] && [ "$password" != "x" ] && [ "$password" != "*" ]; then
-             all_users_shadow=false
-             # 보안상 전체 비밀번호가 아닌 필드 상태만 기록
-             non_shadow_users="${non_shadow_users}${username}(평문 또는 비암호화), "
+    if counts="$(awk -F: '
+        NF != 7 { malformed++; next }
+        { total++ }
+        $2 == "" { empty++; next }
+        $2 != "x" && $2 != "*" && $2 != "!" && $2 != "!!" { exposed++ }
+        END { printf "%d:%d:%d:%d", total, empty, exposed, malformed }
+    ' /etc/passwd 2>/dev/null)" &&
+       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        local total="${BASH_REMATCH[1]}" empty="${BASH_REMATCH[2]}"
+        local exposed="${BASH_REMATCH[3]}" malformed="${BASH_REMATCH[4]}"
+        command_result="계정 레코드 ${total}개, 빈 비밀번호 필드 ${empty}개, 보호 표식 외 값 ${exposed}개, 형식 오류 ${malformed}개"
+        if (( empty || exposed )) || [[ ! -f /etc/shadow ]]; then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="비밀번호 필드가 비어 있거나 보호 표식이 아니거나 /etc/shadow가 없습니다."
+        elif (( total > 0 && malformed == 0 )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="/etc/shadow가 존재하며 /etc/passwd의 비밀번호 필드는 분리 또는 잠금 표식으로 설정되어 있습니다."
         fi
-    done < "$passwd_file"
-
-    # --- 명령어 실행 및 원본 출력 캡처 ---
-    # 실제 ls -l 명령 실행 결과 캡처
-    local ls_shadow_output=""
-    if [ -f "$shadow_file" ]; then
-        ls_shadow_output=$(ls -l "$shadow_file" 2>/dev/null)
-    else
-        ls_shadow_output="[FILE NOT FOUND: ${shadow_file}]"
-    fi
-
-    # /etc/passwd 상위 5개 라인 (비밀번호 필드만 확인)
-    local passwd_sample=$(awk -F: '{print $1 ":" $2 ":..."}' "$passwd_file" | head -5)
-
-    command_result="${ls_shadow_output}${newline}${newline}[FILE: ${passwd_file} (Top 5 entries)]${newline}${passwd_sample}"
-    command_executed="ls -l ${shadow_file}; awk -F: '{print \$1 \":\" \$2 \":...\"}' ${passwd_file} | head -5"
-
-    if [ -n "$non_shadow_users" ]; then
-         command_result="${command_result}${newline}${newline}[Warning: Non-Shadow Users]${newline}${non_shadow_users%, }"
-    fi
-
-    # 크로스 플랫폼 참고
-    # ※ AIX: /etc/security/passwd, HP-UX (Trusted Mode): /tcb/files/auth/*, Solaris: /etc/shadow
-
-    # 최종 판정
-    if [ "$shadow_exists" = true ] && [ "$all_users_shadow" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="쉐도우 비밀번호를 사용하고 있으며, /etc/passwd 상 비밀번호 필드가 보호되고 있음"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="쉐도우 비밀번호를 사용하지 않거나, /etc/passwd 파일에 평문 비밀번호가 존재함 (${non_shadow_users%, })"
     fi
 
     # 결과 저장 (통합형 인자 사용)

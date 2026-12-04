@@ -46,84 +46,13 @@ GUIDELINE_REMEDIATION="Finger 서비스 비활성화 설정"
 # ============================================================================
 
 # 진단 수행
+
+source "${LIB_DIR}/linux_inet_services.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_linux_inet_services 'finger' '79' '^(in[.])?fingerd$' finger fingerd
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # Finger 서비스 비활성화 여부 점검
-    # 가이드라인: Finger 서비스가 비활성화된 경우 양호
-
-    local finger_active=false
-    local raw_output=""
-
-    # 1) systemctl 확인
-    if command -v systemctl >/dev/null 2>&1 && systemctl --version >/dev/null 2>&1; then
-        if systemctl is-active --quiet finger 2>/dev/null || systemctl is-active --quiet fingerd 2>/dev/null; then
-            finger_active=true
-            raw_output="[systemctl] Finger 서비스 실행 중"
-        fi
-    fi
-
-    # 2) inetd/xinetd 설정 확인
-    if [ "$finger_active" = false ]; then
-        # /etc/inetd.conf 확인
-        if [ -f /etc/inetd.conf ]; then
-            local inetd_finger=$(grep -v "^#" /etc/inetd.conf 2>/dev/null | grep -i "finger" || echo "")
-            if [ -n "$inetd_finger" ]; then
-                finger_active=true
-                raw_output="${raw_output}[/etc/inetd.conf]${inetd_finger}"
-            fi
-        fi
-
-        # /etc/xinetd.d/finger 확인
-        if [ -f /etc/xinetd.d/finger ]; then
-            local xinetd_finger=$(grep -v "^#" /etc/xinetd.d/finger 2>/dev/null | grep -i "disable.*=.*no" || echo "")
-            if [ -n "$xinetd_finger" ]; then
-                finger_active=true
-                raw_output="${raw_output}[/etc/xinetd.d/finger] 활성화됨"
-            fi
-        fi
-    fi
-
-    # 3) 프로세스 확인
-    if [ "$finger_active" = false ]; then
-        local finger_ps=$(ps aux 2>/dev/null | grep -E "in\.fingerd|fingerd" | grep -v grep || echo "")
-        if [ -n "$finger_ps" ]; then
-            finger_active=true
-            raw_output="${raw_output}[Process]${finger_ps}"
-        fi
-    fi
-
-    # 4) finger 패키지 설치 확인 (정보성)
-    local finger_pkg=""
-    if command -v dpkg >/dev/null 2>&1; then
-        finger_pkg=$(dpkg -l 2>/dev/null | grep -i "finger" | grep "^ii" || echo "")
-    fi
-
-    # 최종 판정
-    if [ "$finger_active" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="Finger 서비스가 활성화되어 있음"
-        command_result="${raw_output}${newline}[Package]${finger_pkg:-미설치}"
-        command_executed="systemctl status finger fingerd 2>/dev/null; grep finger /etc/inetd.conf 2>/dev/null; ps aux | grep fingerd"
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="Finger 서비스가 비활성화됨"
-        command_result="${raw_output}${newline}[Package]${finger_pkg:-미설치}"
-        command_executed="systemctl status finger fingerd 2>/dev/null; grep finger /etc/inetd.conf 2>/dev/null"
-    fi
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

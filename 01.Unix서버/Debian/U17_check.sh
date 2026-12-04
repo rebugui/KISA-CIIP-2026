@@ -46,85 +46,12 @@ GUIDELINE_REMEDIATION="시스템 시작 스크립트 파일 소유자 및 권한
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/linux_startup_permissions.sh"
+
 diagnose() {
+    local status inspection_summary command_result command_executed
+    audit_linux_startup_permissions
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # /etc/init.d/* 파일 소유자 및 권한 점검
-    # 가이드라인: 소유자 root, 일반 사용자 쓰기 권한 제거
-
-    local init_dir="/etc/init.d"
-    local vulnerable_files=""
-    local vulnerable_count=0
-    local total_files=0
-    local raw_output=""
-
-    # /etc/init.d 디렉토리 존재 확인
-    if [ ! -d "$init_dir" ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="/etc/init.d 디렉토리 없음 (systemd 환경)"
-        command_result="[DIR NOT FOUND: $init_dir]"
-        command_executed="ls -la $init_dir 2>/dev/null"
-    else
-        # init.d 내 모든 스크립트 점검
-        for script_file in "$init_dir"/*; do
-            [ -f "$script_file" ] || continue
-            ((total_files++)) || true
-
-            local file_perms=$(stat -c "%a" "$script_file" 2>/dev/null)
-            local file_owner=$(stat -c "%U:%G" "$script_file" 2>/dev/null)
-            local script_name=$(basename "$script_file")
-
-            raw_output="${raw_output}${script_name}: ${file_owner} ${file_perms}${newline}"
-
-            # 소유자가 root가 아닌 경우
-            if [ "$file_owner" != "root:root" ]; then
-                ((vulnerable_count++)) || true
-                vulnerable_files="${vulnerable_files}${script_name} (소유자: ${file_owner}), "
-            else
-                # others에 쓰기 권한이 있는지 확인 (마지막 자리에 2,3,6,7)
-                local others_perm=${file_perms: -1}
-                case "$others_perm" in
-                    2|3|6|7)
-                        ((vulnerable_count++)) || true
-                        vulnerable_files="${vulnerable_files}${script_name} (권한: ${file_perms}, others 쓰기 가능), "
-                        ;;
-                esac
-            fi
-        done
-
-        # 최종 판정
-        if [ "$total_files" -eq 0 ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="/etc/init.d에 스크립트 없음"
-            command_result="${raw_output}"
-            command_executed="ls -la $init_dir"
-        elif [ "$vulnerable_count" -eq 0 ]; then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="모든 시작 스크립트 권한 양호 (${total_files}개 검사)"
-            command_result="${raw_output}"
-            command_executed="stat -c '%a %U:%G' $init_dir/*"
-        else
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="취약한 시작 스크립트 ${vulnerable_count}개: ${vulnerable_files%, }"
-            command_result="${raw_output}"
-            command_executed="stat -c '%a %U:%G' $init_dir/*"
-        fi
-    fi
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -18,7 +18,7 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 # Parameters
@@ -40,72 +40,52 @@ $criteria_good = 'DBMS가 root 계정 또는 root 권한이 아닌 별도의 계
 $criteria_bad = 'DBMS가 root 계정 또는 root 권한으로 구동되고 있는 경우'
 $remediation = 'DBMS 구동 계정 변경'
 
-# 변수 초기화
 $diagnosis_result = "MANUAL"
 $status = "수동진단"
-$inspection_summary = ""
+$inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진과 프로세스 계정 권한을 확인하세요."
 $command_result = ""
-$commandExecuted = ""
+$commandExecuted = "read-only SQL Server service and process owner SID inventory"
 
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
-
-if (-not $mssqlService) {
-    $diagnosis_result = "GOOD"
-    $status = "양호"
-    $inspection_summary = "MSSQL 서비스 미실행"
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
+try {
+    $services = @(Get-CimInstance -ClassName Win32_Service -ErrorAction Stop | Where-Object {
+        $_.State -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
+    })
+    if ($services.Count -gt 0) {
+        $checked = $system = 0
+        foreach ($service in $services) {
+            try {
+                $processId = [uint32]$service.ProcessId
+                if ($processId -eq 0) { continue }
+                $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $processId" -ErrorAction Stop)
+                if ($processes.Count -ne 1 -or $processes[0].Name -ine 'sqlservr.exe' -or
+                    $processes[0].ProcessId -ne $processId) { continue }
+                $owner = Invoke-CimMethod -InputObject $processes[0] -MethodName GetOwnerSid -ErrorAction Stop
+                if ("$($owner.ReturnValue)" -cne '0' -or $owner.Sid -cnotmatch '\AS-[0-9]+(?:-[0-9]+)+\z') { continue }
+                $checked++
+                if ($owner.Sid -ceq 'S-1-5-18') { $system++ }
+            }
+            catch {
+                continue
+            }
+        }
+        $unknown = $services.Count - $checked
+        $command_result = "실행 엔진 $($services.Count)개, 프로세스 계정 확인 ${checked}개, LocalSystem ${system}개, 추가 확인 ${unknown}개"
+        if ($system -gt 0) {
+            $diagnosis_result = "VULNERABLE"
+            $status = "취약"
+            $inspection_summary = "LocalSystem으로 실행 중인 SQL Server 엔진 프로세스를 확인했습니다."
+        }
+        elseif ($unknown -eq 0) {
+            $inspection_summary = "실행 계정의 관리자 그룹 소속과 서비스에 실제 부여된 권한을 확인하세요."
+        }
+        else {
+            $inspection_summary = "프로세스 계정을 확인할 수 없는 SQL Server 엔진의 실행 계정과 권한을 확인하세요."
+        }
+    }
 }
-
-# MSSQL 서비스 계정 확인
-$inspection_summary = "MSSQL 서비스 계정 권한 점검`r`n`r`n"
-$inspection_summary += "검증 방법:`r`n`r`n"
-$inspection_summary += "1. SQL Server Configuration Manager 실행:`r`n"
-$inspection_summary += "   - SQL Server Services > SQL Server(MSSQLSERVER) > 속성`r`n`r`n"
-$inspection_summary += "2. ''Built-in account'' 또는 ''This account'' 확인:`r`n"
-$inspection_summary += "   - 양호: Local System, Local Service, Network Service 이외의 전용 계정 사용`r`n"
-$inspection_summary += "   - 취약: Local System 계정 사용 (권한 상승 위험)`r`n`r`n"
-$inspection_summary += "3. PowerShell 명령어로 확인:`r`n"
-$inspection_summary += "   Get-WmiObject win32_service | Where-Object {`$_.Name -like ''*SQL*''} | Select-Object Name, StartName, State`r`n`r`n"
-$inspection_summary += "보안 가이드:`r`n"
-$inspection_summary += "- Local System: 최고 권한 (사용 권장하지 않음)`r`n"
-$inspection_summary += "- Network Service: 네트워크 리소스 접근 가능`r`n"
-$inspection_summary += "- Local Service: 제한된 로컬 권한 (권장)`r`n"
-$inspection_summary += "- 전용 서비스 계정: 최소 권한으로 구성 (가장 권장)`r`n`r`n"
-$inspection_summary += "조치 방법:`r`n"
-$inspection_summary += "1. SQL Server Configuration Manager 실행`r`n"
-$inspection_summary += "2. SQL Server 서비스 > 속성 > 로그온 탭`r`n"
-$inspection_summary += "3. ''This account'' 선택 > 전용 서비스 계정 입력`r`n"
-$inspection_summary += "4. 서비스 재시작"
-
-$commandExecuted = "Get-WmiObject win32_service | Where-Object {`$_.Name -like '*SQL*'} | Select-Object Name, StartName, State"
-$command_result = Get-WmiObject win32_service | Where-Object { $_.Name -like '*SQL*' } | Select-Object Name, StartName, State | Out-String
-
-if ($command_result) {
-    $inspection_summary += "`r`n`r`n검증 결과:`r`n$command_result"
+catch {
+    $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진을 조회할 수 없습니다."
 }
-
-$diagnosis_result = "MANUAL"
-$status = "수동진단"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

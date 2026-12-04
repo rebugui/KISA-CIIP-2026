@@ -10,8 +10,8 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : MySQL
 # @Severity    : 중
-# @Title       : DBMS ALTER 권한 점검
-# @Description : ALTER 권한을 제어하여 테이블 구조 무단 변경 방지
+# @Title       : 주요 설정 파일 및 디렉터리 접근 권한
+# @Description : MySQL 옵션 파일과 포함 경로의 접근 권한 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
@@ -21,139 +21,153 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
-
 
 ITEM_ID="D-14"
-ITEM_NAME="DBMS ALTER 권한 점검"
+ITEM_NAME="주요 설정 파일 및 디렉터리 접근 권한"
 SEVERITY="중"
 
-GUIDELINE_PURPOSE="데이터 베이스의 주요 파일에 관리자를 제외한 일반 사용자의 파일 수정 권한을 제거함으로써 비인가자에 의한 DBMS 주요 파일 변경이나 삭제를 방지하고 주요 정보 유출을 방지할 수 있음"
+GUIDELINE_PURPOSE="데이터베이스의 주요 파일에 관리자를 제외한 일반 사용자의 파일 수정 권한을 제거함으로써 비인가자에 의한 DBMS 주요 파일 변경이나 삭제를 방지하고 주요 정보 유출을 방지할 수 있음"
 GUIDELINE_THREAT="데이터베이스 주요 파일에 비인가자가 접근하여 수정 및 삭제 시 데이터베이스 운영에 장애가 발생할 수 있으며 계정 비밀번호 정보 등 중요 정보의 유출 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="주요 설정 파일 및 디렉터리의 권한 설정 시 일반 사용자의 수정 권한을 제거한 경우"
 GUIDELINE_CRITERIA_BAD="주요 설정 파일 및 디렉터리의 권한 설정 시 일반 사용자의 수정 권한을 제거하지 않은 경우"
 GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 변경"
 
-# MySQL 연결 정보 초기화 (fallback if library not loaded)
-DB_USER="${DB_USER:-root}"
-DB_PASSWORD="${DB_PASSWORD:-}"
-DB_HOST="${DB_HOST:-localhost}"
-DB_PORT="${DB_PORT:-3306}"
-DB_ADMIN_USER="${DB_ADMIN_USER:-${DB_USER}}"
-DB_ADMIN_PASS="${DB_ADMIN_PASS:-${DB_PASSWORD}}"
+read_mode() {
+    local mode
+    if ! mode="$(stat -c '%a' "$1" 2>/dev/null)"; then
+        mode="$(stat -f '%Op' "$1" 2>/dev/null)" || return 1
+        [[ "$mode" =~ ^[0-7]{5,6}$ ]] || return 1
+        mode="${mode: -4}"
+    fi
+    [[ "$mode" =~ ^[0-7]{1,4}$ ]] || return 1
+    printf '%s' "$mode"
+}
+
+has_uncertain_acl() {
+    local listing permissions
+    local flags=-ld
+    if [[ "$(uname -s)" == Darwin ]]; then flags=-lde; fi
+    listing="$(LC_ALL=C ls "$flags" "$1" 2>/dev/null)" || return 0
+    read -r permissions _ <<< "$listing"
+    [[ "$permissions" == *+ || "$listing" == *$'\n'* ]]
+}
+
+has_trusted_owner() {
+    local owner
+    owner="$(stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1" 2>/dev/null)" || return 1
+    [[ "$owner" == 0 || "$owner" == "$EUID" ]]
+}
+
+inspect_config_ancestors() {
+    local child="$1" physical parent mode
+    if ! physical="$(cd -P -- "$child" 2>/dev/null && pwd -P)" || [[ "$physical" != "$child" ]]; then
+        incomplete=$((incomplete + 1))
+        return 0
+    fi
+    while [[ "$child" != / ]]; do
+        parent="${child%/*}"
+        parent="${parent:-/}"
+        if ! mode="$(read_mode "$parent")"; then
+            incomplete=$((incomplete + 1))
+        elif (( (8#$mode & 01003) == 0003 )); then
+            exposed=$((exposed + 1))
+        elif ! has_trusted_owner "$parent" || has_uncertain_acl "$parent" || {
+            (( (8#$mode & 0022) != 0 )) &&
+            { (( (8#$mode & 01000) == 0 )) || ! has_trusted_owner "$child"; }
+        }; then
+            incomplete=$((incomplete + 1))
+        fi
+        child="$parent"
+    done
+}
+
+inspect_config_directory() {
+    local directory="${1%/}" mode visited
+    directory="${directory:-/}"
+    for visited in ${seen_directories[@]+"${seen_directories[@]}"}; do
+        [[ "$directory" != "$visited" ]] || return 0
+    done
+    if [[ -L "$directory" || ! -d "$directory" || ! -r "$directory" || ! -x "$directory" ]] ||
+       ! mode="$(read_mode "$directory")"; then
+        incomplete=$((incomplete + 1))
+        return 1
+    fi
+    seen_directories+=("$directory")
+    if (( (8#$mode & 0003) == 0003 )); then
+        exposed=$((exposed + 1))
+    elif (( (8#$mode & 0022) != 0 )) || ! has_trusted_owner "$directory" || has_uncertain_acl "$directory"; then
+        incomplete=$((incomplete + 1))
+    fi
+    inspect_config_ancestors "$directory"
+}
+
+inspect_config() {
+    local path="$1" depth="$2" line directive target mode child visited
+    if [[ "$path" != /* || -L "$path" || ! -f "$path" || ! -r "$path" ]] ||
+        (( depth > 16 || checked >= 1024 )) || ! mode="$(read_mode "$path")"; then
+        incomplete=$((incomplete + 1))
+        return 0
+    fi
+    for visited in ${seen[@]+"${seen[@]}"}; do
+        [[ "$path" != "$visited" ]] || return 0
+    done
+    seen+=("$path")
+    inspect_config_directory "${path%/*}" || true
+    checked=$((checked + 1))
+    if (( (8#$mode & 07137) != 0 )); then
+        exposed=$((exposed + 1))
+    elif ! has_trusted_owner "$path" || has_uncertain_acl "$path"; then
+        incomplete=$((incomplete + 1))
+    fi
+
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line="${line%$'\r'}"
+        [[ "$line" =~ ^[[:blank:]]*!include ]] || continue
+        if [[ ! "$line" =~ ^[[:blank:]]*!(include|includedir)[[:blank:]]+(/[^[:space:]#]+)[[:blank:]]*$ ]]; then
+            incomplete=$((incomplete + 1))
+            continue
+        fi
+        directive="${BASH_REMATCH[1]}"
+        target="${BASH_REMATCH[2]}"
+        if [[ "$directive" == include ]]; then
+            inspect_config "$target" "$((depth + 1))"
+        elif inspect_config_directory "$target"; then
+            for child in "${target%/}"/*.cnf; do
+                [[ -e "$child" || -L "$child" ]] || continue
+                inspect_config "$child" "$((depth + 1))"
+            done
+        fi
+    done < "$path"
+}
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    # Initialize MySQL connection variables (only if library function exists)
-    if declare -f init_mysql_vars >/dev/null 2>&1; then
-        init_mysql_vars
+    local path checked=0 exposed=0 incomplete=0
+    local -a seen=() seen_directories=()
+    local result="MANUAL" status="수동진단"
+    local summary="실행 중인 MySQL이 읽는 최상위 옵션 파일의 절대 경로를 지정하세요."
+    if [[ $# == 0 && -n "${CIIP_MYSQL_CONFIG:-}" ]]; then
+        set -- "$CIIP_MYSQL_CONFIG"
     fi
-
-    # FR-022: Check required tools (only if library function exists)
-    if declare -f check_mysql_tools >/dev/null 2>&1; then
-        if ! check_mysql_tools; then
-            if declare -f handle_missing_tools >/dev/null 2>&1; then
-                handle_missing_tools "mysql" "${ITEM_ID}" "${ITEM_NAME}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            return 0
-        fi
-    fi
-
-    local diagnosis_result="GOOD"
-    local status="양호"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # MySQL/MariaDB 서비스 확인 (only if library function exists)
-    if declare -f check_mysql_service >/dev/null 2>&1; then
-        if ! check_mysql_service; then
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            inspection_summary="MySQL/MariaDB 서비스가 실행 중이지 않습니다. 서비스 시작 후 진단이 필요합니다."
-            command_result="MySQL/MariaDB service not running"
-            command_executed="mysqladmin ping -h ${DB_HOST} -P ${DB_PORT}"
-            # Save results (only if library function exists)
-            if declare -f save_dual_result >/dev/null 2>&1; then
-                save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            if declare -f verify_result_saved >/dev/null 2>&1; then
-                verify_result_saved "${ITEM_ID}"
-            fi
-            return 0
-        fi
-    fi
-
-    # ALTER 권한 확인 (mysql.user 테이블의 Alter_priv는 MySQL 8.0에서 제거됨)
-    local alter_query="SELECT user, host FROM mysql.user WHERE Alter_priv='Y' ORDER BY user, host;"
-    command_executed="mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e \"${alter_query}\""
-    command_result=$(mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e "${alter_query}" 2>/dev/null || echo "")
-
-    if [ -z "$command_result" ]; then
-        # MySQL 8.0+의 경우
-        command_result=$(mysql -h "${DB_HOST}" -P "${DB_PORT}" -u "${DB_USER}" -p"${DB_PASSWORD}" -e "SELECT grantee, table_schema FROM information_schema.role_table_grants WHERE privilege_type='ALTER' LIMIT 20;" 2>/dev/null || echo "")
-    fi
-
-    # 결과 분석
-    if [ -n "$command_result" ]; then
-        local alter_count=$(echo "$command_result" | tail -n +2 | grep -v "^$" | wc -l)
-
-        if [ "$alter_count" -gt 0 ]; then
-            local alter_users=$(echo "$command_result" | tail -n +2 | grep -v "^$" || echo "")
-
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="ALTER 권한을 가진 계정 ${alter_count}개 발견: $(echo "$alter_users" | head -5 | tr '\n' ', ')"
-        else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="ALTER 권한을 가진 계정 없음"
-        fi
-    else
-        diagnosis_result="GOOD"
+    for path in "$@"; do
+        inspect_config "$path" 0
+    done
+    if (( exposed )); then
+        result="VULNERABLE"
+        status="취약"
+        summary="옵션 파일에 640을 초과하는 권한이 있거나 설정 경로에서 기타 사용자가 항목을 변경할 수 있습니다."
+    elif (( checked && ! incomplete )); then
+        result="GOOD"
         status="양호"
-        inspection_summary="ALTER 권한 설정 양호"
+        summary="확인된 옵션 파일과 포함 경로의 소유자 및 권한이 가이드 기준에 부합합니다."
+    elif (( $# )); then
+        summary="옵션 파일과 포함 경로 및 그 상위 디렉터리의 권한, 확장 ACL 및 소유자를 확인하세요."
     fi
-
-    # Save results (only if library function exists)
-    if declare -f save_dual_result >/dev/null 2>&1; then
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    fi
-    if declare -f verify_result_saved >/dev/null 2>&1; then
-        verify_result_saved "${ITEM_ID}"
-    fi
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
+        "파일 ${checked}개, 허용 권한 초과 ${exposed}건, 확인 필요 ${incomplete}건" \
+        "MySQL option file and include permissions" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    # MySQL 연결 확인 (FR-018) (only if library function exists)
-    if declare -f check_mysql_connection >/dev/null 2>&1; then
-        if ! check_mysql_connection; then
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            if declare -f save_dual_result >/dev/null 2>&1; then
-                save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-                    "MySQL 연결 실패 - 데이터베이스 관리자 비밀번호 확인 필요" \
-                    "연결 실패: User=${DB_USER}, Host=${DB_HOST}:${DB_PORT}" \
-                    "mysql -u ${DB_USER} -h ${DB_HOST} -P ${DB_PORT}" \
-                    "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-                    "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-            fi
-            return 1
-        fi
-    fi
-
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose "$@"

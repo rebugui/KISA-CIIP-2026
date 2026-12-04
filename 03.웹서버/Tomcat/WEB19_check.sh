@@ -23,11 +23,7 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="WEB-19"
 ITEM_NAME="웹서비스SSI(Server Side Includes)사용제한"
@@ -39,114 +35,29 @@ GUIDELINE_CRITERIA_GOOD="웹 서비스 SSI 사용 설정이 비활성화되어 �
 GUIDELINE_CRITERIA_BAD="웹 서비스 SSI 사용 설정이 활성화되어 있는 경우"
 GUIDELINE_REMEDIATION="웹 서비스 내 불필요한 SSI 사용 제한 설정"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local has_ssi=false
-
-    # Process check (Updated for Docker)
-    if command -v pgrep >/dev/null; then
-        if ! pgrep -f "catalina|tomcat" > /dev/null; then
-            diagnosis_result="N/A"
-            status="N/A"
-            inspection_summary="Tomcat 웹 서버가 실행 중이 아닙니다."
-            command_result="Tomcat process not found"
-            command_executed="pgrep -f 'catalina|tomcat'"
-
-            save_dual_result \
-                "${ITEM_ID}" \
-                "${ITEM_NAME}" \
-                "${status}" \
-                "${diagnosis_result}" \
-                "${inspection_summary}" \
-                "${command_result}" \
-                "${command_executed}" \
-                "${GUIDELINE_PURPOSE}" \
-                "${GUIDELINE_THREAT}" \
-                "${GUIDELINE_CRITERIA_GOOD}" \
-                "${GUIDELINE_CRITERIA_BAD}" \
-                "${GUIDELINE_REMEDIATION}"
-        
-            # 결과 저장 확인
-            verify_result_saved "${ITEM_ID}"
-            return 0
-        fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
+scope=partial
+if (( $# )) && [[ "${CIIP_TOMCAT_SSI_SCOPE:-}" == complete ]]; then
+    scope=complete
+elif (( $# == 0 )); then
+    base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
+    if [[ -n "$base" ]]; then
+        shopt -s nullglob
+        set -- "$base/conf/web.xml" "$base"/webapps/*/WEB-INF/web.xml
     fi
-
-    local web_xml_locations=(
-        "/etc/tomcat*/web.xml"
-        "/var/lib/tomcat*/conf/web.xml"
-        "/usr/share/tomcat*/conf/web.xml"
-    )
-
-    local ssi_config=""
-
-    for xml_pattern in "${web_xml_locations[@]}"; do
-        for xml_file in $xml_pattern; do
-            if [ -f "${xml_file}" ]; then
-                # SSI Servlet 확인 (주석 제외)
-                local found_ssi=$(grep -i "SSIServlet|ssi" "${xml_file}" 2>/dev/null | grep -E "servlet|servlet-mapping" | grep -v "^\s*<!--" || true)
-                if [ -n "${found_ssi}" ]; then
-                    # 활성화된 Servlet인지 확인
-                    if ! echo "${found_ssi}" | grep -q "<!--"; then
-                        ssi_config="${found_ssi}"
-                        has_ssi=true
-                    fi
-                fi
-                break 2
-            fi
-        done
-    done
-
-    command_executed="grep -iE 'SSIServlet|ssi' /etc/tomcat*/web.xml 2>/dev/null | grep -v '^\\s*<!--' | head -3"
-    command_result="${ssi_config:-SSI Servlet not found or commented}"
-
-    if [ "${has_ssi}" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="SSI Servlet이 활성화되어 있습니다. 코드 삽입 공격 위험으로 비활성화 권장."
-    else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="SSI Servlet이 비활성화되어 있거나 존재하지 않습니다. (보안 권고사항 준수)"
-    fi
-
-    # Run-all 모드 확인
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    # 결과 저장 확인
-    verify_result_saved "${ITEM_ID}"
-
-
-    return 0
-}
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
 fi
+result="MANUAL"
+status="수동진단"
+summary="전체 배포 서술자와 SSI 서블릿·필터 적용 범위를 확인하세요."
+evidence=""
+if scan="$(PYTHONDONTWRITEBYTECODE=1 python3 "${LIB_DIR}/tomcat_web_descriptors.py" ssi "$scope" "$@" 2>/dev/null)"; then
+    read -r result checked enabled incomplete <<< "$scan"
+    evidence="서술자 ${checked}개, SSI 매핑 ${enabled}건, 확인 필요 ${incomplete}건"
+    case "$result" in
+        VULNERABLE) status="취약"; summary="점검한 배포 서술자에 SSI 서블릿 또는 필터 매핑이 있습니다." ;;
+        GOOD) status="양호"; summary="제공한 전체 배포 서술자에 SSI 매핑이 없습니다." ;;
+    esac
+fi
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    "read-only Tomcat SSI descriptor inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+verify_result_saved "$ITEM_ID"

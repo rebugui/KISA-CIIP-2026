@@ -37,37 +37,32 @@ if (-not (Test-RunallMode)) {
 try {
     $logNames = @('Application', 'System', 'Security')
     $logDetails = @()
-    $allConfigured = $true
+    $violations = @()
 
     foreach ($logName in $logNames) {
         $log = Get-WinEvent -ListLog $logName -ErrorAction SilentlyContinue
-        if ($log) {
-            $maxSizeMB = [math]::Round($log.MaximumSizeInBytes / 1MB, 2)
-            $logDetails += "$logName : $($log.MaximumSizeInBytes) bytes ($maxSizeMB MB)"
+        if (-not $log -or $null -eq $log.MaximumSizeInBytes -or $null -eq $log.LogMode) {
+            $logDetails += "${logName}: 설정 조회 불가"
+            continue
+        }
 
-            # Check log retention (Action when log is full)
-            $logAction = $log.LogMode
-            $logDetails += "$logName : LogMode=$logAction"
-
-            # Check retention policy - should not be "OverwriteAsNeeded" without size check
-            # "90일 이후 이벤트 덮어씀" = retain events for at least 90 days
-            if ($log.MaximumSizeInBytes -lt 10485760 -or $log.LogMode -eq 'Circular') {
-                $allConfigured = $false
-            }
-        } else {
-            $allConfigured = $false
-            $logDetails += "$logName : 접근 불가"
+        $logDetails += "${logName}: $($log.MaximumSizeInBytes) bytes, LogMode=$($log.LogMode)"
+        if ($log.MaximumSizeInBytes -lt 10MB) {
+            $violations += "${logName}: 최대 로그 크기 10,240KB 미만"
+        }
+        if ($log.LogMode -eq 'Circular') {
+            $violations += "${logName}: 용량 도달 시 보존 기간과 관계없이 덮어씀"
         }
     }
 
-    if ($allConfigured) {
-        $finalResult = "GOOD"
-        $summary = "최대 로그 크기가 10,240KB 이상으로 설정됨"
-        $status = "양호"
-    } else {
+    if ($violations.Count -gt 0) {
         $finalResult = "VULNERABLE"
-        $summary = "최대 로그 크기가 10,240KB 미만으로 설정됨"
+        $summary = $violations -join "; "
         $status = "취약"
+    } else {
+        $finalResult = "MANUAL"
+        $summary = "조회가 불가능한 채널의 설정과 실제 90일 로그 보존 정책을 확인하세요."
+        $status = "수동진단"
     }
 
     $commandExecuted = "Get-WinEvent -ListLog Application, System, Security"
@@ -84,9 +79,9 @@ try {
 # Define guideline variables
 $purpose = "유사시 책임 추적을 위해 주요 이벤트가 누락되지 않도록 이벤트 로그 파일의 크기 및 보관 기간을 적절하게 유지하기 위함"
 $threat = "이벤트 로그 파일의 크기가 충분하지 않으면 중요 로그가 저장되지 않을 위험이 있으며, 최대 보존 크기를 초과하는 경우 자동으로 덮어씀으로써 중요 로그의 손실 위험이 존재함"
-$criteria_good = "최대로 그 크기'10,240KB 이상'으로 설정,'90일 이후 이벤트 덮어씀'을 설정한 경우"
-$criteria_bad = "최대로 그 크기'10,240KB 미만'으로 설정, 이벤트 덮어 씀 기간이'90일 이하로 설정된 경우"
-$remediation = "최대로 그 크기'10,240KB','90일 이후 이벤트 덮어씀'설정"
+$criteria_good = "최대 로그 크기'10,240KB 이상'으로 설정,'90일 이후 이벤트 덮어씀'을 설정한 경우"
+$criteria_bad = "최대 로그 크기'10,240KB 미만'으로 설정, 이벤트 덮어 씀 기간이'90일 이하로 설정된 경우"
+$remediation = "최대 로그 크기'10,240KB','90일 이후 이벤트 덮어씀'설정"
 
 # Save results using lib
 Save-DualResult -ItemId $ITEM_ID `

@@ -49,98 +49,26 @@ GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 �
 diagnose() {
 
 
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # SNMP Community String 복잡성 확인
-
-    local snmpd_installed=false
-    local weak_community=false
-    local community_details=""
-    local snmp_conf="/etc/snmp/snmpd.conf"
-    local raw_output=""
-
-    # 1) SNMP 설치 여부 확인
-    if [ -f "$snmp_conf" ] || command -v snmpd >/dev/null 2>&1; then
-        snmpd_installed=true
-    fi
-
-    if [ "$snmpd_installed" = false ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="SNMP 서비스가 설치되지 않음"
-        command_result="SNMP: [not installed]"
-        command_executed="ls ${snmp_conf} 2>/dev/null"
-    elif [ ! -f "$snmp_conf" ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="SNMP 설정 파일이 존재하지 않음"
-        raw_output=$(ls /etc/snmp/*.conf 2>/dev/null || echo "No SNMP config files found")
-        command_result="${raw_output}"
-        command_executed="ls /etc/snmp/*.conf 2>/dev/null"
-    else
-        # Capture raw SNMP community config
-        raw_output=$(grep -iE "com2sec|rocommunity|rwcommunity" "$snmp_conf" 2>/dev/null | grep -v "^#" || echo "No community strings configured")
-
-        # 2) Community String 확인 (기본 취약한 community: public, private, cisco 등)
-        local default_communities=("public" "private" "cisco" "admin" "monitor" "write" "read" "secret")
-
-        for default_comm in "${default_communities[@]}"; do
-            # 대소문자 구분 없이 기본 community string 검색
-            if grep -qiE "com2sec.*${default_comm}|rocommunity.*${default_comm}|rwcommunity.*${default_comm}" "$snmp_conf" 2>/dev/null; then
-                weak_community=true
-                # 해당 라인 추출
-                local matching_lines=$(grep -iE "com2sec.*${default_comm}|rocommunity.*${default_comm}|rwcommunity.*${default_comm}" "$snmp_conf" 2>/dev/null | grep -v "^#" | head -3)
-                community_details="${community_details}기본 Community '${default_comm}' 사용: ${matching_lines}, "
-            fi
-        done || true
-
-        # 3) Community string 복잡성 확인 (길이, 문자열 구성)
-        # 사용자 정의 community string 확인
-        local custom_communities=$(grep -iE "com2sec|rocommunity|rwcommunity" "$snmp_conf" 2>/dev/null | grep -v "^#" | awk '{for(i=2;i<=NF;i++)print $i}' | head -10)
-
-        if [ -n "$custom_communities" ]; then
-            while IFS= read -r comm; do
-                if [ -n "$comm" ] && [ ${#comm} -lt 8 ]; then
-                    weak_community=true
-                    community_details="${community_details}약한 Community '${comm}' (길이 ${#comm}), "
-                fi
-            done <<< "$custom_communities" || true
-        fi
-
-        if [ "$weak_community" = true ]; then
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="실제 SNMP 에이전트의 구성 범위와 인증 정책을 확인하세요."
+    local command_result="" command_executed="Net-SNMP의 기본 설정에서 community 필드의 복잡성만 집계"
+    local counts
+    if counts="$(LC_ALL=C awk -v dialect=net -f "${LIB_DIR}/snmp_community_policy.awk" /etc/snmp/snmpd.conf 2>/dev/null)" &&
+       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        local checked="${BASH_REMATCH[1]}" weak="${BASH_REMATCH[2]}" unresolved="${BASH_REMATCH[3]}"
+        command_result="SNMP community 확인 ${checked}건, 복잡성 기준 미충족 ${weak}건, 추가 확인 ${unresolved}건"
+        if (( weak > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
-            inspection_summary="약한 SNMP Community String 사용: ${community_details%, }"
-            command_result="${raw_output}"
-            command_executed="grep -iE 'com2sec|rocommunity|rwcommunity' ${snmp_conf} | grep -v '^#'"
-        else
+            inspection_summary="기본 SNMP 설정에 복잡성 기준을 충족하지 않는 community가 있습니다."
+        elif (( checked > 0 && unresolved == 0 )); then
             diagnosis_result="GOOD"
             status="양호"
-            if [ -n "$custom_communities" ]; then
-                inspection_summary="SNMP Community String이 안전하게 설정됨 (기본값 미사용, 복잡성 충분)"
-                command_result="${raw_output}"
-            else
-                inspection_summary="SNMP Community String이 설정되지 않았거나 v3만 사용 중"
-                command_result="${raw_output}"
-            fi
-            command_executed="grep -iE 'com2sec|rocommunity|rwcommunity' ${snmp_conf}"
+            inspection_summary="기본 설정에서 확인한 community가 복잡성 기준을 충족합니다."
         fi
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

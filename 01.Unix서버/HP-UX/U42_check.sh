@@ -10,8 +10,8 @@
 # @Category    : Unix Server
 # @Platform    : HP-UX
 # @Severity    : 중
-# @Title       : NFS 서비스 비활성화
-# @Description : nfs-server, rpcbind 서비스 비활성화 확인
+# @Title       : 불필요한 RPC 서비스 비활성화
+# @Description : RPC 등록 프로그램과 활성 설정 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -23,7 +23,6 @@ LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 # 필수 라이브러리 로드
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
 source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
 source "${LIB_DIR}/output_mode.sh"
@@ -31,7 +30,7 @@ source "${LIB_DIR}/metadata_parser.sh"
 
 
 ITEM_ID="U-42"
-ITEM_NAME="NFS 서비스 비활성화"
+ITEM_NAME="불필요한 RPC 서비스 비활성화"
 SEVERITY="중"
 
 # 가이드라인 정보
@@ -46,78 +45,12 @@ GUIDELINE_REMEDIATION="불필요한 RPC 서비스 중지 및 비활성화 설정
 # ============================================================================
 
 # 진단 수행
+source "${LIB_DIR}/unix_rpc_evidence.sh"
+
 diagnose() {
+    local status="" inspection_summary="" command_result="" command_executed=""
+    audit_unix_rpc_evidence HP-UX /etc/inetd.conf /etc/xinetd.d
 
-
-    diagnosis_result="unknown"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local newline=$'\n'
-
-    # 진단 로직 구현
-    # nfs-server, rpcbind 서비스 상태 확인
-
-    local is_secure=true
-    local service_status=""
-    local active_services=()
-
-    # 확인할 서비스 목록
-    local services=("nfs-server" "rpcbind" "nfs-client.target")
-
-    for service in "${services[@]}"; do
-        # HP-UX init.d로 서비스 상태 확인
-        if [ -f /sbin/init.d/"$service" ]; then
-            local state=$(/sbin/init.d/"$service" status 2>/dev/null | grep -q "running" 2>/dev/null && echo "active" || echo "inactive")
-
-            if [ "$state" = "active" ]; then
-                is_secure=false
-                active_services+=("${service} (active)")
-            fi
-
-            service_status="${service_status}${service}: ${state}\\n"
-        fi
-    done || true
-
-    # 포트 확인 (NFS: 2049, rpcbind: 111)
-    if command -v ss &>/dev/null; then
-        local nfs_port=$(ss -tuln | grep ":2049 " || echo "")
-        local rpcbind_port=$(ss -tuln | grep ":111 " || echo "")
-
-        if [ -n "$nfs_port" ]; then
-            is_secure=false
-            service_status="${service_status}NFS 포트 2049 활성화\\n"
-        fi
-        if [ -n "$rpcbind_port" ]; then
-            is_secure=false
-            service_status="${service_status}rpcbind 포트 111 활성화\\n"
-        fi
-    fi
-
-    # 최종 판정
-    if [ "$is_secure" = true ]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="NFS 관련 서비스 비활성화됨"
-        command_result="${service_status}"
-        command_executed="/sbin/init.d/nfs-server status 2>/dev/null | grep -q "running" rpcbind; ss -tuln | grep -E ':2049|:111'"
-    else
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="NFS 관련 서비스 활성화됨: ${active_services[*]}"
-        command_result="${service_status}"
-        command_executed="/sbin/init.d/nfs-server status 2>/dev/null | grep -q "running" rpcbind; ss -tuln | grep -E ':2049|:111'"
-    fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
-
-    # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
-    # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

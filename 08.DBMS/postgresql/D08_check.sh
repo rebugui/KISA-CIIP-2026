@@ -10,27 +10,22 @@
 # @ID          : D-08
 # @Category    : DBMS (Database Management System)
 # @Platform    : PostgreSQL
-# @Severity    : 중
-# @Title       : DBMS FILE 권한 점검
-# @Description : 과도한 권한 부여 방지 및 최소 권한 원칙 적용
+# @Severity    : 상
+# @Title       : 안전한 암호화 알고리즘 사용
+# @Description : 로그인 역할의 비밀번호 검증 알고리즘 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
 set -euo pipefail
-
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LIB_DIR="${SCRIPT_DIR}/../../lib"
 
 source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/command_validator.sh"
-source "${LIB_DIR}/timeout_handler.sh"
 source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/output_mode.sh"
-source "${LIB_DIR}/db_connection_helpers.sh"
 
 ITEM_ID="D-08"
-ITEM_NAME="DBMS FILE 권한 점검"
-SEVERITY="중"
+ITEM_NAME="안전한 암호화 알고리즘 사용"
+SEVERITY="상"
 
 GUIDELINE_PURPOSE="안전한 해시 알고리즘 사용으로 데이터의 기밀성 및 무결성을 보장하고, 사용자 인증을 강화하기 위함"
 GUIDELINE_THREAT="SHA-1이나 MD5와 같은 오래된 알고리즘 사용 시 공격자의 무차별 대입 공격 등으로 비밀번호 유추가 가능하며, 데이터 변조 및 유출의 위험이 존재함"
@@ -39,70 +34,36 @@ GUIDELINE_CRITERIA_BAD="해시 알고리즘 SHA-256 미만의 암호화 알고�
 GUIDELINE_REMEDIATION="SHA-256 이상의 암호화 알고리즘 적용"
 
 diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
+    local state
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="대상 PostgreSQL 서버의 활성 비밀번호 계정 검증 형식을 확인하세요."
+    local query="SELECT 'CIIP:D08:' || COUNT(*) || ':' ||
+        COUNT(*) FILTER (WHERE rolpassword LIKE 'SCRAM-SHA-256\$%') || ':' ||
+        COUNT(*) FILTER (WHERE rolpassword ~ '^md5[0-9a-f]{32}\$') || ':END'
+        FROM pg_catalog.pg_authid WHERE rolcanlogin AND rolpassword IS NOT NULL;"
+    local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
+    if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
 
-    # FR-022: Check required tools
-    if ! check_postgresql_tools; then
-        handle_missing_tools "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
+    if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+        "${connection[@]}" -d postgres -c "$query" </dev/null 2>/dev/null)" &&
+        [[ "$state" =~ ^CIIP:D08:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
+        local total=$((10#${BASH_REMATCH[1]})) scram=$((10#${BASH_REMATCH[2]})) md5=$((10#${BASH_REMATCH[3]}))
+        local unknown=$((total - scram - md5))
+        if (( unknown >= 0 )); then
+            evidence="비밀번호가 설정된 로그인 역할 ${total}개, SCRAM-SHA-256 ${scram}개, MD5 ${md5}개, 확인 필요 ${unknown}개"
+            if (( md5 )); then
+                result="VULNERABLE" status="취약"
+                summary="로그인 역할에 MD5 비밀번호 검증 형식이 남아 있습니다."
+            elif (( total && ! unknown )); then
+                result="GOOD" status="양호"
+                summary="확인된 로그인 역할의 비밀번호 검증 형식이 모두 SCRAM-SHA-256입니다."
+            fi
+        fi
     fi
-
-
-    local diagnosis_result="GOOD"
-    local status="양호"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-
-    # Initialize PostgreSQL connection variables
-    init_postgresql_vars
-
-    # PostgreSQL 서비스 확인
-    if ! check_postgresql_service; then
-        handle_dbms_not_running "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-    # PostgreSQL 연결 시도 (FR-018)
-    if ! prompt_postgresql_connection; then
-        handle_dbms_connection_failed "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-    local encryption_query="SHOW password_encryption;"
-    command_executed="psql -h ${DB_HOST} -p ${DB_PORT} -U ${DB_ADMIN_USER} -d postgres -c \"${encryption_query}\""
-    command_result=$(PGPASSWORD="${DB_ADMIN_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -c "${encryption_query}" 2>/dev/null || echo "")
-
-    if echo "$command_result" | grep -q "scram-sha-256"; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="비밀번호 암호화 방식: scram-sha-256 (양호)"
-    elif echo "$command_result" | grep -q "md5"; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="비밀번호 암호화 방식: md5 (취약 - scram-sha-256로 변경 권장)"
-    else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="비밀번호 암호화 설정 확인 불가. 결과: ${command_result}"
-    fi
-
-    save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "read-only PostgreSQL password verifier counts" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
 
-main() {
-    diagnose
-}
-
-if [ "${BASH_SOURCE[0]}" = "${0}" ]; then
-    main "$@"
-fi
+diagnose

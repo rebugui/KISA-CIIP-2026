@@ -1,4 +1,4 @@
-# ============================================================================
+﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -19,8 +19,9 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
+$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 . "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $LIB_DIR "mssql_login_inventory.ps1")
 
 # Parameters
 $ITEM_ID = "D-01"
@@ -41,198 +42,51 @@ $criteria_good = '기본 계정의 초기 비밀번호를 변경하거나 잠금
 $criteria_bad = '기본 계정의 초기 비밀번호를 변경하지 않거나 잠금 설정을 하지 않은 경우'
 $remediation = '기본(관리자)계정의 초기 비밀번호 및 권한 정책 변경'
 
-# 변수 초기화
-$diagnosis_result = "UNKNOWN"
-$status = "미진단"
-$inspection_summary = ""
+$diagnosis_result = "MANUAL"
+$status = "수동진단"
+$inspection_summary = "대상 SQL Server의 기본 관리자 계정 상태를 확인하세요."
 $command_result = ""
-$command_executed = ""
-$vulnerabilities_found = 0
+$commandExecuted = "read-only SQL Server default administrator login state"
 
-# SQL Server 모듈 로드
+$loginQuery = @"
+SELECT CASE WHEN is_disabled = 1 THEN 'DISABLED'
+            WHEN is_policy_checked = 0 THEN 'ACTIVE_POLICY_OFF'
+            ELSE 'ACTIVE' END AS LoginState
+FROM sys.sql_logins WHERE principal_id = 1 AND sid = 0x01;
+"@
+
 try {
+    $serverName = Get-MssqlRunningInstanceName
     Import-Module SqlServer -ErrorAction SilentlyContinue
-}
-catch {
-    # SqlServer 모듈이 없으면 sqlcmd 사용
-}
-
-# SQL Server 서비스 확인
-$mssqlService = Get-Service | Where-Object { $_.Name -like '*SQL*' -and $_.Status -eq 'Running' } | Select-Object -First 1
-
-if (-not $mssqlService) {
-    $diagnosis_result = "N/A"
-    $status = "N/A"
-    $inspection_summary = "SQL Server 서비스가 실행 중이 아닙니다."
-    $command_result = "SQL Server service not found or not running"
-    $commandExecuted = "Get-Service | Where-Object { `$_.Name -like '*SQL*' }"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결 시도
-$serverName = $env:COMPUTERNAME
-$connectionSuccess = $false
-
-try {
-    # 연결 테스트
-    $testQuery = "SELECT 1"
-    if (Get-Command Invoke-Sqlcmd -ErrorAction SilentlyContinue) {
-        $result = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $testQuery -ErrorAction SilentlyContinue
-        if ($result) {
-            $connectionSuccess = $true
+    $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database master -Query $loginQuery -ErrorAction Stop)
+    if ($rows.Count -ne 1) {
+        throw "SQL Server default login inventory is incomplete."
+    }
+    switch -CaseSensitive ($rows[0].LoginState) {
+        "DISABLED" {
+            $diagnosis_result = "GOOD"
+            $status = "양호"
+            $command_result = "기본 SQL 관리자 로그인 비활성"
+            $inspection_summary = "기본 SQL 관리자 계정이 비활성화되어 있습니다."
         }
+        { $_ -ceq "ACTIVE" -or $_ -ceq "ACTIVE_POLICY_OFF" } {
+            $command_result = "기본 SQL 관리자 로그인 활성"
+            if ($_ -ceq "ACTIVE_POLICY_OFF") { $command_result += " / 비밀번호 정책 검사 비활성" }
+            $inspection_summary = "초기 비밀번호 변경 이력과 기본 관리자 계정의 사용 정책을 확인하세요."
+        }
+        default { throw "Invalid SQL Server default login state." }
     }
 }
 catch {
-    # 연결 실패 - sqlcmd 사용 시도
+    $inspection_summary = "대상 인스턴스의 기본 SQL 관리자 로그인 상태를 확인할 수 없습니다."
 }
-
-# 진단 수행
-$resultDetails = @()
-$vulnerabilities = @()
-
-try {
-    # 1. 게스트 사용자 계정 확인
-    try {
-        $guestQuery = "SELECT name, type_desc FROM sys.server_principals WHERE name LIKE '%guest%' AND is_disabled = 0;"
-        $guestResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $guestQuery -ErrorAction SilentlyContinue
-        if ($guestResult) {
-            foreach ($guest in $guestResult) {
-                $vulnerabilities += "활성화된 게스트 사용자: $($guest.name)"
-                $vulnerabilities_found++
-            }
-        }
-    }
-    catch {
-        $resultDetails += "게스트 사용자 확인 실패: $($_.Exception.Message)"
-    }
-
-    # 2. sa 계정 상태 확인
-    try {
-        $saQuery = "SELECT name, is_disabled FROM sys.server_principals WHERE name = 'sa';"
-        $saResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $saQuery -ErrorAction SilentlyContinue
-        if ($saResult) {
-            if ($saResult.is_disabled -eq 0) {
-                $vulnerabilities += "sa 계정이 활성화됨 (비밀번호 설정 확인 필요)"
-            } else {
-                $resultDetails += "sa 계정이 비활성화됨 (양호)"
-            }
-        }
-    }
-    catch {
-        $resultDetails += "sa 계정 확인 실패: $($_.Exception.Message)"
-    }
-
-    # 3. sysadmin 역할에 속한 계정 확인
-    try {
-        $sysadminQuery = "SELECT name FROM sys.server_principals WHERE type = 'S' AND is_disabled = 0 AND principal_id IN (SELECT member_principal_id FROM sys.server_role_members WHERE role_principal_id = 3);"
-        $sysadminResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $sysadminQuery -ErrorAction SilentlyContinue
-        if ($sysadminResult) {
-            $sysadminCount = ($sysadminResult | Measure-Object).Count
-            $resultDetails += "sysadmin 역할 계정 수: $sysadminCount"
-            foreach ($admin in $sysadminResult) {
-                $resultDetails += "  - $($admin.name)"
-            }
-        }
-    }
-    catch {
-        $resultDetails += "sysadmin 확인 실패: $($_.Exception.Message)"
-    }
-
-    # 4. 빈 비밀번호 확인 (MSSQL 2012+)
-    try {
-        $emptyPwdQuery = "SELECT name FROM sys.sql_logins WHERE is_disabled = 0 AND PWDCOMPARE('', password_hash) = 1;"
-        $emptyPwdResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $emptyPwdQuery -ErrorAction SilentlyContinue
-        if ($emptyPwdResult) {
-            foreach ($empty in $emptyPwdResult) {
-                $vulnerabilities += "빈 비밀번호 계정: $($empty.name)"
-                $vulnerabilities_found++
-            }
-        }
-    }
-    catch {
-        $resultDetails += "빈 비밀번호 확인 실패: $($_.Exception.Message)"
-    }
-
-    # 5. 정책 확인 (Password policy, Lockout)
-    try {
-        $policyQuery = "SELECT name, value_in_use FROM sys.configurations WHERE name LIKE '%password%' OR name LIKE '%lockout%';"
-        $policyResult = Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $policyQuery -ErrorAction SilentlyContinue
-        if ($policyResult) {
-            $resultDetails += "보안 정책 설정:"
-            foreach ($policy in $policyResult) {
-                $resultDetails += "  - $($policy.name): $($policy.value_in_use)"
-            }
-        }
-    }
-    catch {
-        $resultDetails += "정책 확인 실패: $($_.Exception.Message)"
-    }
-
-}
-catch {
-    $diagnosis_result = "MANUAL"
-    $status = "수동진단"
-    $inspection_summary = "SQL Server 진단 중 오류 발생: $($_.Exception.Message). 수동으로 확인하세요."
-    $command_result = $_.Exception.Message
-    $commandExecuted = "Invoke-Sqlcmd -ServerInstance $serverName"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# 최종 판정
-if ($vulnerabilities_found -gt 0) {
-    $diagnosis_result = "VULNERABLE"
-    $status = "취약"
-    $inspection_summary = "기본 계정 보안 취약 발견: " + ($vulnerabilities -join ", ")
-}
-else {
-    $diagnosis_result = "GOOD"
-    $status = "양호"
-    $inspection_summary = "기본 계정이 적절히 관리됨. " + ($resultDetails -join "; ")
-}
-
-$commandExecuted = "Invoke-Sqlcmd -ServerInstance $serverName -Database master -Query 'SELECT * FROM sys.server_principals;'"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `
     -InspectionSummary $inspection_summary `
-    -CommandResult ($resultDetails -join "`n") `
+    -CommandResult $command_result `
     -CommandExecuted $commandExecuted `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `

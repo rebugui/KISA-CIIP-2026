@@ -1,0 +1,38 @@
+#!/bin/bash
+# KISA CIIP 2026 | WebtoB | WEB-18 | WebDAV 메서드 제한
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "${LIB_DIR}/common.sh"
+source "${LIB_DIR}/result_manager.sh"
+
+ITEM_ID="WEB-18"
+ITEM_NAME="웹 서비스 WebDAV 비활성화"
+GUIDELINE_PURPOSE="WebDAV 서비스를 비활성화하여,WebDAV에서 발견되는 다수의 인증 우회 취약점을 제거하고자함"
+GUIDELINE_THREAT="WebDAV가 활성화되어 있는 경우 웹 서비스에 악의적으로 작성된 요청을 이용하여 인증을 우회함으로써 비밀번호로 보호된 WebDAV의 자원에 접근 (디렉터리 열람, 파일 다운로드 등)이 가능하며, WebDAV에 의해 호출된 일부 구성 요소에 매개 변수를 정확하게 점검하지 않는 결함이 존재하여, 이로 인해 버퍼 오버 런이 발생할 위험이 존재함"
+GUIDELINE_CRITERIA_GOOD="WebDAV 서비스를 비활성화하고 있는 경우"
+GUIDELINE_CRITERIA_BAD="WebDAV 서비스를 활성화하고 있는 경우"
+GUIDELINE_REMEDIATION="WebDAV 서비스 비활성화 설정"
+
+# 운영 http.m 또는 JSON·YAML 설정 사본을 전달합니다. ACCESS 재정의가 있으면 모든 계층의 제한을 확인합니다.
+if [[ $# == 0 && -n "${CIIP_WEBTOB_CONFIG:-}" ]]; then
+    set -- "$CIIP_WEBTOB_CONFIG"
+fi
+result="MANUAL"
+status="수동진단"
+summary="운영 노드와 가상 호스트의 WebDAV 허용 메서드 및 상위 서버 설정을 확인하세요."
+evidence=""
+if scan="$(PYTHONDONTWRITEBYTECODE=1 python3 "${LIB_DIR}/webtob_dav_methods.py" "$@" 2>/dev/null)"; then
+    read -r result disabled enabled unknown <<< "$scan"
+    evidence="WebDAV 미허용 ${disabled}개, WebDAV 메서드 허용 ${enabled}개, 확인 필요 ${unknown}개"
+    case "$result" in
+        GOOD) status="양호"; summary="제공된 WebtoB HTTP 설정에 WebDAV 메서드 허용이 없습니다." ;;
+        VULNERABLE) status="취약"; summary="WebtoB 노드 또는 가상 호스트에 WebDAV 메서드 허용이 설정돼 있습니다." ;;
+    esac
+fi
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    "read-only WebtoB HTTP method review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+verify_result_saved "$ITEM_ID"

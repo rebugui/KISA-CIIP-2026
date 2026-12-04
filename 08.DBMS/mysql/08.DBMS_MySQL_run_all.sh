@@ -125,10 +125,11 @@ run_single_check() {
     fi
 
     # 결과 확인
-    if [ $exit_code -eq 0 ]; then
+    if [[ $exit_code -eq 0 && -n "$json_output" && "$final_result" =~ ^(GOOD|VULNERABLE|MANUAL|N/A)$ ]]; then
         PASSED_ITEMS+=("$item_id")
     else
         FAILED_ITEMS+=("$item_id")
+        exit_code=1
     fi
 
     # PC 형식으로 CLI 출력 (간단한 요약만)
@@ -212,7 +213,7 @@ main() {
     echo "[완료] 전체 진단 완료"
     echo ""
 
-    return 0
+    (( ${#FAILED_ITEMS[@]} == 0 ))
 }
 
 # 스크립트 직접 실행 시에만 진단 수행
