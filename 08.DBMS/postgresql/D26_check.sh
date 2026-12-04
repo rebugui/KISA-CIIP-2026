@@ -71,8 +71,15 @@ diagnose() {
         summary="선택한 데이터베이스와 접속 역할의 유효 설정, 실제 감사 기록, 저장 위치 및 보관 기간을 기관 기준과 대조하세요."
         case "$required:$current" in
             ddl:none|mod:none|mod:ddl|all:none|all:ddl|all:mod)
-                result="VULNERABLE" status="취약"
-                summary="선택한 데이터베이스와 접속 역할의 PostgreSQL 기본 log_statement 값이 해당 설정에 대한 기관의 필수 기준에 미달합니다."
+                case "$setting_source" in
+                    default|"configuration file"|"command line"|"environment variable"|database|user|"database user"|global)
+                        result="VULNERABLE" status="취약"
+                        summary="선택한 데이터베이스와 접속 역할의 PostgreSQL 기본 log_statement 값이 해당 설정에 대한 기관의 필수 기준에 미달합니다."
+                        ;;
+                    *)
+                        summary="현재 세션의 log_statement 값이 기관 기준에 미달합니다. 접속 옵션과 세션 변경을 제거한 새 연결에서 데이터베이스·역할 기본값을 확인하세요."
+                        ;;
+                esac
                 ;;
         esac
     fi
