@@ -33,49 +33,56 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check home directory permissions
+$commandExecuted = 'Win32_UserProfile, 로컬 계정 HomeDirectory 및 Get-Acl'
+$paths = @()
+$unknown = @()
+$exposed = @()
 try {
-    $homeDirs = @('C:\Users', 'C:\Documents and Settings')
-    $hasEveryone = $false
-
-    foreach ($dir in $homeDirs) {
-        if (Test-Path $dir) {
-            $acls = Get-ChildItem $dir -Directory -ErrorAction SilentlyContinue
-            foreach ($acl in $acls) {
-                if ($acl.Name -notin @('All Users', 'Default User', 'Public', 'Default')) {
-                    try {
-                        $access = Get-Acl $acl.FullName -ErrorAction SilentlyContinue
-                        if ($access.AccessToString -match 'Everyone') {
-                            $hasEveryone = $true
-                            break
-                        }
-                    } catch {
-                        # Ignore access errors
-                    }
-                }
-            }
-        }
+    $profiles = @(Get-CimInstance Win32_UserProfile -ErrorAction Stop | Where-Object { !$_.Special })
+    foreach ($profile in $profiles) {
+        if ($profile.LocalPath) { $paths += $profile.LocalPath }
+        else { $unknown += '사용자 프로필 경로 미확인' }
     }
+} catch { $unknown += '프로필 목록 조회 실패' }
 
-    if (-not $hasEveryone) {
-        $finalResult = "GOOD"
-        $summary = "홈 디렉터리에 Everyone 권한이 없음 (적절하게 설정됨)"
-        $status = "양호"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "홈 디렉터리에 Everyone 권한이 존재함"
-        $status = "취약"
+try {
+    $accounts = @(Get-CimInstance Win32_UserAccount -Filter 'LocalAccount=True' -ErrorAction Stop)
+    foreach ($account in $accounts) {
+        try {
+            $user = [ADSI]("WinNT://$env:COMPUTERNAME/$($account.Name),user")
+            $user.RefreshCache(@('HomeDirectory'))
+            $directory = $user.HomeDirectory.Value
+            if ($directory) { $paths += $directory }
+        } catch { $unknown += "$($account.Name) 홈 경로 조회 실패" }
     }
+} catch { $unknown += '로컬 계정 목록 조회 실패' }
 
-    $commandExecuted = "Get-Acl 확인 (C:\Users 또는 C:\Documents and Settings 하위 사용자 디렉터리)"
-    $commandOutput = "Everyone 권한 존재: $hasEveryone"
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Acl 확인 (C:\Users 또는 C:\Documents and Settings 하위 사용자 디렉터리)"
-    $commandOutput = "진단 실패: $_"
+foreach ($path in @($paths | Sort-Object -Unique)) {
+    if ($path -notmatch '^[A-Za-z]:\\') { $unknown += $path; continue }
+    try {
+        $acl = Get-Acl -LiteralPath $path -ErrorAction Stop
+        $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+        $everyone = @($rules | Where-Object { $_.IdentityReference.Value -eq 'S-1-1-0' })
+        $allowed = @($everyone | Where-Object { $_.AccessControlType -eq 'Allow' })
+        $denied = @($everyone | Where-Object { $_.AccessControlType -eq 'Deny' })
+        if ($allowed.Count -and $denied.Count) { $unknown += $path }
+        elseif ($allowed.Count) { $exposed += $path }
+        elseif (!$rules.Count) { $unknown += $path }
+    } catch { $unknown += $path }
+}
+$commandOutput = "검사 대상: $($paths -join ', ') / Everyone 허용: $($exposed -join ', ') / 확인 필요: $($unknown -join ', ')"
+if ($exposed.Count) {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = '사용자 홈 디렉터리에 Everyone 허용 권한이 있습니다.'
+} elseif ($unknown.Count -or !$paths.Count) {
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '계정 홈 경로와 접근 권한을 추가 확인하십시오.'
+} else {
+    $finalResult = 'GOOD'
+    $status = '양호'
+    $summary = '확인한 사용자 홈 디렉터리에 Everyone 허용 권한이 없습니다.'
 }
 
 # 2. lib를 통한 결과 저장
