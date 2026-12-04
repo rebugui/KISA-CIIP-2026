@@ -1,5 +1,8 @@
 # Sourced by the platform runner, which supplies SCRIPT_DIR, platform and items.
 source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
+source "$SCRIPT_DIR/lib/results.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
+web_instance_scope || exit 1
 workspace=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$workspace"' EXIT
 
@@ -41,13 +44,33 @@ good=0 vulnerable=0 manual=0 excluded=0 errors=0
 : > "$workspace/errors"
 : > "$workspace/summary"
 : > "$workspace/error-summary"
+# Collect all automatic results before asking the operator for statements.
+for id in "${items[@]}"; do
+    [[ -f "$SCRIPT_DIR/${id//-/}_check.sh" ]] || continue
+    failure=0
+    run_item "$id" > "$workspace/auto-$id" 2>/dev/null || failure=$?
+    printf '%s\n' "$failure" > "$workspace/status-$id"
+    if [[ -s "$workspace/child-status" ]]; then : > "$workspace/exited-$id"; fi
+done
+
+CIIP_INPUT_ENDED=0
 for id in "${items[@]}"; do
     reason=""
-    if [[ ! -f "$SCRIPT_DIR/${id//-/}_check.sh" ]]; then
+    if [[ ! -f "$workspace/status-$id" ]]; then
         reason="missing script"
-    elif run_item "$id" > "$workspace/output" 2>/dev/null; then
+    elif IFS= read -r failure < "$workspace/status-$id" && (( failure == 0 )); then
+        mv -- "$workspace/auto-$id" "$workspace/output"
         if batch_json record "$workspace/output" "$id" 2>/dev/null; then
             IFS= read -r verdict < "$workspace/verdict"
+            if [[ "$verdict" == MANUAL && "$CIIP_INPUT_ENDED" == 0 ]]; then
+                ciip_read_statement "[$id] $(cat "$workspace/detail")"
+                if [[ -n "$CIIP_STATEMENT" ]]; then
+                    escape_json_string "$CIIP_STATEMENT" > "$workspace/statement.json"
+                    batch_json statement "$workspace/output" "$id" > "$workspace/annotated" || exit 1
+                    mv "$workspace/annotated" "$workspace/output"
+                    batch_json record "$workspace/output" "$id" || exit 1
+                fi
+            fi
             case "$verdict" in
                 GOOD) good=$((good + 1)) ;;
                 VULNERABLE) vulnerable=$((vulnerable + 1)) ;;
@@ -55,7 +78,12 @@ for id in "${items[@]}"; do
                 N/A) excluded=$((excluded + 1)) ;;
             esac
             if [[ -s "$workspace/items" ]]; then printf ',\n' >> "$workspace/items"; fi
-            cat "$workspace/output" >> "$workspace/items"
+            awk '{print "    " $0}' "$workspace/output" >> "$workspace/items"
+            printf '점검 ID: %s\n직전 점검 ID: %s\n' "$(cat "$workspace/current")" "$(cat "$workspace/previous")" >> "$workspace/summary"
+            if [[ -n "$(cat "$workspace/operator")" ]]; then
+                printf '%s 담당자 진술: ' "$id" >> "$workspace/summary"
+                cat "$workspace/operator" >> "$workspace/summary"
+            fi
             printf '%s %s ' "$id" "$verdict" >> "$workspace/summary"
             cat "$workspace/detail" >> "$workspace/summary"
         else
@@ -67,10 +95,9 @@ for id in "${items[@]}"; do
             esac
         fi
     else
-        failure=$?
         case "$failure" in
             137|124)
-                if [[ -s "$workspace/child-status" ]]; then reason="exit status $failure"
+                if [[ -f "$workspace/exited-$id" ]]; then reason="exit status $failure"
                 else reason="timed out"; fi ;;
             *) reason="exit status $failure" ;;
         esac
@@ -100,7 +127,7 @@ json_host=$(printf '%s' "$host" | LC_ALL=C awk '
 stamp=$(date '+%Y%m%d_%H%M%S')
 created=$(date '+%Y-%m-%dT%H:%M:%S%z')
 created="${created%??}:${created: -2}"
-out="$SCRIPT_DIR/results/${stamp%_*}"
+out="$SCRIPT_DIR/$RESULT_DIR_BASE/${stamp%_*}"
 mkdir -p -- "$out"
 # Reserve the report pair for this run even if the same platform runs concurrently.
 for ((attempt=0; attempt<64; attempt++)); do
@@ -119,11 +146,13 @@ trap 'rm -rf -- "$workspace" "$base.lock"' EXIT
     printf '{"category":"WS","platform":"%s","runtime":"sh","total_items":%d,\n' "$platform" "${#items[@]}"
     printf '"good_items":%d,"vulnerable_items":%d,"manual_items":%d,"not_applicable_items":%d,"error_items":%d,\n' \
         "$good" "$vulnerable" "$manual" "$excluded" "$errors"
-    printf '"timestamp":"%s","hostname":"%s","items":[\n' "$created" "$json_host"
+    printf '"timestamp":"%s","hostname":"%s",\n' "$created" "$json_host"
+    if [[ -n "$CIIP_REPORT_INSTANCE" ]]; then printf '  "instance": "%s",\n' "$CIIP_REPORT_INSTANCE"; fi
+    printf '  "items": [\n'
     cat "$workspace/items"
     printf '],\n"execution_errors":['
     cat "$workspace/errors"
-    printf ']}\n'
+    printf ']\n}\n'
 } > "$base.lock/report.json"
 {
     printf '%s 전체 진단 결과 (%d/%d)\n' "$platform" "$(( ${#items[@]} - errors ))" "${#items[@]}"

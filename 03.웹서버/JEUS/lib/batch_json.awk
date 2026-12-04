@@ -68,6 +68,7 @@ function json_value(depth, field,    ch, key, scalar, group, closing, k, keys, s
                     keys[key] = 1
 
                 }
+                if (depth == 0 && group && key == "operator_statement") operator_present=1
                 if (depth == 0 && group) k = key
                 else if (depth == 1 && group && field == "inspection" && (key == "status" || key == "summary")) k = "inspection." key
                 else k = ""
@@ -86,6 +87,11 @@ function json_value(depth, field,    ch, key, scalar, group, closing, k, keys, s
         start = pos
         scalar = string()
         if (depth == 2 && field == "inspection.summary") summary = scalar
+        if (depth == 1 && field == "operator_statement") {
+            operator_text=scalar; statement_start=start; statement_end=pos-1
+        }
+        if (depth == 1 && field == "inspection_id") current_id=scalar
+        if (depth == 1 && field == "previous_inspection_id") previous_id=scalar
         if (depth == 1 && field == "item_id") actual_id = scalar
         if (depth == 1 && field == "final_result") verdict = scalar
         if (depth == 2 && field == "inspection.status") status = scalar
@@ -105,7 +111,7 @@ BEGIN {
 { input = input $0 "\n" }
 END {
     pos = 1
-    if (operation == "record") {
+    if (operation == "record" || operation == "statement") {
         space()
         if (substr(input, pos, 1) != "{") {
             json_value(0, "")
@@ -122,6 +128,23 @@ END {
         expected["MANUAL"] = "수동진단"; expected["N/A"] = "N/A"
         if (!(verdict in expected)) exit 3
         if (status != expected[verdict]) exit 4
+        if (operation == "statement") {
+            if (verdict != "MANUAL") fail()
+            file=ENVIRON["CIIP_ARGV_DIR"] "/statement.json"
+            if ((getline added < file) != 1) fail()
+            if (!statement_start) {
+                if (operator_present) fail()
+                printf "%s\"operator_statement\":\"%s\",%s", substr(input,1,opening), added, substr(input,opening+1)
+                exit
+            }
+            existing=substr(input,statement_start+1,statement_end-statement_start-1)
+            if (length(existing)) added=existing "\\n" added
+            printf "%s%s%s", substr(input,1,statement_start), added, substr(input,statement_end)
+            exit
+        }
+        print operator_text > (ENVIRON["CIIP_ARGV_DIR"] "/operator")
+        print current_id > (ENVIRON["CIIP_ARGV_DIR"] "/current")
+        print previous_id > (ENVIRON["CIIP_ARGV_DIR"] "/previous")
         print verdict > (ENVIRON["CIIP_ARGV_DIR"] "/verdict")
         print summary > (ENVIRON["CIIP_ARGV_DIR"] "/detail")
         exit

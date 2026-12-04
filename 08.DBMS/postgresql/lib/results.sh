@@ -110,6 +110,12 @@ previous_inspection() {
                 "$root"/*/"${hostname}_"*_all_results_*.json; do
         [[ -f "$path" && ! -L "$path" ]] && files+=("$path")
     done
+    # Older vendor web runners kept named item records in the platform-wide directory.
+    if [[ -n "${CIIP_REPORT_INSTANCE:-}" && "$root" == */results/instances/"$CIIP_REPORT_INSTANCE" ]]; then
+        for path in "${root%/instances/*}"/*/"${hostname}_WS_"*_all_results_*.json; do
+            [[ -f "$path" && ! -L "$path" ]] && files+=("$path")
+        done
+    fi
     (( ${#files[@]} )) || return 0
     LC_ALL=C awk -v target="$hostname" -v control="$item" -v instance="${CIIP_REPORT_INSTANCE:-}" '
         function field(line) {
@@ -125,7 +131,7 @@ previous_inspection() {
             }
         }
         function finish() {
-            if (last != "}" || !file_id) return
+            if ((!legacy && last != "}") || (legacy && last !~ /^"execution_errors":\[.*\]\}$/) || !file_id) return
             if (file_seq > best_seq || (file_seq == best_seq && stamp > best_stamp) ||
                 (file_seq == best_seq && stamp == best_stamp && file_id > best_id)) {
                 best_seq = file_seq; best_id = file_id; best_stamp = stamp
@@ -135,8 +141,11 @@ previous_inspection() {
             if (NR > 1) finish()
             stem = FILENAME; sub(/^.*\//, "", stem); sub(/\.json$/, "", stem)
             stamp = stem; sub(/^.*_(result|all_results)_/, "", stamp)
-            file_seq = -1; file_id = ""; last = ""; batch = 0
+            file_seq = -1; file_id = ""; last = ""; batch = 0; legacy = 0
+            vendor_archive = (instance != "" && $0 ~ /^\{"category":"WS","platform":"(JEUS|WebtoB)",/)
         }
+        vendor_archive && /^"timestamp":".*","hostname":".*","items":\[$/ { legacy = 1; batch = 1 }
+        /^\}$/ && legacy { choose() }
         /^  "items": \[$/ { batch = 1 }
         /^\{$|^    \{$/ { id = ""; host = ""; name = ""; reported_instance = ""; seq = 0 }
         /^  "item_id": "|^      "item_id": "/ { name = field($0) }
