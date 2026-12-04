@@ -56,8 +56,7 @@ diagnose() {
                 result="GOOD" status="양호"
                 summary="실행 빌드가 기관의 승인 빌드와 일치합니다."
             else
-                result="VULNERABLE" status="취약"
-                summary="실행 빌드가 이 인스턴스에 지정된 기관의 승인 빌드와 일치하지 않습니다."
+                summary="실행 빌드가 승인 빌드와 다릅니다. 해당 빌드의 CU 또는 GDR 보안 패치 적용 내역을 벤더 권고사항과 대조하세요."
             fi
         fi
     fi
