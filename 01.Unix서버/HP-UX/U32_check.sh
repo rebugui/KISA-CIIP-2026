@@ -49,17 +49,13 @@ audit_unix_home_existence() {
                 checked=$((checked + 1))
             elif [[ -e "$home" ]]; then
                 missing=$((missing + 1))
-            elif probe=$(perl -MErrno=ENOENT,ENOTDIR -e '
-                if (stat($ARGV[0])) { print -d _ ? "directory" : "missing"; }
-                elsif ($! == ENOENT || $! == ENOTDIR) { print "missing"; }
-            ' "$home" 2>/dev/null); then
+            elif probe=$(CDPATH= LC_ALL=C builtin cd -P -- "$home" 2>&1); then
+                checked=$((checked + 1))
+            else
                 case "$probe" in
-                    directory) checked=$((checked + 1)) ;;
-                    missing) missing=$((missing + 1)) ;;
+                    *": No such file or directory"|*": Not a directory") missing=$((missing + 1)) ;;
                     *) unknown=$((unknown + 1)) ;;
                 esac
-            else
-                unknown=$((unknown + 1))
             fi
         done < "$passwd_file"
     else
