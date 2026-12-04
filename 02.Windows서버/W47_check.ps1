@@ -50,7 +50,7 @@ try {
     }
     $timeout = 0
     $validTimeout = [int]::TryParse([string]$effective['ScreenSaveTimeOut'], [ref]$timeout)
-    $output = "SCRNSAVE.EXE: $($effective['SCRNSAVE.EXE']) / Active: $($effective.ScreenSaveActive) / Timeout: $($effective.ScreenSaveTimeOut) / Secure: $($effective.ScreenSaverIsSecure)"
+    $commandOutput = "SCRNSAVE.EXE: $($effective['SCRNSAVE.EXE']) / Active: $($effective.ScreenSaveActive) / Timeout: $($effective.ScreenSaveTimeOut) / Secure: $($effective.ScreenSaverIsSecure)"
     if (![string]::IsNullOrWhiteSpace($effective['SCRNSAVE.EXE']) -and
         $effective.ScreenSaveActive -eq '1' -and $effective.ScreenSaverIsSecure -eq '1' -and
         $validTimeout -and $timeout -gt 0 -and $timeout -le 600) {
@@ -66,7 +66,7 @@ try {
     $finalResult = 'MANUAL'
     $status = '수동진단'
     $summary = '현재 사용자 설정 또는 정책을 조회할 수 없습니다.'
-    $output = "진단 실패: $_"
+    $commandOutput = "진단 실패: $_"
 }
 
 # 2. lib를 통한 결과 저장

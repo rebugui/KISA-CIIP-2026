@@ -36,32 +36,39 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check screensaver settings
+$commandExecuted = 'Get-ItemProperty (HKCU Desktop 및 사용자 화면 보호기 정책)'
 try {
-    $timeout = Get-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "ScreenSaveTimeOut" -ErrorAction Stop
-    $secure = Get-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "ScreenSaverIsSecure" -ErrorAction Stop
-
-    $timeoutSeconds = [int]$timeout.ScreenSaveTimeOut
-    $secureSetting = $secure.ScreenSaverIsSecure
-    $commandOutput = "ScreenSaveTimeOut: $timeoutSeconds seconds / ScreenSaverIsSecure: $secureSetting"
-
-    if ($timeoutSeconds -gt 0 -and $timeoutSeconds -le 600 -and $secureSetting -eq '1') {
-        $finalResult = "GOOD"
-        $summary = "화면보호기 대기시간이 600초 이하이고 해제 암호를 사용합니다. ($commandOutput)"
-        $status = "양호"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "화면보호기 대기시간(1~600초) 또는 해제 암호 설정이 기준을 충족하지 않습니다. ($commandOutput)"
-        $status = "취약"
+    $effective = @{}
+    foreach ($path in 'HKCU:\Control Panel\Desktop','HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop') {
+        try {
+            $settings = Get-ItemProperty -LiteralPath $path -ErrorAction Stop
+        } catch [System.Management.Automation.ItemNotFoundException] {
+            continue
+        }
+        foreach ($name in 'SCRNSAVE.EXE','ScreenSaveActive','ScreenSaveTimeOut','ScreenSaverIsSecure') {
+            $property = $settings.PSObject.Properties[$name]
+            if ($null -ne $property) { $effective[$name] = $property.Value }
+        }
     }
-
-    $commandExecuted = "reg query HKCU\Control Panel\Desktop /v ScreenSaveTimeOut /v ScreenSaverIsSecure"
-
+    $timeout = 0
+    $validTimeout = [int]::TryParse([string]$effective['ScreenSaveTimeOut'], [ref]$timeout)
+    $commandOutput = "SCRNSAVE.EXE: $($effective['SCRNSAVE.EXE']) / Active: $($effective.ScreenSaveActive) / Timeout: $($effective.ScreenSaveTimeOut) / Secure: $($effective.ScreenSaverIsSecure)"
+    if (![string]::IsNullOrWhiteSpace($effective['SCRNSAVE.EXE']) -and
+        $effective.ScreenSaveActive -eq '1' -and $effective.ScreenSaverIsSecure -eq '1' -and
+        $validTimeout -and $timeout -gt 0 -and $timeout -le 600) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '현재 사용자의 화면보호기가 활성이고 대기시간은 10분 이하이며 해제 암호를 사용합니다.'
+    } else {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = '현재 사용자의 화면보호기 실행 설정, 대기시간 또는 해제 암호가 기준을 충족하지 않습니다.'
+    }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '현재 사용자 설정 또는 정책을 조회할 수 없습니다.'
     $commandOutput = "진단 실패: $_"
-    $commandExecuted = "reg query HKCU\Control Panel\Desktop"
 }
 
 # 2. Define guideline variables
