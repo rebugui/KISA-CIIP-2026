@@ -9,9 +9,9 @@
 # @ID          : U-36
 # @Category    : Unix Server
 # @Platform    : Solaris (Oracle)
-# @Severity    : 중
-# @Title       : 자동 로그아웃 설정
-# @Description : TMOUT <= 600 seconds 확인
+# @Severity    : 상
+# @Title       : r 계열 서비스 비활성화
+# @Description : rlogin, rsh, rexec 서비스 비활성화 여부 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -30,8 +30,8 @@ source "${LIB_DIR}/metadata_parser.sh"
 
 
 ITEM_ID="U-36"
-ITEM_NAME="자동 로그아웃 설정"
-SEVERITY="중"
+ITEM_NAME="r 계열 서비스 비활성화"
+SEVERITY="상"
 
 # 가이드라인 정보
 GUIDELINE_PURPOSE="r-command 사용을 통한 원격 접속은 NET Backup 또는 클러스터 링 등 용도로 사용되기도하나, 인증 없이 관리자 원격 접속이 가능하여 이에 대한 보안 위협을 방지하기 위함"
