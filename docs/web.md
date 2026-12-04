@@ -20,7 +20,7 @@ JEUS의 `WEB-11`에는 적용 중인 내장 웹 서버의 `ws_engine.m`과 `--ap
 
 WebtoB의 `WEB-04`는 실행 인스턴스의 WebtoB 5 `http.m` 또는 WebtoB 6 JSON·YAML 설정 사본을 인수로 받습니다. 플랫폼 폴더에 포함된 awk 판독기가 설정을 읽습니다. 앵커, 별칭, 명시 태그, 중복 키가 있거나 분석할 수 없는 설정은 수동진단으로 보고합니다.
 
-WebtoB의 `WEB-08`과 `WEB-11`은 WebtoB 6 JSON·YAML 설정 사본을 받습니다. YAML에는 PyYAML이 필요합니다. `WEB-08`은 업로드 한도와 별도로 검토한 다운로드 통제 상태를 `CIIP_WEBTOB_DOWNLOAD_LIMIT`으로 받습니다.
+WebtoB의 `WEB-08`과 `WEB-11`은 WebtoB 6 JSON·YAML 설정 사본을 받습니다. `WEB-08`의 YAML 판독에는 PyYAML이 필요합니다. `WEB-08`은 업로드 한도와 별도로 검토한 다운로드 통제 상태를 `CIIP_WEBTOB_DOWNLOAD_LIMIT`으로 받습니다.
 
 WebtoB의 `WEB-10`도 JSON·YAML 설정 사본을 받습니다. YAML에는 PyYAML이 필요합니다. `CIIP_WEBTOB_APPROVED_PROXY_ROUTES`에 `규칙명|경로|백엔드주소` 형식으로 승인 경로를 한 줄에 하나씩 지정합니다.
 
@@ -28,7 +28,7 @@ WebtoB의 `WEB-11`은 적용 중인 설정과 함께 `--install-root`로 대상 
 
 WebtoB의 `WEB-12`와 `WEB-17`도 JSON·YAML 설정 사본을 받습니다. YAML에는 PyYAML이 필요합니다. `WEB-17`의 `CIIP_WEBTOB_APPROVED_ALIASES`에는 별칭 이름, URL 경로, 실제 경로를 탭으로 구분해 한 줄에 하나씩 지정합니다.
 
-WebtoB의 `WEB-20`은 TLS 리스너의 JSON·YAML 설정 사본도 받습니다. YAML에는 PyYAML이 필요합니다. TLS가 활성화된 구성의 양호 판정에는 설정 포트와 일치하는 루프백 핸드셰이크 증적을 제공해야 합니다. 설정에 가상 호스트 이름이나 별칭이 있으면 선언된 이름별로 해당 포트의 핸드셰이크를 확인합니다.
+WebtoB의 `WEB-20`은 TLS 리스너의 JSON·YAML 설정 사본을 플랫폼 내부 awk로 읽습니다. 인증서를 확인할 때 OpenSSL을 사용하며, 핸드셰이크를 검증할 수 없으면 수동진단으로 기록합니다. TLS가 활성화된 구성의 양호 판정에는 설정 포트와 일치하는 루프백 핸드셰이크 증적을 제공해야 합니다. 설정에 가상 호스트 이름이나 별칭이 있으면 선언된 이름별로 해당 포트의 핸드셰이크를 확인합니다.
 
 WebtoB의 `WEB-06`은 WebtoB 5 `http.m` 사본을 사용합니다. KISA의 WebtoB 예시에는 `N`이 적혀 있지만 TmaxSoft의 WebtoB 5 문서는 `UpperDirRestrict=Y`를 제한 활성화 값으로 정의합니다. `N`, 미설정, 기타 버전은 URL Rewrite 등 실제 적용 정책을 확인하도록 수동 보고합니다.
 
@@ -82,7 +82,7 @@ Apache, JEUS, WebtoB의 `WEB-24`에는 각각 `CIIP_APACHE_*`, `CIIP_JEUS_*`, `C
 
 Apache의 `WEB-20`은 curl로 지정한 로컬 HTTPS 가상 호스트의 TLS 핸드셰이크를 확인합니다. `CIIP_HTTPS_HOST`, `CIIP_HTTPS_PORT`(기본 443), `CIIP_HTTP_LOOPBACK`(기본 127.0.0.1)을 지정합니다. 호스트를 생략하면 `CIIP_HTTP_HOST`를 사용합니다. 리스너와 가상 호스트마다 반복 실행합니다. 인증서 신뢰와 이름 일치는 별도 확인 항목입니다.
 
-Apache·Nginx의 `WEB-21`은 curl을, WebtoB 공개판은 Python 3을 사용해 루프백에서 지정한 가상 호스트의 HTTP 응답을 확인합니다. `CIIP_HTTP_HOST`, `CIIP_HTTP_PORT`와 상태를 변경하지 않는 `CIIP_HTTP_PATH`를 지정합니다. HTTPS 목적지가 다르면 `CIIP_HTTPS_HOST` 및 `CIIP_HTTPS_PORT`를 지정합니다. 결과는 선택한 경로에 한하며 HTTPS 목적지까지 연결하지 않습니다.
+Apache·Nginx·WebtoB의 `WEB-21`은 curl을 사용해 루프백에서 지정한 가상 호스트의 HTTP 응답을 확인합니다. `CIIP_HTTP_HOST`, `CIIP_HTTP_PORT`와 상태를 변경하지 않는 `CIIP_HTTP_PATH`를 지정합니다. HTTPS 목적지가 다르면 `CIIP_HTTPS_HOST` 및 `CIIP_HTTPS_PORT`를 지정합니다. 결과는 선택한 경로에 한하며 HTTPS 목적지까지 연결하지 않습니다.
 
 Tomcat의 `WEB-03`은 `CATALINA_BASE` 아래의 `conf/tomcat-users.xml` 권한을 확인합니다. `WEB-07`은 `CATALINA_BASE/webapps`의 기본 매뉴얼과 예제를 점검합니다. 활성 Host가 다른 `appBase`를 사용하면 `CIIP_TOMCAT_WEBAPPS_DIR`로 그 경로를 지정합니다.
 
