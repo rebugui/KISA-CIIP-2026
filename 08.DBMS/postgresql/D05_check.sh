@@ -34,18 +34,9 @@ GUIDELINE_REMEDIATION="PASSWORD _REUSE _TIME, PASSWORD _REUSE _MAX 파라미터 
 diagnose() {
     echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}" >&2
 
-    # FR-022: Check required tools
-    if ! check_postgresql_tools; then
-        handle_missing_tools "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
-            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
-            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        return 0
-    fi
-
-
     local diagnosis_result="N/A"
     local status="N/A"
-    local inspection_summary="이 항목은 Oracle 전용입니다. PostgreSQL에는 비밀번호 재사용 제한 기능이 없습니다."
+    local inspection_summary="가이드가 예시한 대상은 Oracle DB, Altibase, Tibero 등이며 PostgreSQL용 확인 절차가 없습니다. 별도 인증 모듈의 재사용 정책은 기관 기준에 따라 확인하세요."
     local command_result=""
     local command_executed=""
 

@@ -79,15 +79,9 @@ handle_missing_tools() {
 
     local diagnosis_result="MANUAL"
     local status="수동진단"
-    local dbms_name=""
-    local required_tools=""
-
-    dbms_name="PostgreSQL"
-    required_tools="psql, pg_isready (optional)"
-
-    local inspection_summary="${dbms_name} 클라이언트 도구가 설치되지 않았습니다. ${required_tools} 설치가 필요합니다."
-    local command_result="Required tools not found"
-    local command_executed="command -v [required_tool]"
+    local inspection_summary="로컬 psql을 찾지 못했습니다. bash ${item_id//-/}_check.sh --print-evidence-sql로 조회문을 출력하고, 같은 대상의 DBA 조회 결과를 증적 요청에 입력하세요."
+    local command_result="PATH에서 psql 실행 파일을 찾을 수 없습니다."
+    local command_executed="command -v psql"
 
     # Pass through guideline variables
     pg_save_catalog_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
