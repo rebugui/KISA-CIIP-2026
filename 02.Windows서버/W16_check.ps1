@@ -34,59 +34,53 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check share permissions for Everyone access
+$commandExecuted = 'Win32_Share 및 Win32_LogicalShareSecuritySetting.GetSecurityDescriptor'
 try {
-    $shares = Get-WmiObject -Class Win32_Share -ErrorAction Stop | Where-Object {
-        $_.Name -notlike '*$' -and $_.Name -ne 'ADMIN$' -and $_.Name -ne 'IPC$'
-    }
-
-    $vulnerable = $false
-    $problemShares = @()
-
+    $shares = @(Get-WmiObject Win32_Share -ErrorAction Stop | Where-Object {
+        ($_.Type -band 0xff) -eq 0 -and
+        -not ($_.Name -eq 'ADMIN$' -and $_.Path -eq $env:SystemRoot) -and
+        -not ($_.Name -match '^[a-z]\$$' -and $_.Path.TrimEnd('\') -eq ($_.Name.Substring(0,1) + ':'))
+    })
+    $settings = @(Get-WmiObject Win32_LogicalShareSecuritySetting -ErrorAction Stop)
+    $exposed = @()
+    $unknown = @()
     foreach ($share in $shares) {
         try {
-            $security = Get-WmiObject -Class Win32_LogicalShareSecuritySetting -Filter "Name='$($share.Name)'" -ErrorAction SilentlyContinue
-            if ($security) {
-                $descriptor = $security.GetSecurityDescriptor()
-                $everyoneAccess = $false
-
-                foreach ($ace in $descriptor.Descriptor.DACL) {
-                    if ($ace.Trustee.Name -eq 'Everyone' -or $ace.Trustee.Name -eq 'S-1-1-0') {
-                        $everyoneAccess = $true
-                        break
-                    }
-                }
-
-                if ($everyoneAccess) {
-                    $vulnerable = $true
-                    $problemShares += $share.Name
-                }
+            $entry = @($settings | Where-Object { $_.Name -eq $share.Name })
+            if ($entry.Count -ne 1) { throw '공유 보안 정보 확인 필요' }
+            $result = $entry[0].GetSecurityDescriptor()
+            if ($result.ReturnValue -ne 0 -or $null -eq $result.Descriptor.DACL) { throw 'DACL 확인 필요' }
+            $allow = $false
+            $deny = $false
+            foreach ($ace in $result.Descriptor.DACL) {
+                if (!$ace.Trustee.SIDString) { throw 'SID 확인 필요' }
+                if ($ace.Trustee.SIDString -ne 'S-1-1-0' -or !$ace.AccessMask) { continue }
+                if ($ace.AceType -eq 0) { $allow = $true }
+                elseif ($ace.AceType -eq 1) { $deny = $true }
+                else { throw 'ACE 형식 확인 필요' }
             }
-        } catch {
-            # Skip shares where security cannot be checked
-            continue
-        }
+            if ($allow -and $deny) { $unknown += $share.Name }
+            elseif ($allow) { $exposed += $share.Name }
+        } catch { $unknown += $share.Name }
     }
-
-    if ($vulnerable) {
-        $finalResult = "VULNERABLE"
-        $summary = "일반 공유 디렉터리의 접근 권한에 Everyone 권한이 존재: $($problemShares -join ', ')"
-        $status = "취약"
-        $commandOutput = "Shares with Everyone access: $($problemShares -join ', ')"
+    $commandOutput = "일반 디스크 공유 $($shares.Count)개 / Everyone 허용: $($exposed -join ', ') / 확인 필요: $($unknown -join ', ')"
+    if ($exposed.Count) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = '일반 공유에 Everyone 허용 권한이 있습니다.'
+    } elseif ($unknown.Count) {
+        $finalResult = 'MANUAL'
+        $status = '수동진단'
+        $summary = '미확인 공유의 유효 접근 권한을 검토하십시오.'
     } else {
-        $finalResult = "GOOD"
-        $summary = "일반 공유 디렉터리가 없거나 공유 권한에 Everyone 권한이 없음"
-        $status = "양호"
-        $commandOutput = "No shares with Everyone access found"
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '확인한 일반 공유에 Everyone 허용 권한이 없습니다.'
     }
-
-    $commandExecuted = "Get-WmiObject Win32_Share 및 Win32_LogicalShareSecuritySetting"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동으로 공유 권한 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-WmiObject Win32_Share"
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '공유 또는 보안 정보 조회에 실패했습니다.'
     $commandOutput = "진단 실패: $_"
 }
 
