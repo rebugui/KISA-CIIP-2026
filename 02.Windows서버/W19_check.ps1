@@ -35,41 +35,22 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check IIS service status
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = 'IIS 역할 사용 목적, 담당자와 승인 근거를 확인하세요.'
+$commandExecuted = 'Get-Service W3SVC,IISADMIN,FTPSVC,MSFTPSVC'
 try {
-    $iisInstalled = $false
-    $w3svc = $null
-
-    $w3svc = Get-Service -Name 'W3SVC' -ErrorAction SilentlyContinue
-    if ($w3svc) {
-        $iisInstalled = $true
+    $services = @(Get-Service -Name 'W3SV[C]','IISADMI[N]','FTPSV[C]','MSFTPSV[C]' -ErrorAction Stop)
+    $commandOutput = @($services | ForEach-Object { "$($_.Name): $($_.Status), 시작 유형: $($_.StartType)" }) -join "`n"
+    if ($services.Count -eq 0) { $commandOutput = 'Windows IIS 웹·FTP·관리 서비스를 찾지 못했습니다.' }
+    $active = @($services | Where-Object { $_.Status -ne 'Stopped' })
+    if ($active.Count -eq 0) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = 'IIS 웹·FTP·관리 서비스가 설치되지 않았거나 모두 중지되어 있습니다.'
     }
-
-    if (-not $iisInstalled) {
-        $finalResult = "GOOD"
-        $summary = "IIS 서비스가 설치되지 않음"
-        $status = "양호"
-        $commandOutput = "IIS (W3SVC) not installed"
-    } elseif ($w3svc.Status -eq 'Stopped' -or $w3svc.StartType -eq 'Disabled') {
-        $finalResult = "GOOD"
-        $summary = "IIS 서비스가 비활성화되어 있거나 중지됨"
-        $status = "양호"
-        $commandOutput = "IIS (W3SVC) Status: $($w3svc.Status), StartType: $($w3svc.StartType)"
-    } else {
-        $finalResult = "MANUAL"
-        $summary = "IIS 서비스가 구동 중임 - 불필요한 사용인지 수동 확인 필요"
-        $status = "수동진단"
-        $commandOutput = "IIS (W3SVC) Status: $($w3svc.Status), StartType: $($w3svc.StartType) - 수동 판단 필요"
-    }
-
-    $commandExecuted = "Get-Service -Name 'W3SVC'"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Service -Name 'W3SVC'"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "IIS 서비스 목록 조회 미완료 ($($_.Exception.GetType().Name))."
 }
 
 # 2. lib를 통한 결과 저장
