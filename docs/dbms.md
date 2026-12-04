@@ -109,7 +109,7 @@ Altibase와 Tibero의 `D-05`는 해당 제품의 `bash D05_check.sh --print-sql`
 - Tibero `D-05`·`D-09`는 누락되거나 중복된 프로파일 값을 확인 필요로 집계합니다. `D-05`에서 재사용 기간과 횟수가 모두 `UNLIMITED`인 경우에는 대상 버전에서 실제 정책 동작을 확인합니다.
 - 위 집계 조건은 합성 카탈로그로 회귀 검증했습니다. 제품의 SQL 클라이언트에서 조회를 성공적으로 마친 증적만 실제 진단에 사용합니다. 실행 중인 Altibase·Tibero에서의 SQL 검증에는 유효한 라이선스가 필요합니다.
 
-Altibase와 Tibero의 `D-10`은 실행 중인 리스너의 설정 사본을 검사합니다. Altibase는 플랫폼 내부 파서를 사용하며, Tibero 공개판의 설정 분석에는 Python 3이 필요합니다. Altibase는 `altibase.properties`, Tibero는 `$TB_SID.tip` 경로를 첫 번째 인수로 전달합니다. 외부 허용 목록이 적용 중이면 그 사본을 두 번째 인수로 전달합니다. 대상 인스턴스에 적용된 사본인지 확인한 뒤 `CIIP_D10_ACTIVE_CONFIG=1`과 `CIIP_D10_ADDRESS_FAMILY=ipv4|ipv6|both` 중 실제 주소 체계를 지정합니다. 리스너 밖의 방화벽 정책은 별도로 확인합니다. Altibase 설정에 `NET_CONN_IP_STACK`이 명시되어 있으면 입력한 주소 체계와 대조합니다. 값이 일치하지 않거나 설정이 중복되면 수동진단으로 기록합니다. Altibase는 규칙의 적용 순서에 따라 판정이 달라지면 수동진단으로 보고합니다. 적용 순서를 실제 연결이나 해당 버전의 공급사 안내에서 확인했으면 `CIIP_ALTIBASE_ACCESS_RULE_ORDER=first-match` 또는 `permit-priority`를 지정합니다. Tibero의 외부 허용 목록에는 세미콜론으로 구분한 주소도 사용할 수 있습니다. [Tibero 외부 허용 목록 안내](https://support.tibero.com/hc/ko/articles/13805819738639-LSNR-INVITED-IP-LSNR-INVITED-IP-FILE-%EC%84%A4%EC%A0%95-%EC%8B%9C-%EC%A3%BC%EC%9D%98-%EC%82%AC%ED%95%AD)
+Altibase와 Tibero의 `D-10`은 실행 중인 리스너의 설정 사본을 검사합니다. 두 제품 모두 플랫폼 내부 파서로 주소 체계와 접근 규칙을 대조합니다. Altibase는 `altibase.properties`, Tibero는 `$TB_SID.tip` 경로를 첫 번째 인수로 전달합니다. 외부 허용 목록이 적용 중이면 그 사본을 두 번째 인수로 전달합니다. 대상 인스턴스에 적용된 사본인지 확인한 뒤 `CIIP_D10_ACTIVE_CONFIG=1`과 `CIIP_D10_ADDRESS_FAMILY=ipv4|ipv6|both` 중 실제 주소 체계를 지정합니다. 리스너 밖의 방화벽 정책은 별도로 확인합니다. Altibase 설정에 `NET_CONN_IP_STACK`이 명시되어 있으면 입력한 주소 체계와 대조합니다. 값이 일치하지 않거나 설정이 중복되면 수동진단으로 기록합니다. Altibase는 규칙의 적용 순서에 따라 판정이 달라지면 수동진단으로 보고합니다. 적용 순서를 실제 연결이나 해당 버전의 공급사 안내에서 확인했으면 `CIIP_ALTIBASE_ACCESS_RULE_ORDER=first-match` 또는 `permit-priority`를 지정합니다. Tibero의 외부 허용 목록에는 세미콜론으로 구분한 주소도 사용할 수 있습니다. [Tibero 외부 허용 목록 안내](https://support.tibero.com/hc/ko/articles/13805819738639-LSNR-INVITED-IP-LSNR-INVITED-IP-FILE-%EC%84%A4%EC%A0%95-%EC%8B%9C-%EC%A3%BC%EC%9D%98-%EC%82%AC%ED%95%AD)
 
 ### DBMS 진단
 
@@ -198,7 +198,7 @@ SQL Server 연결에는 클라이언트가 검증할 수 있는 서버 인증서
 - `D-25`는 `CIIP_MSSQL_APPROVED_BUILD`에 지정된 전체 빌드 번호와 실행 빌드를 비교합니다. 벤더 보안 권고와 기관 승인 내역을 확인한 빌드를 사용합니다.
 - `D-26`은 감사 대상의 구성, 활성화 및 실행 상태와 해당 대상에 연결된 활성 감사 사양을 집계합니다. SQL Server 2022 로컬 검증에서는 테스트 이벤트가 감사 파일에 기록된 것을 별도로 확인했습니다.
 
-Python 3 환경에서는 예를 들어 다음 내용을 `mssql-args.json`에 저장하고, `CIIP_RUN_ALL_ARGUMENTS=./mssql-args.json bash ./08.DBMS_MSSQL_run_all.sh`를 실행합니다. JSON과 텍스트 보고서는 `results/` 아래에 생성됩니다.
+다음 내용을 `mssql-args.json`에 저장하고, `CIIP_RUN_ALL_ARGUMENTS=./mssql-args.json bash ./08.DBMS_MSSQL_run_all.sh`를 실행합니다. JSON과 텍스트 보고서는 `results/` 아래에 생성됩니다.
 
 ```json
 {
