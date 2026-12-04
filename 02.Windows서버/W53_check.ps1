@@ -34,41 +34,34 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check removable media formatting and eject policy (AllocateDASD)
+$commandExecuted = 'Winlogon 레지스트리 키에서 AllocateDASD 조회'
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '이동식 미디어 정책의 문자열 값과 접근 권한을 확인하십시오.'
 try {
-    $secedit = secedit /export /cfg "$env:TEMP\secedit.tmp" 2>&1
-    $content = Get-Content "$env:TEMP\secedit.tmp" -ErrorAction SilentlyContinue
-    $administratorsOnly = 0
-
-    if ($content -match 'AllocateDASD\s*=\s*(\d+)') {
-        $administratorsOnly = [int]$matches[1]
+    $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction Stop
+    $value = $key.GetValue('AllocateDASD', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $commandOutput = 'AllocateDASD 형식 또는 값 확인 필요'
+    if ($null -eq $value) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '정책 미설정으로 기본값인 Administrators 제한이 적용됩니다.'
+        $commandOutput = 'AllocateDASD 미설정'
+    } elseif ($key.GetValueKind('AllocateDASD') -eq [Microsoft.Win32.RegistryValueKind]::String) {
+        if ($value -ceq '0') {
+            $finalResult = 'GOOD'
+            $status = '양호'
+            $summary = '이동식 미디어 포맷 및 꺼내기 권한이 Administrators로 제한됩니다.'
+            $commandOutput = 'AllocateDASD=0'
+        } elseif ($value -cin '1','2') {
+            $finalResult = 'VULNERABLE'
+            $status = '취약'
+            $summary = '이동식 미디어 포맷 및 꺼내기가 관리자 외 사용자에게 허용됩니다.'
+            $commandOutput = "AllocateDASD=$value"
+        }
     }
-
-    Remove-Item "$env:TEMP\secedit.tmp" -ErrorAction SilentlyContinue
-
-    if ($administratorsOnly -eq 0) {
-        $finalResult = "GOOD"
-        $summary = "'이동식미디어포맷및꺼내기허용' 정책이 'Administrators'로 설정됨"
-        $status = "양호"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "'이동식미디어포맷및꺼내기허용' 정책이 'Administrators'로 설정되지 않음"
-        $status = "취약"
-    }
-
-    $commandExecuted = "secedit /export 및 AllocateDASD 값 확인"
-    $policyValue = switch ($administratorsOnly) {
-        0 { "Administrators" }
-        1 { "Administrators 및 Power Users" }
-        default { "알 수 없음 ($administratorsOnly)" }
-    }
-    $commandOutput = "AllocateDASD=$administratorsOnly ($policyValue)"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "secedit /export 및 AllocateDASD 값 확인"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "정책 조회 실패: $_"
 }
 
 # 2. lib를 통한 결과 저장
