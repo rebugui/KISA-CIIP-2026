@@ -5,6 +5,79 @@ DBMS_TARGET_PATTERN='^[A-Za-z0-9_][A-Za-z0-9_.-]*(@[A-Za-z0-9_.-]+)?$'
 source "$SCRIPT_DIR/lib/dbms_review.sh" || return 1
 source "$SCRIPT_DIR/lib/bounded_check.sh" || return 1
 
+# Check the original bytes before shell or awk can discard an embedded NUL.
+cubrid_has_no_nul() {
+    LC_ALL=C tr -d '\000' < "$1" | cmp -s - "$1"
+}
+
+cubrid_valid_account_rows() {
+    cubrid_has_no_nul "$1" || return 1
+    LC_ALL=C awk -F '\t' -v target="$2" -v bom=$'\xef\xbb\xbf' '
+    { sub(/\r$/, "") }
+    NR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
+    index($0, bom) { invalid++; next }
+    $1 == "CIIP-CUBRID" {
+        if (target == "" || NF != 3 || $2 != "TARGET" || ("db:" $3) != ("db:" target)) invalid++
+        headers++
+        next
+    }
+    /^[[:blank:]]*$/ { next }
+    NF != 3 || $2 == "" || $2 ~ /[[:cntrl:]]/ { invalid++; next }
+    $1 == "D-01" && ($2 == "DBA" || $2 == "PUBLIC") &&
+        ($3 == "NO_PASSWORD" || $3 == "REVIEW_INITIAL_PASSWORD_AND_POLICY") {
+        if (seen_account[$2]++) invalid++
+        accounts++
+        next
+    }
+    $1 == "D-02" && $2 == "ACCOUNT_COUNT" && $3 ~ /^[1-9][0-9]*$/ {
+        inventory_count_rows++
+        expected = $3 + 0
+        next
+    }
+    $1 == "D-02" && $3 == "REVIEW_ACCOUNT_NECESSITY" {
+        if (seen_inventory[$2]++) invalid++
+        inventory++
+        next
+    }
+    $1 == "D-04" && $2 == "ACCOUNT_COUNT" && $3 ~ /^[1-9][0-9]*$/ {
+        admin_count_rows++
+        expected_admins = $3 + 0
+        next
+    }
+    $1 == "D-04" && $3 == "REVIEW_DBA_AUTHORIZATION" {
+        if (seen_administrators[$2]++) invalid++
+        administrators++
+        next
+    }
+    $1 == "D-18" && ($3 == "-1" || $3 ~ /^[0-9]+$/) {
+        if ($2 == "PUBLIC_DBA_ROLE" && $3 ~ /^(-1|0|1)$/) {
+            public_dba_role = $3
+            restricted_role = ($3 == "-1")
+            roles++
+            next
+        }
+        if ($2 == "PUBLIC_TABLE_GRANTS" && $3 ~ /^(-1|0|[1-9][0-9]*)$/) {
+            restricted_grants = ($3 == "-1")
+            grants++
+            next
+        }
+    }
+    { invalid++ }
+    END {
+        # A submitted excerpt may contain just the control under review.
+        # Its item parser checks coverage; never ignore damaged foreign rows.
+        if (target != "") exit (invalid || headers != 1)
+        if (!restricted_role && public_dba_role != ("PUBLIC" in seen_administrators)) invalid++
+        for (admin in seen_administrators)
+            if (!(admin in seen_inventory)) invalid++
+        exit !(invalid == 0 && accounts == 2 && inventory_count_rows == 1 && inventory == expected &&
+               seen_inventory["DBA"] && seen_inventory["PUBLIC"] &&
+               admin_count_rows == 1 && administrators == expected_admins && seen_administrators["DBA"] &&
+               roles == 1 && grants == 1 && restricted_role == restricted_grants)
+    }
+' "$1"
+}
+
 collect_account_evidence() (
 umask 077
 
@@ -17,19 +90,22 @@ if [[ $# -lt 1 || $# -gt 2 || ! "$database" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*(@[A-
 fi
 
 client=(csql -C -r -u "$account" -t -N)
-catalog=$("${client[@]}" -c "SELECT attr_name FROM db_attribute WHERE class_name = 'db_auth';" "$database")
-if ! LC_ALL=C awk '
+work_dir=$(mktemp -d) || return 1
+trap 'rm -rf -- "$work_dir"' EXIT
+catalog="$work_dir/catalog"
+"${client[@]}" -c "SELECT attr_name FROM db_attribute WHERE class_name = 'db_auth';" "$database" > "$catalog" || return 1
+if ! cubrid_has_no_nul "$catalog" || ! LC_ALL=C awk '
     /^[[:space:]]*$/ { next }
     !/^[A-Za-z_][A-Za-z0-9_]*$/ || seen[$0]++ { exit 1 }
-' <<< "$catalog"; then
+' < "$catalog"; then
     echo "Malformed CUBRID authorization catalog output." >&2
     exit 1
 fi
-if grep -qx object_name <<< "$catalog" && grep -qx object_type <<< "$catalog" &&
-   grep -qx owner_name <<< "$catalog"; then
+if grep -qx object_name < "$catalog" && grep -qx object_type < "$catalog" &&
+   grep -qx owner_name < "$catalog"; then
     query=account_evidence.sql
-elif grep -qx class_name <<< "$catalog"; then
-    if grep -qx owner_name <<< "$catalog"; then
+elif grep -qx class_name < "$catalog"; then
+    if grep -qx owner_name < "$catalog"; then
         query=account_evidence_11_2.sql
     else
         query=account_evidence_legacy.sql
@@ -39,8 +115,6 @@ else
     exit 1
 fi
 
-work_dir=$(mktemp -d)
-trap 'rm -rf -- "$work_dir"' EXIT
 snapshot="$work_dir/evidence"
 case "$query" in
         account_evidence.sql) cat <<'CUBRID_SQL'
@@ -197,59 +271,7 @@ if [[ -t 0 ]]; then
 else
     "${client[@]}" -i "$work_dir/$query" "$database" > "$snapshot"
 fi
-if ! awk -F '\t' '
-    /^[[:space:]]*$/ { next }
-    NF != 3 || $2 == "" { invalid++; next }
-    $1 == "D-01" && ($2 == "DBA" || $2 == "PUBLIC") &&
-        ($3 == "NO_PASSWORD" || $3 == "REVIEW_INITIAL_PASSWORD_AND_POLICY") {
-        if (seen_account[$2]++) invalid++
-        accounts++
-        next
-    }
-    $1 == "D-02" && $2 == "ACCOUNT_COUNT" && $3 ~ /^[1-9][0-9]*$/ {
-        inventory_count_rows++
-        expected = $3 + 0
-        next
-    }
-    $1 == "D-02" && $3 == "REVIEW_ACCOUNT_NECESSITY" {
-        if (seen_inventory[$2]++) invalid++
-        inventory++
-        next
-    }
-    $1 == "D-04" && $2 == "ACCOUNT_COUNT" && $3 ~ /^[1-9][0-9]*$/ {
-        admin_count_rows++
-        expected_admins = $3 + 0
-        next
-    }
-    $1 == "D-04" && $3 == "REVIEW_DBA_AUTHORIZATION" {
-        if (seen_administrators[$2]++) invalid++
-        administrators++
-        next
-    }
-    $1 == "D-18" && ($3 == "-1" || $3 ~ /^[0-9]+$/) {
-        if ($2 == "PUBLIC_DBA_ROLE" && $3 ~ /^(-1|0|1)$/) {
-            public_dba_role = $3
-            restricted_role = ($3 == "-1")
-            roles++
-            next
-        }
-        if ($2 == "PUBLIC_TABLE_GRANTS" && $3 ~ /^(-1|0|[1-9][0-9]*)$/) {
-            restricted_grants = ($3 == "-1")
-            grants++
-            next
-        }
-    }
-    { invalid++ }
-    END {
-        if (!restricted_role && public_dba_role != ("PUBLIC" in seen_administrators)) invalid++
-        for (admin in seen_administrators)
-            if (!(admin in seen_inventory)) invalid++
-        exit !(invalid == 0 && accounts == 2 && inventory_count_rows == 1 && inventory == expected &&
-               seen_inventory["DBA"] && seen_inventory["PUBLIC"] &&
-               admin_count_rows == 1 && administrators == expected_admins && seen_administrators["DBA"] &&
-               roles == 1 && grants == 1 && restricted_role == restricted_grants)
-    }
-' "$snapshot"; then
+if ! cubrid_valid_account_rows "$snapshot" ""; then
     echo "Incomplete CUBRID account evidence. Review the client output and catalog privileges." >&2
     exit 1
 fi
@@ -277,6 +299,10 @@ dbms_input_guide() {
 }
 
 dbms_extract() {
+    if [[ "$1" == ACCOUNT_EVIDENCE ]]; then
+        cubrid_valid_account_rows "$2" "$DBMS_TARGET" && cat "$2"
+        return
+    fi
     LC_ALL=C awk -F '\t' -v target="$DBMS_TARGET" -v field="$1" '
         { sub(/\r$/, "") }
         /^[[:blank:]]*ERROR:/ { bad=1 }

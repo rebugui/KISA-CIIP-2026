@@ -31,19 +31,8 @@ diagnose_cubrid_accounts() {
         local target_pattern='^[A-Za-z0-9_][A-Za-z0-9_.-]*(@[A-Za-z0-9_.-]+)?$'
         if [[ ! "$target" =~ $target_pattern ]]; then
             summary="CIIP_CUBRID_EVIDENCE_TARGET에 수집할 때 사용한 database[@host]를 지정하세요."
-        elif ! LC_ALL=C awk -F '\t' -v target="$target" -v pattern="$target_pattern" -v bom="$bom" '
-                FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
-                index($0, bom) { invalid=1; next }
-                /^[[:space:]]*ERROR:/ { client_error=1 }
-                $1 == "CIIP-CUBRID" {
-                    sub(/\r$/, "", $3)
-                    if (NF != 3 || $2 != "TARGET" || $3 !~ pattern ||
-                        ("db:" $3) != ("db:" target)) invalid=1
-                    seen++
-                }
-                END { exit (invalid || seen != 1 || client_error) }
-            ' < "$evidence_file"; then
-            summary="증적의 대상 DB 표기와 CSQL 조회 오류를 확인한 뒤 증적을 다시 수집하세요."
+        elif ! cubrid_valid_account_rows "$evidence_file" "$target"; then
+            summary="대상 DB 표기, 잘린 TSV 행 또는 CSQL 출력 오류를 확인하고 다시 수집하세요."
         elif [[ -f "$policy_file" && -r "$policy_file" ]]; then
             if counts="$(awk -F '\t' -v item="$ITEM_ID" -v label="$expected_label" -v bom="$bom" '
                 FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
