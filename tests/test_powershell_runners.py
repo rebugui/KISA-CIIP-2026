@@ -33,6 +33,8 @@ class PowerShellRunnerTests(unittest.TestCase):
                     expected = {}
                     for number in range(1, total + 1):
                         item_id = f"{prefix}-{number:02}"
+                        if prefix == "P" and number > 4 and number % 2 == 0:
+                            item_id = f"PC-{number:02}"
                         expected[item_id] = "ERROR" if number <= 4 else "GOOD"
                         if number == 2:
                             continue

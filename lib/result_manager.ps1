@@ -811,7 +811,11 @@ function Get-RunallCheckResult {
                         try { $entry | ConvertFrom-Json -ErrorAction Stop } catch { continue }
                     }
                 )
-                if ($parsed.Count -eq 1 -and $parsed[0].item_id -ceq $ItemId -and
+                $acceptedIds = @($ItemId)
+                if ($ItemId -cmatch '^P-([0-9]{2})$') {
+                    $acceptedIds += "PC-$($Matches[1])"
+                }
+                if ($parsed.Count -eq 1 -and $parsed[0].item_id -cin $acceptedIds -and
                     $parsed[0].final_result -cin @("GOOD", "VULNERABLE", "MANUAL", "N/A")) {
                     $record = $parsed[0]
                     $expectedStatus = @{

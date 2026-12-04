@@ -35,28 +35,29 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Run diagnostic
-$regPath = "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
-$command = 'reg query HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon /v AutoAdminLogon'
-$commandResult = cmd /c "reg query `"HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon`" /v AutoAdminLogon 2>&1" | Out-String
-
+# 1. Check AutoAdminLogon registry value
+$commandExecuted = "Winlogon 레지스트리 키에서 AutoAdminLogon 조회"
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "AutoAdminLogon 값의 형식과 내용을 확인하십시오."
 try {
-    $value = Get-ItemProperty -Path $regPath -Name AutoAdminLogon -ErrorAction Stop
-
-    if ($value.AutoAdminLogon -eq 0 -or $value.AutoAdminLogon -eq "") {
+    $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction Stop
+    $value = $key.GetValue('AutoAdminLogon', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $commandOutput = "AutoAdminLogon 값 형식 또는 내용 확인 필요"
+    if ($null -eq $value -or ($value -is [string] -and $value -ceq '0')) {
         $finalResult = "GOOD"
-        $summary = "자동 로그인 설정 안 됨"
         $status = "양호"
-    } else {
+        $summary = "AutoAdminLogon 값이 없거나 0으로 설정됨"
+        $commandOutput = if ($null -eq $value) { 'AutoAdminLogon 없음' } else { 'AutoAdminLogon=0' }
+    } elseif ($value -is [string] -and $value -ceq '1') {
         $finalResult = "VULNERABLE"
-        $summary = "자동 로그인 설정됨"
         $status = "취약"
+        $summary = "AutoAdminLogon 값이 1로 설정됨"
+        $commandOutput = 'AutoAdminLogon=1'
     }
 } catch {
-    # If registry key doesn't exist, it's actually good (no autologon)
-    $finalResult = "GOOD"
-    $summary = "자동 로그인 설정 안 됨"
-    $status = "양호"
+    $summary = "Winlogon 키 조회 실패: 수동 확인 필요"
+    $commandOutput = "진단 실패: $_"
 }
 
 # 2. Define guideline variables
@@ -72,8 +73,8 @@ Save-DualResult -ItemId $ITEM_ID `
     -Status $status `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
-    -CommandResult $commandResult.Trim() `
-    -CommandExecuted $command `
+    -CommandResult $commandOutput `
+    -CommandExecuted $commandExecuted `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `
