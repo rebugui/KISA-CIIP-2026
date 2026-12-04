@@ -35,19 +35,23 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check Remote Registry service status
 try {
-    $service = Get-Service -Name 'RemoteRegistry' -ErrorAction SilentlyContinue
+    $service = Get-Service -Name 'RemoteRegistr[y]' -ErrorAction Stop
 
     if ($service) {
         $serviceInfo = "Name: $($service.Name), Status: $($service.Status), StartType: $($service.StartType)"
 
-        if ($service.Status -eq 'Running' -or $service.StartType -eq 'Automatic') {
+        if ($service.Status -eq 'Running') {
             $finalResult = "VULNERABLE"
             $summary = "Remote Registry Service가 사용 중"
             $status = "취약"
-        } else {
+        } elseif ($service.Status -eq 'Stopped') {
             $finalResult = "GOOD"
             $summary = "Remote Registry Service가 중지됨"
             $status = "양호"
+        } else {
+            $finalResult = "MANUAL"
+            $summary = "서비스 상태가 중지 또는 실행으로 확정되지 않았습니다."
+            $status = "수동진단"
         }
 
         $commandOutput = $serviceInfo
@@ -58,13 +62,13 @@ try {
         $commandOutput = "Remote Registry 서비스를 찾을 수 없음"
     }
 
-    $commandExecuted = "Get-Service -Name 'RemoteRegistry'"
+    $commandExecuted = "Get-Service -Name 'RemoteRegistr[y]' -ErrorAction Stop"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-Service -Name 'RemoteRegistry'"
+    $commandExecuted = "Get-Service -Name 'RemoteRegistr[y]' -ErrorAction Stop"
     $commandOutput = "진단 실패: $_"
 }
 
