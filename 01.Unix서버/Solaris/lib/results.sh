@@ -3,6 +3,8 @@
 
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/evidence.sh" || return 1
 
+LAST_SAVED_ITEM_ID=""
+LAST_SAVED_VERDICT=""
 RESULT_DIR_BASE="results"
 DATE_SUFFIX=$(date +%Y%m%d)
 TIMESTAMP=$(date +%Y%m%d_%H%M%S)
@@ -339,6 +341,7 @@ EOF
 
 save_dual_result() {
     local CIIP_STATEMENT="${13:-}" inspection_id inspection_sequence=1 previous_id="" previous_json=null previous
+    LAST_SAVED_ITEM_ID=""
     inspection_id=$(new_inspection_id) || return 1
     previous=""
     if [[ "${CIIP_HISTORY_UNSCOPED:-0}" != 1 ]]; then
@@ -356,24 +359,16 @@ save_dual_result() {
     # Run-all 모드: JSON만 stdout로 직접 출력 (변수 할당 없이)
     if is_runall_mode; then
         if [[ "$4" == MANUAL && -z "$CIIP_STATEMENT" ]]; then CIIP_STATEMENT="${CIIP_BATCH_STATEMENT:-}"; fi
-        save_json_result "$@"
-        return $?
+        save_json_result "$@" || return $?
+    else
+        local text_path
+        save_json_result "$@" >/dev/null || return 1
+        text_path=$(save_text_result "$@") || return 1
+        echo ""
+        cat "${text_path}" || return $?
     fi
-
-    # 개별 실행 모드: 파일로 저장 후 경로 출력
-    local text_path
-    save_json_result "$@" >/dev/null || return 1
-    text_path=$(save_text_result "$@") || return 1
-
-    #echo "JSON: ${json_path}"
-    #echo "Text: ${text_path}"
-
-    # 텍스트 파일 내용 출력 (사용자가 바로 확인 가능)
-    echo ""
-    #echo "============================================================"
-    #echo "📄 상세 진단 결과"
-    #echo "============================================================"
-    cat "${text_path}"
+    LAST_SAVED_ITEM_ID="$1"
+    LAST_SAVED_VERDICT="$4"
 }
 
 verify_result_saved() {
@@ -410,6 +405,9 @@ show_diagnosis_start() {
 show_diagnosis_complete() {
     local item_id="$1"
     local result="$2"
+    if [[ -n "$LAST_SAVED_ITEM_ID" && "$LAST_SAVED_ITEM_ID" == "$item_id" ]]; then
+        result="$LAST_SAVED_VERDICT"
+    fi
 
     echo "===================================================================" >&2
     echo "진단 완료: ${item_id} - 결과: ${result}" >&2
