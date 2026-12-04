@@ -34,30 +34,83 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check if FTP service is running
-try {
-    $service = Get-Service -Name 'MSFTPSVC' -ErrorAction SilentlyContinue
-
-    if ($service -and $service.Status -eq 'Running') {
-        $finalResult = "VULNERABLE"
-        $summary = "FTP 서비스가 실행 중 (평문 암호 전송으로 보안 위험)"
-        $status = "취약"
-        $commandOutput = "FTP Service Status: $($service.Status)"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "FTP 서비스가 비활성화됨 (또는 중지됨)"
-        $status = "양호"
-        $commandOutput = if ($service) { "FTP Service Status: $($service.Status)" } else { "FTP Service not installed" }
+function Get-FtpSslValue($Ssl, $Manager, $Name) {
+    $attribute = $Ssl.GetAttribute($Name)
+    if ($null -eq $attribute) { return }
+    if ($attribute.IsInheritedFromDefaultValue) {
+        $defaults = $Manager.SiteDefaults.GetChildElement('ftpServer').GetChildElement('security').GetChildElement('ssl')
+        return $defaults.GetAttributeValue($Name)
     }
+    return $attribute.Value
+}
 
-    $commandExecuted = "Get-Service -Name 'MSFTPSVC'"
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Service -Name 'MSFTPSVC'"
-    $commandOutput = "진단 실패: $_"
+$finalResult = 'MANUAL'
+$details = @()
+$commandExecuted = 'Get-Service FTPSVC,MSFTPSVC; Microsoft.Web.Administration: FTP bindings, state, ssl'
+$manager = $null
+try {
+    $services = @(Get-Service -Name 'FTPSV[C]','MSFTPSV[C]' -ErrorAction Stop)
+    $uncertain = $false
+    $exposed = $false
+    $inspect = $false
+    foreach ($svc in $services) {
+        $details += "$($svc.Name): $($svc.Status)"
+        if ($svc.Status -eq 'Stopped') { continue }
+        if ($svc.Name -eq 'FTPSVC' -and $svc.Status -eq 'Running') { $inspect = $true }
+        else { $uncertain = $true }
+    }
+    if ($services.Count -eq 0) { $details += 'Windows 기본 FTP 서비스가 없습니다.' }
+    if ($inspect) {
+        Add-Type -Path (Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll') -ErrorAction Stop
+        $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
+        $sites = $manager.Sites
+        if ($null -eq $sites) { throw '사이트 목록 조회 실패' }
+        foreach ($site in $sites) {
+            try {
+                if (!$site.Name -or $null -eq $site.Bindings) { throw '바인딩 조회 미완료' }
+                $explicit = $false
+                $ftpBinding = $false
+                foreach ($binding in $site.Bindings) {
+                    if (!$binding.Protocol) { $uncertain = $true; continue }
+                    if ($binding.Protocol -ne 'ftp') { continue }
+                    $ftpBinding = $true
+                    if ($binding.BindingInformation -match '^.+:([0-9]{1,5}):[^:]*$' -and
+                        [int]$Matches[1] -gt 0 -and [int]$Matches[1] -le 65535) {
+                        if ([int]$Matches[1] -ne 990) { $explicit = $true }
+                    } else { $uncertain = $true }
+                }
+                if (!$ftpBinding) { continue }
+                $ftp = $site.GetChildElement('ftpServer')
+                $state = [string]$ftp['state']
+                $details += "$($site.Name) FTP: $state"
+                if ($state -in 'Stopped','3') { continue }
+                if ($state -notin 'Started','1') { $uncertain = $true; continue }
+                $ssl = $ftp.GetChildElement('security').GetChildElement('ssl')
+                $control = [string](Get-FtpSslValue $ssl $manager 'controlChannelPolicy')
+                $data = [string](Get-FtpSslValue $ssl $manager 'dataChannelPolicy')
+                $cert = Get-FtpSslValue $ssl $manager 'serverCertHash'
+                $hasCert = ($cert -is [byte[]] -and $cert.Length -gt 0) -or ([string]$cert -match '^[0-9a-fA-F]{40}$')
+                $details += "$($site.Name) 제어 채널: $control, 데이터 채널: $data, 인증서 지정: $hasCert"
+                if ($control -in 'SslRequire','1' -and $data -in 'SslRequire','1' -and $hasCert) { continue }
+                $weakControl = $control -in 'SslAllow','0','SslRequireCredentialsOnly','2'
+                $weakData = $data -in 'SslAllow','0','SslDeny','2'
+                if ($explicit -and (($control -in 'SslAllow','0') -or ($hasCert -and ($weakControl -or $weakData)))) { $exposed = $true }
+                else { $uncertain = $true }
+            } catch {
+                $uncertain = $true
+                $details += "$($site.Name) FTP 구성 조회 미완료 ($($_.Exception.GetType().Name))."
+            }
+        }
+    }
+    if ($exposed) { $finalResult = 'VULNERABLE' }
+    elseif (!$uncertain) { $finalResult = 'GOOD' }
+} catch { $details += "Windows FTP 서비스 조회 미완료 ($($_.Exception.GetType().Name))." }
+finally { if ($null -ne $manager) { $manager.Dispose() } }
+$commandOutput = $details -join "`n"
+switch ($finalResult) {
+    'GOOD' { $status = '양호'; $summary = 'Windows 기본 FTP를 사용하지 않거나 실행 중인 모든 IIS FTP 사이트에서 양쪽 채널에 TLS를 요구합니다.' }
+    'VULNERABLE' { $status = '취약'; $summary = '실행 중인 IIS FTP 사이트에서 평문 제어 또는 데이터 채널을 허용합니다.' }
+    default { $status = '수동진단'; $summary = '서비스 상태, 사이트별 바인딩 및 제어·데이터 채널의 실효 TLS 정책을 확인하세요.' }
 }
 
 # 2. lib를 통한 결과 저장
