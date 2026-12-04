@@ -31,331 +31,9 @@ if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "${SCRIPT_DIR}/lib/results.sh"
 
 set -euo pipefail
-
-get_hostname() {
-    # 방법 1: hostname 명령 (대부분의 시스템)
-    if command -v hostname >/dev/null 2>&1; then
-        hostname 2>/dev/null && return 0
-    fi
-
-    # 방법 2: HOSTNAME 환경변수 (Docker 컨테이너 등)
-    if [ -n "${HOSTNAME:-}" ]; then
-        echo "$HOSTNAME"
-        return 0
-    fi
-
-    # 방법 3: /etc/hostname 파일 (Linux)
-    if [ -f /etc/hostname ]; then
-        cat /etc/hostname 2>/dev/null | tr -d '\n' && return 0
-    fi
-
-    # 방법 4: uname -n (POSIX 표준)
-    if command -v uname >/dev/null 2>&1; then
-        uname -n 2>/dev/null && return 0
-    fi
-
-    # 모든 방법 실패 시
-    echo "unknown"
-    return 1
-}
-
-check_disk_space() {
-    local required_mb=100
-    local available_mb=$(df -m . | tail -1 | awk '{print $4}')
-
-    if [ "$available_mb" -lt "$required_mb" ]; then
-        echo "❌ 치명적 오류: 디스크 공간 부족" >&2
-        echo "필요: ${required_mb}MB, 가용: ${available_mb}MB" >&2
-        exit 1
-    fi
-
-    echo "디스크 공간 확인: ${available_mb}MB 가용" >&2
-}
-
-result_timestamp() {
-    local timestamp
-    if timestamp="$(date -Iseconds 2>/dev/null)" && [[ -n "$timestamp" ]]; then
-        printf '%s\n' "$timestamp"
-    else
-        LC_ALL=C date -u '+%Y-%m-%dT%H:%M:%SZ'
-    fi
-}
-
-init_runall_text_file() {
-    local category="$1"
-    local platform="$2"
-    local script_dir="$3"
-
-    local hostname=$(get_hostname)
-    local timestamp=$(date +%Y%m%d_%H%M%S)
-    local date_suffix=$(date +%Y%m%d)
-    local result_dir="${script_dir}/results/${date_suffix}"
-
-    # 결과 디렉토리 생성
-    mkdir -p "${result_dir}"
-
-    # 텍스트 파일 경로 설정 (전역 변수)
-    local normalized_category="${category// /_}"  # 공백을 언더스코어로 변환
-    TXT_FILE="${result_dir}/${hostname}_${normalized_category}_${platform}_all_results_${timestamp}.txt"
-
-    # 헤더 생성
-    cat > "${TXT_FILE}" << EOF
-==============================================================================
-KISA-CIIP-2026 Vulnerability Assessment Scripts
-Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-Version: 1.0.0
-Last Updated: 2026-01-16
-==============================================================================
-
-=================================================================
-KISA 취약점 진단 시스템 - 전체 항목 진단 결과
-=================================================================
-
-카테고리: ${category}
-플랫폼: ${platform}
-진단 시간: $(date '+%Y-%m-%d %H:%M:%S')
-호스트네임: ${hostname}
-
------------------------------------------------------------------
-진단 통계
------------------------------------------------------------------
-EOF
-
-    # TXT_FILE 전역 변수 설정 (호출자에게 반환)
-    printf '%s' "${TXT_FILE}"
-}
-
-append_runall_text_result() {
-    local json_obj="$1"
-    local txt_file="$2"
-
-    # JSON 필드 추출
-    local item_id=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"item_id":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
-    local item_name=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"item_name":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
-
-    # inspection 객체에서 추출
-    local summary=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"summary":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
-
-    local command=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"command":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
-    local command_result=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"command_result":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
-    # \r\n 이스케이프 문자를 실제 줄바꿈으로 변환
-    command_result=$(echo "$command_result" | sed 's/\\r\\n/\n/g; s/\\n/\n/g; s/\\r/\r/g')
-    local final_result=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"final_result":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
-
-    # guideline 객체에서 추출 (단순화된 패턴)
-    local guideline_purpose=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"purpose":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
-    local guideline_threat=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"security_threat":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
-    local guideline_criteria_good=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"judgment_criteria_good":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
-    local guideline_criteria_bad=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"judgment_criteria_bad":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
-    local guideline_remediation=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"remediation":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
-
-    # TXT 형식으로 append (PC run_all과 동일한 형식)
-    cat >> "${txt_file}" << EOF
-
-============================================================
-[${item_id}]${item_name}
-============================================================
-[${item_id}-START]
-
-${summary}
-
-[현황]
-1) 진단 확인
-command: ${command}
-command_result:
-${command_result}
-
-[${item_id}-END]
-
-[${item_id}]Result : ${final_result}
-
-[참고]
-진단 목적: ${guideline_purpose}
-보안 위협: ${guideline_threat}
-양호 기준: ${guideline_criteria_good}
-취약 기준: ${guideline_criteria_bad}
-조치 방법: ${guideline_remediation}
-
-============================================================
-EOF
-}
-
-create_runall_aggregated_results() {
-    local category="$1"
-    local platform="$2"
-    local script_dir="$3"
-    local total_items="$4"
-    shift 4
-
-    local failed_ids=()
-    if [[ "${1:-}" == "--failed-items" ]]; then
-        shift
-        while (( $# )) && [[ "$1" != "--" ]]; do
-            [[ "$1" =~ ^U-[0-9]{2}$ ]] || return 1
-            failed_ids+=("$1")
-            shift
-        done
-        [[ "${1:-}" == "--" ]] || return 1
-        shift
-    fi
-
-    local results_json_array=()
-
-    # 실제로는 RESULTS_JSON의 각 항목에서 final_result를 확인하여 분류
-    local good_items_array=()  # 양호 (GOOD)
-    local vuln_items_array=()  # 취약 (VULNERABLE)
-    local manual_items_array=() # 수동진단 (MANUAL)
-    local na_items_array=()
-    local error_items_array=()
-
-    for json_obj in "$@"; do
-        # JSON 파싱
-        local item_id=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"item_id":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
-        local final_result=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"final_result":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
-
-        results_json_array+=("$json_obj")
-
-        # final_result에 따라 분류
-        case "$final_result" in
-            "GOOD")
-                good_items_array+=("$item_id")
-                ;;
-            "VULNERABLE")
-                vuln_items_array+=("$item_id")
-                ;;
-            "MANUAL")
-                manual_items_array+=("$item_id")
-                ;;
-            "N/A")
-                na_items_array+=("$item_id")
-                ;;
-            *)
-                error_items_array+=("$item_id")
-                ;;
-        esac
-    done
-
-    local good_count=${#good_items_array[@]}
-    local vuln_count=${#vuln_items_array[@]}
-    local manual_count=${#manual_items_array[@]}
-    local na_count=${#na_items_array[@]}
-    local error_count=${#error_items_array[@]}
-    local total_count=$((good_count + vuln_count + manual_count + na_count + error_count))
-    if (( total_count < total_items )); then
-        error_count=$((error_count + total_items - total_count))
-    fi
-
-    local hostname=$(get_hostname)
-    local timestamp=$(date +%Y%m%d_%H%M%S)
-    local date_suffix=$(date +%Y%m%d)
-    local result_dir="${script_dir}/results/${date_suffix}"
-
-    # 결과 디렉토리 생성
-    mkdir -p "${result_dir}"
-
-    # 통계를 텍스트 파일에 append
-    if [ -n "${TXT_FILE:-}" ] && [ -f "${TXT_FILE}" ]; then
-        local good_rate=0
-        if [ "$total_items" -gt 0 ]; then
-            good_rate=$(awk "BEGIN {printf \"%.1f\", ($good_count * 100.0) / $total_items}")
-        fi
-
-        # Bash before 4.4 treats direct expansion of empty arrays as unset under nounset.
-        cat >> "${TXT_FILE}" << EOF
-
-총 항목: ${total_items}
-양호: ${good_count}
-취약: ${vuln_count}
-N/A: ${na_count}
-진단 실패: ${error_count}
-수동: ${manual_count}
-양호율: ${good_rate}%
-
------------------------------------------------------------------
-양호 항목 (${good_count}개)
------------------------------------------------------------------
-$(printf '%s\n' ${good_items_array[@]+"${good_items_array[@]}"})
-
------------------------------------------------------------------
-취약 항목 (${vuln_count}개)
------------------------------------------------------------------
-$(printf '%s\n' ${vuln_items_array[@]+"${vuln_items_array[@]}"})
-
------------------------------------------------------------------
-수동 진단 항목 (${manual_count}개)
------------------------------------------------------------------
-$(printf '%s\n' ${manual_items_array[@]+"${manual_items_array[@]}"})
-
------------------------------------------------------------------
-해당 없음 항목 (${na_count}개)
------------------------------------------------------------------
-$(printf '%s\n' ${na_items_array[@]+"${na_items_array[@]}"})
-
------------------------------------------------------------------
-진단 실패 항목 (${error_count}개)
------------------------------------------------------------------
-$(printf '%s\n' ${error_items_array[@]+"${error_items_array[@]}"})
-
-EOF
-        # 텍스트 파일에 푸터 추가
-        cat >> "${TXT_FILE}" << EOF
-
-=================================================================
-진단 시간: $(date '+%Y-%m-%d %H:%M:%S')
-=================================================================
-EOF
-        echo "📄 통합 텍스트 결과 완료: ${TXT_FILE}"
-    fi
-
-    # JSON 통합 결과 생성
-    local normalized_category="${category// /_}"  # 공백을 언더스코어로 변환
-    local json_file="${result_dir}/${hostname}_${normalized_category}_${platform}_all_results_${timestamp}.json"
-
-    # 최종 JSON 생성
-    (
-        echo "{"
-        echo "  \"category\": \"${category}\","
-        echo "  \"platform\": \"${platform}\","
-        echo '  "runtime": "sh",'
-        echo "  \"total_items\": ${total_items},"
-        echo "  \"good_items\": ${good_count},"
-        echo "  \"vulnerable_items\": ${vuln_count},"
-        echo "  \"manual_items\": ${manual_count},"
-        echo "  \"not_applicable_items\": ${na_count},"
-        echo "  \"error_items\": ${error_count},"
-        echo "  \"timestamp\": \"$(result_timestamp)\","
-        echo "  \"hostname\": \"${hostname}\","
-        if (( ${#failed_ids[@]} )); then
-            echo '  "execution_errors": ['
-            local index
-            for ((index=0; index<${#failed_ids[@]}; index++)); do
-                (( index == 0 )) || printf ',\n'
-                printf '    {"item_id":"%s","reason":"check failed or returned no valid result"}' "${failed_ids[index]}"
-            done
-            printf '\n  ],\n'
-        fi
-        echo "  \"items\": ["
-        local first=true
-        for json_obj in ${results_json_array[@]+"${results_json_array[@]}"}; do
-            if [ "$first" = true ]; then
-                first=false
-            else
-                echo ","
-            fi
-            printf '%s\n' "$json_obj" | sed 's/^/    /'
-        done
-        echo ""
-        echo "  ]"
-        echo "}"
-    ) > "${json_file}"
-
-    echo "📊 통합 JSON 결과 저장: ${json_file}"
-}
-
-# 통합 결과 파일 생성 set -u 대응 코드 삽입
-declare -a RESULTS_JSON=()
 
 # ============================================================================
 # 전체 진단 설정
@@ -401,11 +79,11 @@ run_single_check() {
     # run_all 모드 설정 후 스크립트 실행
     export UNIX_RUNALL_MODE=1
     if [[ "$item_id" == "U-14" ]]; then
-        CIIP_U14_SESSION_PATH="$RUNNER_SESSION_PATH" bash "$script_file" > "$tmp_output" 2>&1 || exit_code=$?
+        CIIP_U14_SESSION_PATH="$RUNNER_SESSION_PATH" bash "$script_file" < /dev/null > "$tmp_output" 2>&1 || exit_code=$?
     elif [[ "$item_id" == "U-25" ]]; then
-        bash "$script_file" "$@" > "$tmp_output" 2>&1 || exit_code=$?
+        bash "$script_file" "$@" < /dev/null > "$tmp_output" 2>&1 || exit_code=$?
     else
-        bash "$script_file" > "$tmp_output" 2>&1 || exit_code=$?
+        bash "$script_file" < /dev/null > "$tmp_output" 2>&1 || exit_code=$?
     fi
     unset UNIX_RUNALL_MODE
 
@@ -419,6 +97,7 @@ run_single_check() {
     local item_name=""
 
     # tmp_output에서 JSON 추출 (완전한 JSON 객체)
+    # 중괄호 깊이를 추적하여 완전한 JSON 추출
     json_output=$(awk '
     BEGIN { obj=0; brace=0; in_json=0 }
     /^{/ {
@@ -480,7 +159,7 @@ run_single_check() {
     # 임시 파일 삭제
     rm -f "$tmp_output"
 
-    return "$exit_code"
+    return $exit_code
 }
 
 # ============================================================================
@@ -521,9 +200,29 @@ main() {
     for item_id in "${DIAGNOSIS_ITEMS[@]}"; do
         current=$((current + 1))
 
-        if ! run_single_check "$item_id" "${u25_roots[@]}"; then
+        if run_single_check "$item_id" ${u25_roots[@]+"${u25_roots[@]}"}; then
+            :
+        else
             echo "[WARN] ${item_id} 진단 실패" >&2
         fi
+    done
+
+    # 자동 수집을 모두 마친 후 수동진단 항목의 진술만 추가한다.
+    local index record question statement_json item_label
+    local CIIP_STATEMENT="" CIIP_INPUT_ENDED=0
+    local slot='"operator_statement": ""'
+    for index in "${!RESULTS_JSON[@]}"; do
+        record=${RESULTS_JSON[index]}
+        [[ "$record" == *'"final_result": "MANUAL"'* && "$record" == *"$slot"* ]] || continue
+        item_label=$(printf '%s\n' "$record" | sed -n 's/^  "item_id": "\([^"]*\)",$/\1/p')
+        question=$(printf '%s\n' "$record" | sed -n 's/^    "summary": "\(.*\)",$/\1/p')
+        ciip_read_statement "[$item_label] $question"
+        if [[ -n "$CIIP_STATEMENT" ]]; then
+            statement_json=$(escape_json_string "$CIIP_STATEMENT")
+            RESULTS_JSON[index]="${record%%"$slot"*}\"operator_statement\": \"${statement_json}\"${record#*"$slot"}"
+            printf '\n[%s] 담당자 진술\n%s\n' "$item_label" "$CIIP_STATEMENT" >> "$TXT_FILE"
+        fi
+        if (( CIIP_INPUT_ENDED )); then break; fi
     done
 
     # 진단 종료 시간
@@ -546,8 +245,8 @@ main() {
         "${PLATFORM}" \
         "${SCRIPT_DIR}" \
         "${TOTAL_ITEMS}" \
-        --failed-items "${FAILED_ITEMS[@]}" -- \
-        "${RESULTS_JSON[@]}"
+        --failed-items ${FAILED_ITEMS[@]+"${FAILED_ITEMS[@]}"} -- \
+        ${RESULTS_JSON[@]+"${RESULTS_JSON[@]}"}
 
     echo ""
     echo "[완료] 전체 진단 완료"
