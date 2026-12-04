@@ -33,11 +33,11 @@ $ITEM_NAME = "취약한비밀번호사용제한"
 $SEVERITY = "상"
 
 # 가이드라인 정보
-$GUIDELINE_PURPOSE = "관리자 계정의 취약한 비밀번호 설정을 방지하여 무단 접근 위험 감소"
-$GUIDELINE_THREAT = "관리자 계정의 비밀번호를 취약하게 설정할 경우 비인가자의 비밀번호 유추 공격으로 관리자 권한 탈취 및 시스템 침입 위험 존재"
-$GUIDELINE_CRITERIA_GOOD = "비밀번호 복잡도 정책이 설정되어 있거나, 유추하기 어려운 비밀번호로 설정된 경우"
-$GUIDELINE_CRITERIA_BAD = "기본 비밀번호나 취약한 비밀번호를 사용하는 경우"
-$GUIDELINE_REMEDIATION = "복잡도 기준에 맞는 추측하기 어려운 비밀번호 설정"
+$purpose = '관리자 계정의 비밀번호가 복잡 도 기준에 맞게 적용되어 있는지 점검하여, 비인가자에 의한 비밀번호 유추 공격 및 관리자 권한 탈취 등을 방지하기 위함'
+$threat = '관리자 계정의 비밀번호를 취약하게 설정하여 사용하는 경우, 비인가자의 비밀번호 유추 공격으로 관리자 권한 탈취 및 시스템 침입 등의 위험이 존재함'
+$criteria_good = '관리자 비밀번호가 암호화되어 있거나, 유추하기 어려운 비밀번호로 설정된 경우'
+$criteria_bad = '관리자 비밀번호가 암호화되어 있지 않거나, 유추하기 쉬운 비밀번호로 설정된 경우'
+$remediation = '복잡 도 기준에 맞는 추측하기 어려운 비밀번호 설정'
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
@@ -68,11 +68,11 @@ Save-DualResult -ItemId $ITEM_ID `
     -InspectionSummary $summary `
     -CommandResult $commandOutput `
     -CommandExecuted $commandExecuted `
-    -GuidelinePurpose $GUIDELINE_PURPOSE `
-    -GuidelineThreat $GUIDELINE_THREAT `
-    -GuidelineCriteriaGood $GUIDELINE_CRITERIA_GOOD `
-    -GuidelineCriteriaBad $GUIDELINE_CRITERIA_BAD `
-    -GuidelineRemediation $GUIDELINE_REMEDIATION `
+    -GuidelinePurpose $purpose `
+    -GuidelineThreat $threat `
+    -GuidelineCriteriaGood $criteria_good `
+    -GuidelineCriteriaBad $criteria_bad `
+    -GuidelineRemediation $remediation `
     -Severity $SEVERITY
 
 Write-Host ""
