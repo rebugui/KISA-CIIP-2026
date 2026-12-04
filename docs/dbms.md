@@ -35,19 +35,19 @@ Altibase와 Tibero의 `D-25`는 각각 `ALTIBASE_HOME`과 `TB_HOME` 아래의 �
 
 Altibase에서는 대상 인스턴스의 승인된 읽기 전용 세션에서 `bash D25_check.sh --print-sql`로 출력한 SQL을 실행하고, 완전한 출력 파일을 `CIIP_ALTIBASE_RUNNING_BUILD_EVIDENCE`로 지정할 수 있습니다. D-25가 설치 빌드와 실행 빌드를 각각 기록하고 일치 여부를 표시합니다. 증적을 수집한 세션과 설치 경로가 같은 인스턴스를 가리키는지 확인한 뒤, 공급사 보안 권고와 패치 이력을 대조합니다.
 
-Tibero에서는 제품 디렉터리의 `running_build_inventory.sql`이 `V$VERSION`에서 실행 빌드 번호를 조회합니다. 같은 대상의 조회 출력 파일을 `CIIP_TIBERO_RUNNING_BUILD_EVIDENCE`로 지정하면 `tbboot -v`의 설치 빌드 번호와 대조합니다. 설치 버전 출력에 빌드 번호가 없으면 실행 번호만 기록하고 설치 측 번호를 추가로 확인하도록 안내합니다.
+Tibero에서는 `bash D25_check.sh --print-sql`로 출력한 SQL이 `V$VERSION`에서 실행 빌드 번호를 조회합니다. 같은 대상의 조회 출력 파일을 `CIIP_TIBERO_RUNNING_BUILD_EVIDENCE`로 지정하면 `tbboot -v`의 설치 빌드 번호와 대조합니다. 설치 버전 출력에 빌드 번호가 없으면 실행 번호만 기록하고 설치 측 번호를 추가로 확인하도록 안내합니다.
 
 공개 Docker 이미지에서 SQL 점검을 검증하려면 벤더가 발급한 유효 라이선스가 필요합니다. 설치 빌드 조회는 엔진 기동 없이 수행할 수 있습니다. Altibase 7.3.0.2.0과 8.1.0.0.1, Tibero 7.2.6 Build 322442에서 설치 빌드와 증적 없는 통합 실행을 확인했습니다. [Altibase 이미지 안내](https://hub.docker.com/r/altibase/altibase) [Altibase 지원 포털](https://support.altibase.com/en/) [Tibero 이미지 안내](https://hub.docker.com/r/tiberoofficial/tibero) [Tibero 체험 라이선스 안내](https://www.tibero.com/en/downloads/Tibero)
 
 Altibase 8.1 이미지의 시작 모드는 `MODE=foreground`입니다. 라이선스 검사에는 MAC 주소가 있는 인터페이스가 필요하므로, 외부 접속을 차단한 Docker 내부 네트워크에서 기동합니다.
 
-Altibase와 Tibero의 `D-02`는 승인된 읽기 전용 세션에서 Altibase의 `bash D02_check.sh --print-sql`로 출력한 SQL 또는 Tibero의 `account_inventory.sql`을 실행해 전체 카탈로그 결과를 수집합니다. 행이 잘리거나 줄바꿈되지 않도록 클라이언트 출력 폭을 설정합니다. 결과 파일은 `CIIP_ALTIBASE_ACCOUNT_EVIDENCE` 또는 `CIIP_TIBERO_ACCOUNT_EVIDENCE`로, 같은 DB의 승인 목록은 `CIIP_ALTIBASE_APPROVED_ACCOUNTS` 또는 `CIIP_TIBERO_APPROVED_ACCOUNTS`로 지정합니다. 승인 목록에는 카탈로그와 동일한 계정명을 한 줄에 하나씩 기록합니다.
+Altibase와 Tibero의 `D-02`는 승인된 읽기 전용 세션에서 해당 제품의 `bash D02_check.sh --print-sql`로 출력한 SQL을 실행해 전체 카탈로그 결과를 수집합니다. 행이 잘리거나 줄바꿈되지 않도록 클라이언트 출력 폭을 설정합니다. 결과 파일은 `CIIP_ALTIBASE_ACCOUNT_EVIDENCE` 또는 `CIIP_TIBERO_ACCOUNT_EVIDENCE`로, 같은 DB의 승인 목록은 `CIIP_ALTIBASE_APPROVED_ACCOUNTS` 또는 `CIIP_TIBERO_APPROVED_ACCOUNTS`로 지정합니다. 승인 목록에는 카탈로그와 동일한 계정명을 한 줄에 하나씩 기록합니다.
 
 Altibase의 `bash D02_check.sh --print-sql`로 출력한 SQL은 사용자 정의 역할을 D-02·D-06의 계정 검토에서 제외합니다. 기존 수집본에 역할이 섞여 있으면 현재 SQL로 다시 수집하고 승인 목록과 사용 구분 증적을 다시 대조하세요. 내장 `PUBLIC`은 수집 결과에 남으므로 사용 구분 증적에서는 `NON_INTERACTIVE`로 기록합니다. Altibase D-02·D-06 계정 증적에는 내장 계정 `SYS`와 `SYSTEM_`가 모두 있어야 합니다.
 
 Altibase `D-01`은 `SYS`와 `SYSTEM_`의 상태와 초기 비밀번호 변경 이력을 확인해야 양호를 반환합니다. `bash D01_check.sh --print-sql`로 출력한 SQL로 현재 상태를 조회한 뒤 검토한 증적을 `CIIP_ALTIBASE_DEFAULT_ACCOUNT_EVIDENCE`로 지정합니다. `SYS`만 기록한 기존 증적에서 초기 비밀번호 유지가 확인되면 취약, 그 외에는 수동진단입니다.
 
-Altibase와 Tibero의 `D-04`는 Altibase의 `bash D04_check.sh --print-sql`로 출력한 SQL 또는 Tibero의 `grant_inventory.sql`이 수집한 시스템 권한과 역할 부여를 승인 목록과 대조합니다. 제품별 `CIIP_ALTIBASE_GRANT_EVIDENCE` 또는 `CIIP_TIBERO_GRANT_EVIDENCE`와 대응하는 `*_APPROVED_GRANTS`를 지정합니다. 승인 목록에는 조회된 `계정|SYSTEM:권한`, `계정|ROLE:역할`, `SYS|BUILTIN`을 한 줄에 하나씩 기록합니다. Tibero는 관리 권한을 위임할 수 있는 기록의 `:ADMIN` 접미사도 비교합니다.
+Altibase와 Tibero의 `D-04`는 해당 제품의 `bash D04_check.sh --print-sql`로 출력한 SQL이 수집한 시스템 권한과 역할 부여를 승인 목록과 대조합니다. 제품별 `CIIP_ALTIBASE_GRANT_EVIDENCE` 또는 `CIIP_TIBERO_GRANT_EVIDENCE`와 대응하는 `*_APPROVED_GRANTS`를 지정합니다. 승인 목록에는 조회된 `계정|SYSTEM:권한`, `계정|ROLE:역할`, `SYS|BUILTIN`을 한 줄에 하나씩 기록합니다. Tibero는 관리 권한을 위임할 수 있는 기록의 `:ADMIN` 접미사도 비교합니다.
 
 두 제품 모두 관리자 범위로 제한한 `CIIP:D04ADMIN:` 증적을 사용합니다. 기존 증적이 있으면 각 제품의 현재 D-04 조회문으로 다시 수집하세요. 관리자 시스템 권한이 있는 역할은 역할 자체의 권한과 계정에 부여된 역할 기록을 각각 검토합니다. Altibase에서는 `SYSTEM_|BUILTIN`도 기관 승인 기준에 따라 목록에 기록합니다. Tibero에서는 다른 역할을 통해 상속된 관리자 권한에 이르는 각 역할 부여도 검토합니다.
 
@@ -55,9 +55,9 @@ Altibase `D-20`은 `bash D20_check.sh --print-sql`로 조회문을 출력합니�
 
 Altibase `D-21`은 `bash D21_check.sh --print-sql`로 조회문을 출력합니다. 승인된 읽기 전용 세션에서 조회문을 실행하고 결과를 `CIIP_ALTIBASE_GRANT_OPTION_EVIDENCE`로 받습니다. 재부여 주체가 있으면 `CIIP_ALTIBASE_GRANT_OPTION_APPROVED_ADMINS`에 같은 인스턴스에서 실제 관리자 권한과 기관 승인을 확인한 계정만 한 줄에 하나씩 지정하세요. Altibase에서 역할에 객체 권한을 부여할 때는 `WITH GRANT OPTION`을 사용할 수 없습니다. 일반 사용자의 불필요한 재부여 권한은 회수하고 업무에 필요한 객체 권한만 역할에 부여하세요. [Altibase GRANT 문서](https://manual.altibase.com/7.3/ref/sql/3.-Data-Definition-Language/GRANT/)
 
-Altibase와 Tibero의 `D-09`는 Altibase의 `bash D09_check.sh --print-sql`로 출력한 SQL 또는 Tibero의 `login_limit_inventory.sql` 결과를 사용합니다. 결과 파일을 `CIIP_ALTIBASE_LOGIN_LIMIT_EVIDENCE` 또는 `CIIP_TIBERO_LOGIN_LIMIT_EVIDENCE`로 지정합니다. Tibero는 데이터베이스 비밀번호 계정의 프로파일 상속을 확인합니다. 외부 인증 계정의 제한은 해당 인증 시스템에서 확인합니다.
+Altibase와 Tibero의 `D-09`는 해당 제품의 `bash D09_check.sh --print-sql`로 출력한 SQL 결과를 사용합니다. 결과 파일을 `CIIP_ALTIBASE_LOGIN_LIMIT_EVIDENCE` 또는 `CIIP_TIBERO_LOGIN_LIMIT_EVIDENCE`로 지정합니다. Tibero는 데이터베이스 비밀번호 계정의 프로파일 상속을 확인합니다. 외부 인증 계정의 제한은 해당 인증 시스템에서 확인합니다.
 
-Altibase와 Tibero의 `D-05`는 Altibase의 `bash D05_check.sh --print-sql`로 출력한 SQL 또는 Tibero의 `password_reuse_inventory.sql` 결과를 사용합니다. 결과 파일은 `CIIP_ALTIBASE_PASSWORD_REUSE_EVIDENCE` 또는 `CIIP_TIBERO_PASSWORD_REUSE_EVIDENCE`로 지정합니다. Altibase는 계정 카탈로그의 재사용 횟수와 `SYS_PASSWORD_LIMITS_`의 재사용 대기 기간을 확인합니다. 조회 결과로 제한을 확인할 수 없는 계정은 수동진단으로 보고합니다.
+Altibase와 Tibero의 `D-05`는 해당 제품의 `bash D05_check.sh --print-sql`로 출력한 SQL 결과를 사용합니다. 결과 파일은 `CIIP_ALTIBASE_PASSWORD_REUSE_EVIDENCE` 또는 `CIIP_TIBERO_PASSWORD_REUSE_EVIDENCE`로 지정합니다. Altibase는 계정 카탈로그의 재사용 횟수와 `SYS_PASSWORD_LIMITS_`의 재사용 대기 기간을 확인합니다. 조회 결과로 제한을 확인할 수 없는 계정은 수동진단으로 보고합니다.
 
 - Altibase `D-05`·`D-09`는 비밀번호 정책이 꺼진 로그인 가능 계정을 기준 미충족으로 집계합니다. 정책이 꺼진 잠긴 계정은 정책 적용 여부를 수동으로 확인합니다.
 - Tibero `D-05`·`D-09`는 누락되거나 중복된 프로파일 값을 확인 필요로 집계합니다. `D-05`에서 재사용 기간과 횟수가 모두 `UNLIMITED`인 경우에는 대상 버전에서 실제 정책 동작을 확인합니다.
