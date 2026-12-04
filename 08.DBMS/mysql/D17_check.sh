@@ -10,7 +10,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : MySQL
 # @Severity    : 중
-# @Title       : 감사 기록 접근 권한 제한
+# @Title       : Audit Table은 데이터베이스 관리자 계정으로 접근하도록 제한
 # @Description : UPDATE 권한을 제어하여 데이터 무단 수정 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-17"
-ITEM_NAME="감사 기록 접근 권한 제한"
+ITEM_NAME="Audit Table은 데이터베이스 관리자 계정으로 접근하도록 제한"
 SEVERITY="하"
 
 GUIDELINE_PURPOSE="Audit Table 접근 권한을 관리자 계정으로 제한함으로써 비인가자가 감사 데이터의 수정, 삭제하는 것을 방지하고, 감사 기록의 무결성과 신뢰성을 보장하기 위함"

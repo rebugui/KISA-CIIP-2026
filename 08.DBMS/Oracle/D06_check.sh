@@ -10,7 +10,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : Oracle
 # @Severity    : 중
-# @Title       : DB 사용자 계정의 개별적 부여 및 사용
+# @Title       : DB 사용자 계정을 개별적으로 부여하여 사용
 # @Description : DB 접근 시 사용자별로 서로 다른 계정을 사용하는지 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
@@ -124,7 +124,7 @@ if [[ $# == 1 && $1 == --print-sql ]]; then
 fi
 
 ITEM_ID="D-06"
-ITEM_NAME="DB 사용자 계정의 개별적 부여 및 사용"
+ITEM_NAME="DB 사용자 계정을 개별적으로 부여하여 사용"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="사용자별 별도 DBMS 계정을 사용하여 DB에 접근하는지 점검하여 DB 계정 공유 사용으로 발생할 수 있는 로그 감사 추적 문제를 대비하고자함"

@@ -10,7 +10,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : MySQL
 # @Severity    : 중
-# @Title       : DBMS GRANT 권한 점검
+# @Title       : DBA 이외의 인가되지 않은 사용자가 시스템 테이블에 접근할 수 없도록 설정
 # @Description : GRANT 권한을 제어하여 무단 권한 부여 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-11"
-ITEM_NAME="일반 계정의 시스템 테이블 접근 제한"
+ITEM_NAME="DBA 이외의 인가되지 않은 사용자가 시스템 테이블에 접근할 수 없도록 설정"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="시스템 테이블의 일반 사용자 계정 접근 제한 설정 적용 여부를 점검하여 일반 사용자 계정 유출 시 발생할 수 있는 비인가자의 시스템 테이블 접근 위험을 차단하기 위함"

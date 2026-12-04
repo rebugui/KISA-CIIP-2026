@@ -10,7 +10,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : Oracle
 # @Severity    : 하
-# @Title       : 인가되지않은ObjectOwner제한
+# @Title       : 인가되지 않은 Object Owner의 제한
 # @Description : Object Owner가 SYS, SYSTEM, 관리자 계정 등으로 제한 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
@@ -48,7 +48,7 @@ fi
 
 ITEM_ID="D-20"
 
-ITEM_NAME="인가되지 않은 Object Owner 제한"
+ITEM_NAME="인가되지 않은 Object Owner의 제한"
 SEVERITY="하"
 
 GUIDELINE_PURPOSE="Object Owner가 비인가자에게 존재하고 있는 경우 중요 데이터에 대한 무단 접근이 가능하여 데이터의 일관성 및 무결성을 해치는 위험이 발생할 수 있으므로 비인가된 계정의 Object Owner를 제한하여 내부 및 외부의 보안 위협을 최소화하기 위함"
