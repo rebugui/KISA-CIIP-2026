@@ -22,18 +22,37 @@ source "$SCRIPT_DIR/lib/oracle_review.sh" || exit 1
 
 # Read-only effective UID inspection for local DBMS daemons.
 
+# Re-read argv[0], task state and effective UID in the same process directory.
+resolve_linux_process() (
+    local pid="$1" comm="$2" title
+    [[ "$pid" =~ ^[0-9]+$ ]] && cd -- "/proc/$pid" || return 1
+    IFS= read -r -d '' title <cmdline || return 1
+    [[ "$title" =~ ^(ora|db)_(pmon|smon|lgwr)_([[:alnum:]_]+)[[:space:]]*$ ]] || return 1
+    title="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<< "ora_${BASH_REMATCH[2]}_${BASH_REMATCH[3]}")"
+    [[ "${title:0:15}" == "$comm" ]] || return 1
+    awk -v title="$title" -v comm="$comm" '
+        $1 == "Name:" { name=$2 }
+        $1 == "State:" { state=$2 }
+        $1 == "Uid:" { uid=$3 }
+        END {
+            if (tolower(name) != comm || uid !~ /^[0-9]+$/ || state == "") exit 1
+            print uid, state, title
+        }
+    ' status
+)
+
 collect_dbms_processes() {
-    local platform="$1" status_file
-    shift
+    local status_file pid
     for status_file in /proc/[0-9]*/status; do
         [[ -r "$status_file" ]] || continue
-        awk -v names=" $* " -v platform="$platform" '
-            $1 == "Name:" { name = (platform == "Oracle" ? tolower($2) : $2) }
+        pid="${status_file%/status}"
+        awk -v pid="${pid##*/}" '
+            $1 == "Name:" { name = $2 }
             $1 == "State:" { state = $2 }
             $1 == "Uid:" { uid = $3 }
             END {
-                if (name != "" && index(names, " " name " ") > 0)
-                    print (uid == "" ? "unknown" : uid), (state == "" ? "?" : state), name
+                if (name ~ /^(ora_(pmon|smon|lgwr)_|tnslsnr$)/)
+                    print (uid == "" ? "unknown" : uid), (state == "" ? "?" : state), name, pid
             }
         ' "$status_file" 2>/dev/null || continue
     done
@@ -47,26 +66,38 @@ diagnose_dbms_service_account() {
         required="$2"
         shift 2
     fi
-    local daemon
+    local daemon pid resolved linux=0
+    [[ "$(uname -s)" != Linux ]] || linux=1
     local processes uid state command
-    local evidence_source="ps -e -o uid= -o stat= -o comm="
+    local evidence_source="ps -e -o uid= -o stat= -o comm= -o pid="
     local root_found=0 unresolved=0 observed=0 evidence=""
     local result="MANUAL" status="수동진단"
     local summary="현재 프로세스 범위에서 ${platform} 데몬의 실행 계정을 확인할 수 없습니다. 서비스가 실행 중인 호스트 또는 컨테이너에서 다시 확인하세요."
 
-    if ! processes="$(LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
+    if ! processes="$(LC_ALL=C ps -e -o uid= -o stat= -o comm= -o pid= 2>/dev/null)"; then
         evidence_source="Linux /proc process status (Name, State, effective UID)"
-        processes="$(collect_dbms_processes "$platform" "$@")"
+        processes="$(collect_dbms_processes)"
     fi
-    if [[ "$platform" == Oracle ]]; then
-        processes="$(LC_ALL=C awk '{print $1, $2, tolower($3)}' <<< "$processes")"
-    fi
-
+    processes="$(LC_ALL=C awk '{print $1, $2, tolower($3), $4}' <<<"$processes")"
     if [[ -n "$processes" ]]; then
-        while read -r uid state command; do
+        while read -r uid state command pid; do
             [[ "$state" == [ZXx]* ]] && continue
+            command="${command##*/}"
+            if [[ "$command" == tnslsnr ]]; then
+                evidence+="공용 리스너 tnslsnr: effective UID ${uid} (SID 소속 미확인)"$'\n'
+                continue
+            fi
             for daemon in "$@"; do
-                [[ "${command##*/}" == "$daemon" ]] || continue
+                if (( linux && ${#command} == 15 )) && [[ "$command" == "${daemon:0:15}" ]]; then
+                    if ! resolved="$(resolve_linux_process "$pid" "$command" 2>/dev/null)"; then
+                        unresolved=1
+                        evidence+="${command}: 전체 인스턴스 이름 또는 실행 계정을 확인할 수 없습니다."$'\n'
+                        break
+                    fi
+                    read -r uid state command <<< "$resolved"
+                fi
+                [[ "$state" == [ZXx]* ]] && break
+                [[ "$command" == "$daemon" ]] || continue
                 if [[ ! "$uid" =~ ^[0-9]{1,10}$ || "$state" != [[:alpha:]]* ]]; then
                     unresolved=1
                     break
@@ -90,7 +121,7 @@ diagnose_dbms_service_account() {
         elif (( observed && ! unresolved )) && [[ -z "$required" || "$required_observed" == 1 ]]; then
             result="GOOD"
             status="양호"
-            summary="현재 프로세스 범위에서 확인된 ${platform} 데몬의 유효 UID가 모두 0이 아닙니다."
+            summary="대상 ${platform} 인스턴스의 PMON과 확인된 SMON·LGWR의 유효 UID가 모두 0이 아닙니다."
         fi
     fi
 
@@ -115,16 +146,11 @@ oracle_require_local_host
 # 대상 인스턴스가 구동 중인 호스트 또는 컨테이너에서 실행합니다.
 sid="${ORACLE_SID:-}"
 if [[ "$sid" =~ ^[[:alnum:]_]+$ ]]; then
-    sid="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<< "$sid")"
+    sid="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<<"$sid")"
     pmon="ora_pmon_$sid"
     smon="ora_smon_$sid"
     lgwr="ora_lgwr_$sid"
-    if [[ "$(uname -s)" == Linux ]]; then
-        pmon="${pmon:0:15}"
-        smon="${smon:0:15}"
-        lgwr="${lgwr:0:15}"
-    fi
-    diagnose_dbms_service_account Oracle --require "$pmon" "$pmon" "$smon" "$lgwr" tnslsnr
+    diagnose_dbms_service_account Oracle --require "$pmon" "$pmon" "$smon" "$lgwr"
 else
     diagnose_dbms_service_account Oracle
 fi
