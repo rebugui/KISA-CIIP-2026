@@ -9,8 +9,8 @@
 # @Category    : Web Server
 # @Platform    : IIS (Windows Server)
 # @Severity    : 하
-# @Title       : Apache.htaccess오버라이드제한
-# @Description : Apache 웹 서버의 .htaccess 파일 오버라이드 기능을 제한하여 설정 파일 무결성을 보장합니다. IIS는 Apache의 .htaccess를 사용하지 않으며 web.config를 사용하므로 이 항목은 IIS에 해당하지 않습니다(N/A).
+# @Title       : 웹 서비스 파일 업로드 및 다운로드 용량 제한
+# @Description : IIS 전송 용량 설정과 적용 경로의 전송 제한 증적을 확인합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
@@ -22,26 +22,54 @@ $LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 $ITEM_ID = "WEB-08"
-$ITEM_NAME = "Apache.htaccess오버라이드제한"
+$ITEM_NAME = "웹 서비스 파일 업로드 및 다운로드 용량 제한"
 $SEVERITY = "하"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+# Set each state after verifying all applicable transfer endpoints.
+# LIMITED, DISABLED, UNLIMITED; missing or incomplete evidence is UNKNOWN.
+$upload = $env:CIIP_IIS_UPLOAD_STATE
+$download = $env:CIIP_IIS_DOWNLOAD_STATE
+$states = @('LIMITED', 'DISABLED', 'UNLIMITED')
+if ($upload -notin $states) { $upload = 'UNKNOWN' }
+if ($download -notin $states) { $download = 'UNKNOWN' }
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '사이트 설정과 실제 업로드·다운로드 경로의 제한을 확인하세요.'
+$commandExecuted = 'Microsoft.Web.Administration.ServerManager.GetWebConfiguration'
+$evidence = @("Upload=$upload Download=$download")
+$manager = $null
+$complete = $false
 try {
-    # IIS는 Apache .htaccess 사용하지 않음
-    $finalResult = "N/A"
-    $summary = "이 진단 항목은 Apache 대상이며 IIS는 해당하지 않습니다. IIS에서는 URL Rewrite 및 web.config 사용."
-    $status = "N/A"
-    $commandExecuted = "N/A"
-    $commandOutput = "N/A"
-
+    Add-Type -Path "$env:SystemRoot\System32\inetsrv\Microsoft.Web.Administration.dll" -ErrorAction Stop
+    $manager = New-Object Microsoft.Web.Administration.ServerManager
+    $count = 0
+    foreach ($site in $manager.Sites) {
+        foreach ($app in $site.Applications) {
+            $config = $manager.GetWebConfiguration($site.Name, $app.Path)
+            $request = $config.GetSection('system.webServer/security/requestFiltering').GetChildElement('requestLimits')
+            $asp = $config.GetSection('system.webServer/asp').GetChildElement('limits')
+            $evidence += "$($site.Name)$($app.Path) maxAllowedContentLength=$($request.GetAttributeValue('maxAllowedContentLength')) maxRequestEntityAllowed=$($asp.GetAttributeValue('maxRequestEntityAllowed')) bufferingLimit=$($asp.GetAttributeValue('bufferingLimit'))"
+            $count++
+        }
+    }
+    $complete = $count -gt 0
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "N/A"
-    $commandOutput = "진단 실패: $_"
+    $evidence += "설정 조회 실패: $_"
+} finally {
+    if ($manager) { $manager.Dispose() }
 }
+if ($upload -eq 'UNLIMITED' -or $download -eq 'UNLIMITED') {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = '용량 제한이 없는 전송 경로가 확인됐습니다.'
+} elseif ($complete -and $upload -ne 'UNKNOWN' -and $download -ne 'UNKNOWN') {
+    $finalResult = 'GOOD'
+    $status = '양호'
+    $summary = '확인한 업로드·다운로드 경로의 전송이 제한되거나 비활성화되어 있습니다.'
+}
+$commandOutput = $evidence -join "`n"
 
 # 2. lib를 통한 결과 저장
 $purpose = '기반 시설 시스템은 원칙적으로 파일 업로드 및 다운로드를 금지하지만 불가피하게 파일의 업로드 및 다운로드 기능이 필요한 경우, 파일의 용량 제한을 설정하여 불필요한 업로드 및 다운로드를 방지해 서버의 과부하를 예방하고, 웹 서버 자원을 효율적으로 관리하기 위함'
