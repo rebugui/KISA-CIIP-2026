@@ -1,6 +1,7 @@
 #!/bin/bash
 # Altibase 점검에서만 쓰는 증적 수집, 입력 및 재평가.
 source "$SCRIPT_DIR/lib/results.sh" || return 1
+source "$SCRIPT_DIR/lib/bounded_check.sh" || return 1
 
 altibase_target() {
     if [[ -n "${CIIP_ALTIBASE_TARGET:-}" ]]; then
@@ -229,7 +230,7 @@ altibase_auto_catalog() (
         ids+=("$id"); fields+=("$field"); prefixes+=("$prefix")
     done
     (( ${#ids[@]} )) || return 0
-    local sql="$directory/queries.sql" output="$directory/session.out" status=0 i
+    local sql="$directory/queries.sql" output="$directory/session.out" i
     altibase_scope_query > "$sql"
     for id in "${ids[@]}"; do
         printf "SELECT 'CIIP:BEGIN:%s' FROM DUAL;\n" "$id" >> "$sql"
@@ -237,18 +238,11 @@ altibase_auto_catalog() (
         printf "SELECT 'CIIP:END:%s' FROM DUAL;\n" "$id" >> "$sql"
     done
     printf 'EXIT;\n' >> "$sql"
-    # Limit output and kill the whole pipeline if the local listener stops responding.
-    set -m
-    (set +m; ulimit -f 16384
-     { printf 'CONNECT %s/"%s";\n' "$user" "$password"; cat "$sql"; } |
-        ISQL_CONNECTION=TCP "$client" -s 127.0.0.1 -port "$port" -silent /nolog > "$output" 2>/dev/null) &
-    local child=$! timer
-    (set +m; sleep 20 && kill -KILL -- "-$child" 2>/dev/null) &
-    timer=$!
-    wait "$child" 2>/dev/null || status=$?
-    kill -- "-$timer" 2>/dev/null || :
-    wait "$timer" 2>/dev/null || :
-    (( status == 0 )) || return 0
+    # Pass the login and SQL on a private descriptor, including when the worker runs in the background.
+    ciip_bounded_check 20 bash -c 'ulimit -f 16384 || exit 1; exec "$@" <&3 3<&-' _ \
+        env ISQL_CONNECTION=TCP "$client" -s 127.0.0.1 -port "$port" -silent /nolog \
+        3< <(printf 'CONNECT %s/"%s";\n' "$user" "$password"; cat "$sql") \
+        > "$output" 2>/dev/null || return 0
     # Keep separately delimited query results when the account lacks one catalog grant.
     awk -v target="$(altibase_scope_marker)" '
         { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
