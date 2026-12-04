@@ -18,10 +18,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
-
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
+source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-14"
 ITEM_NAME="주요 설정 파일 및 디렉터리 접근 권한"
@@ -163,7 +160,7 @@ diagnose() {
     elif (( $# )); then
         summary="옵션 파일과 포함 경로 및 그 상위 디렉터리의 권한, 확장 ACL 및 소유자를 확인하세요."
     fi
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "파일 ${checked}개, 허용 권한 초과 ${exposed}건, 확인 필요 ${incomplete}건" \
         "MySQL option file and include permissions" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

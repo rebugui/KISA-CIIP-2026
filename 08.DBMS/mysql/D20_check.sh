@@ -18,10 +18,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
-
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
+source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-20"
 ITEM_NAME="인가되지않은Object Owner의제한"
@@ -33,7 +30,7 @@ GUIDELINE_CRITERIA_GOOD="ObjectOwner가 SYS,SYSTEM, 관리자 계정 등으로 �
 GUIDELINE_CRITERIA_BAD="ObjectOwner가 일반 사용자에게도 존재하는 경우"
 GUIDELINE_REMEDIATION="Object Owner를 SYS, SYSTEM, 관리자 계정으로 제한 설정"
 
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
+catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
     "가이드 D-20의 객체 소유자 점검은 MySQL에 적용되지 않습니다. MySQL 테이블은 스키마에 속하며 저장 객체의 DEFINER는 실행 권한 컨텍스트입니다." \
     "" "KISA D-20 applicability" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

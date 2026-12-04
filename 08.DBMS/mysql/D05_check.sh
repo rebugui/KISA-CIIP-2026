@@ -18,11 +18,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
-
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/mysql_catalog.sh"
+source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-05"
 ITEM_NAME="비밀번호재사용에대한제약설정"
@@ -84,7 +80,15 @@ diagnose() {
         fi
     fi
 
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    if [[ "$result" == MANUAL && -z "$evidence" ]]; then
+        if ! command -v mysql >/dev/null 2>&1; then
+            evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 서버 설정을 조회하지 못했습니다."
+        else
+            evidence="활성 비밀번호 계정 수와 재사용 정책 판정에 필요한 조회 결과를 확보하지 못했습니다."
+        fi
+    fi
+
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only mysql.user password reuse policy counts" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

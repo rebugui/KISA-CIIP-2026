@@ -18,10 +18,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
-
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
+source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-22"
 ITEM_NAME="데이터베이스 자원 제한 설정"
@@ -33,7 +30,7 @@ GUIDELINE_CRITERIA_GOOD="RESOURCE_LIMIT 설정이 TRUE로 되어 있는 경우"
 GUIDELINE_CRITERIA_BAD="RESOURCE_LIMIT 설정이 FALSE로 되어 있는 경우"
 GUIDELINE_REMEDIATION="RESOURCE_LIMIT 설정을 TRUE로 설정 변경"
 
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
+catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
     "Oracle의 RESOURCE_LIMIT 파라미터 점검 항목입니다." "" "KISA D-22 applicability and evidence" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

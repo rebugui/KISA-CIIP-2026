@@ -18,11 +18,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
-
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/mysql_audit_inventory.sh"
+source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-26"
 ITEM_NAME="DBMS 감사 로깅 점검"
@@ -63,7 +59,15 @@ diagnose() {
             summary="필수 이벤트의 실제 기록과 보존을 확인하세요. 외부 감사 저장소를 사용하는 경우 해당 증적도 확인하세요."
         fi
     fi
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    if [[ "$result" == MANUAL && -z "$evidence" ]]; then
+        if ! command -v mysql >/dev/null 2>&1; then
+            evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 서버 설정을 조회하지 못했습니다."
+        else
+            evidence="일반·느린 쿼리 로그 및 감사 플러그인 판정에 필요한 조회 결과를 확보하지 못했습니다."
+        fi
+    fi
+
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only MySQL log settings and audit plugin inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

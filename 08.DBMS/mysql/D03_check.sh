@@ -18,11 +18,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
-
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/mysql_catalog.sh"
+source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-03"
 ITEM_NAME="비밀번호사용기간및복잡도를기관의정책에맞도록설정"
@@ -93,7 +89,17 @@ diagnose() {
             fi
         fi
     fi
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    if [[ "$result" == MANUAL && -z "$evidence" ]]; then
+        if [[ ! "$max_days" =~ ^[1-9][0-9]{0,4}$ || ! "$min_length" =~ ^[1-9][0-9]{0,3}$ ]]; then
+            evidence="기관의 최대 사용 일수 또는 최소 비밀번호 길이가 없거나 입력 범위를 벗어났습니다."
+        elif ! command -v mysql >/dev/null 2>&1; then
+            evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 서버 설정을 조회하지 못했습니다."
+        else
+            evidence="비밀번호 사용 기간·복잡도 판정에 필요한 조회 결과를 확보하지 못했습니다."
+        fi
+    fi
+
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "MySQL password expiration and validation settings" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

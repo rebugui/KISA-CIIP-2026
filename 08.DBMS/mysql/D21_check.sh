@@ -18,12 +18,39 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/dbms_account_inventory.sh"
-source "${LIB_DIR}/mysql_account_inventory.sh"
+with_mysql_account_inventory() (
+    local evidence="$1" diagnosis="$2" snapshot
+    shift 2
+    if [[ -f "$evidence" && -r "$evidence" ]] && snapshot="$(mktemp)"; then
+        trap 'rm -f -- "$snapshot"' EXIT
+        if run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$snapshot" 2>/dev/null <<'SQL'
+-- MySQL 8.x. Run with full grant catalog visibility.
+WITH grantees AS (
+    SELECT User, Host FROM mysql.user WHERE Grant_priv = 'Y'
+    UNION SELECT User, Host FROM mysql.db WHERE Grant_priv = 'Y'
+    UNION SELECT User, Host FROM mysql.tables_priv WHERE FIND_IN_SET('Grant', Table_priv)
+    UNION SELECT User, Host FROM mysql.procs_priv WHERE FIND_IN_SET('Grant', Proc_priv)
+    UNION SELECT User, Host FROM mysql.global_grants WHERE WITH_GRANT_OPTION = 'Y'
+    UNION SELECT User, Host FROM mysql.proxies_priv WHERE With_grant = 1
+), accounts AS (
+    SELECT CONCAT(u.User, '@', u.Host) AS account
+    FROM grantees g JOIN mysql.user u USING (User, Host)
+    WHERE u.account_locked = 'N'
+)
+SELECT CONCAT('CIIP:D21:COUNT:', COUNT(*), ':END') FROM accounts
+UNION ALL
+SELECT CONCAT('CIIP:D21:ACCOUNT:', account, ':END') FROM accounts;
+SQL
+        then
+            "$diagnosis" "$snapshot" "$evidence" "$@"
+            return
+        fi
+    fi
+    "$diagnosis" "" "$evidence" "$@"
+)
+
 
 ITEM_ID="D-21"
 ITEM_NAME="인가되지 않은 GRANT OPTION 사용 제한"
@@ -36,5 +63,5 @@ GUIDELINE_CRITERIA_BAD="WITH GRANT OPTION이 ROLE에 의하여 설정되지 않�
 GUIDELINE_REMEDIATION="WITH GRANT OPTION이 ROLE에 의하여 설정되도록 변경"
 
 # 승인된 직접 재부여 계정을 사용자@호스트 형식으로 한 줄씩 지정합니다.
-diagnose_mysql_account_inventory "${SCRIPT_DIR}/grant_option_inventory.sql" \
+diagnose_mysql_account_inventory \
     "${CIIP_MYSQL_GRANT_OPTION_APPROVED_ADMINS:-}" ""

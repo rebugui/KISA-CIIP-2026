@@ -18,12 +18,45 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
+source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
-source "${LIB_DIR}/dbms_account_inventory.sh"
-source "${LIB_DIR}/mysql_account_inventory.sh"
+with_mysql_account_inventory() (
+    local evidence="$1" diagnosis="$2" snapshot
+    shift 2
+    if [[ -f "$evidence" && -r "$evidence" ]] && snapshot="$(mktemp)"; then
+        trap 'rm -f -- "$snapshot"' EXIT
+        if run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$snapshot" 2>/dev/null <<'SQL'
+-- MySQL 8.x. Run with complete grant and role catalog visibility.
+WITH RECURSIVE admin_accounts (User, Host) AS (
+    SELECT User, Host FROM mysql.user
+    WHERE Super_priv = 'Y' OR Grant_priv = 'Y' OR Create_user_priv = 'Y'
+       OR Create_role_priv = 'Y' OR Drop_role_priv = 'Y'
+       OR Reload_priv = 'Y' OR Shutdown_priv = 'Y' OR File_priv = 'Y'
+       OR Process_priv = 'Y' OR Create_tablespace_priv = 'Y'
+       OR Repl_client_priv = 'Y' OR Repl_slave_priv = 'Y' OR Show_db_priv = 'Y'
+    UNION DISTINCT
+    SELECT User, Host FROM mysql.global_grants
+    UNION DISTINCT
+    SELECT e.TO_USER, e.TO_HOST
+    FROM mysql.role_edges e JOIN admin_accounts a
+      ON BINARY e.FROM_USER = BINARY a.User AND e.FROM_HOST = a.Host
+), target AS (
+    SELECT CONCAT(User, '@', Host, '|SYSTEM:ADMIN') AS entry FROM admin_accounts
+    WHERE User NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
+      AND LENGTH(TRIM(@@GLOBAL.mandatory_roles)) = 0
+)
+SELECT CONCAT('CIIP:D04:COUNT:', COUNT(*), ':END') FROM target
+UNION ALL
+SELECT CONCAT('CIIP:D04:GRANT:', entry, ':END') FROM target;
+SQL
+        then
+            "$diagnosis" "$snapshot" "$evidence" "$@"
+            return
+        fi
+    fi
+    "$diagnosis" "" "$evidence" "$@"
+)
+
 
 ITEM_ID="D-04"
 ITEM_NAME="데이터베이스 관리자 권한 최소화"
@@ -37,5 +70,5 @@ GUIDELINE_REMEDIATION="관리자 권한이 필요한 계정 및 그룹에만 관
 
 # 관리자 권한을 승인한 계정과 역할을 사용자@호스트|SYSTEM:ADMIN 형식으로 기록합니다.
 # 강제 역할(mandatory_roles)이 있으면 D-18과 함께 유효 권한을 수동 확인합니다.
-diagnose_mysql_account_inventory "${SCRIPT_DIR}/admin_grant_inventory.sql" \
+diagnose_mysql_account_inventory \
     "${CIIP_MYSQL_APPROVED_ADMIN_GRANTS:-}" ""

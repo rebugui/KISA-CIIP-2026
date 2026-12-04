@@ -18,10 +18,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-LIB_DIR="${SCRIPT_DIR}/../../lib"
-
-source "${LIB_DIR}/common.sh"
-source "${LIB_DIR}/result_manager.sh"
+source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-13"
 ITEM_NAME="불필요한 ODBC/OLE-DB 데이터 원본 및 드라이버 제거"
@@ -45,7 +42,7 @@ case "$system" in
         ;;
 esac
 
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$system" \
+catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$system" \
     "KISA D-13 operating system applicability" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"
