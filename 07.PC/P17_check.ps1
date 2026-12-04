@@ -10,7 +10,7 @@
 # @ID          : PC-17
 # @Category    : PC (Personal Computer)
 # @Platform    : Windows 10, 11
-# @Severity    : 중
+# @Severity    : 상
 # @Title       : 이동식미디어자동실행방지
 # @Description : 이동식 미디어 자동 실행 기능을 비활성화하여 악성코드 실행 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -26,7 +26,7 @@ $LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
 # Parameters
 $ITEM_ID = "PC-17"
 $ITEM_NAME = "이동식미디어자동실행방지"
-$SEVERITY = "중"
+$SEVERITY = "상"
 $CATEGORY = "4.보안관리"
 
 # run_all 모드가 아닐 때만 진단 정보 출력

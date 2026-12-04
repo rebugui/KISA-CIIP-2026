@@ -8,7 +8,7 @@
 # @ID          : WEB-15
 # @Category    : Web Server
 # @Platform    : IIS (Windows Server)
-# @Severity    : 중
+# @Severity    : 상
 # @Title       : 불필요한스크립트매핑제거
 # @Description : 불필요한 스크립트 매핑(Handler Mappings), 특히 시스템 실행 파일(.exe, .dll, .bat, .cmd)에 대한 매핑을 제거하여 악의적인 스크립트 실행을 방지합니다. 불필요한 확장자 매핑은 공격자가 악성 스크립트를 업로드하여 실행할 수 있는 위험이 있습니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -23,7 +23,7 @@ $LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
 
 $ITEM_ID = "WEB-15"
 $ITEM_NAME = "불필요한스크립트매핑제거"
-$SEVERITY = "중"
+$SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 

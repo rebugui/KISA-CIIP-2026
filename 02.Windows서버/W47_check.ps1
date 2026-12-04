@@ -8,7 +8,7 @@
 # @ID          : W-47
 # @Category    : Windows Server
 # @Platform    : Windows Server 2008, 2012, 2016, 2019, 2022
-# @Severity    : 하
+# @Severity    : 상
 # @Title       : 화면보호기설정
 # @Description : 화면보호기 설정으로 유휴 시간 내 불법적인 시스템 접근 차단
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -19,7 +19,7 @@ $ErrorActionPreference = 'Stop'
 # Parameters
 $ITEM_ID = "W-47"
 $ITEM_NAME = "화면보호기설정"
-$SEVERITY = "하"
+$SEVERITY = "상"
 $CATEGORY = "5.보안관리"
 
 # lib 로드

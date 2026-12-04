@@ -8,7 +8,7 @@
 # @ID          : WEB-16
 # @Category    : Web Server
 # @Platform    : IIS (Windows Server)
-# @Severity    : 하
+# @Severity    : 중
 # @Title       : 웹서버헤더정보노출제한
 # @Description : HTTP 응답 헤더에서 Server, X-Powered-By 등 서버 정보를 제거하거나 제한하여 정보 유출을 방지합니다. 서버 버전 정보 노출 시 공격자가 해당 버전의 취약점을 악용한 공격이 가능해집니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -25,7 +25,7 @@ $LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
 
 $ITEM_ID = "WEB-16"
 $ITEM_NAME = "웹서버헤더정보노출제한"
-$SEVERITY = "하"
+$SEVERITY = "중"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 

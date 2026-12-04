@@ -8,7 +8,7 @@
 # @ID          : WEB-12
 # @Category    : Web Server
 # @Platform    : IIS (Windows Server)
-# @Severity    : 하
+# @Severity    : 중
 # @Title       : 웹서비스링크사용금지
 # @Description : 심볼릭 링크(Symbolic Links) 사용을 제한하여 디렉터리 트래버설 공격을 방지합니다. IIS는 기본적으로 심볼릭 링크를 지원하지 않지만 추가 모듈 설치 시 확인이 필요합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -25,7 +25,7 @@ $LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
 
 $ITEM_ID = "WEB-12"
 $ITEM_NAME = "웹서비스링크사용금지"
-$SEVERITY = "하"
+$SEVERITY = "중"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
