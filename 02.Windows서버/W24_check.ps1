@@ -33,45 +33,101 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check FTP IP restriction settings
+# IIS FTP restrictions are committed at the master, site or URL location in ApplicationHost.config.
+function Get-FtpRestrictionResult {
+    param($Section)
+    $default = $Section['allowUnlisted']
+    $rules = $Section.GetCollection()
+    if ($default -isnot [bool] -or $null -eq $rules) { return 'MANUAL' }
+    $allowedHosts = 0
+    foreach ($rule in $rules) {
+        $allowed = $rule['allowed']
+        if ($allowed -isnot [bool]) { return 'MANUAL' }
+        if ($allowed -eq $default) { continue }
+        # For DNS and subnet exceptions the effective address set needs separate review.
+        $ip = $null
+        $address = [string]$rule['ipAddress']
+        $mask = [string]$rule['subnetMask']
+        if ($rule['domainName'] -or ($mask -and $mask -ne '255.255.255.255') -or
+            ![Net.IPAddress]::TryParse($address, [ref]$ip) -or
+            $ip.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or $ip.ToString() -ne $address) {
+            return 'MANUAL'
+        }
+        if ($allowed) { $allowedHosts++ }
+    }
+    if ($default) { return 'VULNERABLE' }
+    if ($allowedHosts -and [string]$Section.OverrideModeEffective -eq 'Deny') { return 'GOOD' }
+    return 'MANUAL'
+}
+
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = 'IIS FTP의 마스터, 사이트, 하위 경로별 실효 IP 제한을 확인하십시오.'
+$commandExecuted = 'Microsoft.Web.Administration: FTP bindings, ApplicationHost.config locations, system.ftpServer/security/ipSecurity'
+$details = @()
+$exposed = @()
+$incomplete = $false
+$manager = $null
 try {
-    Import-Module WebAdministration -ErrorAction SilentlyContinue
-    $ftpSite = Get-Website -Name 'FTP*' -ErrorAction SilentlyContinue | Select-Object -First 1
-
-    if ($ftpSite) {
-        $ipSecurity = Get-WebConfiguration -Filter '/system.ftpServer/security/ipSecurity' -PSPath 'IIS:\' -ErrorAction SilentlyContinue
-
-        if ($ipSecurity -and ($ipSecurity.AllowUnlisted -eq $false -or $ipSecurity.ChildElements.Count -gt 0)) {
-            $finalResult = "GOOD"
-            $summary = "FTP 서비스에 IP 제한 설정이 적용됨"
-            $status = "양호"
-            $ipRestrictionDetails = "AllowUnlisted: $($ipSecurity.AllowUnlisted)"
-            if ($ipSecurity.ChildElements.Count -gt 0) {
-                $ipRestrictionDetails += "; Rules configured: $($ipSecurity.ChildElements.Count)"
+    $dll = Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll'
+    Add-Type -Path $dll -ErrorAction Stop
+    $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
+    $config = $manager.GetApplicationHostConfiguration()
+    $sites = $manager.Sites
+    if ($null -eq $sites) { throw '사이트 목록 조회 실패' }
+    $ftpSites = @()
+    foreach ($site in $sites) {
+        if (!$site.Name -or $null -eq $site.Bindings) { $incomplete = $true; continue }
+        $protocols = @($site.Bindings | ForEach-Object { $_.Protocol })
+        if ($protocols -contains 'ftp') { $ftpSites += $site.Name }
+        if ($protocols -contains $null -or $protocols -contains '') { $incomplete = $true }
+    }
+    if ($ftpSites.Count) {
+        $sectionName = 'system.ftpServer/security/ipSecurity'
+        $scopes = @($ftpSites)
+        try {
+            $locations = $config.GetLocationPaths()
+            foreach ($path in $locations) {
+                if ($path -and $path.Contains('/') -and ($path.Split('/')[0] -in $ftpSites)) { $scopes += $path }
             }
-            $commandOutput = $ipRestrictionDetails
-        } else {
-            $finalResult = "VULNERABLE"
-            $summary = "FTP 서비스에 IP 주소 기반 접근 제한이 설정되지 않음"
-            $status = "취약"
-            $commandOutput = if ($ipSecurity) { "No IP restrictions configured; AllowUnlisted: $($ipSecurity.AllowUnlisted)" } else { "IP Security not configured" }
+            $master = $config.GetSection($sectionName)
+            $masterVerdict = Get-FtpRestrictionResult $master
+            $details += "master: $masterVerdict, allowUnlisted=$($master['allowUnlisted'])"
+            if ($masterVerdict -ne 'GOOD') { $incomplete = $true }
+        } catch {
+            $details += "마스터 또는 위치 목록 조회 실패: $_"
+            $incomplete = $true
+        }
+        foreach ($scope in ($scopes | Sort-Object -Unique)) {
+            try {
+                $section = $config.GetSection($sectionName, $scope)
+                $verdict = Get-FtpRestrictionResult $section
+                $details += "${scope}: $verdict, allowUnlisted=$($section['allowUnlisted']), rules=$($section.GetCollection().Count), override=$($section.OverrideModeEffective)"
+                if ($verdict -eq 'VULNERABLE') { $exposed += $scope }
+                if ($verdict -eq 'MANUAL') { $incomplete = $true }
+            } catch {
+                $details += "${scope}: 조회 실패: $_"
+                $incomplete = $true
+            }
         }
     } else {
-        $finalResult = "GOOD"
-        $summary = "FTP 서비스가 설치되지 않음 또는 FTP 사이트가 구성되지 않음"
-        $status = "양호"
-        $commandOutput = "No FTP site configured"
+        $details += 'IIS 사이트에서 FTP 바인딩이 발견되지 않았습니다.'
     }
-
-    $commandExecuted = "Get-WebConfiguration -Filter '/system.ftpServer/security/ipSecurity' -PSPath 'IIS:\'"
-
+    if ($exposed.Count) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = "목록에 없는 IP 주소의 FTP 접근을 허용하는 위치: $($exposed -join ', ')"
+    } elseif (!$incomplete) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = if ($ftpSites.Count) { '마스터 및 모든 FTP 위치에서 미등록 IP 접근이 차단되며 개별 IPv4 허용 규칙이 확인됩니다.' } else { 'IIS 사이트에 FTP 바인딩이 없습니다.' }
+    }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-WebConfiguration -Filter '/system.ftpServer/security/ipSecurity' -PSPath 'IIS:\'"
-    $commandOutput = "진단 실패: $_"
+    $details += "IIS 구성 조회 실패: $_"
+} finally {
+    if ($null -ne $manager) { $manager.Dispose() }
 }
+$commandOutput = $details -join [Environment]::NewLine
 
 # 2. lib를 통한 결과 저장
 $purpose = "FTP 접근 시 특정 IP 주소에 대해 콘텐츠 접근을 허용하여 서비스 보안성을 강화하기 위함"
