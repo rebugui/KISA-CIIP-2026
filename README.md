@@ -12,7 +12,7 @@
 
 ## 빠른 시작
 
-점검할 호스트에서 저장소를 내려받습니다.
+작업 PC에서 배포본을 내려받습니다. Unix 서버 5종과 Altibase는 점검 대상에 해당 플랫폼 폴더 전체를 복사해 실행할 수 있습니다.
 
 ```sh
 git clone https://github.com/rebugui/KISA-CIIP-2026.git
@@ -32,7 +32,7 @@ bash 01.Unix서버/Debian/01.Unix서버_Debian_run_all.sh
 .\07.PC\07.PC_run_all.ps1
 ```
 
-Debian은 `01.Unix서버/Debian/` 폴더 전체를 복사하세요. 개별 점검과 전수 실행기 모두 폴더 안의 `lib/`를 사용합니다. 다른 플랫폼은 전환 중이므로 현재 저장소의 폴더 구조를 유지하세요. 웹 서비스와 DBMS는 대상 인스턴스의 설정 경로, 조회 계정 또는 승인 목록이 필요할 수 있습니다. JEUS·WebtoB·Altibase·Tibero·CUBRID 일괄 실행에는 Python 3이 필요합니다.
+예를 들어 `Debian/` 폴더를 `/opt/ciip/Debian/`에 복사했다면 어느 디렉터리에서든 `bash /opt/ciip/Debian/U01_check.sh`로 한 항목을 점검할 수 있습니다. 플랫폼 폴더를 복사할 때는 `lib/`를 포함하세요. 다른 플랫폼은 전환 중이므로 현재 저장소의 폴더 구조를 유지하세요. 웹 서비스와 DBMS는 대상 인스턴스의 설정 경로, 조회 계정 또는 승인 목록이 필요할 수 있습니다. 현재 공개 버전에서 JEUS·WebtoB·Tibero·CUBRID 전수 실행기는 Python 3을 사용합니다. Altibase는 Bash와 기본 도구로 실행하며, DB 직접 조회에는 대상 제품의 iSQL을 사용합니다.
 
 ## 점검 대상
 
