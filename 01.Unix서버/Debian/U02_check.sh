@@ -152,10 +152,10 @@ diagnose() {
 
     if [ -f "$login_defs_file" ]; then
         # Raw output 저장
-        login_defs_output=$(grep -E "^[\s]*(PASS_MAX_DAYS|PASS_MIN_DAYS)" "$login_defs_file" 2>/dev/null || echo "")
+        login_defs_output=$(grep -E "^[[:space:]]*PASS_(MAX|MIN)_DAYS[[:space:]]" "$login_defs_file" 2>/dev/null || echo "")
 
-        pass_max_days=$(echo "$login_defs_output" | grep "PASS_MAX_DAYS" | awk '{print $2}')
-        pass_min_days=$(echo "$login_defs_output" | grep "PASS_MIN_DAYS" | awk '{print $2}')
+        pass_max_days=$(awk '$1 == "PASS_MAX_DAYS" {print $2}' <<< "$login_defs_output")
+        pass_min_days=$(awk '$1 == "PASS_MIN_DAYS" {print $2}' <<< "$login_defs_output")
 
         config_details="${config_details} | [사용 기간] PASS_MAX_DAYS=${pass_max_days:-미설정}, PASS_MIN_DAYS=${pass_min_days:-미설정}"
 
