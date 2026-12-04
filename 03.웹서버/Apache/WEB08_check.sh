@@ -27,7 +27,14 @@ fi
 case "${CIIP_APACHE_DOWNLOAD_LIMIT:-}" in
     LIMITED|DISABLED|UNLIMITED) evidence+=" 다운로드에 대한 담당자 입력: $CIIP_APACHE_DOWNLOAD_LIMIT." ;;
 esac
-if (( $# )); then evidence+=" 담당자가 입력한 업로드 제한값 $#건."; fi
+if (( $# )); then
+    evidence+=" 담당자가 입력한 업로드 제한값 $#건."
+    for limit in "$@"; do
+        if [[ "$limit" =~ ^[0-9]{1,20}$ ]]; then
+            evidence+=" 업로드 제한 담당자 입력(바이트): $limit."
+        fi
+    done
+fi
 
 save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL "$summary" "$evidence" "$command" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
