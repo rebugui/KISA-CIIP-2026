@@ -1,0 +1,329 @@
+#!/bin/bash
+DBMS_PRODUCT=POSTGRES
+source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
+
+catalog_endpoint() {
+    local host="${DB_HOST:-${PGHOST:-localhost}}" database="${CIIP_POSTGRES_DATABASE:-postgres}"
+    local audit="${CIIP_POSTGRESQL_AUDIT_DB:-postgres}" logging="${CIIP_POSTGRESQL_AUDIT_DATABASE:-postgres}"
+    local part
+    printf '%s:%s' "$host" "${DB_PORT:-5432}"
+    for part in "$database" "$audit" "$logging"; do
+        part=${part//%/%25}
+        printf '/%s' "${part//\//%2F}"
+    done
+}
+dbms_input_var() {
+    case "$1" in
+        APPROVED_*) printf 'CIIP_POSTGRES_%s' "$1" ;;
+        *) printf 'CIIP_POSTGRESQL_%s' "$1" ;;
+    esac
+}
+
+dbms_fields() {
+    case "$1" in
+        D-02) echo APPROVED_ROLES ;;
+        D-03) echo PASSWORD_MAX_DAYS ;;
+        D-04) echo APPROVED_SUPERUSERS ;;
+        D-06) echo ACCOUNT_USAGE_EVIDENCE ;;
+        D-17) echo AUDIT_TABLES ;;
+        D-20) echo APPROVED_OBJECT_OWNERS ;;
+        D-26) echo REQUIRED_LOG_STATEMENT ;;
+    esac
+}
+
+catalog_field_guide() {
+    case "$1" in
+        ACCOUNT_USAGE_EVIDENCE) echo '계정 이름과 사용 구분(INDIVIDUAL, SHARED, NON_INTERACTIVE, UNKNOWN)을 탭으로 구분' ;;
+        AUDIT_TABLES) echo '검토할 감사 테이블을 schema.table 형식의 쉼표 구분 목록 한 줄로 입력' ;;
+        PASSWORD_MAX_DAYS) echo '기관 정책에서 승인한 최대 사용 일수 숫자 한 줄' ;;
+        REQUIRED_LOG_STATEMENT) echo '기관이 승인한 log_statement 값을 한 줄로 입력' ;;
+        *) echo '기관이 승인한 PostgreSQL 역할 이름을 한 줄에 하나씩 입력' ;;
+    esac
+}
+dbms_target || return 1
+
+check_postgresql_tools() {
+    local missing_tools=()
+
+    if ! command -v psql &>/dev/null; then
+        missing_tools+=("psql")
+    fi
+
+    if [ ${#missing_tools[@]} -gt 0 ]; then
+        return 1
+    fi
+    return 0
+}
+
+handle_missing_tools() {
+    local dbms_type="$1"
+    local item_id="$2"
+    local item_name="$3"
+    shift 3
+    # Remaining args are guideline variables
+
+    local diagnosis_result="MANUAL"
+    local status="수동진단"
+    local dbms_name=""
+    local required_tools=""
+
+    dbms_name="PostgreSQL"
+    required_tools="psql, pg_isready (optional)"
+
+    local inspection_summary="${dbms_name} 클라이언트 도구가 설치되지 않았습니다. ${required_tools} 설치가 필요합니다."
+    local command_result="Required tools not found"
+    local command_executed="command -v [required_tool]"
+
+    # Pass through guideline variables
+    catalog_save_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
+        "${inspection_summary}" "${command_result}" "${command_executed}" "$@"
+    verify_result_saved "${item_id}"
+    return 0
+}
+
+init_postgresql_vars() {
+    DB_ADMIN_USER="${DB_ADMIN_USER:-postgres}"
+    DB_ADMIN_PASS="${DB_ADMIN_PASS:-}"
+    DB_HOST="${DB_HOST:-localhost}"
+    DB_PORT="${DB_PORT:-5432}"
+    export DB_ADMIN_USER DB_ADMIN_PASS DB_HOST DB_PORT
+}
+
+prompt_postgresql_connection() {
+    init_postgresql_vars
+
+    if [ -z "${DB_ADMIN_PASS}" ]; then
+        echo "[INFO] PostgreSQL 연결 정보 입력이 필요합니다." >&2
+        read -p "PostgreSQL Host [${DB_HOST}]: " input_host
+        DB_HOST="${input_host:-$DB_HOST}"
+
+        read -p "PostgreSQL Port [${DB_PORT}]: " input_port
+        DB_PORT="${input_port:-$DB_PORT}"
+
+        read -p "PostgreSQL Username [${DB_ADMIN_USER}]: " input_user
+        DB_ADMIN_USER="${input_user:-$DB_ADMIN_USER}"
+
+        read -s -p "PostgreSQL Password: " input_pass
+        echo "" >&2
+        DB_ADMIN_PASS="${input_pass}"
+    fi
+
+    # 3회 재시도 로직 (FR-018)
+    local retry_count=0
+    local max_retries=3
+
+    while [ $retry_count -lt $max_retries ]; do
+        # PostgreSQL 연결 테스트
+        if PGPASSWORD="${DB_ADMIN_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -c "SELECT 1;" &>/dev/null; then
+            echo "[INFO] PostgreSQL 연결 성공" >&2
+            export DB_ADMIN_USER DB_ADMIN_PASS DB_HOST DB_PORT
+            return 0
+        fi
+
+        ((retry_count++)) || true
+        if [ $retry_count -lt $max_retries ]; then
+            echo "[WARN] PostgreSQL 연결 실패 (${retry_count}/${max_retries}). 2초 후 재시도..." >&2
+            sleep 2
+        fi
+    done
+
+    return 1
+}
+
+scan_postgresql_catalogs() {
+    local query="$1" pattern="$2" zero="$3" databases database state
+    local checked=0 findings=0 incomplete=0
+    local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
+    if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
+    local list_query="SELECT 'CIIP:DB:' || CASE
+        WHEN datname !~ '[[:cntrl:]]' THEN datname ELSE '' END
+        FROM pg_catalog.pg_database WHERE datallowconn ORDER BY datname;"
+
+    if databases="$(PGDATABASE=postgres PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+        "${connection[@]}" -c "$list_query" </dev/null 2>/dev/null)"; then
+        while IFS= read -r database; do
+            if [[ ! "$database" =~ ^CIIP:DB:([^[:cntrl:]]+)$ ]]; then
+                incomplete=$((incomplete + 1))
+                continue
+            fi
+            database="${BASH_REMATCH[1]}"
+            # Treat catalog names as database names, never connection strings.
+            if state="$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+                "${connection[@]}" -c "$query" </dev/null 2>/dev/null)" &&
+                [[ "$state" =~ $pattern ]]; then
+                checked=$((checked + 1))
+                if [[ "$state" != "$zero" ]]; then findings=$((findings + 1)); fi
+            else
+                incomplete=$((incomplete + 1))
+            fi
+        done <<< "$databases"
+    else
+        incomplete=1
+    fi
+    printf '%s %s %s\n' "$checked" "$findings" "$incomplete"
+}
+
+check_postgresql_service() {
+    if ! command -v pg_isready &>/dev/null; then
+        echo "WARNING: pg_isready not found. Skipping service check." >&2
+        return 0  # Continue, but warn
+    fi
+
+    if ! PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_isready -h "${DB_HOST}" -p "${DB_PORT}" \
+        -U "${DB_ADMIN_USER:-postgres}" -d postgres &>/dev/null; then
+        return 1  # Service not running
+    fi
+    return 0  # Service running
+}
+
+get_postgresql_connection_info() {
+    echo "psql -h ${DB_HOST} -p ${DB_PORT} -U ${DB_ADMIN_USER} -d postgres"
+}
+
+handle_dbms_not_running() {
+    local dbms_type="$1"
+    local item_id="$2"
+    local item_name="$3"
+    shift 3
+    # Remaining args are guideline variables
+
+    local diagnosis_result="MANUAL"
+    local status="수동진단"
+    local dbms_name=""
+
+    dbms_name="PostgreSQL"
+
+    local inspection_summary="${dbms_name} 서비스가 실행 중이지 않습니다. 서비스 시작 후 진단이 필요합니다."
+    local command_result="${dbms_name} service not running"
+    local command_executed=""
+
+    # Get appropriate check command
+    command_executed="pg_isready -h ${DB_HOST} -p ${DB_PORT} -U ${DB_ADMIN_USER:-postgres} -d postgres"
+
+    # Pass through guideline variables
+    catalog_save_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
+        "${inspection_summary}" "${command_result}" "${command_executed}" "$@"
+    verify_result_saved "${item_id}"
+    return 0
+}
+
+handle_dbms_connection_failed() {
+    local dbms_type="$1"
+    local item_id="$2"
+    local item_name="$3"
+    shift 3
+    # Remaining args are guideline variables
+
+    local diagnosis_result="MANUAL"
+    local status="수동진단"
+    local dbms_name=""
+
+    dbms_name="PostgreSQL"
+
+    local inspection_summary="${dbms_name} 연결에 실패했습니다. 3회 재시도 후 실패. 수동으로 확인이 필요합니다."
+    local command_result="Connection failed after 3 retries"
+    local command_executed=$(get_postgresql_connection_info)
+
+    # Pass through guideline variables
+    catalog_save_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
+        "${inspection_summary}" "${command_result}" "${command_executed}" "$@"
+    verify_result_saved "${item_id}"
+    return 0
+}
+
+diagnose_postgresql_role_policy() {
+    local policy_variable="$1" policy_file="$2" role_label="$3" inventory="$4"
+    local database="${5:-postgres}"
+    local allow_empty=0
+    if [[ "$ITEM_ID" == D-20 ]]; then allow_empty=1; fi
+    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}" >&2
+
+    # FR-022: Check required tools
+    if ! check_postgresql_tools; then
+        handle_missing_tools "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
+            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
+            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+        return 0
+    fi
+
+
+    local diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary=""
+    local command_result=""
+    local command_executed=""
+
+    # Initialize PostgreSQL connection variables
+    init_postgresql_vars
+
+    # PostgreSQL 서비스 확인
+    if ! check_postgresql_service; then
+        handle_dbms_not_running "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
+            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
+            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+        return 0
+    fi
+
+    # PostgreSQL 연결 시도 (FR-018)
+    if ! prompt_postgresql_connection; then
+        handle_dbms_connection_failed "postgresql" "${ITEM_ID}" "${ITEM_NAME}" \
+            "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" \
+            "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+        return 0
+    fi
+
+    local roles counts total excess
+    local roles_query="SELECT CASE WHEN rolname IS NULL OR rolname ~ '[[:cntrl:]]' THEN '0:'
+        ELSE '1:' || rolname END FROM (${inventory}) AS inventory ORDER BY rolname;"
+    command_executed="psql (read-only role inventory)"
+    inspection_summary="${role_label} 목록을 조회할 수 없습니다."
+    if [[ ! "$database" =~ [[:cntrl:]] ]] &&
+        roles=$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS}" psql -XAt -v ON_ERROR_STOP=1 \
+            -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" \
+            -c "$roles_query" 2>/dev/null); then
+        inspection_summary="${policy_variable}에 한 줄에 하나씩 승인된 ${role_label} 목록을 지정하세요."
+        if [[ -f "$policy_file" && -r "$policy_file" ]]; then
+            if counts="$(awk -v allow_empty="$allow_empty" '
+                FILENAME == ARGV[1] {
+                    if ($0 == "" || $0 ~ /[[:cntrl:]]/) invalid=1
+                    approved["1:" $0]=1
+                    next
+                }
+                !NF && allow_empty { next }
+                {
+                    if ($0 !~ /^1:.+$/ || $0 ~ /[[:cntrl:]]/ || $0 in seen) invalid=1
+                    seen[$0]=1
+                    total++
+                    if (!($0 in approved)) excess++
+                }
+                END {
+                    if (invalid || (!total && !allow_empty)) exit 1
+                    print total+0, excess+0
+                }
+            ' /dev/fd/3 - 3< "$policy_file" <<< "$roles")"; then
+                read -r total excess <<< "$counts"
+                command_result="${role_label} ${total}개, 승인 목록에 없는 역할 ${excess}개"
+                if (( excess )); then
+                    diagnosis_result="VULNERABLE"
+                    status="취약"
+                    inspection_summary="확인한 ${role_label} 중 일부가 승인 목록에 없습니다."
+                else
+                    diagnosis_result="GOOD"
+                    status="양호"
+                    inspection_summary="확인한 ${role_label}이 모두 승인 목록에 포함됩니다."
+                fi
+            else
+                inspection_summary="조회 결과와 승인 목록의 형식을 확인하고 다시 점검하세요."
+            fi
+        fi
+    fi
+
+    if [[ "$ITEM_ID" == D-20 ]]; then
+        inspection_summary+=" 선택한 데이터베이스의 판정입니다. 다른 데이터베이스는 해당 승인 목록으로 각각 점검하세요."
+    fi
+
+    catalog_save_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    verify_result_saved "${ITEM_ID}"
+
+    return 0
+}
