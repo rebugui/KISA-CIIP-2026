@@ -37,12 +37,31 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check if Administrator account name is changed
 try {
-    $admin = Get-LocalUser | Where-Object { $_.SID.Value -like "*-500" }
+    $admins = @(Get-LocalUser -ErrorAction Stop | Where-Object { $_.SID.Value -like "*-500" })
+    if ($admins.Count -ne 1 -or [string]::IsNullOrWhiteSpace($admins[0].Name)) {
+        throw 'RID 500 관리자 계정을 식별할 수 없습니다.'
+    }
+    $admin = $admins[0]
 
     if ($admin.Name -eq "Administrator") {
-        $finalResult = "VULNERABLE"
-        $summary = "기본 Administrator 계정 이름 사용 중 (보안 위험)"
-        $status = "취약"
+        # RID 500 계정의 비밀번호 강화 여부를 별도 확인한 결과만 입력한다.
+        switch ($env:CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW) {
+            'STRONG' {
+                $finalResult = 'GOOD'
+                $summary = '기본 계정의 강화된 비밀번호 적용을 별도 확인했습니다.'
+                $status = '양호'
+            }
+            'WEAK' {
+                $finalResult = 'VULNERABLE'
+                $summary = '기본 계정 이름을 사용하고 비밀번호 강화 기준도 충족하지 않습니다.'
+                $status = '취약'
+            }
+            default {
+                $finalResult = 'MANUAL'
+                $summary = '기본 계정 이름을 사용합니다. RID 500 계정의 강화된 비밀번호 적용 여부를 확인하십시오.'
+                $status = '수동진단'
+            }
+        }
     } else {
         $finalResult = "GOOD"
         $summary = "Administrator 계정 이름이 변경됨"

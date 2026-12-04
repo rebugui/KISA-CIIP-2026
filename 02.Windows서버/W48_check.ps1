@@ -34,11 +34,15 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check shutdown without logon setting
+$policyPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+$commandExecuted = "Get-ItemProperty $policyPath -Name ShutdownWithoutLogon"
 try {
-    $winlogon = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction SilentlyContinue
-    $shutdownWithoutLogon = if ($winlogon) { $winlogon.ShutdownWithoutLogon } else { 1 }
-
-    $output = "ShutdownWithoutLogon: $shutdownWithoutLogon"
+    $policy = Get-ItemProperty -LiteralPath $policyPath -Name ShutdownWithoutLogon -ErrorAction Stop
+    $shutdownWithoutLogon = $policy.ShutdownWithoutLogon
+    if ($shutdownWithoutLogon -isnot [int] -or $shutdownWithoutLogon -notin @(0, 1)) {
+        throw 'ShutdownWithoutLogon의 DWORD 0 또는 1을 확인하십시오.'
+    }
+    $commandOutput = "ShutdownWithoutLogon: $shutdownWithoutLogon"
 
     # 0 = Disabled (GOOD), 1 = Enabled (VULNERABLE)
     if ($shutdownWithoutLogon -eq 0) {
@@ -51,14 +55,11 @@ try {
         $status = "취약"
     }
 
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'ShutdownWithoutLogon'"
-    $commandOutput = $output
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'ShutdownWithoutLogon'"
     $commandOutput = "진단 실패: $_"
 }
 
