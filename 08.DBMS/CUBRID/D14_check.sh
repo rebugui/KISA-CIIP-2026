@@ -46,6 +46,8 @@ has_uncertain_acl() {
 diagnose() {
     local home="${CUBRID:-}" config_dir config file_mode dir_mode home_mode
     local server server_owner="" server_mode bin_owner bin_mode owner path owners_unverified=0 acls_unverified=0
+    local component component_mode writable_component=0 unverified_component=0
+    local -a paths
     local physical_home parent_mode parents_unverified=0 writable_parents=0
     local result="MANUAL" status="수동진단" evidence=""
     local summary="CUBRID 설치 경로와 conf/cubrid.conf의 권한을 확인하세요."
@@ -67,7 +69,24 @@ diagnose() {
             [[ "$bin_owner" == 0 || "$bin_owner" == "$owner" ]]; then
             server_owner="$owner"
         fi
-        for path in "$home" "$config_dir" "$config"; do
+        paths=("$home" "$config_dir" "$config")
+        for component in cubrid_broker.conf cm.conf; do
+            path="$config_dir/$component"
+            [[ -e "$path" || -L "$path" ]] || continue
+            if [[ -L "$path" || ! -f "$path" ]] || ! component_mode="$(read_mode "$path")"; then
+                evidence+=$'\n'"${component}: 경로 유형 또는 권한 확인 필요"
+                unverified_component=1
+                continue
+            fi
+            paths+=("$path")
+            evidence+=$'\n'"${component}: ${component_mode}"
+            if (( (8#$component_mode & 0002) != 0 )); then
+                writable_component=1
+            elif (( (8#$component_mode & 0020) != 0 )); then
+                unverified_component=1
+            fi
+        done
+        for path in "${paths[@]}"; do
             if ! owner="$(read_owner "$path")" || [[ "$owner" != 0 && "$owner" != "$server_owner" ]]; then
                 owners_unverified=$((owners_unverified + 1))
             fi
@@ -104,7 +123,7 @@ diagnose() {
         fi
         evidence+=$'\n'"설치 실행 파일 UID: ${server_owner:-확인 불가}, 소유자 추가 확인: ${owners_unverified}건, ACL 추가 확인: ${acls_unverified}건"
         evidence+=$'\n'"기타 사용자 변경 가능 상위 경로: ${writable_parents}건, 상위 경로 추가 확인: ${parents_unverified}건"
-        if (( (8#$file_mode & 0002) != 0 ||
+        if (( writable_component || (8#$file_mode & 0002) != 0 ||
               (8#$dir_mode & 0003) == 0003 || (8#$home_mode & 0003) == 0003 )); then
             result="VULNERABLE"
             status="취약"
@@ -114,19 +133,19 @@ diagnose() {
             status="취약"
             summary="설치 상위 디렉터리에서 기타 사용자가 하위 경로 항목을 변경할 수 있습니다."
         elif [[ -n "$server_owner" ]] &&
-             (( ! owners_unverified && ! acls_unverified && ! parents_unverified &&
+             (( ! unverified_component && ! owners_unverified && ! acls_unverified && ! parents_unverified &&
                 ((8#$dir_mode | 8#$home_mode) & 0022) == 0 &&
                 (8#$file_mode == 0600 || 8#$file_mode == 0640) )); then
             result="GOOD"
             status="양호"
-            summary="cubrid.conf 권한이 600 또는 640이고 설치·설정 디렉터리에 그룹·기타 사용자 쓰기 권한이 없습니다."
+            summary="cubrid.conf가 600 또는 640이며 확인한 구성 파일과 설치·설정 디렉터리에 그룹·기타 사용자 쓰기 권한이 없습니다."
         else
             summary="설정 파일 및 설치 경로와 그 상위 디렉터리의 소유자, ACL 및 수정 권한을 확인하세요."
         fi
     fi
 
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "stat (CUBRID home, parent directories, conf, cubrid.conf)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "stat (CUBRID home, parent directories, conf, cubrid.conf, installed cubrid_broker.conf and cm.conf)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }
