@@ -48,13 +48,70 @@ altibase_fields() {
     esac
 }
 
+altibase_scope_query() {
+    cat <<'SQL'
+SELECT 'CIIP:TARGET:' || HOST_NAME() || ':' || TRIM(p.VALUE1) || ':' || TRIM(d.DB_NAME) || ':END'
+FROM V$DATABASE d, V$PROPERTY p WHERE p.NAME = 'PORT_NO';
+SQL
+}
+
+altibase_scope_marker() {
+    printf 'CIIP:TARGET:%s:%s:%s:END' "$(get_hostname)" "${CIIP_ALTIBASE_PORT:-20300}" "$CIIP_ALTIBASE_TARGET"
+}
+
+altibase_extract_scoped() {
+    LC_ALL=C awk -v marker="$(altibase_scope_marker)" '
+        { sub(/\r$/, ""); line=$0; sub(/^[[:blank:]]+/, "", line); sub(/[[:blank:]]+$/, "", line) }
+        {
+            # iSQL exports can carry a UTF-8 BOM. Inspect every marker even after file concatenation.
+            boms=0
+            while (sub(/^\357\273\277[[:blank:]]*/, "", line)) boms++
+            if (line ~ /^CIIP:TARGET:/ && boms && (NR != 1 || boms != 1)) bad=1
+        }
+        line ~ /^\[ERR-/ { bad=1 }
+        line ~ /^CIIP:TARGET:/ { seen++; if (line != marker) bad=1; next }
+        { print }
+        END { if (seen != 1 || bad) exit 1 }
+    ' < "$1"
+}
+
+# Validate existing exports too, including files supplied through the older per-field interface.
+altibase_import() {
+    local directory="$1" id field var path
+    shift
+    [[ -n "${CIIP_ALTIBASE_TARGET:-}" ]] || return 0
+    for id in "$@"; do
+        for field in $(altibase_fields "$id"); do
+            var="CIIP_ALTIBASE_$field"
+            path="${!var:-}"
+            [[ -n "$path" ]] || continue
+            unset "$var"
+            if [[ -f "$path" && ! -L "$path" && -r "$path" ]] &&
+               (ulimit -f 16384; cp -P -- "$path" "$directory/source") 2>/dev/null &&
+               [[ -f "$directory/source" && ! -L "$directory/source" ]] &&
+               altibase_extract_scoped "$directory/source" > "$directory/payload"; then
+                mv "$directory/payload" "$directory/$field"
+            else
+                : > "$directory/rejected-$id"
+            fi
+            rm -f -- "$directory/source" "$directory/payload"
+        done
+    done
+}
+
 altibase_apply_input() {
     local field var
     for field in $(altibase_fields "$1"); do
         var="CIIP_ALTIBASE_$field"
         if [[ -f "$2/$field" ]]; then
-            printf -v "$var" '%s' "$2/$field"
-            if [[ "$field" == PASSWORD_POLICY_MAX_DAYS ]]; then
+            if [[ "${3:-}" == forward ]]; then
+                { altibase_scope_marker; printf '\n'; cat "$2/$field"; } > "$2/forward-$field"
+                printf -v "$var" '%s' "$2/forward-$field"
+            else
+                printf -v "$var" '%s' "$2/$field"
+            fi
+            if [[ "$field" == PASSWORD_POLICY_MAX_DAYS && "${3:-}" != forward ]]; then
+                if [[ "$(awk 'END { print NR }' "$2/$field")" != 1 ]]; then unset "$var"; continue; fi
                 IFS= read -r "$var" < "$2/$field" || return 1
             fi
             export "$var"
@@ -75,13 +132,13 @@ altibase_collect() {
         if [[ ! -f "$directory/query-$id" ]] &&
            [[ "$id" != D-17 ]] && [[ "$id" != D-07 ]] && [[ "$id" != D-10 ]]; then
             printf '%s\n' '승인된 로컬 DB의 같은 세션에서 대상명과 항목을 조회하세요.' >&2
-            printf '%s\n' "SELECT 'CIIP:TARGET:' || TRIM(DB_NAME) || ':END' FROM V\$DATABASE;" >&2
+            altibase_scope_query >&2
             bash "$query_script" --print-sql >&2
             : > "$directory/query-$id"
         fi
         case "$field" in
             APPROVED_*|*_APPROVED_*|ACCOUNT_USAGE_EVIDENCE|PASSWORD_POLICY_MAX_DAYS|DEFAULT_ACCOUNT_EVIDENCE|SYSTEM_TABLE_ACCESS_EVIDENCE|AUDIT_ACCESS_EVIDENCE|AUDIT_POLICY_EVIDENCE)
-                printf '%s\n' '검토한 승인 문서·기록을 같은 DB의 자료와 대조한 증적 파일의 절대경로를 입력하세요. 담당자 설명만 있으면 Enter로 건너뛰세요.' >&2
+                printf '%s\n' '검토한 승인 문서·기록을 같은 DB의 자료와 대조한 증적 파일의 절대경로를 입력하세요. 담당자 설명만 있으면 진술을 입력한 뒤 한 줄에 . 을 쓰세요. Enter는 생략합니다.' >&2
                 ;;
             *)
                 printf '%s\n' '첫 조회의 대상 행과 두 번째 조회의 전체 결과를 붙여 넣으세요. 비밀번호는 입력하지 마세요.' >&2
@@ -104,7 +161,13 @@ altibase_collect() {
             *)
                 case "$field" in
                     APPROVED_*|*_APPROVED_*|ACCOUNT_USAGE_EVIDENCE|PASSWORD_POLICY_MAX_DAYS|DEFAULT_ACCOUNT_EVIDENCE|SYSTEM_TABLE_ACCESS_EVIDENCE|AUDIT_ACCESS_EVIDENCE|AUDIT_POLICY_EVIDENCE)
-                        printf '%s\n' '원본 기록을 검토한 파일이 필요합니다.' >&2
+                        printf '[%s] %s\n' "$field" "$line" >> "$directory/statement-$id"
+                        while IFS= read -r line; do
+                            [[ "$line" == "." ]] && break
+                            printf '%s\n' "$line" >> "$directory/statement-$id"
+                        done
+                        [[ "$line" == "." ]] || : > "$directory/eof"
+                        printf '%s\n' '입력한 설명은 담당자 진술로 기록합니다. 승인 여부는 원본 자료로 확인해야 합니다.' >&2
                         continue ;;
                 esac
                 : > "$directory/input"
@@ -119,13 +182,7 @@ altibase_collect() {
                 ;;
         esac
         # Require exactly one matching source marker; remove it before older field parsers.
-        if LC_ALL=C awk -v marker="CIIP:TARGET:$CIIP_ALTIBASE_TARGET:END" '
-            { sub(/\r$/, ""); trimmed=$0; sub(/^[[:blank:]]+/, "", trimmed); sub(/[[:blank:]]+$/, "", trimmed) }
-            /^\[/ && /ERR-/ { bad=1 }
-            trimmed ~ /^CIIP:TARGET:/ { seen++; if (trimmed != marker) bad=1; next }
-            { print }
-            END { if (seen != 1 || bad) exit 1 }
-        ' "$directory/input" > "$directory/payload"; then
+        if altibase_extract_scoped "$directory/input" > "$directory/payload"; then
             mv "$directory/payload" "$directory/$field"
         else
             printf '%s\n' '대상 DB를 증적으로 확인하지 못해 이 자료를 적용하지 않았습니다.' >&2
@@ -167,13 +224,13 @@ altibase_auto_catalog() (
             *) continue ;;
         esac
         local var="CIIP_ALTIBASE_$field"
-        [[ -z "${!var:-}" && ! -e "$directory/planned-$field" ]] || continue
+        [[ -z "${!var:-}" && ! -f "$directory/$field" && ! -e "$directory/planned-$field" ]] || continue
         : > "$directory/planned-$field"
         ids+=("$id"); fields+=("$field"); prefixes+=("$prefix")
     done
     (( ${#ids[@]} )) || return 0
     local sql="$directory/queries.sql" output="$directory/session.out" status=0 i
-    printf '%s\n' "SELECT 'CIIP:TARGET:' || TRIM(DB_NAME) || ':END' FROM V\$DATABASE;" > "$sql"
+    altibase_scope_query > "$sql"
     for id in "${ids[@]}"; do
         printf "SELECT 'CIIP:BEGIN:%s' FROM DUAL;\n" "$id" >> "$sql"
         bash "$SCRIPT_DIR/${id//-/}_check.sh" --print-sql >> "$sql" || return 0
@@ -193,7 +250,7 @@ altibase_auto_catalog() (
     wait "$timer" 2>/dev/null || :
     (( status == 0 )) || return 0
     # Keep separately delimited query results when the account lacks one catalog grant.
-    awk -v target="CIIP:TARGET:$CIIP_ALTIBASE_TARGET:END" '
+    awk -v target="$(altibase_scope_marker)" '
         { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
         /^CIIP:BEGIN:/ { queries=1 }
         /\[ERR-/ && !queries { bad=1 }
@@ -217,24 +274,43 @@ altibase_auto_catalog() (
 
 altibase_capture() { altibase_record=("$@"); }
 
-altibase_run() {
+altibase_evaluate() {
+    local field var
+    if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then
+        for field in $(altibase_fields "$ITEM_ID"); do
+            var="CIIP_ALTIBASE_$field"
+            local "$var="
+        done
+    fi
+    altibase_check "$@"
+}
+
+altibase_run() (
     local -a altibase_record=()
-    local scratch
+    local scratch adopted_target
     umask 077
     altibase_target || return 1
-    altibase_check "$@"
+    scratch=$(mktemp -d) || return 1
+    trap 'rm -rf -- "$scratch"' EXIT
+    adopted_target="${CIIP_ALTIBASE_TARGET:-}"
+    altibase_import "$scratch" "$ITEM_ID"
+    altibase_apply_input "$ITEM_ID" "$scratch"
+    altibase_evaluate "$@"
     if ! is_runall_mode && [[ "${altibase_record[3]}" == MANUAL ]]; then
         altibase_ask_target
-        scratch=$(mktemp -d) || return 1
-        trap 'rm -rf -- "$scratch"' EXIT
+        if [[ "$adopted_target" != "${CIIP_ALTIBASE_TARGET:-}" ]]; then
+            altibase_import "$scratch" "$ITEM_ID"
+            altibase_apply_input "$ITEM_ID" "$scratch"
+        fi
         altibase_auto_catalog "$scratch" "$ITEM_ID"
         altibase_apply_input "$ITEM_ID" "$scratch"
-        altibase_check "$@"
+        altibase_evaluate "$@"
         if [[ "${altibase_record[3]}" == MANUAL ]]; then altibase_collect "$ITEM_ID" "$scratch"; fi
         altibase_apply_input "$ITEM_ID" "$scratch"
-        altibase_check "$@"
-        rm -rf -- "$scratch"
-        trap - EXIT
+        altibase_evaluate "$@"
+        if [[ -s "$scratch/statement-$ITEM_ID" ]]; then
+            ciip_read_statement() { CIIP_STATEMENT=$(cat "$scratch/statement-$ITEM_ID"); }
+        fi
     fi
     if [[ "${altibase_record[3]}" == MANUAL ]]; then
         local field var count
@@ -246,11 +322,15 @@ altibase_run() {
                 altibase_record[5]+="확인한 $field 증적 표식 ${count}행. "
             done
         fi
+        if [[ -f "$scratch/rejected-$ITEM_ID" || "${CIIP_ALTIBASE_SCOPE_REJECTED:-0}" == 1 ]]; then
+            altibase_record[4]+=" 입력 파일의 대상·포트 또는 조회 오류를 확인하고 증적을 다시 수집하세요."
+        fi
         altibase_record[4]+=" 후속 인터뷰에서 대상 인스턴스의 원본 조회 결과와 기관 기준을 대조하세요."
     fi
+    if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then previous_inspection() { return 0; }; fi
     save_dual_result "${altibase_record[@]}"
     verify_result_saved "$ITEM_ID"
-}
+)
 
 altibase_inventory_counts() {
     local anchor="$1" evidence_id="$2" field="$3" allow_empty="$4" policy_available="$5" policy_input="$6" evidence_file="$7"
