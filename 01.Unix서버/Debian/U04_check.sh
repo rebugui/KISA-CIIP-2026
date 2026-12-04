@@ -45,7 +45,7 @@ diagnose() {
     local counts
 
     if counts="$(awk -F: '
-        NF != 7 { malformed++; next }
+        NF != 7 || !$1 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ { malformed++; next }
         { total++ }
         $2 == "" { empty++; next }
         $2 != "x" && $2 != "*" && $2 != "!" && $2 != "!!" { exposed++ }
