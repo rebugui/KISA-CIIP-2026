@@ -5,7 +5,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
-source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
+source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 
 ITEM_ID="WEB-08"
@@ -16,26 +16,19 @@ GUIDELINE_CRITERIA_GOOD="파일 업로드 및 다운로드 용량을 제한한 �
 GUIDELINE_CRITERIA_BAD="파일 업로드 및 다운로드 용량을 제한하지 않은 경우"
 GUIDELINE_REMEDIATION="파일 업로드 및 다운로드 용량을 허용 가능한 최소 범위로 제한하여 설정"
 
-# 검토한 모든 업로드 경로의 유효 LimitRequestBody 바이트 값을 인수로 전달합니다.
-# 다운로드 경로의 실제 제한을 확인한 뒤 LIMITED, DISABLED, UNLIMITED 중 하나를 지정합니다.
-download="${CIIP_APACHE_DOWNLOAD_LIMIT:-UNKNOWN}"
-case "$download" in
-    LIMITED|DISABLED|UNLIMITED) ;;
-    *) download="UNKNOWN" ;;
-esac
-result="MANUAL"
-status="수동진단"
-summary="각 경로의 실제 LimitRequestBody 바이트 값 및 다운로드 경로의 제한을 확인하세요."
-evidence=""
-if scan="$(web_limits Apache "$download" "$@" 2>/dev/null)"; then
-    read -r result limited unlimited unresolved <<< "$scan"
-    evidence="업로드 제한 ${limited}건, 미제한 ${unlimited}건, 확인 필요 ${unresolved}건. 다운로드 ${download}"
-    case "$result" in
-        GOOD) status="양호"; summary="확인한 업로드와 다운로드 경로에 용량 통제가 적용됩니다." ;;
-        VULNERABLE) status="취약"; summary="용량 제한이 없는 전송 설정을 확인했습니다." ;;
-    esac
+command="Apache DUMP_INCLUDES, LimitRequestBody 선언"
+summary="업로드·다운로드 경로별 유효 용량 제한과 적용 설정 또는 전송 기록을 대조하세요."
+evidence="대상 Apache 설정의 LimitRequestBody 선언을 확인하지 못했습니다."
+pattern='^[[:blank:]]*limitrequestbody[[:blank:]]+'
+if positive=$(scan_apache_directives "$pattern[1-9][0-9]*[[:blank:]]*$") &&
+    zero=$(scan_apache_directives "$pattern[0]+[[:blank:]]*$"); then
+    evidence="LimitRequestBody 양수 선언 ${positive}건, 0 선언 ${zero}건. 경로별 적용 및 다운로드 제한 미확인."
 fi
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "read-only transfer limit configuration review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
-    "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+case "${CIIP_APACHE_DOWNLOAD_LIMIT:-}" in
+    LIMITED|DISABLED|UNLIMITED) evidence+=" 다운로드에 대한 담당자 입력: $CIIP_APACHE_DOWNLOAD_LIMIT." ;;
+esac
+if (( $# )); then evidence+=" 담당자가 입력한 업로드 제한값 $#건."; fi
+
+save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL "$summary" "$evidence" "$command" \
+    "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

@@ -10,7 +10,7 @@
 # @Category    : Web Server
 # @Platform    : Apache
 # @Severity    : 상
-# @Title       : 웹서비스디렉터리리스팅제거
+# @Title       : 웹 서비스 설정 파일 노출 제한
 # @Description : 디렉터리 리스팅 기능 비활성화 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==========================================================================
@@ -23,7 +23,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 
 
 ITEM_ID="WEB-13"
-ITEM_NAME="웹서비스디렉터리리스팅제거"
+ITEM_NAME="웹 서비스 설정 파일 노출 제한"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="웹 서비스에서 DB 연결 파일에 대한 접근 권한 제한 및 불필요한 스크립트 매핑을 제거하여, DB 연결 정보(사용자 이름, 비밀번호 등)가 외부에 노출되거나 공격자의 DB 접근 및 관리자 권한 획득 등의 다양한 공격을 방지하기 위함"
@@ -37,7 +37,7 @@ diagnose() {
 
     local diagnosis_result="N/A"
     local status="N/A"
-    local inspection_summary="Apache 웹 서버는 WEB-13(웹서비스디렉터리리스팅제거) 진단 항목 대상이 아닙니다. 해당 진단은 WEB-04(웹서비스디렉터리리스팅방지설정)에서 이미 수행됩니다."
+    local inspection_summary="가이드에서 WEB-13의 점검 대상을 Tomcat, IIS, JEUS로 지정합니다. 해당 제품이 함께 배포된 경우 그 플랫폼에서 DB 연결 파일 접근 제한과 스크립트 매핑을 확인하세요."
     local command_result="N/A - Apache not in scope for WEB-13"
     local command_executed="echo 'Apache WEB-13 check skipped (refer to WEB-04)'"
 

@@ -20,6 +20,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 
 ITEM_ID="WEB-11"
@@ -32,120 +33,21 @@ GUIDELINE_CRITERIA_GOOD="웹 서버 경로를 기타 업무와 영역이 분리�
 GUIDELINE_CRITERIA_BAD="웹 서버 경로를 기타 업무와 영역이 분리되지 않은 경로로 설정하거나 불필요한 경로가 있는 경우"
 GUIDELINE_REMEDIATION="웹 서버의 경로를 별도의 경로로 변경 및 불필요한 경로 제거 설정"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local doc_root=""
-
-    # Apache 프로세스 확인
-        # Process check
-    if command -v pgrep >/dev/null; then
-        if ! pgrep -x "httpd" > /dev/null && ! pgrep -x "apache2" > /dev/null; then
-            diagnosis_result="N/A"
-            status="N/A"
-            inspection_summary="Apache \xec\x9b\xb9 \xec\x84\x9c\xeb\xb2\x84\xea\xb0\x80 \xec\x8b\xa4\xed\x96\x89 \xec\xa4\x91\xec\x9d\xb4 \xec\x95\x84\xeb\x8b\x99\xeb\x8b\x88\xeb\x8b\xa4."
-            command_result="Apache process not found"
-            command_executed="pgrep -x httpd; pgrep -x apache2"
-            # Run-all 모드 확인
-            save_dual_result \
-                "${ITEM_ID}" \
-                "${ITEM_NAME}" \
-                "${status}" \
-                "${diagnosis_result}" \
-                "${inspection_summary}" \
-                "${command_result}" \
-                "${command_executed}" \
-                "${GUIDELINE_PURPOSE}" \
-                "${GUIDELINE_THREAT}" \
-                "${GUIDELINE_CRITERIA_GOOD}" \
-                "${GUIDELINE_CRITERIA_BAD}" \
-                "${GUIDELINE_REMEDIATION}"
-
-            # 결과 저장 확인
-            verify_result_saved "${ITEM_ID}"
-
-            return 0
-        fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
-    fi
-
-    local apache_conf_locations=(
-        "/etc/apache2/sites-enabled/000-default.conf"
-        "/etc/apache2/apache2.conf"
-        "/etc/httpd/conf/httpd.conf"
-        "/usr/local/apache2/conf/httpd.conf"
-        "/etc/apache2/sites-available/*.conf"
-    )
-
-    # DocumentRoot 설정 확인
-    for conf_pattern in "${apache_conf_locations[@]}"; do
-        for conf_file in $conf_pattern; do
-            if [ -f "${conf_file}" ]; then
-                # DocumentRoot 지시어 확인 (주석 제외)
-                local found_docroot=$(grep -E "^\s*DocumentRoot" "${conf_file}" 2>/dev/null | grep -v "^\s*#" | head -1 || true)
-                if [ -n "${found_docroot}" ]; then
-                    doc_root=$(echo "${found_docroot}" | awk '{print $2}' | tr -d '"')
-                    break 2
-                fi
-            fi
-        done
-    done
-
-    command_executed="grep -E '^\s*DocumentRoot' /etc/apache2/sites-enabled/*.conf /etc/apache2/apache2.conf /etc/httpd/conf/httpd.conf 2>/dev/null | grep -v '^\s*#' | head -1"
-    command_result="${doc_root:-Not found}"
-
-    if [ -z "${doc_root}" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="DocumentRoot 설정을 찾을 수 없습니다. 수동 확인이 필요합니다."
-    else
-        # 기본 경로인지 확인
-        if [[ "${doc_root}" =~ ^/var/www/html?$ ]] || [[ "${doc_root}" =~ ^/srv/www/html?$ ]] || [[ "${doc_root}" =~ ^/usr/local/apache2/htdocs$ ]]; then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="DocumentRoot가 기본 경로(${doc_root})로 설정되어 있습니다. 별도의 분리된 경로로 변경 권장."
-        else
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="DocumentRoot가 별도 경로(${doc_root})로 설정되어 있습니다. (보안 권고사항 준수)"
-        fi
-    fi
-
-    # Run-all 모드 확인
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    # 결과 저장 확인
-    verify_result_saved "${ITEM_ID}"
-
-
-    return 0
-}
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
+command="Apache DUMP_RUN_CFG and DUMP_INCLUDES"
+summary="주 서버와 가상 호스트의 실제 문서 루트·별칭을 업무별 승인 경로와 대조하여 영역 분리와 불필요한 경로를 확인하세요."
+evidence="대상 Apache에서 DocumentRoot를 확인하지 못했습니다."
+options=(-t -D DUMP_RUN_CFG)
+if [[ -n "${CIIP_APACHE_CONFIG:-}" ]]; then options+=(-f "$CIIP_APACHE_CONFIG"); fi
+if executable=$(apache_inspection_executable) &&
+    dump=$(LC_ALL=C "$executable" "${options[@]}" 2>/dev/null) &&
+    root=$(printf '%s\n' "$dump" | sed -n 's/^Main DocumentRoot: "\(\/[^"[:cntrl:]]*\)"$/\1/p') &&
+    [[ -n "$root" && "$root" != *$'\n'* ]]; then
+    evidence="실행 설정의 주 DocumentRoot: $root."
 fi
+if count=$(scan_apache_directives '^[[:blank:]]*documentroot[[:blank:]]+'); then
+    evidence+=" 포함 설정에서 DocumentRoot 선언 ${count}건."
+fi
+
+save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL "$summary" "$evidence" "$command" \
+    "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+verify_result_saved "$ITEM_ID"

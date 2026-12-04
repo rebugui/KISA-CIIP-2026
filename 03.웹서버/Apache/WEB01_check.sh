@@ -38,7 +38,7 @@ diagnose() {
 
     local diagnosis_result="N/A"
     local status="N/A"
-    local inspection_summary="이 항목은 Tomcat/IIS/JEUS 대상이며 Apache는 해당하지 않습니다. Apache는 기본 관리자 계정 개념이 없으며 인증은 별도 설정 파일(.htaccess, htpasswd) 또는 모듈(mod_auth)로 관리합니다."
+    local inspection_summary="이 항목은 Tomcat/JEUS 대상이며 Apache는 해당하지 않습니다. Apache는 기본 관리자 계정 개념이 없으며 인증은 별도 설정 파일(.htaccess, htpasswd) 또는 모듈(mod_auth)로 관리합니다."
     local command_result="N/A"
     local command_executed="N/A"
 
