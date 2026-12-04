@@ -74,6 +74,12 @@ GUIDELINE_REMEDIATION="NFS 서비스를 사용하지 않는 경우 서비스 중
 diagnose() {
     local status="" inspection_summary="" command_result="" command_executed=""
     local file counts rows=0 unrestricted=0 unsafe_options=0 bad_permissions=0 unknown=0
+    local directory_evidence=""
+    if [[ ( -e /etc/exports.d || -L /etc/exports.d ) &&
+          ( ! -d /etc/exports.d || ! -r /etc/exports.d || ! -x /etc/exports.d ) ]]; then
+        unknown=$((unknown + 1))
+        directory_evidence=" / /etc/exports.d 공유 설정 파일 목록 조회 불가"
+    fi
     for file in /etc/exports /etc/exports.d/*.exports; do
         [[ -e "$file" || -L "$file" ]] || continue
         audit_linux_root_file "$file" 0644
@@ -132,7 +138,7 @@ diagnose() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="활성 NFS 공유의 클라이언트 제한과 권한을 기관 승인 목록에 대조하세요."
-    command_result="공유 설정 ${rows}행, 전체 허용 또는 클라이언트 미지정 옵션 ${unrestricted}건, no_root_squash·insecure ${unsafe_options}건, 권한 기준 미충족 ${bad_permissions}건, 추가 확인 ${unknown}건${ganesha_evidence}"
+    command_result="공유 설정 ${rows}행, 전체 허용 또는 클라이언트 미지정 옵션 ${unrestricted}건, no_root_squash·insecure ${unsafe_options}건, 권한 기준 미충족 ${bad_permissions}건, 추가 확인 ${unknown}건${directory_evidence}${ganesha_evidence}"
     command_executed="기본 NFS exports 접근 설정, 설정 권한 및 NFS-Ganesha D-Bus 공유 수 조회"
     if (( bad_permissions > 0 )); then
         diagnosis_result="VULNERABLE"

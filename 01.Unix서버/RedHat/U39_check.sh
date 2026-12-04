@@ -68,6 +68,12 @@ diagnose() {
         fi
     fi
 
+    local directory_evidence=""
+    if [[ ( -e /etc/exports.d || -L /etc/exports.d ) &&
+          ( ! -d /etc/exports.d || ! -r /etc/exports.d || ! -x /etc/exports.d ) ]]; then
+        unknown=$((unknown + 1))
+        directory_evidence=" / /etc/exports.d 공유 설정 파일 목록 조회 불가"
+    fi
     for file in /etc/exports /etc/exports.d/*.exports; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] &&
@@ -77,7 +83,7 @@ diagnose() {
             unknown=$((unknown + 1))
         fi
     done
-    command_result="NFS 서버 실행 근거 ${active}, 공유 설정 행 ${configured}개, 조회 실패 ${unknown}건"
+    command_result="NFS 서버 실행 근거 ${active}, 공유 설정 행 ${configured}개, 조회 실패 ${unknown}건${directory_evidence}"
     if (( active == 0 && configured == 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
