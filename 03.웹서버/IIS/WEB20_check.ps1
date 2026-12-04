@@ -14,6 +14,8 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([string]$SiteName = $env:CIIP_IIS_TLS_SITE)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
@@ -27,51 +29,154 @@ $ITEM_NAME = "SSL/TLS활성화"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-try {
-    # IIS SSL/TLS 바인딩 확인
-    $sites = Get-Website
-    $sitesWithoutSSL = @()
-    $sitesWithSSL = @()
-
-    foreach ($site in $sites) {
-        $siteName = $site.Name
-        $bindings = Get-WebBinding -Name $siteName
-
-        $hasHTTPS = $false
-        foreach ($binding in $bindings) {
-            if ($binding.Protocol -eq "https") {
-                $hasHTTPS = $true
-                $sitesWithSSL += "Site: $siteName, Port: $($binding.port), Certificate: Present"
-                break
+function Get-IisBindingEvidence($Binding) {
+    $endpoint = $Binding.EndPoint
+    if (-not $endpoint -or $endpoint.Port -lt 1) { return 'UNKNOWN' }
+    $address = $endpoint.Address
+    if ($address.Equals([ipaddress]::Any)) { $address = [ipaddress]::Loopback }
+    elseif ($address.Equals([ipaddress]::IPv6Any)) { $address = [ipaddress]::IPv6Loopback }
+    elseif (-not [ipaddress]::IsLoopback($address)) {
+        $isLocal = $false
+        foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            foreach ($ip in $nic.GetIPProperties().UnicastAddresses) {
+                if ($ip.Address.Equals($address)) { $isLocal = $true }
             }
         }
-
-        if (-not $hasHTTPS) {
-            $sitesWithoutSSL += "Site: $siteName, SSL: Not configured"
-        }
+        if (-not $isLocal) { return 'UNKNOWN' }
+    }
+    $serverName = [string]$Binding.Host
+    if (-not $serverName) { $serverName = $address.ToString() }
+    if ([Uri]::CheckHostName($serverName) -eq 'Unknown') { return 'UNKNOWN' }
+    if ($Binding.Protocol -eq 'http') {
+        $uri = [UriBuilder]::new('http',$address.ToString(),$endpoint.Port).Uri
+        $request = [Net.HttpWebRequest]::Create($uri)
+        $request.Method = 'HEAD'
+        $request.Proxy = $null
+        $request.AllowAutoRedirect = $false
+        $request.Timeout = 4000
+        $request.Host = [UriBuilder]::new('http',$serverName,$endpoint.Port).Uri.Authority
+        $response = $null
+        try {
+            $response = $request.GetResponse()
+            if ([int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 300) { return 'PLAINTEXT' }
+        } finally { if ($response) { $response.Close() } }
+        return 'UNKNOWN'
     }
 
-    $commandExecuted = "Get-Website; Get-WebBinding -Name [SiteName]"
+    # Centralized certificate store bindings may not expose a local certificate hash.
+    if ($Binding.Protocol -ne 'https' -or (([int]$Binding.SslFlags -band 2) -ne 0)) { return 'UNKNOWN' }
+    $hash = $Binding.CertificateHash
+    $storeName = [string]$Binding.CertificateStoreName
+    if (-not $hash -or -not $storeName) { return 'UNKNOWN' }
+    $pin = [BitConverter]::ToString($hash).Replace('-','')
+    $store = [Security.Cryptography.X509Certificates.X509Store]::new($storeName,'LocalMachine')
+    try {
+        $store.Open([Security.Cryptography.X509Certificates.OpenFlags]'ReadOnly, OpenExistingOnly')
+        $certs = $store.Certificates.Find('FindByThumbprint',$pin,$false)
+        if ($certs.Count -ne 1 -or -not $certs[0].HasPrivateKey) { return 'UNKNOWN' }
+    } finally { $store.Close() }
 
-    if ($sitesWithoutSSL.Count -gt 0) {
-        $finalResult = "VULNERABLE"
-        $summary = "SSL/TLS가 구성되지 않은 웹사이트가 있습니다: " + ($sitesWithoutSSL -join ", ")
-        $status = "취약"
-        $commandOutput = ($sitesWithSSL + $sitesWithoutSSL) -join "`n"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "모든 웹사이트에 SSL/TLS가 구성되어 있습니다. (보안 권고사항 준수)"
-        $status = "양호"
-        $commandOutput = $sitesWithSSL -join "`n"
-    }
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Website; Get-WebBinding -Name [SiteName]"
-    $commandOutput = "진단 실패: $_"
+    Get-IisTlsPeerEvidence $address $endpoint.Port $serverName $pin
 }
+
+function Get-IisTlsPeerEvidence([ipaddress]$Address,[int]$Port,[string]$ServerName,[string]$Pin) {
+    $client = [Net.Sockets.TcpClient]::new($Address.AddressFamily)
+    $ssl = $null
+    $connect = $null
+    $peer = @{Errors=-1}
+    # Bind the verifier to this socket and only accept the certificate selected by IIS.
+    $verify = {
+        param($sender,$certificate,$chain,$policyErrors)
+        $peer.Errors = [int]$policyErrors
+        return ($null -ne $certificate -and $certificate.GetCertHashString() -eq $Pin)
+    }.GetNewClosure()
+    try {
+        $connect = $client.BeginConnect($Address,$Port,$null,$null)
+        if (-not $connect.AsyncWaitHandle.WaitOne(4000)) { return 'UNKNOWN' }
+        $client.EndConnect($connect)
+        $client.ReceiveTimeout = 5000
+        $client.SendTimeout = 5000
+        $ssl = [Net.Security.SslStream]::new($client.GetStream(),$false,$verify)
+        $ssl.AuthenticateAsClient($ServerName,$null,[Security.Authentication.SslProtocols]::None,$false)
+        if ($ssl.IsAuthenticated -and $ssl.IsEncrypted -and $peer.Errors -ge 0 -and
+            $ssl.RemoteCertificate.GetCertHashString() -eq $Pin) {
+            if ($peer.Errors -eq 0) { return 'VERIFIED' }
+            return 'TLS_CERT_REVIEW'
+        }
+    } finally {
+        if ($ssl) { $ssl.Dispose() }
+        $client.Close()
+        if ($connect) { $connect.AsyncWaitHandle.Close() }
+    }
+    return 'UNKNOWN'
+}
+
+function Measure-IisTransport($Sites,[string]$SiteName) {
+    $result = [ordered]@{Sites=0; Verified=0; CertReview=0; Plain=0; Unknown=0; Result='MANUAL'}
+    try {
+        foreach ($site in $Sites) {
+            try {
+                $name = [string]$site.Name
+                if (-not $name) { throw '사이트 이름 조회 실패' }
+                if ($SiteName -and $name -ne $SiteName) { continue }
+                $result.Sites++
+                if ([string]$site.State -ne 'Started') { throw '사이트 실행 상태 확인 필요' }
+                $tls = @()
+                $http = @()
+                $complete = $true
+                foreach ($binding in $site.Bindings) {
+                    switch ([string]$binding.Protocol) {
+                        'https' { $tls += $binding }
+                        'http' { $http += $binding }
+                        '' { $complete = $false }
+                    }
+                }
+                if (-not $complete) { $result.Unknown++ }
+                if ($tls.Count) {
+                    foreach ($binding in $tls) {
+                        try {
+                            switch (Get-IisBindingEvidence $binding) {
+                                'VERIFIED' { $result.Verified++ }
+                                'TLS_CERT_REVIEW' { $result.Verified++; $result.CertReview++ }
+                                default { $result.Unknown++ }
+                            }
+                        } catch { $result.Unknown++ }
+                    }
+                } elseif ($complete -and $http.Count) {
+                    $plain = $false
+                    foreach ($binding in $http) {
+                        try { if ((Get-IisBindingEvidence $binding) -eq 'PLAINTEXT') { $plain = $true } }
+                        catch { $result.Unknown++ }
+                    }
+                    if ($plain) { $result.Plain++ } else { $result.Unknown++ }
+                } else { $result.Unknown++ }
+            } catch { $result.Unknown++ }
+        }
+    } catch { $result.Unknown++ }
+    if ($result.Plain) { $result.Result = 'VULNERABLE' }
+    elseif ($result.Sites -gt 0 -and $result.Verified -gt 0 -and $result.Unknown -eq 0) { $result.Result = 'GOOD' }
+    return $result
+}
+
+$script:CiipReportTarget = if ($SiteName) { 'iis:site:' + $SiteName.ToLowerInvariant() } else { 'iis:server' }
+$manager = $null
+try {
+    Add-Type -Path (Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll') -ErrorAction Stop
+    $manager = New-Object Microsoft.Web.Administration.ServerManager
+    $check = Measure-IisTransport $manager.Sites $SiteName
+} catch {
+    $check = @{Sites=0; Verified=0; CertReview=0; Plain=0; Unknown=1; Result='MANUAL'}
+} finally { if ($manager) { $manager.Dispose() } }
+$finalResult = $check.Result
+$status = @{GOOD='양호'; VULNERABLE='취약'; MANUAL='수동진단'}[$finalResult]
+$summary = switch ($finalResult) {
+    'GOOD' { '각 IIS HTTPS 바인딩에서 등록된 인증서와 일치하는 암호화 연결을 확인했습니다.' }
+    'VULNERABLE' { '로컬 IIS에서 HTTPS 바인딩 없이 평문 HTTP 요청을 정상 처리하는 사이트가 있습니다. 앞단에서 TLS를 종료하면 해당 종단의 설정도 확인하세요.' }
+    default { '사이트 실행 상태와 바인딩, 인증서 이름·신뢰·개인 키 연결 및 실제 TLS 종단을 확인하세요.' }
+}
+$scope = if ($SiteName) { $SiteName } else { '전체 서버' }
+$commandOutput = "범위 $scope, 사이트 $($check.Sites)개, 등록 인증서와 TLS 일치 $($check.Verified)건, 인증서 이름·신뢰 정책 별도 확인 $($check.CertReview)건, HTTPS 없이 HTTP 정상 응답 $($check.Plain)개 사이트, 추가 확인 $($check.Unknown)건."
+$commandExecuted = 'IIS bindings, local certificate metadata, local TLS handshake or HTTP HEAD'
 
 # 2. lib를 통한 결과 저장
 $purpose = '서버와 클라이언트 간 통신 시 데이터의 평문 전송을 사용하지 않고 데이터가 암호화되는 SSL/TLS 인증 암호화 접속을 통해 스니핑을 통한 정보 유출의 위험을 방지하기 위함'
