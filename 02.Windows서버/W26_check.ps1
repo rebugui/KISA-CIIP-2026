@@ -34,49 +34,67 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Run diagnostic
+$finalResult = 'MANUAL'
+$summary = '운영체제, IIS 사용 여부, 기본 사이트 MSADC 가상 디렉터리와 ADCLaunch 등록을 확인하세요.'
+$commandExecuted = 'Get-CimInstance Win32_OperatingSystem'
+$evidence = @()
 try {
-    # Check OS version - Windows 2008+ automatically GOOD per criteria
-    $osVersion = [System.Environment]::OSVersion.Version
-    if ($osVersion.Major -ge 6) {
-        $finalResult = "GOOD"
-        $summary = "Windows 2008 이상 버전 사용 중 (RDS 취약점 해당 없음)"
-        $status = "양호"
-        $commandOutput = "OS Version: $($osVersion.ToString()) - Windows 2008+ 이상"
-        $commandExecuted = "[System.Environment]::OSVersion.Version"
-    }
-    else {
-        $rdsService = Get-Service -Name 'MSADC*' -ErrorAction SilentlyContinue
-        $commandOutput = ""
-
-        if ($rdsService) {
-            $commandOutput = ($rdsService | Format-List -Property Name, Status, StartType | Out-String).Trim()
-            $finalResult = "VULNERABLE"
-            $summary = "RDS(Remote Data Services) 서비스가 설치되어 있어 보안 위험"
-            $status = "취약"
-        } else {
-            $rdsFeature = Get-WindowsFeature -Name 'RDS-*' -ErrorAction SilentlyContinue | Where-Object { $_.Installed -eq $true }
-            if ($rdsFeature) {
-                $commandOutput = ($rdsFeature | Format-List -Property Name, DisplayName, Installed | Out-String).Trim()
-                $finalResult = "VULNERABLE"
-                $summary = "RDS(Remote Data Services) 기능이 설치되어 있어 보안 위험"
-                $status = "취약"
-            } else {
-                $commandOutput = "RDS 서비스 및 기능이 설치되지 않음"
-                $finalResult = "GOOD"
-                $summary = "RDS(Remote Data Services) 서비스/기능이 설치되지 않음"
-                $status = "양호"
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+    if ($os.ProductType -notin 2,3 -or -not $os.Version) { throw 'Windows 서버 정보 필요' }
+    $version = [version]$os.Version
+    $sp = $os.ServicePackMajorVersion
+    $evidence += "Windows Server $version, Service Pack: $sp"
+    if ($version.Major -ge 6) {
+        $finalResult = 'GOOD'
+        $summary = 'Windows Server 2008 이상 버전으로 가이드의 양호 조건을 충족합니다.'
+    } elseif (($version.Major -eq 5 -and $version.Minor -eq 0 -and $sp -ge 4) -or
+              ($version.Major -eq 5 -and $version.Minor -eq 2 -and $sp -ge 2)) {
+        $finalResult = 'GOOD'
+        $summary = '설치된 서비스 팩이 가이드의 양호 조건을 충족합니다.'
+    } else {
+        $commandExecuted += '; Get-Service W3SVC; root/MicrosoftIISv2 사이트·가상 디렉터리 및 ADCLaunch 등록 조회'
+        $running = $null
+        try {
+            $service = @(Get-Service -Name 'W3SV[C]' -ErrorAction Stop)
+            if ($service.Count -eq 0) { $running = $false }
+            elseif ($service.Count -eq 1 -and $service[0].Name -eq 'W3SVC') {
+                if ($service[0].Status -eq 'Stopped') { $running = $false }
+                if ($service[0].Status -eq 'Running') { $running = $true }
             }
+        } catch { $evidence += 'W3SVC 조회 미완료' }
+        $mapping = $null
+        $registration = $null
+        if ($running -ne $false) {
+            try {
+                $sites = @(Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebServerSetting -ErrorAction Stop)
+                $default = @($sites | Where-Object { $_.Name -eq 'W3SVC/1' -and $_.ServerComment -in 'Default Web Site','기본 웹 사이트' })
+                if ($default.Count -eq 1) {
+                    $dirs = @(Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebVirtualDirSetting -ErrorAction Stop)
+                    $names = @($dirs | ForEach-Object { $_.Name })
+                    if ($names -contains 'W3SVC/1/ROOT/MSADC') { $mapping = $true }
+                    elseif ($names -contains 'W3SVC/1/ROOT' -and $names -notcontains $null -and $names -notcontains '') { $mapping = $false }
+                }
+            } catch { $evidence += 'IIS 기본 사이트 가상 디렉터리 조회 미완료' }
+            try {
+                $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\W3SVC\Parameters\ADCLaunch' -ErrorAction Stop
+                $matchesFound = @($key.GetSubKeyNames() | Where-Object { $_ -in 'RDSServer.DataFactory','AdvancedDataFactory','VbBusObj.VbBusObjCls' })
+                $registration = ($matchesFound.Count -gt 0)
+            } catch [System.Management.Automation.ItemNotFoundException] { $registration = $false }
+            catch { $evidence += 'ADCLaunch 조회 미완료' }
+        }
+        $evidence += "IIS 실행: [$running], 기본 사이트 MSADC 매핑: [$mapping], ADCLaunch 대상 등록: [$registration] (빈 값은 미확인)"
+        if ($running -eq $false -or $mapping -eq $false -or $registration -eq $false) {
+            $finalResult = 'GOOD'
+            $summary = 'IIS 미사용 또는 Remote Data Services 구성 요소 제거를 확인했습니다.'
+        } elseif ($running -eq $true -and $mapping -eq $true -and $registration -eq $true -and
+                  ($version.Major -eq 4 -or ($version.Major -eq 5 -and $version.Minor -in 0,2 -and $null -ne $sp))) {
+            $finalResult = 'VULNERABLE'
+            $summary = '가이드 대상 구버전 서버에서 IIS가 실행 중이며 기본 사이트 MSADC와 ADCLaunch 등록이 남아 있습니다.'
         }
     }
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandOutput = $_.Exception.Message
-}
-
-$commandExecuted = "Get-Service -Name 'MSADC*'; Get-WindowsFeature -Name 'RDS-*'"
+} catch { $evidence += "Windows 서버 정보 조회 미완료 ($($_.Exception.GetType().Name))." }
+$status = switch ($finalResult) { 'GOOD' { '양호' }; 'VULNERABLE' { '취약' }; default { '수동진단' } }
+$commandOutput = $evidence -join "`n"
 
 # 2. lib를 통한 결과 저장
 $purpose = "취약한 RDS 서비스를 제거하여 불법적인 원격 공격을 차단하기 위함"

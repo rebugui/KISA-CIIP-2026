@@ -35,51 +35,56 @@ if (-not (Test-RunallMode)) {
     Write-Host ""
 }
 
-# Diagnostic Logic
+$finalResult = 'MANUAL'
+$summary = 'Telnet 서비스 상태와 현재 허용하는 인증 방식을 확인하세요.'
+$commandExecuted = 'Get-CimInstance Win32_OperatingSystem; Get-Service TlntSvr; tlntadmn.exe (로컬 설정 조회)'
+$commandOutput = 'Telnet 서비스 및 인증 설정을 확인할 수 없습니다.'
 try {
-    $ErrorActionPreference = 'SilentlyContinue'
-    $service = Get-Service -Name 'TlntSvr' -ErrorAction SilentlyContinue
-
-    if (-not $service) {
-        $finalResult = "GOOD"
-        $status = "양호"
-        $summary = "Telnet 서비스가 비활성화되거나 NTLM 인증만 사용 설정됨"
-        $commandExecuted = "Get-Service -Name 'TlntSvr'"
-        $commandOutput = "Telnet service not found"
-    } else {
-        # Check if Telnet is actually running
-        if ($service.Status -ne 'Running') {
-            $finalResult = "GOOD"
-            $status = "양호"
-            $summary = "Telnet 서비스가 구동되어 있지 않음"
-            $commandExecuted = "Get-Service -Name 'TlntSvr'"
-            $commandOutput = "Telnet service status: $($service.Status) (not running)"
+    $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+    if ($os.ProductType -notin 2,3 -or -not $os.Version) { throw '서버 버전 확인 필요' }
+    $version = [version]$os.Version
+    $service = @(Get-Service -Name 'TlntSv[r]' -ErrorAction Stop)
+    if ($service.Count -eq 0) {
+        $commandOutput = "Windows $version, 로컬 TlntSvr 서비스 없음."
+        if ($version.Major -ge 10) {
+            $finalResult = 'N/A'
+            $summary = 'Windows Server 2016 이상으로 Microsoft Telnet 서버를 제공하지 않으며 해당 서비스가 없습니다.'
         } else {
-            $regPath = 'HKLM:\SYSTEM\CurrentControlSet\services\TlntSvr'
-            $authValue = (Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue).AuthenticationType
-
-            if ($authValue -eq 1) {
-                $finalResult = "GOOD"
-                $status = "양호"
-                $summary = "Telnet 서비스가 NTLM 인증만 사용 설정됨"
-                $commandOutput = "Telnet service running with NTLM authentication only"
-            } else {
-                $finalResult = "VULNERABLE"
-                $status = "취약"
-                $summary = "Telnet 서비스가 활성화되어 있고 NTLM 인증만 사용 설정이 아님"
-                $commandOutput = "Telnet service running without NTLM-only authentication"
+            $finalResult = 'GOOD'
+            $summary = '로컬 Microsoft Telnet 서버 서비스가 설치되어 있지 않습니다.'
+        }
+    } elseif ($service.Count -eq 1 -and $service[0].Name -eq 'TlntSvr') {
+        $commandOutput = "TlntSvr 서비스 상태: $($service[0].Status)."
+        if ($service[0].Status -eq 'Stopped') {
+            $finalResult = 'GOOD'
+            $summary = 'Telnet 서버 서비스가 중지되어 있습니다.'
+        } elseif ($service[0].Status -eq 'Running') {
+            $path = [IO.Path]::Combine([Environment]::SystemDirectory, 'tlntadmn.exe')
+            $tool = Get-Command -Name $path -CommandType Application -ErrorAction Stop
+            $settings = @(& $tool.Source 2>$null)
+            if ($LASTEXITCODE -ne 0) { throw 'tlntadmn 설정 조회 실패' }
+            $auth = @(foreach ($line in $settings) {
+                if ($line -match '^\s*(?:Authentication Mechanism|인증 메커니즘|인증 방식)\s*:\s*(.*?)\s*$') { $Matches[1] }
+            })
+            if ($auth.Count -eq 1) {
+                $methods = @($auth[0] -split ',' | ForEach-Object { $_.Trim() })
+                if ($methods -contains 'Password' -or $methods -contains '암호') {
+                    $finalResult = 'VULNERABLE'
+                    $summary = '실행 중인 Telnet 서버가 비밀번호 인증을 허용합니다.'
+                } elseif ($methods.Count -eq 1 -and $methods[0] -eq 'NTLM') {
+                    $finalResult = 'GOOD'
+                    $summary = '실행 중인 Telnet 서버가 NTLM 인증만 허용합니다.'
+                }
             }
-
-            $commandExecuted = "Get-Service -Name 'TlntSvr'; Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\services\TlntSvr'"
+            if ($finalResult -eq 'MANUAL') { $commandOutput += ' tlntadmn 인증 목록을 직접 확인하세요.' }
+            else { $commandOutput += " $summary" }
         }
     }
-
 } catch {
-    $finalResult = "MANUAL"
-    $status = "수동진단"
-    $summary = "진단 실패: 수동 확인 필요"
-    $commandExecuted = "Get-Service -Name 'TlntSvr'; Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\services\TlntSvr'"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput += " 조회 미완료 ($($_.Exception.GetType().Name))."
+}
+$status = switch ($finalResult) {
+    'GOOD' { '양호' }; 'VULNERABLE' { '취약' }; 'N/A' { 'N/A' }; default { '수동진단' }
 }
 
 # Define guideline variables
