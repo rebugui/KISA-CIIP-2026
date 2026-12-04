@@ -9,11 +9,21 @@ function statement(boundary,    name,value,i,key,active) {
     name=words[1]; value=tolower(words[2])
     if (boundary=="}") {
         if (n || depth<=0) fail()
+        if (scope=="http_tls" && tls_server_depth && depth==tls_server_depth) {
+            tls_servers++
+            if (!server_tls) servers_without_tls++
+            tls_server_depth=0
+        }
         delete block[depth--]
     } else if (boundary=="{") {
         if (!n) fail()
         block[++depth]=name
         if (depth==1 && name=="http") http=1
+        # nginx -T prints included server blocks as separate top-level files.
+        if (scope=="http_tls" && name=="server" && (depth==1 || (depth==2 && block[1]=="http"))) {
+            tls_server_depth=depth
+            server_tls=0
+        }
         if (name=="stream" || name=="mail") ambiguous=1
     } else {
         if (!n) fail()
@@ -25,8 +35,13 @@ function statement(boundary,    name,value,i,key,active) {
                 paths[key]=1
             }
         } else if (scope=="http_tls") {
-            if (name=="listen") for (i=3;i<=n;i++) if (words[i] ~ /^(ssl|quic)$/) {enabled++;break}
-            if (name=="ssl" && n==2 && value=="on") enabled++
+            active=(name=="ssl" && n==2 && value=="on")
+            if (name=="listen") for (i=3;i<=n;i++) if (words[i] ~ /^(ssl|quic)$/) active=1
+            if (active) {
+                enabled++
+                if (tls_server_depth && depth==tls_server_depth) server_tls=1
+                else ambiguous=1
+            }
             if (name=="ssl_reject_handshake" && value=="on") ambiguous=1
         } else if (scope=="auth_basic") {
             if (name=="auth_basic") { if (n==2 && words[2]=="off") disabled++; else enabled++ }
@@ -78,7 +93,7 @@ NR==1 && $0 !~ /^# configuration file / { fail() }
 END {
     if (failed || !NR || depth || in_word || n || quote || escaped) exit 1
     if (scope=="document_paths" || scope=="document_roots") { for (key in paths) print key }
-    else if (scope=="http_tls") print enabled+0, (!http || (enabled && ambiguous)) ? 1 : 0
+    else if (scope=="http_tls") print enabled+0, (!http || !tls_servers || (enabled && (ambiguous || servers_without_tls))) ? 1 : 0
     else if (scope=="disable_symlinks") {
         verdict="MANUAL"
         if (http && !(partial && !enabled)) {
