@@ -117,7 +117,7 @@ BEGIN READ ONLY;
 SET LOCAL statement_timeout = '4s';
 SELECT pg_backend_pid() AS ciip_backend \gset
 \setenv CIIP_D07_BACKEND :ciip_backend
-\! LC_ALL=C ps -p "$CIIP_D07_BACKEND" -o ppid= -o comm=
+\! LC_ALL=C ps -p "$CIIP_D07_BACKEND" -o ppid= -o comm= 2>/dev/null || LC_ALL=C awk '$1=="PPid:" {p=$2} $1=="Name:" {n=$2} END {if (!p || !n) exit 1; print p,n}' "/proc/$CIIP_D07_BACKEND/status"
 SELECT system_identifier, encode(convert_to(current_database(), 'UTF8'), 'hex'),
        current_setting('data_directory'), floor(extract(epoch FROM pg_postmaster_start_time()))::bigint,
        current_setting('port'), 'END'
@@ -142,7 +142,11 @@ SQL
     [[ "$pid" == "$parent" && "$pid_dir" -ef "$data_dir" && "$pid_time" == "$start" && "$pid_port" == "$port" ]] || return 1
     control=$(LC_ALL=C pg_controldata "$data_dir" 2>/dev/null) || return 1
     [[ "$(awk -F: '$1=="Database system identifier" {gsub(/[[:space:]]/, "", $2); print $2}' <<< "$control")" == "$cluster" ]] || return 1
-    read -r owner state command extra < <(LC_ALL=C ps -p "$pid" -o uid= -o stat= -o comm= 2>/dev/null) || return 1
+    if ! output=$(LC_ALL=C ps -p "$pid" -o uid= -o stat= -o comm= 2>/dev/null); then
+        output=$(LC_ALL=C awk '$1=="Uid:" {uid=$3} $1=="State:" {state=$2} $1=="Name:" {name=$2}
+            END {if (uid=="" || !state || !name) exit 1; print uid,state,name}' "/proc/$pid/status" 2>/dev/null) || return 1
+    fi
+    read -r owner state command extra <<< "$output"
     [[ "$owner" =~ ^[0-9]+$ && "$state" =~ ^[A-WY] && "$command" =~ ^(postgres|postmaster)$ && -z "$extra" ]] || return 1
     printf '%s\n' "cluster=$cluster, database=$database, port=$port, postmaster PID=$pid, effective UID=$owner"
 }
@@ -158,7 +162,7 @@ diagnose_postgresql_instance_owner() {
         fi
     fi
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "psql 읽기 전용 세션·백엔드 부모 PID, pg_controldata·postmaster.pid, ps 유효 UID" \
+        "psql 읽기 전용 세션·백엔드 부모 PID, pg_controldata·postmaster.pid, ps 또는 /proc의 유효 UID" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

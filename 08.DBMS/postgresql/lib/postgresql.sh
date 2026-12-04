@@ -303,9 +303,12 @@ diagnose_postgresql_role_policy() {
         fi
         inspection_summary="${policy_variable}에 한 줄에 하나씩 승인된 ${role_label} 목록을 지정하세요."
         if [[ -f "$policy_file" && -r "$policy_file" ]]; then
-            if counts="$(awk -v allow_empty="$allow_empty" '
+            if counts="$(LC_ALL=C awk -v allow_empty="$allow_empty" -v bom=$'\xef\xbb\xbf' '
                 FILENAME == ARGV[1] {
-                    if ($0 == "" || $0 ~ /[[:cntrl:]]/) invalid=1
+                    if (FNR == 1 && index($0, bom) == 1) $0=substr($0, length(bom)+1)
+                    sub(/\r$/, "")
+                    if ($0 !~ /[^[:space:]]/ || $0 ~ /[[:cntrl:]]/ || index($0, bom)) invalid=1
+                    policy_rows++
                     approved["1:" $0]=1
                     next
                 }
@@ -317,7 +320,7 @@ diagnose_postgresql_role_policy() {
                     if (!($0 in approved)) excess++
                 }
                 END {
-                    if (invalid || (!total && !allow_empty)) exit 1
+                    if (invalid || !policy_rows || (!total && !allow_empty)) exit 1
                     print total+0, excess+0
                 }
             ' /dev/fd/3 - 3< "$policy_file" <<< "$roles")"; then
