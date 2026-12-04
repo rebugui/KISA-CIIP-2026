@@ -82,9 +82,11 @@ $purpose = "유사시 책임 추적을 위해 주요 이벤트가 누락되지 �
 $threat = "이벤트 로그 파일의 크기가 충분하지 않으면 중요 로그가 저장되지 않을 위험이 있으며, 최대 보존 크기를 초과하는 경우 자동으로 덮어씀으로써 중요 로그의 손실 위험이 존재함"
 $criteria_good = "최대 로그 크기'10,240KB 이상'으로 설정,'90일 이후 이벤트 덮어씀'을 설정한 경우"
 $criteria_bad = "최대 로그 크기'10,240KB 미만'으로 설정, 이벤트 덮어 씀 기간이'90일 이하로 설정된 경우"
-$remediation = "최대 로그 크기'10,240KB','90일 이후 이벤트 덮어씀'설정"
+$remediation = "최대 로그 크기 '10,204KB', '90일 이후 이벤트 덮어씀' 설정"
 
 # Save results using lib
+$summary += " KISA 원문 239쪽 조치방법의 10,204KB와 같은 쪽 판단기준·사례의 10,240KB가 달라, 이 점검은 판단기준의 10,240KB를 적용합니다."
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
