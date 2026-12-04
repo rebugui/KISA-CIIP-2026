@@ -60,9 +60,17 @@
             <xsl:value-of select="number(boolean($element/*) or normalize-space($element)='true')"/>
           </xsl:when>
           <xsl:otherwise>
-            <xsl:variable name="aliases" select="/*/*[local-name()='aliasing']/*[local-name()='alias']"/>
-            <xsl:if test="$aliases[not(starts-with(normalize-space(*[local-name()='alias-name']),'/')) or not(normalize-space(*[local-name()='real-path']))] or
-              //*[local-name()='aliasing' or local-name()='alias' or local-name()='alias-name' or local-name()='real-path'][namespace-uri()!=$ns]"><xsl:call-template name="invalid"/></xsl:if>
+            <xsl:variable name="group" select="/*/*[local-name()='aliasing']"/>
+            <xsl:variable name="aliases" select="$group/*[local-name()='alias']"/>
+            <xsl:if test="count($group)>1 or count(//*[local-name()='aliasing'])!=count($group) or
+              /*/*[local-name()='alias' or local-name()='alias-name' or local-name()='real-path'] or $group/*[local-name()!='alias'] or
+              ($group|$aliases)/text()[normalize-space(.)!=''] or
+              $aliases[count(*[local-name()='alias-name'])!=1 or count(*[local-name()='real-path'])!=1 or count(*)!=2] or
+              $aliases/*[*] or
+              $aliases[not(starts-with(normalize-space(*[local-name()='alias-name']),'/')) or not(normalize-space(*[local-name()='real-path']))] or
+              //*[local-name()='aliasing' or local-name()='alias' or local-name()='alias-name' or local-name()='real-path'][namespace-uri()!=$ns]">
+              <xsl:call-template name="invalid"/>
+            </xsl:if>
             <xsl:value-of select="number(boolean($aliases))"/>
           </xsl:otherwise>
         </xsl:choose>
