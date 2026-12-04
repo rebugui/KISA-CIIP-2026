@@ -30,14 +30,21 @@ GUIDELINE_CRITERIA_GOOD="보안 패치가 적용된 버전을 사용하는 경�
 GUIDELINE_CRITERIA_BAD="보안 패치가 적용되지 않는 버전을 사용하는 경우"
 GUIDELINE_REMEDIATION="보안 패치가 적용된 버전으로 업데이트"
 
+mysql_item_sql() {
+    cat <<'SQL'
+SELECT COALESCE((SELECT VARIABLE_VALUE FROM performance_schema.global_variables
+                 WHERE VARIABLE_NAME='version_with_update'), VERSION());
+SQL
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
+
 diagnose() {
     local version evidence=""
     local summary="대상 인스턴스에 연결하여 실제 실행 중인 MySQL 서버 버전을 확인하세요."
-    # MySQL 9.7.4+ exposes the update component through VERSION_WITH_UPDATE().
-    if ! version="$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT VERSION_WITH_UPDATE()' 2>/dev/null)"; then
-        version="$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT VERSION()' 2>/dev/null)" || version=""
-    fi
+    version=$(mysql_item_rows) || version=""
     if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9._+~:-]{0,100}$ ]]; then
+        mysql_rows_ready=1
         evidence="$version"
         summary="실행 중인 서버 빌드를 해당 배포판의 보안 권고 및 패치 적용 기록과 대조하세요."
     fi

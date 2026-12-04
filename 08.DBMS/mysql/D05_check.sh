@@ -30,36 +30,42 @@ GUIDELINE_CRITERIA_GOOD="비밀번호 재사용 제한 설정을 적용한 경�
 GUIDELINE_CRITERIA_BAD="비밀번호 재사용 제한 설정을 적용하지 않은 경우"
 GUIDELINE_REMEDIATION="PASSWORD _REUSE _TIME, PASSWORD _REUSE _MAX 파라미터 설정"
 
+mysql_item_sql() {
+    cat <<'SQL'
+WITH account_policy AS (
+    SELECT plugin,
+           COALESCE(Password_reuse_history, @@GLOBAL.password_history) AS reuse_history,
+           COALESCE(Password_reuse_time, @@GLOBAL.password_reuse_interval) AS reuse_days
+    FROM mysql.user
+    WHERE account_locked = 'N'
+      AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
+), classified AS (
+    SELECT CASE
+        WHEN plugin NOT IN ('caching_sha2_password','sha256_password','mysql_native_password')
+            THEN 'UNKNOWN'
+        WHEN reuse_history > 0 OR reuse_days > 0 THEN 'RESTRICTED'
+        WHEN reuse_history = 0 AND reuse_days = 0 THEN 'UNRESTRICTED'
+        ELSE 'UNKNOWN'
+    END AS policy
+    FROM account_policy
+)
+SELECT COUNT(*),
+       COUNT(CASE WHEN policy = 'RESTRICTED' THEN 1 END),
+       COUNT(CASE WHEN policy = 'UNRESTRICTED' THEN 1 END)
+FROM classified;
+SQL
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
+
 diagnose() {
-    local query stats total restricted unrestricted unknown
+    local stats total restricted unrestricted unknown
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 MySQL에 연결할 수 있는 계정과 mysql.user 조회 권한을 확인하세요."
-    query="
-        WITH account_policy AS (
-            SELECT plugin,
-                   COALESCE(Password_reuse_history, @@GLOBAL.password_history) AS reuse_history,
-                   COALESCE(Password_reuse_time, @@GLOBAL.password_reuse_interval) AS reuse_days
-            FROM mysql.user
-            WHERE account_locked = 'N'
-              AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
-        ), classified AS (
-            SELECT CASE
-                WHEN plugin NOT IN ('caching_sha2_password','sha256_password','mysql_native_password')
-                    THEN 'UNKNOWN'
-                WHEN reuse_history > 0 OR reuse_days > 0 THEN 'RESTRICTED'
-                WHEN reuse_history = 0 AND reuse_days = 0 THEN 'UNRESTRICTED'
-                ELSE 'UNKNOWN'
-            END AS policy
-            FROM account_policy
-        )
-        SELECT COUNT(*),
-               COUNT(CASE WHEN policy = 'RESTRICTED' THEN 1 END),
-               COUNT(CASE WHEN policy = 'UNRESTRICTED' THEN 1 END)
-        FROM classified
-    "
 
-    if stats="$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$query" 2>/dev/null)" &&
+    if stats="$(mysql_item_rows)" &&
         [[ "$stats" =~ ^([0-9]{1,9})$'\t'([0-9]{1,9})$'\t'([0-9]{1,9})$ ]]; then
+        mysql_rows_ready=1
         total=$((10#${BASH_REMATCH[1]}))
         restricted=$((10#${BASH_REMATCH[2]}))
         unrestricted=$((10#${BASH_REMATCH[3]}))

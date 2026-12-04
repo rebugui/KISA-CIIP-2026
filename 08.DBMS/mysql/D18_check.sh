@@ -30,6 +30,14 @@ GUIDELINE_CRITERIA_GOOD="DBA 계정의 Role이 Public으로 설정되지 않은 
 GUIDELINE_CRITERIA_BAD="DBA 계정의 Role이 Public으로 설정된 경우"
 GUIDELINE_REMEDIATION="DBA 계정의 Role 설정에서 Public 그룹 권한 취소"
 
+mysql_item_sql() {
+    cat <<'SQL'
+SELECT IF(LENGTH(TRIM(@@GLOBAL.mandatory_roles)) = 0, 0, 1);
+SQL
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
+
 # 설정된 모든 필수 역할과 상속 권한을 검토한 뒤
 # CIIP_MYSQL_MANDATORY_ROLE_REVIEW에 RESTRICTED 또는 PRIVILEGED를 지정합니다.
 diagnose() {
@@ -37,8 +45,9 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 MySQL 인스턴스의 mandatory_roles 설정을 확인하세요."
 
-    if configured="$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT IF(LENGTH(TRIM(@@GLOBAL.mandatory_roles)) = 0, 0, 1)' 2>/dev/null)" &&
+    if configured="$(mysql_item_rows)" &&
         [[ "$configured" =~ ^[01]$ ]]; then
+        mysql_rows_ready=1
         if [[ "$configured" == 0 ]]; then
             result="GOOD"
             status="양호"

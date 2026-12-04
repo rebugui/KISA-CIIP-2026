@@ -30,21 +30,27 @@ GUIDELINE_CRITERIA_GOOD="해시 알고리즘 SHA-256 이상의 암호화 알고�
 GUIDELINE_CRITERIA_BAD="해시 알고리즘 SHA-256 미만의 암호화 알고리즘을 사용하고 있는 경우"
 GUIDELINE_REMEDIATION="SHA-256 이상의 암호화 알고리즘 적용"
 
+mysql_item_sql() {
+    cat <<'SQL'
+SELECT COUNT(*),
+       COUNT(CASE WHEN plugin IN ('caching_sha2_password','sha256_password') THEN 1 END),
+       COUNT(CASE WHEN plugin IN ('mysql_native_password','mysql_old_password') THEN 1 END)
+FROM mysql.user
+WHERE account_locked = 'N'
+  AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema');
+SQL
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
+
 diagnose() {
-    local query stats total strong weak unknown
+    local stats total strong weak unknown
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 MySQL에 연결할 수 있는 계정과 mysql.user 조회 권한을 확인하세요."
-    query="
-        SELECT COUNT(*),
-               COUNT(CASE WHEN plugin IN ('caching_sha2_password','sha256_password') THEN 1 END),
-               COUNT(CASE WHEN plugin IN ('mysql_native_password','mysql_old_password') THEN 1 END)
-        FROM mysql.user
-        WHERE account_locked = 'N'
-          AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
-    "
 
-    if stats="$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$query" 2>/dev/null)" &&
+    if stats="$(mysql_item_rows)" &&
         [[ "$stats" =~ ^([0-9]{1,9})$'\t'([0-9]{1,9})$'\t'([0-9]{1,9})$ ]]; then
+        mysql_rows_ready=1
         total=$((10#${BASH_REMATCH[1]}))
         strong=$((10#${BASH_REMATCH[2]}))
         weak=$((10#${BASH_REMATCH[3]}))

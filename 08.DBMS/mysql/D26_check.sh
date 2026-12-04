@@ -30,6 +30,10 @@ GUIDELINE_CRITERIA_GOOD="DBMS의 감사 로그 저장 정책이 수립되어 있
 GUIDELINE_CRITERIA_BAD="DBMS에 대한 감사 로그 저장을 하지 않거나, 정책 설정이 적용되지 않은 경우"
 GUIDELINE_REMEDIATION="DBMS에 대한 감사 로그 저장 정책 수립, 적용"
 
+mysql_item_sql() { mysql_audit_sql; }
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
+
 # CIIP_MYSQL_AUDIT_POLICY_REVIEW는 실제 기록 생성, 필수 이벤트 및 보존을
 # 기관 정책과 대조한 결과입니다. MATCH, GAP 또는 UNKNOWN을 지정합니다.
 diagnose() {
@@ -37,8 +41,9 @@ diagnose() {
     local policy="${CIIP_MYSQL_AUDIT_POLICY_REVIEW:-UNKNOWN}"
     local result="MANUAL" status="수동진단" evidence=""
     local summary="실행 중인 MySQL의 감사 설정과 기관 정책 적용 증적을 확인하세요."
-    if stats="$(collect_mysql_audit_inventory)" &&
+    if stats="$(mysql_item_rows)" &&
         [[ "$stats" =~ ^([01])$'\t'([01])$'\t'([01])$'\t'([A-Z,]+)$'\t'([01])$ ]]; then
+        mysql_rows_ready=1
         general="${BASH_REMATCH[1]}"
         slow="${BASH_REMATCH[2]}"
         audit="${BASH_REMATCH[3]}"

@@ -30,6 +30,20 @@ GUIDELINE_CRITERIA_GOOD="DB 서버에 지정된 IP 주소에서만 접근 가능
 GUIDELINE_CRITERIA_BAD="DB 서버에 지정된 IP 주소에서만 접근 가능하도록 제한하지 않은 경우"
 GUIDELINE_REMEDIATION="DB 서버에 대해 지정된 IP 주소에서만 접근 가능하도록 설정"
 
+mysql_item_sql() {
+    cat <<'SQL'
+SELECT CONCAT_WS('|', @@GLOBAL.skip_networking, @@GLOBAL.bind_address,
+    COALESCE(@@GLOBAL.admin_address, ''),
+    EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.PLUGINS
+            WHERE PLUGIN_NAME = 'mysqlx' AND PLUGIN_STATUS = 'ACTIVE'),
+    COALESCE((SELECT VARIABLE_VALUE FROM performance_schema.global_variables
+              WHERE VARIABLE_NAME = 'mysqlx_bind_address'), ''),
+    (SELECT COUNT(*) FROM mysql.user WHERE account_locked = 'N' AND Host IN ('%', '')));
+SQL
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
+
 local_bind() {
     local value="$1" address colons
     local expanded_loopback='^(0{1,4}:){7}0{0,3}1$'
@@ -50,16 +64,9 @@ diagnose() {
     local stats skip bind admin x_active x_bind wildcard exposure=0 admin_exposure=0 unresolved=0
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 MySQL의 일반·관리·X 프로토콜 리스너와 접근 정책을 확인하세요."
-    if stats="$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "
-        SELECT CONCAT_WS('|', @@GLOBAL.skip_networking, @@GLOBAL.bind_address,
-            COALESCE(@@GLOBAL.admin_address, ''),
-            EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.PLUGINS
-                    WHERE PLUGIN_NAME = 'mysqlx' AND PLUGIN_STATUS = 'ACTIVE'),
-            COALESCE((SELECT VARIABLE_VALUE FROM performance_schema.global_variables
-                      WHERE VARIABLE_NAME = 'mysqlx_bind_address'), ''),
-            (SELECT COUNT(*) FROM mysql.user WHERE account_locked = 'N' AND Host IN ('%', '')))
-    " 2>/dev/null)" &&
+    if stats="$(mysql_item_rows)" &&
         [[ "$stats" =~ ^([01])\|([^\|[:cntrl:]]+)\|([^\|[:cntrl:]]*)\|([01])\|([^\|[:cntrl:]]*)\|([0-9]{1,9})$ ]]; then
+        mysql_rows_ready=1
         skip="${BASH_REMATCH[1]}"
         bind="${BASH_REMATCH[2]}"
         admin="${BASH_REMATCH[3]}"

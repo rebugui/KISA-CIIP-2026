@@ -2,6 +2,14 @@
 DBMS_PRODUCT=MYSQL
 source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
 
+if [[ $# == 1 && "$1" == --print-evidence-sql ]]; then
+    case "${BASH_SOURCE[1]##*/}" in
+        D07_check.sh|D12_check.sh|D14_check.sh|D15_check.sh|D16_check.sh|D19_check.sh|D20_check.sh|D22_check.sh|D23_check.sh|D24_check.sh)
+            printf '%s\n' '이 항목은 SQL 조회를 사용하지 않습니다.' >&2
+            exit 2 ;;
+    esac
+fi
+
 catalog_endpoint() {
     if [[ "${DB_HOST:-localhost}" == localhost && -z "${DB_PORT:-}" ]]; then
         printf 'localhost:socket:%s' "${MYSQL_UNIX_PORT:-default}"
@@ -24,6 +32,8 @@ dbms_fields() {
         D-26) echo AUDIT_POLICY_REVIEW ;;
     esac
     case "$1" in
+        D-01|D-03|D-04|D-05|D-08|D-09|D-10|D-11|D-13|D-17|D-18|D-21|D-25|D-26)
+            [[ -n "${mysql_rows_ready:-}" ]] || echo "CATALOG_${1//-/}" ;;
         D-02|D-06) if [[ -z "${mysql_account_catalog_available:-}" ]]; then echo CATALOG_ACCOUNTS; fi ;;
     esac
 }
@@ -116,19 +126,20 @@ mysql_parse_account_rows() {
     ' < "$1"
 }
 
-dbms_requires_document() { [[ "$1" != CATALOG_ACCOUNTS ]]; }
+dbms_requires_document() { [[ "$1" != CATALOG_* ]]; }
 
 dbms_input_guide() {
-    if [[ "$2" == CATALOG_ACCOUNTS ]]; then
+    if [[ "$2" == CATALOG_* ]]; then
         printf '%s\n' '같은 MySQL 인스턴스에서 DBA가 mysql --batch --skip-column-names로 아래 SQL을 실행한 결과 전체를 제출하세요. 인스턴스 UUID는 자산대장이나 서버의 auto.cnf와 대조합니다.'
-        mysql_print_account_export
+        if [[ "$2" == CATALOG_ACCOUNTS ]]; then mysql_print_account_export
+        else bash "$SCRIPT_DIR/${1//-/}_check.sh" --print-evidence-sql; fi
     else
         catalog_approval_guide "$@"
     fi
 }
 
 dbms_extract() {
-    if [[ "$1" != CATALOG_ACCOUNTS ]]; then catalog_approval_extract "$@"; return; fi
+    if [[ "$1" != CATALOG_* ]]; then catalog_approval_extract "$@"; return; fi
     if [[ -z "${CIIP_MYSQL_SERVER_UUID:-}" ]]; then
         local uuid
         uuid=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT @@GLOBAL.server_uuid' </dev/null 2>/dev/null) || uuid=""
@@ -139,14 +150,17 @@ dbms_extract() {
         mysql_valid_uuid "$uuid" || return 1
         export CIIP_MYSQL_SERVER_UUID="$uuid"
     fi
-    mysql_read_account_export "$2" >/dev/null && cat "$2"
+    if [[ "$1" == CATALOG_ACCOUNTS ]]; then mysql_read_account_export "$2" >/dev/null || return 1
+    else mysql_read_item_export "$2" "${1#CATALOG_}" >/dev/null || return 1; fi
+    cat -- "$2"
 }
 
 dbms_record_approval() {
-    if [[ "$1" != CATALOG_ACCOUNTS ]]; then catalog_approval_record "$1"; fi
+    if [[ "$1" != CATALOG_* ]]; then catalog_approval_record "$1"; fi
 }
 
 dbms_auto_catalog() {
+    export mysql_catalog_workspace="$1"
     # Both checks use the same server-wide login list. A live list needs no DBA prompt.
     if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$1/mysql-accounts" 2>/dev/null &&
        mysql_parse_account_rows "$1/mysql-accounts" >/dev/null; then
@@ -171,15 +185,15 @@ with_mysql_login_inventory() (
     fi
 )
 
-collect_mysql_audit_inventory() {
-    run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "
-        SELECT IF(@@GLOBAL.general_log AND NOT FIND_IN_SET('NONE', @@GLOBAL.log_output), 1, 0),
+mysql_audit_sql() {
+    cat <<'SQL'
+SELECT IF(@@GLOBAL.general_log AND NOT FIND_IN_SET('NONE', @@GLOBAL.log_output), 1, 0),
                IF(@@GLOBAL.slow_query_log AND NOT FIND_IN_SET('NONE', @@GLOBAL.log_output), 1, 0),
                EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.PLUGINS
                        WHERE PLUGIN_NAME IN ('audit_log','server_audit') AND PLUGIN_STATUS = 'ACTIVE'),
                @@GLOBAL.log_output,
-               IF(@@GLOBAL.sql_log_off, 1, 0)
-    " 2>/dev/null
+               IF(@@GLOBAL.sql_log_off, 1, 0);
+SQL
 }
 
 diagnose_dbms_account_inventory() {
@@ -208,6 +222,10 @@ diagnose_dbms_account_inventory() {
             policy_input=/dev/null
             policy_available=0
         fi
+    fi
+    if [[ "$ITEM_ID" != D-02 && ( ! -f "$policy_file" || ! -r "$policy_file" ) ]]; then
+        policy_available=0
+        policy_input=/dev/null
     fi
     anchor="${3-$anchor}"
     local result="MANUAL" status="수동진단" evidence=""
@@ -264,7 +282,7 @@ diagnose_dbms_account_inventory() {
             }
             { invalid=1 }
             END {
-                if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants)) exit 1
+                if (invalid || count_seen != 1 || inventory_size != observed) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
@@ -274,7 +292,10 @@ diagnose_dbms_account_inventory() {
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
             read -r observed excess public_grants <<< "$counts"
             evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
-            if (( public_grants )); then
+            if (( ! policy_available )); then
+                evidence="확인한 ${label} ${observed}건, 기관 승인 목록 미제공"
+                summary="조회 결과와 대조할 기관 승인 목록을 지정하세요."
+            elif (( public_grants )); then
                 result="VULNERABLE"
                 status="취약"
                 evidence="확인한 ${label} ${observed}건, PUBLIC 재부여 권한 ${public_grants}건"
@@ -303,7 +324,7 @@ diagnose_dbms_account_inventory() {
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         if [[ -z "$policy_file" ]]; then
             evidence="승인 목록 경로 미지정."
-        elif [[ ! -f "$policy_file" || ! -r "$policy_file" ]]; then
+        elif [[ "$ITEM_ID" != D-02 && ( ! -f "$policy_file" || ! -r "$policy_file" ) ]]; then
             evidence="승인 목록 읽기 실패."
         elif ! command -v mysql >/dev/null 2>&1; then
             evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 카탈로그를 조회하지 못했습니다."
@@ -323,7 +344,119 @@ diagnose_dbms_account_inventory() {
     verify_result_saved "$ITEM_ID"
 }
 
-diagnose_mysql_account_inventory() (
-    local policy="$1" anchor="$2"
-    with_mysql_account_inventory "$policy" diagnose_dbms_account_inventory "$anchor"
+mysql_print_item_export() {
+    local target code=${ITEM_ID//-/}
+    [[ -n "$DBMS_TARGET" ]] || return 1
+    target=$(printf %s "$DBMS_TARGET" | od -An -v -tx1 | tr -d '[:space:]') || return 1
+    printf "SELECT 'CIIP:MYSQL:%s:%s:BEGIN';\n" "$code" "$target"
+    printf "%s\n" "SELECT CONCAT('CIIP:MYSQL:SERVER_UUID:', @@GLOBAL.server_uuid, ':END');"
+    mysql_item_sql
+    printf "SELECT 'CIIP:MYSQL:%s:COMPLETE';\n" "$code"
+}
+
+# Both input paths pass through the same strict row schema before diagnosis.
+mysql_parse_item_rows() {
+    local code="$1" target="${2:-}" uuid="${3:-}"
+    LC_ALL=C awk -F '\t' -v code="$code" -v target="$target" -v uuid="$uuid" '
+        function integer(x) { return x ~ /^(0|[1-9][0-9]*)$/ && length(x)<=9 }
+        function version(x) { return x ~ /^[0-9]+[.][0-9]+[.][0-9]+[A-Za-z0-9._+~:-]*$/ && length(x)<=128 }
+        { sub(/\r$/, "") }
+        target!="" && NR==1 { if ($0!="CIIP:MYSQL:" code ":" target ":BEGIN") bad=1; next }
+        target!="" && NR==2 { if (tolower($0)!="ciip:mysql:server_uuid:" tolower(uuid) ":end") bad=1; next }
+        done { bad=1; next }
+        target!="" && $0=="CIIP:MYSQL:" code ":COMPLETE" { done=1; next }
+        code=="D04" || code=="D11" || code=="D21" {
+            prefix="CIIP:" code ":"
+            if (index($0,prefix "COUNT:")==1) {
+                if (count++ || $0 !~ ("^" prefix "COUNT:(0|[1-9][0-9]*):END$")) bad=1
+                split($0, fields, ":"); expected=fields[4]+0
+            } else {
+                key=prefix (code=="D04" ? "GRANT:" : "ACCOUNT:")
+                if (index($0,key)!=1 || $0 !~ /:END$/) bad=1
+                account=substr($0,length(key)+1,length($0)-length(key)-4)
+                if (code=="D04" && !sub(/[|]SYSTEM:ADMIN$/,"",account)) bad=1
+                if (account !~ /^[^@]*@[^@]+$/ || account ~ /[[:cntrl:]\\|]/ || seen[account]++) bad=1
+                rows++
+            }
+            print; next
+        }
+        {
+            rows++
+            if (code=="D01" || code=="D05" || code=="D08" || code=="D09") {
+                if (NF!=3 || !integer($1) || !integer($2) || !integer($3) || $2+0>$1+0 ||
+                    (code!="D01" && $2+$3>$1+0)) bad=1
+            } else if (code=="D03") {
+                if (NF!=9 || !integer($1) || !integer($2) || !integer($3) || $2+0>$1+0 ||
+                    $4 !~ /^(ABSENT|LOW|MEDIUM|STRONG|UNKNOWN)$/) bad=1
+                for (i=5;i<=9;i++) if (!integer($i)) bad=1
+                if ($9+0>5 || (!$1 && $3+0) || ($4=="ABSENT" && ($5+$6+$7+$8+$9)!=0)) bad=1
+            } else if (code=="D10") {
+                if (split($0, parts, "[|]")!=6 || parts[1]!~/^[01]$/ || parts[2]=="" ||
+                    parts[4]!~/^[01]$/ || !integer(parts[6]) || $0 ~ /[[:cntrl:]]/) bad=1
+            } else if (code=="D13") {
+                if ($0 !~ /^(Win32|Win64|Windows|Linux|FreeBSD|OpenBSD|NetBSD|SunOS|AIX|HP-UX|Darwin)$/ &&
+                    $0 !~ /^(macos|osx|solaris|freebsd)[0-9]+([.][0-9]+)*$/) bad=1
+            } else if (code=="D17" || code=="D26") {
+                if (NF!=5 || $1!~/^[01]$/ || $2!~/^[01]$/ || $3!~/^[01]$/ ||
+                    $4!~/^(NONE|TABLE|FILE|TABLE,FILE|FILE,TABLE)$/ || $5!~/^[01]$/) bad=1
+            } else if (code=="D18") {
+                if ($0 !~ /^[01]$/) bad=1
+            } else if (code=="D25") {
+                if (NF!=1 || !version($1)) bad=1
+            } else bad=1
+            print
+        }
+        END {
+            if (code=="D04" || code=="D11" || code=="D21") {
+                if (count!=1 || rows!=expected || (!rows && code!="D21")) bad=1
+            } else if (rows!=1) bad=1
+            if (bad || (target!="" && done!=1)) exit 1
+        }'
+}
+
+mysql_read_item_export() {
+    local file="$1" code="$2" target uuid="${CIIP_MYSQL_SERVER_UUID:-}"
+    [[ -n "$DBMS_TARGET" && -f "$file" && ! -L "$file" && -r "$file" ]] || return 1
+    [[ $(wc -c < "$file") -le 8388608 ]] || return 1
+    if [[ -z "$uuid" ]]; then
+        uuid=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT @@GLOBAL.server_uuid' </dev/null 2>/dev/null) || return 1
+    fi
+    mysql_valid_uuid "$uuid" || return 1
+    target=$(printf %s "$DBMS_TARGET" | od -An -v -tx1 | tr -d '[:space:]') || return 1
+    mysql_parse_item_rows "$code" "$target" "$uuid" < "$file"
+}
+
+mysql_item_rows() {
+    local code="${ITEM_ID//-/}" user="${DB_USER:-root}" password="${DB_PASSWORD:-}" query rows parsed field
+    field="CIIP_MYSQL_CATALOG_$code"
+    if [[ "$code" == D01 ]]; then user="${DB_ADMIN_USER:-$user}"; password="${DB_ADMIN_PASS:-$password}"; fi
+    query=$(mysql_item_sql) || return 1
+    if ! rows=$(run_mysql_catalog "$user" "$password" -e "$query" </dev/null 2>/dev/null); then
+        rows=""
+        if [[ "$code" == D25 ]]; then
+            # Accounts without performance_schema access can still read the server build.
+            rows=$(run_mysql_catalog "$user" "$password" -e 'SELECT VERSION_WITH_UPDATE()' </dev/null 2>/dev/null) ||
+                rows=$(run_mysql_catalog "$user" "$password" -e 'SELECT VERSION()' </dev/null 2>/dev/null) || rows=""
+        fi
+    fi
+    if [[ -n "$rows" ]] && parsed=$(mysql_parse_item_rows "$code" <<< "$rows"); then
+        if [[ -n "${mysql_catalog_workspace:-}" ]]; then : > "$mysql_catalog_workspace/asked-CATALOG_$code"; fi
+        printf '%s\n' "$parsed"
+    elif [[ -n "${!field:-}" ]] && parsed=$(mysql_read_item_export "${!field}" "$code"); then
+        printf '%s\n' "$parsed"
+    else
+        return 1
+    fi
+}
+
+with_mysql_item_inventory() (
+    local policy="$1" anchor="$2" snapshot mysql_rows_ready
+    snapshot=$(mktemp) || return 1
+    trap 'rm -f -- "$snapshot"' EXIT
+    if mysql_item_rows > "$snapshot"; then
+        mysql_rows_ready=1
+        diagnose_dbms_account_inventory "$snapshot" "$policy" "$anchor"
+    else
+        diagnose_dbms_account_inventory "" "$policy" "$anchor"
+    fi
 )

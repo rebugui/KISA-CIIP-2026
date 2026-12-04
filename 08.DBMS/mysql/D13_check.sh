@@ -30,12 +30,21 @@ GUIDELINE_CRITERIA_GOOD="불필요한 ODBC/OLE-DB가 설치되지 않은 경우"
 GUIDELINE_CRITERIA_BAD="불필요한 ODBC/OLE-DB가 설치된 경우"
 GUIDELINE_REMEDIATION="불필요한 ODBC/OLE-DB 제거"
 
+mysql_item_sql() {
+    cat <<'SQL'
+SELECT @@GLOBAL.version_compile_os;
+SQL
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
+
 result="MANUAL"
 status="수동진단"
 summary="대상 DB 서버의 운영체제를 확인한 뒤 Windows의 ODBC/OLE DB 데이터 원본과 드라이버를 승인 목록과 대조하세요."
 evidence="대상 서버 운영체제를 확인하지 못했습니다."
-query='SELECT @@GLOBAL.version_compile_os'
-if system=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$query" </dev/null 2>/dev/null); then
+query=$(mysql_item_sql)
+if system=$(mysql_item_rows); then
+    mysql_rows_ready=1
     case "$system" in
         Win32|Win64|Windows) evidence="MySQL 서버 빌드 운영체제: $system" ;;
         Linux|FreeBSD|OpenBSD|NetBSD|SunOS|AIX|HP-UX|Darwin) result="N/A" ;;

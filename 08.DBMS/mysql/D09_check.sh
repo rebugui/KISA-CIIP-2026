@@ -31,39 +31,45 @@ GUIDELINE_CRITERIA_GOOD="로그인 시도 횟수를 제한하는 값을 설정�
 GUIDELINE_CRITERIA_BAD="로그인 시도 횟수를 제한하는 값을 설정하지 않은 경우"
 GUIDELINE_REMEDIATION="로그인 시도 횟수 제한 값 설정"
 
+mysql_item_sql() {
+    cat <<'SQL'
+WITH account_policy AS (
+    SELECT plugin,
+           COALESCE(JSON_UNQUOTE(JSON_EXTRACT(User_attributes,
+               '$.Password_locking.failed_login_attempts')), '0') AS attempts,
+           COALESCE(JSON_UNQUOTE(JSON_EXTRACT(User_attributes,
+               '$.Password_locking.password_lock_time_days')), '0') AS lock_days
+    FROM mysql.user
+    WHERE account_locked = 'N'
+      AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
+), classified AS (
+    SELECT CASE
+        WHEN plugin NOT IN ('caching_sha2_password','sha256_password','mysql_native_password')
+            THEN 'UNKNOWN'
+        WHEN attempts NOT REGEXP '^[0-9]{1,5}$'
+          OR lock_days NOT REGEXP '^(-1|[0-9]{1,5})$' THEN 'UNKNOWN'
+        WHEN attempts+0 = 0 OR lock_days+0 = 0 THEN 'UNRESTRICTED'
+        ELSE 'RESTRICTED'
+    END AS policy
+    FROM account_policy
+)
+SELECT COUNT(*),
+       COUNT(CASE WHEN policy = 'RESTRICTED' THEN 1 END),
+       COUNT(CASE WHEN policy = 'UNRESTRICTED' THEN 1 END)
+FROM classified;
+SQL
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
+
 diagnose() {
-    local query stats total restricted unrestricted unknown
+    local stats total restricted unrestricted unknown
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 MySQL에 연결할 수 있는 계정과 mysql.user 조회 권한을 확인하세요."
-    query="
-        WITH account_policy AS (
-            SELECT plugin,
-                   COALESCE(JSON_UNQUOTE(JSON_EXTRACT(User_attributes,
-                       '$.Password_locking.failed_login_attempts')), '0') AS attempts,
-                   COALESCE(JSON_UNQUOTE(JSON_EXTRACT(User_attributes,
-                       '$.Password_locking.password_lock_time_days')), '0') AS lock_days
-            FROM mysql.user
-            WHERE account_locked = 'N'
-              AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
-        ), classified AS (
-            SELECT CASE
-                WHEN plugin NOT IN ('caching_sha2_password','sha256_password','mysql_native_password')
-                    THEN 'UNKNOWN'
-                WHEN attempts NOT REGEXP '^[0-9]{1,5}$'
-                  OR lock_days NOT REGEXP '^(-1|[0-9]{1,5})$' THEN 'UNKNOWN'
-                WHEN attempts+0 = 0 OR lock_days+0 = 0 THEN 'UNRESTRICTED'
-                ELSE 'RESTRICTED'
-            END AS policy
-            FROM account_policy
-        )
-        SELECT COUNT(*),
-               COUNT(CASE WHEN policy = 'RESTRICTED' THEN 1 END),
-               COUNT(CASE WHEN policy = 'UNRESTRICTED' THEN 1 END)
-        FROM classified
-    "
 
-    if stats="$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$query" 2>/dev/null)" &&
+    if stats="$(mysql_item_rows)" &&
         [[ "$stats" =~ ^([0-9]{1,9})$'\t'([0-9]{1,9})$'\t'([0-9]{1,9})$ ]]; then
+        mysql_rows_ready=1
         total=$((10#${BASH_REMATCH[1]}))
         restricted=$((10#${BASH_REMATCH[2]}))
         unrestricted=$((10#${BASH_REMATCH[3]}))

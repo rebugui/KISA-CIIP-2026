@@ -31,6 +31,20 @@ GUIDELINE_CRITERIA_GOOD="기본 계정의 초기 비밀번호를 변경하거나
 GUIDELINE_CRITERIA_BAD="기본 계정의 초기 비밀번호를 변경하지 않거나 잠금 설정을 하지 않은 경우"
 GUIDELINE_REMEDIATION="기본(관리자)계정의 초기 비밀번호 및 권한 정책 변경"
 
+mysql_item_sql() {
+    cat <<'SQL'
+SELECT COUNT(CASE WHEN User = 'root' THEN 1 END),
+       COUNT(CASE WHEN User = 'root' AND account_locked = 'N' THEN 1 END),
+       COUNT(CASE WHEN account_locked = 'N' AND
+            (User = '' OR (User = 'root'
+              AND plugin IN ('caching_sha2_password','sha256_password','mysql_native_password')
+              AND COALESCE(authentication_string,'') = '')) THEN 1 END)
+FROM mysql.user;
+SQL
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
+
 # 기본 관리자 계정의 안전한 초기 설정 또는 변경 이력을 모두 검증한 뒤
 # CIIP_MYSQL_DEFAULT_CREDENTIAL_REVIEW에 CHANGED 또는 UNCHANGED를 지정합니다.
 diagnose() {
@@ -38,15 +52,8 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local review="${CIIP_MYSQL_DEFAULT_CREDENTIAL_REVIEW:-}"
     local summary="대상 MySQL 서버에 연결하고 설치 기본 계정의 잠금 및 초기 비밀번호 변경 이력을 확인하세요."
-    if stats="$(run_mysql_catalog "${DB_ADMIN_USER:-${DB_USER:-root}}" "${DB_ADMIN_PASS:-${DB_PASSWORD:-}}" -e "
-        SELECT COUNT(CASE WHEN User = 'root' THEN 1 END),
-               COUNT(CASE WHEN User = 'root' AND account_locked = 'N' THEN 1 END),
-               COUNT(CASE WHEN account_locked = 'N' AND
-                    (User = '' OR (User = 'root'
-                      AND plugin IN ('caching_sha2_password','sha256_password','mysql_native_password')
-                      AND COALESCE(authentication_string,'') = '')) THEN 1 END)
-        FROM mysql.user
-    " 2>/dev/null)" && [[ "$stats" =~ ^([0-9]{1,9})$'\t'([0-9]{1,9})$'\t'([0-9]{1,9})$ ]]; then
+    if stats="$(mysql_item_rows)" && [[ "$stats" =~ ^([0-9]{1,9})$'\t'([0-9]{1,9})$'\t'([0-9]{1,9})$ ]]; then
+        mysql_rows_ready=1
         roots=$((10#${BASH_REMATCH[1]}))
         active=$((10#${BASH_REMATCH[2]}))
         risks=$((10#${BASH_REMATCH[3]}))

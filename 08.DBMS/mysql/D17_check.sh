@@ -30,14 +30,19 @@ GUIDELINE_CRITERIA_GOOD="AuditTable 접근 권한이 관리자 계정으로 설�
 GUIDELINE_CRITERIA_BAD="AuditTable 접근 권한이 일반 계정으로 설정한 경우"
 GUIDELINE_REMEDIATION="AuditTable 접근 권한을 관리자 계정으로 제한"
 
+mysql_item_sql() { mysql_audit_sql; }
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
+
 # 감사 파일·테이블·외부 저장소의 실제 접근 주체를 검토한 뒤
 # CIIP_MYSQL_AUDIT_ACCESS_REVIEW에 RESTRICTED 또는 EXPOSED를 지정합니다.
 diagnose() {
     local stats result="MANUAL" status="수동진단" evidence=""
     local summary="감사 기록의 실제 저장 위치와 유효 접근 권한을 확인하세요."
 
-    if stats="$(collect_mysql_audit_inventory)" &&
+    if stats="$(mysql_item_rows)" &&
         [[ "$stats" =~ ^([01])$'\t'([01])$'\t'([01])$'\t'([A-Z,]+)$'\t'([01])$ ]]; then
+        mysql_rows_ready=1
         evidence="일반 로그 ${BASH_REMATCH[1]}, 감사 플러그인 활성 ${BASH_REMATCH[3]}, 일반·느린 로그 출력 ${BASH_REMATCH[4]}, 전역 sql_log_off ${BASH_REMATCH[5]}"
         case "${CIIP_MYSQL_AUDIT_ACCESS_REVIEW:-}" in
             RESTRICTED)
