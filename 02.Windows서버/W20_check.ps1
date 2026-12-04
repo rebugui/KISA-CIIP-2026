@@ -33,44 +33,33 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check NetBIOS over TCP/IP settings
+$commandExecuted = "Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True'"
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = 'IP 사용 어댑터의 유효 NetBIOS 설정을 확인하십시오.'
 try {
-    $adapters = Get-NetAdapter -Physical | Where-Object { $_.Status -eq 'Up' }
-    $netbiosEnabled = $false
-    $adapterDetails = @()
-
-    foreach ($adapter in $adapters) {
-        $config = Get-WmiObject -Class Win32_NetworkAdapterConfiguration -Filter "Index=$($adapter.ifIndex)"
-        if ($config.TcpipNetbiosOptions -eq 1 -or $config.TcpipNetbiosOptions -eq 0) {
-            $netbiosEnabled = $true
-            $statusText = switch ($config.TcpipNetbiosOptions) {
-                0 { "Enable NetBIOS via DHCP" }
-                1 { "Enable NetBIOS" }
-                2 { "Disable NetBIOS" }
-            }
-            $adapterDetails += "$($adapter.Name): $statusText"
-        }
+    $interfaces = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' -ErrorAction Stop)
+    $enabled = $false
+    $unknown = $false
+    $details = @("IP 사용 어댑터 수: $($interfaces.Count)")
+    foreach ($interface in $interfaces) {
+        $option = $interface.TcpipNetbiosOptions
+        $details += "InterfaceIndex=$($interface.InterfaceIndex) TcpipNetbiosOptions=$option"
+        if ($null -ne $option -and $option -eq 1) { $enabled = $true }
+        elseif ($null -eq $option -or $option -ne 2) { $unknown = $true }
     }
-
-    if ($netbiosEnabled) {
-        $finalResult = "VULNERABLE"
-        $summary = "TCP/IP와 NetBIOS 간의 바인딩이 활성화됨: " + ($adapterDetails -join ', ')
-        $status = "취약"
-        $commandOutput = $adapterDetails -join '; '
-    } else {
-        $finalResult = "GOOD"
-        $summary = "TCP/IP와 NetBIOS 간의 바인딩이 제거됨 (모든 어댑터에서 NetBIOS 비활성화)"
-        $status = "양호"
-        $commandOutput = "NetBIOS disabled on all active adapters"
+    $commandOutput = $details -join [Environment]::NewLine
+    if ($enabled) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = 'IP 사용 어댑터에서 NetBIOS 활성 설정을 확인했습니다.'
+    } elseif ($interfaces.Count -gt 0 -and !$unknown) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '확인한 모든 IP 사용 어댑터에서 NetBIOS가 비활성화되어 있습니다.'
     }
-
-    $commandExecuted = "Get-NetAdapter | Get-WmiObject Win32_NetworkAdapterConfiguration"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-NetAdapter | Get-WmiObject Win32_NetworkAdapterConfiguration"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "어댑터 설정 조회 실패: $_"
 }
 
 # 2. lib를 통한 결과 저장
