@@ -12,13 +12,13 @@ Nginx `WEB-25`는 `nginx -v`의 버전 번호와, 패키지 관리자가 해당 
 
 Apache `WEB-25`도 Linux에서 `CIIP_APACHE_SERVICE_PID`에 대상 서버의 PID를 지정하면 조회한 실행 파일과 실행 중 프로세스의 파일을 비교합니다. 파일이 일치해도 패키지 릴리스와 배포판 보안 권고, 패치 적용 이력은 수동으로 대조합니다.
 
-JEUS의 `WEB-04`는 실행 중인 애플리케이션의 `jeus-web-dd.xml` 사본 경로를 인수로 받습니다. 여러 애플리케이션을 점검할 때는 각 경로를 별도 인수로 전달합니다. Python 3이 필요하며 결과는 제공한 배포 서술자 범위에 한합니다.
+JEUS의 `WEB-04`는 실행 중인 애플리케이션의 `jeus-web-dd.xml` 사본 경로를 인수로 받습니다. 여러 애플리케이션을 점검할 때는 각 경로를 별도 인수로 전달합니다. xsltproc가 있으면 제공한 배포 서술자를 분석합니다. 없으면 입력 파일 수와 추가로 확인할 설정을 기록하고 수동진단으로 남깁니다.
 
 JEUS의 `WEB-15`에는 적용 중인 서블릿 서술자와 `CIIP_JEUS_APPROVED_SERVLET_MAPPINGS`에 서블릿명과 URL 패턴을 탭으로 구분한 승인 목록을 전달합니다. 공통 서술자, 프래그먼트, 코드 및 애노테이션을 포함한 전체 앱의 유효 매핑과 앱별 승인을 확인한 경우에만 `CIIP_JEUS_MAPPING_SCOPE=complete`를 지정합니다.
 
 JEUS의 `WEB-11`에는 적용 중인 내장 웹 서버의 `ws_engine.m`과 `--approved-root`를 지정합니다. 상대 문서 경로는 `--install-root`, `JEUS_WSDIR`, `JEUS_HOME/webserver` 순으로 확인한 내장 웹 서버 설치 경로에서 해석합니다.
 
-WebtoB의 `WEB-04`는 실행 인스턴스의 WebtoB 5 `http.m` 또는 WebtoB 6 JSON·YAML 설정 사본을 인수로 받습니다. Python 3이 필요합니다. 확장자가 `.yaml` 또는 `.yml`인 사본에는 PyYAML이 필요합니다. 앵커, 별칭, 명시 태그, 중복 키가 있거나 분석할 수 없는 설정은 수동진단으로 보고합니다.
+WebtoB의 `WEB-04`는 실행 인스턴스의 WebtoB 5 `http.m` 또는 WebtoB 6 JSON·YAML 설정 사본을 인수로 받습니다. 플랫폼 폴더에 포함된 awk 판독기가 설정을 읽습니다. 앵커, 별칭, 명시 태그, 중복 키가 있거나 분석할 수 없는 설정은 수동진단으로 보고합니다.
 
 WebtoB의 `WEB-08`과 `WEB-11`은 WebtoB 6 JSON·YAML 설정 사본을 받습니다. YAML에는 PyYAML이 필요합니다. `WEB-08`은 업로드 한도와 별도로 검토한 다운로드 통제 상태를 `CIIP_WEBTOB_DOWNLOAD_LIMIT`으로 받습니다.
 
