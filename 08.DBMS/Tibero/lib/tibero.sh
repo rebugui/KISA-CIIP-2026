@@ -55,6 +55,22 @@ dbms_extract() {
     ' "$2"
 }
 
+# A target selected during the interview cannot inherit an unscoped legacy file.
+dbms_validate_target_inputs() {
+    local id field var path
+    for id in "$@"; do
+        for field in $(dbms_fields "$id"); do
+            var="CIIP_TIBERO_$field"
+            path="${!var:-}"
+            [[ -n "$path" ]] || continue
+            if [[ ! -f "$path" || -L "$path" || ! -r "$path" ]] ||
+               ! dbms_extract "$field" "$path" >/dev/null; then
+                unset "$var"
+            fi
+        done
+    done
+}
+
 # Read already exported views from the authorized session before asking the DBA.
 dbms_auto_catalog() {
     local workspace="$1" directory="${CIIP_TIBERO_EXPORT_DIR:-}" id field input var
@@ -117,7 +133,7 @@ tibero_run() (
             if [[ -n "${CIIP_TIBERO_TARGET:-}" ]]; then unset "$var"; fi
             continue
         fi
-        if [[ -z "$DBMS_TARGET" ]] && ! is_runall_mode; then dbms_ask_target; fi
+        if [[ -z "$DBMS_TARGET" ]] && ! is_runall_mode; then dbms_ask_target "$ITEM_ID"; fi
         if [[ -z "$DBMS_TARGET" || -L "$path" ]]; then unset "$var"; continue; fi
         if [[ -z "$scratch" ]]; then
             umask 077

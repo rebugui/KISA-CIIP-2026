@@ -19,6 +19,7 @@ dbms_ask_target() {
             printf -v "$DBMS_TARGET_VAR" '%s' "$reply"
             export "$DBMS_TARGET_VAR"
             dbms_target
+            if declare -F dbms_validate_target_inputs >/dev/null; then dbms_validate_target_inputs "$@"; fi
         fi
     fi
 }
@@ -126,7 +127,7 @@ dbms_run() (
     dbms_target
     dbms_check "$@"
     if ! is_runall_mode && [[ "${dbms_record[3]}" == MANUAL ]]; then
-        dbms_ask_target
+        dbms_ask_target "$ITEM_ID"
         scratch=$(mktemp -d) || return 1
         trap 'rm -rf -- "$scratch"' EXIT
         dbms_auto_catalog "$scratch" "$ITEM_ID"

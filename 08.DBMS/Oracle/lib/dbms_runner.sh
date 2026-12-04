@@ -197,21 +197,27 @@ run_item() (
 dbms_auto_catalog "$workspace" "${items[@]}"
 
 # Finish every automatic check before asking for any DBA or interview evidence.
-for id in "${items[@]}"; do
-    status=0
-    run_item "$id" > "$workspace/auto-$id" 2>/dev/null || status=$?
-    printf '%s\n' "$status" > "$workspace/status-$id"
-    if (( status == 0 )) && process_item_json record "$workspace/auto-$id" "$workspace" "$id" &&
-       [[ "$(cat "$workspace/verdict")" == MANUAL ]]; then
-        : > "$workspace/manual-$id"
-    fi
-done
+run_automatic_checks() {
+    local id status
+    for id in "${items[@]}"; do
+        rm -f -- "$workspace/manual-$id"
+        status=0
+        run_item "$id" > "$workspace/auto-$id" 2>/dev/null || status=$?
+        printf '%s\n' "$status" > "$workspace/status-$id"
+        if (( status == 0 )) && process_item_json record "$workspace/auto-$id" "$workspace" "$id" &&
+           [[ "$(cat "$workspace/verdict")" == MANUAL ]]; then
+            : > "$workspace/manual-$id"
+        fi
+    done
+}
+run_automatic_checks
 original_target="$DBMS_TARGET"
 for id in "${items[@]}"; do
-    if [[ -f "$workspace/manual-$id" ]]; then dbms_ask_target; break; fi
+    if [[ -f "$workspace/manual-$id" ]]; then dbms_ask_target "${items[@]}"; break; fi
 done
 if [[ "$original_target" != "$DBMS_TARGET" ]]; then
     dbms_auto_catalog "$workspace" "${items[@]}"
+    run_automatic_checks
 fi
 for id in "${items[@]}"; do
     if [[ -f "$workspace/manual-$id" && ! -f "$workspace/eof" ]]; then
@@ -221,7 +227,6 @@ done
 
 final_item() {
     local id="$1" field status
-    if [[ "$original_target" != "$DBMS_TARGET" ]]; then run_item "$id"; return; fi
     for field in $(dbms_fields "$id"); do
         if [[ -f "$workspace/$field" && -f "$workspace/manual-$id" ]]; then
             run_item "$id"
