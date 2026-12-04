@@ -4,6 +4,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/lib/inspection_json.sh" || exit 1
 
 get_hostname() {
     # 방법 1: hostname 명령 (대부분의 시스템)
@@ -181,21 +182,7 @@ save_json_result() {
     # 개별 실행 모드: 파일로 저장
     local result_path
     result_path=$(create_result_file_path "${item_id}") || return 1
-    printf '%s\n' "$json_content" > "${result_path}.json" || return 1
-
-    # JSON 유효성 검증 (jq가 있을 경우)
-    if command -v jq &>/dev/null; then
-        local validation_status=0
-        jq empty "${result_path}.json" &>/dev/null || validation_status=$?
-        case "$validation_status" in
-            0|126|127) ;;  # jq is optional when the host cannot execute it.
-            *)
-                echo "❌ 치명적 오류: JSON 유효성 검증 실패" >&2
-                echo "파일: ${result_path}.json" >&2
-                return 1 ;;
-        esac
-    fi
-
+    write_inspection_json "${result_path}.json" "$item_id" "$json_content" || return 1
     echo "${result_path}.json"
 }
 
@@ -300,106 +287,7 @@ verify_result_saved() {
 
 }
 
-inspect_listener_policy() {
-    python3 - "$@" <<'PYTHON'
-"""Evaluate access-policy copies without opening connections or following config paths."""
-
-import ipaddress
-import os
-import re
-import stat
-import sys
-
-
-MAX_SIZE = 8 * 1024 * 1024
-
-
-def read_lines(path):
-    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(descriptor, "rb") as handle:
-        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
-            raise ValueError("not a configuration file")
-        data = handle.read(MAX_SIZE + 1)
-    if len(data) > MAX_SIZE:
-        raise ValueError("configuration exceeds supported size")
-    return [
-        line.split("#", 1)[0].strip()
-        for line in data.decode("utf-8-sig").splitlines()
-    ]
-
-
-def properties(path):
-    parsed = {}
-    for line in read_lines(path):
-        if not line:
-            continue
-        key, separator, value = line.partition("=")
-        key = key.strip().upper()
-        if not separator or not re.fullmatch(r"[A-Z0-9_]+", key) or key.startswith("INCLUDE"):
-            raise ValueError("unsupported configuration line")
-        value = value.strip()
-        if value.startswith(('"', "'")):
-            if len(value) < 2 or value[0] != value[-1]:
-                raise ValueError("unterminated quoted value")
-            value = value[1:-1]
-        if key == "NET_CONN_IP_STACK" or key.startswith(("ACCESS_LIST", "LSNR_INVITED_IP", "LSNR_DENIED_IP")):
-            parsed.setdefault(key, []).append(value)
-    return parsed
-
-
-def evaluate_tibero(settings, external, families):
-    if set(settings) - {"LSNR_INVITED_IP", "LSNR_INVITED_IP_FILE",
-                        "LSNR_DENIED_IP", "LSNR_DENIED_IP_FILE"}:
-        raise ValueError("unexpected Tibero access property")
-    if any(len(values) != 1 for values in settings.values()):
-        raise ValueError("duplicate parameters")
-    invited = settings.get("LSNR_INVITED_IP", [""])[0]
-    file_reference = settings.get("LSNR_INVITED_IP_FILE", [""])[0]
-    if (invited and file_reference) or bool(file_reference) != bool(external):
-        raise ValueError("invited IP evidence is missing or ambiguous")
-    if len(invited) > 255:
-        raise ValueError("inline Tibero invited IP list exceeds 255 characters")
-    if external:
-        if not file_reference.startswith("/"):
-            raise ValueError("Tibero invited IP file path must be absolute")
-        entries = [entry for line in read_lines(external) for entry in line.split(";")]
-    elif invited:
-        entries = invited.split(";")
-    else:
-        return ("MANUAL" if any(values[0] for values in settings.values()) else "VULNERABLE"), 0
-    networks = []
-    for entry in entries:
-        entry = entry.strip()
-        if not entry:
-            continue
-        _, separator, prefix = entry.partition("/")
-        if separator and not re.fullmatch(r"[0-9]+", prefix):
-            raise ValueError("Tibero ACL requires a numeric prefix")
-        networks.append(ipaddress.ip_network(entry, strict=False))
-    if not networks:
-        raise ValueError("empty invited list")
-    for version, _ in families:
-        candidates = [net for net in networks if net.version == version]
-        if any(network.prefixlen == 0 for network in ipaddress.collapse_addresses(candidates)):
-            return "VULNERABLE", len(networks)
-    return "GOOD", len(networks)
-
-
-def main(scope, config, external=None):
-    families = {"ipv4": [(4, 32)], "ipv6": [(6, 128)], "both": [(4, 32), (6, 128)]}
-    try:
-        settings = properties(config)
-        settings.pop("NET_CONN_IP_STACK", None)
-        verdict, count = evaluate_tibero(settings, external, families[scope])
-    except (KeyError, OSError, ValueError):
-        verdict, count = "MANUAL", 0
-    print(verdict, count)
-
-
-if __name__ == "__main__":
-    main(*sys.argv[1:])
-PYTHON
-}
+source "$SCRIPT_DIR/lib/listener_policy.sh" || exit 1
 
 # Inspect a selected, approved copy of the active DB listener configuration.
 

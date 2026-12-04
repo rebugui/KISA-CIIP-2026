@@ -9,6 +9,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+source "$SCRIPT_DIR/lib/inspection_json.sh" || exit 1
 
 get_hostname() {
     # 방법 1: hostname 명령 (대부분의 시스템)
@@ -186,21 +187,7 @@ save_json_result() {
     # 개별 실행 모드: 파일로 저장
     local result_path
     result_path=$(create_result_file_path "${item_id}") || return 1
-    printf '%s\n' "$json_content" > "${result_path}.json" || return 1
-
-    # JSON 유효성 검증 (jq가 있을 경우)
-    if command -v jq &>/dev/null; then
-        local validation_status=0
-        jq empty "${result_path}.json" &>/dev/null || validation_status=$?
-        case "$validation_status" in
-            0|126|127) ;;  # jq is optional when the host cannot execute it.
-            *)
-                echo "❌ 치명적 오류: JSON 유효성 검증 실패" >&2
-                echo "파일: ${result_path}.json" >&2
-                return 1 ;;
-        esac
-    fi
-
+    write_inspection_json "${result_path}.json" "$item_id" "$json_content" || return 1
     echo "${result_path}.json"
 }
 
