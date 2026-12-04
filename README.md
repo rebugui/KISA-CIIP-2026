@@ -12,7 +12,7 @@
 
 ## 빠른 시작
 
-작업 PC에서 배포본을 내려받습니다. Unix 서버 5종과 Altibase는 점검 대상에 해당 플랫폼 폴더 전체를 복사해 실행할 수 있습니다.
+작업 PC에서 배포본을 내려받고 점검할 서버에 해당 플랫폼 폴더를 복사합니다. 폴더 안에 있는 `lib/`도 함께 복사하세요. Windows PC와 MSSQL PowerShell은 저장소 최상위의 `lib/`를 참조하므로 저장소 구조를 유지하세요.
 
 ```sh
 git clone https://github.com/rebugui/KISA-CIIP-2026.git
@@ -32,7 +32,9 @@ bash 01.Unix서버/Debian/01.Unix서버_Debian_run_all.sh
 .\07.PC\07.PC_run_all.ps1
 ```
 
-예를 들어 `Debian/` 폴더를 `/opt/ciip/Debian/`에 복사했다면 어느 디렉터리에서든 `bash /opt/ciip/Debian/U01_check.sh`로 한 항목을 점검할 수 있습니다. 플랫폼 폴더를 복사할 때는 `lib/`를 포함하세요. 다른 플랫폼은 전환 중이므로 현재 저장소의 폴더 구조를 유지하세요. 웹 서비스와 DBMS는 대상 인스턴스의 설정 경로, 조회 계정 또는 승인 목록이 필요할 수 있습니다. 현재 공개 버전에서 JEUS·WebtoB·Tibero·CUBRID 전수 실행기는 Python 3을 사용합니다. Altibase는 Bash와 기본 도구로 실행하며, DB 직접 조회에는 대상 제품의 iSQL을 사용합니다.
+예를 들어 Debian 폴더를 `/opt/ciip/Debian/`에 복사하면 어느 디렉터리에서든 `bash /opt/ciip/Debian/U01_check.sh`로 다시 점검할 수 있습니다. Windows Server와 IIS도 각각 해당 플랫폼 폴더만 복사해 실행할 수 있습니다.
+
+현재 공개본의 JEUS·WebtoB·Tibero 전수 실행기에는 Python 3이 필요합니다. CUBRID와 Altibase 전수 실행기는 Bash로 동작합니다. DB에서 증적을 직접 수집하려면 제품 클라이언트와 읽기 권한이 필요할 수 있습니다.
 
 ## 점검 대상
 
@@ -49,7 +51,7 @@ bash 01.Unix서버/Debian/01.Unix서버_Debian_run_all.sh
 
 ## 판정과 증적 해석
 
-실행한 플랫폼 폴더의 `results/YYYYMMDD/`에서 보고서를 확인하세요. JSON의 `item_id`로 가이드 항목을 찾고, `final_result`와 `inspection.summary`를 함께 읽으세요.
+실행한 플랫폼 폴더의 `results/` 아래에서 JSON·TXT 보고서를 확인하세요. 제품과 접속 대상에 따라 하위 경로가 달라집니다. JSON의 `item_id`로 가이드 항목을 찾고, `final_result`와 `inspection.summary`를 함께 읽으세요.
 
 | 판정 | 확인할 내용 |
 | --- | --- |
