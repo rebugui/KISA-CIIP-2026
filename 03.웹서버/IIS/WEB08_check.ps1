@@ -18,8 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
+
+
 
 $ITEM_ID = "WEB-08"
 $ITEM_NAME = "웹 서비스 파일 업로드 및 다운로드 용량 제한"

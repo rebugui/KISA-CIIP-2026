@@ -18,8 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
+
+
 
 $ITEM_ID = "WEB-24"
 $ITEM_NAME = "별도의 업로드 경로 사용 및 권한 설정"

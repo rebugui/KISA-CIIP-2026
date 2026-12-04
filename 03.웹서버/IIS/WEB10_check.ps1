@@ -18,8 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
+
+
 
 $ITEM_ID = "WEB-10"
 $ITEM_NAME = "불필요한프록시설정제한"

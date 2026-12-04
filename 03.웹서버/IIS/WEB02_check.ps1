@@ -22,8 +22,9 @@ $ErrorActionPreference = 'Stop'
 # 라이브러리 로드
 # ============================================================================
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
+
+
 
 # ============================================================================
 # 메타데이터

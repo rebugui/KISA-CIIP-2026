@@ -20,8 +20,9 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
+
+
 
 $ITEM_ID = "WEB-16"
 $ITEM_NAME = "웹서버헤더정보노출제한"
@@ -52,30 +53,66 @@ $summary = "IIS 바인딩별 정상 응답과 오류 응답의 헤더 증적을 
 $commandExecuted = "saved HTTP response header review"
 $commandOutput = ""
 
-if ($HeaderPath) {
-    $python = Get-Command python3, python -CommandType Application -ErrorAction SilentlyContinue |
-        Select-Object -First 1
-    if ($python) {
-        $parser = Join-Path $LIB_DIR "web_response_headers.py"
-        try {
-            $scan = & $python.Source $parser @HeaderPath 2>$null
-            if ($LASTEXITCODE -eq 0 -and "$scan" -match '^(GOOD|VULNERABLE|MANUAL) ([0-9]+) ([0-9]+) ([0-9]+)$') {
-                $finalResult = $Matches[1]
-                $commandOutput = "확인한 증적 $($Matches[2])개, 서버 정보 노출 $($Matches[3])건, 확인 필요 $($Matches[4])개"
-                if ($finalResult -eq "GOOD") {
-                    $status = "양호"
-                    $summary = "제공된 정상 및 오류 응답 헤더에서 버전이나 운영체제 정보가 보이지 않습니다."
-                } elseif ($finalResult -eq "VULNERABLE") {
-                    $status = "취약"
-                    $summary = "응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다."
+$checked = 0
+$exposed = 0
+$incomplete = 0
+foreach ($path in $HeaderPath) {
+    try {
+        $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        if ($file -isnot [System.IO.FileInfo] -or
+            ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or
+            $file.Length -gt 8MB) { throw '지원하지 않는 증적 파일' }
+        $encoding = [System.Text.UTF8Encoding]::new($false, $true)
+        $text = $encoding.GetString([System.IO.File]::ReadAllBytes($file.FullName)).TrimStart([char]0xfeff)
+        $text = $text.Replace("`r`n", "`n")
+        if ($text.EndsWith("`n`n")) { $text = $text.TrimEnd([char]10) + "`n`n" }
+        $blocks = [regex]::Split($text, "`n`n")
+        $complete = $blocks[-1] -eq ''
+        $normal = $false
+        $errorResponse = $false
+        for ($index = 0; $index -lt $blocks.Length - 1; $index++) {
+            $lines = $blocks[$index].Split([char]10)
+            if ($blocks[$index].Contains("`r") -or $lines[0] -cnotmatch '^HTTP/(?:1\.[01]|[23](?:\.0)?) ([1-5])[0-9]{2}(?: .*)?$') {
+                $complete = $false
+                continue
+            }
+            $class = $Matches[1]
+            $valid = $true
+            $count = 0
+            $unknown = $false
+            foreach ($line in ($lines | Select-Object -Skip 1)) {
+                if ($line -notmatch '^([!#$%&''*+.^_`|~0-9A-Za-z-]+):(.*)$') { $valid = $false; break }
+                $name = $Matches[1]
+                $value = $Matches[2].Trim()
+                if (-not $value -or $name -notin @('server','x-powered-by','x-aspnet-version','x-aspnetmvc-version','x-runtime-version')) { continue }
+                if ($name -like '*-version' -or $value -match '/v?\d|\b\d+(?:\.\d+)+\b|\b(linux|windows|ubuntu|debian|centos|rhel|sunos|solaris|freebsd|aix|libc|x86_64|aarch64)\b') {
+                    $count++
+                } elseif ($name -eq 'x-powered-by') {
+                    if ($value -match '\b(jeus|webtob|servlet|jsp|java|php|asp\.net)\b') { $count++ } else { $unknown = $true }
                 }
             }
-        } catch {
-            $commandOutput = "응답 헤더 증적을 분석할 수 없습니다."
+            if (-not $valid) { $complete = $false; continue }
+            if ($lines[0] -match '^HTTP/1\.[01] 200 Connection established[ \t]*$') { continue }
+            $exposed += $count
+            if ($unknown) { $complete = $false }
+            if ($class -eq '2') { $normal = $true }
+            if ($class -in @('4','5')) { $errorResponse = $true }
         }
-    } else {
-        $commandOutput = "응답 헤더 증적 분석에는 Python 3이 필요합니다."
+        $checked++
+        if (-not ($complete -and $normal -and $errorResponse)) { $incomplete++ }
+    } catch {
+        $incomplete++
     }
+}
+$commandOutput = "확인한 증적 ${checked}개, 서버 정보 노출 ${exposed}건, 확인 필요 ${incomplete}개"
+if ($exposed -gt 0) {
+    $finalResult = "VULNERABLE"
+    $status = "취약"
+    $summary = "응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다."
+} elseif ($checked -gt 0 -and $incomplete -eq 0) {
+    $finalResult = "GOOD"
+    $status = "양호"
+    $summary = "제공된 정상 및 오류 응답 헤더에서 버전이나 운영체제 정보가 보이지 않습니다."
 }
 
 # 가이드라인 변수
