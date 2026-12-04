@@ -27,54 +27,102 @@ $ITEM_NAME = "에러페이지관리"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+# 정적 파일 본문은 출력하지 않는다. 언어별 상대 매핑의 실제 응답은 운영자가 확인한다.
+function Test-IisErrorFile($mode, [string]$path, [string]$prefix) {
+    if ("$mode" -notin 'File','0' -or !$path) { return 'MANUAL: 정적 오류 파일 미확인' }
+    $path = [Environment]::ExpandEnvironmentVariables($path)
+    if ($prefix -and ![IO.Path]::IsPathRooted($path)) {
+        return 'MANUAL: prefixLanguageFilePath 언어별 상대 파일의 실제 응답 확인 필요'
+    }
+    if (![IO.Path]::IsPathRooted($path) -or $path -match '^[/\\]{2}|%[^%]+%') {
+        return 'MANUAL: 로컬 절대 파일 경로 미확인'
+    }
+    if ($env:OS -eq 'Windows_NT' -and ($path -notmatch '^[a-z]:[\\/]' -or $path.Substring(2).Contains(':'))) {
+        return 'MANUAL: 로컬 드라이브의 일반 파일 확인 필요'
+    }
+    $stream = $null
+    try {
+        $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        if ($file -isnot [IO.FileInfo] -or $file.Length -le 0 -or $file.Length -gt 65536) {
+            return 'MANUAL: 정적 파일 형식 또는 전체 본문 검토 필요'
+        }
+        if ($env:OS -eq 'Windows_NT' -and ([IO.DriveInfo]::new($file.Directory.Root.FullName)).DriveType -ne 'Fixed') {
+            return 'MANUAL: 로컬 고정 디스크 확인 필요'
+        }
+        $node = $file
+        while ($node) {
+            if (([int]$node.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { return 'MANUAL: 재분석 지점의 실제 대상 확인 필요' }
+            if ($node -is [IO.FileInfo]) { $node = $node.Directory } else { $node = $node.Parent }
+        }
+        $stream = [IO.File]::OpenRead($file.FullName)
+        $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false,$true), $true)
+        $buffer = New-Object 'char[]' 65537
+        $count = $reader.ReadBlock($buffer,0,$buffer.Length)
+        if ($count -eq $buffer.Length) { return 'MANUAL: 전체 본문 검토 필요' }
+        $body = [string]::new($buffer,0,$count)
+        if ($body -match 'Microsoft-IIS/[0-9]+\.[0-9]+') { return 'VULNERABLE: 오류 파일 본문에 IIS 버전 표기 확인' }
+        # 본문 전체가 일반 안내 문구인 경우에만 자동 양호로 판정한다.
+        if ($body.Trim() -match '^(Service unavailable|Page not found|Not found|Internal server error|Access denied|서비스를 이용할 수 없습니다|페이지를 찾을 수 없습니다)[.!]?$') {
+            return 'GOOD: 정적 오류 파일의 일반 안내 문구 확인'
+        }
+        return 'MANUAL: 정적 오류 파일 본문의 중요정보 노출 여부 확인 필요'
+    } catch { return "MANUAL: 오류 파일 읽기 실패 ($($_.Exception.GetType().Name))" }
+    finally { if ($stream) { $stream.Dispose() } }
+}
+
+$observations = New-Object 'System.Collections.Generic.List[string]'
+function Add-Observation([string]$location, [string]$outcome) {
+    $observations.Add("$outcome [$location]")
+}
+$commandExecuted = "Get-Website, Get-WebApplication, Get-WebConfiguration system.webServer/httpErrors, 로컬 정적 오류 파일 읽기"
 try {
-    # IIS Error Page 확인
-    $sites = Get-Website
-    $defaultErrorPages = @()
-    $defaultPageFound = $false
-
+    $sites = @(Get-Website -ErrorAction Stop)
+    if (!$sites.Count) { Add-Observation 'IIS' 'MANUAL: 사이트 없음' }
     foreach ($site in $sites) {
-        $siteName = $site.Name
-
-        # Error Pages 설정 확인
-        $errorPages = Get-WebConfiguration -Filter "/system.webServer/httpErrors" -Location $siteName -ErrorAction SilentlyContinue
-        if ($errorPages) {
-            $errorMode = $errorPages.errorMode
-            foreach ($error in $errorPages.Collection) {
-                $statusCode = $error.statusCode
-                $prefix = $error.prefix
-                $path = $error.path
-
-                # 기본 에러 페이지 사용 확인
-                if ($path -like "%SystemDrive%\inetpub\custerr\*" -or $path -eq "" -or $path -eq $null) {
-                    $defaultPageFound = $true
-                    $defaultErrorPages += "Site: $siteName, Code: $statusCode, Path: Default IIS error page"
-                }
+        $name = [string]$site.Name
+        if (!$name) { Add-Observation 'IIS' 'MANUAL: 사이트 이름 누락'; continue }
+        $locations = @($name)
+        try {
+            foreach ($application in @(Get-WebApplication -Site $name -ErrorAction Stop)) {
+                if (!$application.Path) { Add-Observation $name 'MANUAL: 애플리케이션 경로 누락' }
+                elseif ($application.Path -ne '/') { $locations += "$name$($application.Path)" }
             }
+        } catch { Add-Observation $name "MANUAL: 애플리케이션 조회 실패 ($($_.Exception.GetType().Name))" }
+        foreach ($location in $locations) {
+            try {
+                $section = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/httpErrors' -ErrorAction Stop
+                if (!$section) { Add-Observation $location 'MANUAL: httpErrors 설정 누락'; continue }
+                $mode = [string]$section.errorMode
+                if ($mode -in 'Detailed','DetailedLocalOnly','0','2') {
+                    Add-Observation $location "VULNERABLE: IIS 사용자 지정 오류 모드 미설정 ($mode). 실제 외부 정보 노출 여부는 별도 확인"
+                    continue
+                }
+                if ($mode -notin 'Custom','1' -or [string]$section.existingResponse -notin 'Replace','1') {
+                    Add-Observation $location "MANUAL: 실제 오류 응답 교체 확인 필요 (errorMode=$mode, existingResponse=$($section.existingResponse))"
+                    continue
+                }
+                Add-Observation "$location *" (Test-IisErrorFile $section.defaultResponseMode $section.defaultPath '')
+                if ($null -eq $section.Collection) { Add-Observation $location 'MANUAL: 상태별 매핑 조회 불가'; continue }
+                foreach ($mapping in $section.Collection) {
+                    Add-Observation "$location $($mapping.statusCode).$($mapping.subStatusCode)" (Test-IisErrorFile $mapping.responseMode $mapping.path $mapping.prefixLanguageFilePath)
+                }
+            } catch { Add-Observation $location "MANUAL: httpErrors 조회 실패 ($($_.Exception.GetType().Name))" }
         }
     }
-
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter '/system.webServer/httpErrors'"
-
-    if ($defaultPageFound) {
-        $finalResult = "VULNERABLE"
-        $summary = "기본 에러 페이지가 사용되고 있습니다: " + ($defaultErrorPages[0] + " 외 " + ($defaultErrorPages.Count - 1) + "개")
-        $status = "취약"
-        $commandOutput = $defaultErrorPages -join "`n"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "기본 에러 페이지가 사용되지 않거나 커스텀 에러 페이지가 구성되어 있습니다. (보안 권고사항 준수)"
-        $status = "양호"
-        $commandOutput = "Error Pages: Custom pages configured or default pages removed"
-    }
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter '/system.webServer/httpErrors'"
-    $commandOutput = "진단 실패: $_"
+} catch { Add-Observation 'IIS' "MANUAL: 사이트 조회 실패 ($($_.Exception.GetType().Name))" }
+$finalResult = 'GOOD'
+$status = '양호'
+$summary = '조회한 사이트와 애플리케이션의 기본 및 상태별 오류 응답에 정적 안내 문구를 확인했습니다.'
+if ($observations -match '^VULNERABLE:') {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = 'IIS 사용자 지정 오류 정책 위반 또는 오류 파일의 버전 정보 표기를 확인했습니다.'
+} elseif (!$observations.Count -or $observations -match '^MANUAL:') {
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '오류 응답의 설정 또는 본문을 확인할 수 없는 범위가 있습니다. 유효 httpErrors 설정과 외부 클라이언트에 반환된 오류 응답 본문을 대조하십시오.'
 }
+$commandOutput = $observations -join "`n"
 
 # 2. lib를 통한 결과 저장
 $purpose = '에러 페이지에서 웹 서버 버전 및 종류, OS 정보 등 웹 서버와 관련된 불필요한 정보 및 에러 코드를 통한 기술적 취약점이 노출되는 것을 최소화하기 위함'
