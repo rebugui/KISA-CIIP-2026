@@ -105,6 +105,9 @@ diagnose_dbms_account_sharing() {
         fi
     fi
 
+    if [[ "${mysql_submitted_catalog:-}" == 1 ]]; then
+        evidence+="${evidence:+$'\n'}DBA 제출 계정 목록의 접속 대상, 서버 UUID, 전체 행 수를 확인했습니다."
+    fi
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "catalog and account usage evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
@@ -112,27 +115,10 @@ diagnose_dbms_account_sharing() {
 }
 
 
-with_mysql_account_inventory() (
-    local evidence="$1" diagnosis="$2" snapshot
-    shift 2
-    if [[ -f "$evidence" && -r "$evidence" ]] && snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
-        if run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$snapshot" 2>/dev/null <<'SQL'
--- Run with complete mysql.user visibility. Do not export credential data.
-SELECT CONCAT('CIIP:D02:COUNT:', COUNT(*), ':END')
-FROM mysql.user WHERE User NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
-UNION ALL
-SELECT CONCAT('CIIP:D02:ACCOUNT:', User, '@', Host, ':END')
-FROM mysql.user WHERE User NOT IN ('mysql.sys','mysql.session','mysql.infoschema');
-SQL
-        then
-            "$diagnosis" "$snapshot" "$evidence" "$@"
-            return
-        fi
-    fi
-    "$diagnosis" "" "$evidence" "$@"
-)
-
+if [[ $# == 1 && $1 == --print-evidence-sql ]]; then
+    mysql_print_account_export
+    exit
+fi
 
 ITEM_ID="D-06"
 ITEM_NAME="DB사용자계정을개별적으로부여하여사용"
@@ -146,5 +132,5 @@ GUIDELINE_REMEDIATION="사용자별 계정 생성 및 권한 부여"
 
 # 실제 로그인 기록 및 승인 내역의 사용자@호스트<TAB>사용 유형 증적을 지정합니다.
 # 사용 유형은 INDIVIDUAL, SHARED, NON_INTERACTIVE, UNKNOWN 중 하나입니다.
-with_mysql_account_inventory \
+with_mysql_login_inventory \
     "${CIIP_MYSQL_ACCOUNT_USAGE_EVIDENCE:-}" diagnose_dbms_account_sharing ""

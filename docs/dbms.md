@@ -49,6 +49,18 @@ MySQL 계정 및 권한 점검에는 대상 인스턴스의 전체 카탈로그�
 
 MySQL 8.0.46·8.4.13에서 `D-08`은 `mysql.user`의 `User`, `plugin`, `account_locked` 열 조회로 검증했습니다. `D-05`와 `D-09`를 함께 점검할 때는 `Password_reuse_history`, `Password_reuse_time`, `User_attributes`도 사용합니다. 이 세 점검은 인증 문자열 열을 읽지 않고 판정합니다. 전체 일괄 진단에서 다른 항목은 추가 조회 권한이나 별도 증적이 필요할 수 있습니다.
 
+**MySQL 계정 목록을 DBA가 대신 조회하는 경우**
+
+D-02·D-06은 같은 인스턴스의 전체 로그인 목록을 공유합니다. 담당자 계정에 `mysql.user` 조회 권한이 없으면 점검에 사용할 접속 대상으로 SQL을 생성하고, DBA에게 같은 인스턴스에서 실행하도록 요청하세요.
+
+```bash
+DB_HOST=db.example DB_PORT=3306 bash D02_check.sh --print-evidence-sql > accounts.sql
+mysql --host=db.example --port=3306 --protocol=TCP --user=reviewer --password \
+  --batch --skip-column-names < accounts.sql > accounts.txt
+```
+
+점검 중 계정 목록을 요청하면 결과 파일의 절대 경로를 입력하거나 전체 출력을 붙여넣고 다음 줄에 마침표 하나를 입력하세요. D-02에는 기관 승인 계정 목록, D-06에는 계정별 사용 구분이 별도로 필요합니다. 조회가 어려울 때는 대상 인스턴스의 자산대장이나 데이터 디렉터리의 `auto.cnf`에서 독립적으로 확인한 `server_uuid`를 입력합니다. 대상이나 UUID가 다르거나 조회가 끝나지 않았으면 수동진단으로 기록합니다.
+
 PostgreSQL Bash 스크립트의 SQL 연결에는 `DB_ADMIN_USER`, `DB_ADMIN_PASS`, `DB_HOST`, `DB_PORT`를 사용합니다. 일괄 실행 전에 같은 연결 설정으로 `psql`에서 `SELECT current_user;`를 실행해 대상 계정을 확인합니다. 계정에 `pg_authid` 조회 권한이 없으면 `D-08`은 수동진단으로 보고됩니다.
 
 PostgreSQL의 `D-02`에는 `CIIP_POSTGRES_APPROVED_ROLES`, `D-04`에는 `CIIP_POSTGRES_APPROVED_SUPERUSERS`로 대상 서버의 승인 역할 목록 파일을 지정합니다. 역할 이름은 카탈로그 표기와 동일하게 한 줄에 하나씩 기록합니다. 목록을 제공하지 않으면 해당 항목은 수동 확인으로 보고됩니다.

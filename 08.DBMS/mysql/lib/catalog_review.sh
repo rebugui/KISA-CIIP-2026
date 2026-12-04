@@ -25,12 +25,16 @@ dbms_ask_target() { :; }
 dbms_auto_catalog() { :; }
 dbms_requires_document() { return 0; }
 
-dbms_input_guide() {
+dbms_input_guide() { catalog_approval_guide "$@"; }
+
+catalog_approval_guide() {
     printf '승인 문서 첫 두 줄은 다음과 같습니다.\nCIIP:TARGET:%s:END\nCIIP:FIELD:%s:END\n' "$DBMS_TARGET" "$2"
     catalog_field_guide "$2"
 }
 
-dbms_extract() {
+dbms_extract() { catalog_approval_extract "$@"; }
+
+catalog_approval_extract() {
     LC_ALL=C CIIP_DOC_TARGET="$DBMS_TARGET" CIIP_DOC_FIELD="$1" awk '
         { sub(/\r$/, "") }
         NR == 1 { if ($0 != "CIIP:TARGET:" ENVIRON["CIIP_DOC_TARGET"] ":END") exit 1; next }
@@ -41,7 +45,9 @@ dbms_extract() {
     ' "$2"
 }
 
-dbms_record_approval() {
+dbms_record_approval() { catalog_approval_record "$@"; }
+
+catalog_approval_record() {
     CIIP_CATALOG_APPROVAL_FIELDS="${CIIP_CATALOG_APPROVAL_FIELDS:+$CIIP_CATALOG_APPROVAL_FIELDS, }$1"
     export CIIP_CATALOG_APPROVAL_FIELDS
 }
@@ -53,7 +59,7 @@ catalog_save_result() {
         fields=$(dbms_fields "$1")
         if [[ -n "$fields" ]]; then
             scratch=$(mktemp -d) || return 1
-            dbms_collect "$1" "$scratch" || status=$?
+            dbms_collect "$1" "$scratch" "$6" || status=$?
             if (( ! status )); then
                 dbms_apply_input "$1" "$scratch"
                 for field in $fields; do

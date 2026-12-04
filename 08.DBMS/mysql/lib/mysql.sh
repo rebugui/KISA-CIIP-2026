@@ -23,6 +23,9 @@ dbms_fields() {
         D-21) echo GRANT_OPTION_APPROVED_ADMINS ;;
         D-26) echo AUDIT_POLICY_REVIEW ;;
     esac
+    case "$1" in
+        D-02|D-06) if [[ -z "${mysql_account_catalog_available:-}" ]]; then echo CATALOG_ACCOUNTS; fi ;;
+    esac
 }
 
 catalog_field_guide() {
@@ -54,6 +57,119 @@ run_mysql_catalog() {
     fi
     mysql "${options[@]}" "$@"
 }
+
+mysql_account_rows_sql() {
+    cat <<'SQL'
+SELECT CONCAT('CIIP:D02:COUNT:', COUNT(*), ':END')
+FROM mysql.user WHERE User NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
+UNION ALL
+SELECT CONCAT('CIIP:D02:ACCOUNT:', User, '@', Host, ':END')
+FROM mysql.user WHERE User NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
+  AND User NOT REGEXP '[[:cntrl:]]' AND Host NOT REGEXP '[[:cntrl:]]'
+  AND INSTR(User, '@') = 0 AND INSTR(Host, '@') = 0
+  AND INSTR(User, CHAR(92)) = 0 AND INSTR(Host, CHAR(92)) = 0;
+SQL
+}
+
+mysql_print_account_export() {
+    local target
+    target=$(printf %s "$DBMS_TARGET" | od -An -v -tx1 | tr -d '[:space:]') || return 1
+    printf "SELECT 'CIIP:MYSQL:D02:%s:BEGIN';\n" "$target"
+    printf "%s\n" "SELECT CONCAT('CIIP:MYSQL:SERVER_UUID:', @@GLOBAL.server_uuid, ':END');"
+    mysql_account_rows_sql
+    printf "%s\n" "SELECT 'CIIP:MYSQL:D02:COMPLETE';"
+}
+
+mysql_valid_uuid() {
+    [[ "$1" =~ ^[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]]
+}
+
+mysql_read_account_export() {
+    local file="$1" uuid="${CIIP_MYSQL_SERVER_UUID:-}" target
+    [[ -f "$file" && -r "$file" && ! -L "$file" ]] || return 1
+    [[ $(wc -c < "$file") -le 8388608 ]] || return 1
+    if [[ -z "$uuid" ]]; then
+        uuid=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT @@GLOBAL.server_uuid' </dev/null 2>/dev/null) || return 1
+    fi
+    mysql_valid_uuid "$uuid" || return 1
+    target=$(printf %s "$DBMS_TARGET" | od -An -v -tx1 | tr -d '[:space:]') || return 1
+    mysql_parse_account_rows "$file" "$target" "$uuid"
+}
+
+mysql_parse_account_rows() {
+    LC_ALL=C awk -v target="${2:-}" -v uuid="${3:-}" '
+        { sub(/\r$/, "") }
+        target != "" && NR == 1 { if ($0 != "CIIP:MYSQL:D02:" target ":BEGIN") bad=1; next }
+        target != "" && NR == 2 { if (tolower($0) != "ciip:mysql:server_uuid:" tolower(uuid) ":end") bad=1; next }
+        done { bad=1; next }
+        target != "" && $0 == "CIIP:MYSQL:D02:COMPLETE" { done=1; next }
+        /^CIIP:D02:COUNT:[1-9][0-9]*:END$/ {
+            if (count++) bad=1
+            split($0, fields, ":"); expected=fields[4]; print; next
+        }
+        /^CIIP:D02:ACCOUNT:[^@]*@[^@]+:END$/ && $0 !~ /[[:cntrl:]]/ {
+            if (seen[$0]++) bad=1
+            rows++; print; next
+        }
+        { bad=1 }
+        END { if (bad || (target != "" && !done) || count!=1 || !rows || rows!=expected) exit 1 }
+    ' < "$1"
+}
+
+dbms_requires_document() { [[ "$1" != CATALOG_ACCOUNTS ]]; }
+
+dbms_input_guide() {
+    if [[ "$2" == CATALOG_ACCOUNTS ]]; then
+        printf '%s\n' '같은 MySQL 인스턴스에서 DBA가 mysql --batch --skip-column-names로 아래 SQL을 실행한 결과 전체를 제출하세요. 인스턴스 UUID는 자산대장이나 서버의 auto.cnf와 대조합니다.'
+        mysql_print_account_export
+    else
+        catalog_approval_guide "$@"
+    fi
+}
+
+dbms_extract() {
+    if [[ "$1" != CATALOG_ACCOUNTS ]]; then catalog_approval_extract "$@"; return; fi
+    if [[ -z "${CIIP_MYSQL_SERVER_UUID:-}" ]]; then
+        local uuid
+        uuid=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT @@GLOBAL.server_uuid' </dev/null 2>/dev/null) || uuid=""
+        if ! mysql_valid_uuid "$uuid"; then
+            printf '%s\n' '해당 대상의 자산대장 또는 auto.cnf에서 독립 확인한 server_uuid를 입력하세요. Enter로 생략합니다.' >&2
+            IFS= read -r uuid || return 1
+        fi
+        mysql_valid_uuid "$uuid" || return 1
+        export CIIP_MYSQL_SERVER_UUID="$uuid"
+    fi
+    mysql_read_account_export "$2" >/dev/null && cat "$2"
+}
+
+dbms_record_approval() {
+    if [[ "$1" != CATALOG_ACCOUNTS ]]; then catalog_approval_record "$1"; fi
+}
+
+dbms_auto_catalog() {
+    # Both checks use the same server-wide login list. A live list needs no DBA prompt.
+    if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$1/mysql-accounts" 2>/dev/null &&
+       mysql_parse_account_rows "$1/mysql-accounts" >/dev/null; then
+        : > "$1/asked-CATALOG_ACCOUNTS"
+    fi
+}
+
+with_mysql_login_inventory() (
+    local policy="$1" diagnosis="$2" snapshot
+    shift 2
+    snapshot=$(mktemp) || return 1
+    trap 'rm -f -- "$snapshot"' EXIT
+    if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$snapshot" 2>/dev/null &&
+       mysql_parse_account_rows "$snapshot" >/dev/null; then
+        local mysql_account_catalog_available=1
+        "$diagnosis" "$snapshot" "$policy" "$@"
+    elif mysql_read_account_export "${CIIP_MYSQL_CATALOG_ACCOUNTS:-}" > "$snapshot"; then
+        local mysql_submitted_catalog=1
+        "$diagnosis" "$snapshot" "$policy" "$@"
+    else
+        "$diagnosis" "" "$policy" "$@"
+    fi
+)
 
 collect_mysql_audit_inventory() {
     run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "
@@ -198,6 +314,9 @@ diagnose_dbms_account_inventory() {
         fi
     fi
 
+    if [[ "${mysql_submitted_catalog:-}" == 1 ]]; then
+        evidence+="${evidence:+$'\n'}DBA 제출 계정 목록의 접속 대상, 서버 UUID, 전체 행 수를 확인했습니다."
+    fi
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only vendor account inventory export" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
