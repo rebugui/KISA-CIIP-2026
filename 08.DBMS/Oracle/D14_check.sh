@@ -83,7 +83,7 @@ diagnose() {
                 check_path "$path"
             fi
         done
-        host="$(hostname 2>/dev/null)" || host="$(uname -n 2>/dev/null)" || host=""
+        host="$(oracle_local_hostname)" || host=""
         if [[ -n "$host" ]] && output="$(run_oracle_sql query_critical_file_inventory)" &&
            [[ "$(awk '/^CIIP:D14:HOST:/{print}' <<< "$output")" == "CIIP:D14:HOST:${host}:END" ]]; then
             while IFS= read -r line; do

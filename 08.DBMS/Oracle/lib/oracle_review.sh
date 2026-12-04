@@ -191,10 +191,18 @@ oracle_save_result() {
 }
 dbms_target || return 1
 
+oracle_local_hostname() {
+    local identity
+    identity="$(hostname 2>/dev/null)" || identity="$(uname -n 2>/dev/null)" || return 1
+    [[ -n "$identity" ]] || return 1
+    printf '%s\n' "$identity"
+}
+
 oracle_is_local_host() {
-    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
+    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}" identity
     case "$host" in localhost|127.0.0.1) return 0 ;; esac
-    [[ "$host" == "$(hostname 2>/dev/null)" || "$host" == "$(hostname -f 2>/dev/null)" ]]
+    if identity="$(oracle_local_hostname)" && [[ "$host" == "$identity" ]]; then return 0; fi
+    identity="$(hostname -f 2>/dev/null)" && [[ -n "$identity" && "$host" == "$identity" ]]
 }
 
 oracle_require_local_host() {
