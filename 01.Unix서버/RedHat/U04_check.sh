@@ -32,32 +32,35 @@ GUIDELINE_CRITERIA_BAD="쉐도우 비밀번호를 사용하지 않고, 비밀번
 GUIDELINE_REMEDIATION="비밀번호 암호화 저장· 관리 설정"
 
 diagnose() {
-    local status="양호"
-    diagnosis_result="GOOD"
-    local inspection_summary="모든 계정이 쉐도우 패스워드 체계를 사용 중입니다."
+    diagnosis_result="MANUAL"
+    local status="수동진단"
+    local inspection_summary="/etc/passwd의 비밀번호 필드 상태를 확인할 수 없습니다."
     local command_result=""
-    local command_executed="/etc/passwd 비밀번호 보호 표식 및 /etc/shadow 존재 확인"
+    local command_executed="/etc/passwd 비밀번호 필드 분류 및 /etc/shadow 존재 확인"
+    local counts
 
-    # 1. 실제 데이터 추출: x가 아닌 계정 확인
-    local non_x_list=$(awk -F: '$2 != "x" {print $1}' /etc/passwd | xargs | sed 's/ /, /g' || echo "")
-
-    # 2. 판정 로직
-    if [ -n "$non_x_list" ] || [ ! -f /etc/shadow ]; then
-        status="취약"
-        diagnosis_result="VULNERABLE"
-        inspection_summary="쉐도우 패스워드를 사용하지 않는 계정이 발견되었거나 /etc/shadow 파일이 없습니다."
+    if counts="$(awk -F: '
+        NF != 7 || !$1 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ { malformed++; next }
+        { total++ }
+        $2 == "" { empty++; next }
+        $2 != "x" && $2 != "*" && $2 != "!" && $2 != "!!" { exposed++ }
+        END { printf "%d:%d:%d:%d", total, empty, exposed, malformed }
+    ' /etc/passwd 2>/dev/null)" &&
+       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        local total="${BASH_REMATCH[1]}" empty="${BASH_REMATCH[2]}"
+        local exposed="${BASH_REMATCH[3]}" malformed="${BASH_REMATCH[4]}"
+        command_result="계정 레코드 ${total}개, 빈 비밀번호 필드 ${empty}개, 보호 표식 외 값 ${exposed}개, 형식 오류 ${malformed}개"
+        if (( empty || exposed )) || [[ ! -f /etc/shadow ]]; then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="비밀번호 필드가 비어 있거나 보호 표식이 아니거나 /etc/shadow가 없습니다."
+        elif (( total > 0 && malformed == 0 )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="/etc/shadow가 존재하며 /etc/passwd의 비밀번호 필드는 분리 또는 잠금 표식으로 설정되어 있습니다."
+        fi
     fi
 
-    # 3. command_result에 실제 데이터 기록
-    command_result="비밀번호 보호 표식 검사 완료"
-    if [ -n "$non_x_list" ]; then
-        command_result+=" | [Non-x Users: ${non_x_list}]"
-    fi
-
-    # [핵심 보정] JSON 파싱 에러 방지를 위해 변수 내 모든 줄바꿈 제거
-    command_result=$(echo "$command_result" | tr -d '\n\r')
-
-    # 12개의 인자를 모두 전달 (U-02와 동일한 방식)
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
         "${inspection_summary}" "${command_result}" "${command_executed}" \
