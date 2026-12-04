@@ -1,4 +1,6 @@
-﻿# ============================================================================
+﻿param([string]$SiteName = $env:CIIP_IIS_LOG_SITE)
+
+# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
 # @Version: 1.0.1
@@ -28,84 +30,19 @@ $SEVERITY = "중"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-try {
-    # IIS 로그 디렉터리 경로 확인
-    $logDir = "C:\Windows\System32\LogFiles"
-    $permissionIssues = @()
-    $aclDetails = @()
-
-    if (Test-Path $logDir) {
-        # 로그 디렉터리 ACL 확인
-        $acl = Get-Acl -Path $logDir
-        $commandExecuted = "Get-Acl -Path '$logDir'"
-
-        # ACL 분석
-        $accessRules = $acl.Access | Where-Object { $_.IdentityReference -notlike "*BUILTIN*" -and $_.IdentityReference -notlike "*NT AUTHORITY*" }
-
-        foreach ($rule in $accessRules) {
-            $identity = $rule.IdentityReference.Value
-            $rights = $rule.FileSystemRights
-            $type = $rule.AccessControlType
-
-            # 일반 사용자 권한 확인
-            if ($identity -like "*Users*" -or $identity -like "Everyone" -or $identity -like "Authenticated Users") {
-                if ($type -eq "Allow") {
-                    $permissionIssues += "ID: $identity, 권한: $rights, 타입: $type"
-                }
-            }
-
-            $aclDetails += "ID: $identity, 권한: $rights, 타입: $type, 상속: $($rule.IsInherited)"
-        }
-
-        # 로그 파일 권한 샘플링
-        $logFiles = Get-ChildItem -Path $logDir -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 5
-        $filePermissionDetails = @()
-
-        foreach ($file in $logFiles) {
-            try {
-                $fileAcl = Get-Acl -Path $file.FullName
-                $fileRules = $fileAcl.Access | Where-Object { $_.IdentityReference -like "*Users*" -or $_.IdentityReference -like "Everyone" }
-
-                if ($fileRules) {
-                    foreach ($fr in $fileRules) {
-                        if ($fr.AccessControlType -eq "Allow") {
-                            $filePermissionDetails += "파일: $($file.Name), ID: $($fr.IdentityReference), 권한: $($fr.FileSystemRights)"
-                        }
-                    }
-                }
-            } catch {
-                # 파일 접근 실패 무시
-            }
-        }
-
-        $commandOutput = "디렉터리 ACL:`n" + ($aclDetails -join "`n") + "`n`n파일 권한 문제:`n" + ($filePermissionDetails -join "`n")
-
-        # 판정
-        if ($permissionIssues.Count -gt 0 -or $filePermissionDetails.Count -gt 0) {
-            $finalResult = "VULNERABLE"
-            $summary = "IIS 로그 디렉터리 또는 파일에 일반 사용자의 접근 권한이 있습니다. 비인가자의 로그 파일 접근 가능성 존재."
-            $status = "취약"
-        } else {
-            $finalResult = "GOOD"
-            $summary = "IIS 로그 디렉터리 및 파일의 권한이 적절하게 설정되어 있습니다. (보안 권고사항 준수)"
-            $status = "양호"
-        }
-
-    } else {
-        $finalResult = "MANUAL"
-        $summary = "IIS 로그 디렉터리를 찾을 수 없습니다. 기본 경로($logDir)가 아닌 다른 경로인지 수동 확인 필요."
-        $status = "수동진단"
-        $commandExecuted = "Test-Path -Path '$logDir'"
-        $commandOutput = "로그 디렉터리 존재하지 않음: $logDir"
-    }
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Acl -Path '$logDir'"
-    $commandOutput = "진단 실패: $_"
+. (Join-Path $PSScriptRoot 'lib/iis-log.ps1')
+$scope = Get-IisConfiguredLogScope $SiteName
+$state = Measure-IisLogPermissions $scope
+$finalResult = $state.Verdict
+$status = @{GOOD='양호'; VULNERABLE='취약'; MANUAL='수동진단'}[$finalResult]
+$summary = switch ($finalResult) {
+    'GOOD' { '확인한 IIS 파일 로그 범위는 일반 사용자의 접근이 제한되어 있습니다.' }
+    'VULNERABLE' { 'IIS 로그 디렉터리 또는 파일에 일반 사용자 접근 허용을 확인했습니다.' }
+    default { 'IIS 로그 저장 위치, 모든 디렉터리와 파일의 ACL, 위임된 계정과 그룹의 권한을 확인하세요.' }
 }
+$scopeLabel = if ($SiteName) { $SiteName } else { '전체 서버' }
+$commandOutput = "범위 $scopeLabel, 저장 경로 $($state.Roots)개, 디렉터리 $($state.Directories)개, 파일 $($state.Files)개, 일반 사용자 허용 $($state.Exposed)개, 확인 필요 $($state.Unknown)건."
+$commandExecuted = 'ServerManager logging configuration, Get-ChildItem and Get-Acl (metadata only)'
 
 # lib를 통한 결과 저장
 $purpose = '로그 파일에 공격자에게 유용한 정보가 들어 있을 수 있으므로 권한 관리를 통해 비인가자에 의한 정보 유출, 로그 파일의 훼손 및 변조를 방지하기 위함'
