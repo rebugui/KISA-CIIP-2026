@@ -43,6 +43,71 @@ has_uncertain_acl() {
     [[ "$permissions" == *+ || "$listing" == *$'\n'* ]]
 }
 
+# Under QEMU user emulation /proc/PID/exe identifies the interpreter. Match
+# the guest image's first file mapping to its path, device and inode instead.
+cubrid_mapped_binary() {
+    local directory=$1 binary=$2 interpreter=$3 device inode identity
+    case "$interpreter" in
+        /usr/bin/qemu-*|/run/rosetta/rosetta) ;;
+        *) return 1 ;;
+    esac
+    # Docker may register the host interpreter without installing it in the guest.
+    local interpreter_owner interpreter_mode
+    read -r interpreter_owner interpreter_mode < <(stat -Lc '%u %a' "$directory/exe" 2>/dev/null) || return 1
+    [[ "$interpreter_owner" == 0 && "$interpreter_mode" =~ ^[0-7]{3,4}$ ]] &&
+        (( (8#$interpreter_mode & 0022) == 0 )) || return 1
+    read -r device inode < <(stat -Lc '%d %i' -- "$binary" 2>/dev/null) || return 1
+    [[ "$device" =~ ^[0-9]+$ && "$inode" =~ ^[0-9]+$ ]] || return 1
+    # Linux dev_t encoding, formatted like the device field in /proc/PID/maps.
+    printf -v identity '%02x:%02x' "$(( ((device >> 8) & 0xfff) | ((device >> 32) & 0xfffff000) ))" \
+        "$(( (device & 0xff) | ((device >> 12) & 0xffffff00) ))"
+    LC_ALL=C awk -v device="$identity" -v inode="$inode" -v binary="$binary" '
+        $2 ~ /^r/ && $3 ~ /^0+$/ && $4 == device && ("i" $5) == ("i" inode) {
+            for (i=1; i<=5; i++) sub(/^[^[:space:]]+[[:space:]]+/, "")
+            if ($0 == binary) found=1
+        }
+        END { exit !found }
+    ' "$directory/maps" 2>/dev/null
+}
+
+cubrid_installation_pid() {
+    local home=$1 target=$2 database=${2%%@*} host=${2#*@} binary directory name argument
+    local before after process_home interpreter found='' image previous last index
+    [[ -n "$DBMS_TARGET" && "$target" == "$DBMS_TARGET" && "$home" == /* && "$home" != / ]] || return 1
+    if [[ "$target" == *@* && "$host" != localhost && "$host" != 127.0.0.1 && "$host" != "$(uname -n)" ]]; then return 1; fi
+    binary="$(realpath "$home/bin/cub_server" 2>/dev/null)" && [[ -f "$binary" ]] || return 1
+    for directory in /proc/[0-9]*; do
+        { IFS= read -r name < "$directory/comm"; } 2>/dev/null || continue
+        [[ "$name" == cub_server ]] || continue
+        before=$(awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ {print $22}' "$directory/stat" 2>/dev/null)
+        [[ "$before" =~ ^[0-9]+$ ]] || continue
+        previous='' last='' image='' index=0
+        while IFS= read -r -d '' argument; do
+            if (( index == 1 )); then image=$argument; fi
+            previous=$last; last=$argument; index=$((index + 1))
+        done < "$directory/cmdline" 2>/dev/null || return 1
+        [[ "${previous##*/}" == cub_server && "$last" == "$database" ]] || continue
+        [[ -z "$found" ]] || return 1
+        process_home=''
+        while IFS= read -r -d '' argument; do
+            if [[ "$argument" == CUBRID=* ]]; then
+                [[ -z "$process_home" ]] || return 1
+                process_home=${argument#CUBRID=}
+            fi
+        done < "$directory/environ" 2>/dev/null || return 1
+        [[ "$process_home" == /* && "$directory/root$process_home" -ef "$home" ]] || return 1
+        if [[ ! "$directory/exe" -ef "$binary" ]]; then
+            interpreter=$(readlink "$directory/exe" 2>/dev/null) || return 1
+            [[ "$image" == /* && "$directory/root$image" -ef "$binary" ]] || return 1
+            cubrid_mapped_binary "$directory" "$binary" "$interpreter" || return 1
+        fi
+        after=$(awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ {print $22}' "$directory/stat" 2>/dev/null)
+        [[ "$before" == "$after" ]] || return 1
+        found=${directory##*/}
+    done
+    [[ -n "$found" ]] && printf '%s\n' "$found"
+}
+
 diagnose() {
     local home="${CUBRID:-}" config_dir config file_mode dir_mode home_mode
     local server server_owner="" server_mode bin_owner bin_mode owner path owners_unverified=0 acls_unverified=0
@@ -70,7 +135,7 @@ diagnose() {
             server_owner="$owner"
         fi
         paths=("$home" "$config_dir" "$config")
-        for component in cubrid_broker.conf cm.conf; do
+        for component in cubrid_broker.conf cm.conf cm.pass cmdb.pass; do
             path="$config_dir/$component"
             [[ -e "$path" || -L "$path" ]] || continue
             if [[ -L "$path" || ! -f "$path" ]] || ! component_mode="$(read_mode "$path")"; then
@@ -127,7 +192,7 @@ diagnose() {
               (8#$dir_mode & 0003) == 0003 || (8#$home_mode & 0003) == 0003 )); then
             result="VULNERABLE"
             status="취약"
-            summary="CUBRID 설정 파일 또는 설치·설정 디렉터리에 모든 사용자 쓰기 권한이 있습니다."
+            summary="CUBRID 설정·비밀번호 파일 또는 설치·설정 디렉터리에 모든 사용자 쓰기 권한이 있습니다."
         elif (( writable_parents )); then
             result="VULNERABLE"
             status="취약"
@@ -138,14 +203,25 @@ diagnose() {
                 (8#$file_mode == 0600 || 8#$file_mode == 0640) )); then
             result="GOOD"
             status="양호"
-            summary="cubrid.conf가 600 또는 640이며 확인한 구성 파일과 설치·설정 디렉터리에 그룹·기타 사용자 쓰기 권한이 없습니다."
+            summary="cubrid.conf가 600 또는 640이며 확인한 구성·비밀번호 파일과 설치·설정 디렉터리에 그룹·기타 사용자 쓰기 권한이 없습니다."
         else
             summary="설정 파일 및 설치 경로와 그 상위 디렉터리의 소유자, ACL 및 수정 권한을 확인하세요."
         fi
     fi
 
+    local target="${CIIP_CUBRID_EVIDENCE_TARGET:-}" pid
+    if [[ -n "$target" ]]; then
+        if pid="$(cubrid_installation_pid "$home" "$target")"; then
+            evidence+=$'\n'"대상 DB $target: 서버 PID $pid, 설치 디렉터리와 실행 이미지 일치"
+        else
+            result="MANUAL"
+            status="수동진단"
+            summary="대상 DB의 로컬 서버 PID, 설치 디렉터리와 실행 이미지를 대조할 수 없습니다. 서비스 계정이나 프로세스 조회 권한으로 대상 호스트에서 확인하세요."
+            evidence="대상 DB와 설치 경로의 귀속을 확인할 수 없습니다."
+        fi
+    fi
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "stat (CUBRID home, parent directories, conf, cubrid.conf, installed cubrid_broker.conf and cm.conf)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "stat (CUBRID home, parent directories, conf, cubrid.conf, installed cubrid_broker.conf, cm.conf, cm.pass and cmdb.pass)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }
