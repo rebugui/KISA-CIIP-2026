@@ -38,7 +38,7 @@ Apache와 Nginx의 `WEB-26`은 각각 `CIIP_APACHE_LOG_DIR`과 `CIIP_NGINX_LOG_D
 
 Apache·Nginx·Tomcat·JEUS·WebtoB의 활성 파일 로그가 여러 디렉터리에 분산되어 있으면 `WEB26_check.sh`에 모든 절대 경로를 개별 인수로 지정합니다. 일괄 실행에서는 `CIIP_RUN_ALL_ARGUMENTS`가 가리키는 JSON에 `{"WEB-26":["/var/log/nginx","/srv/audit/nginx"]}`처럼 경로를 넣습니다. 명시한 경로가 단일 경로 환경 변수보다 우선합니다. 누락되거나 파일 로그가 없는 경로는 수동 확인이 필요하며, 다른 경로에서 확인된 권한 초과는 취약으로 보고합니다.
 
-Apache·Nginx·Tomcat·JEUS·WebtoB의 `WEB-26`은 로그와 상위 경로의 소유자도 확인합니다. root와 점검 실행 계정 외에 승인된 로그 소유자가 있으면 해당 제품의 `CIIP_*_LOG_UID`에 숫자 UID를 지정합니다. 예를 들어 Tomcat에는 `CIIP_TOMCAT_LOG_UID`를 사용합니다.
+Apache·Nginx·Tomcat의 `WEB-26`은 로그 파일과 디렉터리의 소유자 및 그룹 권한을 확인합니다. root 외에 승인한 서비스 계정이나 그룹이 있으면 제품별 숫자 UID·GID를 지정합니다. 예를 들어 Tomcat은 `CIIP_TOMCAT_LOG_UID`와 `CIIP_TOMCAT_LOG_GID`를 받습니다. 접근 가능한 그룹의 승인 여부나 확장 ACL을 확인할 수 없으면 수동진단입니다. JEUS·WebtoB에서 승인된 로그 소유자를 지정할 때는 해당 제품의 `CIIP_*_LOG_UID`를 사용합니다.
 
 Tomcat의 `WEB-09`는 실행 중인 Tomcat Java 프로세스의 유효 UID를 확인합니다. `CIIP_TOMCAT_SERVICE_UID`에 승인된 숫자 UID를 지정합니다. 유효 UID 0은 취약, 승인 UID가 없거나 실제 UID와 다르면 수동진단입니다.
 
