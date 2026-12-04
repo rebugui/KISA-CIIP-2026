@@ -18,8 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-14"
@@ -44,50 +45,58 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "실제 SQL Server 주요 파일과 상위 디렉터리 및 레지스트리의 ACL을 확인하고 일반 사용자의 수정 권한을 검토하세요."
 $commandExecuted = "Get-Acl -LiteralPath (SQL Server files and parent directories)"
-$resultDetails = @()
-$paths = @($args)
+if (!(Test-CiipMssqlLocalEvidenceTarget)) {
+    $diagnosis_result = 'MANUAL'
+    $status = '수동진단'
+    $inspection_summary = '대상 SQL Server의 Windows 호스트에서 이 항목을 실행하세요.'
+    $command_result = '원격 대상의 Windows 호스트 증적이 필요합니다.'
+    $commandExecuted = 'Windows 호스트 점검'
+} else {
+    $resultDetails = @()
+    $paths = @($args)
 
-if ($paths.Count -eq 0 -and $env:ProgramFiles) {
-    $dataPath = Join-Path $env:ProgramFiles "Microsoft SQL Server\MSSQL\Data"
-    if (Test-Path -LiteralPath $dataPath) {
-        $paths = @(Get-ChildItem -LiteralPath $dataPath -File -ErrorAction SilentlyContinue |
-            Where-Object { $_.Extension -in '.mdf', '.ndf', '.ldf' } |
-            Select-Object -ExpandProperty FullName)
-    }
-}
-
-$checkedPaths = @{}
-foreach ($path in $paths) {
-    try {
-        $item = Get-Item -LiteralPath $path -ErrorAction Stop
-        $parent = Split-Path -Parent $item.FullName
-    }
-    catch {
-        $resultDetails += "경로 확인 실패: $path"
-        continue
+    if ($paths.Count -eq 0 -and $env:ProgramFiles) {
+        $dataPath = Join-Path $env:ProgramFiles "Microsoft SQL Server\MSSQL\Data"
+        if (Test-Path -LiteralPath $dataPath) {
+            $paths = @(Get-ChildItem -LiteralPath $dataPath -File -ErrorAction SilentlyContinue |
+                Where-Object { $_.Extension -in '.mdf', '.ndf', '.ldf' } |
+                Select-Object -ExpandProperty FullName)
+        }
     }
 
-    foreach ($candidate in @($item.FullName, $parent)) {
-        if (-not $candidate -or $checkedPaths.ContainsKey($candidate)) { continue }
-        $checkedPaths[$candidate] = $true
+    $checkedPaths = @{}
+    foreach ($path in $paths) {
         try {
-            $acl = Get-Acl -LiteralPath $candidate -ErrorAction Stop
-            $resultDetails += "${candidate}: 소유자=$($acl.Owner)"
-            foreach ($rule in $acl.Access) {
-                $resultDetails += "  $($rule.IdentityReference): $($rule.AccessControlType), $($rule.FileSystemRights), 상속=$($rule.IsInherited)"
-            }
+            $item = Get-Item -LiteralPath $path -ErrorAction Stop
+            $parent = Split-Path -Parent $item.FullName
         }
         catch {
-            $resultDetails += "ACL 조회 실패: $candidate"
+            $resultDetails += "경로 확인 실패: $path"
+            continue
+        }
+
+        foreach ($candidate in @($item.FullName, $parent)) {
+            if (-not $candidate -or $checkedPaths.ContainsKey($candidate)) { continue }
+            $checkedPaths[$candidate] = $true
+            try {
+                $acl = Get-Acl -LiteralPath $candidate -ErrorAction Stop
+                $resultDetails += "${candidate}: 소유자=$($acl.Owner)"
+                foreach ($rule in $acl.Access) {
+                    $resultDetails += "  $($rule.IdentityReference): $($rule.AccessControlType), $($rule.FileSystemRights), 상속=$($rule.IsInherited)"
+                }
+            }
+            catch {
+                $resultDetails += "ACL 조회 실패: $candidate"
+            }
         }
     }
+    if ($paths.Count -eq 0) {
+        $inspection_summary = "점검 파일을 찾지 못했습니다. 실제 SQL Server 주요 파일 또는 디렉터리 경로를 인수로 지정하세요."
+    }
+    $command_result = $resultDetails -join "`n"
 }
-if ($paths.Count -eq 0) {
-    $inspection_summary = "점검 파일을 찾지 못했습니다. 실제 SQL Server 주요 파일 또는 디렉터리 경로를 인수로 지정하세요."
-}
-$command_result = $resultDetails -join "`n"
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

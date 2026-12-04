@@ -14,13 +14,16 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([switch]$PrintEvidenceSql)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
-. (Join-Path $LIB_DIR "mssql_login_inventory.ps1")
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-11'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-11"
@@ -60,9 +63,7 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 "@
 
 try {
-    $serverName = Get-MssqlRunningInstanceName
-    Import-Module SqlServer -ErrorAction SilentlyContinue
-    $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database master -Query $grantQuery -ErrorAction Stop)
+    $rows = @(Get-CiipMssqlRows $ITEM_ID master $grantQuery)
     if ($rows.Count -ne 1 -or "$($rows[0].Total)" -cnotmatch '\A[0-9]{1,9}\z' -or
         "$($rows[0].Broad)" -cnotmatch '\A[0-9]{1,9}\z') {
         throw "Invalid SQL Server system object grant inventory."
@@ -79,7 +80,7 @@ catch {
     $inspection_summary = "대상 인스턴스의 master 시스템 개체 권한을 확인할 수 없습니다."
 }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

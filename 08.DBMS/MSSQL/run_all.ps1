@@ -12,10 +12,11 @@
 $ErrorActionPreference = 'Stop'
 
 $SCRIPT_DIR = $PSScriptRoot
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
 $CATEGORY = "DBMS"
 $PLATFORM = "MSSQL"
-. (Join-Path $LIB_DIR "result_manager.ps1")
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+. (Join-Path $SCRIPT_DIR 'lib/batch-report.ps1')
+Initialize-CiipMssqlReport $env:CIIP_MSSQL_DATABASE
 
 $items = @(1..26 | ForEach-Object { "D-{0:00}" -f $_ })
 $argumentsByItem = @{}
@@ -33,9 +34,19 @@ if ($env:CIIP_RUN_ALL_ARGUMENTS) {
         $argumentsByItem[$entry.Name] = $entry.Value
     }
 }
+$CiipMssqlReviewState = @{
+    Prompt = $false
+    Eof = $false
+    Submitted = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::Ordinal)
+    Attempted = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::Ordinal)
+    Needs = @{}
+    Cache = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    Asked = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::Ordinal)
+}
+$records = @{}
 $results = @()
 $failed = 0
-$runTimestamp = Get-Date -Format "yyyyMMdd_HHmmss"
+$runTimestamp = (Get-Date -Format "yyyyMMdd_HHmmss") + "_" + [guid]::NewGuid().ToString("N")
 $TXT_FILE = Initialize-RunallTextFile -Category $CATEGORY -Platform $PLATFORM -ScriptDir $SCRIPT_DIR -RunTimestamp $runTimestamp
 $previousMode = $env:POWERSHELL_RUNALL_MODE
 $env:POWERSHELL_RUNALL_MODE = "1"
@@ -49,13 +60,36 @@ try {
             $checkArguments = $argumentsByItem[$item]
         }
         $record = Get-RunallCheckResult -Path $script -ItemId $item -CheckArguments $checkArguments
+        $records[$item] = $record
+    }
+    $CiipMssqlReviewState.Prompt = $true
+    foreach ($item in $items) {
+        $record = $records[$item]
+        if ($record.final_result -eq "MANUAL" -and $CiipMssqlReviewState.Needs.ContainsKey($item)) {
+            $script = Join-Path $SCRIPT_DIR (($item -replace "-", "") + "_check.ps1")
+            $checkArguments = @()
+            if ($argumentsByItem.ContainsKey($item)) { $checkArguments = $argumentsByItem[$item] }
+            $record = Get-RunallCheckResult -Path $script -ItemId $item -CheckArguments $checkArguments
+        }
         if ($record.final_result -eq "ERROR") {
             $failed++
             Write-Warning "$item $($record.inspection.summary)"
         }
+        $records[$item] = $record
+    }
+    $script:EvidenceInputEnded = $false
+    foreach ($item in $items) {
+        $record = $records[$item]
+        if ($record.final_result -eq 'MANUAL' -and -not $script:EvidenceInputEnded) {
+            $statement = Read-OperatorStatement $item $record.inspection.summary
+            $record | Add-Member -Force -NotePropertyName operator_statement -NotePropertyValue $statement
+        }
         $json = $record | ConvertTo-Json -Depth 10
         $results += $json
         Append-RunallTextResult -JsonObj $json -TxtFile $TXT_FILE
+        if ($record.operator_statement) {
+            Add-Content -LiteralPath $TXT_FILE -Encoding UTF8 -Value ("담당자 진술: " + $record.operator_statement)
+        }
     }
 }
 finally {

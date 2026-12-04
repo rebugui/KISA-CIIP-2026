@@ -18,8 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-07"
@@ -46,48 +47,56 @@ $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진과 프
 $command_result = ""
 $commandExecuted = "read-only SQL Server service and process owner SID inventory"
 
-try {
-    $services = @(Get-CimInstance -ClassName Win32_Service -ErrorAction Stop | Where-Object {
-        $_.State -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
-    })
-    if ($services.Count -gt 0) {
-        $checked = $system = 0
-        foreach ($service in $services) {
-            try {
-                $processId = [uint32]$service.ProcessId
-                if ($processId -eq 0) { continue }
-                $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $processId" -ErrorAction Stop)
-                if ($processes.Count -ne 1 -or $processes[0].Name -ine 'sqlservr.exe' -or
-                    $processes[0].ProcessId -ne $processId) { continue }
-                $owner = Invoke-CimMethod -InputObject $processes[0] -MethodName GetOwnerSid -ErrorAction Stop
-                if ("$($owner.ReturnValue)" -cne '0' -or $owner.Sid -cnotmatch '\AS-[0-9]+(?:-[0-9]+)+\z') { continue }
-                $checked++
-                if ($owner.Sid -ceq 'S-1-5-18') { $system++ }
+if (!(Test-CiipMssqlLocalEvidenceTarget)) {
+    $diagnosis_result = 'MANUAL'
+    $status = '수동진단'
+    $inspection_summary = '대상 SQL Server의 Windows 호스트에서 이 항목을 실행하세요.'
+    $command_result = '원격 대상의 Windows 호스트 증적이 필요합니다.'
+    $commandExecuted = 'Windows 호스트 점검'
+} else {
+    try {
+        $services = @(Get-CimInstance -ClassName Win32_Service -ErrorAction Stop | Where-Object {
+            $_.State -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
+        })
+        if ($services.Count -gt 0) {
+            $checked = $system = 0
+            foreach ($service in $services) {
+                try {
+                    $processId = [uint32]$service.ProcessId
+                    if ($processId -eq 0) { continue }
+                    $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $processId" -ErrorAction Stop)
+                    if ($processes.Count -ne 1 -or $processes[0].Name -ine 'sqlservr.exe' -or
+                        $processes[0].ProcessId -ne $processId) { continue }
+                    $owner = Invoke-CimMethod -InputObject $processes[0] -MethodName GetOwnerSid -ErrorAction Stop
+                    if ("$($owner.ReturnValue)" -cne '0' -or $owner.Sid -cnotmatch '\AS-[0-9]+(?:-[0-9]+)+\z') { continue }
+                    $checked++
+                    if ($owner.Sid -ceq 'S-1-5-18') { $system++ }
+                }
+                catch {
+                    continue
+                }
             }
-            catch {
-                continue
+            $unknown = $services.Count - $checked
+            $command_result = "실행 엔진 $($services.Count)개, 프로세스 계정 확인 ${checked}개, LocalSystem ${system}개, 추가 확인 ${unknown}개"
+            if ($system -gt 0) {
+                $diagnosis_result = "VULNERABLE"
+                $status = "취약"
+                $inspection_summary = "LocalSystem으로 실행 중인 SQL Server 엔진 프로세스를 확인했습니다."
             }
-        }
-        $unknown = $services.Count - $checked
-        $command_result = "실행 엔진 $($services.Count)개, 프로세스 계정 확인 ${checked}개, LocalSystem ${system}개, 추가 확인 ${unknown}개"
-        if ($system -gt 0) {
-            $diagnosis_result = "VULNERABLE"
-            $status = "취약"
-            $inspection_summary = "LocalSystem으로 실행 중인 SQL Server 엔진 프로세스를 확인했습니다."
-        }
-        elseif ($unknown -eq 0) {
-            $inspection_summary = "실행 계정의 관리자 그룹 소속과 서비스에 실제 부여된 권한을 확인하세요."
-        }
-        else {
-            $inspection_summary = "프로세스 계정을 확인할 수 없는 SQL Server 엔진의 실행 계정과 권한을 확인하세요."
+            elseif ($unknown -eq 0) {
+                $inspection_summary = "실행 계정의 관리자 그룹 소속과 서비스에 실제 부여된 권한을 확인하세요."
+            }
+            else {
+                $inspection_summary = "프로세스 계정을 확인할 수 없는 SQL Server 엔진의 실행 계정과 권한을 확인하세요."
+            }
         }
     }
-}
-catch {
-    $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진을 조회할 수 없습니다."
+    catch {
+        $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진을 조회할 수 없습니다."
+    }
 }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

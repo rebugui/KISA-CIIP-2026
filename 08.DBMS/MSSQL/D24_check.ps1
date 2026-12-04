@@ -14,12 +14,16 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([switch]$PrintEvidenceSql)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-24'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-24"
@@ -60,31 +64,21 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 "@
 
 try {
-    $services = @(Get-Service -ErrorAction Stop | Where-Object {
-        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
-    } | Select-Object -First 2)
-    if ($services.Count -eq 1 -and $env:COMPUTERNAME) {
-        $serverName = $env:COMPUTERNAME
-        if ($services[0].Name -like 'MSSQL$*') {
-            $serverName += '\' + $services[0].Name.Substring(6)
-        }
-        $inspection_summary = "대상 인스턴스의 점검 증적을 조회할 수 없습니다."
-        Import-Module SqlServer -ErrorAction SilentlyContinue
-        $commandExecuted = "read-only SQL Server registry procedure grants"
-        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $query -ErrorAction Stop)
-        if ($rows.Count -eq 1) {
-            $row = $rows[0]
-            $counts = @($row.Procedures, $row.DirectGrants)
-            if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0) {
-                $command_result = "master 레지스트리 관련 확장 저장 프로시저 $($row.Procedures)개, guest·public 직접 실행 권한 $($row.DirectGrants)건"
-                $inspection_summary = "제한 대상 프로시저 목록과 guest·public의 직접 및 상속 실행 권한을 확인하세요."
-            }
+    $inspection_summary = "대상 인스턴스의 점검 증적을 조회할 수 없습니다."
+    $commandExecuted = "read-only SQL Server registry procedure grants"
+    $rows = @(Get-CiipMssqlRows $ITEM_ID "master" $query)
+    if ($rows.Count -eq 1) {
+        $row = $rows[0]
+        $counts = @($row.Procedures, $row.DirectGrants)
+        if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0) {
+            $command_result = "master 레지스트리 관련 확장 저장 프로시저 $($row.Procedures)개, guest·public 직접 실행 권한 $($row.DirectGrants)건"
+            $inspection_summary = "제한 대상 프로시저 목록과 guest·public의 직접 및 상속 실행 권한을 확인하세요."
         }
     }
 }
 catch { }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status "수동진단" `
     -FinalResult "MANUAL" `

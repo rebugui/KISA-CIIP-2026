@@ -14,12 +14,16 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([switch]$PrintEvidenceSql)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-23'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-23"
@@ -59,40 +63,30 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 "@
 
 try {
-    $services = @(Get-Service -ErrorAction Stop | Where-Object {
-        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
-    } | Select-Object -First 2)
-    if ($services.Count -eq 1 -and $env:COMPUTERNAME) {
-        $serverName = $env:COMPUTERNAME
-        if ($services[0].Name -like 'MSSQL$*') {
-            $serverName += '\' + $services[0].Name.Substring(6)
-        }
-        $inspection_summary = "대상 인스턴스의 xp_cmdshell 실행 설정과 권한을 조회할 수 없습니다."
-        Import-Module SqlServer -ErrorAction SilentlyContinue
-        $commandExecuted = "read-only SQL Server configuration and public grant"
-        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $query -ErrorAction Stop)
-        if ($rows.Count -eq 1) {
-            $row = $rows[0]
-            $state = "$($row.Enabled):$($row.PublicExecute)"
-            if ($state -match '\A[01]:[01]\z') {
-                $command_result = "xp_cmdshell 실행 설정=$($row.Enabled), public 직접 실행 권한=$($row.PublicExecute)"
-                $inspection_summary = "xp_cmdshell이 활성화되어 있습니다. 상속된 public 실행 권한과 애플리케이션 연동 계정의 sysadmin 권한을 확인하세요."
-                if ($state -like '0:*') {
-                    $diagnosis_result = "GOOD"
-                    $status = "양호"
-                    $inspection_summary = "xp_cmdshell의 실행 설정이 비활성화되어 있습니다."
-                } elseif ($state -eq '1:1') {
-                    $diagnosis_result = "VULNERABLE"
-                    $status = "취약"
-                    $inspection_summary = "xp_cmdshell이 활성화되어 있고 public에 직접 실행 권한을 부여했습니다."
-                }
+    $inspection_summary = "대상 인스턴스의 xp_cmdshell 실행 설정과 권한을 조회할 수 없습니다."
+    $commandExecuted = "read-only SQL Server configuration and public grant"
+    $rows = @(Get-CiipMssqlRows $ITEM_ID "master" $query)
+    if ($rows.Count -eq 1) {
+        $row = $rows[0]
+        $state = "$($row.Enabled):$($row.PublicExecute)"
+        if ($state -match '\A[01]:[01]\z') {
+            $command_result = "xp_cmdshell 실행 설정=$($row.Enabled), public 직접 실행 권한=$($row.PublicExecute)"
+            $inspection_summary = "xp_cmdshell이 활성화되어 있습니다. 상속된 public 실행 권한과 애플리케이션 연동 계정의 sysadmin 권한을 확인하세요."
+            if ($state -like '0:*') {
+                $diagnosis_result = "GOOD"
+                $status = "양호"
+                $inspection_summary = "xp_cmdshell의 실행 설정이 비활성화되어 있습니다."
+            } elseif ($state -eq '1:1') {
+                $diagnosis_result = "VULNERABLE"
+                $status = "취약"
+                $inspection_summary = "xp_cmdshell이 활성화되어 있고 public에 직접 실행 권한을 부여했습니다."
             }
         }
     }
 }
 catch { }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

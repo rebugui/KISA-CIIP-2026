@@ -18,8 +18,9 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-13"
@@ -48,52 +49,60 @@ $command_result = ""
 $commandExecuted = ""
 $resultDetails = @()
 
-# ODBC 데이터소스 확인
-try {
-    # 시스템 DSN 확인
-    $odbcRegPath = "HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources"
-    if (Test-Path $odbcRegPath) {
-        $systemDSNs = Get-Item -Path $odbcRegPath | Select-Object -ExpandProperty Property
-        $resultDetails += "시스템 DSN 수: $($systemDSNs.Count)"
-        foreach ($dsn in $systemDSNs) {
-            $resultDetails += "  - $dsn"
+if (!(Test-CiipMssqlLocalEvidenceTarget)) {
+    $diagnosis_result = 'MANUAL'
+    $status = '수동진단'
+    $inspection_summary = '대상 SQL Server의 Windows 호스트에서 이 항목을 실행하세요.'
+    $command_result = '원격 대상의 Windows 호스트 증적이 필요합니다.'
+    $commandExecuted = 'Windows 호스트 점검'
+} else {
+    # ODBC 데이터소스 확인
+    try {
+        # 시스템 DSN 확인
+        $odbcRegPath = "HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources"
+        if (Test-Path $odbcRegPath) {
+            $systemDSNs = Get-Item -Path $odbcRegPath | Select-Object -ExpandProperty Property
+            $resultDetails += "시스템 DSN 수: $($systemDSNs.Count)"
+            foreach ($dsn in $systemDSNs) {
+                $resultDetails += "  - $dsn"
+            }
+        }
+
+        # 사용자 DSN 확인
+        $userDsnRegPath = "HKCU:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources"
+        if (Test-Path $userDsnRegPath) {
+            $userDSNs = Get-Item -Path $userDsnRegPath | Select-Object -ExpandProperty Property
+            $resultDetails += "사용자 DSN 수: $($userDSNs.Count)"
+            foreach ($dsn in $userDSNs) {
+                $resultDetails += "  - $dsn"
+            }
         }
     }
-
-    # 사용자 DSN 확인
-    $userDsnRegPath = "HKCU:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources"
-    if (Test-Path $userDsnRegPath) {
-        $userDSNs = Get-Item -Path $userDsnRegPath | Select-Object -ExpandProperty Property
-        $resultDetails += "사용자 DSN 수: $($userDSNs.Count)"
-        foreach ($dsn in $userDSNs) {
-            $resultDetails += "  - $dsn"
-        }
+    catch {
+        $resultDetails += "ODBC 데이터소스 확인 실패: $($_.Exception.Message)"
     }
+
+    $inspection_summary = "ODBC/OLE-DB 데이터소스 확인이 필요합니다.`r`n`r`n"
+    $inspection_summary += "검증 방법:`r`n"
+    $inspection_summary += "1. ODBC 데이터소스 관리자 실행:`r`n"
+    $inspection_summary += "   - odbcad32.exe 실행 (시스템 DSN 탭)`r`n"
+    $inspection_summary += "2. 사용하지 않는 데이터소스 확인`r`n"
+    $inspection_summary += "   - 양호: 필요한 DSN만 존재`r`n"
+    $inspection_summary += "   - 취약: 불필요한 DSN 다수 존재`r`n`r`n"
+    $inspection_summary += "조치 방법:`r`n"
+    $inspection_summary += "- 불필요한 DSN 삭제`r`n"
+    $inspection_summary += "- 사용하지 않는 ODBC 드라이버 제거`r`n`r`n"
+    $inspection_summary += "검증 결과:`r`n"
+    $inspection_summary += ($resultDetails -join "`r`n")
+
+    $commandExecuted = "Get-ChildItem HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC\ Data\ Sources"
+    $command_result = $resultDetails -join "`n"
+
+    $diagnosis_result = "MANUAL"
+    $status = "수동진단"
 }
-catch {
-    $resultDetails += "ODBC 데이터소스 확인 실패: $($_.Exception.Message)"
-}
 
-$inspection_summary = "ODBC/OLE-DB 데이터소스 확인이 필요합니다.`r`n`r`n"
-$inspection_summary += "검증 방법:`r`n"
-$inspection_summary += "1. ODBC 데이터소스 관리자 실행:`r`n"
-$inspection_summary += "   - odbcad32.exe 실행 (시스템 DSN 탭)`r`n"
-$inspection_summary += "2. 사용하지 않는 데이터소스 확인`r`n"
-$inspection_summary += "   - 양호: 필요한 DSN만 존재`r`n"
-$inspection_summary += "   - 취약: 불필요한 DSN 다수 존재`r`n`r`n"
-$inspection_summary += "조치 방법:`r`n"
-$inspection_summary += "- 불필요한 DSN 삭제`r`n"
-$inspection_summary += "- 사용하지 않는 ODBC 드라이버 제거`r`n`r`n"
-$inspection_summary += "검증 결과:`r`n"
-$inspection_summary += ($resultDetails -join "`r`n")
-
-$commandExecuted = "Get-ChildItem HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC\ Data\ Sources"
-$command_result = $resultDetails -join "`n"
-
-$diagnosis_result = "MANUAL"
-$status = "수동진단"
-
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

@@ -14,12 +14,16 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([switch]$PrintEvidenceSql)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-25'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-25"
@@ -48,44 +52,35 @@ $commandExecuted = "Get-Service (SQL Server Database Engine)"
 $versionQuery = "SELECT SERVERPROPERTY('productversion') AS ProductVersion, SERVERPROPERTY('productlevel') AS ProductLevel, SERVERPROPERTY('edition') AS Edition;"
 
 try {
-    $services = @(Get-Service -ErrorAction Stop | Where-Object {
-        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
-    } | Select-Object -First 2)
-    if ($services.Count -eq 1 -and $env:COMPUTERNAME) {
-        $serverName = $env:COMPUTERNAME
-        if ($services[0].Name -like 'MSSQL$*') {
-            $serverName += '\' + $services[0].Name.Substring(6)
-        }
-        $inspection_summary = "SQL Server에 연결하거나 실행 빌드를 조회할 수 없습니다."
-        Import-Module SqlServer -ErrorAction SilentlyContinue
-        $commandExecuted = $versionQuery
-        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $versionQuery -ErrorAction Stop)
-        if ($rows.Count -eq 1 -and "$($rows[0].ProductVersion)" -match '\A[0-9]+(\.[0-9]+){3}\z') {
-            $command_result = @(
-                "SQL Server 버전: $($rows[0].ProductVersion)"
-                "에디션: $($rows[0].Edition)"
-                "업데이트 레벨: $($rows[0].ProductLevel)"
-            ) -join "`n"
-            $approvedBuild = $env:CIIP_MSSQL_APPROVED_BUILD
-            $inspection_summary = "Microsoft 보안 권고를 검토하고 대상 인스턴스의 기관 승인 빌드를 CIIP_MSSQL_APPROVED_BUILD에 지정하세요."
-            if ($approvedBuild -match '\A[0-9]+(\.[0-9]+){3}\z') {
-                $command_result += "`n기관 승인 빌드: $approvedBuild"
-                if ([string]$rows[0].ProductVersion -ceq $approvedBuild) {
-                    $diagnosis_result = "GOOD"
-                    $status = "양호"
-                    $inspection_summary = "실행 빌드가 기관의 승인 빌드와 일치합니다."
-                } else {
-                    $diagnosis_result = "VULNERABLE"
-                    $status = "취약"
-                    $inspection_summary = "실행 빌드가 이 인스턴스에 지정된 기관의 승인 빌드와 일치하지 않습니다."
-                }
+    $inspection_summary = "SQL Server에 연결하거나 실행 빌드를 조회할 수 없습니다."
+    $commandExecuted = $versionQuery
+    $rows = @(Get-CiipMssqlRows $ITEM_ID "master" $versionQuery)
+    if ($rows.Count -eq 1 -and "$($rows[0].ProductVersion)" -match '\A[0-9]+(\.[0-9]+){3}\z') {
+        $command_result = @(
+            "SQL Server 버전: $($rows[0].ProductVersion)"
+            if ($rows[0].Edition) { "에디션: $($rows[0].Edition)" }
+            if ($rows[0].ProductLevel) { "업데이트 레벨: $($rows[0].ProductLevel)" }
+        ) -join "`n"
+        $approval = Get-CiipMssqlPolicy $ITEM_ID 'APPROVED_BUILD'
+        $approvedBuild = if ($approval -and $approval.Lines.Count -eq 1) { $approval.Lines[0] }
+        $inspection_summary = "Microsoft 보안 권고를 검토하고 대상 인스턴스의 기관 승인 빌드를 CIIP_MSSQL_APPROVED_BUILD에 지정하세요."
+        if ($approvedBuild -match '\A[0-9]+(\.[0-9]+){3}\z') {
+            $command_result += "`n기관 승인 빌드: $approvedBuild"
+            if ([string]$rows[0].ProductVersion -ceq $approvedBuild) {
+                $diagnosis_result = "GOOD"
+                $status = "양호"
+                $inspection_summary = "실행 빌드가 기관의 승인 빌드와 일치합니다."
+            } else {
+                $diagnosis_result = "VULNERABLE"
+                $status = "취약"
+                $inspection_summary = "실행 빌드가 이 인스턴스에 지정된 기관의 승인 빌드와 일치하지 않습니다."
             }
         }
     }
 }
 catch { }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

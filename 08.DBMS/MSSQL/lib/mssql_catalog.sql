@@ -1,0 +1,213 @@
+-- BEGIN HEADER
+SET NOCOUNT ON;
+SELECT 'CIIP:MSSQL:{CODE}:BEGIN';
+SELECT CONCAT('CIIP:MSSQL:HOST:', CONVERT(nvarchar(128), SERVERPROPERTY('MachineName')), ':END');
+SELECT CONCAT('CIIP:MSSQL:ADDRESS:', CONVERT(varchar(48), CONNECTIONPROPERTY('local_net_address')), ':END');
+SELECT CONCAT('CIIP:MSSQL:PORT:', CONVERT(varchar(5), CONNECTIONPROPERTY('local_tcp_port')), ':END');
+SELECT CONCAT('CIIP:MSSQL:DATABASE:', CONVERT(varchar(512), CONVERT(varbinary(256), DB_NAME()), 2), ':END');
+-- END HEADER
+
+-- BEGIN D01
+SELECT 'CIIP:D01:' +
+        CASE WHEN is_disabled = 1 THEN 'DISABLED'
+             WHEN is_policy_checked = 0 THEN 'ACTIVE_POLICY_OFF'
+             ELSE 'ACTIVE' END + ':END'
+        FROM sys.sql_logins WHERE principal_id = 1 AND sid = 0x01;
+-- END D01
+
+-- BEGIN D02
+IF IS_SRVROLEMEMBER('sysadmin') = 1 BEGIN
+        WITH accounts AS (
+            SELECT name FROM sys.server_principals
+            WHERE type IN ('S','U','G','E','X') AND is_disabled = 0
+              AND name NOT IN ('##MS_PolicyEventProcessingLogin##','##MS_PolicyTsqlExecutionLogin##')
+        )
+        SELECT CONCAT('CIIP:D02:COUNT:', COUNT(*), ':END') FROM accounts
+        UNION ALL
+        SELECT CONCAT('CIIP:D02:ACCOUNT:', name, ':END') FROM accounts
+        WHERE name NOT LIKE '%' + CHAR(10) + '%' AND name NOT LIKE '%' + CHAR(13) + '%';
+    END;
+-- END D02
+
+-- BEGIN D03
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D03:', COUNT(*), ':',
+            COUNT(CASE WHEN is_policy_checked = 0 THEN 1 END), ':',
+            COUNT(CASE WHEN is_expiration_checked = 0 THEN 1 END), ':END')
+        FROM sys.sql_logins WHERE is_disabled = 0;
+-- END D03
+
+-- BEGIN D04
+IF IS_SRVROLEMEMBER('sysadmin') = 1 BEGIN
+        WITH seeds AS (
+            SELECT m.member_principal_id AS id, CAST('ROLE:sysadmin' AS varchar(32)) AS kind
+            FROM sys.server_role_members m
+            JOIN sys.server_principals r ON r.principal_id = m.role_principal_id
+            WHERE r.name = 'sysadmin' AND r.type = 'R'
+            UNION
+            SELECT grantee_principal_id, CAST('SYSTEM:CONTROL SERVER' AS varchar(32))
+            FROM sys.server_permissions
+            WHERE class = 100 AND permission_name = 'CONTROL SERVER' AND state IN ('G', 'W')
+        ), members AS (
+            SELECT id, kind FROM seeds
+            UNION ALL
+            SELECT m.member_principal_id, parent.kind FROM sys.server_role_members m
+            JOIN members parent ON parent.id = m.role_principal_id
+        ), grants AS (
+            SELECT DISTINCT p.name, m.kind FROM members m
+            JOIN sys.server_principals p ON p.principal_id = m.id
+        )
+        SELECT CONCAT('CIIP:D04:COUNT:', COUNT(*), ':END') FROM grants
+        UNION ALL
+        SELECT CONCAT('CIIP:D04:GRANT:', name, '|', kind, ':END') FROM grants
+        WHERE name NOT LIKE '%' + CHAR(10) + '%' AND name NOT LIKE '%' + CHAR(13) + '%';
+    END;
+-- END D04
+
+-- BEGIN D05
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D05:', COUNT(*), ':',
+               COUNT(CASE WHEN is_policy_checked = 0 THEN 1 END), ':END')
+        FROM sys.sql_logins WHERE is_disabled = 0;
+-- END D05
+
+-- BEGIN D08
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D08:', COUNT(*), ':',
+            COUNT(CASE WHEN SUBSTRING(password_hash,1,1) IN (0x02,0x03) THEN 1 END), ':',
+            COUNT(CASE WHEN SUBSTRING(password_hash,1,1) = 0x01 THEN 1 END), ':END')
+        FROM sys.sql_logins WHERE is_disabled = 0;
+-- END D08
+
+-- BEGIN D09
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D09:', COUNT(*), ':',
+               COUNT(CASE WHEN is_policy_checked = 0 THEN 1 END), ':END')
+        FROM sys.sql_logins WHERE is_disabled = 0;
+-- END D09
+
+-- BEGIN D10
+SELECT CONCAT('CIIP:D10:', COUNT(*), ':',
+        COUNT(CASE WHEN ip_address IN ('0.0.0.0', '::') THEN 1 END), ':END')
+        FROM sys.dm_tcp_listener_states WHERE type = 0 AND state = 0;
+-- END D10
+
+-- BEGIN D11
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D11:', COUNT(*), ':',
+            COUNT(CASE WHEN principal.name IN ('public', 'guest') THEN 1 END), ':END')
+        FROM sys.database_permissions AS permission
+        JOIN sys.database_principals AS principal
+            ON principal.principal_id = permission.grantee_principal_id
+        JOIN sys.system_objects AS object
+            ON object.object_id = permission.major_id
+        WHERE permission.class = 1 AND permission.state IN ('G', 'W')
+            AND permission.permission_name IN ('SELECT', 'EXECUTE')
+            AND object.schema_id = SCHEMA_ID('sys');
+-- END D11
+
+-- BEGIN D16
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D16:', CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly')),
+            ':', is_disabled, ':', is_policy_checked, ':END')
+        FROM sys.sql_logins WHERE principal_id = 1 AND sid = 0x01;
+-- END D16
+
+-- BEGIN D17
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D17:',
+            COUNT(CASE WHEN permission_name = 'VIEW SERVER SECURITY AUDIT' THEN 1 END), ':',
+            COUNT(CASE WHEN permission_name = 'CONTROL SERVER' THEN 1 END), ':',
+            COUNT(CASE WHEN permission_name = 'ALTER ANY SERVER AUDIT' THEN 1 END), ':',
+            COUNT(CASE WHEN principal.type = 'R' THEN 1 END), ':END')
+        FROM sys.server_permissions AS permission
+        JOIN sys.server_principals AS principal ON principal.principal_id = permission.grantee_principal_id
+        WHERE permission.class = 100 AND permission.state IN ('G','W')
+          AND permission.permission_name IN ('VIEW SERVER SECURITY AUDIT', 'CONTROL SERVER', 'ALTER ANY SERVER AUDIT');
+-- END D17
+
+-- BEGIN D18
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D18:',
+            COUNT(CASE WHEN permission.class = 1 AND object.is_ms_shipped = 0 THEN 1 END), ':',
+            COUNT(CASE WHEN permission.class = 3 THEN 1 END), ':',
+            COUNT(CASE WHEN permission.class = 0 AND permission.permission_name <> 'CONNECT' THEN 1 END),
+            ':END')
+        FROM sys.database_permissions AS permission
+        LEFT JOIN sys.objects AS object ON permission.class = 1 AND object.object_id = permission.major_id
+        WHERE permission.class IN (0,1,3) AND permission.state IN ('G','W')
+            AND permission.grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public');
+-- END D18
+
+-- BEGIN D20
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D20:', COUNT(*), ':',
+            COUNT(CASE WHEN COALESCE(object.principal_id, schema_owner.principal_id)
+                            <> DATABASE_PRINCIPAL_ID(N'dbo') THEN 1 END), ':END')
+        FROM sys.objects AS object
+        JOIN sys.schemas AS schema_owner ON schema_owner.schema_id = object.schema_id
+        WHERE object.is_ms_shipped = 0;
+-- END D20
+
+-- BEGIN D21
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D21:',
+            (SELECT COUNT(*) FROM sys.server_permissions AS permission
+             JOIN sys.server_principals AS grantee
+                ON grantee.principal_id = permission.grantee_principal_id
+             WHERE permission.state = 'W' AND grantee.type <> 'R'), ':',
+            (SELECT COUNT(*) FROM sys.database_permissions AS permission
+             JOIN sys.database_principals AS grantee
+                ON grantee.principal_id = permission.grantee_principal_id
+             WHERE permission.state = 'W' AND grantee.type <> 'R'), ':END');
+-- END D21
+
+-- BEGIN D23
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D23:', CONVERT(int, value_in_use), ':',
+            CASE WHEN EXISTS (
+                SELECT 1 FROM sys.database_permissions
+                WHERE class = 1 AND major_id = OBJECT_ID(N'sys.xp_cmdshell')
+                    AND grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public')
+                    AND permission_name = 'EXECUTE' AND state IN ('G','W')
+            ) THEN 1 ELSE 0 END, ':END')
+        FROM sys.configurations WHERE name = 'xp_cmdshell';
+-- END D23
+
+-- BEGIN D24
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        WITH registry AS (
+            SELECT object_id FROM sys.system_objects
+            WHERE type = 'X' AND (name LIKE 'xp[_]reg%' OR name LIKE 'xp[_]instance[_]reg%')
+        )
+        SELECT CONCAT('CIIP:D24:', (SELECT COUNT(*) FROM registry), ':', COUNT(*), ':END')
+        FROM registry
+        JOIN sys.database_permissions AS permission ON permission.major_id = registry.object_id
+        WHERE permission.class = 1 AND permission.permission_name = 'EXECUTE'
+            AND permission.state IN ('G','W') AND permission.grantee_principal_id IN
+            (DATABASE_PRINCIPAL_ID(N'guest'), DATABASE_PRINCIPAL_ID(N'public'));
+-- END D24
+
+-- BEGIN D25
+SELECT CONCAT('CIIP:D25:', CONVERT(varchar(128), SERVERPROPERTY('ProductVersion')), ':END');
+-- END D25
+
+-- BEGIN D26
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D26:', COUNT(*), ':',
+            COUNT(CASE WHEN audit.is_state_enabled = 1 THEN 1 END), ':',
+            COUNT(CASE WHEN audit.is_state_enabled = 1 AND runtime.status = 1 THEN 1 END),
+            ':', (SELECT COUNT(*) FROM sys.server_audit_specifications AS spec
+                JOIN sys.server_audits AS target ON target.audit_guid = spec.audit_guid
+                JOIN sys.dm_server_audit_status AS active ON active.audit_id = target.audit_id
+                WHERE spec.is_state_enabled = 1 AND target.is_state_enabled = 1 AND active.status = 1),
+            ':', (SELECT COUNT(*) FROM sys.database_audit_specifications AS spec
+                JOIN sys.server_audits AS target ON target.audit_guid = spec.audit_guid
+                JOIN sys.dm_server_audit_status AS active ON active.audit_id = target.audit_id
+                WHERE spec.is_state_enabled = 1 AND target.is_state_enabled = 1 AND active.status = 1),
+            ':', COUNT(CASE WHEN audit.is_state_enabled = 1 AND runtime.status = 1
+                AND audit.predicate IS NOT NULL THEN 1 END),
+            ':END')
+        FROM sys.server_audits AS audit
+        LEFT JOIN sys.dm_server_audit_status AS runtime ON runtime.audit_id = audit.audit_id;
+-- END D26

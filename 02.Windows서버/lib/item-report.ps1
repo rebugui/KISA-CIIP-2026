@@ -3,6 +3,8 @@
 $OutputEncoding = [System.Text.Encoding]::UTF8
 # 결과 디렉토리 기본 경로
 $SCRIPT:RESULT_DIR_BASE = "results"
+$SCRIPT:CiipReportTarget = $null
+$SCRIPT:CiipHistoryDirectory = "results"
 $SCRIPT:DATE_SUFFIX = (Get-Date).ToString("yyyyMMdd")
 $SCRIPT:TIMESTAMP = (Get-Date).ToString("yyyyMMdd_HHmmss")
 
@@ -22,7 +24,7 @@ function Test-RunallMode {
 
 function Get-PreviousInspectionId {
     param([string]$Directory, [string]$ItemId, [string]$Hostname)
-    $resultDir = Join-Path $Directory 'results'
+    $resultDir = Join-Path $Directory $CiipHistoryDirectory
     if (-not (Test-Path -LiteralPath $resultDir)) { return }
     $files = Get-ChildItem -LiteralPath $resultDir -Recurse -File -Filter '*.json' |
         Sort-Object LastWriteTimeUtc, Name -Descending
@@ -33,6 +35,7 @@ function Get-PreviousInspectionId {
             $records = if ($report.items) { $report.items } else { $report }
             foreach ($record in $records) {
                 if ($record.item_id -ne $ItemId -or $record.final_result -notin @('GOOD','VULNERABLE','MANUAL','N/A')) { continue }
+                if ($CiipReportTarget -and $record.report_target -cne $CiipReportTarget) { continue }
                 if ($record.inspection_id) { return $record.inspection_id }
                 return "legacy:$($file.Name):$ItemId"
             }
@@ -104,6 +107,7 @@ function Generate-JsonContent {
         hostname = (Get-Hostname)
     }
 
+    if ($CiipReportTarget) { $json.report_target = $CiipReportTarget }
     return ($json | ConvertTo-Json -Depth 5)
 }
 
@@ -238,6 +242,7 @@ function Save-TextResult {
 
     # 파일 저장
     $txtLines += "점검 ID: $inspectionId"
+    if ($CiipReportTarget) { $txtLines += "점검 대상: $CiipReportTarget" }
     $txtLines += "직전 점검 ID: $previousInspectionId"
     $txtLines += "담당자 진술: $operatorStatement"
     $txtLines | Out-File -FilePath $paths.TxtPath -Encoding UTF8 -NoClobber -ErrorAction Stop
@@ -263,7 +268,10 @@ function Save-DualResult {
     )
 
     $inspectionId = [guid]::NewGuid().ToString("N")
-    $previousInspectionId = Get-PreviousInspectionId $ScriptDir $ItemId (Get-Hostname)
+    $previousInspectionId = $null
+    $previous = Get-PreviousInspectionId $ScriptDir $ItemId (Get-Hostname)
+    # Windows PowerShell 5.1 serializes the no-output sentinel as an empty JSON object.
+    if (![string]::IsNullOrEmpty([string]$previous)) { $previousInspectionId = [string]$previous }
     $operatorStatement = ""
     if ($FinalResult -eq "MANUAL" -and -not (Test-RunallMode)) {
         $operatorStatement = Read-OperatorStatement $ItemId $InspectionSummary

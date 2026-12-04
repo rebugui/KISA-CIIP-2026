@@ -15,7 +15,8 @@
 # ============================================================================
 
 param(
-    [string]$Database = $env:CIIP_MSSQL_DATABASE
+    [string]$Database = $env:CIIP_MSSQL_DATABASE,
+    [switch]$PrintEvidenceSql
 )
 
 if ([string]::IsNullOrWhiteSpace($Database)) {
@@ -26,8 +27,10 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-20'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport $Database
 
 # Parameters
 $ITEM_ID = "D-20"
@@ -55,54 +58,6 @@ $inspection_summary = ""
 $command_result = ""
 $commandExecuted = ""
 
-# SQL Server 모듈 로드
-try {
-    Import-Module SqlServer -ErrorAction SilentlyContinue
-}
-catch {
-    # SqlServer 모듈이 없으면 sqlcmd 사용
-}
-
-# SQL Server 서비스 확인
-$engineServices = @()
-try {
-    $engineServices = @(Get-Service -ErrorAction Stop | Where-Object {
-        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
-    } | Select-Object -First 2)
-}
-catch { }
-
-if ($engineServices.Count -ne 1 -or -not $env:COMPUTERNAME) {
-    $diagnosis_result = "MANUAL"
-    $status = "수동진단"
-    $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
-    $command_result = "SQL Server 엔진 서비스 확인 필요"
-    $commandExecuted = "Get-Service (SQL Server Database Engine)"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결
-$serverName = $env:COMPUTERNAME
-if ($engineServices[0].Name -like 'MSSQL$*') {
-    $serverName += '\' + $engineServices[0].Name.Substring(6)
-}
 $ownerQuery = @"
 IF IS_SRVROLEMEMBER('sysadmin') <> 1 OR IS_SRVROLEMEMBER('sysadmin') IS NULL
     THROW 50001, 'Catalog visibility requires sysadmin', 1;
@@ -120,17 +75,21 @@ ORDER BY schema_name, object_name;
 $commandExecuted = "read-only SQL Server object ownership inventory"
 $inspection_summary = "선택한 데이터베이스($Database)의 개체 소유자를 조회할 수 없습니다."
 try {
-    $owners = @(Invoke-Sqlcmd -ServerInstance $serverName -Database $Database -Query $ownerQuery -ErrorAction Stop)
-    $resultDetails = @("비-dbo 소유자 객체 수: $($owners.Count)")
-    foreach ($owner in $owners) {
-        $resultDetails += "  - $($owner.schema_name).$($owner.object_name): 소유자=$($owner.owner)"
+    $owners = @(Get-CiipMssqlRows $ITEM_ID $Database $ownerQuery)
+    if ($owners.Count -eq 1 -and $null -ne $owners[0].CatalogTotal) {
+        $command_result = "사용자 개체 $($owners[0].CatalogTotal)개, 실효 소유자가 dbo 이외인 개체 $($owners[0].NonDbo)개"
+    } else {
+        $resultDetails = @("비-dbo 소유자 객체 수: $($owners.Count)")
+        foreach ($owner in $owners) {
+            $resultDetails += "  - $($owner.schema_name).$($owner.object_name): 소유자=$($owner.owner)"
+        }
+        $command_result = $resultDetails -join "`n"
     }
-    $command_result = $resultDetails -join "`n"
     $inspection_summary = "선택한 데이터베이스($Database)의 개체 및 스키마 실효 소유자를 승인 목록과 대조하세요."
 }
 catch { }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

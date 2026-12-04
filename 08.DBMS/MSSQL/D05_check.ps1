@@ -14,13 +14,41 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([switch]$PrintEvidenceSql)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
-. (Join-Path $LIB_DIR "mssql_login_inventory.ps1")
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-05'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
+
+function Get-MssqlLoginPolicyCounts {
+    $policyQuery = @"
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+    SELECT COUNT_BIG(*) AS Total,
+           COUNT_BIG(CASE WHEN is_policy_checked = 0 THEN 1 END) AS PolicyOff,
+           COUNT_BIG(CASE WHEN is_expiration_checked = 0 THEN 1 END) AS ExpiryOff
+    FROM sys.sql_logins WHERE is_disabled = 0;
+"@
+
+    $rows = @(Get-CiipMssqlRows $ITEM_ID master $policyQuery)
+    if ($rows.Count -ne 1) {
+        throw "SQL Server login policy inventory is incomplete."
+    }
+    $row = $rows[0]
+    $counts = @($row.Total, $row.PolicyOff)
+    if (@($counts | Where-Object { "$_" -cnotmatch '\A[0-9]{1,9}\z' }).Count -gt 0) {
+        throw "Invalid SQL Server login policy counts."
+    }
+    $total, $policyOff = $counts | ForEach-Object { [int]$_ }
+    if ($policyOff -gt $total) {
+        throw "Inconsistent SQL Server login policy counts."
+    }
+    return @{ Total = $total; PolicyOff = $policyOff }
+}
 
 # Parameters
 $ITEM_ID = "D-05"
@@ -63,7 +91,7 @@ catch {
     $inspection_summary = "대상 인스턴스의 전체 활성 SQL 로그인 정책을 확인할 수 없습니다."
 }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

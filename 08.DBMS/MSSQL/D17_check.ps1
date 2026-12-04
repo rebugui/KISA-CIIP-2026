@@ -14,12 +14,16 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([switch]$PrintEvidenceSql)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-17'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-17"
@@ -62,32 +66,23 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 "@
 
 try {
-    $services = @(Get-Service -ErrorAction Stop | Where-Object {
-        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
-    } | Select-Object -First 2)
-    if ($services.Count -eq 1 -and $env:COMPUTERNAME) {
-        $serverName = $env:COMPUTERNAME
-        if ($services[0].Name -like 'MSSQL$*') {
-            $serverName += '\' + $services[0].Name.Substring(6)
-        }
-        $inspection_summary = "대상 인스턴스의 감사 관련 서버 권한을 조회할 수 없습니다."
-        Import-Module SqlServer -ErrorAction SilentlyContinue
-        $commandExecuted = "read-only SQL Server audit permission inventory"
-        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database "master" -Query $auditQuery -ErrorAction Stop)
-        if ($rows.Count -eq 1) {
-            $row = $rows[0]
-            $counts = @($row.AuditReaders, $row.ServerControllers, $row.AuditEditors, $row.RoleGrants, $row.EnabledAudits)
-            if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0 -and
-                [long]$row.RoleGrants -le ([long]$row.AuditReaders + [long]$row.ServerControllers + [long]$row.AuditEditors)) {
-                $command_result = "VIEW SERVER SECURITY AUDIT $($row.AuditReaders)건, CONTROL SERVER $($row.ServerControllers)건, ALTER ANY SERVER AUDIT $($row.AuditEditors)건 (서버 역할에 부여 $($row.RoleGrants)건 포함), 활성 감사 $($row.EnabledAudits)개"
-                $inspection_summary = "감사 권한의 직접 부여와 역할 상속, 감사 사양 및 저장소 접근을 승인 목록과 대조하세요."
-            }
+    $inspection_summary = "대상 인스턴스의 감사 관련 서버 권한을 조회할 수 없습니다."
+    $commandExecuted = "read-only SQL Server audit permission inventory"
+    $rows = @(Get-CiipMssqlRows $ITEM_ID "master" $auditQuery)
+    if ($rows.Count -eq 1) {
+        $row = $rows[0]
+        $counts = @($row.AuditReaders, $row.ServerControllers, $row.AuditEditors, $row.RoleGrants)
+        if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0 -and
+            [long]$row.RoleGrants -le ([long]$row.AuditReaders + [long]$row.ServerControllers + [long]$row.AuditEditors)) {
+            $command_result = "VIEW SERVER SECURITY AUDIT $($row.AuditReaders)건, CONTROL SERVER $($row.ServerControllers)건, ALTER ANY SERVER AUDIT $($row.AuditEditors)건 (서버 역할에 부여 $($row.RoleGrants)건 포함)"
+            if ($null -ne $row.EnabledAudits -and "$($row.EnabledAudits)" -match '^\d{1,9}$') { $command_result += ", 활성 감사 $($row.EnabledAudits)개" }
+            $inspection_summary = "감사 권한의 직접 부여와 역할 상속, 감사 사양 및 저장소 접근을 승인 목록과 대조하세요."
         }
     }
 }
 catch { }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

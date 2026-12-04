@@ -15,7 +15,8 @@
 # ============================================================================
 
 param(
-    [string]$Database = $env:CIIP_MSSQL_DATABASE
+    [string]$Database = $env:CIIP_MSSQL_DATABASE,
+    [switch]$PrintEvidenceSql
 )
 
 if ([string]::IsNullOrWhiteSpace($Database)) {
@@ -26,8 +27,10 @@ $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-21'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport $Database
 
 # Parameters
 $ITEM_ID = "D-21"
@@ -55,54 +58,6 @@ $inspection_summary = ""
 $command_result = ""
 $commandExecuted = ""
 
-# SQL Server 모듈 로드
-try {
-    Import-Module SqlServer -ErrorAction SilentlyContinue
-}
-catch {
-    # SqlServer 모듈이 없으면 sqlcmd 사용
-}
-
-# SQL Server 서비스 확인
-$engineServices = @()
-try {
-    $engineServices = @(Get-Service -ErrorAction Stop | Where-Object {
-        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
-    } | Select-Object -First 2)
-}
-catch { }
-
-if ($engineServices.Count -ne 1 -or -not $env:COMPUTERNAME) {
-    $diagnosis_result = "MANUAL"
-    $status = "수동진단"
-    $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
-    $command_result = "SQL Server 엔진 서비스 확인 필요"
-    $commandExecuted = "Get-Service (SQL Server Database Engine)"
-
-    Save-DualResult -ItemId $ITEM_ID `
-        -ItemName $ITEM_NAME `
-        -Status $status `
-        -FinalResult $diagnosis_result `
-        -InspectionSummary $inspection_summary `
-        -CommandResult $command_result `
-        -CommandExecuted $commandExecuted `
-        -GuidelinePurpose $purpose `
-        -GuidelineThreat $threat `
-        -GuidelineCriteriaGood $criteria_good `
-        -GuidelineCriteriaBad $criteria_bad `
-        -GuidelineRemediation $remediation `
-        -ScriptDir $SCRIPT_DIR
-
-    Write-Host ""
-    Write-Host "진단 완료: $ITEM_ID ($diagnosis_result)"
-    exit 0
-}
-
-# SQL Server 연결
-$serverName = $env:COMPUTERNAME
-if ($engineServices[0].Name -like 'MSSQL$*') {
-    $serverName += '\' + $engineServices[0].Name.Substring(6)
-}
 $grantQuery = @"
 IF IS_SRVROLEMEMBER('sysadmin') = 1
     SELECT
@@ -117,7 +72,7 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 $commandExecuted = "read-only SQL Server server and selected database delegation grants"
 $inspection_summary = "SQL Server의 서버 및 선택한 데이터베이스($Database) 권한 위임 설정을 조회할 수 없습니다."
 try {
-    $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database $Database -Query $grantQuery -ErrorAction Stop)
+    $rows = @(Get-CiipMssqlRows $ITEM_ID $Database $grantQuery)
     if ($rows.Count -eq 1) {
         $row = $rows[0]
         $counts = "$($row.ServerGrants):$($row.DatabaseGrants)"
@@ -129,7 +84,7 @@ try {
 }
 catch { }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

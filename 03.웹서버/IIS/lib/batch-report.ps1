@@ -37,7 +37,7 @@ function Initialize-RunallTextFile {
     $hostname = Get-Hostname
     $timestamp = if ([string]::IsNullOrWhiteSpace($RunTimestamp)) { Get-Date -Format "yyyyMMdd_HHmmss" } else { $RunTimestamp }
     $dateSuffix = if ($timestamp -match '^([0-9]{8})(?:_|$)') { $Matches[1] } else { Get-Date -Format "yyyyMMdd" }
-    $resultDir = Join-Path $ScriptDir "results\$dateSuffix"
+    $resultDir = Join-Path $ScriptDir "$RESULT_DIR_BASE\$dateSuffix"
 
     # 결과 디렉토리 생성
     if (-not (Test-Path $resultDir)) {
@@ -150,6 +150,7 @@ ${commandResult}
 ============================================================
 "@
 
+        if ($json.report_target) { $content += "`n점검 대상: $($json.report_target)" }
         Add-Content -Path $TxtFile -Value $content -Encoding UTF8
     }
     catch {
@@ -239,7 +240,7 @@ function New-RunallAggregatedResults {
     $hostname = Get-Hostname
     $timestamp = if ([string]::IsNullOrWhiteSpace($RunTimestamp)) { Get-Date -Format "yyyyMMdd_HHmmss" } else { $RunTimestamp }
     $dateSuffix = if ($timestamp -match '^([0-9]{8})(?:_|$)') { $Matches[1] } else { Get-Date -Format "yyyyMMdd" }
-    $resultDir = Join-Path $ScriptDir "results\$dateSuffix"
+    $resultDir = Join-Path $ScriptDir "$RESULT_DIR_BASE\$dateSuffix"
 
     # 결과 디렉토리 생성
     if (-not (Test-Path $resultDir)) {

@@ -14,12 +14,19 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param(
+    [string]$Database = $env:CIIP_MSSQL_DATABASE,
+    [switch]$PrintEvidenceSql
+)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-18'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport $Database
 
 # Parameters
 $ITEM_ID = "D-18"
@@ -40,10 +47,7 @@ $criteria_good = 'DBA 계정의 Role이 Public으로 설정되지 않은 경우'
 $criteria_bad = 'DBA 계정의 Role이 Public으로 설정된 경우'
 $remediation = 'DBA 계정의 Role 설정에서 Public 그룹 권한 취소'
 
-$database = 'master'
-if ($args.Count -gt 0 -and $args[0]) {
-    $database = [string]$args[0]
-}
+if ([string]::IsNullOrWhiteSpace($Database)) { $Database = 'master' }
 $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
 $commandExecuted = "Get-Service (SQL Server Database Engine)"
@@ -61,31 +65,21 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 "@
 
 try {
-    $services = @(Get-Service -ErrorAction Stop | Where-Object {
-        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
-    } | Select-Object -First 2)
-    if ($services.Count -eq 1 -and $env:COMPUTERNAME) {
-        $serverName = $env:COMPUTERNAME
-        if ($services[0].Name -like 'MSSQL$*') {
-            $serverName += '\' + $services[0].Name.Substring(6)
-        }
-        $inspection_summary = "선택한 데이터베이스에서 public의 개체 권한을 조회할 수 없습니다."
-        Import-Module SqlServer -ErrorAction SilentlyContinue
-        $commandExecuted = "read-only SQL Server public grants by scope"
-        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database $database -Query $query -ErrorAction Stop)
-        if ($rows.Count -eq 1) {
-            $row = $rows[0]
-            $counts = @($row.ObjectGrants, $row.SchemaGrants, $row.DatabaseGrants)
-            if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0) {
-                $command_result = "public 직접 부여 사용자 개체·열 $($row.ObjectGrants)건, 스키마 $($row.SchemaGrants)건, 데이터베이스(CONNECT 제외) $($row.DatabaseGrants)건"
-                $inspection_summary = "선택한 데이터베이스($database)의 public 권한을 기관 승인 목록과 대조하세요. 다른 데이터베이스는 이름을 첫 번째 인수로 전달해 각각 조회하세요."
-            }
+    $inspection_summary = "선택한 데이터베이스에서 public의 개체 권한을 조회할 수 없습니다."
+    $commandExecuted = "read-only SQL Server public grants by scope"
+    $rows = @(Get-CiipMssqlRows $ITEM_ID $database $query)
+    if ($rows.Count -eq 1) {
+        $row = $rows[0]
+        $counts = @($row.ObjectGrants, $row.SchemaGrants, $row.DatabaseGrants)
+        if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0) {
+            $command_result = "public 직접 부여 사용자 개체·열 $($row.ObjectGrants)건, 스키마 $($row.SchemaGrants)건, 데이터베이스(CONNECT 제외) $($row.DatabaseGrants)건"
+            $inspection_summary = "선택한 데이터베이스($database)의 public 권한을 기관 승인 목록과 대조하세요. 다른 데이터베이스는 이름을 첫 번째 인수로 전달해 각각 조회하세요."
         }
     }
 }
 catch { }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status "수동진단" `
     -FinalResult "MANUAL" `

@@ -196,6 +196,20 @@ DB_HOST=db01 DB_PORT=1433 bash D18_check.sh Accounts
 
 자료 요청에 출력 파일의 절대 경로를 입력하거나 전체 결과를 붙여 넣은 다음 한 줄에 `.`을 입력합니다. 사전 수집했다면 `CIIP_MSSQL_CATALOG_D18`에 같은 파일 경로를 지정해도 됩니다. D-02와 D-06은 `CIIP_MSSQL_CATALOG_D02`를 함께 사용합니다. 서버 초기화나 계정·권한 변경이 끝난 뒤 수집하고 변경 이전의 출력은 다시 수집하세요. 점검 주소가 SQL Server가 보고한 호스트명 또는 연결 IP와 일치해야 하며 로컬 루프백은 점검 호스트명으로 대조합니다. DNS 별칭이나 포트 전달로 대상을 확인할 수 없으면 수동진단으로 남습니다. D-02의 승인 로그인처럼 기관 기록이 필요한 항목은 승인 자료도 제출하세요.
 
+**PowerShell에서 DBA 조회 결과를 제출하는 경우**
+
+MSSQL 폴더를 내부 `lib/`와 함께 복사합니다. SQL 조회 항목 19개(D-01~06·08~11·16~18·20·21·23~26)는 Bash와 같은 DBA 제출 형식을 받습니다. 예를 들어 `D18_check.ps1 -PrintEvidenceSql`로 SQL을 출력해 선택한 데이터베이스에서 실행합니다.
+
+```powershell
+$env:DB_HOST = 'db01'
+$env:DB_PORT = '1433'
+.\D18_check.ps1 -PrintEvidenceSql | Set-Content -Encoding UTF8 d18.sql
+sqlcmd -S tcp:db01,1433 -d Accounts -E -b -h -1 -W -w 65535 -i d18.sql -o d18.txt
+.\D18_check.ps1 -Database Accounts
+```
+
+화면에 파일 절대경로를 입력하거나 전체 결과를 붙여 넣고 마침표 한 줄로 마칩니다. 기관 승인 자료는 화면에 표시된 대상과 자료명 표지 두 줄을 포함한 파일로 제출합니다. `run_all.ps1`은 자동 조회를 먼저 마치고 부족한 자료를 요청합니다. D-02·06의 로그인 목록은 한 번만 제출합니다. 선택한 대상이 원격이면 D-07·13·14의 Windows 서비스·ODBC·ACL은 대상 호스트에서 따로 점검합니다.
+
 SQL Server 연결에는 클라이언트가 검증할 수 있는 서버 인증서를 사용합니다. 자체 서명 인증서를 사용하는 격리 로컬 시험에서만 `CIIP_MSSQL_TRUST_SERVER_CERT=1`을 지정하면 스크립트가 `sqlcmd -C`를 사용합니다. 연결 상태는 같은 옵션의 `sqlcmd`에서 `SELECT ORIGINAL_LOGIN();`으로 먼저 확인합니다.
 
 - `D-14`에는 대상 Linux 호스트에서 확인한 주요 파일과 디렉터리의 절대 경로를 전달합니다. Windows 파일 및 레지스트리 ACL은 대상 호스트에서 확인합니다.

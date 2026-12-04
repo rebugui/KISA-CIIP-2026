@@ -14,13 +14,40 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([switch]$PrintEvidenceSql)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
-. (Join-Path $LIB_DIR "mssql_login_inventory.ps1")
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-06'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
+
+function Get-MssqlActiveLoginNames {
+    $inventoryQuery = @"
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+    SELECT name AS AccountName, COUNT_BIG(*) OVER () AS TotalAccounts
+    FROM sys.server_principals
+    WHERE type IN ('S','U','G','E','X') AND is_disabled = 0
+      AND name NOT IN ('##MS_PolicyEventProcessingLogin##','##MS_PolicyTsqlExecutionLogin##');
+"@
+
+    $accounts = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    $rows = @(Get-CiipMssqlRows $ITEM_ID master $inventoryQuery)
+    foreach ($row in $rows) {
+        if ("$($row.TotalAccounts)" -cne "$($rows.Count)" -or
+            $row.AccountName -isnot [string] -or $row.AccountName -cmatch '^[ ]*$|[\x00-\x1f\x7f]' -or
+            -not $accounts.Add($row.AccountName)) {
+            throw "Invalid SQL Server account inventory."
+        }
+    }
+    if ($accounts.Count -eq 0) {
+        throw "SQL Server account inventory is incomplete."
+    }
+    return ,$accounts
+}
 
 # Parameters
 $ITEM_ID = "D-06"
@@ -48,12 +75,17 @@ $command_result = ""
 $commandExecuted = "read-only SQL Server login inventory and account usage review"
 
 try {
-    $usagePath = $env:CIIP_MSSQL_ACCOUNT_USAGE_EVIDENCE
-    if ($usagePath -and (Test-Path -LiteralPath $usagePath -PathType Leaf)) {
+    $accounts = $null
+    if (!($env:CIIP_MSSQL_ACCOUNT_USAGE_EVIDENCE)) {
         $accounts = Get-MssqlActiveLoginNames
+        $command_result = "확인한 활성 계정 $($accounts.Count)개. 기관 자료 ACCOUNT_USAGE_EVIDENCE 필요"
+    }
+    $policy = Get-CiipMssqlPolicy $ITEM_ID 'ACCOUNT_USAGE_EVIDENCE'
+    if ($null -ne $policy) {
+        if (!$accounts) { $accounts = Get-MssqlActiveLoginNames }
         $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $reviewed = $shared = 0
-        foreach ($line in (Get-Content -LiteralPath $usagePath -Encoding UTF8 -ErrorAction Stop)) {
+        foreach ($line in $policy.Lines) {
             $fields = $line.Split([char]9)
             if ($fields.Count -ne 2 -or -not $accounts.Contains($fields[0]) -or
                 -not $seen.Add($fields[0]) -or
@@ -83,7 +115,7 @@ catch {
     $inspection_summary = "대상 인스턴스의 전체 계정 조회 결과 또는 사용 증적을 확인할 수 없습니다."
 }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

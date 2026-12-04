@@ -1,0 +1,251 @@
+﻿# SQL Server catalog evidence shared by the PowerShell item checks.
+$CiipMssqlLibrary = $PSScriptRoot
+$script:CiipMssqlSubmitted = $false
+$script:CiipMssqlEvidenceRejected = $false
+if (!(Get-Variable -Name CiipMssqlReviewState -ErrorAction SilentlyContinue)) { $CiipMssqlReviewState = $null }
+
+function Get-CiipMssqlEvidenceSql([string]$ItemId) {
+    $code = $ItemId.Replace('-', '')
+    if ($code -eq 'D06') { $code = 'D02' }
+    $source = [IO.File]::ReadAllText((Join-Path $CiipMssqlLibrary 'mssql_catalog.sql')).Replace("`r`n", "`n")
+    $header = [regex]::Match($source, '(?ms)^-- BEGIN HEADER\n(.+?)\n-- END HEADER$')
+    $body = [regex]::Match($source, "(?ms)^-- BEGIN $code\n(.+?)\n-- END $code$")
+    if (!$header.Success -or !$body.Success) { throw 'DBA SQL을 찾을 수 없습니다.' }
+    return $header.Groups[1].Value.Replace('{CODE}', $code) + "`n" + $body.Groups[1].Value +
+        "`nSELECT 'CIIP:MSSQL:${code}:END';"
+}
+
+function Get-CiipMssqlTarget {
+    $name = $env:DB_HOST
+    if (!$name) { $name = 'localhost' }
+    $port = $env:DB_PORT
+    if (!$port) { $port = '1433' }
+    if ($name -notmatch '\A[a-z0-9._:\-]+\z' -or $port -notmatch '\A[1-9][0-9]{0,4}\z' -or [int]$port -gt 65535) {
+        throw 'SQL Server 호스트와 포트를 확인하세요.'
+    }
+    return @{ Name = $name; Port = $port }
+}
+
+function Read-CiipMssqlFile([string]$Path) {
+    if (![IO.Path]::IsPathRooted($Path)) { throw '파일의 절대경로가 필요합니다.' }
+    $file = Get-Item -LiteralPath $Path -ErrorAction Stop
+    if ($file -isnot [IO.FileInfo] -or $file.Length -gt 8388608 -or
+        ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '일반 증적 파일이 필요합니다.' }
+    return [IO.File]::ReadAllLines($file.FullName, [Text.UTF8Encoding]::new($false, $true))
+}
+
+function Request-CiipMssqlInput([string]$ItemId, [string]$Field, [string]$Database, [string]$Key, [switch]$Catalog) {
+    if ($CiipMssqlReviewState) {
+        $CiipMssqlReviewState.Needs[$ItemId] = $true
+        if (!$CiipMssqlReviewState.Prompt -or $CiipMssqlReviewState.Eof -or $CiipMssqlReviewState.Asked.ContainsKey($Key)) { return }
+        $CiipMssqlReviewState.Asked[$Key] = $true
+    } elseif (Test-RunallMode) { return }
+    $target = Get-CiipMssqlTarget
+    [Console]::Error.WriteLine("[$ItemId] $($target.Name):$($target.Port) / $Database / $Field")
+    if ($Catalog) {
+        [Console]::Error.WriteLine('같은 대상 DB의 TCP 세션에서 sqlcmd -b -h -1 -W -w 65535로 아래 SQL을 실행하세요.')
+        [Console]::Error.WriteLine((Get-CiipMssqlEvidenceSql $ItemId))
+        [Console]::Error.WriteLine('조회 결과의 절대경로 또는 전체 결과를 입력하세요. 붙여넣기는 한 줄에 . 으로 마칩니다. Enter는 생략합니다.')
+    } else {
+        $format = @{
+            APPROVED_LOGINS='승인된 활성 로그인 이름을 한 줄에 하나씩 기록합니다.'
+            APPROVED_ADMIN_GRANTS='로그인|ROLE:sysadmin 또는 로그인|SYSTEM:CONTROL SERVER 형식으로 한 줄씩 기록합니다.'
+            ACCOUNT_USAGE_EVIDENCE='로그인과 INDIVIDUAL, SHARED, NON_INTERACTIVE, UNKNOWN 중 사용 유형을 탭으로 구분합니다.'
+            APPROVED_BUILD='기관에서 승인한 네 부분의 빌드 번호 한 줄을 기록합니다.'
+        }
+        [Console]::Error.WriteLine($format[$Field])
+        [Console]::Error.WriteLine("같은 대상의 기관 문서 절대경로를 입력하세요. Enter는 생략합니다. 문서의 첫 두 줄은 다음과 같습니다.`nCIIP:TARGET:$($target.Name):$($target.Port):END`nCIIP:FIELD:${Field}:END")
+    }
+    $line = [Console]::ReadLine()
+    if ($null -eq $line -and $CiipMssqlReviewState) { $CiipMssqlReviewState.Eof = $true }
+    if ([string]::IsNullOrWhiteSpace($line)) { return }
+    if ([IO.Path]::IsPathRooted($line)) { return Read-CiipMssqlFile $line }
+    if (!$Catalog) { return }
+    $buffer = [Collections.Generic.List[string]]::new()
+    $size = 0
+    while ($null -ne $line -and $line -cne '.') {
+        $size += [Text.Encoding]::UTF8.GetByteCount($line) + 1
+        if ($size -le 8388608) { $buffer.Add($line) }
+        $line = [Console]::ReadLine()
+    }
+    if ($null -ne $line -and $size -le 8388608) { return $buffer.ToArray() }
+}
+
+function ConvertFrom-CiipMssqlExport([string[]]$Lines, [string]$Code, [string]$Database) {
+    $target = Get-CiipMssqlTarget
+    $data = @($Lines | ForEach-Object { $_.Trim(' ', [char]9) } | Where-Object { $_ -cne '' })
+    if ($data.Count -lt 7 -or $data[0] -cne "CIIP:MSSQL:${Code}:BEGIN" -or $data[-1] -cne "CIIP:MSSQL:${Code}:END" -or
+        $data[1] -cnotmatch '\ACIIP:MSSQL:HOST:([A-Za-z0-9_.-]+):END\z') { throw '카탈로그 표지 또는 호스트 오류' }
+    $machine = $Matches[1]
+    if ($data[2] -cnotmatch '\ACIIP:MSSQL:ADDRESS:([0-9A-Fa-f:.]+):END\z') { throw '카탈로그 주소 오류' }
+    $address = $Matches[1]
+    $matchesTarget = $machine -ieq $target.Name -or $address -ceq $target.Name
+    if ($target.Name -in @('localhost','127.0.0.1','::1')) {
+        $matchesTarget = $machine -ieq [Net.Dns]::GetHostName()
+    }
+    $hex = [BitConverter]::ToString([Text.Encoding]::Unicode.GetBytes($Database)).Replace('-','')
+    if (!$matchesTarget -or $data[3] -cne "CIIP:MSSQL:PORT:$($target.Port):END" -or
+        $data[4] -ine "CIIP:MSSQL:DATABASE:${hex}:END") { throw '카탈로그 대상·포트·DB 불일치' }
+    $rows = @($data[5..($data.Count-2)])
+    if ($Code -in @('D02','D04')) {
+        $kind = if ($Code -eq 'D02') { 'ACCOUNT' } else { 'GRANT' }
+        $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $count = $null
+        foreach ($line in $rows) {
+            if ($line -cmatch "\ACIIP:${Code}:COUNT:([1-9][0-9]{0,8}):END\z" -and $null -eq $count) { $count = [int]$Matches[1]; continue }
+            if ($line -cnotmatch "\ACIIP:${Code}:${kind}:([^\x00-\x1f\x7f]+):END\z" -or !$names.Add($Matches[1])) { throw '목록의 중복 또는 형식 오류' }
+        }
+        if ($null -eq $count -or $names.Count -ne $count) { throw '목록 행 수 불일치' }
+        foreach ($name in $names) {
+            if ($Code -eq 'D02') { [pscustomobject]@{AccountName=$name;TotalAccounts=$count} }
+            else {
+                if ($name -cnotmatch '\A([^|]+)\|(ROLE:(?:sysadmin|securityadmin|serveradmin|setupadmin|processadmin|diskadmin|dbcreator|bulkadmin)|SYSTEM:CONTROL SERVER)\z') { throw '관리자 권한 항목 형식 오류' }
+                [pscustomobject]@{AccountName=$Matches[1];GrantKind=$Matches[2];TotalGrants=$count}
+            }
+        }
+        return
+    }
+    if ($rows.Count -ne 1 -or $rows[0] -cnotmatch "\ACIIP:${Code}:([^\x00-\x1f\x7f]+):END\z") { throw '카탈로그 행 수 또는 항목 오류' }
+    $value = $Matches[1]
+    if ($Code -eq 'D01') {
+        if ($value -cnotin @('DISABLED','ACTIVE','ACTIVE_POLICY_OFF')) { throw '계정 상태 오류' }
+        return [pscustomobject]@{LoginState=$value}
+    }
+    if ($Code -eq 'D25') {
+        if ($value -cnotmatch '\A[0-9]+(?:\.[0-9]+){3}\z') { throw '빌드 형식 오류' }
+        return [pscustomobject]@{ProductVersion=$value}
+    }
+    $columns = @{
+        D03='Total PolicyOff ExpiryOff'; D05='Total PolicyOff'; D08='Total Strong Weak'; D09='Total PolicyOff'
+        D10='Total Wildcard'; D11='Total Broad'; D16='Mode Disabled Policy'
+        D17='AuditReaders ServerControllers AuditEditors RoleGrants'; D18='ObjectGrants SchemaGrants DatabaseGrants'
+        D20='CatalogTotal NonDbo'; D21='ServerGrants DatabaseGrants'; D23='Enabled PublicExecute'
+        D24='Procedures DirectGrants'; D26='Total Enabled Started ServerSpecs DatabaseSpecs Filtered'
+    }
+    if (!$columns.ContainsKey($Code)) { throw '지원하지 않는 DBA 자료' }
+    $names = $columns[$Code].Split(' '); $values = $value.Split(':')
+    if ($values.Count -ne $names.Count) { throw '집계 열 수 불일치' }
+    $row = [ordered]@{}
+    for ($i=0; $i -lt $names.Count; $i++) {
+        if ($values[$i] -cnotmatch '\A[0-9]{1,9}\z') { throw '집계 형식 오류' }
+        if ($Code -in @('D16','D23') -and $values[$i] -cnotmatch '\A[01]\z') { throw '설정 플래그 형식 오류' }
+        $row[$names[$i]] = [int]$values[$i]
+    }
+    if ($Code -eq 'D20' -and $row.NonDbo -gt $row.CatalogTotal) { throw '소유자 집계 오류' }
+    return [pscustomobject]$row
+}
+
+function Get-CiipMssqlLocalInstance {
+    $services = @(Get-Service -ErrorAction Stop | Where-Object {
+        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
+    } | Select-Object -First 2)
+    if ($services.Count -ne 1 -or !$env:COMPUTERNAME) { throw '인스턴스 확인 필요' }
+    if ($services[0].Name -like 'MSSQL$*') { return $env:COMPUTERNAME + '\' + $services[0].Name.Substring(6) }
+    return $env:COMPUTERNAME
+}
+
+function Get-CiipMssqlRows([string]$ItemId, [string]$Database, [string]$Query) {
+    $target = Get-CiipMssqlTarget
+    $code = $ItemId.Replace('-',''); if ($code -eq 'D06') { $code='D02' }
+    $key = "catalog/$($target.Name):$($target.Port)/$Database/$code"
+    if ($CiipMssqlReviewState -and $CiipMssqlReviewState.Cache.ContainsKey($key)) {
+        $script:CiipMssqlSubmitted = $CiipMssqlReviewState.Submitted.ContainsKey($key)
+        return $CiipMssqlReviewState.Cache[$key]
+    }
+    $nativeSucceeded = $false
+    try {
+        if ($CiipMssqlReviewState) {
+            if ($CiipMssqlReviewState.Attempted.ContainsKey($key)) { throw '직전 자동 조회 결과가 없습니다.' }
+            $CiipMssqlReviewState.Attempted[$key] = $true
+        }
+        if ($env:DB_HOST -or $env:DB_PORT) { $server = "tcp:$($target.Name),$($target.Port)" }
+        else { $server = Get-CiipMssqlLocalInstance }
+        Import-Module SqlServer -ErrorAction SilentlyContinue
+        $rows = @(Invoke-Sqlcmd -ServerInstance $server -Database $Database -Query $Query -ConnectionTimeout 5 -QueryTimeout 15 -ErrorAction Stop)
+        $nativeSucceeded = $true
+    } catch { $rows = @() }
+    if (!$rows.Count -and !($nativeSucceeded -and $code -eq 'D20')) {
+        $field = "CATALOG_$code"
+        $path = [Environment]::GetEnvironmentVariable("CIIP_MSSQL_$field")
+        try {
+            $lines = if ($path) { Read-CiipMssqlFile $path } else { Request-CiipMssqlInput $ItemId $field $Database $key -Catalog }
+            if (!$lines) { throw [OperationCanceledException]::new('카탈로그 미제출') }
+            $rows = @(ConvertFrom-CiipMssqlExport $lines $code $Database)
+        } catch [OperationCanceledException] { throw } catch {
+            $script:CiipMssqlEvidenceRejected = $true
+            throw
+        }
+        $script:CiipMssqlSubmitted = $true
+        if ($CiipMssqlReviewState) { $CiipMssqlReviewState.Submitted[$key] = $true }
+    }
+    if ($CiipMssqlReviewState) { $CiipMssqlReviewState.Cache[$key] = $rows }
+    return $rows
+}
+
+function Get-CiipMssqlPolicy([string]$ItemId, [string]$Field) {
+    $target = Get-CiipMssqlTarget
+    $key="policy/$($target.Name):$($target.Port)/$Field"
+    $value = [Environment]::GetEnvironmentVariable("CIIP_MSSQL_$Field")
+    if (!$value -and $Field -eq 'APPROVED_LOGINS') { $value=$env:CIIP_MSSQL_APPROVED_ACCOUNTS }
+    if ($value) {
+        if ($Field -eq 'APPROVED_BUILD' -and $value -cmatch '\A[0-9]+(?:\.[0-9]+){3}\z') {
+            return @{ Lines=@($value) }
+        }
+        $lines = @(Read-CiipMssqlFile (Convert-Path -LiteralPath $value -ErrorAction Stop))
+        # Preserve explicit plain-list environment inputs. A marked document must verify its scope.
+        if (!@($lines | Where-Object { $_ -cmatch '^CIIP:(TARGET|FIELD):' }).Count -and $Field -ne 'APPROVED_BUILD') {
+            return @{ Lines=$lines }
+        }
+    } else {
+        $lines = @(Request-CiipMssqlInput $ItemId $Field 'master' $key)
+        if (!$lines.Count) { return }
+    }
+    if ($lines.Count -lt 3 -or $lines[0] -cne "CIIP:TARGET:$($target.Name):$($target.Port):END" -or
+        $lines[1] -cne "CIIP:FIELD:${Field}:END") {
+        $script:CiipMssqlEvidenceRejected = $true
+        return
+    }
+    $body = @($lines[2..($lines.Count-1)])
+    if (@($body | Where-Object { $_ -cmatch '^CIIP:(TARGET|FIELD):' }).Count) {
+        $script:CiipMssqlEvidenceRejected = $true
+        return
+    }
+    return @{ Lines=$body }
+}
+
+function Test-CiipMssqlLocalEvidenceTarget {
+    if (!$env:DB_HOST) { return $true }
+    return $env:DB_HOST -in @('localhost','127.0.0.1','::1',$env:COMPUTERNAME,[Net.Dns]::GetHostName())
+}
+
+function Initialize-CiipMssqlReport([string]$Database) {
+    if ([string]::IsNullOrWhiteSpace($Database)) { $Database = 'master' }
+    $target = Get-CiipMssqlTarget
+    $server = $target.Name.ToLowerInvariant() + ':' + $target.Port
+    if (!$env:DB_HOST -and !$env:DB_PORT) {
+        try { $server = 'local:' + (Get-CiipMssqlLocalInstance).ToLowerInvariant() }
+        catch { $server = 'local:unresolved' }
+    }
+    $script:CiipReportTarget = "$server/$Database"
+    # Short path components keep Windows PowerShell 5.1 below MAX_PATH for ordinary installations.
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $serverKey = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($server))).Replace('-', '').Substring(0,24)
+        $dbKey = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($Database))).Replace('-', '').Substring(0,24)
+    } finally { $sha.Dispose() }
+    $script:CiipHistoryDirectory = Join-Path 'results/by-database' $serverKey
+    $script:RESULT_DIR_BASE = Join-Path $script:CiipHistoryDirectory $dbKey
+}
+
+function Save-CiipMssqlResult {
+    param($ItemId, $ItemName, $Status, $FinalResult, $InspectionSummary, $CommandResult, $CommandExecuted,
+          $GuidelinePurpose, $GuidelineThreat, $GuidelineCriteriaGood, $GuidelineCriteriaBad,
+          $GuidelineRemediation, $ScriptDir)
+    if ($script:CiipMssqlSubmitted) {
+        $PSBoundParameters['CommandExecuted'] = "DBA 제출 카탈로그 SQL (호스트·포트·DB·항목 대조)"
+    }
+    if ($script:CiipMssqlEvidenceRejected -and $FinalResult -eq 'MANUAL') {
+        $PSBoundParameters['InspectionSummary'] = "$InspectionSummary 제출한 자료의 호스트·포트·DB와 조회 완료 여부를 확인하세요."
+    }
+    Save-DualResult @PSBoundParameters
+}

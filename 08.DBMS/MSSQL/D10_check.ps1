@@ -14,13 +14,16 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([switch]$PrintEvidenceSql)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
-. (Join-Path $LIB_DIR "mssql_login_inventory.ps1")
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-10'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-10"
@@ -54,9 +57,7 @@ FROM sys.dm_tcp_listener_states WHERE type = 0 AND state = 0;
 "@
 
 try {
-    $serverName = Get-MssqlRunningInstanceName
-    Import-Module SqlServer -ErrorAction SilentlyContinue
-    $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database master -Query $listenerQuery -ErrorAction Stop)
+    $rows = @(Get-CiipMssqlRows $ITEM_ID master $listenerQuery)
     if ($rows.Count -ne 1 -or "$($rows[0].Total)" -cnotmatch '\A[0-9]{1,9}\z' -or
         "$($rows[0].Wildcard)" -cnotmatch '\A[0-9]{1,9}\z') {
         throw "Invalid SQL Server listener inventory."
@@ -73,7 +74,7 @@ catch {
     $inspection_summary = "대상 인스턴스의 활성 리스너를 확인할 수 없습니다."
 }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `

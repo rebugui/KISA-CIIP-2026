@@ -14,12 +14,16 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
+param([switch]$PrintEvidenceSql)
+
 $ErrorActionPreference = 'Stop'
 
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "../../lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
+if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-04'; exit 0 }
+. (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-04"
@@ -73,27 +77,24 @@ END;
 "@
 
 try {
-    $approvalPath = $env:CIIP_MSSQL_APPROVED_ADMIN_GRANTS
-    $services = @(Get-Service -ErrorAction Stop | Where-Object {
-        $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
-    } | Select-Object -First 2)
-    if ($services.Count -eq 1 -and $env:COMPUTERNAME -and
-        $approvalPath -and (Test-Path -LiteralPath $approvalPath -PathType Leaf)) {
-        $serverName = $env:COMPUTERNAME
-        if ($services[0].Name -like 'MSSQL$*') {
-            $serverName += '\' + $services[0].Name.Substring(6)
-        }
-        Import-Module SqlServer -ErrorAction SilentlyContinue
+    $rows = $null
+    if (!$env:CIIP_MSSQL_APPROVED_ADMIN_GRANTS) {
+        $rows = @(Get-CiipMssqlRows $ITEM_ID master $inventoryQuery)
+        $complete = @($rows | Where-Object { "$($_.TotalGrants)" -cne "$($rows.Count)" -or !$_.AccountName -or !$_.GrantKind }).Count -eq 0
+        if ($complete -and $rows.Count) { $command_result = "확인한 관리자 권한 $($rows.Count)건. 기관 승인 목록 필요" }
+    }
+    $policy = Get-CiipMssqlPolicy $ITEM_ID 'APPROVED_ADMIN_GRANTS'
+    if ($null -ne $policy) {
         $approved = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $kindPattern = 'ROLE:(?:sysadmin|securityadmin|serveradmin|setupadmin|processadmin|diskadmin|dbcreator|bulkadmin)|SYSTEM:CONTROL SERVER'
-        foreach ($line in (Get-Content -LiteralPath $approvalPath -Encoding UTF8 -ErrorAction Stop)) {
+        foreach ($line in $policy.Lines) {
             if ($line -cnotmatch "\A[^|\x00-\x1f\x7f]+\|(?:$kindPattern)\z") {
                 throw "Invalid SQL Server administrator approval."
             }
             $null = $approved.Add($line)
         }
         $grants = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
-        $rows = @(Invoke-Sqlcmd -ServerInstance $serverName -Database master -Query $inventoryQuery -ErrorAction Stop)
+        if (!$rows) { $rows = @(Get-CiipMssqlRows $ITEM_ID master $inventoryQuery) }
         $unapproved = 0
         foreach ($row in $rows) {
             $key = "$($row.AccountName)|$($row.GrantKind)"
@@ -124,7 +125,7 @@ catch {
     $inspection_summary = "대상 인스턴스의 관리자 권한 조회 결과 또는 승인 목록을 확인할 수 없습니다."
 }
 
-Save-DualResult -ItemId $ITEM_ID `
+Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `
     -FinalResult $diagnosis_result `
