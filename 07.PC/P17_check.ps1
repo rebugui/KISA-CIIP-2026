@@ -36,43 +36,33 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check autorun settings for removable media
+$commandExecuted = 'Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer NoDriveTypeAutoRun'
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$allDrivesDisabled = $false
 try {
-    $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer"
-    $regName = "NoDriveTypeAutoRun"
-
-    $value = Get-ItemProperty -Path $regPath -Name $regName -ErrorAction Stop
-
-    if ($value -ne $null) {
-        $hexValue = [int]$value.NoDriveTypeAutoRun
-        $hexString = "0x$($hexValue.ToString('X2')) ($hexValue)"
-        $commandOutput = "$regName : $hexString"
-
-        # 0xFF (255) = Disable autorun on all drives
-        # 0xDD (221) = Disable autorun on all drives except CD-ROM
-        if ($hexValue -eq 0xFF -or $hexValue -eq 0xDD) {
-            $finalResult = "GOOD"
-            $summary = "이동식 미디어 자동실행 금지됨 ($hexString)"
-            $status = "양호"
-        } else {
-            $finalResult = "VULNERABLE"
-            $summary = "이동식 미디어 자동실행 허용됨 ($hexString, 권장: 0xFF 또는 0xDD)"
-            $status = "취약"
-        }
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "NoDriveTypeAutoRun 레지스트리 값 없음 (자동실행 허용 상태)"
-        $status = "취약"
-        $commandOutput = "$regName : Not set (default: autorun enabled)"
-    }
-
-    $commandExecuted = "reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer /v NoDriveTypeAutoRun"
-
+    $policy = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -Name NoDriveTypeAutoRun -ErrorAction Stop
+    $mask = $policy.NoDriveTypeAutoRun
+    $allDrivesDisabled = ($mask -is [int] -or $mask -is [uint32]) -and $mask -eq 255
+    $commandOutput = "NoDriveTypeAutoRun: $mask"
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
-    $commandExecuted = "reg query HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer"
+    $commandOutput = "NoDriveTypeAutoRun 조회 실패: $_"
+}
+
+# 기관 관리 절차의 수립·이행을 확인한 후 IMPLEMENTED, 미수립 확인 시 ABSENT를 지정한다.
+$review = $env:CIIP_PC_MEDIA_PROCEDURE_REVIEW
+if ($review -eq 'ABSENT') {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = '점검자가 이동식 미디어 관리 절차 미수립을 확인했습니다.'
+} elseif ($allDrivesDisabled -and $review -eq 'IMPLEMENTED') {
+    $finalResult = 'GOOD'
+    $status = '양호'
+    $summary = '모든 드라이브의 자동 실행 금지 정책과 관리 절차 이행을 확인했습니다.'
+} elseif ($allDrivesDisabled) {
+    $summary = '모든 드라이브의 자동 실행 금지 정책을 확인했습니다. 기관 절차를 검토하고 CIIP_PC_MEDIA_PROCEDURE_REVIEW를 지정하세요.'
+} else {
+    $summary = '이동식 미디어의 유효 자동 실행 설정과 기관 관리 절차 이행 여부를 확인하세요.'
 }
 
 # 2. Define guideline variables
