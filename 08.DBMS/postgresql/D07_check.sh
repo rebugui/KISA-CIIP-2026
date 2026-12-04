@@ -100,12 +100,42 @@ diagnose_dbms_service_account() {
 }
 
 
+# Debian and other versioned installations may expose psql but omit server tools
+# from PATH. Only discover a sibling of the verified running postmaster on Linux.
+postgresql_control_tool() {
+    if command -v pg_controldata >/dev/null 2>&1; then
+        printf '%s\n' pg_controldata
+        return 0
+    fi
+    local proc="/proc/$1/exe" binary dir tool path metadata mode
+    binary=$(readlink "$proc" 2>/dev/null) || return 1
+    [[ "$binary" == /* && ! "$binary" =~ [[:cntrl:]] && "$binary" -ef "$proc" ]] || return 1
+    case "${binary##*/}" in postgres|postmaster) ;; *) return 1 ;; esac
+    dir=${binary%/*}
+    tool="$dir/pg_controldata"
+    [[ -f "$tool" && -x "$tool" ]] || return 1
+
+    local -a paths=("$binary" "$tool" /)
+    while [[ -n "$dir" ]]; do
+        paths+=("$dir")
+        dir=${dir%/*}
+    done
+    for path in "${paths[@]}"; do
+        [[ ! -L "$path" ]] || return 1
+        metadata=$(stat -c '%u %a' -- "$path" 2>/dev/null) || return 1
+        [[ "$metadata" =~ ^0[[:space:]]([0-7]{1,4})$ ]] || return 1
+        mode=${BASH_REMATCH[1]}
+        (( (8#$mode & 0022) == 0 )) || return 1
+    done
+    printf '%s\n' "$tool"
+}
+
 # Keep the psql backend alive while its local parent PID is observed. A saved
 # catalog cannot attest the current process owner or the local PID namespace.
 postgresql_instance_owner() {
     local host="${DB_HOST:-${PGHOST:-localhost}}" port="${DB_PORT:-5432}" database="${CIIP_POSTGRES_DATABASE:-postgres}"
     local output parent comm extra cluster db_hex data_dir start sql_port end
-    local file pid pid_dir pid_time pid_port control owner state command
+    local file pid pid_dir pid_time pid_port control tool owner state command
     [[ -z "${PGSERVICE:-}" && "$database" != *=* && "$database" != *://* ]] || return 1
     [[ -n "${DB_PORT:-}" || -z "${PGPORT:-}" || "$PGPORT" == "$port" ]] || return 1
     [[ -n "${CIIP_POSTGRES_DATABASE:-}" || -z "${PGDATABASE:-}" || "$PGDATABASE" == "$database" ]] || return 1
@@ -140,7 +170,8 @@ SQL
     [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 1
     { IFS= read -r pid && IFS= read -r pid_dir && IFS= read -r pid_time && IFS= read -r pid_port; } < "$file" || return 1
     [[ "$pid" == "$parent" && "$pid_dir" -ef "$data_dir" && "$pid_time" == "$start" && "$pid_port" == "$port" ]] || return 1
-    control=$(LC_ALL=C pg_controldata "$data_dir" 2>/dev/null) || return 1
+    tool=$(postgresql_control_tool "$pid") || return 1
+    control=$(LC_ALL=C "$tool" "$data_dir" 2>/dev/null) || return 1
     [[ "$(awk -F: '$1=="Database system identifier" {gsub(/[[:space:]]/, "", $2); print $2}' <<< "$control")" == "$cluster" ]] || return 1
     if ! output=$(LC_ALL=C ps -p "$pid" -o uid= -o stat= -o comm= 2>/dev/null); then
         output=$(LC_ALL=C awk '$1=="Uid:" {uid=$3} $1=="State:" {state=$2} $1=="Name:" {name=$2}
