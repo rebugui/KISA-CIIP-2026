@@ -28,7 +28,10 @@ WITH settings AS (
 SELECT 'CIIP:D03:COUNT:' || TRIM(TO_CHAR(COUNT(*))) || ':END' AS CIIP_EVIDENCE FROM settings
 UNION ALL
 SELECT 'CIIP:D03:ACCOUNT:' || USER_NAME || ':' || lifetime || ':' || verify_function || ':END'
-FROM settings;
+FROM settings
+UNION ALL
+SELECT 'CIIP:D03:CASE_SENSITIVE:' || TRIM(VALUE1) || ':END'
+FROM V$PROPERTY WHERE NAME = 'CASE_SENSITIVE_PASSWORD';
 ALTIBASE_SQL
     exit 0
 fi
@@ -37,7 +40,7 @@ source "$SCRIPT_DIR/lib/altibase.sh" || exit 1
 
 
 diagnose_dbms_password_baseline() {
-    local snapshot="$1" max_days="$2" functions="$3" counts total failed unknown
+    local snapshot="$1" max_days="$2" functions="$3" counts total failed unknown case_sensitive
     local result="MANUAL" status="수동진단" evidence=""
     local summary="비밀번호 최대 사용 일수, 검증된 복잡도 함수 목록, 전체 SQL 조회 결과를 지정하세요."
 
@@ -63,6 +66,11 @@ diagnose_dbms_password_baseline() {
                     expected=$4+0
                     next
                 }
+                if ($3 == "CASE_SENSITIVE") {
+                    if (case_seen++ || NF != 5 || $4 !~ /^[01]$/ || $5 != "END") invalid=1
+                    case_mode=$4
+                    next
+                }
                 if ($3 != "ACCOUNT" || NF != 7 || $7 != "END" || $4 == "" ||
                     $4 ~ /[[:cntrl:]]/ || $4 in seen ||
                     $6 !~ /^[[:alnum:]_$#.]+$/) {
@@ -77,25 +85,25 @@ diagnose_dbms_password_baseline() {
                 else if (!numeric || !(("function:" $6) in allowed)) unknown++
             }
             END {
-                if (invalid || count_rows != 1 || expected != total) exit 1
-                print total, failed+0, unknown+0
+                if (invalid || count_rows != 1 || expected != total || !("SYS" in seen)) exit 1
+                print total, failed+0, unknown+0, (case_seen ? case_mode : "UNKNOWN")
             }
         ' /dev/fd/3 /dev/fd/4 3< "$functions" 4< "$snapshot")"; then
-            read -r total failed unknown <<< "$counts"
-            evidence="대상 ${total}개, 정책 미충족 ${failed}개, 확인 필요 ${unknown}개"
+            read -r total failed unknown case_sensitive <<< "$counts"
+            evidence="대상 ${total}개, 정책 미충족 ${failed}개, 확인 필요 ${unknown}개, CASE_SENSITIVE_PASSWORD=${case_sensitive}"
             if (( failed )); then
                 result="VULNERABLE"
                 status="취약"
                 summary="사용 기간이 기준을 넘거나 복잡도 확인 함수가 설정되지 않은 계정이 있습니다."
-            elif (( ! unknown )); then
+            elif (( ! unknown )) && [[ "$case_sensitive" == 1 ]]; then
                 result="GOOD"
                 status="양호"
                 summary="대상 계정의 사용 기간과 검증 함수가 기관 정책과 일치합니다."
             else
-                summary="유효 사용 기간 또는 복잡도 검증 함수의 실제 동작을 확인하세요."
+                summary="유효 사용 기간, 복잡도 검증 함수 및 실행 중인 CASE_SENSITIVE_PASSWORD 값을 기관 정책과 대조하세요."
             fi
         else
-            summary="전체 집계와 계정별 조회 행, 승인 함수 목록의 형식을 확인하세요."
+            summary="SYS를 포함한 전체 계정 집계, 대소문자 구분 설정 및 승인 함수 목록을 확인하세요."
         fi
     fi
 
