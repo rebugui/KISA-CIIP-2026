@@ -26,56 +26,79 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+$commandExecuted = 'ServerManager.GetWebConfiguration: system.webServer/directoryBrowse'
+$enabled = $false
+$unverified = $false
+$checked = 0
+$evidence = New-Object 'System.Collections.Generic.List[string]'
+$manager = $null
 try {
-    # IIS Directory Listing 확인
-    $sites = Get-Website
-    $dirListingEnabled = $false
-    $siteInfo = @()
-
-    foreach ($site in $sites) {
-        $siteName = $site.Name
-        $path = $site.PhysicalPath
-
-        # web.config에서 directoryBrowse 확인
-        $webConfig = Join-Path $path "web.config"
-        if (Test-Path $webConfig) {
-            [xml]$config = Get-Content $webConfig
-            $dirBrowse = $config.configuration.'system.webServer'.directoryBrowse
-            if ($dirBrowse -and $dirBrowse.enabled -eq "true") {
-                $dirListingEnabled = $true
-                $siteInfo += "Site: $siteName, DirectoryBrowse: Enabled"
+    Add-Type -Path "$env:windir\System32\inetsrv\Microsoft.Web.Administration.dll"
+    $manager = New-Object Microsoft.Web.Administration.ServerManager
+    foreach ($site in $manager.Sites) {
+        $roots = @{}
+        foreach ($app in $site.Applications) {
+            foreach ($directory in $app.VirtualDirectories) {
+                $url = $app.Path.TrimEnd('/') + $directory.Path
+                $roots[$url.TrimEnd('/') + '/'] = [Environment]::ExpandEnvironmentVariables($directory.PhysicalPath)
             }
         }
-
-        # IIS 구성에서도 확인
-        $iisConfig = Get-WebConfiguration -Filter "/system.webServer/directoryBrowse" -Location $siteName
-        if ($iisConfig -and $iisConfig.Attributes.value.enabled -eq "true") {
-            $dirListingEnabled = $true
-            $siteInfo += "Site: $siteName, IIS Config: Enabled"
+        $pending = New-Object System.Collections.Stack
+        foreach ($url in $roots.Keys) {
+            $pending.Push(@{ Url = $url; Physical = $roots[$url] })
+        }
+        while ($pending.Count) {
+            $entry = $pending.Pop()
+            $url = $entry.Url.TrimEnd('/')
+            if (-not $url) { $url = '/' }
+            $scope = "$($site.Name)$url"
+            try {
+                $config = $manager.GetWebConfiguration($site.Name, $url)
+                $value = $config.GetSection('system.webServer/directoryBrowse').GetAttributeValue('enabled')
+                if ($value -isnot [bool]) { throw 'enabled 속성 확인 필요' }
+                $checked++
+                if ($value) {
+                    $enabled = $true
+                    $evidence.Add("$scope directoryBrowse.enabled=True")
+                }
+                if ($entry.Physical -notmatch '^[a-zA-Z]:\\') { throw '로컬 실제 경로 확인 필요' }
+                $physical = Get-Item -LiteralPath $entry.Physical -Force -ErrorAction Stop
+                if (-not $physical.PSIsContainer -or ($physical.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw '디렉터리 또는 재분석 지점 확인 필요'
+                }
+                foreach ($child in (Get-ChildItem -LiteralPath $physical.FullName -Directory -Force -ErrorAction Stop)) {
+                    $childUrl = $entry.Url + $child.Name + '/'
+                    if (-not $roots.ContainsKey($childUrl)) {
+                        $pending.Push(@{ Url = $childUrl; Physical = $child.FullName })
+                    }
+                }
+            } catch {
+                $unverified = $true
+                $evidence.Add("$scope 확인 필요: $_")
+            }
         }
     }
-
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter `"/system.webServer/directoryBrowse`""
-
-    if ($dirListingEnabled) {
-        $finalResult = "VULNERABLE"
-        $summary = "디렉터리 리스팅이 활성화되어 있는 웹사이트가 있습니다: " + ($siteInfo -join ", ")
-        $status = "취약"
-        $commandOutput = $siteInfo -join "`n"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "모든 웹사이트에서 디렉터리 리스팅이 비활성화되어 있습니다. (보안 권고사항 준수)"
-        $status = "양호"
-        $commandOutput = "DirectoryBrowse: Disabled on all sites"
-    }
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter `"/system.webServer/directoryBrowse`""
-    $commandOutput = "진단 실패: $_"
+    $unverified = $true
+    $evidence.Add("IIS 구성 조회 실패: $_")
+} finally {
+    if ($null -ne $manager) { $manager.Dispose() }
 }
+if ($enabled) {
+    $finalResult = 'VULNERABLE'
+    $summary = '디렉터리 검색을 허용하는 IIS 경로가 있습니다.'
+    $status = '취약'
+} elseif ($checked -gt 0 -and -not $unverified) {
+    $finalResult = 'GOOD'
+    $summary = '확인한 IIS 가상 경로와 실제 하위 디렉터리 모두 디렉터리 검색이 비활성입니다.'
+    $status = '양호'
+} else {
+    $finalResult = 'MANUAL'
+    $summary = '응용 프로그램 및 가상 디렉터리 조회 결과와 하위 콘텐츠 경로의 개별 설정을 확인하십시오.'
+    $status = '수동진단'
+}
+$evidence.Insert(0, "유효 설정 확인 경로: $checked")
+$commandOutput = $evidence -join "`n"
 
 # 2. lib를 통한 결과 저장
 $purpose = '웹 서버에 대한 디렉터리 리스 팅 기능을 차단하여 디렉터리 내의 모든 파일에 대한 접근 및 정보 노출을 차단하기 위함'
