@@ -264,7 +264,7 @@ for id in "${items[@]}"; do
             esac
             if [[ -s "$workspace/items" ]]; then printf ',\n' >> "$workspace/items"; fi
             sed 's/^/    /' "$workspace/output" >> "$workspace/items"
-            sed -n 's/^  "\(inspection_id\|previous_inspection_id\)": \(.*\),$/\1: \2/p' "$workspace/output" >> "$workspace/summary"
+            sed -En 's/^  "(inspection_id|previous_inspection_id)": (.*),$/\1: \2/p' "$workspace/output" >> "$workspace/summary"
             printf '%s %s ' "$id" "$verdict" >> "$workspace/summary"
             cat "$workspace/detail" >> "$workspace/summary"
         else
