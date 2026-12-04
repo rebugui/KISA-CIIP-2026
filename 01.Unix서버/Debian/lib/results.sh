@@ -36,7 +36,17 @@ get_hostname() {
 
 check_disk_space() {
     local required_mb=100
-    local available_mb=$(df -m . | tail -1 | awk '{print $4}')
+    local listing available_mb
+    if ! listing=$(LC_ALL=C df -Pk "${SCRIPT_DIR:-.}" 2>/dev/null) ||
+       ! available_mb=$(printf '%s\n' "$listing" | LC_ALL=C awk '
+           END {
+               if (NR < 2 || $4 !~ /^[0-9]+$/) exit 1
+               printf "%.0f", int($4 / 1024)
+           }
+       '); then
+        echo "디스크 가용 공간을 확인할 수 없어 점검을 계속합니다." >&2
+        return 0
+    fi
 
     if [ "$available_mb" -lt "$required_mb" ]; then
         echo "❌ 치명적 오류: 디스크 공간 부족" >&2
@@ -509,7 +519,7 @@ create_runall_aggregated_results() {
     if [[ "${1:-}" == "--failed-items" ]]; then
         shift
         while (( $# )) && [[ "$1" != "--" ]]; do
-            [[ "$1" =~ ^U-[0-9]{2}$ ]] || return 1
+            [[ "$1" =~ ^[A-Z][A-Z0-9]*-[0-9]{2}$ ]] || return 1
             failed_ids+=("$1")
             shift
         done
@@ -675,5 +685,6 @@ EOF
         echo "}"
     ) || return 1
 
+    REPORT_PATH="$json_file"
     echo "📊 통합 JSON 결과 저장: ${json_file}"
 }
