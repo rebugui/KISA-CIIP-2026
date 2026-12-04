@@ -18,7 +18,7 @@ GUIDELINE_REMEDIATION="SHA-256 이상의 암호화 알고리즘 적용"
 
 diagnose() {
     local snapshot="${CIIP_TIBERO_PASSWORD_HASH_EVIDENCE:-}"
-    local stats level total shadow other
+    local stats level counts total shadow other
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 인스턴스에서 password_hash_inventory.sql을 읽기 전용으로 실행하고 CIIP 집계를 지정하세요."
 
@@ -44,11 +44,16 @@ diagnose() {
             }
             END {
                 if (invalid || levels != 1 || counts > 1 || shadow+other > total) exit 1
-                printf "%d %.0f %.0f %.0f\n", level, total, shadow, other
+                printf "%d %d %.0f %.0f %.0f\n", level, counts, total, shadow, other
             }
         ' < "$snapshot")"; then
-            read -r level total shadow other <<< "$stats"
-            evidence="_CRYPTO_LEVEL=${level}, 전체 계정 ${total}개, SHA-256 저장 표시 ${shadow}개, 기타 저장 표시 ${other}개"
+            read -r level counts total shadow other <<< "$stats"
+            evidence="_CRYPTO_LEVEL=${level}"
+            if (( counts )); then
+                evidence+=", 전체 계정 ${total}개, SHA-256 저장 표시 ${shadow}개, 기타 저장 표시 ${other}개"
+            else
+                evidence+=", 계정 집계 미수집"
+            fi
             if (( level == 0 )); then
                 result="VULNERABLE"
                 status="취약"
