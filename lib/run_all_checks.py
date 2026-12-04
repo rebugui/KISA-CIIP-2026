@@ -136,6 +136,10 @@ def run_all(directory, category, platform, item_ids, allow_diagnostics=False):
         "items": items,
         "execution_errors": failures,
     }
+    if platform == "CUBRID":
+        target = os.environ.get("CIIP_CUBRID_EVIDENCE_TARGET", "")
+        if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*(?:@[A-Za-z0-9_.-]+)?", target):
+            report["requested_account_evidence_target"] = target
     report_dir = directory / "results" / now.strftime("%Y%m%d")
     report_dir.mkdir(parents=True, exist_ok=True)
     host_label = re.sub(r"[^a-zA-Z0-9_.-]", "_", hostname)
@@ -146,6 +150,8 @@ def run_all(directory, category, platform, item_ids, allow_diagnostics=False):
         handle.write("\n")
     with Path(f"{base}.txt").open("x", encoding="utf-8") as handle:
         print(f"{platform} 전체 진단 결과 ({len(items)}/{len(item_ids)})", file=handle)
+        if "requested_account_evidence_target" in report:
+            print("지정한 계정 증적 대상 DB:", report["requested_account_evidence_target"], file=handle)
         for item in items:
             inspection = item.get("inspection")
             summary = inspection.get("summary", "") if isinstance(inspection, dict) else ""

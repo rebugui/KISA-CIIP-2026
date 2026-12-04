@@ -71,12 +71,17 @@ class CubridBatchTests(unittest.TestCase):
                     )
                 result = subprocess.run(
                     ["bash", str(root / RUNNER)], capture_output=True, text=True, timeout=20,
-                    env={**os.environ, "CIIP_RUN_ALL_ARGUMENTS": str(arguments)},
+                    env={**os.environ, "CIIP_RUN_ALL_ARGUMENTS": str(arguments),
+                         "CIIP_CUBRID_EVIDENCE_TARGET": "invalid/path" if broken else "alpha@localhost"},
                 )
                 self.assertEqual(result.returncode, int(broken), result.stderr)
                 report, = destination.glob("results/*/*_all_results_*.json")
                 self.assertTrue(report.with_suffix(".txt").is_file())
                 data = json.loads(report.read_text())
+                if broken:
+                    self.assertNotIn("requested_account_evidence_target", data)
+                else:
+                    self.assertEqual(data["requested_account_evidence_target"], "alpha@localhost")
                 self.assertEqual(data["total_items"], len(ITEMS))
                 self.assertEqual(data["error_items"], 6 if broken else 0)
                 self.assertEqual(
