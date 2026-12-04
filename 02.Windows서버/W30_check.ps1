@@ -33,55 +33,52 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Run diagnostic
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '실행 중인 SNMP 에이전트의 유효 커뮤니티 설정을 확인하십시오.'
+$commandExecuted = 'Get-Service SNMP; ValidCommunities 구성 확인 (이름 비공개)'
+$commandOutput = 'SNMP 설정 확인 필요'
 try {
-    $regPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities'
-    $communities = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
-
-    if ($communities) {
-        $hasWeakCommunity = $false
-        $weakCommunities = @()
-        $allCommunities = @()
-
-        foreach ($prop in $communities.PSObject.Properties) {
-            # PSObject의 기본 속성(PSPath, PSParentPath 등) 제외
-            if ($prop.Name -notmatch '^PS') {
-                $allCommunities += "$($prop.Name) (권한: $($prop.Value))"
-
-                # 기본 Community String 확인 (public, private, write, read)
-                if ($prop.Name -match 'public|private|write|read' -and $prop.Value -gt 0) {
-                    $hasWeakCommunity = $true
-                    $weakCommunities += $prop.Name
-                }
+    $agent = Get-Service -Name 'SNM[P]' -ErrorAction Stop
+    if (!$agent -or $agent.Status -eq 'Stopped') {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = 'SNMP 에이전트가 설치되지 않았거나 중지되었습니다.'
+        $commandOutput = 'SNMP 에이전트 미사용'
+    } elseif ($agent.Status -eq 'Running') {
+        $policy = $null
+        try {
+            $policy = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities' -ErrorAction Stop
+        } catch [System.Management.Automation.ItemNotFoundException] {
+            # Without a configured group policy the agent uses the local list.
+        }
+        if ($null -ne $policy) {
+            $commandOutput = '그룹 정책 커뮤니티 구성의 유효 목록 확인 필요'
+        } else {
+            $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities' -ErrorAction Stop
+            $names = @($key.GetValueNames() | Where-Object { $_ })
+            $defaults = 0
+            $unverified = 0
+            foreach ($name in $names) {
+                $right = $key.GetValue($name)
+                if ($right -isnot [int] -or $right -notin 2,4,8,16) { $unverified++; continue }
+                if ($name -cin 'public','private') { $defaults++ }
+            }
+            $commandOutput = "구성 수=$($names.Count) / 기본값 수=$defaults / 미확인 수=$unverified"
+            if ($defaults) {
+                $finalResult = 'VULNERABLE'
+                $status = '취약'
+                $summary = '활성 SNMP 서비스에 가이드 지정 기본 커뮤니티가 있습니다.'
+            } elseif ($names.Count -and !$unverified) {
+                $finalResult = 'GOOD'
+                $status = '양호'
+                $summary = '확인한 SNMP 커뮤니티 목록에 가이드 지정 기본값이 없습니다.'
             }
         }
-
-        $commandOutput = $allCommunities -join "`r`n"
-
-        if ($hasWeakCommunity) {
-            $finalResult = "VULNERABLE"
-            $weakList = $weakCommunities -join ', '
-            $summary = "SNMP Community String이 기본값($weakList)을 사용하여 보안 취약"
-            $status = "취약"
-        } else {
-            $finalResult = "GOOD"
-            $summary = "SNMP Community String이 복잡하게 설정되어 기본값(public, private 등) 미사용"
-            $status = "양호"
-        }
-    } else {
-        $finalResult = "GOOD"
-        $summary = "SNMP Community String이 설정되지 않음 (서비스 미사용)"
-        $status = "양호"
-        $commandOutput = "레지스트리 키 없음"
     }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandOutput = $_.Exception.Message
+    $commandOutput = 'SNMP 서비스 또는 정책 조회 실패'
 }
-
-$commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities'"
 
 # 2. lib를 통한 결과 저장
 $purpose = "SNMP에서 일종의 비밀번호로 사용하는 Community String을 유추할 수 없는 복잡한 값으로 변경하여 불필요한 시스템 정보 노출을 차단하기 위함"
