@@ -33,49 +33,40 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check SMB session timeout settings
-try {
-    $secedit = secedit /export /cfg "$env:TEMP\secedit.tmp" 2>&1
-    $content = Get-Content "$env:TEMP\secedit.tmp" -ErrorAction SilentlyContinue
-    $enableForcedLogoff = 0
-    $autoDisconnect = 999999
-
-    if ($content -match 'EnableForcedLogoff\s*=\s*(\d+)') {
-        $enableForcedLogoff = [int]$matches[1]
+$policyPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'
+$commandExecuted = "Get-ItemProperty $policyPath (EnableForcedLogOff, AutoDisconnect)"
+$violations = @()
+$unknown = $false
+$evidence = @()
+foreach ($name in 'EnableForcedLogOff', 'AutoDisconnect') {
+    try {
+        $value = (Get-ItemProperty -LiteralPath $policyPath -Name $name -ErrorAction Stop).$name
+        if ($value -isnot [int]) { throw 'DWORD 값 확인 필요' }
+        $evidence += "$name=$value"
+        if ($name -eq 'EnableForcedLogOff') {
+            if ($value -notin @(0, 1)) { throw '정책값 범위 확인 필요' }
+            if ($value -eq 0) { $violations += '시간 만료 시 연결 끊기 비활성' }
+        } elseif ($value -lt 0 -or $value -gt 15) {
+            $violations += '유휴 세션 자동 종료가 비활성 또는 15분 초과'
+        }
+    } catch {
+        $unknown = $true
+        $evidence += "$name 확인 필요: $_"
     }
-
-    # 참고: secedit에서 Autodisconnect 값은 분 단위로 보고됨
-    # 레지스트리 HKLM\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters\AutoDisconnect도 분 단위
-    if ($content -match 'Autodisconnect\s*=\s*(\d+)') {
-        $autoDisconnect = [int]$matches[1]
-    }
-
-    Remove-Item "$env:TEMP\secedit.tmp" -ErrorAction SilentlyContinue
-
-    if ($enableForcedLogoff -eq 1 -and $autoDisconnect -le 15) {
-        $finalResult = "GOOD"
-        $summary = "SMB 세션 타임아웃이 적절하게 설정됨 (15분 이하)"
-        $status = "양호"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "SMB 세션 타임아웃이 설정되지 않았거나 15분 초과"
-        $status = "취약"
-    }
-
-    $commandExecuted = "secedit /export 및 EnableForcedLogoff, Autodisconnect 값 확인"
-    $forcedLogoffStatus = switch ($enableForcedLogoff) {
-        1 { "사용" }
-        0 { "사용안함" }
-        default { "알 수 없음 ($enableForcedLogoff)" }
-    }
-    $commandOutput = "EnableForcedLogoff=$enableForcedLogoff ($forcedLogoffStatus), Autodisconnect=$autoDisconnect 분"
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "secedit /export 및 EnableForcedLogoff, Autodisconnect 값 확인"
-    $commandOutput = "진단 실패: $_"
+}
+$commandOutput = $evidence -join ', '
+if ($violations.Count) {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = $violations -join ', '
+} elseif ($unknown) {
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = 'SMB 세션 정책의 유효한 설정값을 확인하십시오.'
+} else {
+    $finalResult = 'GOOD'
+    $status = '양호'
+    $summary = '시간 만료 시 연결 끊기가 활성화되어 있고 유휴 시간 제한이 15분 이하입니다.'
 }
 
 # 2. lib를 통한 결과 저장
