@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-. (Join-Path $PSScriptRoot "lib/item-report.ps1")
+. (Join-Path $PSScriptRoot "lib/user-item-report.ps1")
 
 # Parameters
 $ITEM_ID = "PC-09"
