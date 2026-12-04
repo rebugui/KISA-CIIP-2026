@@ -85,6 +85,8 @@ if ! awk -F '\t' '
     }
     { invalid++ }
     END {
+        for (admin in seen_administrators)
+            if (!(admin in seen_inventory)) invalid++
         exit !(invalid == 0 && accounts == 2 && inventory_count_rows == 1 && inventory == expected &&
                seen_inventory["DBA"] && seen_inventory["PUBLIC"] &&
                admin_count_rows == 1 && administrators == expected_admins && seen_administrators["DBA"] &&
