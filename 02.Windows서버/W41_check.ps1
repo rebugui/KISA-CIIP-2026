@@ -33,35 +33,33 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check if NTP is configured
+# Inspect the effective client settings, including Group Policy overrides.
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '유효한 시간 동기화 클라이언트 설정을 확인하십시오.'
+$commandExecuted = 'w32tm /query /configuration'
 try {
-    $ntpConfigOutput = w32tm /query /configuration 2>&1
-    $exitCode = $LASTEXITCODE
+    $config = @(w32tm /query /configuration 2>&1)
+    if ($LASTEXITCODE -ne 0) { throw 'Windows 시간 서비스 설정을 조회할 수 없습니다.' }
+    $commandOutput = $config -join [Environment]::NewLine
+    $client = [regex]::Match($commandOutput, '(?ims)^NtpClient[^\r\n]*\r?\n(?<settings>.*?)(?=\r?\n\s*\r?\n|\z)')
+    $settings = $client.Groups['settings'].Value
+    $mode = [regex]::Match($settings, '(?im)^Type:[ \t]*(\w+)').Groups[1].Value
+    $enabled = [regex]::Match($settings, '(?im)^Enabled:[ \t]*([01])\b').Groups[1].Value
+    $peer = [regex]::Match($settings, '(?im)^NtpServer:[ \t]*([^\s(]+)').Groups[1].Value
 
-    if ($exitCode -eq 0 -and $ntpConfigOutput -match 'NtpServer') {
-        $finalResult = "GOOD"
-        $summary = "NTP 및 시각 동기화가 설정됨"
-        $status = "양호"
-        $commandOutput = $ntpConfigOutput
-    } elseif ($exitCode -eq 0) {
-        $finalResult = "VULNERABLE"
-        $summary = "NTP 및 시각 동기화가 설정되지 않음"
-        $status = "취약"
-        $commandOutput = $ntpConfigOutput
-    } else {
-        $finalResult = "MANUAL"
-        $summary = "진단 실패: 수동으로 NTP 설정 확인 필요"
-        $status = "수동진단"
-        $commandOutput = "진단 실패: $($ntpConfigOutput)"
+    if ($mode -eq 'NoSync') {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = 'Windows 시간 서비스의 동기화 유형이 NoSync입니다.'
+    } elseif ($enabled -eq '1' -and $mode -eq 'NTP' -and $peer) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '시간 동기화 클라이언트에 NTP 피어가 설정되어 있습니다.'
+    } elseif ($enabled -eq '1' -and $mode -in 'NT5DS','AllSync') {
+        $summary = '도메인 또는 대체 공급자에 적용된 시간 원본을 확인하십시오.'
     }
-
-    $commandExecuted = "w32tm /query /configuration"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "w32tm /query /configuration"
     $commandOutput = "진단 실패: $_"
 }
 
