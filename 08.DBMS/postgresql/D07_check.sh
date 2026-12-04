@@ -110,4 +110,11 @@ GUIDELINE_CRITERIA_GOOD="DBMS가 root 계정 또는 root 권한이 아닌 별도
 GUIDELINE_CRITERIA_BAD="DBMS가 root 계정 또는 root 권한으로 구동되고 있는 경우"
 GUIDELINE_REMEDIATION="DBMS 구동 계정 변경"
 
+source "$SCRIPT_DIR/lib/local_host.sh" || exit 1
+host="${PGHOSTADDR:-${DB_HOST:-${PGHOST:-localhost}}}"
+# A single Unix socket directory connects locally.
+if [[ "$host" != /* || "$host" == *,* ]]; then
+    catalog_require_server_host "$host" "DB 서비스 프로세스의 이름과 실제 실행 UID"
+fi
+
 diagnose_dbms_service_account PostgreSQL postgres postmaster

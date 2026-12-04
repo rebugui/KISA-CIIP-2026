@@ -29,26 +29,35 @@ GUIDELINE_CRITERIA_GOOD="불필요한 ODBC/OLE-DB가 설치되지 않은 경우"
 GUIDELINE_CRITERIA_BAD="불필요한 ODBC/OLE-DB가 설치된 경우"
 GUIDELINE_REMEDIATION="불필요한 ODBC/OLE-DB 제거"
 
-result="N/A"
-status="N/A"
-summary="D-13의 가이드 대상은 Windows ODBC/OLE-DB입니다. 이 결과는 현재 Unix 실행 환경에 한합니다."
-
-kernel="$(uname -s 2>/dev/null || true)"
-case "$kernel" in
-    Linux|Darwin|FreeBSD|OpenBSD|NetBSD|AIX|HP-UX|SunOS)
-        if [[ "$kernel" == Linux && -r /proc/sys/kernel/osrelease ]] &&
-            grep -qi microsoft /proc/sys/kernel/osrelease; then
-            result="MANUAL"
+result="MANUAL"
+status="수동진단"
+summary="대상 DB 서버의 운영체제를 확인한 뒤 Windows의 ODBC/OLE DB 데이터 원본과 드라이버를 승인 목록과 대조하세요."
+evidence="대상 서버 운영체제를 확인하지 못했습니다."
+query='SELECT pg_catalog.version()'
+host="${DB_HOST:-${PGHOST:-localhost}}"
+if version=$(PGCONNECT_TIMEOUT=5 PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" \
+    psql -XAtw -v ON_ERROR_STOP=1 -h "$host" -p "${DB_PORT:-5432}" -U "${DB_ADMIN_USER:-postgres}" \
+        -d postgres -c "$query" </dev/null 2>/dev/null) && [[ "$version" != *[[:cntrl:]]* ]]; then
+    # The build triplet identifies the server. Compiler and package names can mention other OSes.
+    pattern='^PostgreSQL [0-9]+(\.[0-9]+)+[^,]* on ([a-zA-Z0-9_.-]+), compiled by .+, (32|64)-bit$'
+    if [[ "$version" =~ $pattern ]]; then
+        platform="${BASH_REMATCH[2]}"
+        if [[ "$platform" =~ ^[A-Za-z0-9_]+-([A-Za-z0-9_]+-)?(linux(-(gnu[a-z0-9]*|musl[a-z0-9]*))?|darwin[0-9.]*|freebsd[0-9.]*|openbsd[0-9.]*|netbsd[0-9.]*|solaris[0-9.]*)$ ]]; then
+            result="N/A"
+            evidence="PostgreSQL 서버 빌드 플랫폼: $platform"
+        elif [[ "$platform" =~ -(mingw(32|64)|windows(-msvc)?)$ ]]; then
+            evidence="PostgreSQL 서버 빌드 플랫폼: $platform"
         fi
-        ;;
-    *) result="MANUAL" ;;
-esac
-if [[ "$result" == MANUAL ]]; then
-    status="수동진단"
-    summary="대상 Windows 환경에서 ODBC/OLE-DB 데이터 소스와 드라이버의 사용 필요성을 확인하세요."
+    elif [[ "$version" =~ ^PostgreSQL[[:space:]][0-9.]+,[[:space:]]compiled[[:space:]]by[[:space:]]Visual[[:space:]]C\+\+[[:space:]]build[[:space:]][0-9]+,[[:space:]](32|64)-bit$ ]]; then
+        evidence="PostgreSQL 서버가 Windows용 Visual C++ 빌드를 보고했습니다."
+    fi
+fi
+if [[ "$result" == "N/A" ]]; then
+    status="N/A"
+    summary="조회한 대상 DB 서버는 Unix 계열 빌드입니다. D-13은 Windows 데이터 원본과 드라이버에 적용됩니다."
 fi
 
-catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-    "" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    "$query" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

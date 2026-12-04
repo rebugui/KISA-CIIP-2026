@@ -82,7 +82,7 @@ diagnose() {
 
     if [[ "${CIIP_POSTGRES_LOCAL_FILESYSTEM:-0}" == 1 ]]; then
         inspection_summary="서버의 활성 설정 파일 목록을 조회할 수 없습니다."
-        if check_postgresql_tools && prompt_postgresql_connection &&
+        if check_postgresql_tools && prompt_postgresql_connection && require_target_filesystem &&
             rows="$(PGPASSWORD="$DB_ADMIN_PASS" psql -XAt -v ON_ERROR_STOP=1 \
                 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres \
                 -c "$inventory" 2>/dev/null)" && [[ -n "$rows" ]]; then
@@ -147,4 +147,12 @@ diagnose() {
     verify_result_saved "$ITEM_ID"
 }
 
+source "$SCRIPT_DIR/lib/local_host.sh" || exit 1
+require_target_filesystem() {
+    local host="${PGHOSTADDR:-${DB_HOST:-${PGHOST:-localhost}}}"
+    if [[ "$host" != /* || "$host" == *,* ]]; then
+        catalog_require_server_host "$host" "주요 파일 및 상위 디렉터리의 소유자·권한과 ACL"
+    fi
+}
+require_target_filesystem
 diagnose

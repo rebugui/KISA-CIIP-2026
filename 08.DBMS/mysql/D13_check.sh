@@ -10,8 +10,8 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : MySQL
 # @Severity    : 중
-# @Title       : DBMS INDEX 권한 점검
-# @Description : INDEX 권한을 제어하여 인덱스 조작으로 인한 성능 저하 방지
+# @Title       : 불필요한 ODBC/OLE-DB 데이터 원본 및 드라이버 제거
+# @Description : 대상 서버 운영체제와 Windows 데이터 원본 및 드라이버 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
@@ -30,19 +30,26 @@ GUIDELINE_CRITERIA_GOOD="불필요한 ODBC/OLE-DB가 설치되지 않은 경우"
 GUIDELINE_CRITERIA_BAD="불필요한 ODBC/OLE-DB가 설치된 경우"
 GUIDELINE_REMEDIATION="불필요한 ODBC/OLE-DB 제거"
 
-system="$(uname -s 2>/dev/null || true)"
 result="MANUAL"
 status="수동진단"
-summary="Windows에서 ODBC/OLE DB 데이터 원본과 드라이버를 업무 승인 목록과 대조하세요."
-case "$system" in
-    Linux|Darwin|FreeBSD|OpenBSD|NetBSD|SunOS|AIX|HP-UX)
-        result="N/A"
-        status="N/A"
-        summary="가이드 D-13은 Windows 데이터 원본 및 드라이버 점검으로 현재 운영체제에는 적용되지 않습니다."
-        ;;
-esac
+summary="대상 DB 서버의 운영체제를 확인한 뒤 Windows의 ODBC/OLE DB 데이터 원본과 드라이버를 승인 목록과 대조하세요."
+evidence="대상 서버 운영체제를 확인하지 못했습니다."
+query='SELECT @@GLOBAL.version_compile_os'
+if system=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$query" </dev/null 2>/dev/null); then
+    case "$system" in
+        Win32|Win64|Windows) evidence="MySQL 서버 빌드 운영체제: $system" ;;
+        Linux|FreeBSD|OpenBSD|NetBSD|SunOS|AIX|HP-UX|Darwin) result="N/A" ;;
+        *)
+            if [[ "$system" =~ ^(macos|osx|solaris|freebsd)[0-9]+(\.[0-9]+)*$ ]]; then result="N/A"; fi ;;
+    esac
+    if [[ "$result" == "N/A" ]]; then evidence="MySQL 서버 빌드 운영체제: $system"; fi
+fi
+if [[ "$result" == "N/A" ]]; then
+    status="N/A"
+    summary="조회한 대상 DB 서버는 Unix 계열 빌드입니다. D-13은 Windows 데이터 원본과 드라이버에 적용됩니다."
+fi
 
-catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$system" \
-    "KISA D-13 operating system applicability" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    "$query" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"
