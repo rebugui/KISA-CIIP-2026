@@ -81,7 +81,8 @@ diagnose_dbms_account_inventory() {
     local summary="같은 대상 DB의 전체 ${label} 조회 증적과 승인 목록을 지정하세요."
 
     if [[ -f "$evidence_file" && -r "$evidence_file" &&
-          ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
+          ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]] &&
+       LC_ALL=C grep -q '[^[:space:]]' "$policy_input"; then
         if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
             -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
             BEGIN { anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"] }
