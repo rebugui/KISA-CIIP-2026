@@ -34,40 +34,41 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
+# Supply the vendor's latest applicable build.revision for this product and servicing channel.
+# Set CIIP_WINDOWS_UPDATE_PROCEDURE after reviewing the organization's documented process.
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "해당 제품·서비스 채널의 최신 빌드와 기관 업데이트 적용 절차를 확인하십시오."
+$procedure = $env:CIIP_WINDOWS_UPDATE_PROCEDURE
+$commandExecuted = "Get-ItemProperty CurrentVersion (CurrentBuildNumber, UBR)"
 try {
-    $build = [System.Environment]::OSVersion.Version.Build
-    $osInfo = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction SilentlyContinue
-    $lastBoot = $osInfo.LastBootUpTime
-    $daysSinceBoot = (New-TimeSpan -Start $lastBoot).Days
-
-    $commandOutput = "OS Build: $build`r`nLast Boot: $lastBoot`r`nDays Since Boot: $daysSinceBoot"
-
-    # 최신 빌드 버전 확인 (Windows Server 2022: 20348+, Server 2019: 17763+)
-    # 시스템 재시작 후 60일 이내 업데이트 확인
-    # 가장 최신 빌드 버전(20348)을 기준으로 확인
-    if ($build -ge 20348) {
-        if ($daysSinceBoot -gt 60) {
-            $finalResult = "VULNERABLE"
-            $summary = "최신 OS 빌드이지만 마지막 재시작 후 60일 초과로 최신 보안 업데이트 미적용 가능성"
-            $status = "취약"
-        } else {
-            $finalResult = "GOOD"
-            $summary = "Windows OS가 최신 빌드 버전이며 최근 업데이트됨"
-            $status = "양호"
+    $info = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+    $installed = "$($info.CurrentBuildNumber).$($info.UBR)"
+    $commandOutput = "설치 빌드: $installed"
+    $baseline = $env:CIIP_WINDOWS_LATEST_BUILD
+    $stale = $false
+    $current = $false
+    if ($installed -match '^\d+\.\d+$' -and $baseline -match '^\d+\.\d+$') {
+        $localVersion = [version]$installed
+        $latestVersion = [version]$baseline
+        if ($localVersion.Major -eq $latestVersion.Major) {
+            $stale = $localVersion.Minor -lt $latestVersion.Minor
+            $current = $localVersion -eq $latestVersion
         }
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "Windows OS 빌드 버전이 오래되었거나 최신 보안 업데이트 미적용"
-        $status = "취약"
+        $commandOutput += "; 검토 기준: $latestVersion"
     }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandOutput = $_.Exception.Message
+    $commandOutput = "설치 빌드 또는 비교 기준 확인 실패"
 }
-
-$commandExecuted = "[System.Environment]::OSVersion.Version; Get-CimInstance Win32_OperatingSystem"
+if ($procedure -eq 'ABSENT' -or $stale) {
+    $finalResult = "VULNERABLE"
+    $status = "취약"
+    $summary = "적용 절차가 없거나 설치된 빌드가 확인된 최신 기준보다 낮습니다."
+} elseif ($current -and $procedure -eq 'ESTABLISHED') {
+    $finalResult = "GOOD"
+    $status = "양호"
+    $summary = "설치 빌드가 최신 기준과 일치하고 기관 적용 절차가 확인됐습니다."
+}
 
 # 2. lib를 통한 결과 저장
 $purpose = "시스템을 최신 버전으로 유지하여 새로운 위협 및 진행 중인 위협으로부터 중요 정보와 시스템을 보호하기 위함"
