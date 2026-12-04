@@ -20,10 +20,14 @@ class TiberoPasswordHashTests(unittest.TestCase):
             ("CIIP:D08:LEVEL:1:END\nCIIP:D08:COUNT:3:2:0:END\n", "MANUAL"),
             ("CIIP:D08:LEVEL:0:END\nCIIP:D08:LEVEL:1:END\n", "MANUAL"),
             ("CIIP:D08:LEVEL:2:END\n", "MANUAL"),
+            ("\ufeffCIIP:D08:LEVEL:0:END\r\n", "VULNERABLE"),
+            ("\ufeffCIIP:D08:LEVEL:1:END\r\nCIIP:D08:COUNT:2:2:0:END\r\n", "GOOD"),
+            ("\ufeffCIIP:D08:LEVEL:1:END\r\nCIIP:D08:COUNT:2:2:0:END\r\n"
+             "TBR-99999: test error\r\n", "MANUAL"),
         ):
             with self.subTest(rows=rows), tempfile.TemporaryDirectory() as directory:
                 evidence = Path(directory) / "evidence"
-                evidence.write_text(rows)
+                evidence.write_bytes(rows.encode("utf-8"))
                 proc = subprocess.run(
                     ["bash", SCRIPT],
                     env={**os.environ, "DBMS_RUNALL_MODE": "1",
