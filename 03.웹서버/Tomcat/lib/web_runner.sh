@@ -34,7 +34,7 @@ run_single_check() {
     if [[ -n "${CIIP_RUN_ALL_ARGUMENTS:-}" ]]; then
         run_bounded_check "$script_file" ${arguments[@]+"${arguments[@]}"} < /dev/null > "$tmp_output" 2>/dev/null || exit_code=$?
     else
-        env "$mode=1" bash "$script_file" ${arguments[@]+"${arguments[@]}"} < /dev/null > "$tmp_output" 2>&1 || exit_code=$?
+        env "$mode=1" bash "$script_file" ${arguments[@]+"${arguments[@]}"} < /dev/null > "$tmp_output" 2>/dev/null || exit_code=$?
     fi
 
 
@@ -214,9 +214,10 @@ process_item_json() {
             if (operation == "record" || operation == "legacy_record") {
                 count = split(input, lines, "\n")
                 for (i = 1; i <= count; i++) {
-                    if (substr(input, pos, 1) == "{") {
+                    if (lines[i] ~ /^[ \t\r]*[{]/) {
                         if (found++) fail()
                         json_value(0, "")
+                        if (substr(input, pos) !~ /^[ \t\r]*\n/) fail()
                         if (actual_id != ENVIRON["CIIP_ITEM_IDS"]) fail()
                         expected["GOOD"] = "양호"; expected["VULNERABLE"] = "취약"
                         expected["MANUAL"] = "수동진단"; expected["N/A"] = "N/A"

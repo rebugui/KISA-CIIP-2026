@@ -539,7 +539,7 @@ create_runall_aggregated_results() {
     local vuln_items_array=()  # 취약 (VULNERABLE)
     local manual_items_array=() # 수동진단 (MANUAL)
     local na_items_array=()
-    local error_items_array=()
+    local error_items_array=(${failed_ids[@]+"${failed_ids[@]}"})
 
     for json_obj in "$@"; do
         # JSON 파싱
