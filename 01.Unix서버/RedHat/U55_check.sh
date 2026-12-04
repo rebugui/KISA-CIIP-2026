@@ -9,7 +9,7 @@
 # @ID          : U-55
 # @Category    : UNIX > 4. 웹 서비스 관리
 # @Platform    : RedHat
-# @Severity    : (상)
+# @Severity    : (중)
 # @Title       : FTP 계정 Shell 제한
 # @Description : FTP 계정에 부여된 쉘이 시스템 접근을 차단하는 쉘인지 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -27,7 +27,7 @@ source "${LIB_DIR}/metadata_parser.sh"
 
 ITEM_ID="U-55"
 ITEM_NAME="FTP 계정 Shell 제한"
-SEVERITY="(상)"
+SEVERITY="(중)"
 
 # 가이드라인 정보
 GUIDELINE_PURPOSE="FTP 계정의 쉘을 통한 시스템 접근을 차단하기 위함"

@@ -9,7 +9,7 @@
 # @ID          : U-61
 # @Category    : UNIX > 5. 서비스 관리
 # @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
-# @Severity    : (중)
+# @Severity    : (상)
 # @Title       : SNMP 서비스 접근 제어 설정
 # @Description : SNMP 서비스에 대한 호스트/IP 기반 접근 제어 설정 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -28,7 +28,7 @@ source "${LIB_DIR}/unix_snmp_acl.sh"
 
 ITEM_ID="U-61"
 ITEM_NAME="SNMP 서비스 접근 제어 설정"
-SEVERITY="(중)"
+SEVERITY="(상)"
 
 GUIDELINE_PURPOSE="SNMP 접근 제어 설정을 통해 비인가자의 접근을 차단하기 위함"
 GUIDELINE_THREAT="SNMP 서비스에 접근 제어가 설정되어 있지 않을 경우, 비인가자의 접근, 네트워크 정보 유출, 시스템 및 네트워크 설정 변경,DoS 공격 등의 위험이 존재함"
