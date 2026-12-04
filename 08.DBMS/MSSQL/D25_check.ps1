@@ -71,9 +71,7 @@ try {
                 $status = "양호"
                 $inspection_summary = "실행 빌드가 기관의 승인 빌드와 일치합니다."
             } else {
-                $diagnosis_result = "VULNERABLE"
-                $status = "취약"
-                $inspection_summary = "실행 빌드가 이 인스턴스에 지정된 기관의 승인 빌드와 일치하지 않습니다."
+                $inspection_summary = "실행 빌드와 승인 빌드가 다릅니다. Microsoft 보안 권고에서 해당 빌드의 누적 업데이트(CU) 또는 보안 업데이트(GDR)에 필요한 패치가 포함됐는지 확인하세요."
             }
         }
     }
