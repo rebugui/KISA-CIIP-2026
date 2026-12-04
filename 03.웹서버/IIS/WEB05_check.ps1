@@ -28,78 +28,158 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-try {
-    # IIS ISAPI/CGI 제한 확인
-    $isapiCgiEnabled = $false
-    $extensionInfo = @()
-
-    # ISAPI 및 CGI 제한 설정 확인
-    try {
-        $isapiCgiRestriction = Get-WebConfiguration -Filter "/system.webServer/security/isapiCgiRestriction" -ErrorAction SilentlyContinue
-        if ($isapiCgiRestriction) {
-            $notAllowedExtensions = $isapiCgiRestriction.Collection | Where-Object { $_.Attributes.Allowed -eq "false" -or $_.Attributes.Allowed -eq 0 }
-            $allowedExtensions = $isapiCgiRestriction.Collection | Where-Object { $_.Attributes.Allowed -eq "true" -or $_.Attributes.Allowed -eq 1 }
-
-            if ($allowedExtensions) {
-                foreach ($ext in $allowedExtensions) {
-                    $extensionPath = $ext.Attributes.Path
-                    $extensionInfo += "허용된 확장자: $extensionPath"
-                }
-                $isapiCgiEnabled = $true
-            }
-        }
-    } catch {
-        $extensionInfo += "ISAPI/CGI 제한 설정 확인 실패: $_"
-    }
-
-    # 각 사이트의 Handler Mappings 확인
-    $sites = Get-Website
-    foreach ($site in $sites) {
-        $siteName = $site.Name
-
-        # Handler Mappings 확인
-        $handlers = Get-WebConfiguration -Filter "/system.webServer/handlers" -Location $siteName -ErrorAction SilentlyContinue
-        if ($handlers) {
-            $cgiHandlers = $handlers.Collection | Where-Object { $_.Name -like "*CGI*" }
-            $isapiHandlers = $handlers.Collection | Where-Object { $_.Name -like "*ISAPI*" -or $_.Name -like "*isapi*" }
-
-            if ($cgiHandlers) {
-                foreach ($handler in $cgiHandlers) {
-                    $isapiCgiEnabled = $true
-                    $extensionInfo += "Site: $siteName, CGI Handler: $($handler.Name)"
-                }
-            }
-
-            if ($isapiHandlers) {
-                foreach ($handler in $isapiHandlers) {
-                    $isapiCgiEnabled = $true
-                    $extensionInfo += "Site: $siteName, ISAPI Handler: $($handler.Name)"
-                }
-            }
-        }
-    }
-
-    $commandExecuted = "Get-WebConfiguration -Filter `"/system.webServer/security/isapiCgiRestriction`"; Get-WebConfiguration -Filter `"/system.webServer/handlers`""
-    $commandOutput = $extensionInfo -join "`n"
-
-    if ($isapiCgiEnabled) {
-        # ISAPI/CGI가 제한된 디렉토리에서만 허용되는지 확인
-        $finalResult = "MANUAL"
-        $summary = "ISAPI/CGI 실행이 설정되어 있습니다. 특정 디렉토리로 제한되어 있는지 확인 필요.`n`n확인된 확장자/핸들러:`n" + ($extensionInfo -join "`n")
-        $status = "수동진단"
+function Test-IisRootMapping($handlers, $modules, $openNames) {
+    $access = [string]$handlers.accessPolicy
+    if ($access -match '^\d+$') {
+        $bits = [int]$access
+        if (($bits -band 4) -eq 0 -or ($bits -band (-bnot 535)) -ne 0) { return $false }
     } else {
-        $finalResult = "GOOD"
-        $summary = "ISAPI/CGI 실행이 비활성화되어 있거나 제한적으로 설정되어 있습니다. (보안 권고사항 준수)"
-        $status = "양호"
+        $parts = @($access -split ',' | ForEach-Object { $_.Trim() })
+        if ('Execute' -notin $parts -or @($parts | Where-Object { $_ -notin 'Read','Write','Source','Script','Execute' }).Count) { return $false }
+    }
+    $enabled = @{}
+    foreach ($m in $modules.Collection) {
+        if ($m.name -and [string]$m.preCondition -in '','classicMode') { $enabled[[string]$m.name]=$true }
+    }
+    $prior = @()
+    foreach ($h in $handlers.Collection) {
+        $pattern = [string]$h.path
+        if (!$pattern -or !$h.verb) { return $false }
+        $moduleName = [string]$h.modules
+        if ($openNames.ContainsKey($moduleName) -and $enabled.ContainsKey($moduleName) -and
+            $pattern -match '^\*(?:\.[a-zA-Z0-9_-]+)?$' -and [string]$h.verb -eq '*' -and
+            [string]$h.requireAccess -in 'Execute','4' -and [string]$h.resourceType -in 'File','0' -and
+            [string]$h.preCondition -in '','classicMode' -and ![string]$h.scriptProcessor) {
+            $probe = $pattern.Replace('*','ciip')
+            if (!@($prior | Where-Object { $probe -like $_ }).Count) { return $pattern }
+        }
+        if ($pattern -notmatch '^[*a-zA-Z0-9._/-]+$') { return $false }
+        $prior += $pattern
+    }
+    return $false
+}
+
+$commandExecuted = 'Get-WebGlobalModule, Get-Website, Get-WebApplication, Get-WebAppPoolState, Get-WebConfiguration (제한·FastCGI·풀·modules·handlers)'
+$evidence = New-Object 'System.Collections.Generic.List[string]'
+$review = $false
+$violation = $false
+$stage = '서버 전역 모듈 조회'
+try {
+    $modules = @(Get-WebGlobalModule -ErrorAction Stop)
+    if (!$modules.Count) { throw 'Empty module inventory' }
+    $known = @{}
+    $openNames = @{}
+    $classicDenied = $true
+    $cgi = $false
+    $isapi = $false
+    $fast = $false
+    foreach ($module in $modules) {
+        $name = [string]$module.Name
+        $image = ([string]$module.Image -split '[\\/]')[-1]
+        if (!$name -or !$image) { $review = $true; $evidence.Add('이름 또는 이미지가 누락된 전역 모듈이 있습니다.') }
+        if ($name -and [string]$module.preCondition -in '','classicMode') {
+            if ($image -eq 'cgi.dll') { $known[$name] = 'notListedCgisAllowed' }
+            if ($image -eq 'isapi.dll') { $known[$name] = 'notListedIsapisAllowed' }
+        }
+        if ($name -eq 'CgiModule' -or $image -eq 'cgi.dll') { $cgi = $true }
+        if ($name -eq 'IsapiModule' -or $image -eq 'isapi.dll') { $isapi = $true }
+        if ($name -eq 'FastCgiModule' -or $image -eq 'iisfcgi.dll') { $fast = $true }
+    }
+    $evidence.Add("서버 전역 모듈 $($modules.Count)개: CGI=$cgi, ISAPI=$isapi, FastCGI=$fast")
+    if ($cgi -or $isapi) {
+        $stage = '서버 ISAPI/CGI 제한 조회'
+        $section = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/security/isapiCgiRestriction' -ErrorAction Stop
+        if (!$section) { throw 'Missing restriction section' }
+        $flags = @{notListedCgisAllowed=$cgi;notListedIsapisAllowed=$isapi}
+        foreach ($flag in $flags.Keys) {
+            if (!$flags[$flag]) { continue }
+            $value = [string]$section.$flag
+            if ($value -in 'true','1') {
+                $classicDenied = $false
+                foreach ($n in $known.Keys) { if ($known[$n] -eq $flag) { $openNames[$n]=$true } }
+                $evidence.Add("$flag=true (등록 모듈의 미지정 실행 허용 정책)")
+            } elseif ($value -in 'false','0') {
+                $evidence.Add("$flag=false")
+            } else {
+                $review = $true
+                $evidence.Add("$flag 값 미확인")
+            }
+        }
+        if ($null -eq $section.Collection) { throw 'Missing restriction collection' }
+        $allowed = 0
+        foreach ($entry in $section.Collection) {
+            if ([string]$entry.allowed -in 'true','1') { $allowed++ }
+            elseif ([string]$entry.allowed -notin 'false','0') { $review = $true; $evidence.Add('목록 항목의 실행 허용 여부 미확인') }
+            if (![string]$entry.path) { $review = $true; $evidence.Add('목록 항목의 실행 경로 미확인') }
+        }
+        $evidence.Add("명시적 허용 항목 $allowed 개")
+        if ($allowed) { $review = $true; $classicDenied = $false }
+    }
+    if ($fast) {
+        $stage = '서버 FastCGI 애플리케이션 조회'
+        $section = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/fastCgi' -ErrorAction Stop
+        if (!$section -or $null -eq $section.Collection) { throw 'Missing FastCGI collection' }
+        $count = $section.Collection.Count
+        $evidence.Add("FastCGI 등록 애플리케이션 $count 개")
+        # 사이트·애플리케이션·디렉터리의 FastCGI 매핑은 서버 목록과 다를 수 있다.
+        $review = $true
+        $evidence.Add('사이트 및 하위 경로의 유효 FastCGI 등록·처리기 매핑을 확인하십시오.')
+    }
+    if ($cgi -or $isapi -or $fast) {
+        $stage = 'IIS 사이트 및 애플리케이션 풀 조회'
+        $sites = @(Get-Website -ErrorAction Stop)
+        $pools = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.applicationHost/applicationPools' -ErrorAction Stop
+        if (!$sites.Count -or $null -eq $pools.Collection) { throw 'Missing sites or pools' }
+        foreach ($site in $sites) {
+            $name = [string]$site.Name
+            if (!$name) { $review = $true; continue }
+            $apps = @([pscustomobject]@{Path='/';ApplicationPool=$site.applicationPool})
+            try { $apps += @(Get-WebApplication -Site $name -ErrorAction Stop) }
+            catch { $review = $true; $evidence.Add("[$name] 하위 애플리케이션 조회 실패") }
+            foreach ($app in $apps) {
+                $location = "$name$($app.Path)".TrimEnd('/')
+                try {
+                    if (!$app.Path -or !$app.ApplicationPool) { throw 'Missing application or pool' }
+                    $pool = @($pools.Collection | Where-Object { $_.name -eq $app.ApplicationPool })
+                    if ($pool.Count -ne 1) { throw 'Missing pool configuration' }
+                    $pipeline = [string]$pool[0].managedPipelineMode
+                    $classic = $pipeline -in 'Classic','1'
+                    $evidence.Add("[$location] 풀=$($app.ApplicationPool), 파이프라인=$pipeline")
+                    if (!$classic -or !$classicDenied) { $review = $true }
+                    $handlers = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/handlers' -ErrorAction Stop
+                    $effective = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/modules' -ErrorAction Stop
+                    if ($null -eq $handlers.Collection -or $null -eq $effective.Collection) { throw 'Missing effective configuration' }
+                    $evidence.Add("[$location] 유효 처리기 $($handlers.Collection.Count)개, 모듈 $($effective.Collection.Count)개")
+                    if ($classic -and $openNames.Count -and $app.Path -eq '/' -and [string]$site.State -eq 'Started') {
+                        $wildcard = Test-IisRootMapping $handlers $effective $openNames
+                        if ($wildcard -and [string](Get-WebAppPoolState -Name $app.ApplicationPool -ErrorAction Stop).Value -eq 'Started') {
+                            $violation = $true
+                            $evidence.Add("[$location] 활성 Classic 풀, 사이트 루트 매핑 $wildcard, Execute 허용, 처리 프로그램 미지정")
+                        }
+                    }
+                } catch { $review = $true; $evidence.Add("[$location] 풀 또는 유효 매핑 확인 실패 ($($_.Exception.GetType().Name))") }
+            }
+        }
     }
 
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-WebConfiguration -Filter `"/system.webServer/security/isapiCgiRestriction`""
-    $commandOutput = "진단 실패: $_"
+    $review = $true
+    $evidence.Add("$stage 실패 또는 불완전한 설정 ($($_.Exception.GetType().Name))")
 }
+if ($violation) {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = '활성 Classic 사이트 루트에서 지정되지 않은 CGI/ISAPI 파일의 와일드카드 실행을 허용하는 매핑을 확인했습니다.'
+} elseif ($review) {
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '서버 모듈·제한 정책과 허용된 프로그램의 사이트별 처리기 매핑 및 실행 가능 디렉터리를 확인하십시오.'
+} else {
+    $finalResult = 'GOOD'
+    $status = '양호'
+    $summary = '서버 전역 모듈 및 등록된 실행 정책에서 허용된 CGI/ISAPI 프로그램이 확인되지 않았습니다.'
+}
+$commandOutput = $evidence -join "`n"
 
 # lib를 통한 결과 저장
 $purpose = 'CGI 스크립트를 정해진 디렉터리에서만 실행되도록하여 악의적인 파일의 업로드 및 실행을 방지하기 위함'
