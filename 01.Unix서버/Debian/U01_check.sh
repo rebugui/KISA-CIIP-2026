@@ -60,11 +60,10 @@ diagnose() {
 
     # 1. systemctl 시도 (systemd 환경)
     if command -v systemctl >/dev/null 2>&1 && systemctl --version >/dev/null 2>&1; then
-        local ssh_status_output=$(systemctl is-active ssh 2>/dev/null || systemctl is-active sshd 2>/dev/null || echo "inactive")
-        if [ "$ssh_status_output" = "active" ]; then
+        if systemctl is-active --quiet ssh.service sshd.service 2>/dev/null; then
             ssh_active=true
             ssh_checked=true
-            ssh_service_output="[SSH Service Status]${newline}$(systemctl status ssh 2>/dev/null | head -5 || systemctl status sshd 2>/dev/null | head -5)${newline}${newline}"
+            ssh_service_output="[SSH Service] systemd SSH 서비스 활성${newline}"
         elif systemctl is-active --quiet ssh.socket sshd.socket 2>/dev/null; then
             ssh_active=true
             ssh_checked=true
@@ -74,26 +73,11 @@ diagnose() {
 
     # 2. service 명령어 시도 (systemctl 실패 또는 미설치)
     if [ "$ssh_checked" = false ] && command -v service >/dev/null 2>&1; then
-        local ssh_status_output
-        if ssh_status_output="$(service ssh status 2>&1)" ||
-           ssh_status_output="$(service sshd status 2>&1)"; then
+        if service ssh status >/dev/null 2>&1 || service sshd status >/dev/null 2>&1; then
             ssh_active=true
             ssh_checked=true
-            ssh_service_output="[SSH Service Status]${newline}${ssh_status_output}${newline}${newline}"
+            ssh_service_output="[SSH Service] service 상태 조회에서 SSH 서비스 활성${newline}"
         fi
-    fi
-
-    # 3. 프로세스 확인 (최후의 수단)
-    if [ "$ssh_checked" = false ]; then
-        local process_file process_name
-        for process_file in /proc/[0-9]*/comm; do
-            if { IFS= read -r process_name < "$process_file"; } 2>/dev/null &&
-                [[ "$process_name" == sshd ]]; then
-                ssh_active=true
-                ssh_service_output="[SSH Process] /proc에서 sshd 확인${newline}${newline}"
-                break
-            fi
-        done
     fi
 
     # Telnet 서비스 실행 확인 (서비스, 프로세스, 로컬 수신 포트)
@@ -105,7 +89,7 @@ diagnose() {
         if systemctl is-active --quiet telnetd 2>/dev/null; then
             telnet_active=true
             telnet_checked=true
-            telnet_status_output=$(systemctl status telnetd 2>/dev/null | head -5)
+            telnet_status_output="systemd Telnet 서비스 활성"
         fi
         if [ -n "$telnet_status_output" ]; then
             telnet_service_output="[Telnet Service Status]${newline}${telnet_status_output}${newline}${newline}"
@@ -118,22 +102,86 @@ diagnose() {
         if service telnetd status >/dev/null 2>&1; then
             telnet_active=true
             telnet_checked=true
-            telnet_status_output=$(service telnetd status 2>&1)
+            telnet_status_output="service 상태 조회에서 Telnet 서비스 활성"
         fi
         if [ -n "$telnet_status_output" ]; then
             telnet_service_output="[Telnet Service Status]${newline}${telnet_status_output}${newline}${newline}"
         fi
     fi
 
-    # 3. 프로세스 및 포트 확인 (최후의 수단)
-    if [ "$telnet_checked" = false ]; then
-        local telnet_ps_output=$(ps aux 2>/dev/null | grep -E "in\.telnetd|telnetd" | grep -v grep || echo "")
-        local telnet_port_output=$(netstat -tlnp 2>/dev/null | grep ":23 " || ss -tlnp 2>/dev/null | grep ":23 " || echo "")
-        if [ -n "$telnet_ps_output" ] || [ -n "$telnet_port_output" ]; then
-            telnet_active=true
-            telnet_service_output="[Telnet Process/Port]${newline}${telnet_ps_output}${newline}${telnet_port_output}${newline}${newline}"
-        fi
+    # Process identity and TCP listeners are independent observations.
+    local process_file process_name process_state process_seen=false process_unknown=false dispatcher=false
+    local proc_scope="현재 PID 네임스페이스" socket_note="" uncertain=false
+    if [[ $EUID != 0 ]] && { [[ ! -r /proc/mounts ]] ||
+        awk '$2=="/proc" && $4 ~ /(^|,)hidepid=([12]|4|noaccess|invisible|ptraceable)(,|$)/ {hidden=1} END {exit !hidden}' /proc/mounts; }; then
+        process_unknown=true
     fi
+    if command -v systemctl >/dev/null &&
+        systemctl is-active --quiet telnet.socket telnetd.socket 2>/dev/null; then
+        dispatcher=true
+    fi
+    for process_file in /proc/[0-9]*/comm; do
+        if ! { IFS= read -r process_name < "$process_file"; } 2>/dev/null; then
+            [[ ! -d "${process_file%/comm}" ]] || process_unknown=true
+            continue
+        fi
+        process_seen=true
+        case "$process_name" in
+            sshd|in.telnetd|telnetd|*inetd|dropbear*) ;;
+            *) continue ;;
+        esac
+        # A zombie retains its comm but cannot serve requests.
+        if ! process_state="$(awk '$1=="State:" {print $2}' "${process_file%/comm}/status" 2>/dev/null)" ||
+            [[ -z "$process_state" ]]; then
+            [[ ! -d "${process_file%/comm}" ]] || process_unknown=true
+            continue
+        fi
+        [[ "$process_state" != Z && "$process_state" != X ]] || continue
+        case "$process_name" in
+            sshd) ssh_active=true; ssh_service_output="[SSH] /proc에서 sshd 확인${newline}" ;;
+            in.telnetd|telnetd) telnet_active=true; telnet_service_output="[Telnet] /proc에서 Telnet 데몬 확인${newline}" ;;
+            *inetd|dropbear*) dispatcher=true ;;
+        esac
+    done
+    [[ "$process_seen" == true ]] || process_unknown=true
+    local -a socket_tables=(/proc/net/tcp)
+    local ports="" listener
+    if [[ -e /proc/net/tcp6 || -d /proc/sys/net/ipv6 ]]; then
+        socket_tables+=(/proc/net/tcp6)
+    fi
+    if ports="$(LC_ALL=C awk '
+        FNR==1 {if ($2!="local_address" || $4!="st") exit 1; tables++; next}
+        $4=="0A" {
+            split($2, a, ":")
+            if (a[2]=="0016") ssh=1
+            if (a[2]=="0017") telnet=1
+        }
+        END {
+            if (tables!=ARGC-1) exit 1
+            if (ssh) print 22
+            if (telnet) print 23
+        }
+    ' "${socket_tables[@]}" 2>/dev/null)"; then
+        socket_note="[TCP] 현재 네트워크 네임스페이스: TCP 22·23 수신 없음"
+        if [[ -n "$ports" ]]; then
+            socket_note="[TCP] 현재 네트워크 네임스페이스 수신:"
+            while IFS= read -r listener; do
+                socket_note+=" ${listener}"
+                if [[ "$listener" == 22 && "$ssh_active" == false ||
+                      "$listener" == 23 && "$telnet_active" == false ]]; then
+                    uncertain=true
+                fi
+            done <<< "$ports"
+        fi
+    else
+        socket_note="[TCP] IPv4/IPv6 수신 목록 조회 불가"
+        uncertain=true
+    fi
+    if [[ "$dispatcher" == true || "$process_unknown" == true ]]; then
+        uncertain=true
+        proc_scope+=": 위임 서비스 또는 프로세스 가시성 추가 확인"
+    fi
+    local inventory="[${proc_scope}] SSH 식별=${ssh_active}, Telnet 식별=${telnet_active}${newline}${socket_note}"
 
     # ==========================================================================
     # 서비스 미사용 시 양호 판정 (가이드라인: "원격터미널서비스를 사용하지 않거나")
@@ -143,8 +191,13 @@ diagnose() {
         status="양호"
         inspection_summary="SSH/Telnet 서비스 미사용으로 root 원격 접속 불가"
 
-        command_result="[SSH Service Status]${newline}$(systemctl status ssh 2>&1 | head -3 || service ssh status 2>&1 | head -3)${newline}${newline}[Telnet Service Status]${newline}$(systemctl status telnetd 2>&1 | head -3 || service telnetd status 2>&1 | head -3 || echo 'Telnet service not found')"
-        command_executed="SSH 서비스·systemd 소켓·프로세스 및 Telnet 서비스·프로세스·TCP 23 수신 상태 확인"
+        if [[ "$uncertain" == true ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="수신 소켓의 소유 서비스 및 원격 root 접속 정책을 확인하세요."
+        fi
+        command_result="$inventory"
+        command_executed="SSH·Telnet 서비스 상태, /proc 프로세스와 TCP 수신 목록 확인"
     else
         # ==========================================================================
         # 서비스 실행 중인 경우 상세 진단
@@ -183,7 +236,7 @@ diagnose() {
     else
         # SSH 서비스 미실행: 양호로 처리
         ssh_secure=true
-        config_details="[SSH] 서비스 미실행 (양호)"
+        config_details="[SSH] 서비스 식별 근거 없음"
         ssh_config_output="N/A"
     fi
 
@@ -234,7 +287,7 @@ diagnose() {
     else
         # Telnet 서비스 미실행: 양호로 처리
         telnet_secure=true
-        telnet_details="[Telnet] 서비스 미실행 (양호)"
+        telnet_details="[Telnet] 서비스 식별 근거 없음"
         securetty_output="N/A"
         pam_login_output="N/A"
     fi
@@ -259,8 +312,8 @@ diagnose() {
         command_result="${ssh_service_output}[/etc/ssh/sshd_config]${newline}${ssh_config_output}${newline}${newline}"
         command_executed="systemctl·service·/proc에서 SSH 서비스·소켓 확인; sshd -T -f /etc/ssh/sshd_config"
     else
-        command_result="[SSH Service Status]${newline}$(systemctl status ssh 2>&1 | head -3 || service ssh status 2>&1 | head -3 || printf '%s' 'SSH service not found')${newline}${newline}"
-        command_executed="service ssh status"
+        command_result="[SSH] 원격 SSH 서비스 식별 근거 없음${newline}"
+        command_executed="SSH 서비스·소켓·프로세스 확인"
     fi
 
     # Telnet 부분 추가
@@ -268,10 +321,10 @@ diagnose() {
         command_result="${command_result}${telnet_service_output}[/etc/securetty]${newline}${securetty_output}${newline}${newline}[/etc/pam.d/login]${newline}${pam_login_output}"
         command_executed="${command_executed}; Telnet 서비스·프로세스 및 TCP 23 수신 상태 확인; /etc/securetty 및 /etc/pam.d/login 조회"
     else
-        command_result="${command_result}[Telnet Service Status]${newline}$(systemctl status telnetd 2>&1 | head -3 || service telnetd status 2>&1 | head -3 || echo 'Telnet service not found')"
-        command_executed="${command_executed}; Telnet 서비스·프로세스 및 TCP 23 수신 상태 확인"
+        command_result+="[Telnet] Telnet 서비스 식별 근거 없음"
+        command_executed+="; Telnet 서비스·프로세스 확인"
     fi
-
+    command_result+="${newline}${inventory}"
     # -------------------------------------------------------------------------
     # 5. 최종 판정
     # -------------------------------------------------------------------------
@@ -279,6 +332,10 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="root 계정 원격 접속 제한 추가 확인 필요 (${config_details})"
+    elif [[ "$is_secure" == true && "$uncertain" == true ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="확인한 서비스 외 원격 접속 경로와 수신 소켓의 운영 범위를 확인하세요."
     elif [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"
