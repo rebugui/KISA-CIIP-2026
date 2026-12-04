@@ -71,6 +71,17 @@ jeus_mappings() (
     printf '%s %d %d %d %d\n' "$verdict" "$checked" "$total" "$excess" "$partial"
 )
 
+jeus_proxy() {
+    shift 2
+    local file count checked=0 observed=0 partial=0 result=MANUAL
+    for file in "$@"; do
+        if count=$(jeus_facts proxy "$file") && [[ "$count" =~ ^[0-9]+$ ]]; then
+            checked=$((checked+1)); observed=$((observed+count))
+        else partial=$((partial+1)); fi
+    done
+    printf '%s %d %d 0 %d\n' "$result" "$checked" "$observed" "$partial"
+}
+
 jeus_aliases() (
     shift
     local file value checked=0 enabled=0 partial=0 roots=0 links=0 unavailable=0 verdict=MANUAL tmp
@@ -97,4 +108,47 @@ jeus_aliases() (
     if ((enabled)); then verdict=VULNERABLE
     elif (( checked && roots && !partial && !links && !unavailable )); then verdict=GOOD; fi
     printf '%s %d %d %d %d %d %d\n' "$verdict" "$checked" "$enabled" "$partial" "$roots" "$links" "$unavailable"
+)
+
+jeus_datasources() (
+    local policy="$1" file expected=domain perms exposed=0 checked=0 excess=0 incomplete=0
+    local tmp metrics missing unapproved count approved=1 verdict=MANUAL
+    shift
+    tmp=$(mktemp -d) || return 1
+    trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
+    : > "$tmp/domain"
+    if ! web_snapshot "$policy" "$tmp/policy" || ! awk '!NF || /^[[:space:]]|[[:space:]]$/ {exit 1}' "$tmp/policy"; then
+        approved=0; incomplete=1; : > "$tmp/policy"
+    fi
+    for file in "$@"; do
+        if [[ "$(jeus_facts root "$file")" != "$expected" ]]; then
+            incomplete=$((incomplete+1)); expected=jeus-web-dd; continue
+        fi
+        perms=$(stat -c %a -- "$file" 2>/dev/null || stat -f %Lp "$file" 2>/dev/null) || perms=""
+        if [[ ! "$perms" =~ ^[0-7]{3,4}$ ]]; then incomplete=$((incomplete+1)); expected=jeus-web-dd; continue; fi
+        if [[ "$expected" == domain ]] && (( 8#$perms & 07177 )); then exposed=$((exposed+1)); fi
+        if ! jeus_facts data "$file" > "$tmp/facts"; then incomplete=$((incomplete+1)); expected=jeus-web-dd; continue; fi
+        if metrics=$(LC_ALL=C awk -F '\t' -v kind="$expected" -v approved="$approved" '
+            FILENAME==ARGV[1] { allow[$0]=1; next }
+            FILENAME==ARGV[2] { domain[$0]=1; next }
+            $1=="P" { partial=1 }
+            $1=="D" { if (kind=="domain" && $2 in records) invalid=1; records[$2]=1 }
+            $1=="B" && ($2 ~ /^(jdbc\/|\/jdbc\/|java:comp\/env\/jdbc\/)/ || $3 ~ /^(jdbc\/|\/jdbc\/|java:comp\/env\/jdbc\/)/ || $3 in domain) {
+                if ($3=="") partial=1; else records[$3]=1
+            }
+            END {
+                if (invalid) exit 1
+                for (name in records) { n++; if (approved && !(name in allow)) excess++ }
+                print partial+0,excess+0,n+0
+            }' "$tmp/policy" "$tmp/domain" "$tmp/facts"); then
+            read -r missing unapproved count <<< "$metrics"
+            incomplete=$((incomplete+missing)); checked=$((checked+1-missing)); excess=$((excess+unapproved))
+            if [[ "$expected" == domain ]]; then awk -F '\t' '$1=="D" {print $2}' "$tmp/facts" > "$tmp/domain"
+            elif ((count && (8#$perms & 07177))); then exposed=$((exposed+1)); fi
+        else incomplete=$((incomplete+1)); fi
+        expected=jeus-web-dd
+    done
+    if ((exposed || excess)); then verdict=VULNERABLE
+    elif ((checked && !incomplete)); then verdict=GOOD; fi
+    printf '%s %d %d %d %d\n' "$verdict" "$checked" "$exposed" "$excess" "$incomplete"
 )
