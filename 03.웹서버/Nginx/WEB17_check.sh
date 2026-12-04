@@ -9,7 +9,7 @@
 # @ID          : WEB-17
 # @Category    : Web Server
 # @Platform    : Nginx
-# @Severity    : 상
+# @Severity    : 중
 # @Title       : 웹서비스가상디렉토리삭제
 # @Description : 불필요한 가상 디렉토리 삭제 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -24,7 +24,7 @@ source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
 ITEM_ID="WEB-17"
 ITEM_NAME="웹서비스가상디렉토리삭제"
-SEVERITY="하"
+SEVERITY="중"
 
 GUIDELINE_PURPOSE="불필요한 가상 디렉터리를 삭제하여 공격이 가능한 영역을 최소화하고 정보 노출 방지 및 권한 상승 공격 등의 위험을 제거하기 위함"
 GUIDELINE_THREAT="불필요한 가상 디렉터리를 삭제하지 않은 경우, 취약한 가상 디렉터리를 통해 시스템 권한 탈취 및 시스템 구조 등의 중요 정보가 노출될 위험이 존재함"

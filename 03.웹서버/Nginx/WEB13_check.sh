@@ -9,7 +9,7 @@
 # @ID          : WEB-13
 # @Category    : Web Server
 # @Platform    : Nginx
-# @Severity    : 중
+# @Severity    : 상
 # @Title       : 웹서비스설정파일노출제한
 # @Description : DB 연결 설정 파일 접근 권한과 스크립트 매핑 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드

@@ -9,7 +9,7 @@
 # @ID          : # D-04
 # @Category    : DBMS (Database Management System)
 # @Platform    : MSSQL
-# @Severity    : # 상
+# @Severity    : 상
 # @Title       : # 데이터베이스관리자권한을꼭필요한계정및그룹에대해서만허용
 # @Description : # 관리자 권한이 필요한 계정과 그룹에만 관리자 권한을 부여하였는지 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드

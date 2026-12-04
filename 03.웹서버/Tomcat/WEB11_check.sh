@@ -9,7 +9,7 @@
 # @ID          : WEB-11
 # @Category    : Web Server
 # @Platform    : Tomcat
-# @Severity    : 상
+# @Severity    : 중
 # @Title       : 웹서비스경로설정
 # @Description : 웹 서비스 경로 설정 적절성 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드

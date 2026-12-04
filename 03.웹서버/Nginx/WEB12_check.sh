@@ -9,7 +9,7 @@
 # @ID          : WEB-12
 # @Category    : Web Server
 # @Platform    : Nginx
-# @Severity    : 상
+# @Severity    : 중
 # @Title       : 웹서비스링크사용금지
 # @Description : 웹 서비스에서의 심볼릭 링크 사용 금지 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드

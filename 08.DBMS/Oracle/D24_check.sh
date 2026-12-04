@@ -9,7 +9,7 @@
 # @ID          : D-24
 # @Category    : DBMS (Database Management System)
 # @Platform    : Oracle
-# @Severity    : 중
+# @Severity    : 상
 # @Title       : Registry Procedure 권한 제한
 # @Description : MSSQL 레지스트리 접근 권한 확인 (Oracle 미해당)
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -21,7 +21,7 @@ source "$SCRIPT_DIR/lib/oracle_review.sh" || exit 1
 
 ITEM_ID="D-24"
 ITEM_NAME="Registry Procedure 권한 제한"
-SEVERITY="중"
+SEVERITY="상"
 
 GUIDELINE_PURPOSE="불필요한 RegistryProcedure의 권한 설정을 확인하고 제한하여 시스템의 보안 및 안정성을 강화하기 위함"
 GUIDELINE_THREAT="불필요한 레지스트리 접근 권한이 제한되지 않는 경우, 공격자가 시스템을 변경하거나 악성 소프트웨어를 설치하여 권한 상승, 데이터 유출, 시스템 장애를 발생시킬 위험이 존재함"

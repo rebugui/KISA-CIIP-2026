@@ -9,7 +9,7 @@
 # @ID          : D-26
 # @Category    : DBMS (Database Management System)
 # @Platform    : MySQL
-# @Severity    : 중
+# @Severity    : 상
 # @Title       : 데이터베이스의 접근, 변경, 삭제 등의 감사 기록이 기관의 감사 기록 정책에 적합하도록 설정
 # @Description : 감사 로깅 활성화로 보안 이벤트 추적
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-26"
 ITEM_NAME="데이터베이스의 접근, 변경, 삭제 등의 감사 기록이 기관의 감사 기록 정책에 적합하도록 설정"
-SEVERITY="중"
+SEVERITY="상"
 
 GUIDELINE_PURPOSE="데이터, 로그, 응용 프로그램에 대한 감사 기록 정책을 수립하고 적용하여 데이터베이스에 문제 발생 시 원활하게 대응하기 위함"
 GUIDELINE_THREAT="감사 기록 정책이 설정되어 있지 않을 경우, 데이터베이스에 문제 발생 시 원인을 규명할 수 있는 자료가 존재하지 않아 이에 대한 대처 및 개선 방안 수립이 어려워 장기적으로 심각한 보안 위험이 존재함"

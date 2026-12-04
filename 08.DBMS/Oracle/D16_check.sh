@@ -9,7 +9,7 @@
 # @ID          : D-16
 # @Category    : DBMS (Database Management System)
 # @Platform    : Oracle
-# @Severity    : 중
+# @Severity    : 하
 # @Title       : Windows 인증 모드 사용
 # @Description : 비밀번호 복잡성 요구사항 강제로 약한 비밀번호 사용 방지 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/lib/oracle_review.sh" || exit 1
 ITEM_ID="D-16"
 
 ITEM_NAME="Windows 인증 모드 사용"
-SEVERITY="중"
+SEVERITY="하"
 
 GUIDELINE_PURPOSE="적절한 Windows 인증 모드를 적용하여 적합한 복잡성 수준을 유지하기 위함"
 GUIDELINE_THREAT="혼합 인증 모드를 사용하고 sa 계정이 활성화되어 있는 경우, 잘 알려진 sa 계정에 대한 계정 추측 공격의 위험이 존재함"

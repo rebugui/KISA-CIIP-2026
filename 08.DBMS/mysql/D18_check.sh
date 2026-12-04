@@ -9,7 +9,7 @@
 # @ID          : D-18
 # @Category    : DBMS (Database Management System)
 # @Platform    : MySQL
-# @Severity    : 중
+# @Severity    : 상
 # @Title       : 응용프로그램 또는 DBA 계정의 Role이 Public으로 설정되지 않도록 조정
 # @Description : DELETE 권한을 제어하여 데이터 무단 삭제 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드

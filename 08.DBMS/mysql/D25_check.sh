@@ -9,7 +9,7 @@
 # @ID          : D-25
 # @Category    : DBMS (Database Management System)
 # @Platform    : MySQL
-# @Severity    : 중
+# @Severity    : 상
 # @Title       : 주기적 보안 패치 및 벤더 권고 사항 적용
 # @Description : 대상 MySQL 서버 버전 수집 및 보안 패치 검토
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-25"
 ITEM_NAME="주기적 보안 패치 및 벤더 권고 사항 적용"
-SEVERITY="중"
+SEVERITY="상"
 
 GUIDELINE_PURPOSE="안전한 버전의 데이터베이스를 사용하여 알려진 보안 취약점으로 인한 공격을 차단하기 위함"
 GUIDELINE_THREAT="안전하지 않은 버전을 사용할 경우, 알려진 보안 취약점을 통해 시스템에 침투하거나 데이터의 탈취, 악성 코드 감염 및 서비스 중단 등의 보안 사고를 초래할 위험이 존재함"

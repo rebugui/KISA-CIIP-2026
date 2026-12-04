@@ -9,7 +9,7 @@
 # @ID          : WEB-23
 # @Category    : Web Server
 # @Platform    : Nginx
-# @Severity    : 상
+# @Severity    : 중
 # @Title       : LDAP알고리즘적절하게구성
 # @Description : LDAP 연결 시 취약한 알고리즘 사용 제한 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드

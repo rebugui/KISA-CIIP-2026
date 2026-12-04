@@ -9,7 +9,7 @@
 # @ID          : D-17
 # @Category    : DBMS (Database Management System)
 # @Platform    : MySQL
-# @Severity    : 중
+# @Severity    : 하
 # @Title       : Audit Table은 데이터베이스 관리자 계정으로 접근하도록 제한
 # @Description : UPDATE 권한을 제어하여 데이터 무단 수정 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드

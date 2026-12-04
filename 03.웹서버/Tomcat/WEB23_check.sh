@@ -9,7 +9,7 @@
 # @ID          : WEB-23
 # @Category    : Server
 # @Platform    : Tomcat
-# @Severity    : 상
+# @Severity    : 중
 # @Title       : LDAP알고리즘적절하게구성
 # @Description : LDAP 인증 알고리즘 적절한 구성 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드

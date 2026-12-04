@@ -9,7 +9,7 @@
 # @ID          : WEB-07
 # @Category    : Web Server
 # @Platform    : Nginx
-# @Severity    : 상
+# @Severity    : 중
 # @Title       : 웹서비스경로내불필요한파일제거
 # @Description : 웹 서버 경로 내의 불필요한 백업 파일, 샘플 파일, 테스트 파일 제거 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드

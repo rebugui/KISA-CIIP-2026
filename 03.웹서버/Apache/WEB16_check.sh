@@ -9,7 +9,7 @@
 # @ID          : WEB-16
 # @Category    : Web Server
 # @Platform    : Apache
-# @Severity    : 상
+# @Severity    : 중
 # @Title       : 웹서버헤더정보노출제한
 # @Description : HTTP 응답 헤더에서 웹서버 버전 정보 등 불필요한 정보 노출 제한 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
