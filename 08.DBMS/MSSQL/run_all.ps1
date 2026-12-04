@@ -35,7 +35,8 @@ if ($env:CIIP_RUN_ALL_ARGUMENTS) {
 }
 $results = @()
 $failed = 0
-$TXT_FILE = Initialize-RunallTextFile -Category $CATEGORY -Platform $PLATFORM -ScriptDir $SCRIPT_DIR
+$runTimestamp = Get-Date -Format "yyyyMMdd_HHmmss"
+$TXT_FILE = Initialize-RunallTextFile -Category $CATEGORY -Platform $PLATFORM -ScriptDir $SCRIPT_DIR -RunTimestamp $runTimestamp
 $previousMode = $env:POWERSHELL_RUNALL_MODE
 $env:POWERSHELL_RUNALL_MODE = "1"
 
@@ -67,7 +68,7 @@ finally {
 }
 
 New-RunallAggregatedResults -Category $CATEGORY -Platform $PLATFORM -ScriptDir $SCRIPT_DIR `
-    -TotalItems $items.Count -ResultsJson $results
+    -TotalItems $items.Count -ResultsJson $results -RunTimestamp $runTimestamp
 
 Write-Host "전체 $($items.Count)개 항목 처리, 실행 실패 ${failed}개"
 if ($failed) { exit 1 }

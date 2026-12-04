@@ -673,7 +673,7 @@ function Initialize-RunallTextFile {
 
     $hostname = Get-Hostname
     $timestamp = if ([string]::IsNullOrWhiteSpace($RunTimestamp)) { Get-Date -Format "yyyyMMdd_HHmmss" } else { $RunTimestamp }
-    $dateSuffix = Get-Date -Format "yyyyMMdd"
+    $dateSuffix = $timestamp.Substring(0, 8)
     $resultDir = Join-Path $ScriptDir "results\$dateSuffix"
 
     # 결과 디렉토리 생성
@@ -878,7 +878,7 @@ function New-RunallAggregatedResults {
 
     $hostname = Get-Hostname
     $timestamp = if ([string]::IsNullOrWhiteSpace($RunTimestamp)) { Get-Date -Format "yyyyMMdd_HHmmss" } else { $RunTimestamp }
-    $dateSuffix = Get-Date -Format "yyyyMMdd"
+    $dateSuffix = $timestamp.Substring(0, 8)
     $resultDir = Join-Path $ScriptDir "results\$dateSuffix"
 
     # 결과 디렉토리 생성
