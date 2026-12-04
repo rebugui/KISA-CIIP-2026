@@ -2,12 +2,6 @@
 # Aggregate the product roster and review missing evidence after automatic checks.
 source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
 
-run_bounded_check() (
-    cd "$SCRIPT_DIR" || exit 1
-    ciip_bounded_check 30 env "DBMS_RUNALL_MODE=1" bash "$@"
-)
-
-
 process_item_json() {
     local operation="$1" path="$2" directory="$3"
     shift 3
@@ -191,7 +185,7 @@ run_item() (
         while IFS= read -r -d '' arg; do args+=("$arg"); done < "$workspace/$id"
     fi
     dbms_apply_input "$id" "$workspace"
-    run_bounded_check "$script" ${args[@]+"${args[@]}"} </dev/null
+    ciip_bounded_check 30 env DBMS_RUNALL_MODE=1 bash "$SCRIPT_DIR/$script" ${args[@]+"${args[@]}"} </dev/null
 )
 
 dbms_auto_catalog "$workspace" "${items[@]}"

@@ -10,12 +10,6 @@ items=(D-01 D-02 D-03 D-04 D-05 D-06 D-07 D-09 D-10 D-11 D-17 D-18 D-20 D-21 D-2
 
 source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
 
-run_bounded_check() (
-    cd "$SCRIPT_DIR" || exit 1
-    ciip_bounded_check 30 env "DBMS_RUNALL_MODE=1" bash "$@"
-)
-
-
 process_item_json() {
     local operation="$1" path="$2" directory="$3"
     shift 3
@@ -201,7 +195,7 @@ run_item() (
     fi
     if [[ -e "$workspace/rejected-$id" ]]; then export CIIP_ALTIBASE_SCOPE_REJECTED=1; fi
     altibase_apply_input "$id" "$workspace" forward
-    run_bounded_check "$script" ${args[@]+"${args[@]}"} </dev/null
+    ciip_bounded_check 30 env DBMS_RUNALL_MODE=1 bash "$SCRIPT_DIR/$script" ${args[@]+"${args[@]}"} </dev/null
 )
 
 altibase_import "$workspace" "${items[@]}"
