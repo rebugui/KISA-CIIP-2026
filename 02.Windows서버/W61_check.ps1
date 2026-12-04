@@ -33,30 +33,27 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check file system type (NTFS vs FAT)
+# Inspect mounted fixed volumes, including volumes mounted in an NTFS directory.
+$commandExecuted = "Get-CimInstance Win32_Volume (DriveType=3); Get-CimInstance Win32_MountPoint"
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "고정 볼륨의 파일 시스템을 확인하십시오."
 try {
-    $systemDrive = $env:SystemDrive
-    $volInfo = fsutil fsinfo volumeinfo $systemDrive 2>&1
-
-    if ($volInfo -match 'File System Name\s*:\s*NTFS') {
-        $finalResult = "GOOD"
-        $summary = "NTFS 파일 시스템을 사용함"
-        $status = "양호"
-    } else {
+    $volumes = @(Get-CimInstance Win32_Volume -Filter 'DriveType=3' -ErrorAction Stop)
+    $mountedIds = @(Get-CimInstance Win32_MountPoint -ErrorAction Stop | ForEach-Object { $_.Volume.DeviceID })
+    $checked = @($volumes | Where-Object { $_.DriveLetter -or $_.DeviceID -in $mountedIds })
+    $commandOutput = ($checked | ForEach-Object { "$($_.Name) $($_.FileSystem)" }) -join [Environment]::NewLine
+    if ($checked | Where-Object { $_.FileSystem -in 'FAT','FAT16','FAT32' }) {
         $finalResult = "VULNERABLE"
-        $summary = "FAT 파일 시스템을 사용함 (취약)"
+        $summary = "고정 볼륨에 FAT 파일 시스템이 있습니다."
         $status = "취약"
+    } elseif ($checked.Count -gt 0 -and -not ($checked | Where-Object { $_.FileSystem -ne 'NTFS' })) {
+        $finalResult = "GOOD"
+        $summary = "확인한 고정 볼륨이 모두 NTFS를 사용합니다."
+        $status = "양호"
     }
-
-    $commandExecuted = "fsutil fsinfo volumeinfo $systemDrive"
-    $commandOutput = $volInfo
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "fsutil fsinfo volumeinfo $env:SystemDrive"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "고정 볼륨 조회 실패: $_"
 }
 
 # 2. lib를 통한 결과 저장
