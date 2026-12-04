@@ -1,0 +1,375 @@
+﻿. (Join-Path $PSScriptRoot "evidence.ps1")
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$OutputEncoding = [System.Text.Encoding]::UTF8
+# 결과 디렉토리 기본 경로
+$SCRIPT:RESULT_DIR_BASE = "results"
+$SCRIPT:DATE_SUFFIX = (Get-Date).ToString("yyyyMMdd")
+$SCRIPT:TIMESTAMP = (Get-Date).ToString("yyyyMMdd_HHmmss")
+
+function Get-Hostname {
+    return [System.Net.Dns]::GetHostName()
+}
+
+function Initialize-RunallTextFile {
+    <#
+    .SYNOPSIS
+        run_all 텍스트 파일 헤더 초기화 (Unix 형식)
+
+    .PARAMETER Category
+        카테고리 (예: "DBMS", "Unix")
+
+    .PARAMETER Platform
+        플랫폼 (예: "PostgreSQL", "Debian")
+
+    .PARAMETER ScriptDir
+        스크립트 디렉토리 경로
+
+    .EXAMPLE
+        $TXT_FILE = Initialize-RunallTextFile -Category "DBMS" -Platform "PostgreSQL" -ScriptDir $ScriptDir
+    #>
+    param(
+        [string]$Category,
+        [string]$Platform,
+        [string]$ScriptDir,
+        [string]$RunTimestamp
+    )
+
+    $hostname = Get-Hostname
+    $timestamp = if ([string]::IsNullOrWhiteSpace($RunTimestamp)) { Get-Date -Format "yyyyMMdd_HHmmss" } else { $RunTimestamp }
+    $dateSuffix = Get-Date -Format "yyyyMMdd"
+    $resultDir = Join-Path $ScriptDir "results\$dateSuffix"
+
+    # 결과 디렉토리 생성
+    if (-not (Test-Path $resultDir)) {
+        New-Item -Path $resultDir -ItemType Directory -Force | Out-Null
+    }
+
+    # 텍스트 파일 경로 설정
+    $normalizedCategory = $Category -replace ' ', '_'  # 공백을 언더스코어로 변환
+    $txtFile = Join-Path $resultDir "${hostname}_${normalizedCategory}_${Platform}_all_results_${timestamp}.txt"
+
+    # 헤더 생성
+    $header = @"
+==============================================================================
+KISA-CIIP-2026 Vulnerability Assessment Scripts
+Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
+Version: 1.0.0
+Last Updated: 2026-01-17
+==============================================================================
+
+=================================================================
+KISA 취약점 진단 시스템 - 전체 항목 진단 결과
+=================================================================
+
+카테고리: ${Category}
+플랫폼: ${Platform}
+진단 시간: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+호스트네임: ${hostname}
+
+-----------------------------------------------------------------
+진단 통계
+-----------------------------------------------------------------
+"@
+
+    $header | Out-File -LiteralPath $txtFile -Encoding UTF8 -NoClobber -ErrorAction Stop
+
+    return $txtFile
+}
+
+function Append-RunallTextResult {
+    <#
+    .SYNOPSIS
+        JSON 결과를 텍스트 파일에 추가 (Unix 형식)
+
+    .PARAMETER JsonObj
+        JSON 객체 문자열
+
+    .PARAMETER TxtFile
+        텍스트 파일 경로
+
+    .EXAMPLE
+        Append-RunallTextResult -JsonObj $jsonOutput -TxtFile $TXT_FILE
+    #>
+    param(
+        [string]$JsonObj,
+        [string]$TxtFile
+    )
+
+    try {
+        $json = $JsonObj | ConvertFrom-Json
+
+        $itemId = $json.item_id
+        $itemName = $json.item_name
+
+        # inspection.summary 추출
+        $summary = if ($json.inspection) { $json.inspection.summary } else { $json.summary }
+
+        $command = $json.command
+        $commandResult = $json.command_result
+        # \r\n 이스케이프 문자를 실제 줄바꿈으로 변환
+        $commandResult = $commandResult -replace '\\r\\n', "`r`n" -replace '\\n', "`n" -replace '\\r', "`r"
+        $finalResult = $json.final_result
+
+        # guideline 추출
+        $guideline = $json.guideline
+        $purpose = if ($guideline) { $guideline.purpose } else { "" }
+        $threat = if ($guideline) { $guideline.security_threat } else { "" }
+        $criteriaGood = if ($guideline) { $guideline.judgment_criteria_good } else { "" }
+        $criteriaBad = if ($guideline) { $guideline.judgment_criteria_bad } else { "" }
+        $remediation = if ($guideline) { $guideline.remediation } else { "" }
+
+        # TXT 형식으로 append
+        $content = @"
+
+============================================================
+[${itemId}]${itemName}
+============================================================
+[${itemId}-START]
+점검 ID: $($json.inspection_id)
+직전 점검 ID: $($json.previous_inspection_id)
+
+${summary}
+
+[현황]
+1) 진단 확인
+command: ${command}
+command_result:
+${commandResult}
+
+[${itemId}-END]
+
+[${itemId}]Result : ${finalResult}
+
+[참고]
+진단 목적: ${purpose}
+보안 위협: ${threat}
+양호 기준: ${criteriaGood}
+취약 기준: ${criteriaBad}
+조치 방법: ${remediation}
+
+============================================================
+"@
+
+        Add-Content -Path $TxtFile -Value $content -Encoding UTF8
+    }
+    catch {
+        Write-Warning "JSON 파싱 실패: $_"
+    }
+}
+
+function Get-RunallCheckResult {
+    param([string]$Path, [string]$ItemId, [string[]]$CheckArguments = @())
+
+    $reason = "스크립트 누락"
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+        $reason = "스크립트 실행 실패"
+        try {
+            $output = @(& $Path @CheckArguments 2>&1)
+            if ($?) {
+                $reason = "결과 JSON 누락, 중복 또는 항목 불일치"
+                $parsed = @(
+                    foreach ($entry in $output) {
+                        if ($entry -isnot [string] -or -not $entry.TrimStart().StartsWith("{")) { continue }
+                        try { $entry | ConvertFrom-Json -ErrorAction Stop } catch { continue }
+                    }
+                )
+                $acceptedIds = @($ItemId)
+                if ($ItemId -cmatch '^P-([0-9]{2})$') {
+                    $acceptedIds += "PC-$($Matches[1])"
+                }
+                if ($parsed.Count -eq 1 -and $parsed[0].item_id -cin $acceptedIds -and
+                    $parsed[0].final_result -cin @("GOOD", "VULNERABLE", "MANUAL", "N/A")) {
+                    $record = $parsed[0]
+                    $expectedStatus = @{
+                        GOOD = "양호"
+                        VULNERABLE = "취약"
+                        MANUAL = "수동진단"
+                        "N/A" = "N/A"
+                    }[$record.final_result]
+                    if (-not $record.PSObject.Properties["inspection"] -or
+                        $record.inspection.status -ceq $expectedStatus) {
+                        return $record
+                    }
+                    $reason = "inspection.status와 final_result 불일치"
+                }
+            }
+        }
+        catch { }
+    }
+    return @{
+        item_id = $ItemId
+        item_name = $ItemId
+        final_result = "ERROR"
+        inspection = @{ summary = $reason }
+    }
+}
+
+function New-RunallAggregatedResults {
+    <#
+    .SYNOPSIS
+        run_all 통합 결과 생성 (JSON + 텍스트 푸터)
+
+    .PARAMETER Category
+        카테고리
+
+    .PARAMETER Platform
+        플랫폼
+
+    .PARAMETER ScriptDir
+        스크립트 디렉토리
+
+    .PARAMETER TotalItems
+        총 항목 수
+
+    .PARAMETER ResultsJson
+        결과 JSON 배열 (passed/failed는 JSON에서 추출)
+
+    .EXAMPLE
+        New-RunallAggregatedResults -Category "DBMS" -Platform "PostgreSQL" -ScriptDir $ScriptDir -TotalItems 26 -ResultsJson $results
+    #>
+    param(
+        [string]$Category,
+        [string]$Platform,
+        [string]$ScriptDir,
+        [int]$TotalItems,
+        [string[]]$ResultsJson,
+        [string]$RunTimestamp
+    )
+
+    $hostname = Get-Hostname
+    $timestamp = if ([string]::IsNullOrWhiteSpace($RunTimestamp)) { Get-Date -Format "yyyyMMdd_HHmmss" } else { $RunTimestamp }
+    $dateSuffix = Get-Date -Format "yyyyMMdd"
+    $resultDir = Join-Path $ScriptDir "results\$dateSuffix"
+
+    # 결과 디렉토리 생성
+    if (-not (Test-Path $resultDir)) {
+        New-Item -Path $resultDir -ItemType Directory -Force | Out-Null
+    }
+
+    # ResultsJson에서 passed/failed 추출
+    $goodItemsArray = @()       # 양호 (GOOD)
+    $vulnItemsArray = @()       # 취약 (VULNERABLE)
+    $manualItemsArray = @()      # 수동진단 (MANUAL)
+    $naItemsArray = @()          # 해당 없음 (N/A)
+    $errorItemsArray = @()       # 진단 실패
+    $executionErrors = @()
+    $resultsJsonArray = @()
+
+    foreach ($jsonObj in $ResultsJson) {
+        try {
+            $parsed = $jsonObj | ConvertFrom-Json -ErrorAction Stop
+            $resultsJsonArray += $parsed
+
+            # final_result에 따라 분류
+            switch ($parsed.final_result) {
+                "GOOD" {
+                    $goodItemsArray += $parsed.item_id
+                }
+                "VULNERABLE" {
+                    $vulnItemsArray += $parsed.item_id
+                }
+                "MANUAL" {
+                    $manualItemsArray += $parsed.item_id
+                }
+                "N/A" {
+                    $naItemsArray += $parsed.item_id
+                }
+                default {
+                    $errorItemsArray += $parsed.item_id
+                    $reason = $parsed.inspection.summary
+                    if ([string]::IsNullOrWhiteSpace($reason)) { $reason = "진단 결과 오류" }
+                    $executionErrors += @{ item_id = $parsed.item_id; reason = $reason }
+                }
+            }
+        }
+        catch {
+            $errorItemsArray += "잘못된 JSON 결과"
+            $executionErrors += @{ item_id = $null; reason = "잘못된 JSON 결과" }
+            Write-Warning "결과 JSON을 해석할 수 없습니다."
+        }
+    }
+
+    $goodCount = $goodItemsArray.Count
+    $vulnCount = $vulnItemsArray.Count
+    $manualCount = $manualItemsArray.Count
+    $errorCount = $errorItemsArray.Count
+    $naCount = $naItemsArray.Count
+
+    # 통계를 텍스트 파일에 append
+    if ($Script:TXT_FILE -and (Test-Path $Script:TXT_FILE)) {
+        $goodRate = if ($TotalItems -gt 0) { "{0:N1}" -f (($goodCount * 100.0) / $TotalItems) } else { "0.0" }
+
+        $stats = @"
+
+총 항목: ${TotalItems}
+양호: ${goodCount}
+취약: ${vulnCount}
+해당 없음: ${naCount}
+진단 실패: ${errorCount}
+수동: ${manualCount}
+양호율: ${goodRate}%
+
+-----------------------------------------------------------------
+양호 항목 (${goodCount}개)
+-----------------------------------------------------------------
+$($goodItemsArray -join "`n")
+
+-----------------------------------------------------------------
+취약 항목 (${vulnCount}개)
+-----------------------------------------------------------------
+$($vulnItemsArray -join "`n")
+
+-----------------------------------------------------------------
+수동 진단 항목 (${manualCount}개)
+-----------------------------------------------------------------
+$($manualItemsArray -join "`n")
+
+-----------------------------------------------------------------
+해당 없음 항목 (${naCount}개)
+-----------------------------------------------------------------
+$($naItemsArray -join "`n")
+
+-----------------------------------------------------------------
+진단 실패 항목 (${errorCount}개)
+-----------------------------------------------------------------
+$($errorItemsArray -join "`n")
+
+"@
+
+        Add-Content -Path $Script:TXT_FILE -Value $stats -Encoding UTF8
+
+        # 텍스트 파일에 푸터 추가
+        $footer = @"
+
+=================================================================
+진단 시간: $(Get-Date -Format "yyyy-MM-dd HH:mm:ss")
+=================================================================
+"@
+
+        Add-Content -Path $Script:TXT_FILE -Value $footer -Encoding UTF8
+        Write-Host "📄 통합 텍스트 결과 완료: $Script:TXT_FILE"
+    }
+
+    # JSON 통합 결과 생성
+    $normalizedCategory = $Category -replace ' ', '_'  # 공백을 언더스코어로 변환
+    $jsonFile = Join-Path $resultDir "${hostname}_${normalizedCategory}_${Platform}_all_results_${timestamp}.json"
+
+    $jsonContent = @{
+        category = $Category
+        platform = $Platform
+        runtime = "ps1"
+        total_items = $TotalItems
+        good_items = $goodCount
+        vulnerable_items = $vulnCount
+        manual_items = $manualCount
+        not_applicable_items = $naCount
+        error_items = $errorCount
+        execution_errors = $executionErrors
+        timestamp = (Get-Date).ToString("o")
+        hostname = $hostname
+        items = $resultsJsonArray
+    } | ConvertTo-Json -Depth 10
+
+    $jsonContent | Out-File -LiteralPath $jsonFile -Encoding UTF8 -NoClobber -ErrorAction Stop
+    Write-Host "📊 통합 JSON 결과 저장: $jsonFile"
+}

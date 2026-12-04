@@ -18,10 +18,11 @@
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
+
+
 
 # Parameters
 $ITEM_ID = "W-09"
@@ -36,7 +37,7 @@ if (-not (Test-RunallMode)) {
 }
 
 $commandExecuted = 'secedit /export /areas SECURITYPOLICY'
-$tempFile = Join-Path $env:TEMP ("ciip-w09-" + [guid]::NewGuid() + ".inf")
+$tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("ciip-w09-" + [guid]::NewGuid() + ".inf")
 try {
     $null = & secedit /export /cfg $tempFile /areas SECURITYPOLICY /quiet
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }

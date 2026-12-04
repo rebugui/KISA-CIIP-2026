@@ -22,10 +22,11 @@ $ITEM_NAME = "사용자가프린터드라이버를설치할수없게함"
 $SEVERITY = "중"
 $CATEGORY = "5.보안관리"
 
-# lib 로드
+# 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
-$LIB_DIR = Join-Path $SCRIPT_DIR "..\lib"
-. "${LIB_DIR}\result_manager.ps1"
+. (Join-Path $PSScriptRoot "lib/item-report.ps1")
+
+
 
 # run_all 모드가 아닐 때만 진단 정보 출력
 if (-not (Test-RunallMode)) {
