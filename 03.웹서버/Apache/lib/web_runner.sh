@@ -4,7 +4,6 @@
 source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
 
 run_bounded_check() (
-    cd "$SCRIPT_DIR" || exit 1
     ciip_bounded_check 30 env "$mode=1" bash "$@"
 )
 

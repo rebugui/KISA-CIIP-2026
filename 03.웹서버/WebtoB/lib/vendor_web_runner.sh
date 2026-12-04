@@ -27,7 +27,6 @@ run_item() (
     if [[ -f "$workspace/$id" ]]; then
         while IFS= read -r -d '' argument; do arguments+=("$argument"); done < "$workspace/$id"
     fi
-    cd "$SCRIPT_DIR" || return 1
     rm -f -- "$workspace/child-status"
     ciip_bounded_check 30 env WS_RUNALL_MODE=1 bash -c '
         status_file=$1
@@ -36,7 +35,7 @@ run_item() (
         status=$?
         printf "%s\\n" "$status" > "$status_file"
         exit "$status"
-    ' bash "$workspace/child-status" "${id//-/}_check.sh" ${arguments[@]+"${arguments[@]}"} </dev/null
+    ' bash "$workspace/child-status" "$SCRIPT_DIR/${id//-/}_check.sh" ${arguments[@]+"${arguments[@]}"} </dev/null
 )
 
 good=0 vulnerable=0 manual=0 excluded=0 errors=0
