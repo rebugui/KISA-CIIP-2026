@@ -1,6 +1,6 @@
 #!/bin/bash
 # Run an item query through the local SQL*Plus client.
-run_oracle_sql() {
+run_oracle_live_sql() {
     local query="$1"
     local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
     local port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
@@ -22,4 +22,25 @@ run_oracle_sql() {
         unset DBMS_PASSWORD ORACLE_PASSWORD
         exec sqlplus -L -s /nolog 2>/dev/null
     )
+}
+
+
+run_oracle_sql() {
+    local query="$1" live field variable input records
+    field="CATALOG_${ITEM_ID//-/}"
+    variable="CIIP_ORACLE_$field"
+    input="${!variable:-}"
+    if [[ -z "${CIIP_ORACLE_NATIVE_DIRECTORY:-}" || "$input" != "$CIIP_ORACLE_NATIVE_DIRECTORY/native-$field" ]]; then
+        if live=$(run_oracle_live_sql "$query"); then
+            printf '%s\n' "$live"
+            return 0
+        fi
+    fi
+    [[ -n "$input" && -f "$input" && ! -L "$input" && -r "$input" ]] || return 1
+    records=$(oracle_read_evidence "$field" "$input" rows) || return 1
+    case "$query" in
+        query_patch_version_inventory) printf '%s\n' "$records" | awk '/^CIIP:D25:VERSION:/' ;;
+        query_patch_status_inventory) printf '%s\n' "$records" | awk '/^CIIP:D25:PATCH:/' ;;
+        *) printf '%s\n' "$records" ;;
+    esac
 }

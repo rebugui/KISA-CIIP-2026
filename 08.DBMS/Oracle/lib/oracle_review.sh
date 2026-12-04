@@ -1,0 +1,387 @@
+#!/bin/bash
+DBMS_PRODUCT=ORACLE
+source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
+source "$SCRIPT_DIR/lib/oracle_client.sh" || return 1
+
+catalog_endpoint() {
+    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}" port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
+    local service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}"
+    [[ "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ && "$port" =~ ^[0-9]{1,5}$ &&
+       "$service" =~ ^[A-Za-z0-9_.-]*$ ]] || return 1
+    (( 10#$port > 0 && 10#$port <= 65535 )) || return 1
+    printf '%s:%d/%s' "$host" "$((10#$port))" "${service:-?}"
+}
+
+oracle_catalog_item() {
+    case "$1" in
+        D-01|D-02|D-03|D-04|D-05|D-06|D-08|D-09|D-11|D-13|D-14|D-17|D-18|D-19|D-20|D-21|D-22|D-25|D-26) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+dbms_ask_target() {
+    local target
+    [[ -z "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]] || return 0
+    printf '%s\n' '조회할 Oracle 접속 대상을 host:port/service 형식으로 입력하세요. Enter는 생략합니다.' >&2
+    IFS= read -r target || return 0
+    [[ "$target" =~ ^([A-Za-z0-9][A-Za-z0-9.-]*):([0-9]{1,5})/([A-Za-z0-9_.-]+)$ ]] || return 0
+    local host="${BASH_REMATCH[1]}" port="${BASH_REMATCH[2]}" service="${BASH_REMATCH[3]}"
+    (( 10#$port > 0 && 10#$port <= 65535 )) || return 0
+    export DBMS_HOST="$host" DBMS_PORT="$port" DBMS_SID="$service"
+    dbms_target
+}
+
+dbms_fields() {
+    [[ -n "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]] || return 0
+    oracle_catalog_item "$1" || return 0
+    if [[ "$1" == D-14 ]] && ! oracle_is_local_host; then return 0; fi
+    case "$1" in
+        D-02) echo APPROVED_ACCOUNTS ;;
+        D-03) echo PASSWORD_POLICY_MAX_DAYS PASSWORD_POLICY_APPROVED_FUNCTIONS ;;
+        D-04) echo APPROVED_ADMIN_GRANTS ;;
+        D-06) echo ACCOUNT_USAGE_EVIDENCE ;;
+        D-17) echo APPROVED_AUDIT_ACCOUNTS ;;
+        D-20) echo APPROVED_OBJECT_OWNERS ;;
+        D-21) echo APPROVED_GRANT_OPTION ;;
+        D-25) echo APPROVED_BUILD ;;
+        D-26) echo REQUIRED_AUDIT_RULES ;;
+    esac
+    printf 'CATALOG_%s\n' "${1//-/}"
+}
+
+dbms_requires_document() { [[ "$1" != CATALOG_* ]]; }
+
+oracle_export_sql() {
+    local item="$1"
+    oracle_catalog_item "$item" && [[ -n "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]] || return 1
+    printf '%s\n' 'WHENEVER SQLERROR EXIT FAILURE' 'WHENEVER OSERROR EXIT FAILURE' \
+        'SET ECHO OFF FEEDBACK OFF HEADING OFF PAGESIZE 0 LINESIZE 32767 VERIFY OFF TRIMSPOOL ON TRIMOUT ON'
+    printf 'PROMPT CIIP:TARGET:%s:END\nPROMPT CIIP:FIELD:CATALOG_%s:END\n' "$DBMS_TARGET" "${item//-/}"
+    printf '%s\n' 'SET DEFINE ON' 'PROMPT CIIP:CONNECT:&_CONNECT_IDENTIFIER.:END' 'SET DEFINE OFF'
+    printf "%s\n" "SELECT 'CIIP:SERVICE:' || SYS_CONTEXT('USERENV','SERVICE_NAME') || ':END' FROM dual;"
+    bash "$SCRIPT_DIR/${item//-/}_check.sh" --print-sql || return 1
+    printf 'PROMPT CIIP:COMPLETE:%s:END\n' "${item//-/}"
+}
+
+dbms_input_guide() {
+    if [[ "$2" == CATALOG_* ]]; then
+        printf 'SQL*Plus에서 //%s 주소로 접속한 DBA가 아래 SQL 전체를 실행한 출력(첫 표지~완료 표지)을 제출하세요.\n' "$DBMS_TARGET"
+        oracle_export_sql "$1"
+    else
+        printf '기관 승인 문서 첫 두 줄과 자료 형식\nCIIP:TARGET:%s:END\nCIIP:FIELD:%s:END\n' "$DBMS_TARGET" "$2"
+        case "$2" in
+            APPROVED_BUILD) echo '기관이 승인한 Oracle 전체 빌드 번호 한 줄' ;;
+            PASSWORD_POLICY_MAX_DAYS) echo '기관이 승인한 최대 암호 사용 일수 한 줄' ;;
+            ACCOUNT_USAGE_EVIDENCE) echo '계정과 사용 구분(INDIVIDUAL, SHARED, NON_INTERACTIVE, UNKNOWN)을 탭으로 구분' ;;
+            REQUIRED_AUDIT_RULES) echo '정책|행위|성공감사|실패감사를 한 줄씩 입력. 예: TEST_POLICY|CREATE TABLE|YES|YES' ;;
+            PASSWORD_POLICY_APPROVED_FUNCTIONS) echo '승인된 암호 검증 함수 이름을 한 줄씩 입력. 예: ORA12C_VERIFY_FUNCTION' ;;
+            APPROVED_ADMIN_GRANTS) echo '계정|권한 유형:권한 이름을 한 줄씩 입력. 예: SYS|SYSTEM:SYSDBA' ;;
+            *) echo '기관이 승인한 Oracle 계정 이름을 한 줄에 하나씩 입력' ;;
+        esac
+    fi
+}
+
+oracle_read_evidence() {
+    local field="$1" file="$2" mode="$3" row="${1#CATALOG_}"
+    [[ "$row" != D06 ]] || row=D02
+    ORACLE_DOC_TARGET="$DBMS_TARGET" ORACLE_DOC_FIELD="$field" ORACLE_DOC_ROW="$row" \
+    LC_ALL=C awk -v mode="$mode" -v service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" '
+        { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next; line++ }
+        line == 1 { if ($0 != "CIIP:TARGET:" ENVIRON["ORACLE_DOC_TARGET"] ":END") exit 1; next }
+        line == 2 { if ($0 != "CIIP:FIELD:" ENVIRON["ORACLE_DOC_FIELD"] ":END") exit 1; next }
+        ENVIRON["ORACLE_DOC_FIELD"] !~ /^CATALOG_/ {
+            if (/^CIIP:(TARGET|FIELD):/) exit 1
+            payload++; print; next
+        }
+        line == 3 {
+            actual=tolower($0); sub(/^ciip:connect:\/\//, "ciip:connect:", actual)
+            if (actual != "ciip:connect:" tolower(ENVIRON["ORACLE_DOC_TARGET"]) ":end") exit 1
+            next
+        }
+        line == 4 {
+            if (tolower($0) != "ciip:service:" tolower(service) ":end") exit 1
+            next
+        }
+        /^CIIP:COMPLETE:/ {
+            if (done || $0 != "CIIP:COMPLETE:" substr(ENVIRON["ORACLE_DOC_FIELD"], 9) ":END") exit 1
+            done=1; next
+        }
+        {
+            if (done || index($0, "CIIP:" ENVIRON["ORACLE_DOC_ROW"] ":") != 1 || $0 !~ /:END$/) exit 1
+            payload++; if (mode == "rows") print
+        }
+        END { if (!payload || (ENVIRON["ORACLE_DOC_FIELD"] ~ /^CATALOG_/ && !done)) exit 1 }
+    ' "$file"
+}
+
+dbms_extract() {
+    if [[ "$1" == CATALOG_* ]]; then
+        oracle_read_evidence "$1" "$2" validate && cat "$2"
+    else
+        oracle_read_evidence "$1" "$2" rows
+    fi
+}
+
+dbms_record_approval() {
+    if [[ "$1" == CATALOG_* ]]; then
+        export CIIP_ORACLE_SUBMITTED_CATALOG="$1"
+    else
+        CIIP_CATALOG_APPROVAL_FIELDS="${CIIP_CATALOG_APPROVAL_FIELDS:+$CIIP_CATALOG_APPROVAL_FIELDS, }$1"
+        export CIIP_CATALOG_APPROVAL_FIELDS
+    fi
+}
+
+oracle_save_result() {
+    if [[ "$4" == MANUAL && -z "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]] &&
+       oracle_catalog_item "$1" && ! is_runall_mode; then
+        dbms_ask_target
+        if [[ -n "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]]; then
+            bash "$SCRIPT_DIR/${1//-/}_check.sh" ${catalog_arguments[@]+"${catalog_arguments[@]}"}
+            exit "$?"
+        fi
+    fi
+    if [[ "$4" == MANUAL && -z "${CIIP_CATALOG_REVIEWED:-}" && -n "${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}" ]] &&
+       ! is_runall_mode && oracle_catalog_item "$1"; then
+        local field="CATALOG_${1//-/}" var="CIIP_ORACLE_CATALOG_${1//-/}" transcript
+        local -a oracle_probe_items=("$1")
+        if [[ -z "${!var:-}" ]] && transcript=$(run_oracle_live_sql oracle_probe_sql) &&
+           oracle_read_evidence "$field" /dev/stdin validate <<< "$transcript"; then
+            # The product client can obtain these rows on its own for the policy recheck.
+            export "$var=native-query-available"
+        fi
+    fi
+    if [[ -n "${CIIP_ORACLE_SUBMITTED_CATALOG:-}" ]]; then
+        local -a record=("$@")
+        record[5]+="${record[5]:+$'\n'}DBA 제출 SQL 조회 자료: $DBMS_TARGET / $CIIP_ORACLE_SUBMITTED_CATALOG"
+        catalog_save_result "${record[@]}"
+    else
+        catalog_save_result "$@"
+    fi
+}
+dbms_target || return 1
+
+oracle_is_local_host() {
+    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
+    case "$host" in localhost|127.0.0.1) return 0 ;; esac
+    [[ "$host" == "$(hostname 2>/dev/null)" || "$host" == "$(hostname -f 2>/dev/null)" ]]
+}
+
+oracle_require_local_host() {
+    oracle_is_local_host && return 0
+    local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}"
+    local detail
+    case "$ITEM_ID" in
+        D-07) detail='대상 DB의 PMON 및 서비스 프로세스 소유자' ;;
+        D-10) detail='대상 리스너의 수신 주소와 접속 제한 정책' ;;
+        D-12) detail='대상 리스너의 관리 접근 인증 설정' ;;
+        D-14) detail='대상 Oracle 설정·데이터 파일 및 상위 디렉터리 권한' ;;
+        D-15) detail='대상 리스너 구성 파일의 소유자와 접근 권한' ;;
+    esac
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL \
+        "대상 Oracle 서버에서 $detail 항목을 확인하세요." \
+        "원격 대상 $host — 로컬 호스트에서 대상 서버 OS 증적을 확보할 수 없습니다." "" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
+    exit 0
+}
+
+diagnose_dbms_account_inventory() {
+    local evidence_file="$1" policy_file="$2" counts observed excess public_grants
+    local evidence_id="${5:-${ITEM_ID//-/}}"
+    local policy_input="$policy_file" policy_available=1
+    local field="ACCOUNT" anchor="SYS" label="계정" allow_empty=0
+    if [[ "$ITEM_ID" == D-04 ]]; then
+        field="GRANT"
+        anchor="SYS|BUILTIN"
+        label="권한 부여"
+    elif [[ "$ITEM_ID" == D-11 ]]; then
+        anchor=""
+        label="시스템 테이블 접근 주체"
+    elif [[ "$ITEM_ID" == D-17 ]]; then
+        anchor=""
+        label="감사 저장소 접근 주체"
+    elif [[ "$ITEM_ID" == D-20 ]]; then
+        anchor=""
+        label="객체 소유자"
+    elif [[ "$ITEM_ID" == D-21 ]]; then
+        anchor=""
+        label="객체 권한 재부여 주체"
+        allow_empty=1
+        if [[ -z "$policy_file" && "${4:-0}" == 1 ]]; then
+            policy_input=/dev/null
+            policy_available=0
+        fi
+    fi
+    anchor="${3-$anchor}"
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="같은 대상 DB의 전체 ${label} 조회 증적과 승인 목록을 지정하세요."
+
+    if [[ -f "$evidence_file" && -r "$evidence_file" &&
+          ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
+        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
+            -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
+            BEGIN { anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"] }
+            function invalid_value(value) {
+                return value == "" || value ~ /[[:cntrl:]]/ ||
+                    (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
+            }
+            FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
+            { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
+            FILENAME == ARGV[1] {
+                if (invalid_value($0)) invalid=1
+                approved["account:" $0]=1
+                next
+            }
+            {
+                sub(/^[[:blank:]]+/, "")
+                sub(/[[:blank:]]+$/, "")
+                if ($0 ~ /^(\[ERR-[[:xdigit:]]+|TB[RS]-[0-9]+)[[:blank:]]*:/) invalid=1
+                if ($0 == substr(prefix, 1, length(prefix)-1)) invalid=1
+                if (index($0, prefix) != 1) next
+                $0=substr($0, length(prefix)+1)
+            }
+            /^COUNT:/ {
+                count_seen++
+                if ($0 !~ /^COUNT:(0|[1-9][0-9]*):END$/ ||
+                    ($0 == "COUNT:0:END" && !allow_empty)) invalid=1
+                sub(/^COUNT:/, "")
+                sub(/:END$/, "")
+                inventory_size=$0+0
+                next
+            }
+            index($0, field ":") == 1 {
+                if ($0 !~ /:END$/) { invalid=1; next }
+                $0=substr($0, length(field)+2)
+                sub(/:END$/, "")
+                key="account:" $0
+                if (invalid_value($0) || key in seen) invalid=1
+                seen[key]=1
+                observed++
+                if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
+                    public_grants++
+                    if (policy_available && !(key in approved)) excess++
+                } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
+                    excess++
+                }
+                next
+            }
+            { invalid=1 }
+            END {
+                if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants)) exit 1
+                required_count=split(anchor, required, "\n")
+                for (i=1; i<=required_count; i++) {
+                    if (!(("account:" required[i]) in seen)) exit 1
+                }
+                print observed+0, excess+0, public_grants+0
+            }
+        ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
+            read -r observed excess public_grants <<< "$counts"
+            evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
+            if (( public_grants )); then
+                result="VULNERABLE"
+                status="취약"
+                evidence="확인한 ${label} ${observed}건, PUBLIC 재부여 권한 ${public_grants}건"
+                if (( policy_available )); then
+                    evidence+=", 승인 목록에 없는 항목 ${excess}건"
+                fi
+                summary="카탈로그 조회 결과에서 PUBLIC의 객체 권한 재부여를 확인했습니다."
+            elif (( excess )); then
+                result="VULNERABLE"
+                status="취약"
+                summary="카탈로그 조회 결과에 승인 목록에 없는 ${label} 기록이 있습니다."
+            else
+                result="GOOD"
+                status="양호"
+                if (( observed )); then
+                    summary="조회한 ${label} 기록이 모두 승인 목록에 포함됩니다."
+                else
+                    summary="전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다."
+                fi
+            fi
+        else
+            summary="증적의 전체 건수, 조회 행과 승인 목록 형식을 확인하세요."
+        fi
+    fi
+
+    oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "read-only vendor account inventory export" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
+}
+
+check_path_mode() {
+    local path="$1" metadata mode owner prior key
+    key="$(realpath "$path" 2>/dev/null)" || key="$path"
+    for prior in ${checked_paths[@]+"${checked_paths[@]}"}; do
+        [[ "$prior" != "$key" ]] || return 0
+    done
+    checked_paths+=("$key")
+    if ! metadata="$(stat -Lc '%a %u' -- "$path" 2>/dev/null ||
+                     stat -Lf '%Op %u' "$path" 2>/dev/null)" ||
+       [[ ! "$metadata" =~ ^([0-7]{1,6})[[:blank:]]([0-9]+)$ ]]; then
+        uncertain=$((uncertain + 1))
+        return
+    fi
+    mode=$((8#${BASH_REMATCH[1]} & 07777))
+    owner="${BASH_REMATCH[2]}"
+    checked=$((checked + 1))
+    # Directory entries require both write and search access to modify.
+    if { [[ -d "$path" ]] && (( (mode & 01003) == 0003 )); } ||
+       { [[ ! -d "$path" ]] && (( mode & 0002 )); }; then
+        writable=$((writable + 1))
+    elif (( mode & 0022 )) || [[ "$owner" != 0 && "$owner" != "$oracle_owner" ]]; then
+        uncertain=$((uncertain + 1))
+    fi
+}
+
+check_path() {
+    local path="$1" resolved parent
+    if [[ "$path" != /* || "$path" =~ [[:cntrl:]] ]] ||
+       ! resolved="$(realpath "$path" 2>/dev/null)" || [[ ! -e "$resolved" ]]; then
+        uncertain=$((uncertain + 1))
+        return
+    fi
+    check_path_mode "$resolved"
+    for parent in "${path%/*}" "${resolved%/*}"; do
+        while [[ -n "$parent" ]]; do
+            check_path_mode "$parent"
+            parent="${parent%/*}"
+        done
+    done
+}
+
+# Use one DBA session to determine which catalog evidence is already available.
+oracle_probe_sql() {
+    local control
+    for control in "${oracle_probe_items[@]}"; do
+        oracle_catalog_item "$control" || continue
+        if [[ "$control" == D-14 ]] && ! oracle_is_local_host; then continue; fi
+        oracle_export_sql "$control" | sed 's/^WHENEVER SQLERROR EXIT FAILURE$/WHENEVER SQLERROR CONTINUE/'
+    done
+}
+
+dbms_auto_catalog() {
+    local directory="$1" control field var file
+    shift
+    [[ -n "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" && -n "${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}" ]] || return 0
+    command -v sqlplus >/dev/null 2>&1 || return 0
+    local -a oracle_probe_items=("$@")
+    if ! run_oracle_live_sql oracle_probe_sql > "$directory/native-export"; then return 0; fi
+    for control in "${oracle_probe_items[@]}"; do
+        oracle_catalog_item "$control" || continue
+        field="CATALOG_${control//-/}"; var="CIIP_ORACLE_$field"
+        [[ -z "${!var:-}" ]] || continue
+        file="$directory/native-$field"
+        LC_ALL=C awk -v start="CIIP:FIELD:$field:END" -v finish="CIIP:COMPLETE:${control//-/}:END" '
+            /^CIIP:TARGET:/ { header=$0; active=0; next }
+            $0 == start { print header; active=1 }
+            active { print }
+            $0 == finish { active=0 }
+        ' "$directory/native-export" > "$file"
+        if oracle_read_evidence "$field" "$file" validate; then
+            printf -v "$var" '%s' "$file"
+            export "$var"
+        fi
+    done
+    export CIIP_ORACLE_NATIVE_DIRECTORY="$directory"
+}
