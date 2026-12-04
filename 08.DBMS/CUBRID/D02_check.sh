@@ -50,7 +50,8 @@ diagnose_cubrid_accounts() {
                 index($0, bom) { invalid=1; next }
                 { sub(/\r$/, "", $0) }
                 FILENAME == ARGV[1] {
-                    if ($0 == "" || NF != 1 || $0 ~ /[[:cntrl:]]/) invalid=1
+                    if ($0 !~ /[^[:space:]]/ || NF != 1 || $0 ~ /[[:cntrl:]]/) invalid=1
+                    policy_rows++
                     approved["account:" $0]=1
                     next
                 }
@@ -71,7 +72,7 @@ diagnose_cubrid_accounts() {
                     if (!(key in approved)) excess++
                 }
                 END {
-                    if (invalid || (count_rows && observed != expected) || !("account:DBA" in seen) ||
+                    if (!policy_rows || invalid || (count_rows && observed != expected) || !("account:DBA" in seen) ||
                         (item == "D-02" && !("account:PUBLIC" in seen))) exit 1
                     print observed+0, excess+0, count_rows+0
                 }
