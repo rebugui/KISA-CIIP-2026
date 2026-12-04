@@ -35,70 +35,60 @@ if (-not (Test-RunallMode)) {
 }
 Write-Host ""
 
-# Diagnostic Logic
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = 'SNMP 에이전트 상태와 유효한 허용 관리자 목록을 확인하세요.'
+$commandExecuted = 'Get-Service SNMP; PermittedManagers 그룹 정책 및 로컬 레지스트리 조회'
 try {
-    $ErrorActionPreference = 'SilentlyContinue'
-    $service = Get-Service -Name 'SNMP' -ErrorAction SilentlyContinue
-
-    if (-not $service) {
-        $finalResult = "GOOD"
-        $status = "양호"
-        $summary = "SNMP 서비스가 비활성화되거나 특정 호스트로부터의 SNMP 패킷만 수락하도록 설정됨"
-        $commandExecuted = "Get-Service -Name 'SNMP'"
-        $commandOutput = "SNMP service not found"
+    $agent = Get-Service -Name 'SNM[P]' -ErrorAction Stop
+    if (!$agent -or $agent.Status -eq 'Stopped') {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = 'SNMP 에이전트가 설치되지 않았거나 중지되어 있습니다.'
+        $commandOutput = 'SNMP 에이전트 미사용'
+    } elseif ($agent.Status -eq 'Running') {
+        $key = $null
+        $source = '그룹 정책'
+        try {
+            $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\PermittedManagers' -ErrorAction Stop
+        } catch [System.Management.Automation.ItemNotFoundException] {
+            $source = '로컬'
+            try {
+                $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\PermittedManagers' -ErrorAction Stop
+            } catch [System.Management.Automation.ItemNotFoundException] {
+                # No policy or local manager list is configured.
+            }
+        }
+        $names = @()
+        if ($null -ne $key) { $names = @($key.GetValueNames()) }
+        $valid = 0
+        foreach ($name in $names) {
+            $value = $key.GetValue($name)
+            if (!$name -or $value -isnot [string] -or $key.GetValueKind($name) -ne 'String') { continue }
+            $type = [uri]::CheckHostName($value)
+            if ($type -eq 'IPv4') {
+                $canonical = [System.Net.IPAddress]::Parse($value).ToString()
+                if ($value -eq $canonical -and $value -notin '0.0.0.0','255.255.255.255') { $valid++ }
+            } elseif ($type -eq 'Dns' -and $value -match '[A-Za-z]' -and
+                      $value -match '^[A-Za-z0-9][A-Za-z0-9.-]*$') {
+                $valid++
+            }
+        }
+        $commandOutput = "SNMP 실행 중, $source 허용 관리자 항목 $($names.Count)개, 확인한 호스트 $valid개"
+        if (!$names.Count -and $source -eq '로컬') {
+            $finalResult = 'VULNERABLE'
+            $status = '취약'
+            $summary = '실행 중인 SNMP 에이전트에 허용 관리자가 지정되지 않았습니다.'
+        } elseif ($valid -gt 0 -and $valid -eq $names.Count) {
+            $finalResult = 'GOOD'
+            $status = '양호'
+            $summary = 'SNMP 패킷을 수락할 특정 호스트가 지정되어 있습니다.'
+        }
     } else {
-        $regPath = 'HKLM:\SYSTEM\CurrentControlSet\services\SNMP\Parameters\TrapConfiguration'
-        $permittedPath = 'HKLM:\SYSTEM\CurrentControlSet\services\SNMP\Parameters\PermittedManagers'
-        $validHosts = @('127.0.0.1', 'localhost')
-        $hasValidConfig = $false
-
-        if (Test-Path $regPath) {
-            $subKeys = Get-ChildItem $regPath -ErrorAction SilentlyContinue
-            if ($subKeys.Count -gt 0) {
-                $hasValidConfig = $true
-            }
-        }
-
-        # PermittedManagers 확인 (SNMP 접근 제어의 핵심 설정)
-        $hasPermittedManagers = $false
-        if (Test-Path $permittedPath) {
-            $permitted = (Get-ItemProperty -Path $permittedPath -Name 'PermittedManagers' -ErrorAction SilentlyContinue).PermittedManagers
-            if ($permitted) {
-                $hasPermittedManagers = $true
-            }
-        }
-
-        $communityPath = 'HKLM:\SYSTEM\CurrentControlSet\services\SNMP\Parameters\ValidCommunities'
-        $hasCommunityRestriction = $false
-
-        if (Test-Path $communityPath) {
-            $communities = Get-Item $communityPath -ErrorAction SilentlyContinue
-            if ($communities) {
-                $hasCommunityRestriction = $true
-            }
-        }
-
-        if ($hasValidConfig -or $hasCommunityRestriction -or $hasPermittedManagers) {
-            $finalResult = "GOOD"
-            $status = "양호"
-            $summary = "SNMP 서비스가 비활성화되거나 특정 호스트로부터의 SNMP 패킷만 수락하도록 설정됨"
-            $commandOutput = "SNMP service configured with access restrictions"
-        } else {
-            $finalResult = "VULNERABLE"
-            $status = "취약"
-            $summary = "SNMP 서비스가 활성화되어 있고 접근 제한 설정이 안 되어 있음"
-            $commandOutput = "SNMP service running without access restrictions"
-        }
-
-        $commandExecuted = "Get-Service -Name 'SNMP'; Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\services\SNMP\Parameters'"
+        $commandOutput = "SNMP 서비스 상태: $($agent.Status)"
     }
-
 } catch {
-    $finalResult = "MANUAL"
-    $status = "수동진단"
-    $summary = "진단 실패: 수동 확인 필요"
-    $commandExecuted = "Get-Service -Name 'SNMP'; Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\services\SNMP\Parameters'"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = 'SNMP 서비스 또는 허용 관리자 목록 조회 실패'
 }
 
 # Define guideline variables

@@ -34,39 +34,39 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Run diagnostic
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = 'SNMP 에이전트의 사용 목적과 설정된 커뮤니티를 확인하세요.'
+$commandExecuted = 'Get-Service SNMP; ValidCommunities 그룹 정책 및 로컬 설정의 개수 조회'
 try {
-    $snmpServices = Get-Service -Name 'SNMP*' -ErrorAction SilentlyContinue
-
-    if ($snmpServices) {
-        $runningSnmp = $snmpServices | Where-Object { $_.Status -eq 'Running' }
-
-        $serviceList = ($snmpServices | Format-Table -Property Name, Status, StartType -AutoSize | Out-String).Trim()
-        $commandOutput = $serviceList
-
-        if ($runningSnmp) {
-            $finalResult = "VULNERABLE"
-            $summary = "SNMP 서비스가 실행 중 (암호화되지 않은 프로토콜로 보안 위험)"
-            $status = "취약"
-        } else {
-            $finalResult = "GOOD"
-            $summary = "SNMP 서비스가 설치되어 있지만 비활성화됨"
-            $status = "양호"
+    $agent = Get-Service -Name 'SNM[P]' -ErrorAction Stop
+    if (!$agent -or $agent.Status -eq 'Stopped') {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = 'SNMP 에이전트가 설치되지 않았거나 중지되어 있습니다.'
+        $commandOutput = 'SNMP 에이전트 미사용'
+    } elseif ($agent.Status -eq 'Running') {
+        $source = '그룹 정책'
+        try {
+            $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities' -ErrorAction Stop
+        } catch [System.Management.Automation.ItemNotFoundException] {
+            $source = '로컬'
+            $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities' -ErrorAction Stop
         }
+        $names = @($key.GetValueNames() | Where-Object { $_ })
+        $enabled = 0
+        foreach ($name in $names) {
+            $right = $key.GetValue($name)
+            if ($right -is [int] -and $right -in 2,4,8,16) { $enabled++ }
+        }
+        $commandOutput = "SNMP 실행 중, $source 커뮤니티 항목 $($names.Count)개, 사용 권한이 설정된 항목 $enabled개"
+        $summary = 'SNMP가 실행 중입니다. 승인된 모니터링 대상·사용 목적과 커뮤니티 설정을 운영 자료로 대조하세요.'
     } else {
-        $finalResult = "GOOD"
-        $summary = "SNMP 서비스가 설치되지 않음"
-        $status = "양호"
-        $commandOutput = "SNMP 서비스 없음"
+        $commandOutput = "SNMP 서비스 상태: $($agent.Status)"
     }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandOutput = $_.Exception.Message
+    $commandOutput = "SNMP 서비스 또는 커뮤니티 설정 조회 실패: $($_.Exception.GetType().Name)"
 }
-
-$commandExecuted = "Get-Service -Name 'SNMP*'"
 
 # 2. lib를 통한 결과 저장
 $purpose = "취약한 SNMP 서비스를 비활성화하여 시스템의 주요 정보 유출 및 불법 수정을 방지하기 위함"
