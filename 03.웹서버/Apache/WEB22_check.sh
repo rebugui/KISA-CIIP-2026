@@ -19,7 +19,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
-source "$SCRIPT_DIR/lib/apache.sh" || exit 1
+source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 
 
 ITEM_ID="WEB-22"
@@ -39,7 +39,7 @@ result="MANUAL"
 status="수동진단"
 summary="필수 오류 코드별 실제 응답과 승인된 공용 오류 페이지를 확인하세요. 압축·분할 전송을 해제한 원문을 --case에 지정하세요."
 evidence=""
-if scan="$(apache_error_pages "$@" 2>/dev/null)"; then
+if scan="$(web_error_pages "$@" 2>/dev/null)"; then
     read -r result required checked bad incomplete <<< "$scan"
     evidence="필수 오류 코드 ${required}개, 승인 내용 일치 ${checked}개, 기본 페이지 또는 정보 노출 ${bad}건, 추가 확인 ${incomplete}건"
     case "$result" in

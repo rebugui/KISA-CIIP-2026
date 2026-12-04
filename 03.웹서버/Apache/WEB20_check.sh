@@ -20,7 +20,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
-source "$SCRIPT_DIR/lib/apache.sh" || exit 1
+source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 
 ITEM_ID="WEB-20"
 ITEM_NAME="SSL/TLS활성화"
@@ -42,7 +42,7 @@ status="수동진단"
 summary="로컬 HTTPS 가상 호스트와 리스너를 지정하고 TLS 적용 여부를 확인하세요."
 evidence=""
 if [[ -n "$host" ]] &&
-    scan="$(apache_tls "$host" "$port" "$loopback" 2>/dev/null)"; then
+    scan="$(web_tls "$host" "$port" "$loopback" 2>/dev/null)"; then
     read -r result evidence <<< "$scan"
     case "$result" in
         GOOD) status="양호"; summary="선택한 로컬 가상 호스트에서 TLS 핸드셰이크에 성공했습니다." ;;

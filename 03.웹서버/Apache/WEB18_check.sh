@@ -20,6 +20,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 
@@ -70,7 +71,7 @@ fi
 
 # A positive local response also covers WebDAV exposed by a routed backend.
 if [[ -n "${CIIP_APACHE_DAV_HOST:-}" && -n "${CIIP_APACHE_DAV_PATH:-}" ]] &&
-    response="$(apache_dav "$CIIP_APACHE_DAV_HOST" \
+    response="$(web_dav "$CIIP_APACHE_DAV_HOST" \
         "${CIIP_APACHE_DAV_PORT:-80}" "$CIIP_APACHE_DAV_PATH" "${CIIP_HTTP_LOOPBACK:-127.0.0.1}" 2>/dev/null)"; then
     if [[ "$response" == DAV ]]; then
         result="VULNERABLE"

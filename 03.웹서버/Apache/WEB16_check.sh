@@ -19,7 +19,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
-source "$SCRIPT_DIR/lib/apache.sh" || exit 1
+source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 
 
 ITEM_ID="WEB-16"
@@ -36,7 +36,7 @@ result="MANUAL"
 status="수동진단"
 summary="정상 응답과 오류 응답의 운영 헤더를 가상 호스트별로 확인하세요."
 evidence=""
-if scan="$(apache_headers "$@" 2>/dev/null)"; then
+if scan="$(web_headers "$@" 2>/dev/null)"; then
     read -r result checked exposed incomplete <<< "$scan"
     evidence="확인한 증적 ${checked}개, 서버 정보 노출 ${exposed}건, 확인 필요 ${incomplete}개"
     case "$result" in

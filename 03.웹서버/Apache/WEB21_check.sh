@@ -20,7 +20,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
-source "$SCRIPT_DIR/lib/apache.sh" || exit 1
+source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 
 diagnose_http_redirect() {
     local host="${CIIP_HTTP_HOST:-}" port="${CIIP_HTTP_PORT:-80}"
@@ -30,7 +30,7 @@ diagnose_http_redirect() {
     local summary="대상 가상 호스트와 루프백 리스너의 주소 및 포트를 확인하세요."
 
     if [[ -n "$host" ]] &&
-        scan="$(apache_redirect "$host" "$port" \
+        scan="$(web_redirect "$host" "$port" \
             "$path" "$expected_host" "$expected_port" "$loopback" 2>/dev/null)"; then
         read -r result response_code <<< "$scan"
         if [[ "$response_code" != 0 ]]; then

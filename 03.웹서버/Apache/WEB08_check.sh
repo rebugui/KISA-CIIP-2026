@@ -5,7 +5,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
-source "$SCRIPT_DIR/lib/apache.sh" || exit 1
+source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 
 
 ITEM_ID="WEB-08"
@@ -27,7 +27,7 @@ result="MANUAL"
 status="수동진단"
 summary="각 경로의 실제 LimitRequestBody 바이트 값 및 다운로드 경로의 제한을 확인하세요."
 evidence=""
-if scan="$(apache_limits Apache "$download" "$@" 2>/dev/null)"; then
+if scan="$(web_limits Apache "$download" "$@" 2>/dev/null)"; then
     read -r result limited unlimited unresolved <<< "$scan"
     evidence="업로드 제한 ${limited}건, 미제한 ${unlimited}건, 확인 필요 ${unresolved}건. 다운로드 ${download}"
     case "$result" in

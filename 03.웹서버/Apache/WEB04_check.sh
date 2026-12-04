@@ -21,6 +21,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 
@@ -71,7 +72,7 @@ fi
 
 if (( $# )); then
     # A supplied response needs positive listing evidence for a vulnerable result.
-    if scan="$(apache_index "$@" 2>/dev/null)" &&
+    if scan="$(web_index "$@" 2>/dev/null)" &&
         [[ "$scan" == VULNERABLE ]]; then
         result="VULNERABLE"
         status="취약"
