@@ -83,8 +83,9 @@ diagnose() {
                 check_path "$path"
             fi
         done
-        if host="$(hostname)" && output="$(run_oracle_sql query_critical_file_inventory)" &&
-           [[ -n "$host" && "$(awk '/^CIIP:D14:HOST:/{print}' <<< "$output")" == "CIIP:D14:HOST:${host}:END" ]]; then
+        host="$(hostname 2>/dev/null)" || host="$(uname -n 2>/dev/null)" || host=""
+        if [[ -n "$host" ]] && output="$(run_oracle_sql query_critical_file_inventory)" &&
+           [[ "$(awk '/^CIIP:D14:HOST:/{print}' <<< "$output")" == "CIIP:D14:HOST:${host}:END" ]]; then
             while IFS= read -r line; do
                 if [[ "$line" =~ ^CIIP:D14:COUNT:([0-9]{1,9}):END$ && -z "$expected" ]]; then
                     expected="${BASH_REMATCH[1]}"
