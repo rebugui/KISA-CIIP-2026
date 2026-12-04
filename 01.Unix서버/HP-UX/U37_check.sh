@@ -47,7 +47,7 @@ audit_unix_schedule_permissions() {
     inspection_summary="cron 및 at의 점검 범위나 파일 메타데이터를 확인할 수 없습니다."
     local file directory metadata mode uid allowed evidence="" ls_flags
     ls_flags="$(unix_access_ls_flags)"
-    command_executed="perl stat 또는 ls로 crontab·at 관련 파일의 UID·권한 및 확장 권한 표시 조회"
+    command_executed="ls로 crontab·at 관련 파일의 UID·권한 및 확장 권한 표시 조회"
     local checked=0 violations=0 unknown=0
     local files=("$command_directory/crontab" "$command_directory/at")
     diagnosis_result="MANUAL"
