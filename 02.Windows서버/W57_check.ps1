@@ -34,13 +34,21 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check logon warning message settings
+$policyPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+$commandExecuted = "Get-ItemProperty $policyPath (LegalNoticeCaption, LegalNoticeText)"
 try {
-    $legalNotice = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' -ErrorAction SilentlyContinue
+    $legalNotice = Get-ItemProperty -LiteralPath $policyPath -ErrorAction Stop
+    $caption = $legalNotice.LegalNoticeCaption
+    $text = $legalNotice.LegalNoticeText
+    if (($null -ne $caption -and $caption -isnot [string]) -or
+        ($null -ne $text -and $text -isnot [string] -and $text -isnot [string[]])) {
+        throw '경고 메시지 제목 또는 내용의 레지스트리 형식을 확인하십시오.'
+    }
+    $hasCaption = [string]$caption -match '[^\s\p{Cc}\p{Cf}]'
+    $hasText = ($text -join ' ') -match '[^\s\p{Cc}\p{Cf}]'
+    $commandOutput = "LegalNoticeCaption present=$hasCaption, LegalNoticeText present=$hasText"
 
-    $caption = if ($legalNotice) { $legalNotice.LegalNoticeCaption } else { '' }
-    $text = if ($legalNotice) { $legalNotice.LegalNoticeText } else { '' }
-
-    if ($caption -and $caption.Length -gt 0 -and $text -and $text.Length -gt 0) {
+    if ($hasCaption -and $hasText) {
         $finalResult = "GOOD"
         $summary = "로그온 시 경고 메시지 제목 및 내용이 설정됨"
         $status = "양호"
@@ -50,16 +58,10 @@ try {
         $status = "취약"
     }
 
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' (LegalNoticeCaption, LegalNoticeText)"
-    $captionValue = if ($caption) { $caption } else { "설정되지 않음" }
-    $textValue = if ($text) { $text } else { "설정되지 않음" }
-    $commandOutput = "LegalNoticeCaption=$captionValue, LegalNoticeText=$textValue"
-
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' (LegalNoticeCaption, LegalNoticeText)"
     $commandOutput = "진단 실패: $_"
 }
 
