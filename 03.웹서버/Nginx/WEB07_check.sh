@@ -42,10 +42,9 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="배포 설정 및 승인 자료를 대조해 웹 서비스 경로 목록을 지정하세요."
     local config kind root filename index candidates checked=0 default_pages=0 review=0
-    local explicit=$#
-    local -a roots=("$@")
+    local -a roots=()
 
-    if (( ! explicit )) && config="$(scan_nginx_config document_paths)"; then
+    if config="$(scan_nginx_config document_paths)"; then
         while IFS=$'\t' read -r kind root; do
             [[ -n "$root" ]] || continue
             if [[ "$kind" == alias && "$root" == /* && "$root" != *'$'* && -f "$root" ]]; then
@@ -81,12 +80,10 @@ diagnose() {
         fi
     done
     evidence="조회한 경로 ${checked}개, 기본 시작 페이지 ${default_pages}개, 추가 확인 경로 ${review}개"
+    if (( $# )); then evidence+=" 제출한 경로 $#건. 판정 범위는 nginx -T의 서비스 경로입니다."; fi
     if (( default_pages )); then
         result="VULNERABLE" status="취약"
         summary="웹 서비스 경로에서 Nginx 기본 시작 페이지를 확인했습니다."
-    elif (( explicit && checked && ! review )); then
-        result="GOOD" status="양호"
-        summary="제공된 웹 서비스 경로에서 Nginx 기본 시작 페이지와 백업 파일 후보가 확인되지 않았습니다."
     elif (( checked )); then
         summary="서비스 경로 목록과 백업 파일 또는 링크 후보의 용도를 확인하세요."
     fi

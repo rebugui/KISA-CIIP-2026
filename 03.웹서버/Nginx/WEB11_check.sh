@@ -38,16 +38,17 @@ resolve_root() {
 
 diagnose() {
     local policy="${CIIP_NGINX_APPROVED_ROOTS:-}" path resolved allowed match config
-    local explicit=$# valid_policy=0 checked=0 violations=0 unresolved=0
-    local -a roots=("$@") approved=()
+    local kind valid_policy=0 checked=0 violations=0 unresolved=0
+    local -a roots=() approved=()
     local result="MANUAL" status="수동진단"
     local summary="가상 호스트별 실제 문서 루트와 기관의 승인 경로 목록을 확인하세요."
 
-    if (( ! explicit )) && config="$(scan_nginx_config document_roots)"; then
-        while IFS= read -r path; do
+    if config="$(scan_nginx_config document_paths)"; then
+        while IFS=$'\t' read -r kind path; do
             [[ -z "$path" ]] || roots+=("$path")
         done <<< "$config"
-    elif [[ -f "$policy" && -r "$policy" ]]; then
+    fi
+    if [[ -f "$policy" && -r "$policy" ]]; then
         valid_policy=1
         while IFS= read -r path || [[ -n "$path" ]]; do
             if resolved="$(resolve_root "$path")"; then
@@ -64,12 +65,12 @@ diagnose() {
         fi
         checked=$((checked + 1))
         case "$resolved" in
-            /|/usr/share/nginx/html|/var/www/html)
+            /)
                 violations=$((violations + 1))
                 continue
                 ;;
         esac
-        if (( explicit && valid_policy && ${#approved[@]} )); then
+        if (( valid_policy && ${#approved[@]} )); then
             match=0
             for allowed in "${approved[@]}"; do
                 if [[ "$resolved" == "$allowed" ]]; then match=1; break; fi
@@ -81,13 +82,13 @@ diagnose() {
     done
     if (( violations )); then
         result="VULNERABLE" status="취약"
-        summary="기본 문서 루트, 시스템 최상위 경로 또는 승인되지 않은 문서 루트가 확인되었습니다."
-    elif (( explicit && checked && ! unresolved )); then
+        summary="시스템 최상위 경로 또는 승인 목록에 없는 실제 서비스 경로가 확인되었습니다."
+    elif (( checked && ! unresolved )); then
         result="GOOD" status="양호"
-        summary="제공된 모든 문서 루트의 실제 경로가 기관 승인 목록과 일치합니다."
+        summary="nginx -T에서 확인한 문서 루트와 별칭의 실제 경로가 기관 승인 목록과 일치합니다."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-        "확인한 문서 루트 ${checked}개, 기준 위반 ${violations}개, 확인 필요 ${unresolved}개" \
+        "nginx -T에서 확인한 운영 경로 ${checked}개, 기준 위반 ${violations}개, 확인 필요 ${unresolved}개, 제출한 경로 $#개" \
         "nginx -T and reviewed document roots" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

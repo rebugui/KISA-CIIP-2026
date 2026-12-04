@@ -51,20 +51,12 @@ diagnose() {
         fi
     done
 
-    if (( $# )); then
-        evidence="확인한 업로드 제한·비활성 ${limited}건, 미제한 ${unlimited}건, 확인 필요 ${unknown}건 / 다운로드 ${download}"
-    elif counts="$(scan_nginx_config client_max_body_size)"; then
+    evidence="담당자 입력: 업로드 제한·비활성 ${limited}건, 미제한 ${unlimited}건, 기타 ${unknown}건, 다운로드 ${download}."
+    if counts="$(scan_nginx_config client_max_body_size)"; then
         read -r configured_limit configured_unlimited <<< "$counts"
-        evidence="설정 파일의 업로드 제한 ${configured_limit}건, 미제한 ${configured_unlimited}건 / Nginx 기본값 1m / 다운로드 ${download}"
-        summary="검출한 용량 설정을 각 업로드 경로의 실제 적용 값과 대조하고 다운로드 한도를 확인하세요."
+        evidence+=" nginx -T의 client_max_body_size 제한 선언 ${configured_limit}건, 설정상 미제한 ${configured_unlimited}건."
     fi
-    if (( unlimited )) || [[ "$download" == UNLIMITED ]]; then
-        result="VULNERABLE" status="취약"
-        summary="업로드 또는 다운로드에 용량 제한이 없는 경로를 확인했습니다."
-    elif (( limited && ! unknown )) && [[ "$download" == LIMITED || "$download" == DISABLED ]]; then
-        result="GOOD" status="양호"
-        summary="검토한 업로드와 다운로드 경로에 용량 제한이 적용되거나 해당 기능이 비활성화되어 있습니다."
-    fi
+    summary="각 업로드 경로에 실제 적용된 client_max_body_size와 다운로드 경로의 용량 제한 설정·전송 기록을 확인하세요."
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "nginx -T and reviewed effective transfer limit evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
