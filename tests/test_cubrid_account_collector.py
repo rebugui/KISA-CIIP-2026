@@ -45,7 +45,16 @@ class CubridAccountCollectorTests(unittest.TestCase):
                 "D-04\tACCOUNT_COUNT\t1\n"
                 "D-18\tPUBLIC_DBA_ROLE\t0\nD-18\tPUBLIC_TABLE_GRANTS\t0\n"
             )
+            public_admin = complete.replace(
+                "D-04\tACCOUNT_COUNT\t1",
+                "D-04\tPUBLIC\tREVIEW_DBA_AUTHORIZATION\nD-04\tACCOUNT_COUNT\t2",
+            )
             cases = (
+                ("class_name\nowner_name\n", public_admin, "account_evidence_11_2.sql", 1),
+                ("class_name\nowner_name\n", complete.replace("PUBLIC_DBA_ROLE\t0", "PUBLIC_DBA_ROLE\t1"),
+                 "account_evidence_11_2.sql", 1),
+                ("class_name\nowner_name\n", public_admin.replace("PUBLIC_DBA_ROLE\t0", "PUBLIC_DBA_ROLE\t1"),
+                 "account_evidence_11_2.sql", 0),
                 ("class_name\n", complete, "account_evidence_legacy.sql", 0),
                 ("class_name\nowner_name\n", complete, "account_evidence_11_2.sql", 0),
                 ("object_name\nobject_type\nowner_name\n", complete, "account_evidence.sql", 0),

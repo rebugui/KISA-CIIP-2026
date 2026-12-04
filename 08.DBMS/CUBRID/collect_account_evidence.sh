@@ -73,6 +73,7 @@ if ! awk -F '\t' '
     }
     $1 == "D-18" && ($3 == "-1" || $3 ~ /^[0-9]+$/) {
         if ($2 == "PUBLIC_DBA_ROLE" && $3 ~ /^(-1|0|1)$/) {
+            public_dba_role = $3
             restricted_role = ($3 == "-1")
             roles++
             next
@@ -85,6 +86,7 @@ if ! awk -F '\t' '
     }
     { invalid++ }
     END {
+        if (!restricted_role && public_dba_role != ("PUBLIC" in seen_administrators)) invalid++
         for (admin in seen_administrators)
             if (!(admin in seen_inventory)) invalid++
         exit !(invalid == 0 && accounts == 2 && inventory_count_rows == 1 && inventory == expected &&
