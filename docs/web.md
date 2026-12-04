@@ -167,3 +167,5 @@ $env:CIIP_IIS_RESPONSE_HEADERS = ConvertTo-Json -InputObject @('C:\evidence\site
 # 자동 조회가 불가능하면 IIS 관리자에서 확인한 실제 경로를 직접 전달합니다.
 .\WEB12_check.ps1 -PhysicalRoot @('C:\inetpub\wwwroot', 'D:\sites\assets')
 ```
+
+IIS `WEB-13`은 사이트와 로컬 하위 디렉터리의 유효 요청 필터에서 `.asa`·`.asax` 허용 여부를 확인합니다. 시간 제한에 도달하면 보고서에 남은 범위가 표시됩니다. 더 긴 점검 시간이 필요하면 PowerShell에서 `$env:CIIP_IIS_WEB13_TIMEOUT_SECONDS = '0'`으로 제한을 해제한 뒤 `.\WEB13_check.ps1`을 실행하세요. 네트워크 경로와 재분석 지점의 정책, DB 연결 파일의 실제 접근권한은 별도로 확인하세요.
