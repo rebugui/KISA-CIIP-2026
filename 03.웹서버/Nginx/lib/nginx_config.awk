@@ -20,6 +20,8 @@ function statement(boundary,    name,value,i,key,active) {
         block[++depth]=name
         if (depth==1 && name=="http") http=1
         # nginx -T prints included server blocks as separate top-level files.
+        if (name=="server" && depth==2 && block[1]=="http") direct_http_server=1
+        if (name=="server" && depth==1) included_server=1
         if (scope=="http_tls" && name=="server" && (depth==1 || (depth==2 && block[1]=="http"))) {
             tls_server_depth=depth
             server_tls=0
@@ -92,7 +94,9 @@ NR==1 && $0 !~ /^# configuration file / { fail() }
 }
 END {
     if (failed || !NR || depth || in_word || n || quote || escaped) exit 1
-    if (scope=="document_paths" || scope=="document_roots") { for (key in paths) print key }
+    if (scope ~ /^(autoindex|cgi_gateway|proxy_pass|disable_symlinks|alias|dav_methods|ssi)$/ &&
+        !(http && (direct_http_server || (included_server && !ambiguous)))) print "NO_HTTP_SERVER"
+    else if (scope=="document_paths" || scope=="document_roots") { for (key in paths) print key }
     else if (scope=="http_tls") print enabled+0, (!http || !tls_servers || (enabled && (ambiguous || servers_without_tls))) ? 1 : 0
     else if (scope=="disable_symlinks") {
         verdict="MANUAL"
