@@ -37,6 +37,17 @@ GUIDELINE_REMEDIATION="/etc/hosts.equiv, \$HOME/.rhosts 파일 소유자 및 권
 # ============================================================================
 
 # 진단 수행
+# A failed -d lookup can mean that a parent directory is not searchable.
+linux_home_lookup_blocked() {
+    local directory=$1
+    while [[ "$directory" != / && ! -d "$directory" ]]; do
+        [[ ! -L "$directory" ]] || return 0
+        directory=${directory%/*}
+        directory=${directory:-/}
+    done
+    [[ ! -x "$directory" ]]
+}
+
 diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
@@ -53,7 +64,7 @@ diagnose() {
                 unknown=$((unknown + 1))
                 continue
             fi
-            if [[ -d "$home" && ! -x "$home" ]]; then
+            if linux_home_lookup_blocked "$home"; then
                 unknown=$((unknown + 1))
                 continue
             fi

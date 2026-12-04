@@ -74,6 +74,11 @@ GUIDELINE_REMEDIATION="crontab 및 at 명령어 파일 권한 750 이하,cron �
 diagnose() {
     local status="" inspection_summary="" command_result="" command_executed=""
     local file mode checked=0 violations=0 unknown=0 evidence=""
+    if [[ ( -e /etc/cron.d || -L /etc/cron.d ) &&
+          ( ! -d /etc/cron.d || ! -r /etc/cron.d || ! -x /etc/cron.d ) ]]; then
+        unknown=$((unknown + 1))
+        evidence+="/etc/cron.d 디렉터리 목록 또는 검색 권한 확인 필요"$'\n'
+    fi
     for file in /usr/bin/crontab /usr/bin/at /usr/bin/atq /usr/bin/atrm /usr/bin/batch /etc/crontab /etc/cron.allow /etc/cron.deny /etc/at.allow /etc/at.deny /etc/cron.d/*; do
         [[ -e "$file" || -L "$file" ]] || continue
         mode=0640

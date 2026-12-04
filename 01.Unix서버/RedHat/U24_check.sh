@@ -53,6 +53,17 @@ inspect_environment_file() {
     fi
 }
 
+# A failed -d lookup can mean that a parent directory is not searchable.
+linux_home_lookup_blocked() {
+    local directory=$1
+    while [[ "$directory" != / && ! -d "$directory" ]]; do
+        [[ ! -L "$directory" ]] || return 0
+        directory=${directory%/*}
+        directory=${directory:-/}
+    done
+    [[ ! -x "$directory" ]]
+}
+
 diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
@@ -61,6 +72,10 @@ diagnose() {
     local env_files=(.bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
     local uid home name file
     local checked=0 violations=0 unknown=0
+    if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
+          ( ! -d /etc/profile.d || ! -r /etc/profile.d || ! -x /etc/profile.d ) ]]; then
+        unknown=$((unknown + 1))
+    fi
     for file in /etc/profile /etc/environment /etc/bashrc /etc/bash.bashrc /etc/profile.d/*.sh; do
         inspect_environment_file "$file" 0
     done
@@ -70,11 +85,11 @@ diagnose() {
                 unknown=$((unknown + 1))
                 continue
             fi
-            [[ -d "$home" ]] || continue
-            if [[ ! -x "$home" ]]; then
+            if linux_home_lookup_blocked "$home"; then
                 unknown=$((unknown + 1))
                 continue
             fi
+            [[ -d "$home" ]] || continue
             for name in "${env_files[@]}"; do
                 inspect_environment_file "$home/$name" "$uid"
             done

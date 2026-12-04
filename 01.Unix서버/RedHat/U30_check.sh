@@ -43,9 +43,13 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="전역 UMASK와 대상 로그인 세션의 적용값을 확인하세요."
-    local command_result="" command_executed="전역·로컬 로그인 계정의 Bash 시작 파일과 /etc/login.defs의 UMASK 항목 조회"
+    local command_result="전역 또는 계정별 시작 파일의 UMASK 설정 조회 미완료" command_executed="전역·로컬 로그인 계정의 Bash 시작 파일과 /etc/login.defs의 UMASK 항목 조회"
     local files=() file output value context uid_min uid home shell invalid=0 safe=0 weak=0
     local -A reviewed_homes=()
+    if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
+          ( ! -d /etc/profile.d || ! -r /etc/profile.d || ! -x /etc/profile.d ) ]]; then
+        invalid=$((invalid + 1))
+    fi
     for file in /etc/profile /etc/bash.bashrc /etc/bashrc /etc/profile.d/*.sh /etc/login.defs; do
         [[ -f "$file" ]] && files+=("$file")
     done
@@ -62,7 +66,7 @@ diagnose() {
             if (( 10#$uid != 0 && 10#$uid < 10#$uid_min )); then
                 continue
             fi
-            if [[ "$home" != /* || ! -d "$home" ]]; then
+            if [[ "$home" != /* || ! -d "$home" || ! -x "$home" ]]; then
                 invalid=$((invalid + 1))
                 continue
             fi
