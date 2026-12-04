@@ -2,6 +2,8 @@
 # KISA CIIP 2026 | CUBRID | D-25 | 주기적 보안 패치 및 벤더 권고 사항 적용
 
 set -euo pipefail
+# Use OS tools even when the installation being inspected appears first in PATH.
+PATH=/usr/bin:/bin
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -16,99 +18,148 @@ GUIDELINE_CRITERIA_GOOD="보안 패치가 적용된 버전을 사용하는 경�
 GUIDELINE_CRITERIA_BAD="보안 패치가 적용되지 않는 버전을 사용하는 경우"
 GUIDELINE_REMEDIATION="보안 패치가 적용된 버전으로 업데이트"
 
-running_build_matches() {
-    local home="$1" release="$2" servers line name pid executable binary inode found=0
-    local target="${CIIP_CUBRID_EVIDENCE_TARGET:-}" target_seen=0 host
-    if [[ -n "$target" ]]; then
-        [[ "$target" == "$DBMS_TARGET" ]] || return 1
-        if [[ "$target" == *@* ]]; then
-            host="${target#*@}"
-            [[ "$host" == localhost || "$host" == 127.0.0.1 || "$host" == "$(uname -n)" ]] || return 1
-        fi
-        target="${target%%@*}"
+# Read the vendor release and build records without executing installation tools.
+cubrid_library_build() (
+    local library=$1 pid=${2:-} ranges='' rows line offset value release='' numeric='' full='' release_offset=''
+    local start end candidate='' magic full_offset='' scan_bytes=0
+    [[ -f "$library" ]] && exec 3< "$library" || return 1
+    magic=$(od -An -N 4 -tx1 /proc/self/fd/3 2>/dev/null | tr -d '[:space:]')
+    [[ "$magic" == 7f454c46 ]] || return 1
+    if [[ -n "$pid" ]]; then
+        [[ "/proc/self/fd/3" -ef "$library" ]] && cubrid_mapping_matches "/proc/$pid" "$library" || return 1
+        ranges=$(LC_ALL=C awk -v file="$library" '
+            function hex(s, n,i){ n=0; for(i=1;i<=length(s);i++) n=n*16+index("0123456789abcdef",substr(s,i,1))-1; return n }
+            $2 ~ /^r[-]..$/ {
+                split($1,a,"-"); start=hex($3); end=start+hex(a[2])-hex(a[1])
+                for(i=1;i<=5;i++) sub(/^[^[:space:]]+[[:space:]]+/,"")
+                if ($0==file) printf "%.0f %.0f\n",start,end
+            }
+        ' "/proc/$pid/maps" 2>/dev/null) && [[ -n "$ranges" ]] || return 1
+        while read -r start end; do
+            if (( end > scan_bytes )); then scan_bytes=$end; fi
+        done <<< "$ranges"
+    else
+        scan_bytes=$(stat -Lc '%s' /proc/self/fd/3 2>/dev/null) || return 1
     fi
-    local seen_names=" " seen_pids=" " header_seen=false trailing_header=false
-    local pattern='^[[:blank:]]*Server[[:blank:]]+([^[:space:]]+)[[:blank:]]+\(rel[[:blank:]]+([^,]+),[[:blank:]]+pid[[:blank:]]+([1-9][0-9]*)\)[[:space:]]*$'
-    binary="$(realpath "$home/bin/cub_server" 2>/dev/null)" &&
-        [[ -f "$binary" ]] &&
-        servers="$(LC_ALL=C "$home/bin/cubrid" server status 2>&1)" || return 1
+    [[ "$scan_bytes" =~ ^[1-9][0-9]*$ ]] || return 1
+    rows=$(head -c "$scan_bytes" <&3 | LC_ALL=C grep -azboE '^CUBRID [0-9]+(\.[0-9]+){1,2}$|^([0-9]+\.){3}[0-9]+(-[[:xdigit:]]+)?$' | tr '\000' '\n') || return 1
+    local mapped='' readable
     while IFS= read -r line; do
-        [[ "$line" =~ ^[[:space:]]*$ ]] && continue
-        [[ "$trailing_header" == false ]] || return 1
-        if [[ "$line" =~ ^[[:blank:]]*@[[:blank:]]+cubrid[[:blank:]]+server[[:blank:]]+status[[:space:]]*$ ]]; then
-            [[ "$header_seen" == false ]] || return 1
-            header_seen=true
-            # Older clients can print the command header after the server rows.
-            if (( found )); then
-                trailing_header=true
-            fi
-            continue
+        offset=${line%%:*}; value=${line#*:}
+        [[ "$offset" =~ ^[0-9]+$ ]] || return 1
+        if [[ -n "$ranges" ]]; then
+            readable=''
+            while read -r start end; do
+                if (( start <= offset && offset + ${#value} < end )); then readable=yes; break; fi
+            done <<< "$ranges"
+            [[ -n "$readable" ]] || continue
         fi
-        [[ "$line" =~ $pattern && "${BASH_REMATCH[2]}" == "$release" ]] || return 1
-        name="${BASH_REMATCH[1]}" pid="${BASH_REMATCH[3]}"
-        [[ "$seen_names" != *" $name "* && "$seen_pids" != *" $pid "* ]] || return 1
-        seen_names+="$name "
-        seen_pids+="$pid "
-        if [[ ! "/proc/$pid/exe" -ef "$binary" ]]; then
-            executable="$(readlink "/proc/$pid/exe" 2>/dev/null)" || return 1
-            [[ "$executable" == /run/rosetta/rosetta &&
-               "/proc/$pid/root$binary" -ef "$binary" ]] || return 1
-            inode="$(stat -Lc '%i' -- "$binary" 2>/dev/null)" || return 1
-            awk -v inode="$inode" -v binary="$binary" '
-                $2 ~ /^..x/ && ("i" $5) == ("i" inode) {
-                    for (i=1; i<=5; i++) sub(/^[^[:space:]]+[[:space:]]+/, "")
-                    if ($0 == binary) found=1
-                }
-                END { exit !found }
-            ' "/proc/$pid/maps" 2>/dev/null || return 1
-        fi
-        [[ "$name" != "$target" ]] || target_seen=1
-        found=1
-    done <<< "$servers"
-    (( found )) && { [[ -z "$target" ]] || (( target_seen )); }
+        mapped+="$line"$'\n'
+        case "$value" in
+            'CUBRID '*)
+                value=${value#CUBRID }
+                [[ -z "$release" || "$release" == "$value" ]] || return 1
+                release=$value; release_offset=$offset ;;
+            *-*)
+                [[ -z "$full" || "$full" == "$value" ]] || return 1
+                full=$value; full_offset=$offset ;;
+        esac
+    done <<< "$rows"
+    [[ -n "$release" ]] || return 1
+    while IFS= read -r line; do
+        offset=${line%%:*}; value=${line#*:}
+        [[ "$value" == "$release".* && "$value" != *-* ]] || continue
+        [[ -z "$candidate" || "$candidate" == "$value" ]] || return 1
+        candidate=$value
+        # Numeric release and build literals are adjacent in the vendor record.
+        (( offset >= release_offset - 256 && offset <= release_offset + 256 )) || continue
+        numeric=$value
+    done <<< "$mapped"
+    [[ -n "$numeric" && ( -z "$full" || "${full%-*}" == "$numeric" ) ]] || return 1
+    if [[ -n "$full" ]]; then
+        (( full_offset >= release_offset - 256 && full_offset <= release_offset + 256 )) || return 1
+    fi
+    [[ "/proc/self/fd/3" -ef "$library" ]] || return 1
+    printf '%s\n' "${full:-$numeric}"
+)
+
+cubrid_engine_soname() {
+    local file=$1 tag=$2
+    if command -v readelf >/dev/null; then
+        LC_ALL=C readelf -dW -- "$file" 2>/dev/null |
+            awk -v tag="($tag)" '$2==tag && $NF ~ /^\[libcubrid\.so([.][0-9]+)*\]$/ {
+                name=$NF; print substr(name,2,length(name)-2)
+            }'
+    elif command -v objdump >/dev/null; then
+        LC_ALL=C objdump -p -- "$file" 2>/dev/null |
+            awk -v tag="$tag" '$1==tag && $2 ~ /^libcubrid\.so([.][0-9]+)*$/ {print $2}'
+    else
+        return 1
+    fi
+}
+
+cubrid_process_start() {
+    LC_ALL=C awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ && $22 ~ /^[0-9]+$/ {print $22}' "/proc/$1/stat" 2>/dev/null
+}
+
+cubrid_running_build() {
+    local home=$1 target=$2 library=$3 pids pid path ticks started boot hz stamp value build=''
+    local changed modified needed soname
+    pids=$(cubrid_installation_pid "$home" "$target") &&
+        boot=$(awk '$1=="btime" {print $2}' /proc/stat) && hz=$(getconf CLK_TCK) || return 1
+    [[ "$boot" =~ ^[0-9]+$ && "$hz" =~ ^[1-9][0-9]*$ ]] || return 1
+    while IFS= read -r pid; do
+        ticks=$(cubrid_process_start "$pid"); [[ "$ticks" =~ ^[0-9]+$ ]] || return 1
+        stamp=$(stat -Lc '%d:%i:%z:%y' -- "$home/bin/cub_server" "$library") || return 1
+        started=$((boot + ticks / hz))
+        for path in "$home/bin/cub_server" "$library"; do
+            read -r changed modified < <(stat -Lc '%Z %Y' -- "$path" 2>/dev/null) || return 1
+            [[ "$changed" =~ ^[0-9]+$ && "$modified" =~ ^[0-9]+$ ]] &&
+                (( changed < started && modified < started )) || return 1
+        done
+        # A second engine library (also a deleted or replaced one) is ambiguous.
+        path=$(LC_ALL=C awk '
+            {for(i=1;i<=5;i++) sub(/^[^[:space:]]+[[:space:]]+/,"")}
+            /\/libcubrid\.so([.][0-9]+)*([[:space:]]+\(deleted\))?$/ {seen[$0]=1}
+            END {for(path in seen) print path}
+        ' "/proc/$pid/maps" 2>/dev/null)
+        [[ "$path" == "$library" ]] || return 1
+        needed=$(cubrid_engine_soname "$home/bin/cub_server" NEEDED) &&
+            soname=$(cubrid_engine_soname "$library" SONAME) || return 1
+        [[ "$needed" =~ ^libcubrid\.so([.][0-9]+)*$ && "$needed" == "$soname" &&
+           "$home/lib/$soname" -ef "$library" ]] || return 1
+        value=$(cubrid_library_build "$library" "$pid") || return 1
+        [[ "$ticks" == "$(cubrid_process_start "$pid")" &&
+           "$stamp" == "$(stat -Lc '%d:%i:%z:%y' -- "$home/bin/cub_server" "$library")" &&
+           ( -z "$build" || "$value" == "$build" ) ]] || return 1
+        build=$value
+    done <<< "$pids"
+    [[ -n "$build" && "$library" == "$(realpath "$home/lib/libcubrid.so" 2>/dev/null)" &&
+       "$pids" == "$(cubrid_installation_pid "$home" "$target")" ]] || return 1
+    printf '%s\n' "$build"
 }
 
 diagnose() {
-    local home="${CUBRID:-}" output line evidence=""
-    local approved="${CIIP_CUBRID_APPROVED_BUILD:-}" release="" candidate_release candidate_build
-    local result="MANUAL" status="수동진단"
-    local summary="CUBRID 설치 경로를 확인하고 cubrid_rel로 대상 인스턴스의 설치 버전과 빌드를 확인하세요."
-    local release_pattern='^CUBRID[[:blank:]]+([0-9]+(\.[0-9]+){1,2})([[:blank:]]+\(([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+(-[[:xdigit:]]+)?)\))?([[:blank:]]|$)'
-
-    if [[ "$home" == /* && "$home" != / && -x "${home%/}/bin/cubrid_rel" ]] &&
-        output="$(LC_ALL=C "${home%/}/bin/cubrid_rel" 2>/dev/null)"; then
-        while IFS= read -r line; do
-            [[ "$line" =~ $release_pattern ]] || continue
-            candidate_release="${BASH_REMATCH[1]}"
-            candidate_build="${BASH_REMATCH[4]:-$candidate_release}"
-            if [[ -n "$evidence" && ( "$candidate_release" != "$release" || "$candidate_build" != "$evidence" ) ]]; then
-                evidence=""
-                summary="서로 다른 CUBRID 설치 버전 또는 빌드가 조회됐습니다. 적용 중인 설치 경로를 확인하세요."
-                break
+    local home=${CUBRID:-} target=${CIIP_CUBRID_EVIDENCE_TARGET:-} approved=${CIIP_CUBRID_APPROVED_BUILD:-}
+    local library evidence='' result=MANUAL status=수동진단
+    local summary="실행 중인 대상 서버와 설치 경로의 실행 파일·엔진 라이브러리, 조회 권한 및 교체 이력을 확인하세요."
+    if [[ "$home" == /* && "$home" != / ]] &&
+        library=$(realpath "$home/lib/libcubrid.so" 2>/dev/null) &&
+        [[ "${library%/*}" == "${home%/}/lib" && -f "$library" ]]; then
+        if evidence=$(cubrid_running_build "${home%/}" "$target" "$library"); then
+            if [[ "$approved" =~ ^[0-9]+(\.[0-9]+){3}(-[[:xdigit:]]+)?$ && "$evidence" == "$approved" ]]; then
+                result=GOOD; status=양호
+                summary="대상 서버가 사용하는 CUBRID 엔진 빌드가 기관 승인 빌드와 일치합니다."
+            else
+                summary="실행 중인 엔진 빌드를 공급사 보안 권고와 기관 승인 이력에 대조하여 패치 적용 여부를 확인하세요."
             fi
-            release="$candidate_release"
-            evidence="$candidate_build"
-        done <<< "$output"
-        if [[ -n "$evidence" ]]; then
-            summary="설치 빌드를 CUBRID 릴리스 노트 및 보안 권고와 대조해 해당 보안 패치의 적용 여부를 확인하세요."
-            if [[ "$approved" =~ ^[0-9]+(\.[0-9]+){3}(-[[:xdigit:]]+)?$ && "$release" != "$evidence" ]]; then
-                if ! running_build_matches "${home%/}" "$release"; then
-                    summary="지정한 대상이 로컬에서 실행 중인 CUBRID 서버인지, 조회한 설치 빌드의 실행 파일을 사용하는지 확인하세요."
-                elif [[ "$evidence" == "$approved" ]]; then
-                    result="GOOD" status="양호"
-                    summary="실행 중인 CUBRID 서버가 기관의 승인 빌드를 사용합니다."
-                else
-                    result="VULNERABLE" status="취약"
-                    summary="실행 중인 CUBRID 서버 빌드가 기관의 승인 빌드와 일치하지 않습니다."
-                fi
-            fi
+        elif [[ -z "$target" ]]; then
+            evidence=$(cubrid_library_build "$library") || evidence=''
         fi
     fi
-
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "cubrid_rel and running CUBRID executable metadata" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
-        "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
-    return 0
+        "로컬 /proc 서버 PID·인수·설치 경로, 실행 파일과 매핑된 엔진 라이브러리의 장치·inode·빌드·변경 시각" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 }
 
 dbms_check() {

@@ -308,3 +308,79 @@ dbms_auto_catalog() (
         rm -f -- "$directory/csql-output"
     fi
 )
+
+# Under QEMU user emulation /proc/PID/exe identifies the interpreter. Match
+# the guest image's first file mapping to its path, device and inode instead.
+cubrid_mapped_binary() {
+    local directory=$1 binary=$2 interpreter=$3
+    case "$interpreter" in
+        /usr/bin/qemu-*|/run/rosetta/rosetta) ;;
+        *) return 1 ;;
+    esac
+    # Docker may register the host interpreter without installing it in the guest.
+    local interpreter_owner interpreter_mode
+    read -r interpreter_owner interpreter_mode < <(stat -Lc '%u %a' "$directory/exe" 2>/dev/null) || return 1
+    [[ "$interpreter_owner" == 0 && "$interpreter_mode" =~ ^[0-7]{3,4}$ ]] &&
+        (( (8#$interpreter_mode & 0022) == 0 )) || return 1
+    cubrid_mapping_matches "$directory" "$binary"
+}
+
+cubrid_mapping_matches() {
+    local directory=$1 binary=$2 device inode identity
+    read -r device inode < <(stat -Lc '%d %i' -- "$binary" 2>/dev/null) || return 1
+    [[ "$device" =~ ^[0-9]+$ && "$inode" =~ ^[0-9]+$ ]] || return 1
+    # Linux dev_t encoding, formatted like the device field in /proc/PID/maps.
+    printf -v identity '%02x:%02x' "$(( ((device >> 8) & 0xfff) | ((device >> 32) & 0xfffff000) ))" \
+        "$(( (device & 0xff) | ((device >> 12) & 0xffffff00) ))"
+    LC_ALL=C awk -v device="$identity" -v inode="$inode" -v binary="$binary" '
+        $2 ~ /^r/ && $3 ~ /^0+$/ && $4 == device && ("i" $5) == ("i" inode) {
+            for (i=1; i<=5; i++) sub(/^[^[:space:]]+[[:space:]]+/, "")
+            if ($0 == binary) found=1
+        }
+        END { exit !found }
+    ' "$directory/maps" 2>/dev/null
+}
+
+cubrid_installation_pid() {
+    local home=$1 target=$2 database=${2%%@*} host=${2#*@} binary directory name argument
+    local before after process_home interpreter found='' names='|' image previous last index
+    [[ "$home" == /* && "$home" != / ]] || return 1
+    [[ -z "$target" || ( -n "$DBMS_TARGET" && "$target" == "$DBMS_TARGET" ) ]] || return 1
+    if [[ "$target" == *@* && "$host" != localhost && "$host" != 127.0.0.1 && "$host" != "$(uname -n)" ]]; then return 1; fi
+    binary="$(realpath "$home/bin/cub_server" 2>/dev/null)" && [[ -f "$binary" ]] || return 1
+    for directory in /proc/[0-9]*; do
+        { IFS= read -r name < "$directory/comm"; } 2>/dev/null || continue
+        [[ "$name" == cub_server ]] || continue
+        before=$(awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ {print $22}' "$directory/stat" 2>/dev/null)
+        [[ "$before" =~ ^[0-9]+$ ]] || continue
+        previous='' last='' image='' index=0
+        while IFS= read -r -d '' argument; do
+            if (( index == 1 )); then image=$argument; fi
+            previous=$last; last=$argument; index=$((index + 1))
+        done 2>/dev/null < "$directory/cmdline" || return 1
+        if [[ -n "$target" ]]; then
+            [[ "${previous##*/}" == cub_server && "$last" == "$database" ]] || continue
+        else
+            [[ "${previous##*/}" == cub_server && "$last" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || return 1
+        fi
+        [[ "$names" != *"|$last|"* ]] || return 1
+        names+="$last|"
+        process_home=''
+        while IFS= read -r -d '' argument; do
+            if [[ "$argument" == CUBRID=* ]]; then
+                [[ -z "$process_home" ]] || return 1
+                process_home=${argument#CUBRID=}
+            fi
+        done 2>/dev/null < "$directory/environ" || return 1
+        [[ "$process_home" == /* && "$directory/root$process_home" -ef "$home" ]] || return 1
+        if [[ ! "$directory/exe" -ef "$binary" ]]; then
+            interpreter=$(readlink "$directory/exe" 2>/dev/null) || return 1
+            [[ "$image" == /* && "$directory/root$image" -ef "$binary" ]] || return 1
+            cubrid_mapped_binary "$directory" "$binary" "$interpreter" || return 1
+        fi
+        after=$(awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ {print $22}' "$directory/stat" 2>/dev/null)
+        [[ "$before" == "$after" ]] || return 1
+        found="${found:+$found$'\n'}${directory##*/}"
+    done
+    [[ -n "$found" ]] && printf '%s\n' "$found"
+}
