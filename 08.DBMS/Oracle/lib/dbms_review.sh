@@ -49,7 +49,7 @@ dbms_apply_input() {
 dbms_collect() {
     local id="$1" directory="$2" field var line bytes complete
     [[ -n "$DBMS_TARGET" ]] || return 0
-    for field in $(dbms_fields "$id"); do
+    for field in $(dbms_fields "$id" "$directory" "${3:-}"); do
         var=$(dbms_input_var "$field")
         [[ -z "${!var:-}" && ! -f "$directory/$field" && ! -e "$directory/asked-$field" && ! -e "$directory/eof" ]] || continue
         : > "$directory/asked-$field"
