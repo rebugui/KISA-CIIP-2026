@@ -35,56 +35,78 @@ if (-not (Test-RunallMode)) {
 }
 Write-Host ""
 
-# Diagnostic Logic
+$finalResult = 'MANUAL'
+$details = @()
+$commandExecuted = 'Get-Service DNS'
 try {
-    $ErrorActionPreference = 'SilentlyContinue'
-    $service = Get-Service -Name 'DNS' -ErrorAction SilentlyContinue
-
-    if (-not $service) {
-        $finalResult = "GOOD"
-        $status = "양호"
-        $summary = "DNS 서비스가 비활성화되거나 동적 업데이트가 비활성화됨"
-        $commandExecuted = "Get-Service -Name 'DNS'"
-        $commandOutput = "DNS service not found"
-    } else {
-        $dnsServer = Get-WmiObject -Class MicrosoftDNS_Server -Namespace 'Root\MicrosoftDNS' -ErrorAction SilentlyContinue
-
-        if ($dnsServer) {
-            $updateEnabled = $false
-            foreach ($srv in $dnsServer) {
-                if ($srv.AllowUpdate -eq $true) {
-                    $updateEnabled = $true
+    $service = @(Get-Service -Name 'DN[S]' -ErrorAction Stop)
+    if ($service.Count -eq 0 -or ($service.Count -eq 1 -and $service[0].Status -eq 'Stopped')) {
+        $finalResult = 'GOOD'
+        $details += 'Windows DNS 서버 서비스가 설치되어 있지 않거나 중지되었습니다.'
+    } elseif ($service.Count -eq 1 -and $service[0].Status -eq 'Running') {
+        $commandExecuted += '; Get-CimInstance Win32_OperatingSystem'
+        $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+        if (!$os.Version -or $os.ProductType -notin 2,3) { throw '서버 버전 확인 필요' }
+        $version = [version]$os.Version
+        $incomplete = $false
+        $enabledCount = 0
+        $primaryCount = 0
+        $instances = @('.')
+        $legacy = $version -lt [version]'6.2'
+        if ($legacy) { $commandExecuted += '; Get-CimInstance root/MicrosoftDNS MicrosoftDNS_Zone' }
+        else { $commandExecuted += '; Get-DnsServerZone' }
+        if ($version.Major -ge 10) {
+            $commandExecuted += '; Get-DnsServerVirtualizationInstance'
+            try {
+                $listed = @(Get-DnsServerVirtualizationInstance -ErrorAction Stop | ForEach-Object { $_.VirtualizationInstance })
+                if ($listed -notcontains '.') { $incomplete = $true }
+                foreach ($name in $listed) {
+                    if ([string]::IsNullOrWhiteSpace($name)) { $incomplete = $true }
+                    elseif ($name -ne '.' -and $name -notin $instances) { $instances += $name }
                 }
-            }
-
-            if ($updateEnabled) {
-                $finalResult = "VULNERABLE"
-                $status = "취약"
-                $summary = "DNS 서비스가 활성화되어 있고 동적 업데이트가 설정됨"
-                $commandOutput = "DNS service running with dynamic updates enabled"
-            } else {
-                $finalResult = "GOOD"
-                $status = "양호"
-                $summary = "DNS 서비스가 비활성화되거나 동적 업데이트가 비활성화됨"
-                $commandOutput = "DNS service running with dynamic updates disabled"
-            }
-        } else {
-            $finalResult = "MANUAL"
-            $status = "수동진단"
-            $summary = "진단 실패: 수동 확인 필요"
-            $commandOutput = "Failed to query DNS server configuration"
+            } catch { $incomplete = $true; $details += 'DNS 가상 인스턴스 목록 조회 미완료' }
         }
-
-        $commandExecuted = "Get-Service -Name 'DNS'; Get-WmiObject -Class MicrosoftDNS_Server"
-    }
-
-} catch {
-    $finalResult = "MANUAL"
-    $status = "수동진단"
-    $summary = "진단 실패: 수동 확인 필요"
-    $commandExecuted = "Get-Service -Name 'DNS'; Get-WmiObject -Class MicrosoftDNS_Server"
-    $commandOutput = "진단 실패: $_"
+        foreach ($instance in $instances) {
+            try {
+                if ($legacy) {
+                    $zones = @(Get-CimInstance -Namespace root/MicrosoftDNS -ClassName MicrosoftDNS_Zone -ErrorAction Stop)
+                } elseif ($instance -eq '.') {
+                    $zones = @(Get-DnsServerZone -ErrorAction Stop)
+                } else {
+                    $zones = @(Get-DnsServerZone -VirtualizationInstance $instance -ErrorAction Stop)
+                }
+                foreach ($zone in $zones) {
+                    $type = [string]$zone.ZoneType
+                    if ($legacy -and $type -eq '0') {
+                        if ($zone.DsIntegrated -isnot [bool]) {
+                            $incomplete = $true
+                            $details += "영역 $($zone.Name), 종류 0의 디렉터리 서비스 통합 여부 확인 필요"
+                            continue
+                        }
+                        if ($zone.DsIntegrated) { $type = 'Primary' }
+                    }
+                    if ($type -in 'Cache','Secondary','Stub','Forwarder','0','2','3','4') { continue }
+                    $name = if ($legacy) { $zone.Name } else { $zone.ZoneName }
+                    if (!$name -or $type -notin 'Primary','1') { $incomplete = $true; continue }
+                    $primaryCount++
+                    $update = if ($legacy) { [string]$zone.AllowUpdate } else { [string]$zone.DynamicUpdate }
+                    $details += "인스턴스 $instance, 영역 $name, 동적 업데이트 [$update]"
+                    if ($update -in 'Secure','NonsecureAndSecure','1','2') { $enabledCount++ }
+                    elseif ($update -notin 'None','0') { $incomplete = $true }
+                }
+            } catch { $incomplete = $true; $details += "인스턴스 $instance 영역 조회 미완료" }
+        }
+        if ($enabledCount) { $finalResult = 'VULNERABLE' }
+        elseif ($primaryCount -and !$incomplete) { $finalResult = 'GOOD' }
+        $details += "확인한 주 영역 $primaryCount, 업데이트 허용 영역 $enabledCount, 조회 미완료: $incomplete"
+    } else { $details += "DNS 서비스 상태 확인 필요: $($service.Status)" }
+} catch { $details += "DNS 서비스 또는 운영체제 조회 미완료 ($($_.Exception.GetType().Name))." }
+switch ($finalResult) {
+    'GOOD' { $status = '양호'; $summary = 'Windows DNS 서비스를 사용하지 않거나 확인한 모든 주 영역의 동적 업데이트가 꺼져 있습니다.' }
+    'VULNERABLE' { $status = '취약'; $summary = '실행 중인 DNS 서버에서 동적 업데이트를 허용하는 주 영역을 확인했습니다.' }
+    default { $status = '수동진단'; $summary = 'DNS 서비스 상태 및 각 인스턴스의 정방향·역방향 주 영역 동적 업데이트 설정을 확인하세요.' }
 }
+$commandOutput = $details -join "`n"
 
 # Define guideline variables
 $purpose = "DNS 동적 업데이트를 비활성화함으로 신뢰할 수 없는 원본으로부터 업데이트를 받아들이는 위험을 차단하기 위함"
