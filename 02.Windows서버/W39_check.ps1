@@ -34,52 +34,38 @@ if (-not (Test-RunallMode)) {
 }
 Write-Host ""
 
-# 1. Run diagnostic
+# 공급사가 점검 시점에 배포한 엔진과 보안 인텔리전스 버전을 입력한다.
+$expectedEngine = $env:CIIP_DEFENDER_EXPECTED_ENGINE_VERSION
+$expectedSignature = $env:CIIP_DEFENDER_EXPECTED_SIGNATURE_VERSION
+$commandExecuted = 'Get-MpComputerStatus'
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '사용 중인 백신의 공급사 배포 버전 또는 망 격리 환경의 업데이트 절차를 확인하십시오.'
 try {
-    $avProducts = Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct' -ErrorAction SilentlyContinue
-    $out = ""
-
-    if ($avProducts) {
-        $recentUpdate = $false
-        $avInfo = @()
-
-        foreach ($av in $avProducts) {
-            $path = $av.pathToSignedProductExe
-            if ($path) {
-                $file = Get-Item $path -ErrorAction SilentlyContinue
-                if ($file) {
-                    $days = (New-TimeSpan -Start $file.LastWriteTime).Days
-                    $avInfo += "백신: $($av.displayName), 경로: $path, 최근 수정: $($file.LastWriteTime), 경과 일수: ${days}일"
-
-                    if ($days -le 7) {
-                        $recentUpdate = $true
-                    }
-                }
-            }
+    $av = Get-MpComputerStatus -ErrorAction Stop
+    $engine = [string]$av.AMEngineVersion
+    $signature = [string]$av.AntivirusSignatureVersion
+    $out = "Defender mode=$($av.AMRunningMode), enabled=$($av.AntivirusEnabled), engine=$engine, signature=$signature"
+    $versionPattern = '^\d+\.\d+\.\d+\.\d+$'
+    if ($expectedEngine -match $versionPattern -and $expectedSignature -match $versionPattern) {
+        $out += ", expected engine=$expectedEngine, expected signature=$expectedSignature"
+        if ($av.AntivirusEnabled -eq $true -and $av.AMRunningMode -eq 'Normal' -and
+            $engine -eq $expectedEngine -and $signature -eq $expectedSignature -and
+            $engine -ne '0.0.0.0' -and $signature -ne '0.0.0.0') {
+            $finalResult = 'GOOD'
+            $status = '양호'
+            $summary = '활성 Defender의 엔진과 보안 인텔리전스 버전이 입력된 공급사 최신 버전과 일치합니다.'
         }
-
-        $out = $avInfo -join "`n"
-
-        if ($recentUpdate) {
-            $finalResult = "GOOD"
-            $summary = "백신 프로그램의 최신 엔진 업데이트가 설치되어 있음 (최근 7일 이내 업데이트 확인됨)"
-            $status = "양호"
-        } else {
-            $finalResult = "MANUAL"
-            $summary = "백신 프로그램 상태를 수동으로 확인 필요 (망 격리 환경의 경우 업데이트 절차 및 적용 방법 수립 여부 확인)"
-            $status = "수동진단"
-        }
-    } else {
-        $out = "백신 프로그램 정보를 찾을 수 없음 (SecurityCenter2 WMI 접근 불가 또는 백신 미설치)"
-        $finalResult = "MANUAL"
-        $summary = "백신 프로그램 상태를 수동으로 확인 필요 (망 격리 환경의 경우 업데이트 절차 및 적용 방법 수립 여부 확인)"
-        $status = "수동진단"
     }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $out = $_.Exception.Message
+    $out = "Defender 상태 확인 불가: $($_.Exception.Message)"
+    $commandExecuted += '; root/SecurityCenter2 AntiVirusProduct'
+    try {
+        $products = @(Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop)
+        $out += "; 등록 제품: " + (($products | ForEach-Object { $_.displayName }) -join ', ')
+    } catch {
+        $out += '; 등록 제품 목록 확인 불가'
+    }
 }
 
 # Define guideline variables
@@ -96,7 +82,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $out `
-    -CommandExecuted "Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct'" `
+    -CommandExecuted $commandExecuted `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `
