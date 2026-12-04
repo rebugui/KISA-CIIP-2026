@@ -40,54 +40,17 @@ try {
     $timeout = Get-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "ScreenSaveTimeOut" -ErrorAction Stop
     $secure = Get-ItemProperty -Path "HKCU:\Control Panel\Desktop" -Name "ScreenSaverIsSecure" -ErrorAction Stop
 
-    $commandOutput = ""
-    $timeoutInfo = ""
-    $secureInfo = ""
+    $timeoutSeconds = [int]$timeout.ScreenSaveTimeOut
+    $secureSetting = $secure.ScreenSaverIsSecure
+    $commandOutput = "ScreenSaveTimeOut: $timeoutSeconds seconds / ScreenSaverIsSecure: $secureSetting"
 
-    if ($timeout -ne $null) {
-        $timeoutSeconds = [int]$timeout.ScreenSaveTimeOut
-        $timeoutMinutes = [math]::Round($timeoutSeconds / 60, 0)
-        $timeoutInfo = "ScreenSaveTimeOut: $timeoutMinutes minutes"
-        $commandOutput += $timeoutInfo + "`r`n"
-    } else {
-        $timeoutInfo = "ScreenSaveTimeOut: Not set"
-        $commandOutput += $timeoutInfo + "`r`n"
-    }
-
-    if ($secure -ne $null) {
-        $secureInfo = "ScreenSaverIsSecure: $($secure.ScreenSaverIsSecure)"
-        $commandOutput += $secureInfo + "`r`n"
-    } else {
-        $secureInfo = "ScreenSaverIsSecure: Not set"
-        $commandOutput += $secureInfo + "`r`n"
-    }
-
-    $isSecure = $false
-    if ($timeout -ne $null -and $secure -ne $null) {
-        $timeoutSeconds = [int]$timeout.ScreenSaveTimeOut
-        $timeoutMinutes = [math]::Round($timeoutSeconds / 60, 0)
-        if ($timeoutMinutes -le 10 -and $secure.ScreenSaverIsSecure -eq 1) {
-            $isSecure = $true
-        }
-    }
-
-    if ($isSecure) {
+    if ($timeoutSeconds -gt 0 -and $timeoutSeconds -le 600 -and $secureSetting -eq '1') {
         $finalResult = "GOOD"
-        $summary = "화면보호기 대기시간 10분 이하이고 암호보호 설정됨 ($timeoutInfo, $secureInfo)"
+        $summary = "화면보호기 대기시간이 600초 이하이고 해제 암호를 사용합니다. ($commandOutput)"
         $status = "양호"
     } else {
         $finalResult = "VULNERABLE"
-        if ($timeout -ne $null -and $secure -ne $null) {
-            $timeoutSeconds = [int]$timeout.ScreenSaveTimeOut
-            $timeoutMinutes = [math]::Round($timeoutSeconds / 60, 0)
-            if ($timeoutMinutes -gt 10) {
-                $summary = "화면보호기 대기시간 10분 초과 ($timeoutMinutes분, 암호보호: $($secure.ScreenSaverIsSecure))"
-            } else {
-                $summary = "화면보호기 암호보호 미설정 (대기시간: $timeoutMinutes분)"
-            }
-        } else {
-            $summary = "화면보호기 설정 안 됨 ($timeoutInfo, $secureInfo)"
-        }
+        $summary = "화면보호기 대기시간(1~600초) 또는 해제 암호 설정이 기준을 충족하지 않습니다. ($commandOutput)"
         $status = "취약"
     }
 
