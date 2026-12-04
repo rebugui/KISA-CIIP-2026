@@ -40,7 +40,7 @@ try {
     $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer"
     $regName = "NoDriveTypeAutoRun"
 
-    $value = Get-ItemProperty -Path $regPath -Name $regName -ErrorAction SilentlyContinue
+    $value = Get-ItemProperty -Path $regPath -Name $regName -ErrorAction Stop
 
     if ($value -ne $null) {
         $hexValue = [int]$value.NoDriveTypeAutoRun
