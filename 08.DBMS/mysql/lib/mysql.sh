@@ -238,7 +238,10 @@ diagnose_dbms_account_inventory() {
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
         if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
             -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
-            BEGIN { anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"] }
+            BEGIN {
+                anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"]
+                needs_approval=(prefix ~ /^CIIP:D0[24]:/)
+            }
             function invalid_value(value) {
                 return value == "" || value ~ /[[:cntrl:]]/ ||
                     (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
@@ -246,7 +249,8 @@ diagnose_dbms_account_inventory() {
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
             FILENAME == ARGV[1] {
-                if (invalid_value($0)) invalid=1
+                if (invalid_value($0) || (needs_approval && $0 !~ /[^[:space:]]/)) invalid=1
+                policy_rows++
                 approved["account:" $0]=1
                 next
             }
@@ -286,6 +290,7 @@ diagnose_dbms_account_inventory() {
             { invalid=1 }
             END {
                 if (invalid || count_seen != 1 || inventory_size != observed) exit 1
+                if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
