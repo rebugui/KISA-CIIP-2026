@@ -32,17 +32,22 @@ GUIDELINE_CRITERIA_GOOD="해시 알고리즘 SHA-256 이상의 암호화 알고�
 GUIDELINE_CRITERIA_BAD="해시 알고리즘 SHA-256 미만의 암호화 알고리즘을 사용하고 있는 경우"
 GUIDELINE_REMEDIATION="SHA-256 이상의 암호화 알고리즘 적용"
 
+mssql_item_sql() {
+    cat <<'SQL'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D08:', COUNT(*), ':',
+            COUNT(CASE WHEN SUBSTRING(password_hash,1,1) IN (0x02,0x03) THEN 1 END), ':',
+            COUNT(CASE WHEN SUBSTRING(password_hash,1,1) = 0x01 THEN 1 END), ':END')
+        FROM sys.sql_logins WHERE is_disabled = 0;
+SQL
+}
+
 diagnose() {
     local state
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 SQL Server의 전체 로그인 검증 형식을 읽을 수 있는 관리자 권한을 확인하세요."
-    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
-        SELECT CONCAT('CIIP:D08:', COUNT(*), ':',
-            COUNT(CASE WHEN SUBSTRING(password_hash,1,1) IN (0x02,0x03) THEN 1 END), ':',
-            COUNT(CASE WHEN SUBSTRING(password_hash,1,1) = 0x01 THEN 1 END), ':END')
-        FROM sys.sql_logins WHERE is_disabled = 0;"
 
-    if state="$(query_mssql_catalog "$query")" &&
+    if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
         [[ "$state" =~ ^CIIP:D08:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) strong=$((10#${BASH_REMATCH[2]})) weak=$((10#${BASH_REMATCH[3]}))
         local unknown=$((total - strong - weak))
@@ -64,5 +69,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

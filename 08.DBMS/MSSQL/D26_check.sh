@@ -33,10 +33,9 @@ GUIDELINE_CRITERIA_GOOD="DBMS의 감사 로그 저장 정책이 수립되어 있
 GUIDELINE_CRITERIA_BAD="DBMS에 대한 감사 로그 저장을 하지 않거나, 정책 설정이 적용되지 않은 경우"
 GUIDELINE_REMEDIATION="DBMS에 대한 감사 로그 저장 정책 수립, 적용"
 
-diagnose() {
-    local database="${1:-${CIIP_MSSQL_DATABASE:-master}}" state evidence=""
-    local summary="대상 SQL Server의 감사 설정과 실행 상태를 조회할 수 없습니다."
-    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+mssql_item_sql() {
+    cat <<'SQL'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
         SELECT CONCAT('CIIP:D26:', COUNT(*), ':',
             COUNT(CASE WHEN audit.is_state_enabled = 1 THEN 1 END), ':',
             COUNT(CASE WHEN audit.is_state_enabled = 1 AND runtime.status = 1 THEN 1 END),
@@ -52,9 +51,15 @@ diagnose() {
                 AND audit.predicate IS NOT NULL THEN 1 END),
             ':END')
         FROM sys.server_audits AS audit
-        LEFT JOIN sys.dm_server_audit_status AS runtime ON runtime.audit_id = audit.audit_id;"
+        LEFT JOIN sys.dm_server_audit_status AS runtime ON runtime.audit_id = audit.audit_id;
+SQL
+}
 
-    if state="$(query_mssql_catalog "$query" "$database")" &&
+diagnose() {
+    local database="${1:-${CIIP_MSSQL_DATABASE:-master}}" state evidence=""
+    local summary="대상 SQL Server의 감사 설정과 실행 상태를 조회할 수 없습니다."
+
+    if state="$(query_mssql_catalog "$(mssql_item_sql)" "$database")" &&
        [[ "$state" =~ ^CIIP:D26:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) enabled=$((10#${BASH_REMATCH[2]}))
         local started=$((10#${BASH_REMATCH[3]})) filtered=$((10#${BASH_REMATCH[6]}))
@@ -73,5 +78,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose "$@"

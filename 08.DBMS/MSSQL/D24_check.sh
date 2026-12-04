@@ -33,10 +33,9 @@ GUIDELINE_CRITERIA_GOOD="제한이 필요한 시스템 확장 저장 프로 시�
 GUIDELINE_CRITERIA_BAD="제한이 필요한 시스템 확장 저장 프로 시저들이 DBA 외 guest/public에게 부여된 경우"
 GUIDELINE_REMEDIATION="guest/public에게 부여된 시스템 확장 저장 프로 시저 권한 제거"
 
-diagnose() {
-    local state evidence=""
-    local summary="master의 레지스트리 관련 시스템 확장 저장 프로시저와 권한을 조회할 수 없습니다."
-    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+mssql_item_sql() {
+    cat <<'SQL'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
         WITH registry AS (
             SELECT object_id FROM sys.system_objects
             WHERE type = 'X' AND (name LIKE 'xp[_]reg%' OR name LIKE 'xp[_]instance[_]reg%')
@@ -46,9 +45,15 @@ diagnose() {
         JOIN sys.database_permissions AS permission ON permission.major_id = registry.object_id
         WHERE permission.class = 1 AND permission.permission_name = 'EXECUTE'
             AND permission.state IN ('G','W') AND permission.grantee_principal_id IN
-            (DATABASE_PRINCIPAL_ID(N'guest'), DATABASE_PRINCIPAL_ID(N'public'));"
+            (DATABASE_PRINCIPAL_ID(N'guest'), DATABASE_PRINCIPAL_ID(N'public'));
+SQL
+}
 
-    if state="$(query_mssql_catalog "$query")" &&
+diagnose() {
+    local state evidence=""
+    local summary="master의 레지스트리 관련 시스템 확장 저장 프로시저와 권한을 조회할 수 없습니다."
+
+    if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D24:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         evidence="master 레지스트리 관련 확장 저장 프로시저 ${BASH_REMATCH[1]}개, guest·public 직접 실행 권한 ${BASH_REMATCH[2]}건"
         summary="제한 대상 프로시저 목록을 검토하고 guest·public의 직접 및 상속 실행 권한을 확인하세요."
@@ -58,5 +63,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

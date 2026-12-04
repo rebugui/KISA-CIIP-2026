@@ -33,11 +33,9 @@ GUIDELINE_CRITERIA_GOOD="xp_cmdshell이 비활성화되어 있거나, 활성화�
 GUIDELINE_CRITERIA_BAD="xp_cmdshell이 활성화되어 있고, 양호의 조건을 만족하지 않는 경우"
 GUIDELINE_REMEDIATION="xp_cmdshell 설정 값을 0 또는 False로 설정"
 
-diagnose() {
-    local state evidence=""
-    local result="MANUAL" status="수동진단"
-    local summary="대상 인스턴스의 xp_cmdshell 실행 설정과 권한을 조회할 수 없습니다."
-    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+mssql_item_sql() {
+    cat <<'SQL'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
         SELECT CONCAT('CIIP:D23:', CONVERT(int, value_in_use), ':',
             CASE WHEN EXISTS (
                 SELECT 1 FROM sys.database_permissions
@@ -45,9 +43,16 @@ diagnose() {
                     AND grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public')
                     AND permission_name = 'EXECUTE' AND state IN ('G','W')
             ) THEN 1 ELSE 0 END, ':END')
-        FROM sys.configurations WHERE name = 'xp_cmdshell';"
+        FROM sys.configurations WHERE name = 'xp_cmdshell';
+SQL
+}
 
-    if state="$(query_mssql_catalog "$query")" &&
+diagnose() {
+    local state evidence=""
+    local result="MANUAL" status="수동진단"
+    local summary="대상 인스턴스의 xp_cmdshell 실행 설정과 권한을 조회할 수 없습니다."
+
+    if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D23:([01]):([01]):END$ ]]; then
         local enabled="${BASH_REMATCH[1]}" public_grant="${BASH_REMATCH[2]}"
         evidence="xp_cmdshell 실행 설정=${enabled}, public 직접 실행 권한=${public_grant}"
@@ -65,5 +70,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

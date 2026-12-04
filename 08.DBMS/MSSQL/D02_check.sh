@@ -49,6 +49,10 @@ diagnose_dbms_account_inventory() {
             policy_available=0
         fi
     fi
+    if [[ ! -f "$policy_file" || ! -r "$policy_file" ]]; then
+        policy_input=/dev/null
+        policy_available=0
+    fi
     anchor="${3-$anchor}"
     local result="MANUAL" status="수동진단" evidence=""
     local summary="같은 대상 DB의 전체 ${label} 조회 증적과 승인 목록을 지정하세요."
@@ -104,7 +108,7 @@ diagnose_dbms_account_inventory() {
             }
             { invalid=1 }
             END {
-                if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants)) exit 1
+                if (invalid || count_seen != 1 || inventory_size != observed) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
@@ -114,7 +118,10 @@ diagnose_dbms_account_inventory() {
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
             read -r observed excess public_grants <<< "$counts"
             evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
-            if (( public_grants )); then
+            if (( ! policy_available )); then
+                evidence="확인한 ${label} ${observed}건, 기관 승인 목록 미제공"
+                summary="조회한 ${label} 기록과 대조할 기관 승인 목록을 지정하세요."
+            elif (( public_grants )); then
                 result="VULNERABLE"
                 status="취약"
                 evidence="확인한 ${label} ${observed}건, PUBLIC 재부여 권한 ${public_grants}건"
@@ -157,16 +164,23 @@ GUIDELINE_CRITERIA_GOOD="계정 정보를 확인하여 불필요한 계정이 �
 GUIDELINE_CRITERIA_BAD="인가되지 않은 계정, 퇴직자 계정, 테스트 계정 등 불필요한 계정이 존재하는 경우"
 GUIDELINE_REMEDIATION="계정별 용도를 파악한 후 불필요한 계정 삭제"
 
+mssql_item_sql() { mssql_login_sql; }
+
 diagnose() (
     local approval="${CIIP_MSSQL_APPROVED_LOGINS:-}" snapshot
-    if [[ -f "$approval" && -r "$approval" ]] && snapshot="$(mktemp)"; then
+    if snapshot="$(mktemp)"; then
         trap 'rm -f -- "$snapshot"' EXIT
-        if query_mssql_login_inventory > "$snapshot"; then
+        if query_mssql_catalog "$(mssql_item_sql)" > "$snapshot"; then
             diagnose_dbms_account_inventory "$snapshot" "$approval" ""
             return
         fi
     fi
     diagnose_dbms_account_inventory "" "$approval" ""
 )
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

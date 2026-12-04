@@ -34,10 +34,9 @@ GUIDELINE_CRITERIA_GOOD="AuditTable 접근 권한이 관리자 계정으로 설�
 GUIDELINE_CRITERIA_BAD="AuditTable 접근 권한이 일반 계정으로 설정한 경우"
 GUIDELINE_REMEDIATION="AuditTable 접근 권한을 관리자 계정으로 제한"
 
-diagnose() {
-    local state evidence=""
-    local summary="대상 인스턴스의 감사 관련 서버 권한을 조회할 수 없습니다."
-    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+mssql_item_sql() {
+    cat <<'SQL'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
         SELECT CONCAT('CIIP:D17:',
             COUNT(CASE WHEN permission_name = 'VIEW SERVER SECURITY AUDIT' THEN 1 END), ':',
             COUNT(CASE WHEN permission_name = 'CONTROL SERVER' THEN 1 END), ':',
@@ -46,9 +45,15 @@ diagnose() {
         FROM sys.server_permissions AS permission
         JOIN sys.server_principals AS principal ON principal.principal_id = permission.grantee_principal_id
         WHERE permission.class = 100 AND permission.state IN ('G','W')
-          AND permission.permission_name IN ('VIEW SERVER SECURITY AUDIT', 'CONTROL SERVER', 'ALTER ANY SERVER AUDIT');"
+          AND permission.permission_name IN ('VIEW SERVER SECURITY AUDIT', 'CONTROL SERVER', 'ALTER ANY SERVER AUDIT');
+SQL
+}
 
-    if state="$(query_mssql_catalog "$query")" &&
+diagnose() {
+    local state evidence=""
+    local summary="대상 인스턴스의 감사 관련 서버 권한을 조회할 수 없습니다."
+
+    if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D17:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         evidence="VIEW SERVER SECURITY AUDIT ${BASH_REMATCH[1]}건, CONTROL SERVER ${BASH_REMATCH[2]}건, ALTER ANY SERVER AUDIT ${BASH_REMATCH[3]}건 직접 부여 (서버 역할에 부여 ${BASH_REMATCH[4]}건 포함)"
         summary="감사 데이터 읽기·변경 권한의 직접 부여와 역할 상속, 데이터베이스 감사 사양 및 감사 저장소 접근 권한을 승인된 관리자 목록과 대조하세요."
@@ -59,5 +64,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

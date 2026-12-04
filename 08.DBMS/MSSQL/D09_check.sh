@@ -32,16 +32,21 @@ GUIDELINE_CRITERIA_GOOD="로그인 시도 횟수를 제한하는 값을 설정�
 GUIDELINE_CRITERIA_BAD="로그인 시도 횟수를 제한하는 값을 설정하지 않은 경우"
 GUIDELINE_REMEDIATION="로그인 시도 횟수 제한 값 설정"
 
+mssql_item_sql() {
+    cat <<'SQL'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D09:', COUNT(*), ':',
+               COUNT(CASE WHEN is_policy_checked = 0 THEN 1 END), ':END')
+        FROM sys.sql_logins WHERE is_disabled = 0;
+SQL
+}
+
 diagnose() {
     local state
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 SQL Server에서 활성 로그인의 정책 검사 설정과 계정 잠금 기준을 확인하세요."
-    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
-        SELECT CONCAT('CIIP:D09:', COUNT(*), ':',
-               COUNT(CASE WHEN is_policy_checked = 0 THEN 1 END), ':END')
-        FROM sys.sql_logins WHERE is_disabled = 0;"
 
-    if state="$(query_mssql_catalog "$query")" &&
+    if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D09:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) bypass=$((10#${BASH_REMATCH[2]}))
         if (( bypass <= total )); then
@@ -59,5 +64,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

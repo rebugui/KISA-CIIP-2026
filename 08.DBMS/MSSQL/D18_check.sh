@@ -34,10 +34,9 @@ GUIDELINE_CRITERIA_GOOD="DBA 계정의 Role이 Public으로 설정되지 않은 
 GUIDELINE_CRITERIA_BAD="DBA 계정의 Role이 Public으로 설정된 경우"
 GUIDELINE_REMEDIATION="DBA 계정의 Role 설정에서 Public 그룹 권한 취소"
 
-diagnose() {
-    local database="${1:-${CIIP_MSSQL_DATABASE:-master}}" state evidence=""
-    local summary="선택한 데이터베이스에서 public의 개체 권한을 조회할 수 없습니다."
-    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+mssql_item_sql() {
+    cat <<'SQL'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
         SELECT CONCAT('CIIP:D18:',
             COUNT(CASE WHEN permission.class = 1 AND object.is_ms_shipped = 0 THEN 1 END), ':',
             COUNT(CASE WHEN permission.class = 3 THEN 1 END), ':',
@@ -46,9 +45,15 @@ diagnose() {
         FROM sys.database_permissions AS permission
         LEFT JOIN sys.objects AS object ON permission.class = 1 AND object.object_id = permission.major_id
         WHERE permission.class IN (0,1,3) AND permission.state IN ('G','W')
-            AND permission.grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public');"
+            AND permission.grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public');
+SQL
+}
 
-    if state="$(query_mssql_catalog "$query" "$database")" &&
+diagnose() {
+    local database="${1:-${CIIP_MSSQL_DATABASE:-master}}" state evidence=""
+    local summary="선택한 데이터베이스에서 public의 개체 권한을 조회할 수 없습니다."
+
+    if state="$(query_mssql_catalog "$(mssql_item_sql)" "$database")" &&
        [[ "$state" =~ ^CIIP:D18:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         evidence="public 직접 부여 사용자 개체·열 ${BASH_REMATCH[1]}건, 스키마 ${BASH_REMATCH[2]}건, 데이터베이스(CONNECT 제외) ${BASH_REMATCH[3]}건"
         summary="선택한 데이터베이스의 public 권한을 기관 승인 목록과 대조하세요. 다른 데이터베이스는 CIIP_MSSQL_DATABASE 또는 첫 번째 인수로 지정해 조회하세요."
@@ -59,5 +64,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose "$@"

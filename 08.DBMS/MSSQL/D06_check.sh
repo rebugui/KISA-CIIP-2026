@@ -27,7 +27,8 @@ diagnose_dbms_account_sharing() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="동일한 DB의 전체 계정 조회 및 실제 사용 구분 증적을 지정하세요."
 
-    if [[ -f "$catalog" && -r "$catalog" && -f "$usage" && -r "$usage" ]]; then
+    if [[ ! -f "$usage" || ! -r "$usage" ]]; then usage=/dev/null; fi
+    if [[ -f "$catalog" && -r "$catalog" ]]; then
         if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -F '\t' -v bom=$'\xef\xbb\xbf' '
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
@@ -109,16 +110,23 @@ GUIDELINE_CRITERIA_GOOD="사용자별 계정을 사용하고 있는 경우"
 GUIDELINE_CRITERIA_BAD="공용 계정을 사용하고 있는 경우"
 GUIDELINE_REMEDIATION="사용자별 계정 생성 및 권한 부여"
 
+mssql_item_sql() { mssql_login_sql; }
+
 diagnose() (
     local usage="${CIIP_MSSQL_ACCOUNT_USAGE_EVIDENCE:-}" snapshot
-    if [[ -f "$usage" && -r "$usage" ]] && snapshot="$(mktemp)"; then
+    if snapshot="$(mktemp)"; then
         trap 'rm -f -- "$snapshot"' EXIT
-        if query_mssql_login_inventory > "$snapshot"; then
+        if query_mssql_catalog "$(mssql_item_sql)" > "$snapshot"; then
             diagnose_dbms_account_sharing "$snapshot" "$usage" ""
             return
         fi
     fi
     diagnose_dbms_account_sharing "" "$usage" ""
 )
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

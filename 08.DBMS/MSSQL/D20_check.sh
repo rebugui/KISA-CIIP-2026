@@ -33,18 +33,23 @@ GUIDELINE_CRITERIA_GOOD="ObjectOwner가 SYS,SYSTEM, 관리자 계정 등으로 �
 GUIDELINE_CRITERIA_BAD="ObjectOwner가 일반 사용자에게도 존재하는 경우"
 GUIDELINE_REMEDIATION="Object Owner를 SYS, SYSTEM, 관리자 계정으로 제한 설정"
 
-diagnose() {
-    local database="${1:-${CIIP_MSSQL_DATABASE:-master}}" state evidence=""
-    local summary="대상 데이터베이스의 실효 개체 소유자를 조회할 수 없습니다."
-    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+mssql_item_sql() {
+    cat <<'SQL'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
         SELECT CONCAT('CIIP:D20:', COUNT(*), ':',
             COUNT(CASE WHEN COALESCE(object.principal_id, schema_owner.principal_id)
                             <> DATABASE_PRINCIPAL_ID(N'dbo') THEN 1 END), ':END')
         FROM sys.objects AS object
         JOIN sys.schemas AS schema_owner ON schema_owner.schema_id = object.schema_id
-        WHERE object.is_ms_shipped = 0;"
+        WHERE object.is_ms_shipped = 0;
+SQL
+}
 
-    if state="$(query_mssql_catalog "$query" "$database")" &&
+diagnose() {
+    local database="${1:-${CIIP_MSSQL_DATABASE:-master}}" state evidence=""
+    local summary="대상 데이터베이스의 실효 개체 소유자를 조회할 수 없습니다."
+
+    if state="$(query_mssql_catalog "$(mssql_item_sql)" "$database")" &&
        [[ "$state" =~ ^CIIP:D20:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) non_dbo=$((10#${BASH_REMATCH[2]}))
         if (( non_dbo <= total )); then
@@ -58,5 +63,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose "$@"

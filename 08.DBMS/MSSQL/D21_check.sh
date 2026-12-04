@@ -34,10 +34,9 @@ GUIDELINE_CRITERIA_GOOD="WITH GRANT OPTION이 ROLE에 의하여 설정된 경우
 GUIDELINE_CRITERIA_BAD="WITH GRANT OPTION이 ROLE에 의하여 설정되지 않은 경우"
 GUIDELINE_REMEDIATION="WITH GRANT OPTION이 ROLE에 의하여 설정되도록 변경"
 
-diagnose() {
-    local database="${1:-${CIIP_MSSQL_DATABASE:-master}}" state evidence=""
-    local summary="대상 SQL Server의 권한 위임 설정을 조회할 수 없습니다."
-    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+mssql_item_sql() {
+    cat <<'SQL'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
         SELECT CONCAT('CIIP:D21:',
             (SELECT COUNT(*) FROM sys.server_permissions AS permission
              JOIN sys.server_principals AS grantee
@@ -46,9 +45,15 @@ diagnose() {
             (SELECT COUNT(*) FROM sys.database_permissions AS permission
              JOIN sys.database_principals AS grantee
                 ON grantee.principal_id = permission.grantee_principal_id
-             WHERE permission.state = 'W' AND grantee.type <> 'R'), ':END');"
+             WHERE permission.state = 'W' AND grantee.type <> 'R'), ':END');
+SQL
+}
 
-    if state="$(query_mssql_catalog "$query" "$database")" &&
+diagnose() {
+    local database="${1:-${CIIP_MSSQL_DATABASE:-master}}" state evidence=""
+    local summary="대상 SQL Server의 권한 위임 설정을 조회할 수 없습니다."
+
+    if state="$(query_mssql_catalog "$(mssql_item_sql)" "$database")" &&
        [[ "$state" =~ ^CIIP:D21:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         evidence="역할 외 직접 WITH GRANT OPTION 부여 건수: 서버 ${BASH_REMATCH[1]}건, 선택한 데이터베이스 ${BASH_REMATCH[2]}건"
         summary="직접 부여를 승인된 위임 목록과 대조하세요. 다른 데이터베이스는 CIIP_MSSQL_DATABASE 또는 첫 번째 인수로 지정해 각각 조회하세요."
@@ -60,5 +65,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose "$@"

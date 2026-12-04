@@ -33,14 +33,19 @@ GUIDELINE_CRITERIA_GOOD="DB 서버에 지정된 IP 주소에서만 접근 가능
 GUIDELINE_CRITERIA_BAD="DB 서버에 지정된 IP 주소에서만 접근 가능하도록 제한하지 않은 경우"
 GUIDELINE_REMEDIATION="DB 서버에 대해 지정된 IP 주소에서만 접근 가능하도록 설정"
 
+mssql_item_sql() {
+    cat <<'SQL'
+SELECT CONCAT('CIIP:D10:', COUNT(*), ':',
+        COUNT(CASE WHEN ip_address IN ('0.0.0.0', '::') THEN 1 END), ':END')
+        FROM sys.dm_tcp_listener_states WHERE type = 0 AND state = 0;
+SQL
+}
+
 diagnose() {
     local state evidence=""
     local summary="리스너를 확인할 수 없습니다. 연결 및 서버 상태 조회 권한을 확인한 뒤 승인된 원격 IP와 실제 접근제어 정책을 대조하세요."
-    local query="SELECT CONCAT('CIIP:D10:', COUNT(*), ':',
-        COUNT(CASE WHEN ip_address IN ('0.0.0.0', '::') THEN 1 END), ':END')
-        FROM sys.dm_tcp_listener_states WHERE type = 0 AND state = 0;"
 
-    if state="$(query_mssql_catalog "$query")" &&
+    if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D10:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) wildcard=$((10#${BASH_REMATCH[2]}))
         if (( wildcard <= total )); then
@@ -53,5 +58,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

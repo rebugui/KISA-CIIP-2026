@@ -33,10 +33,9 @@ GUIDELINE_CRITERIA_GOOD="시스템 테이블에 DBA만 접근 가능하도록 �
 GUIDELINE_CRITERIA_BAD="시스템 테이블에 DBA 외 일반 사용자 계정이 접근 가능하도록 설정되어 있는 경우"
 GUIDELINE_REMEDIATION="시스템 테이블에 일반 사용자 계정이 접근할 수 없도록 설정"
 
-diagnose() {
-    local state evidence=""
-    local summary="master의 권한을 조회할 수 없습니다. 연결과 조회 계정의 권한을 확인하세요."
-    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
+mssql_item_sql() {
+    cat <<'SQL'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
         SELECT CONCAT('CIIP:D11:', COUNT(*), ':',
             COUNT(CASE WHEN principal.name IN ('public', 'guest') THEN 1 END), ':END')
         FROM sys.database_permissions AS permission
@@ -46,9 +45,15 @@ diagnose() {
             ON object.object_id = permission.major_id
         WHERE permission.class = 1 AND permission.state IN ('G', 'W')
             AND permission.permission_name IN ('SELECT', 'EXECUTE')
-            AND object.schema_id = SCHEMA_ID('sys');"
+            AND object.schema_id = SCHEMA_ID('sys');
+SQL
+}
 
-    if state="$(query_mssql_catalog "$query")" &&
+diagnose() {
+    local state evidence=""
+    local summary="master의 권한을 조회할 수 없습니다. 연결과 조회 계정의 권한을 확인하세요."
+
+    if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D11:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) broad=$((10#${BASH_REMATCH[2]}))
         if (( broad <= total )); then
@@ -62,5 +67,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

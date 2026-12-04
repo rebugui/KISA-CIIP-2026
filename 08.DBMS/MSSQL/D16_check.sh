@@ -33,16 +33,21 @@ GUIDELINE_CRITERIA_GOOD="Windows 인증 모드를 사용하고 sa 계정이 비�
 GUIDELINE_CRITERIA_BAD="혼합 인증 모드를 사용하고, 활성화된 sa 계정에 대한 강력한 암호 정책 설정을 하지 않은 경우"
 GUIDELINE_REMEDIATION="Windows 인증 모드 사용"
 
+mssql_item_sql() {
+    cat <<'SQL'
+IF IS_SRVROLEMEMBER('sysadmin') = 1
+        SELECT CONCAT('CIIP:D16:', CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly')),
+            ':', is_disabled, ':', is_policy_checked, ':END')
+        FROM sys.sql_logins WHERE principal_id = 1 AND sid = 0x01;
+SQL
+}
+
 diagnose() {
     local state mode disabled policy
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 인스턴스의 인증 모드와 기본 관리자 계정 상태를 확인할 수 없습니다."
-    local query="IF IS_SRVROLEMEMBER('sysadmin') = 1
-        SELECT CONCAT('CIIP:D16:', CONVERT(int, SERVERPROPERTY('IsIntegratedSecurityOnly')),
-            ':', is_disabled, ':', is_policy_checked, ':END')
-        FROM sys.sql_logins WHERE principal_id = 1 AND sid = 0x01;"
 
-    if state="$(query_mssql_catalog "$query")" &&
+    if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D16:([01]):([01]):([01]):END$ ]]; then
         mode="${BASH_REMATCH[1]}" disabled="${BASH_REMATCH[2]}" policy="${BASH_REMATCH[3]}"
         evidence="통합 인증 전용=${mode}, 기본 관리자 로그인 비활성=${disabled}, 비밀번호 정책 적용=${policy}"
@@ -62,5 +67,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

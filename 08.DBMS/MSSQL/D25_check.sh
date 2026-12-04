@@ -33,14 +33,19 @@ GUIDELINE_CRITERIA_GOOD="보안 패치가 적용된 버전을 사용하는 경�
 GUIDELINE_CRITERIA_BAD="보안 패치가 적용되지 않는 버전을 사용하는 경우"
 GUIDELINE_REMEDIATION="보안 패치가 적용된 버전으로 업데이트"
 
+mssql_item_sql() {
+    cat <<'SQL'
+SELECT CONCAT('CIIP:D25:', CONVERT(varchar(128), SERVERPROPERTY('ProductVersion')), ':END');
+SQL
+}
+
 diagnose() {
     local state build approved="${CIIP_MSSQL_APPROVED_BUILD:-}"
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 SQL Server 인스턴스의 실행 빌드를 조회할 수 없습니다."
     local pattern='[0-9]+(\.[0-9]+){3}'
-    local query="SELECT CONCAT('CIIP:D25:', CONVERT(varchar(128), SERVERPROPERTY('ProductVersion')), ':END');"
 
-    if state="$(query_mssql_catalog "$query")" &&
+    if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D25:($pattern):END$ ]]; then
         build="${BASH_REMATCH[1]}"
         evidence="대상 SQL Server 실행 빌드 ${build}"
@@ -62,5 +67,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

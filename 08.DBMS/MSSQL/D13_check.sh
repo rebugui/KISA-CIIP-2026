@@ -34,13 +34,18 @@ GUIDELINE_CRITERIA_GOOD="불필요한 ODBC/OLE-DB가 설치되지 않은 경우"
 GUIDELINE_CRITERIA_BAD="불필요한 ODBC/OLE-DB가 설치된 경우"
 GUIDELINE_REMEDIATION="불필요한 ODBC/OLE-DB 제거"
 
+mssql_item_sql() {
+    cat <<'SQL'
+SELECT CONCAT('CIIP:D13:', host_platform, ':END') FROM sys.dm_os_host_info;
+SQL
+}
+
 diagnose() {
     local platform evidence=""
     local result="MANUAL" status="수동진단"
     local summary="대상 SQL Server의 호스트 OS를 확인할 수 없습니다. 대상이 Windows이면 해당 호스트에서 ODBC/OLE-DB 설치 및 사용 내역을 확인하세요."
-    local query="SELECT CONCAT('CIIP:D13:', host_platform, ':END') FROM sys.dm_os_host_info;"
 
-    if platform="$(query_mssql_catalog "$query")"; then
+    if platform="$(query_mssql_catalog "$(mssql_item_sql)")"; then
         case "$platform" in
             CIIP:D13:Linux:END)
                 result="N/A" status="N/A" evidence="대상 SQL Server 호스트 OS: Linux"
@@ -58,5 +63,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose

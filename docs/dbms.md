@@ -172,6 +172,16 @@ MSSQL Bash 점검은 `08.DBMS/MSSQL/` 폴더를 내부 `lib/`와 함께 복사�
 
 MSSQL Bash 스크립트의 카탈로그 조회에는 `sqlcmd`가 필요합니다. `DB_HOST`와 `DB_PORT`에 대상 인스턴스의 주소와 포트를 지정합니다. 기본값은 `localhost:1433`입니다. 로컬 Docker에서 이름 해석으로 연결이 지연되면 `DB_HOST=127.0.0.1`로 설정하고 진단과 같은 인증 조건에서 `sqlcmd` 연결을 먼저 확인합니다. SQL 인증은 `DB_USER`를 지정하고 비밀번호를 `SQLCMDPASSWORD` 또는 `DB_PASSWORD` 환경 변수로 주입합니다. `DB_USER`를 생략하면 통합 인증을 사용합니다. 전체 카탈로그 가시성이 필요한 항목은 `sysadmin` 세션에서 조회합니다.
 
+점검 호스트에서 카탈로그를 읽을 수 없으면 DBA가 승인된 별도 TCP 세션에서 자료를 수집합니다. 예를 들어 D-18은 아래와 같이 대상 데이터베이스에서 SQL을 실행합니다. 결과에는 서버 호스트명·연결 주소·포트·DB 이름·항목·완료 표식이 포함됩니다.
+
+```bash
+bash D18_check.sh --print-evidence-sql > d18.sql
+sqlcmd -S tcp:db01,1433 -d Accounts -E -b -h -1 -W -w 65535 -i d18.sql -o d18.txt
+DB_HOST=db01 DB_PORT=1433 bash D18_check.sh Accounts
+```
+
+자료 요청에 출력 파일의 절대 경로를 입력하거나 전체 결과를 붙여 넣은 다음 한 줄에 `.`을 입력합니다. 사전 수집했다면 `CIIP_MSSQL_CATALOG_D18`에 같은 파일 경로를 지정해도 됩니다. D-02와 D-06은 `CIIP_MSSQL_CATALOG_D02`를 함께 사용합니다. 서버 초기화나 계정·권한 변경이 끝난 뒤 수집하고 변경 이전의 출력은 다시 수집하세요. 점검 주소가 SQL Server가 보고한 호스트명 또는 연결 IP와 일치해야 하며 로컬 루프백은 점검 호스트명으로 대조합니다. DNS 별칭이나 포트 전달로 대상을 확인할 수 없으면 수동진단으로 남습니다. D-02의 승인 로그인처럼 기관 기록이 필요한 항목은 승인 자료도 제출하세요.
+
 SQL Server 연결에는 클라이언트가 검증할 수 있는 서버 인증서를 사용합니다. 자체 서명 인증서를 사용하는 격리 로컬 시험에서만 `CIIP_MSSQL_TRUST_SERVER_CERT=1`을 지정하면 스크립트가 `sqlcmd -C`를 사용합니다. 연결 상태는 같은 옵션의 `sqlcmd`에서 `SELECT ORIGINAL_LOGIN();`으로 먼저 확인합니다.
 
 - `D-14`에는 대상 Linux 호스트에서 확인한 주요 파일과 디렉터리의 절대 경로를 전달합니다. Windows 파일 및 레지스트리 ACL은 대상 호스트에서 확인합니다.

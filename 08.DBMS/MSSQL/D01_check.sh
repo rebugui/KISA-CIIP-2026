@@ -32,17 +32,22 @@ GUIDELINE_CRITERIA_GOOD="기본 계정의 초기 비밀번호를 변경하거나
 GUIDELINE_CRITERIA_BAD="기본 계정의 초기 비밀번호를 변경하지 않거나 잠금 설정을 하지 않은 경우"
 GUIDELINE_REMEDIATION="기본(관리자)계정의 초기 비밀번호 및 권한 정책 변경"
 
+mssql_item_sql() {
+    cat <<'SQL'
+SELECT 'CIIP:D01:' +
+        CASE WHEN is_disabled = 1 THEN 'DISABLED'
+             WHEN is_policy_checked = 0 THEN 'ACTIVE_POLICY_OFF'
+             ELSE 'ACTIVE' END + ':END'
+        FROM sys.sql_logins WHERE principal_id = 1 AND sid = 0x01;
+SQL
+}
+
 diagnose() {
     local state
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 SQL Server의 기본 관리자 계정 상태를 조회할 수 있는지 확인하세요."
-    local query="SELECT 'CIIP:D01:' +
-        CASE WHEN is_disabled = 1 THEN 'DISABLED'
-             WHEN is_policy_checked = 0 THEN 'ACTIVE_POLICY_OFF'
-             ELSE 'ACTIVE' END + ':END'
-        FROM sys.sql_logins WHERE principal_id = 1 AND sid = 0x01;"
 
-    if state="$(query_mssql_catalog "$query")"; then
+    if state="$(query_mssql_catalog "$(mssql_item_sql)")"; then
         case "$state" in
             CIIP:D01:DISABLED:END)
                 result="GOOD" status="양호" evidence="기본 SQL 관리자 로그인 비활성"
@@ -60,5 +65,10 @@ diagnose() {
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
+
+if [[ "${1:-}" == --print-evidence-sql || "${1:-}" == --print-sql ]]; then
+    mssql_print_evidence_sql "$ITEM_ID"
+    exit
+fi
 
 diagnose
