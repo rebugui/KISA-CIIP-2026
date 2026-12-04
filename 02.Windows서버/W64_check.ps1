@@ -34,71 +34,37 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Detect OS version to determine if Get-NetFirewallProfile is available
+# 1. Inspect the effective profiles, including applied Group Policy.
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "Domain, Private, Public 프로필별 실효 방화벽 설정을 확인하십시오."
+$commandExecuted = "Get-NetFirewallProfile -PolicyStore ActiveStore"
 try {
-    $os = Get-WmiObject -Class Win32_OperatingSystem -ErrorAction SilentlyContinue
-    if ($os) {
-        $version = [version]$os.Version
-        $major = $version.Major
-        $minor = $version.Minor
-        $osVersion = "$major.$minor"
+    $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop)
+    $commandOutput = ($profiles | ForEach-Object { "$($_.Name): $($_.Enabled)" }) -join ', '
+    if (!$profiles.Count) { $commandOutput = "ActiveStore에서 반환한 프로필이 없습니다." }
 
-        # Windows Server 2012 R2 = 6.3, Windows Server 2016 = 10.0
-        # Get-NetFirewallProfile requires 6.3 (2012 R2) or higher
-        if ($major -lt 6 -or ($major -eq 6 -and $minor -lt 3)) {
-            $finalResult = "MANUAL"
-            $summary = "Windows Server 2012 R2 이전 버전 (Get-NetFirewallProfile 미지원): 수동 확인 필요 (OS 버전: $osVersion)"
-            $status = "수동진단"
-            $commandExecuted = "OS 버전 확인: $osVersion (2012 R2 이전에서는 수동진단 필요)"
-            $commandOutput = "OS Version: $osVersion (Get-NetFirewallProfile 미지원)"
-        } else {
-            # OS is 2012 R2 or later, use Get-NetFirewallProfile
-            $firewallProfiles = Get-NetFirewallProfile -ErrorAction SilentlyContinue
-
-            if ($firewallProfiles) {
-                $allEnabled = $true
-                foreach ($profile in $firewallProfiles) {
-                    if ($profile.Enabled -eq $false) {
-                        $allEnabled = $false
-                        break
-                    }
-                }
-
-                if ($allEnabled) {
-                    $finalResult = "GOOD"
-                    $summary = "Windows 방화벽이 모든 프로필에서 활성화됨"
-                    $status = "양호"
-                } else {
-                    $finalResult = "VULNERABLE"
-                    $summary = "Windows 방화벽이 하나 이상의 프로필에서 비활성화됨"
-                    $status = "취약"
-                }
-
-                $commandExecuted = "Get-NetFirewallProfile (Domain, Private, Public 프로필 확인)"
-                $profileStatus = ($firewallProfiles | ForEach-Object { "$($_.Name): $($_.Enabled)" }) -join ', '
-                $commandOutput = $profileStatus
-            } else {
-                $finalResult = "MANUAL"
-                $summary = "진단 실패: 수동 확인 필요"
-                $status = "수동진단"
-                $commandExecuted = "Get-NetFirewallProfile (방화벽 상태 확인 실패)"
-                $commandOutput = "방화벽 프로필 정보를 가져올 수 없음"
-            }
+    $enabledCount = 0
+    $disabled = @()
+    foreach ($name in 'Domain','Private','Public') {
+        $matchesForName = @($profiles | Where-Object { $_.Name -eq $name })
+        if ($matchesForName.Count -ne 1) { continue }
+        switch ([string]$matchesForName[0].Enabled) {
+            'True'  { $enabledCount++ }
+            'False' { $disabled += $name }
         }
-    } else {
-        $finalResult = "MANUAL"
-        $summary = "OS 버전 확인 실패: 수동 확인 필요"
-        $status = "수동진단"
-        $commandExecuted = "Get-WmiObject Win32_OperatingSystem (OS 버전 확인)"
-        $commandOutput = "OS 정보를 가져올 수 없음"
     }
-
+    if ($disabled.Count) {
+        $finalResult = "VULNERABLE"
+        $summary = "실효 방화벽 설정이 비활성인 프로필: $($disabled -join ', ')"
+        $status = "취약"
+    } elseif ($enabledCount -eq 3 -and $profiles.Count -eq 3) {
+        $finalResult = "GOOD"
+        $summary = "Windows 방화벽이 세 프로필에서 모두 활성화되어 있습니다."
+        $status = "양호"
+    }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-NetFirewallProfile 또는 OS 버전 확인"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "ActiveStore 방화벽 프로필 조회 실패: $_"
 }
 
 # 2. lib를 통한 결과 저장

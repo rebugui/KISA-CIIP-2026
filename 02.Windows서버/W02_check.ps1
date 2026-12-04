@@ -36,36 +36,30 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check Guest account status
+$commandExecuted = 'Get-LocalUser (RID 501)'
 try {
-    $guest = Get-LocalUser -Name "Guest" -ErrorAction SilentlyContinue
-
-    if ($guest) {
-        if ($guest.Enabled) {
-            $finalResult = "VULNERABLE"
-            $summary = "Guest 계정이 활성화됨 (보안 위험)"
-            $status = "취약"
-        } else {
-            $finalResult = "GOOD"
-            $summary = "Guest 계정이 비활성화됨"
-            $status = "양호"
-        }
-        $commandOutput = "Guest Account Enabled: $($guest.Enabled)"
+    $accounts = @(Get-LocalUser -ErrorAction Stop | Where-Object {
+        [string]$_.SID -match '^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-501$'
+    })
+    if ($accounts.Count -ne 1 -or $accounts[0].Enabled -isnot [bool]) {
+        throw 'RID 501 기본 Guest 계정 한 개와 활성 상태를 확인할 수 없습니다.'
+    }
+    $guest = $accounts[0]
+    $commandOutput = "RID 501: $($guest.Name), Enabled=$($guest.Enabled)"
+    if ($guest.Enabled) {
+        $finalResult = "VULNERABLE"
+        $summary = "기본 Guest 계정이 활성화되어 있습니다."
+        $status = "취약"
     } else {
         $finalResult = "GOOD"
-        $summary = "Guest 계정이 존재하지 않음"
+        $summary = "기본 Guest 계정이 비활성화되어 있습니다."
         $status = "양호"
-        $commandOutput = "Guest account not found"
     }
-
-    $commandExecuted = "Get-LocalUser -Name 'Guest'"
-
 } catch {
     $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-LocalUser -Name 'Guest'"
-    $commandOutput = "진단 실패: $_"
+    $summary = "계정 관리 도구에서 SID가 RID 501로 끝나는 기본 Guest 계정의 사용 여부를 확인하세요."
+    $commandOutput = "계정 조회 또는 상태 확인 실패: $($_.Exception.Message)"
 }
 
 # 2. lib를 통한 결과 저장

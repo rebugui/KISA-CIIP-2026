@@ -35,32 +35,30 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check Kerberos MaxClockSkew setting
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "도메인에 적용된 Kerberos 정책에서 컴퓨터 시계 동기화 최대 허용 오차를 확인하십시오."
+$policyPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters'
+$commandExecuted = "Get-ItemProperty -Path '$policyPath' -Name 'MaxClockSkew'"
 try {
-    $kerberosPolicy = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters' -Name 'MaxClockSkew' -ErrorAction SilentlyContinue
-
-    if ($kerberosPolicy -and $kerberosPolicy.MaxClockSkew -le 5) {
-        $finalResult = "GOOD"
-        $summary = "컴퓨터 시계 동기화 최대 허용 오차가 5분 이하로 설정됨"
-        $status = "양호"
-    } elseif ($kerberosPolicy -and $kerberosPolicy.MaxClockSkew -gt 5) {
-        $finalResult = "VULNERABLE"
-        $summary = "컴퓨터 시계 동기화 최대 허용 오차가 5분 초과로 설정됨"
-        $status = "취약"
+    $policy = Get-ItemProperty -Path $policyPath -Name 'MaxClockSkew' -ErrorAction Stop
+    $minutes = $policy.MaxClockSkew
+    if ($minutes -isnot [int] -or $minutes -lt 1 -or $minutes -gt 99999) {
+        $commandOutput = "MaxClockSkew 값을 확인할 수 없거나 정책의 유효 범위(1~99,999분)를 벗어났습니다."
     } else {
-        $finalResult = "MANUAL"
-        $summary = "도메인 컨트롤러가 아니거나 설정 확인 불가능 (수동 진단 필요)"
-        $status = "수동진단"
+        $commandOutput = "MaxClockSkew: $minutes minutes"
+        if ($minutes -le 5) {
+            $finalResult = "GOOD"
+            $summary = "컴퓨터 시계 동기화 최대 허용 오차가 5분 이하로 설정됨"
+            $status = "양호"
+        } else {
+            $finalResult = "VULNERABLE"
+            $summary = "컴퓨터 시계 동기화 최대 허용 오차가 5분 초과로 설정됨"
+            $status = "취약"
+        }
     }
-
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters' -Name 'MaxClockSkew'"
-    $commandOutput = if ($kerberosPolicy) { "MaxClockSkew: $($kerberosPolicy.MaxClockSkew) minutes" } else { "레지스트리 키 없음" }
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "도메인 컨트롤러가 아니거나 설정 확인 불가능 (수동 진단 필요)"
-    $status = "수동진단"
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters' -Name 'MaxClockSkew'"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "MaxClockSkew 조회 실패: $_"
 }
 
 # 2. lib를 통한 결과 저장

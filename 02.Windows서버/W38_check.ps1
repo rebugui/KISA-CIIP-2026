@@ -33,56 +33,19 @@ if (-not (Test-RunallMode)) {
     Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
     Write-Host "카테고리: $CATEGORY"
 }
-Write-Host ""
 
-# 1. Run diagnostic
+# A hotfix inventory provides installation evidence. Policy and review records require separate evidence.
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "패치 절차 문서와 주기별 벤더 권고 검토·설치 기록을 대조하세요."
 try {
-    $hotFixes = Get-HotFix -ErrorAction SilentlyContinue | Sort-Object InstalledOn -Descending
-    $out = ""
-
-    if ($hotFixes) {
-        $lastUpdate = $hotFixes[0].InstalledOn
-        $daysSince = 0
-
-        if ($lastUpdate -is [DateTime]) {
-            $daysSince = (New-TimeSpan -Start $lastUpdate).Days
-            $lastUpdateStr = $lastUpdate.ToString("yyyy-MM-dd")
-        } else {
-            # Handle MinValue or invalid dates
-            $daysSince = 9999
-            $lastUpdateStr = "Unknown"
-        }
-
-        $out = "총 $($hotFixes.Count)개의 핫픽스 확인됨`n"
-        $out += "최근 패치 날짜: $lastUpdateStr`n"
-        $out += "경과 일수: $daysSince일`n"
-        $out += "최근 핫픽스 5개:`n"
-
-        for ($i = 0; $i -lt [Math]::Min(5, $hotFixes.Count); $i++) {
-            $hf = $hotFixes[$i]
-            $out += "  - $($hf.HotFixID) 설치일: $($hf.InstalledOn)`n"
-        }
-
-        if ($daysSince -le 90) {
-            $finalResult = "GOOD"
-            $summary = "최근 90일 이내에 보안 패치가 적용됨 (최근 패치: $lastUpdateStr, ${daysSince}일 경과)"
-            $status = "양호"
-        } else {
-            $finalResult = "VULNERABLE"
-            $summary = "90일 이상 보안 패치가 적용되지 않음 (최근 패치: $lastUpdateStr, ${daysSince}일 경과)"
-            $status = "취약"
-        }
-    } else {
-        $out = "패치 정보를 찾을 수 없음"
-        $finalResult = "MANUAL"
-        $summary = "패치 정보 확인 불가, 수동으로 패치 절차 수립 여부 확인 필요"
-        $status = "수동진단"
+    $hotFixes = @(Get-HotFix -ErrorAction Stop | Sort-Object InstalledOn -Descending)
+    $out = "조회한 핫픽스 $($hotFixes.Count)건"
+    foreach ($hotfix in ($hotFixes | Select-Object -First 5)) {
+        $out += "`n  - $($hotfix.HotFixID) 설치일: $($hotfix.InstalledOn)"
     }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $out = $_.Exception.Message
+    $out = "핫픽스 조회 실패: $($_.Exception.Message)"
 }
 
 # Define guideline variables
