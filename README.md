@@ -32,7 +32,7 @@ bash 01.Unix서버/Debian/01.Unix서버_Debian_run_all.sh
 .\07.PC\07.PC_run_all.ps1
 ```
 
-JEUS·WebtoB·Altibase·Tibero는 개별 점검 파일 하나를 복사해 실행할 수 있습니다. 전수 점검은 해당 제품 폴더 전체를 복사한 뒤 실행하세요. 다른 플랫폼은 공통 모듈을 참조할 수 있으므로 저장소 폴더 구조를 유지하세요. 웹 서비스와 DBMS는 대상 인스턴스의 설정 경로, 조회 계정 또는 승인 목록이 필요할 수 있습니다. JEUS·WebtoB·Altibase·Tibero·CUBRID 일괄 실행에는 Python 3이 필요합니다.
+Unix 5종과 Apache·JEUS·WebtoB·Altibase·Tibero·CUBRID는 개별 점검 파일 하나를 복사해 실행할 수 있습니다. 전수 점검은 해당 제품 폴더 전체를 복사한 뒤 실행하세요. 다른 플랫폼은 공통 모듈을 참조할 수 있으므로 저장소 폴더 구조를 유지하세요. 웹 서비스와 DBMS는 대상 인스턴스의 설정 경로, 조회 계정 또는 승인 목록이 필요할 수 있습니다. JEUS·WebtoB·Altibase·Tibero·CUBRID 일괄 실행에는 Python 3이 필요합니다.
 
 ## 점검 대상
 
@@ -65,7 +65,7 @@ JEUS·WebtoB·Altibase·Tibero는 개별 점검 파일 하나를 복사해 실�
 - [Unix 권한·시각·로그 점검](docs/unix.md)
 - [웹 서비스 설정과 HTTP 응답 증적](docs/web.md)
 - [DBMS 연결·승인 목록·SQL 증적](docs/dbms.md)
-- [CUBRID 계정 증적 수집](08.DBMS/CUBRID/README.md)
+- [CUBRID 계정 증적 수집](docs/dbms.md#cubrid-계정-증적-수집)
 
 ## 현장 제보와 개선
 
