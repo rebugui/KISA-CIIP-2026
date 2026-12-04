@@ -63,6 +63,7 @@ inspect_web_log_ancestors() {
 
 diagnose_web_log_permissions() {
     local variable="$1" pid_file="$2" directory entry mode scan_status=1
+    local directory_mask=0007 file_mask=0007 disallowed
     local requirement="기타 사용자 접근 제한"
     local ls_flags="" requested initial_files scanned=0
     local owner_variable="${variable%_DIR}_UID"
@@ -70,6 +71,13 @@ diagnose_web_log_permissions() {
     local approved_uid="${!owner_variable:-}" approved_gid="${!group_variable:-}"
     local owner_unknown=0 group_unknown=0 acl_unknown=0 metadata_errors=0
     local files=0 directories=0 unsafe=0 parent_unsafe=0 incomplete=0
+    case "$variable" in
+        CIIP_JEUS_LOG_DIR|CIIP_WEBTOB_LOG_DIR)
+            directory_mask=07027
+            file_mask=07137
+            requirement="디렉터리 750 또는 파일 640의 허용 권한"
+            ;;
+    esac
     local result="MANUAL" status="수동진단" evidence=""
     local summary="${variable}에 실행 중인 서비스가 사용하는 로그 디렉터리의 절대 경로를 지정하세요."
     if [[ "$(uname -s)" == Darwin ]]; then
@@ -109,8 +117,10 @@ diagnose_web_log_permissions() {
                 continue
             elif [[ -d "$entry" ]]; then
                 directories=$((directories + 1))
+                disallowed=$directory_mask
             elif [[ -f "$entry" ]]; then
                 files=$((files + 1))
+                disallowed=$file_mask
             else
                 incomplete=1
                 continue
@@ -119,7 +129,7 @@ diagnose_web_log_permissions() {
                 metadata_errors=$((metadata_errors+1))
                 continue
             fi
-            if (( (8#$mode & 0007) != 0 )); then unsafe=$((unsafe+1)); fi
+            if (( (8#$mode & disallowed) != 0 )); then unsafe=$((unsafe+1)); fi
             web_log_owner_is_approved "$entry" || owner_unknown=$((owner_unknown+1))
             if (( (8#$mode & 0070) != 0 )) && ! web_log_group_is_approved "$entry"; then
                 group_unknown=$((group_unknown+1))
