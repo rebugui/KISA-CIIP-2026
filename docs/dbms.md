@@ -44,6 +44,8 @@ CIIP:FIELD:APPROVED_ACCOUNTS:END
 app_reader@localhost
 ```
 
+PostgreSQL D-07은 대상 DB 서버에서 실행합니다. 연결 주소·포트·DB명·클러스터 ID 또는 `PGDATA`를 지정하면, 실행 중인 SQL 세션의 백엔드 부모 PID와 로컬 `postmaster.pid`의 PID·기동 시각·포트를 대조하고 해당 서비스의 유효 UID를 확인합니다. 서버 버전에 맞는 `pg_controldata`와 `psql`을 PATH에 두세요. 운영체제 프로세스나 데이터 디렉터리를 읽을 수 없거나 DBA 제출본만 있으면 수동진단입니다. 대상 정보를 모두 생략하면 호스트에서 보이는 PostgreSQL 데몬을 점검합니다.
+
 PostgreSQL의 대상 표식에는 연결 주소와 조회할 DB 이름들이 포함됩니다. 화면에 표시된 표식을 그대로 사용하세요. 재점검 보고서는 제품 폴더의 `results/by-database/` 아래에 저장됩니다. 같은 대상·항목의 직전 보고서는 점검 ID로 찾을 수 있습니다.
 
 ```bash

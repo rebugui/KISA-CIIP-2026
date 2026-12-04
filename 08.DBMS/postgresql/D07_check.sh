@@ -100,6 +100,69 @@ diagnose_dbms_service_account() {
 }
 
 
+# Keep the psql backend alive while its local parent PID is observed. A saved
+# catalog cannot attest the current process owner or the local PID namespace.
+postgresql_instance_owner() {
+    local host="${DB_HOST:-${PGHOST:-localhost}}" port="${DB_PORT:-5432}" database="${CIIP_POSTGRES_DATABASE:-postgres}"
+    local output parent comm extra cluster db_hex data_dir start sql_port end
+    local file pid pid_dir pid_time pid_port control owner state command
+    [[ -z "${PGSERVICE:-}" && "$database" != *=* && "$database" != *://* ]] || return 1
+    [[ -n "${DB_PORT:-}" || -z "${PGPORT:-}" || "$PGPORT" == "$port" ]] || return 1
+    [[ -n "${CIIP_POSTGRES_DATABASE:-}" || -z "${PGDATABASE:-}" || "$PGDATABASE" == "$database" ]] || return 1
+    [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || return 1
+    output=$(PGCONNECT_TIMEOUT=3 PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" command psql -XqAtw \
+        -h "$host" -p "$port" -d "$database" -U "${DB_ADMIN_USER:-${PGUSER:-postgres}}" \
+        -F $'\t' -v ON_ERROR_STOP=1 -v "expected_ip=${CIIP_POSTGRESQL_SERVER_ADDRESS:-}" 2>/dev/null <<'SQL'
+BEGIN READ ONLY;
+SET LOCAL statement_timeout = '4s';
+SELECT pg_backend_pid() AS ciip_backend \gset
+\setenv CIIP_D07_BACKEND :ciip_backend
+\! LC_ALL=C ps -p "$CIIP_D07_BACKEND" -o ppid= -o comm=
+SELECT system_identifier, encode(convert_to(current_database(), 'UTF8'), 'hex'),
+       current_setting('data_directory'), floor(extract(epoch FROM pg_postmaster_start_time()))::bigint,
+       current_setting('port'), 'END'
+FROM pg_catalog.pg_control_system()
+WHERE current_setting('data_directory') !~ '[[:cntrl:]]'
+  AND (:'expected_ip' = '' OR inet_server_addr() = NULLIF(:'expected_ip','')::inet);
+COMMIT;
+SQL
+    ) || return 1
+    [[ "$output" == *$'\n'* && "${output#*$'\n'}" != *$'\n'* ]] || return 1
+    read -r parent comm extra <<< "${output%%$'\n'*}"
+    [[ "$parent" =~ ^[1-9][0-9]*$ && "$comm" =~ ^(postgres|postmaster)$ && -z "$extra" ]] || return 1
+    IFS=$'\t' read -r cluster db_hex data_dir start sql_port end <<< "${output#*$'\n'}"
+    [[ "$cluster" =~ ^[0-9]+$ && "$db_hex" == "$(pg_hex "$database")" && "$data_dir" == /* &&
+       "$start" =~ ^[0-9]+$ && "$sql_port" == "$port" && "$end" == END ]] || return 1
+    [[ -z "${CIIP_POSTGRESQL_SYSTEM_IDENTIFIER:-}" || "$cluster" == "$CIIP_POSTGRESQL_SYSTEM_IDENTIFIER" ]] || return 1
+    [[ -z "${PGDATA:-}" || "$PGDATA" -ef "$data_dir" ]] || return 1
+
+    file="$data_dir/postmaster.pid"
+    [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 1
+    { IFS= read -r pid && IFS= read -r pid_dir && IFS= read -r pid_time && IFS= read -r pid_port; } < "$file" || return 1
+    [[ "$pid" == "$parent" && "$pid_dir" -ef "$data_dir" && "$pid_time" == "$start" && "$pid_port" == "$port" ]] || return 1
+    control=$(LC_ALL=C pg_controldata "$data_dir" 2>/dev/null) || return 1
+    [[ "$(awk -F: '$1=="Database system identifier" {gsub(/[[:space:]]/, "", $2); print $2}' <<< "$control")" == "$cluster" ]] || return 1
+    read -r owner state command extra < <(LC_ALL=C ps -p "$pid" -o uid= -o stat= -o comm= 2>/dev/null) || return 1
+    [[ "$owner" =~ ^[0-9]+$ && "$state" =~ ^[A-WY] && "$command" =~ ^(postgres|postmaster)$ && -z "$extra" ]] || return 1
+    printf '%s\n' "cluster=$cluster, database=$database, port=$port, postmaster PID=$pid, effective UID=$owner"
+}
+
+diagnose_postgresql_instance_owner() {
+    local evidence="" result=MANUAL status=수동진단
+    local summary="실행 중인 대상 클러스터와 로컬 postmaster의 실행 계정을 함께 확인해야 합니다."
+    if evidence=$(postgresql_instance_owner); then
+        if [[ "$evidence" == *" effective UID=0" ]]; then
+            result=VULNERABLE; status=취약; summary="대상 PostgreSQL 서비스가 root 계정으로 실행 중입니다."
+        else
+            result=GOOD; status=양호; summary="대상 PostgreSQL 서비스가 root 이외의 계정으로 실행 중입니다."
+        fi
+    fi
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "psql 읽기 전용 세션·백엔드 부모 PID, pg_controldata·postmaster.pid, ps 유효 UID" \
+        "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
+}
+
 ITEM_ID="D-07"
 ITEM_NAME="root권한으로서비스구동제한"
 SEVERITY="중"
@@ -111,10 +174,17 @@ GUIDELINE_CRITERIA_BAD="DBMS가 root 계정 또는 root 권한으로 구동되�
 GUIDELINE_REMEDIATION="DBMS 구동 계정 변경"
 
 source "$SCRIPT_DIR/lib/local_host.sh" || exit 1
-host="${PGHOSTADDR:-${DB_HOST:-${PGHOST:-localhost}}}"
+host="${DB_HOST:-${PGHOST:-localhost}}"
 # A single Unix socket directory connects locally.
 if [[ "$host" != /* || "$host" == *,* ]]; then
     catalog_require_server_host "$host" "DB 서비스 프로세스의 이름과 실제 실행 UID"
 fi
 
-diagnose_dbms_service_account PostgreSQL postgres postmaster
+if [[ -n "${PGHOSTADDR:-}" ]]; then
+    catalog_require_server_host "$PGHOSTADDR" "DB 서비스 프로세스의 이름과 실제 실행 UID"
+fi
+if [[ -n "${DB_HOST:-}${DB_PORT:-}${PGHOST:-}${PGHOSTADDR:-}${PGPORT:-}${PGSERVICE:-}${PGDATABASE:-}${PGDATA:-}${CIIP_POSTGRES_DATABASE:-}${CIIP_POSTGRESQL_SYSTEM_IDENTIFIER:-}${CIIP_POSTGRESQL_SERVER_ADDRESS:-}" ]]; then
+    diagnose_postgresql_instance_owner
+else
+    diagnose_dbms_service_account PostgreSQL postgres postmaster
+fi
