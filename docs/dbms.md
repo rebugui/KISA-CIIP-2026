@@ -182,6 +182,8 @@ SQL*Plus로 자동 조회할 수 없으면 `bash D01_check.sh --print-evidence-s
 
 Oracle `D-14`는 Oracle 서버에서 실행하고 주요 파일 목록을 모두 조회할 수 있는 서비스에 연결합니다. `TNS_ADMIN`을 지정할 때는 대상 설치의 네트워크 설정 디렉터리를 사용합니다. `D-15`는 `CIIP_ORACLE_LISTENER`로 지정한 리스너를 검사하며 기본값은 `LISTENER`입니다. 설정 파일의 수정 시각이 리스너 시작 시각과 같거나 더 최근이면 `수동진단`을 보고합니다. 재로드한 환경에서는 관리자가 적용 상태를 별도로 확인합니다. Oracle Free 23.26.3의 로컬 Docker에서 전체 26개 항목을 실행했고, 별도 리스너에서 설정 변경 직후의 `수동진단`과 재시작 후 설정과 권한에 따른 `양호` 및 `취약` 판정을 직접 확인했습니다.
 
+Oracle `D-19`에서 KISA 원문 650쪽의 취약 행은 “TRUE로 설정되지 않은 경우”라고 적혀 있어 같은 표의 양호 기준과 충돌합니다. 650~651쪽의 위험 설명과 조치 사례는 OS 인증·역할 설정에 FALSE를 적용하도록 안내합니다. 이 프로젝트는 어느 인스턴스에서든 관련 값이 TRUE로 확인되면 취약, 모든 인스턴스에서 해당 설정이 비활성임을 확인하면 양호, 확인이 부족하면 수동진단으로 기록합니다. 가이드의 `REMOTE_OS_AUTHENTICATION`은 실제 Oracle 매개변수 `REMOTE_OS_AUTHENT`로 조회하며, 이 매개변수는 Oracle 21c부터 지원이 종료되었습니다. [KISA 상세가이드](https://www.kisa.or.kr/2060204/form?postSeq=22) · [Oracle의 버전별 지원 설명](https://docs.oracle.com/en/database/oracle/oracle-database/26/refrn/REMOTE_OS_ROLES.html)
+
 MSSQL Bash 점검은 `08.DBMS/MSSQL/` 폴더를 내부 `lib/`와 함께 복사한 뒤 실행합니다. `bash D25_check.sh`는 빌드 한 항목을, `bash 08.DBMS_MSSQL_run_all.sh`는 26개 항목을 점검합니다. 전수 실행기는 자동 조회 후 부족한 승인 자료를 요청합니다. 문서의 첫 두 줄에 화면에 표시된 `CIIP:TARGET:호스트:포트:END`와 `CIIP:FIELD:자료명:END`를 쓰고 다음 줄부터 승인 값을 적으세요. 문서 경로를 입력하면 최초 보고서에 반영됩니다. Enter로 자료 입력을 건너뛸 수 있습니다.
 
 MSSQL Bash 스크립트의 카탈로그 조회에는 `sqlcmd`가 필요합니다. `DB_HOST`와 `DB_PORT`에 대상 인스턴스의 주소와 포트를 지정합니다. 기본값은 `localhost:1433`입니다. 로컬 Docker에서 이름 해석으로 연결이 지연되면 `DB_HOST=127.0.0.1`로 설정하고 진단과 같은 인증 조건에서 `sqlcmd` 연결을 먼저 확인합니다. SQL 인증은 `DB_USER`를 지정하고 비밀번호를 `SQLCMDPASSWORD` 또는 `DB_PASSWORD` 환경 변수로 주입합니다. `DB_USER`를 생략하면 통합 인증을 사용합니다. 전체 카탈로그 가시성이 필요한 항목은 `sysadmin` 세션에서 조회합니다.
