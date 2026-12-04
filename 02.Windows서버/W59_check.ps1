@@ -34,30 +34,29 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check LAN Manager authentication level
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '적용 중인 보안 정책에서 LAN Manager 인증 수준과 이 서버 역할에 적용되는 기본값을 대조하세요.'
+$commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name 'LmCompatibilityLevel'"
 try {
-    $lsa = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -ErrorAction SilentlyContinue
-    $lmCompatibilityLevel = if ($lsa) { $lsa.LmCompatibilityLevel } else { 0 }
-
-    if ($lmCompatibilityLevel -ge 3) {
-        $finalResult = "GOOD"
-        $summary = "LAN Manager 인증 수준이 NTLMv2 응답만 보내기로 설정됨"
-        $status = "양호"
+    $policy = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name 'LmCompatibilityLevel' -ErrorAction Stop
+    $level = $policy.LmCompatibilityLevel
+    if ($level -is [int] -and $level -in 0,1,2,3,4,5) {
+        $commandOutput = "LmCompatibilityLevel: $level"
+        if ($level -ge 3) {
+            $finalResult = 'GOOD'
+            $status = '양호'
+            $summary = 'NTLMv2 응답만 보내도록 설정되어 있습니다.'
+        } else {
+            $finalResult = 'VULNERABLE'
+            $status = '취약'
+            $summary = 'LM 또는 NTLMv1 응답을 사용할 수 있는 인증 수준입니다.'
+        }
     } else {
-        $finalResult = "VULNERABLE"
-        $summary = "LAN Manager 인증 수준이 LM 또는 NTLM이 설정됨 (취약)"
-        $status = "취약"
+        $commandOutput = '0~5 범위의 DWORD 정책값을 확인할 수 없습니다.'
     }
-
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name 'LmCompatibilityLevel'"
-    $commandOutput = "LmCompatibilityLevel: $lmCompatibilityLevel"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name 'LmCompatibilityLevel'"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "LmCompatibilityLevel 조회 실패: $($_.Exception.GetType().Name)"
 }
 
 # 2. lib를 통한 결과 저장

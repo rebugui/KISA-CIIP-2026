@@ -34,55 +34,13 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check SAM file access permissions
-try {
-    $samPath = Join-Path $env:SystemRoot "System32\config\SAM"
-
-    if (-not (Test-Path $samPath)) {
-        $finalResult = "MANUAL"
-        $summary = "SAM 파일을 찾을 수 없거나 진단 실패: 수동 확인 필요"
-        $status = "수동진단"
-        $commandExecuted = "Get-Acl $samPath"
-        $commandOutput = "SAM 파일을 찾을 수 없음"
-    } else {
-        $acl = Get-Acl $samPath -ErrorAction Stop
-        $access = $acl.AccessToString
-        $hasUnauthorized = $false
-
-        foreach ($line in $access.Split("`n")) {
-            # Skip if it's BUILTIN\Administrators or NT AUTHORITY\SYSTEM
-            if ($line -match 'BUILTIN\\Administrators' -or $line -match 'NT AUTHORITY\\SYSTEM') {
-                continue
-            } else {
-                # Check if any other account has Allow + FullControl
-                if ($line -match 'Allow' -and $line -match 'FullControl') {
-                    $hasUnauthorized = $true
-                    break
-                }
-            }
-        }
-
-        if (-not $hasUnauthorized) {
-            $finalResult = "GOOD"
-            $summary = "SAM 파일 접근 권한에 Administrator, System 그룹만 모든 권한으로 설정됨"
-            $status = "양호"
-        } else {
-            $finalResult = "VULNERABLE"
-            $summary = "SAM 파일 접근 권한에 Administrator, System 그룹 외 다른 그룹에 권한이 설정됨"
-            $status = "취약"
-        }
-
-        $commandExecuted = "Get-Acl $samPath"
-        $commandOutput = $access
-    }
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "SAM 파일을 찾을 수 없거나 진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Acl $samPath"
-    $commandOutput = "진단 실패: $_"
-}
+. (Join-Path $PSScriptRoot "lib/sam-acl.ps1")
+$evidence = Get-CiipSamAclEvidence -RequireFullControl
+$finalResult = $evidence.Result
+$summary = $evidence.Summary
+$commandOutput = $evidence.Output
+$commandExecuted = $evidence.Command
+$status = @{GOOD='양호'; VULNERABLE='취약'; MANUAL='수동진단'}[$finalResult]
 
 # 2. lib를 통한 결과 저장
 $purpose = "Administrator 및 System 그룹만 SAM 파일에 접근할 수 있도록 제한하여 악의적인 계정 정보 유출을 차단하기 위함"

@@ -1,0 +1,74 @@
+﻿function Get-CiipSamPermissionResult($OwnerSid, [bool]$NullDacl, $Rules, [switch]$RequireFullControl) {
+    $approved = @('S-1-5-18', 'S-1-5-32-544')
+    if ($NullDacl) { return 'VULNERABLE' }
+    $grants = @{}
+    $otherGrant = $false
+    $deny = $false
+    $unknown = $false
+    foreach ($rule in $Rules) {
+        if ($rule.InheritOnly -or $rule.Mask -eq 0) { continue }
+        switch ($rule.Kind) {
+            'AccessAllowed' {
+                if (-not $rule.Sid) { $unknown = $true }
+                elseif ($rule.Sid -notin $approved) { $otherGrant = $true }
+                else { $grants[$rule.Sid] = ([int]$grants[$rule.Sid] -bor [int]$rule.Mask) }
+            }
+            'AccessDenied' { $deny = $true }
+            default { $unknown = $true }
+        }
+    }
+    if ($otherGrant -and -not $deny -and -not $unknown) { return 'VULNERABLE' }
+    if ($otherGrant -or $unknown -or $OwnerSid -notin $approved) { return 'MANUAL' }
+    if ($RequireFullControl) {
+        # W-46 explicitly requires full control for SYSTEM and Administrators.
+        foreach ($sid in $approved) {
+            if ($deny -or (([int]$grants[$sid] -band 2032127) -ne 2032127)) { return 'MANUAL' }
+        }
+    }
+    return 'GOOD'
+}
+
+function Get-CiipSamAclEvidence([switch]$RequireFullControl) {
+    $finalResult = 'MANUAL'
+    $summary = '실제 SAM 파일의 소유자와 액세스 제어 목록을 확인하세요.'
+    $commandOutput = 'SAM 파일 접근 권한을 확인할 수 없습니다.'
+    $commandExecuted = 'Get-Acl on Windows System32\config\SAM (security descriptor only)'
+    try {
+        if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
+            ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess)) {
+            throw 'Windows 네이티브 시스템 디렉터리를 확인할 수 없습니다.'
+        }
+        $system = [Environment]::SystemDirectory
+        $config = Join-Path $system 'config'
+        $path = Join-Path $config 'SAM'
+        foreach ($entry in @((Split-Path $system -Parent), $system, $config, $path)) {
+            $info = Get-Item -LiteralPath $entry -Force -ErrorAction Stop
+            if ((([int]$info.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) -or
+                ($entry -eq $path -and $info -isnot [IO.FileInfo])) { throw '로컬 SAM 실경로 확인 필요' }
+        }
+        $acl = Get-Acl -LiteralPath $path -ErrorAction Stop
+        $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+        $rules = @(
+            foreach ($ace in $raw.DiscretionaryAcl) {
+                [PSCustomObject]@{
+                    Kind = [string]$ace.AceType
+                    Sid = $ace.SecurityIdentifier.Value
+                    Mask = $ace.AccessMask
+                    InheritOnly = (([int]$ace.AceFlags -band [int][Security.AccessControl.AceFlags]::InheritOnly) -ne 0)
+                }
+            }
+        )
+        $finalResult = Get-CiipSamPermissionResult $raw.Owner.Value ($null -eq $raw.DiscretionaryAcl) $rules -RequireFullControl:$RequireFullControl
+        $commandOutput = "SAM 소유자 SID $($raw.Owner.Value), ACE 수 $($rules.Count), 판정 $finalResult."
+        if ($finalResult -eq 'GOOD') {
+            $summary = 'SAM 파일의 접근 권한과 소유자가 SYSTEM 또는 기본 Administrators 그룹으로 제한됩니다.'
+        } elseif ($finalResult -eq 'VULNERABLE') {
+            $summary = 'SAM 파일에 SYSTEM 및 기본 Administrators 그룹 외의 접근 권한이 부여되어 있습니다.'
+        } else {
+            $summary = 'SAM 소유자, 허용 및 거부 규칙의 적용 순서 또는 특수 ACE를 확인하세요.'
+        }
+    } catch {
+        $commandOutput = "SAM 권한 조회 미완료 ($($_.Exception.GetType().Name))."
+    }
+    [pscustomobject]@{ Result=$finalResult; Summary=$summary; Output=$commandOutput; Command=$commandExecuted }
+}
