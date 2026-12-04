@@ -30,10 +30,8 @@ GUIDELINE_CRITERIA_GOOD="DBA 계정의 Role이 Public으로 설정되지 않은 
 GUIDELINE_CRITERIA_BAD="DBA 계정의 Role이 Public으로 설정된 경우"
 GUIDELINE_REMEDIATION="DBA 계정의 Role 설정에서 Public 그룹 권한 취소"
 
-diagnose() {
-    local result="MANUAL" status="수동진단" summary
-    local checked findings incomplete
-    local query="WITH relations AS (
+pg_item_query() {
+    printf '%s\n' "WITH relations AS (
         SELECT c.oid, c.relacl FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname NOT IN ('pg_catalog', 'information_schema')
@@ -53,6 +51,19 @@ diagnose() {
     SELECT 'CIIP:D18:' || COUNT(*) || ':END'
     FROM object_acl x CROSS JOIN LATERAL pg_catalog.aclexplode(x.acl) a
     WHERE a.grantee = 0;"
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
+diagnose() {
+    local result="MANUAL" status="수동진단" summary
+    local checked findings incomplete
+    local query="$(pg_item_query)"
 
     read -r checked findings incomplete < <(scan_postgresql_catalogs "$query" \
         '^CIIP:D18:(0|[1-9][0-9]{0,9}):END$' 'CIIP:D18:0:END')
@@ -65,7 +76,7 @@ diagnose() {
     else
         summary="일부 데이터베이스의 객체 권한을 확인할 수 없습니다."
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "확인한 데이터베이스 ${checked}개 / PUBLIC 권한 확인 ${findings}개 / 추가 확인 ${incomplete}개" \
         "read-only PostgreSQL application table and column PUBLIC ACLs" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

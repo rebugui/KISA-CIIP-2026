@@ -30,6 +30,21 @@ GUIDELINE_CRITERIA_GOOD="기관 정책에 맞게 비밀번호 사용 기간 및 
 GUIDELINE_CRITERIA_BAD="기관 정책에 맞게 비밀번호 사용 기간 및 복잡 도 설정이 적용되지 않은 경우"
 GUIDELINE_REMEDIATION="기관 정책에 맞게 비밀번호 사용 기간 및 복잡 도 정책 설정"
 
+pg_item_query() {
+    local max_days="$1"
+    printf '%s\n' "SELECT 'CIIP:D03:' || COUNT(*) || ':' ||
+            COUNT(*) FILTER (WHERE rolvaliduntil IS NULL OR
+                rolvaliduntil > CURRENT_TIMESTAMP + make_interval(days => $max_days)) || ':END'
+            FROM pg_catalog.pg_authid WHERE rolcanlogin AND rolpassword IS NOT NULL;"
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
 diagnose() {
     local max_days="${CIIP_POSTGRESQL_PASSWORD_MAX_DAYS:-}" query state
     local result="MANUAL" status="수동진단" evidence=""
@@ -38,12 +53,9 @@ diagnose() {
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
 
     if [[ "$max_days" =~ ^[1-9][0-9]{0,4}$ ]]; then
-        query="SELECT 'CIIP:D03:' || COUNT(*) || ':' ||
-            COUNT(*) FILTER (WHERE rolvaliduntil IS NULL OR
-                rolvaliduntil > CURRENT_TIMESTAMP + make_interval(days => $max_days)) || ':END'
-            FROM pg_catalog.pg_authid WHERE rolcanlogin AND rolpassword IS NOT NULL;"
+        query="$(pg_item_query "$max_days")"
         summary="대상 서버의 계정 만료 설정을 조회할 수 있는지 확인하세요."
-        if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+        if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
             "${connection[@]}" -d postgres -c "$query" </dev/null 2>/dev/null)" &&
             [[ "$state" =~ ^CIIP:D03:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
             local total=$((10#${BASH_REMATCH[1]})) violations=$((10#${BASH_REMATCH[2]}))
@@ -58,7 +70,7 @@ diagnose() {
             fi
         fi
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only PostgreSQL password expiry settings" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

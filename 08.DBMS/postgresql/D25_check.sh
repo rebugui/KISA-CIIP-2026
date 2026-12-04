@@ -31,6 +31,17 @@ GUIDELINE_CRITERIA_GOOD="보안 패치가 적용된 버전을 사용하는 경�
 GUIDELINE_CRITERIA_BAD="보안 패치가 적용되지 않는 버전을 사용하는 경우"
 GUIDELINE_REMEDIATION="보안 패치가 적용된 버전으로 업데이트"
 
+pg_item_query() {
+    printf '%s\n' 'SHOW server_version;'
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
 diagnose() {
     echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}" >&2
 
@@ -47,15 +58,15 @@ diagnose() {
     local command_result="" command_executed="psql (SHOW server_version)"
     local server_version
     if prompt_postgresql_connection &&
-        server_version=$(PGPASSWORD="${DB_ADMIN_PASS}" psql -XAt -v ON_ERROR_STOP=1 \
+        server_version=$(PGPASSWORD="${DB_ADMIN_PASS}" pg_catalog_read postgres -XAt -v ON_ERROR_STOP=1 \
             -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres \
-            -c 'SHOW server_version;' 2>/dev/null) &&
+            -c "$(pg_item_query)" 2>/dev/null) &&
         [[ "$server_version" =~ ^[0-9]+(\.[0-9]+)+ && ! "$server_version" =~ [[:cntrl:]] ]]; then
         command_result="$server_version"
         inspection_summary="실행 중인 서버 버전을 PostgreSQL 및 배포판의 보안 권고와 대조해 보안 패치 적용 여부를 확인하세요."
     fi
 
-    catalog_save_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    pg_save_catalog_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     verify_result_saved "${ITEM_ID}"
 
     return 0

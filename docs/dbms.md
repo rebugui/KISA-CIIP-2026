@@ -63,6 +63,12 @@ mysql --host=db.example --port=3306 --protocol=TCP --user=reviewer --password \
 
 PostgreSQL Bash 스크립트의 SQL 연결에는 `DB_ADMIN_USER`, `DB_ADMIN_PASS`, `DB_HOST`, `DB_PORT`를 사용합니다. 일괄 실행 전에 같은 연결 설정으로 `psql`에서 `SELECT current_user;`를 실행해 대상 계정을 확인합니다. 계정에 `pg_authid` 조회 권한이 없으면 `D-08`은 수동진단으로 보고됩니다.
 
+**PostgreSQL DBA 조회 결과 제출**
+
+카탈로그를 조회하는 17개 항목은 `--print-evidence-sql`로 DBA용 읽기 전용 SQL을 출력합니다. 예를 들어 `bash D04_check.sh --print-evidence-sql > d04.sql`을 실행한 뒤 DBA가 같은 서버의 `postgres` DB에서 `psql -XqAt -f d04.sql > d04.rows`로 수집합니다. D-11·18·21은 접속 가능한 모든 DB에서 수집하고, D-26은 원래 점검과 동일한 로그인 역할을 사용하세요. D-14의 파일 권한은 대상 OS에서 확인합니다.
+
+최초 점검의 자료 요청에 파일 경로를 입력하거나 전체 출력을 붙여 넣고 마침표 하나로 마칩니다. 자산대장 또는 대상 서버의 `pg_controldata`에서 독립 확인한 `system_identifier`를 입력하세요. DNS 이름을 쓸 때는 `CIIP_POSTGRESQL_SERVER_ADDRESS`에 대조할 서버 IP를 지정합니다. 조회 범위·건수·커밋 완료 표지가 부족하면 수동진단으로 남습니다.
+
 PostgreSQL의 `D-02`에는 `CIIP_POSTGRES_APPROVED_ROLES`, `D-04`에는 `CIIP_POSTGRES_APPROVED_SUPERUSERS`로 대상 서버의 승인 역할 목록 파일을 지정합니다. 역할 이름은 카탈로그 표기와 동일하게 한 줄에 하나씩 기록합니다. 목록을 제공하지 않으면 해당 항목은 수동 확인으로 보고됩니다.
 
 `D-20`은 `CIIP_POSTGRES_DATABASE`에 지정한 데이터베이스의 사용자 관계 객체 및 루틴 소유자를 확인합니다. 기본값은 `postgres`입니다. 데이터베이스마다 실행하고 해당 데이터베이스에 적용되는 승인 소유자 목록을 `CIIP_POSTGRES_APPROVED_OBJECT_OWNERS`로 지정합니다.

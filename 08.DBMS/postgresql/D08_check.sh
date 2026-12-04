@@ -30,18 +30,29 @@ GUIDELINE_CRITERIA_GOOD="해시 알고리즘 SHA-256 이상의 암호화 알고�
 GUIDELINE_CRITERIA_BAD="해시 알고리즘 SHA-256 미만의 암호화 알고리즘을 사용하고 있는 경우"
 GUIDELINE_REMEDIATION="SHA-256 이상의 암호화 알고리즘 적용"
 
+pg_item_query() {
+    printf '%s\n' "SELECT 'CIIP:D08:' || COUNT(*) || ':' ||
+        COUNT(*) FILTER (WHERE rolpassword LIKE 'SCRAM-SHA-256\$%') || ':' ||
+        COUNT(*) FILTER (WHERE rolpassword ~ '^md5[0-9a-f]{32}\$') || ':END'
+        FROM pg_catalog.pg_authid WHERE rolcanlogin AND rolpassword IS NOT NULL;"
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
 diagnose() {
     local state
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 PostgreSQL 서버의 활성 비밀번호 계정 검증 형식을 확인하세요."
-    local query="SELECT 'CIIP:D08:' || COUNT(*) || ':' ||
-        COUNT(*) FILTER (WHERE rolpassword LIKE 'SCRAM-SHA-256\$%') || ':' ||
-        COUNT(*) FILTER (WHERE rolpassword ~ '^md5[0-9a-f]{32}\$') || ':END'
-        FROM pg_catalog.pg_authid WHERE rolcanlogin AND rolpassword IS NOT NULL;"
+    local query="$(pg_item_query)"
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
 
-    if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+    if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
         "${connection[@]}" -d postgres -c "$query" </dev/null 2>/dev/null)" &&
         [[ "$state" =~ ^CIIP:D08:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) scram=$((10#${BASH_REMATCH[2]})) md5=$((10#${BASH_REMATCH[3]}))
@@ -57,7 +68,7 @@ diagnose() {
             fi
         fi
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only PostgreSQL password verifier counts" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

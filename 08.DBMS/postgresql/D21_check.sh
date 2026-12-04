@@ -30,10 +30,8 @@ GUIDELINE_CRITERIA_GOOD="WITH GRANT OPTION이 ROLE에 의하여 설정된 경우
 GUIDELINE_CRITERIA_BAD="WITH GRANT OPTION이 ROLE에 의하여 설정되지 않은 경우"
 GUIDELINE_REMEDIATION="WITH GRANT OPTION이 ROLE에 의하여 설정되도록 변경"
 
-diagnose() {
-    local result="MANUAL" status="수동진단" summary
-    local checked findings incomplete
-    local query="WITH current_db AS (
+pg_item_query() {
+    printf '%s\n' "WITH current_db AS (
         SELECT datdba, datacl FROM pg_catalog.pg_database WHERE datname=current_database()
     ), object_acl AS (
         SELECT c.relowner AS owner, c.relacl AS acl FROM pg_catalog.pg_class c
@@ -65,6 +63,19 @@ diagnose() {
     FROM object_acl x CROSS JOIN LATERAL pg_catalog.aclexplode(x.acl) a
     JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
     WHERE a.is_grantable AND a.grantee <> x.owner AND r.rolcanlogin AND NOT r.rolsuper;"
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
+diagnose() {
+    local result="MANUAL" status="수동진단" summary
+    local checked findings incomplete
+    local query="$(pg_item_query)"
 
     read -r checked findings incomplete < <(scan_postgresql_catalogs "$query" \
         '^CIIP:D21:(0|[1-9][0-9]{0,9}):END$' 'CIIP:D21:0:END')
@@ -77,7 +88,7 @@ diagnose() {
     else
         summary="일부 데이터베이스의 객체 권한을 확인할 수 없습니다."
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "확인한 데이터베이스 ${checked}개 / 직접 재부여 확인 ${findings}개 / 추가 확인 ${incomplete}개" \
         "read-only PostgreSQL object grant option ACLs" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

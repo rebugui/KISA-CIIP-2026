@@ -90,7 +90,7 @@ diagnose_dbms_account_sharing() {
         fi
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "catalog and account usage evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
@@ -107,19 +107,30 @@ GUIDELINE_CRITERIA_GOOD="사용자별 계정을 사용하고 있는 경우"
 GUIDELINE_CRITERIA_BAD="공용 계정을 사용하고 있는 경우"
 GUIDELINE_REMEDIATION="사용자별 계정 생성 및 권한 부여"
 
-diagnose() (
-    local usage="${CIIP_POSTGRESQL_ACCOUNT_USAGE_EVIDENCE:-}" snapshot
-    local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
-    if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
-    local query="WITH accounts AS (SELECT rolname FROM pg_catalog.pg_roles WHERE rolcanlogin)
+pg_item_query() {
+    printf '%s\n' "WITH accounts AS (SELECT rolname FROM pg_catalog.pg_roles WHERE rolcanlogin)
         SELECT 'CIIP:D02:COUNT:' || COUNT(*) || ':END' FROM accounts
         UNION ALL
         SELECT 'CIIP:D02:ACCOUNT:' || rolname || ':END' FROM accounts
         WHERE rolname !~ '[[:cntrl:]]';"
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
+diagnose() (
+    local usage="${CIIP_POSTGRESQL_ACCOUNT_USAGE_EVIDENCE:-}" snapshot
+    local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
+    if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
+    local query="$(pg_item_query)"
 
     if [[ -f "$usage" && -r "$usage" ]] && snapshot="$(mktemp)"; then
         trap 'rm -f -- "$snapshot"' EXIT
-        if PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+        if PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
             "${connection[@]}" -d postgres -c "$query" </dev/null >"$snapshot" 2>/dev/null; then
             diagnose_dbms_account_sharing "$snapshot" "$usage" ""
             return

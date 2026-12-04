@@ -30,12 +30,8 @@ GUIDELINE_CRITERIA_GOOD="DB 서버에 지정된 IP 주소에서만 접근 가능
 GUIDELINE_CRITERIA_BAD="DB 서버에 지정된 IP 주소에서만 접근 가능하도록 제한하지 않은 경우"
 GUIDELINE_REMEDIATION="DB 서버에 대해 지정된 IP 주소에서만 접근 가능하도록 설정"
 
-diagnose() {
-    local state
-    local result="MANUAL" status="수동진단" evidence=""
-    local summary="대상 PostgreSQL 서버의 실행 중인 listen_addresses 설정을 확인하세요."
-    # IPv6 loopback can be fully written out or compress one or more zero groups.
-    local query="WITH listeners AS (
+pg_item_query() {
+    printf '%s\n' "WITH listeners AS (
         SELECT lower(btrim(value)) AS address
         FROM unnest(string_to_array(current_setting('listen_addresses'), ',')) AS a(value)
     )
@@ -48,10 +44,25 @@ diagnose() {
               AND length(address) - length(replace(address, ':', '')) <= 7
           )
     ) THEN 'LOCAL' ELSE 'REMOTE' END || ':END';"
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
+diagnose() {
+    local state
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="대상 PostgreSQL 서버의 실행 중인 listen_addresses 설정을 확인하세요."
+    # IPv6 loopback can be fully written out or compress one or more zero groups.
+    local query="$(pg_item_query)"
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
 
-    if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+    if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
         "${connection[@]}" -d postgres -c "$query" </dev/null 2>/dev/null)"; then
         case "$state" in
             CIIP:D10:LOCAL:END)
@@ -65,7 +76,7 @@ diagnose() {
                 ;;
         esac
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only PostgreSQL effective listen_addresses" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

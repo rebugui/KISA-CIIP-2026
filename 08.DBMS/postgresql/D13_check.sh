@@ -29,14 +29,25 @@ GUIDELINE_CRITERIA_GOOD="불필요한 ODBC/OLE-DB가 설치되지 않은 경우"
 GUIDELINE_CRITERIA_BAD="불필요한 ODBC/OLE-DB가 설치된 경우"
 GUIDELINE_REMEDIATION="불필요한 ODBC/OLE-DB 제거"
 
+pg_item_query() {
+    printf '%s\n' 'SELECT pg_catalog.version()'
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
 result="MANUAL"
 status="수동진단"
 summary="대상 DB 서버의 운영체제를 확인한 뒤 Windows의 ODBC/OLE DB 데이터 원본과 드라이버를 승인 목록과 대조하세요."
 evidence="대상 서버 운영체제를 확인하지 못했습니다."
-query='SELECT pg_catalog.version()'
+query="$(pg_item_query)"
 host="${DB_HOST:-${PGHOST:-localhost}}"
 if version=$(PGCONNECT_TIMEOUT=5 PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" \
-    psql -XAtw -v ON_ERROR_STOP=1 -h "$host" -p "${DB_PORT:-5432}" -U "${DB_ADMIN_USER:-postgres}" \
+    pg_catalog_read postgres -XAtw -v ON_ERROR_STOP=1 -h "$host" -p "${DB_PORT:-5432}" -U "${DB_ADMIN_USER:-postgres}" \
         -d postgres -c "$query" </dev/null 2>/dev/null) && [[ "$version" != *[[:cntrl:]]* ]]; then
     # The build triplet identifies the server. Compiler and package names can mention other OSes.
     pattern='^PostgreSQL [0-9]+(\.[0-9]+)+[^,]* on ([a-zA-Z0-9_.-]+), compiled by .+, (32|64)-bit$'
@@ -57,7 +68,7 @@ if [[ "$result" == "N/A" ]]; then
     summary="조회한 대상 DB 서버는 Unix 계열 빌드입니다. D-13은 Windows 데이터 원본과 드라이버에 적용됩니다."
 fi
 
-catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "$query" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

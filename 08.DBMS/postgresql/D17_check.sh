@@ -30,21 +30,9 @@ GUIDELINE_CRITERIA_GOOD="AuditTable 접근 권한이 관리자 계정으로 설�
 GUIDELINE_CRITERIA_BAD="AuditTable 접근 권한이 일반 계정으로 설정한 경우"
 GUIDELINE_REMEDIATION="AuditTable 접근 권한을 관리자 계정으로 제한"
 
-diagnose() {
-    local database="${CIIP_POSTGRESQL_AUDIT_DB:-postgres}" object query state
-    local result="MANUAL" status="수동진단"
-    local summary="기관의 감사 테이블을 스키마.테이블 형식으로 지정하세요."
-    local checked=0 violations=0 incomplete=0
-    local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
-    if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
-
-    if [[ "$database" =~ ^[[:alnum:]_.\ -]+$ ]]; then
-        for object in "$@"; do
-            if [[ ! "$object" =~ ^[a-zA-Z_][a-zA-Z0-9_]{0,62}\.[a-zA-Z_][a-zA-Z0-9_]{0,62}$ ]]; then
-                incomplete=$((incomplete + 1))
-                continue
-            fi
-            query="WITH target AS (
+pg_item_query() {
+    local object="$1"
+    printf '%s\n' "WITH target AS (
                 SELECT c.oid, c.relowner FROM pg_catalog.pg_class c
                 WHERE c.oid = pg_catalog.to_regclass('$object') AND c.relkind IN ('r','p')
             ), privileged AS (
@@ -65,7 +53,31 @@ diagnose() {
                         CASE WHEN current_setting('server_version_num')::integer >= 160000
                              THEN 'SET' ELSE 'MEMBER' END))
                 ) THEN 'EXCESS' ELSE 'RESTRICTED' END || ':END';"
-            if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
+diagnose() {
+    local database="${CIIP_POSTGRESQL_AUDIT_DB:-postgres}" object query state
+    local result="MANUAL" status="수동진단"
+    local summary="기관의 감사 테이블을 스키마.테이블 형식으로 지정하세요."
+    local checked=0 violations=0 incomplete=0
+    local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
+    if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
+
+    if [[ "$database" =~ ^[[:alnum:]_.\ -]+$ ]]; then
+        for object in "$@"; do
+            if [[ ! "$object" =~ ^[a-zA-Z_][a-zA-Z0-9_]{0,62}\.[a-zA-Z_][a-zA-Z0-9_]{0,62}$ ]]; then
+                incomplete=$((incomplete + 1))
+                continue
+            fi
+            query="$(pg_item_query "$object")"
+            if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" -XAt -w -v ON_ERROR_STOP=1 \
                 "${connection[@]}" --dbname="$database" -c "$query" </dev/null 2>/dev/null)"; then
                 case "$state" in
                     CIIP:D17:RESTRICTED:END) checked=$((checked + 1)); continue ;;
@@ -87,7 +99,7 @@ diagnose() {
     elif (( incomplete )); then
         summary="감사 데이터베이스와 테이블 이름, 카탈로그 조회 가능 여부를 확인하세요."
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "확인한 감사 테이블 ${checked}개, 권한 기준 위반 ${violations}개, 추가 확인 ${incomplete}개" \
         "read-only PostgreSQL audit table privilege inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -11,6 +11,10 @@ catalog_endpoint() {
         part=${part//%/%25}
         printf '/%s' "${part//\//%2F}"
     done
+    if [[ -n "${CIIP_POSTGRESQL_SYSTEM_IDENTIFIER:-}" ]]; then
+        [[ "$CIIP_POSTGRESQL_SYSTEM_IDENTIFIER" =~ ^[0-9]{1,20}$ ]] || return 1
+        printf '/cluster-%s' "$CIIP_POSTGRESQL_SYSTEM_IDENTIFIER"
+    fi
 }
 dbms_input_var() {
     case "$1" in
@@ -19,7 +23,7 @@ dbms_input_var() {
     esac
 }
 
-dbms_fields() {
+pg_approval_fields() {
     case "$1" in
         D-02) echo APPROVED_ROLES ;;
         D-03) echo PASSWORD_MAX_DAYS ;;
@@ -40,9 +44,20 @@ catalog_field_guide() {
         *) echo '기관이 승인한 PostgreSQL 역할 이름을 한 줄에 하나씩 입력' ;;
     esac
 }
+source "$SCRIPT_DIR/lib/postgresql_catalog.sh" || return 1
+if [[ "${1:-}" == --print-evidence-sql && "${BASH_SOURCE[1]##*/}" =~ ^D([0-9]{2})_check\.sh$ ]]; then
+    if ! pg_catalog_item "D-${BASH_REMATCH[1]}"; then
+        printf '%s\n' '-- 이 항목은 PostgreSQL 카탈로그 SQL을 사용하지 않습니다.'
+        exit 0
+    fi
+fi
 dbms_target || return 1
+if [[ "${BASH_SOURCE[1]##*/}" == D26_check.sh ]]; then
+    CIIP_REPORT_INSTANCE="role-$(pg_hex "${DB_ADMIN_USER:-postgres}")"
+fi
 
 check_postgresql_tools() {
+    if pg_has_submission; then return 0; fi
     local missing_tools=()
 
     if ! command -v psql &>/dev/null; then
@@ -75,7 +90,7 @@ handle_missing_tools() {
     local command_executed="command -v [required_tool]"
 
     # Pass through guideline variables
-    catalog_save_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
+    pg_save_catalog_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
         "${inspection_summary}" "${command_result}" "${command_executed}" "$@"
     verify_result_saved "${item_id}"
     return 0
@@ -91,7 +106,13 @@ init_postgresql_vars() {
 
 prompt_postgresql_connection() {
     init_postgresql_vars
+    if pg_has_submission; then return 0; fi
 
+    if [[ -n "${CIIP_POSTGRESQL_SYSTEM_IDENTIFIER:-}" || ! -t 0 ]]; then
+        PGCONNECT_TIMEOUT=3 PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" command psql -XAtw \
+            -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres -c "SELECT 1;" </dev/null >/dev/null 2>&1
+        return
+    fi
     if [ -z "${DB_ADMIN_PASS}" ]; then
         echo "[INFO] PostgreSQL 연결 정보 입력이 필요합니다." >&2
         read -p "PostgreSQL Host [${DB_HOST}]: " input_host
@@ -135,11 +156,9 @@ scan_postgresql_catalogs() {
     local checked=0 findings=0 incomplete=0
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
-    local list_query="SELECT 'CIIP:DB:' || CASE
-        WHEN datname !~ '[[:cntrl:]]' THEN datname ELSE '' END
-        FROM pg_catalog.pg_database WHERE datallowconn ORDER BY datname;"
+    local list_query="$(pg_database_inventory)"
 
-    if databases="$(PGDATABASE=postgres PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+    if databases="$(PGDATABASE=postgres PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
         "${connection[@]}" -c "$list_query" </dev/null 2>/dev/null)"; then
         while IFS= read -r database; do
             if [[ ! "$database" =~ ^CIIP:DB:([^[:cntrl:]]+)$ ]]; then
@@ -148,7 +167,7 @@ scan_postgresql_catalogs() {
             fi
             database="${BASH_REMATCH[1]}"
             # Treat catalog names as database names, never connection strings.
-            if state="$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+            if state="$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" -XAt -w -v ON_ERROR_STOP=1 \
                 "${connection[@]}" -c "$query" </dev/null 2>/dev/null)" &&
                 [[ "$state" =~ $pattern ]]; then
                 checked=$((checked + 1))
@@ -164,6 +183,7 @@ scan_postgresql_catalogs() {
 }
 
 check_postgresql_service() {
+    if pg_has_submission; then return 0; fi
     if ! command -v pg_isready &>/dev/null; then
         echo "WARNING: pg_isready not found. Skipping service check." >&2
         return 0  # Continue, but warn
@@ -193,7 +213,7 @@ handle_dbms_not_running() {
 
     dbms_name="PostgreSQL"
 
-    local inspection_summary="${dbms_name} 서비스가 실행 중이지 않습니다. 서비스 시작 후 진단이 필요합니다."
+    local inspection_summary="${dbms_name} 서비스 응답을 확인하지 못했습니다. 대상 주소와 서비스 상태를 확인하세요."
     local command_result="${dbms_name} service not running"
     local command_executed=""
 
@@ -201,7 +221,7 @@ handle_dbms_not_running() {
     command_executed="pg_isready -h ${DB_HOST} -p ${DB_PORT} -U ${DB_ADMIN_USER:-postgres} -d postgres"
 
     # Pass through guideline variables
-    catalog_save_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
+    pg_save_catalog_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
         "${inspection_summary}" "${command_result}" "${command_executed}" "$@"
     verify_result_saved "${item_id}"
     return 0
@@ -220,12 +240,12 @@ handle_dbms_connection_failed() {
 
     dbms_name="PostgreSQL"
 
-    local inspection_summary="${dbms_name} 연결에 실패했습니다. 3회 재시도 후 실패. 수동으로 확인이 필요합니다."
-    local command_result="Connection failed after 3 retries"
+    local inspection_summary="${dbms_name} 연결을 확인하지 못했습니다. 접속 정보와 조회 권한을 확인하세요."
+    local command_result="Connection failed"
     local command_executed=$(get_postgresql_connection_info)
 
     # Pass through guideline variables
-    catalog_save_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
+    pg_save_catalog_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
         "${inspection_summary}" "${command_result}" "${command_executed}" "$@"
     verify_result_saved "${item_id}"
     return 0
@@ -234,6 +254,10 @@ handle_dbms_connection_failed() {
 diagnose_postgresql_role_policy() {
     local policy_variable="$1" policy_file="$2" role_label="$3" inventory="$4"
     local database="${5:-postgres}"
+    if [[ "${catalog_arguments[0]:-}" == --print-evidence-sql ]]; then
+        pg_print_sql "$(pg_roles_query "$inventory")"
+        return
+    fi
     local allow_empty=0
     if [[ "$ITEM_ID" == D-20 ]]; then allow_empty=1; fi
     echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}" >&2
@@ -273,14 +297,16 @@ diagnose_postgresql_role_policy() {
     fi
 
     local roles counts total excess
-    local roles_query="SELECT CASE WHEN rolname IS NULL OR rolname ~ '[[:cntrl:]]' THEN '0:'
-        ELSE '1:' || rolname END FROM (${inventory}) AS inventory ORDER BY rolname;"
+    local roles_query="$(pg_roles_query "$inventory")"
     command_executed="psql (read-only role inventory)"
     inspection_summary="${role_label} 목록을 조회할 수 없습니다."
     if [[ ! "$database" =~ [[:cntrl:]] ]] &&
-        roles=$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS}" psql -XAt -v ON_ERROR_STOP=1 \
+        roles=$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS}" pg_catalog_read "$database" -XAt -v ON_ERROR_STOP=1 \
             -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" \
             -c "$roles_query" 2>/dev/null); then
+        if [[ "$roles" == 1:* || ( -z "$roles" && "$allow_empty" == 1 ) ]]; then
+            command_result="승인 대조용 역할 목록 조회 완료"
+        fi
         inspection_summary="${policy_variable}에 한 줄에 하나씩 승인된 ${role_label} 목록을 지정하세요."
         if [[ -f "$policy_file" && -r "$policy_file" ]]; then
             if counts="$(awk -v allow_empty="$allow_empty" '
@@ -322,8 +348,20 @@ diagnose_postgresql_role_policy() {
         inspection_summary+=" 선택한 데이터베이스의 판정입니다. 다른 데이터베이스는 해당 승인 목록으로 각각 점검하세요."
     fi
 
-    catalog_save_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    pg_save_catalog_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     verify_result_saved "${ITEM_ID}"
 
     return 0
+}
+
+pg_database_inventory() {
+    printf '%s\n' "SELECT 'CIIP:DB:' || CASE
+        WHEN datname !~ '[[:cntrl:]]' THEN datname ELSE '' END
+        FROM pg_catalog.pg_database WHERE datallowconn ORDER BY datname;"
+}
+
+pg_roles_query() {
+    local inventory="$1"
+    printf '%s\n' "SELECT CASE WHEN rolname IS NULL OR rolname ~ '[[:cntrl:]]' THEN '0:'
+        ELSE '1:' || rolname END FROM (${inventory}) AS inventory ORDER BY rolname;"
 }

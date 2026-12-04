@@ -30,11 +30,8 @@ GUIDELINE_CRITERIA_GOOD="시스템 테이블에 DBA만 접근 가능하도록 �
 GUIDELINE_CRITERIA_BAD="시스템 테이블에 DBA 외 일반 사용자 계정이 접근 가능하도록 설정되어 있는 경우"
 GUIDELINE_REMEDIATION="시스템 테이블에 일반 사용자 계정이 접근할 수 없도록 설정"
 
-diagnose() {
-    local checked=0 findings=0 incomplete=0
-    local result="MANUAL" status="수동진단" evidence=""
-    local summary="대상 PostgreSQL 시스템 카탈로그의 유효 권한을 확인하세요."
-    local query="WITH catalog_relations AS (
+pg_item_query() {
+    printf '%s\n' "WITH catalog_relations AS (
         SELECT c.oid, c.relname, c.relowner, c.relacl FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'pg_catalog' AND c.relkind IN ('r','p','v','m','f')
@@ -82,6 +79,20 @@ diagnose() {
             END
         )) || ':END'
     FROM pg_catalog.pg_roles r WHERE r.rolcanlogin AND NOT r.rolsuper;"
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
+diagnose() {
+    local checked=0 findings=0 incomplete=0
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="대상 PostgreSQL 시스템 카탈로그의 유효 권한을 확인하세요."
+    local query="$(pg_item_query)"
     read -r checked findings incomplete < <(scan_postgresql_catalogs "$query" \
         '^CIIP:D11:2:(0|[1-9][0-9]{0,9}):(0|[1-9][0-9]{0,9}):END$' 'CIIP:D11:2:0:0:END')
     evidence="확인한 데이터베이스 ${checked}개 / 비관리자 접근 확인 ${findings}개 / 추가 확인 ${incomplete}개"
@@ -94,7 +105,7 @@ diagnose() {
     else
         summary="일부 데이터베이스의 카탈로그 권한을 확인할 수 없습니다."
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only PostgreSQL effective catalog privileges and initial ACLs" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

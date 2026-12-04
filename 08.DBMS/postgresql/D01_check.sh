@@ -30,20 +30,31 @@ GUIDELINE_CRITERIA_GOOD="기본 계정의 초기 비밀번호를 변경하거나
 GUIDELINE_CRITERIA_BAD="기본 계정의 초기 비밀번호를 변경하지 않거나 잠금 설정을 하지 않은 경우"
 GUIDELINE_REMEDIATION="기본(관리자)계정의 초기 비밀번호 및 권한 정책 변경"
 
-diagnose() {
-    local state
-    local result="MANUAL" status="수동진단" evidence=""
-    local summary="대상 PostgreSQL 서버의 기본 관리자 계정 상태와 조회 권한을 확인하세요."
-    local query="SELECT 'CIIP:D01:' || CASE
+pg_item_query() {
+    printf '%s\n' "SELECT 'CIIP:D01:' || CASE
         WHEN COUNT(*) = 0 THEN 'UNKNOWN'
         WHEN COUNT(*) FILTER (WHERE rolcanlogin) = 0 THEN 'LOCKED'
         WHEN COUNT(*) FILTER (WHERE rolcanlogin AND rolpassword IS NULL) > 0 THEN 'ACTIVE_WITHOUT_PASSWORD'
         ELSE 'ACTIVE'
     END || ':END' FROM pg_catalog.pg_authid WHERE oid = 10 OR rolname = 'postgres';"
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
+diagnose() {
+    local state
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="대상 PostgreSQL 서버의 기본 관리자 계정 상태와 조회 권한을 확인하세요."
+    local query="$(pg_item_query)"
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
 
-    if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+    if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
         "${connection[@]}" -d postgres -c "$query" </dev/null 2>/dev/null)"; then
         case "$state" in
             CIIP:D01:LOCKED:END)
@@ -60,7 +71,7 @@ diagnose() {
                 ;;
         esac
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only PostgreSQL default admin login state" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

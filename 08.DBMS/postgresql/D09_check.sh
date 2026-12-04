@@ -30,10 +30,8 @@ GUIDELINE_CRITERIA_GOOD="로그인 시도 횟수를 제한하는 값을 설정�
 GUIDELINE_CRITERIA_BAD="로그인 시도 횟수를 제한하는 값을 설정하지 않은 경우"
 GUIDELINE_REMEDIATION="로그인 시도 횟수 제한 값 설정"
 
-diagnose() {
-    local state evidence=""
-    local summary="대상 PostgreSQL 서버의 로그인 실패 통제 증적을 확인하세요."
-    local query="SELECT 'CIIP:D09:' ||
+pg_item_query() {
+    printf '%s\n' "SELECT 'CIIP:D09:' ||
         CASE WHEN EXISTS (
             SELECT 1 FROM unnest(string_to_array(current_setting('shared_preload_libraries'), ',')) AS m(module)
             WHERE btrim(module, ' \"') IN ('auth_delay', '\$libdir/auth_delay')
@@ -42,10 +40,23 @@ diagnose() {
             WHERE name = 'auth_delay.milliseconds' AND vartype = 'integer' AND setting ~ '^[1-9][0-9]*$'
         )
         THEN 'DELAY' ELSE 'NO_DELAY_CONFIRMED' END || ':END';"
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
+diagnose() {
+    local state evidence=""
+    local summary="대상 PostgreSQL 서버의 로그인 실패 통제 증적을 확인하세요."
+    local query="$(pg_item_query)"
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
 
-    if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+    if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
         "${connection[@]}" -d postgres -c "$query" </dev/null 2>/dev/null)"; then
         case "$state" in
             CIIP:D09:DELAY:END)
@@ -58,7 +69,7 @@ diagnose() {
                 ;;
         esac
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
         "read-only PostgreSQL auth_delay configuration" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

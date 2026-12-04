@@ -30,13 +30,8 @@ GUIDELINE_CRITERIA_GOOD="DBMS의 감사 로그 저장 정책이 수립되어 있
 GUIDELINE_CRITERIA_BAD="DBMS에 대한 감사 로그 저장을 하지 않거나, 정책 설정이 적용되지 않은 경우"
 GUIDELINE_REMEDIATION="DBMS에 대한 감사 로그 저장 정책 수립, 적용"
 
-diagnose() {
-    local required="${CIIP_POSTGRESQL_REQUIRED_LOG_STATEMENT:-}" state current collector audit setting_source
-    local database="${CIIP_POSTGRESQL_AUDIT_DATABASE:-postgres}"
-    local result="MANUAL" status="수동진단" evidence=""
-    local summary="실행 중인 PostgreSQL의 감사·로그 설정을 조회할 수 있는지 확인하세요."
-    local state_pattern='^CIIP:D26:(none|ddl|mod|all):(on|off):(absent|unverified|none|configured):([a-z][a-z ]{0,31}):END$'
-    local query="SELECT 'CIIP:D26:' || statement.setting || ':' ||
+pg_item_query() {
+    printf '%s\n' "SELECT 'CIIP:D26:' || statement.setting || ':' ||
         current_setting('logging_collector') || ':' ||
         CASE WHEN current_setting('pgaudit.log', true) IS NULL THEN 'absent'
              WHEN NOT EXISTS (
@@ -45,11 +40,27 @@ diagnose() {
              WHEN lower(trim(current_setting('pgaudit.log', true))) IN ('', 'none') THEN 'none'
              ELSE 'configured' END || ':' || statement.source || ':END'
         FROM pg_catalog.pg_settings AS statement WHERE statement.name = 'log_statement';"
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
+diagnose() {
+    local required="${CIIP_POSTGRESQL_REQUIRED_LOG_STATEMENT:-}" state current collector audit setting_source
+    local database="${CIIP_POSTGRESQL_AUDIT_DATABASE:-postgres}"
+    local result="MANUAL" status="수동진단" evidence=""
+    local summary="실행 중인 PostgreSQL의 감사·로그 설정을 조회할 수 있는지 확인하세요."
+    local state_pattern='^CIIP:D26:(none|ddl|mod|all):(on|off):(absent|unverified|none|configured):([a-z][a-z ]{0,31}):END$'
+    local query="$(pg_item_query)"
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
 
     # PGDATABASE supplies a database name without -d conninfo expansion.
-    if state="$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" psql -XAt -w -v ON_ERROR_STOP=1 \
+    if state="$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" -XAt -w -v ON_ERROR_STOP=1 \
         "${connection[@]}" -c "$query" </dev/null 2>/dev/null)" &&
         [[ "$state" =~ $state_pattern ]]; then
         current="${BASH_REMATCH[1]}"
@@ -65,7 +76,7 @@ diagnose() {
                 ;;
         esac
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only PostgreSQL logging settings" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

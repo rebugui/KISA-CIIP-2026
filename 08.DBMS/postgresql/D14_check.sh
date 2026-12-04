@@ -31,6 +31,30 @@ GUIDELINE_CRITERIA_GOOD="주요 설정 파일 및 디렉터리의 권한 설정 
 GUIDELINE_CRITERIA_BAD="주요 설정 파일 및 디렉터리의 권한 설정 시 일반 사용자의 수정 권한을 제거하지 않은 경우"
 GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 변경"
 
+pg_item_query() {
+    printf '%s\n' "SELECT 'D:' || current_setting('data_directory')
+        UNION ALL
+        SELECT DISTINCT 'F:' || path FROM (
+            SELECT setting AS path FROM pg_catalog.pg_settings
+            WHERE name IN ('config_file', 'hba_file', 'ident_file')
+            UNION SELECT sourcefile FROM pg_catalog.pg_file_settings
+        ) AS paths WHERE path IS NOT NULL;"
+}
+
+pg_auth_paths_query() {
+    printf '%s\n' "SELECT DISTINCT 'F:' || file_name FROM (
+                            SELECT file_name FROM pg_catalog.pg_hba_file_rules
+                            UNION SELECT file_name FROM pg_catalog.pg_ident_file_mappings
+                        ) AS files WHERE file_name IS NOT NULL"
+}
+
+if [[ "${1:-}" == --print-evidence-sql ]]; then
+    shift
+    pg_export_item "$@"
+    exit $?
+fi
+
+
 read_mode() {
     local mode
     if ! mode=$(stat -c '%a' "$1" 2>/dev/null); then
@@ -72,32 +96,23 @@ diagnose() {
     local rows version auth_rows path mode kind parent
     local -a checked_parents=()
     local files=0 directories=0 parents=0 unsafe=0 incomplete=0
-    local inventory="SELECT 'D:' || current_setting('data_directory')
-        UNION ALL
-        SELECT DISTINCT 'F:' || path FROM (
-            SELECT setting AS path FROM pg_catalog.pg_settings
-            WHERE name IN ('config_file', 'hba_file', 'ident_file')
-            UNION SELECT sourcefile FROM pg_catalog.pg_file_settings
-        ) AS paths WHERE path IS NOT NULL;"
+    local inventory="$(pg_item_query)"
 
     if [[ "${CIIP_POSTGRES_LOCAL_FILESYSTEM:-0}" == 1 ]]; then
         inspection_summary="서버의 활성 설정 파일 목록을 조회할 수 없습니다."
         if check_postgresql_tools && prompt_postgresql_connection && require_target_filesystem &&
-            rows="$(PGPASSWORD="$DB_ADMIN_PASS" psql -XAt -v ON_ERROR_STOP=1 \
+            rows="$(PGPASSWORD="$DB_ADMIN_PASS" pg_catalog_read postgres -XAt -v ON_ERROR_STOP=1 \
                 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres \
                 -c "$inventory" 2>/dev/null)" && [[ -n "$rows" ]]; then
-            if ! version="$(PGPASSWORD="$DB_ADMIN_PASS" psql -XAt -w -v ON_ERROR_STOP=1 \
+            if ! version="$(PGPASSWORD="$DB_ADMIN_PASS" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
                 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres \
-                -c 'SHOW server_version_num' </dev/null 2>/dev/null)" ||
+                -c "$(pg_version_number_query)" </dev/null 2>/dev/null)" ||
                 [[ ! "$version" =~ ^[0-9]{5,6}$ ]]; then
                 incomplete=1
             elif (( 10#$version >= 160000 )); then
-                if auth_rows="$(PGPASSWORD="$DB_ADMIN_PASS" psql -XAt -w -v ON_ERROR_STOP=1 \
+                if auth_rows="$(PGPASSWORD="$DB_ADMIN_PASS" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
                     -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres \
-                    -c "SELECT DISTINCT 'F:' || file_name FROM (
-                            SELECT file_name FROM pg_catalog.pg_hba_file_rules
-                            UNION SELECT file_name FROM pg_catalog.pg_ident_file_mappings
-                        ) AS files WHERE file_name IS NOT NULL" </dev/null 2>/dev/null)"; then
+                    -c "$(pg_auth_paths_query)" </dev/null 2>/dev/null)"; then
                     rows="$(printf '%s\n%s\n' "$rows" "$auth_rows" | LC_ALL=C sort -u)"
                 else
                     incomplete=1
@@ -141,7 +156,7 @@ diagnose() {
         fi
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" "$inspection_summary" \
+    pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" "$inspection_summary" \
         "$command_result" "$command_executed" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
