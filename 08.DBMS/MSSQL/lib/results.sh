@@ -464,64 +464,55 @@ EOF
 }
 
 append_runall_text_result() {
-    local json_obj="$1"
-    local txt_file="$2"
-
-    # JSON 필드 추출
-    local item_id=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"item_id":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
-    local item_name=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"item_name":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
-
-    # inspection 객체에서 추출
-    local summary=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"summary":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
-
-    local command=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"command":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
-    local command_result=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"command_result":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
-    # \r\n 이스케이프 문자를 실제 줄바꿈으로 변환
-    command_result=$(echo "$command_result" | sed 's/\\r\\n/\n/g; s/\\n/\n/g; s/\\r/\r/g')
-    local final_result=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"final_result":[[:space:]]*"([^"]*)".*/\1/p' | head -1) || echo ""
-
-    # guideline 객체에서 추출 (단순화된 패턴)
-    local guideline_purpose=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"purpose":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
-    local guideline_threat=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"security_threat":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
-    local guideline_criteria_good=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"judgment_criteria_good":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
-    local guideline_criteria_bad=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"judgment_criteria_bad":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
-    local guideline_remediation=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"remediation":[[:space:]]*"([^"]*)".*/\1/p' | tail -1 || echo "")
-
-    local inspection_id previous_id
-    inspection_id=$(printf '%s\n' "$json_obj" | sed -n 's/^  "inspection_id": "\([^"]*\)",$/\1/p')
-    previous_id=$(printf '%s\n' "$json_obj" | sed -n 's/^  "previous_inspection_id": "\([^"]*\)",$/\1/p')
-
-    # TXT 형식으로 append (PC run_all과 동일한 형식)
-    cat >> "${txt_file}" << EOF
-
-============================================================
-[${item_id}]${item_name}
-============================================================
-점검 ID: ${inspection_id:-없음}
-직전 점검 ID: ${previous_id:-없음}
-[${item_id}-START]
-
-${summary}
-
-[현황]
-1) 진단 확인
-command: ${command}
-command_result:
-${command_result}
-
-[${item_id}-END]
-
-[${item_id}]Result : ${final_result}
-
-[참고]
-진단 목적: ${guideline_purpose}
-보안 위협: ${guideline_threat}
-양호 기준: ${guideline_criteria_good}
-취약 기준: ${guideline_criteria_bad}
-조치 방법: ${guideline_remediation}
-
-============================================================
-EOF
+    # The runner supplies pretty-printed records, one scalar per line. Decode
+    # each JSON escape once so literal Windows paths and quoted text survive.
+    LC_ALL=C awk '
+        function decode(s,    out, esc) {
+            while (match(s, /\\./)) {
+                out = out substr(s, 1, RSTART - 1)
+                esc = substr(s, RSTART + 1, 1)
+                out = out ((esc in escapes) ? escapes[esc] : "\\" esc)
+                s = substr(s, RSTART + 2)
+            }
+            return out s
+        }
+        BEGIN {
+            escapes["n"] = "\n"; escapes["r"] = "\r"; escapes["t"] = "\t"
+            escapes["\""] = "\""; escapes["\\"] = "\\"; escapes["/"] = "/"
+            separator = "============================================================"
+        }
+        /^[[:space:]]*"[^"]+": *"/ {
+            key = $0
+            sub(/^[[:space:]]*"/, "", key)
+            sub(/".*$/, "", key)
+            text = $0
+            sub(/^[[:space:]]*"[^"]+": *"/, "", text)
+            sub(/",?[[:space:]]*$/, "", text)
+            fields[key] = decode(text)
+        }
+        END {
+            id = fields["item_id"]
+            print "\n" separator
+            print "[" id "]" fields["item_name"]
+            print separator
+            print "점검 ID: " (fields["inspection_id"] ? fields["inspection_id"] : "없음")
+            print "직전 점검 ID: " (fields["previous_inspection_id"] ? fields["previous_inspection_id"] : "없음")
+            print "[" id "-START]\n"
+            print fields["summary"]
+            print "\n[현황]\n1) 진단 확인"
+            print "command: " fields["command"]
+            print "command_result:\n" fields["command_result"]
+            print "\n[" id "-END]"
+            print "\n[" id "]Result : " fields["final_result"]
+            print "\n[참고]"
+            print "진단 목적: " fields["purpose"]
+            print "보안 위협: " fields["security_threat"]
+            print "양호 기준: " fields["judgment_criteria_good"]
+            print "취약 기준: " fields["judgment_criteria_bad"]
+            print "조치 방법: " fields["remediation"]
+            print "\n" separator
+        }
+    ' <<< "$1" >> "$2"
 }
 
 create_runall_aggregated_results() {
