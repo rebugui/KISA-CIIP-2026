@@ -12,7 +12,7 @@
 
 ## 빠른 시작
 
-작업 PC에서 배포본을 내려받고 점검할 서버에 해당 플랫폼 폴더를 복사합니다. 폴더 안에 있는 `lib/`도 함께 복사하세요. Windows PC와 MSSQL PowerShell은 저장소 최상위의 `lib/`를 참조하므로 저장소 구조를 유지하세요.
+작업 PC에서 배포본을 내려받고 점검할 서버에 해당 플랫폼 폴더를 복사합니다. 폴더 안에 있는 `lib/`도 함께 복사하세요. MSSQL은 Bash와 PowerShell 모두 `08.DBMS/MSSQL/` 폴더 하나로 실행합니다. Windows PC는 `07.PC/`와 저장소 최상위 `lib/`를 원래 위치 관계로 복사하세요.
 
 ```sh
 git clone https://github.com/rebugui/KISA-CIIP-2026.git
