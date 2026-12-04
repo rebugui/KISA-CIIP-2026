@@ -20,6 +20,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 
 ITEM_ID="WEB-07"
@@ -32,197 +33,106 @@ GUIDELINE_CRITERIA_GOOD="기본으로 생성되는 불필요한 파일 및 디�
 GUIDELINE_CRITERIA_BAD="기본으로 생성되는 불필요한 파일 및 디렉터리가 존재하는 경우"
 GUIDELINE_REMEDIATION="불필요한 파일 및 디렉터리를 제거하도록 설정"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
 
-    local diagnosis_result="UNKNOWN"
-    local status="미진단"
-    local inspection_summary=""
-    local command_result=""
-    local command_executed=""
-    local unnecessary_files_found=""
-    local web_root_dirs=()
+# Accept a single literal DocumentRoot in the exact VirtualHost reported by Apache.
+# Includes, nested sections and macros can change the effective root.
+vhost_document_root() {
+    awk -v start="$2" '
+        NR < start {next}
+        NR == start {if (tolower($0) !~ /^[[:blank:]]*<virtualhost[[:blank:]]/) exit 1; next}
+        /^[[:blank:]]*(#|$)/ {next}
+        tolower($0) ~ /^[[:blank:]]*<\/virtualhost>[[:blank:]]*$/ {
+            if (count == 1 && !uncertain) print root
+            exit
+        }
+        /^[[:blank:]]*</ || /\\$/ || tolower($1) ~ /^(include(optional)?|use)$/ {uncertain=1}
+        tolower($1) == "documentroot" {
+            sub(/^[[:blank:]]*[^[:blank:]]+[[:blank:]]+/, "")
+            sub(/[[:blank:]]+$/, "")
+            if ($0 ~ /^"\/[^"$\\]*"$/) root=substr($0, 2, length($0)-2)
+            else if ($0 ~ /^\/[^[:space:]"$\\]*$/) root=$0
+            else uncertain=1
+            count++
+        }
+    ' "$1"
+}
 
-    # Apache process check
+inspect_roots() {
+    local executable inventory line path number root main_config config="${CIIP_APACHE_CONFIG:-}"
+    local location='\((/[^[:cntrl:]]+):([0-9]+)\)$'
+    local -a options=(-t)
+    executable="$(apache_inspection_executable)" || return 1
+    if [[ -n "$config" ]]; then
+        [[ "$config" == /* && -r "$config" && -f "$config" ]] || return 1
+        options+=(-f "$config")
+    fi
+    inventory="$(LC_ALL=C "$executable" "${options[@]}" -D DUMP_VHOSTS 2>/dev/null)" || return 1
+    [[ "${inventory%%$'\n'*}" == 'VirtualHost configuration:' ]] || return 1
+    if [[ "$inventory" == 'VirtualHost configuration:' ]]; then
+        main_config="$(LC_ALL=C "$executable" "${options[@]}" -D DUMP_RUN_CFG 2>/dev/null)" || return 1
+        sed -n 's/^Main DocumentRoot: "\(\/[^"]*\)"$/\1/p' <<< "$main_config"
+        return
+    fi
+    while IFS= read -r line; do
+        [[ "$line" =~ $location ]] || continue
+        path="${BASH_REMATCH[1]}"
+        number="${BASH_REMATCH[2]}"
+        [[ -f "$path" && -r "$path" ]] || continue
+        root="$(vhost_document_root "$path" "$number")" || continue
+        [[ -z "$root" ]] || printf '%s\n' "$root"
+    done <<< "$inventory"
+}
+
+apache_is_running() {
+    local comm name
     if command -v pgrep >/dev/null; then
-        if ! pgrep -x "httpd" > /dev/null && ! pgrep -x "apache2" > /dev/null; then
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            inspection_summary="현재 프로세스 목록에서 Apache를 확인하지 못했습니다. 대상 인스턴스와 설정 파일 및 프로세스 조회 권한을 확인하세요."
-            command_result="Apache process not found"
-            command_executed="pgrep -x httpd; pgrep -x apache2"
-            # Run-all 모드 확인
-
-            # Run-all 모드 확인
-            save_dual_result \
-                "${ITEM_ID}" \
-                "${ITEM_NAME}" \
-                "${status}" \
-                "${diagnosis_result}" \
-                "${inspection_summary}" \
-                "${command_result}" \
-                "${command_executed}" \
-                "${GUIDELINE_PURPOSE}" \
-                "${GUIDELINE_THREAT}" \
-                "${GUIDELINE_CRITERIA_GOOD}" \
-                "${GUIDELINE_CRITERIA_BAD}" \
-                "${GUIDELINE_REMEDIATION}"
-
-            # 결과 저장 확인
-            verify_result_saved "${ITEM_ID}"
-
-            return 0
-        fi
-    else
-        echo "[INFO] pgrep command missing, skipping process check."
+        pgrep -x apache2 >/dev/null || pgrep -x httpd >/dev/null
+        return
     fi
-
-    # Find Apache configuration file and DocumentRoot
-    local apache_conf_locations=(
-        "/etc/apache2/apache2.conf"
-        "/etc/httpd/conf/httpd.conf"
-        "/usr/local/apache2/conf/httpd.conf"
-    )
-    local apache_conf=""
-
-    for conf_file in "${apache_conf_locations[@]}"; do
-        if [ -f "${conf_file}" ]; then
-            apache_conf="${conf_file}"
-            break
-        fi
+    for comm in /proc/[0-9]*/comm; do
+        [[ -r "$comm" ]] || continue
+        IFS= read -r name < "$comm" || continue
+        [[ "$name" != apache2 && "$name" != httpd ]] || return 0
     done
+    return 1
+}
 
-    if [ -n "${apache_conf}" ]; then
-        # Extract DocumentRoot paths
-        local docroots=$(grep -E "^\s*DocumentRoot" "${apache_conf}" 2>/dev/null | grep -v "^\s*#" | awk '{print $2}' | tr -d '"' || true)
-
-        # Also check sites-enabled for Ubuntu/Debian
-        if [ -d "/etc/apache2/sites-available" ]; then
-            local additional_roots=$(grep -rhE "^\s*DocumentRoot" /etc/apache2/sites-available/*.conf 2>/dev/null | grep -v "^\s*#" | awk '{print $2}' | tr -d '"' || true)
-            docroots="${docroots}"$'\n'"${additional_roots}"
-        fi
-
-        # Collect unique web root directories
-        for root in ${docroots}; do
-            if [ -n "${root}" ] && [ -d "${root}" ]; then
-                web_root_dirs+=("${root}")
+diagnose() {
+    local roots="" root index candidates count=0 default_pages=0 review=0
+    local template=/usr/share/apache2/default-site/index.html
+    local result=MANUAL status=수동진단 summary="실제 서비스 경로와 발견된 파일 후보의 업무 필요성을 확인하세요."
+    if apache_is_running; then
+        roots="$(inspect_roots | LC_ALL=C sort -u)" || roots=""
+    fi
+    while IFS= read -r root; do
+        [[ "$root" == /* && "$root" != / && -d "$root" && -r "$root" && -x "$root" ]] || continue
+        count=$((count+1))
+        index="$root/index.html"
+        if [[ -f "$index" && ! -L "$index" && -r "$index" ]]; then
+            if { [[ -r "$template" ]] && grep -Fq '<title>Apache2 Debian Default Page: It works</title>' "$template" &&
+                cmp -s "$index" "$template"; } ||
+                { grep -Fq '<title>It works! Apache httpd</title>' "$index" && grep -Fq '<p>It works!</p>' "$index"; }; then
+                default_pages=$((default_pages+1))
             fi
-        done
-    fi
-
-    # Default web directories if DocumentRoot not found
-    if [ ${#web_root_dirs[@]} -eq 0 ]; then
-        local default_dirs=("/var/www/html" "/var/www" "/usr/local/apache2/htdocs" "/srv/www")
-        for dir in "${default_dirs[@]}"; do
-            if [ -d "${dir}" ]; then
-                web_root_dirs+=("${dir}")
-            fi
-        done
-    fi
-
-    # Patterns for unnecessary files
-    local patterns=(
-        "*.bak"
-        "*.backup"
-        "*.old"
-        "*.orig"
-        "*.save"
-        "*~"
-        "*.swp"
-        "*.tmp"
-        "*.temp"
-        "*.sql"
-        "*sample*"
-        "*example*"
-        "*test*"
-        "*install*"
-        "*setup*"
-        "*readme*"
-        "*.log"
-        "*.dump"
-    )
-
-    # Search for unnecessary files
-    local search_paths=""
-    for web_dir in "${web_root_dirs[@]}"; do
-        search_paths="${search_paths} ${web_dir}"
-    done
-
-    if [ -z "${search_paths}" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="웹 디렉터리를 찾을 수 없습니다. /var/www/html, DocumentRoot 등에서 수동으로 불필요한 파일(.bak, .old, sample, test 등)을 확인하세요."
-        command_result="No web directories found"
-        command_executed="ls -la /var/www/html /var/www /usr/local/apache2/htdocs 2>/dev/null"
-        save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
-        verify_result_saved "${ITEM_ID}"
-        return 0
-    fi
-
-    local -a names=()
-    local default_pages=0 review=0 index found_files
-    for pattern in "${patterns[@]}"; do
-        if (( ${#names[@]} )); then
-            names+=(-o)
         fi
-        names+=(-name "$pattern")
-    done
-    for web_dir in "${web_root_dirs[@]}"; do
-        if [[ "$web_dir" != /* || "$web_dir" == / || ! -r "$web_dir" || ! -x "$web_dir" ]]; then
-            review=$((review + 1))
-            continue
+        if ! candidates="$(find -H "$root" \( -type l -o \( -type f \( \
+            -name '*.bak' -o -name '*.backup' -o -name '*.old' -o -name '*.orig' -o \
+            -name '*.save' -o -name '*~' -o -name '*.swp' -o -name '*.tmp' -o \
+            -name '*.temp' -o -name '*.sql' -o -name '*sample*' -o -name '*example*' -o \
+            -name '*test*' -o -name '*install*' -o -name '*setup*' -o -name '*readme*' -o \
+            -name '*.log' -o -name '*.dump' \) \) \) -print -quit 2>/dev/null)" || [[ -n "$candidates" ]]; then
+            review=$((review+1))
         fi
-        index="$web_dir/index.html"
-        if [[ -f "$index" && ! -L "$index" && -r "$index" ]] &&
-            grep -Fq '<title>It works! Apache httpd</title>' "$index" &&
-            grep -Fq '<p>It works!</p>' "$index"; then
-            default_pages=$((default_pages + 1))
-        fi
-        if ! found_files="$(find -H "$web_dir" \( -type l -o \( -type f \( "${names[@]}" \) \) \) -print -quit 2>/dev/null)" ||
-            [[ -n "$found_files" ]]; then
-            review=$((review + 1))
-        fi
-    done
-    command_executed="Apache document root and local default content inspection"
-    command_result="조회한 경로 ${#web_root_dirs[@]}개, 기본 시작 페이지 ${default_pages}개, 추가 확인 경로 ${review}개"
+    done <<< "$roots"
     if (( default_pages )); then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="웹 서비스 경로에서 Apache 기본 시작 페이지를 확인했습니다."
-    else
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="실제 서비스 경로 목록과 발견된 파일 후보의 필요 여부를 확인하세요."
+        result=VULNERABLE
+        status=취약
+        summary="Apache가 보고한 서비스 문서 루트에서 기본 시작 페이지를 확인했습니다."
     fi
-
-    # Run-all 모드 확인
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    # 결과 저장 확인
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
+        "조회한 경로 ${count}개, 기본 시작 페이지 ${default_pages}개, 추가 확인 경로 ${review}개" \
+        "Apache DUMP_VHOSTS, DUMP_RUN_CFG and document root inspection" "$GUIDELINE_PURPOSE" \
+        "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
 }
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
-fi
+diagnose
