@@ -1,0 +1,80 @@
+#!/bin/bash
+# Match supplied XML files to a static Tomcat deployment. Packed applications,
+# external contexts and generated registrations require independent review.
+tomcat_standard_context() {
+    local file="$1" status=0
+    [[ -f "$file" && -r "$file" && ! -L "$file" ]] || return 1
+    # A reference even inside a comment leaves this static inventory conservative.
+    LC_ALL=C grep -Eiq 'altDDName|docBase|legacyAppBase|PreResources|JarResources|PostResources|VirtualWebappLoader|externalRepositories|<!DOCTYPE|<!ENTITY' "$file" || status=$?
+    [[ "$status" == 1 ]]
+}
+
+tomcat_scope_matches() (
+    local mode="$1" base="${CATALINA_BASE:-${CATALINA_HOME:-}}" facts tag app xml engine host
+    local directory entry file deployed path actual managed=0
+    shift
+    [[ "$base" == /* && "$base" != / && $# -gt 0 ]] || return 1
+    base=$(cd -P -- "$base" && pwd) || return 1
+    local -a expected=()
+    shopt -s nullglob dotglob
+    case "$mode" in
+        web) expected=("$base/conf/web.xml") ;;
+        context) expected=("$base/conf/server.xml" "$base/conf/context.xml") ;;
+        *) return 1 ;;
+    esac
+    tomcat_standard_context "$base/conf/server.xml" && tomcat_standard_context "$base/conf/context.xml" || return 1
+    tomcat_facts host-context "$base/conf/context.xml" >/dev/null || return 1
+    facts=$(tomcat_facts hosts "$base/conf/server.xml") || return 1
+    while IFS=$'\t' read -r tag app xml engine host; do
+        case "$tag" in
+            ROOT) continue ;;
+            HOST) ;;
+            *) return 1 ;;
+        esac
+        app=${app#v}; xml=${xml#v}; engine=${engine#v}; host=${host#v}
+        [[ "$engine" =~ ^[[:alnum:]_-]+$ && "$host" =~ ^[[:alnum:]._-]+$ &&
+            "$host" != . && "$host" != .. && -z "$xml" ]] || return 1
+        app=${app:-webapps}
+        [[ "$app" != /* && "$app" != *'$'* && "$app" != *[[:cntrl:]]* ]] || return 1
+        deployed="$base/$app"
+        [[ "$(cd -P -- "$deployed" && pwd)" == "$deployed" && -r "$deployed" && -x "$deployed" ]] || return 1
+        directory="$base/conf/$engine/$host"
+        if [[ -e "$directory" || -L "$directory" ]]; then
+            [[ "$(cd -P -- "$directory" && pwd)" == "$directory" && -r "$directory" && -x "$directory" ]] || return 1
+            for entry in "$directory"/*.xml; do
+                # An external context may deploy an app outside the observed appBase.
+                return 1
+            done
+            if [[ -e "$directory/context.xml.default" ]]; then
+                tomcat_standard_context "$directory/context.xml.default" || return 1
+            fi
+            if [[ -e "$directory/$mode.xml.default" ]]; then expected+=("$directory/$mode.xml.default"); fi
+        fi
+        for entry in "$deployed"/*; do
+            [[ -d "$entry" && ! -L "$entry" && -r "$entry" && -x "$entry" ]] || return 1
+            for directory in "$entry/META-INF" "$entry/WEB-INF" "$entry/WEB-INF/lib" "$entry/WEB-INF/classes"; do
+                if [[ -e "$directory" || -L "$directory" ]]; then
+                    [[ -d "$directory" && ! -L "$directory" && -r "$directory" && -x "$directory" ]] || return 1
+                fi
+            done
+            path="$entry/META-INF/context.xml"
+            if [[ -e "$path" || -L "$path" ]]; then
+                tomcat_standard_context "$path" || return 1
+                actual=$(tomcat_facts host-context "$path") || return 1
+                [[ "$actual" != *$'\nDEPLOY'* ]] || return 1
+                if [[ "$mode" == context ]]; then expected+=("$path"); fi
+            fi
+            if [[ "$mode" == web ]]; then
+                expected+=("$entry/WEB-INF/web.xml")
+                for file in "$entry"/WEB-INF/lib/* "$entry"/WEB-INF/classes/*; do return 1; done
+            fi
+        done
+        managed=1
+    done <<< "$facts"
+    (( managed )) || return 1
+    for file in "$@" "${expected[@]}"; do
+        [[ "$file" == /* && -f "$file" && -r "$file" && ! -L "$file" && "$file" != *[[:cntrl:]]* &&
+            "$(cd -P -- "${file%/*}" && pwd)" == "${file%/*}" ]] || return 1
+    done
+    cmp -s <(printf '%s\n' "$@" | LC_ALL=C sort -u) <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort -u)
+)

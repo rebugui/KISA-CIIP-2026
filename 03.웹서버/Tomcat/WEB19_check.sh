@@ -21,6 +21,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/deployment_scope.sh" || exit 1
 
 ITEM_ID="WEB-19"
 ITEM_NAME="웹서비스SSI(Server Side Includes)사용제한"
@@ -33,15 +34,14 @@ GUIDELINE_CRITERIA_BAD="웹 서비스 SSI 사용 설정이 활성화되어 있�
 GUIDELINE_REMEDIATION="웹 서비스 내 불필요한 SSI 사용 제한 설정"
 
 scope=partial
-if (( $# )) && [[ "${CIIP_TOMCAT_SSI_SCOPE:-}" == complete ]]; then
-    scope=complete
-elif (( $# == 0 )); then
+if (( $# == 0 )); then
     base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
     if [[ -n "$base" ]]; then
         shopt -s nullglob
         set -- "$base/conf/web.xml" "$base"/webapps/*/WEB-INF/web.xml
     fi
 fi
+if tomcat_scope_matches web "$@" 2>/dev/null; then scope=complete; fi
 result="MANUAL"
 status="수동진단"
 summary="전체 배포 서술자와 SSI 서블릿·필터 적용 범위를 확인하세요."

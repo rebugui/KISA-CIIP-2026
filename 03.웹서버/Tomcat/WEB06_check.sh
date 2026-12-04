@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/deployment_scope.sh" || exit 1
 
 ITEM_ID="WEB-06"
 ITEM_NAME="웹 서비스 상위 디렉터리 접근 제한 설정"
@@ -30,7 +31,7 @@ GUIDELINE_CRITERIA_BAD="상위 디렉터리 접근 기능을 제거하지 않은
 GUIDELINE_REMEDIATION="상위 디렉터리 접근 기능 제거 설정"
 
 scope=incomplete
-[[ "${CIIP_TOMCAT_PARENT_SCOPE:-}" != complete ]] || scope=complete
+if tomcat_scope_matches context "$@" 2>/dev/null; then scope=complete; fi
 result="MANUAL"
 status="수동진단"
 summary="운영 Context 및 server.xml과 애플리케이션별 링크 설정의 적용 범위를 확인하세요."

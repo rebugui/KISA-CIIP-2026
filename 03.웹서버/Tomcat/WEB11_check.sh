@@ -19,6 +19,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 
 ITEM_ID="WEB-11"
 ITEM_NAME="웹서비스경로설정"
@@ -37,8 +38,11 @@ resolve_root() {
 
 diagnose() {
     local policy="${CIIP_TOMCAT_APPROVED_ROOTS:-}" path resolved allowed match
-    local explicit=$# valid_policy=0 checked=0 violations=0 unresolved=0
-    local -a roots=("$@") approved=()
+    local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" inventory valid_policy=0 checked=0 violations=0 unresolved=0
+    local -a roots=() approved=()
+    if inventory=$(inspect_tomcat_app_bases "$base" "${CATALINA_HOME:-}" 2>/dev/null); then
+        while IFS= read -r path; do roots+=("$path"); done <<< "$inventory"
+    fi
     local result="MANUAL" status="수동진단"
     local summary="가상 호스트별 실제 문서 루트와 기관의 승인 경로 목록을 확인하세요."
 
@@ -64,7 +68,7 @@ diagnose() {
                 continue
                 ;;
         esac
-        if (( explicit && valid_policy && ${#approved[@]} )); then
+        if (( valid_policy && ${#approved[@]} )); then
             match=0
             for allowed in "${approved[@]}"; do
                 if [[ "$resolved" == "$allowed" ]]; then match=1; break; fi
@@ -77,13 +81,13 @@ diagnose() {
     if (( violations )); then
         result="VULNERABLE" status="취약"
         summary="시스템 최상위 경로 또는 승인되지 않은 문서 루트가 확인되었습니다."
-    elif (( explicit && checked && ! unresolved )); then
+    elif (( checked && ! unresolved )); then
         result="GOOD" status="양호"
-        summary="제공된 모든 문서 루트의 실제 경로가 기관 승인 목록과 일치합니다."
+        summary="Tomcat Host에서 확인한 배포 경로가 기관 승인 목록과 일치합니다."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-        "확인한 문서 루트 ${checked}개, 기준 위반 ${violations}개, 확인 필요 ${unresolved}개" \
-        "reviewed Tomcat document roots" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "Host에서 확인한 배포 경로 ${checked}개, 기준 위반 ${violations}개, 확인 필요 ${unresolved}개" \
+        "Tomcat Host appBase and approved deployment paths" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

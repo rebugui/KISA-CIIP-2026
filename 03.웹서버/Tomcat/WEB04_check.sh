@@ -21,6 +21,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/deployment_scope.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 
 ITEM_ID="WEB-04"
@@ -56,12 +57,11 @@ diagnose() {
         return
     fi
 
-    if (( $# > 0 )); then
-        scope="complete"
-    elif [[ -n "${base}" ]]; then
+    if (( $# == 0 )) && [[ -n "${base}" ]]; then
         set -- "${base}/conf/web.xml"
     fi
 
+    if tomcat_scope_matches web "$@" 2>/dev/null; then scope=complete; fi
     if command -v xsltproc >/dev/null 2>&1 &&
         output="$(inspect_tomcat_web_descriptors listings "${scope}" "$@")"; then
         read -r diagnosis_result checked enabled incomplete <<< "${output}"

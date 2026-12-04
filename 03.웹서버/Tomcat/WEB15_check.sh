@@ -30,22 +30,16 @@ GUIDELINE_CRITERIA_BAD="불필요한 스크립트 매핑이 존재하는 경우"
 GUIDELINE_REMEDIATION="불필요한 스크립트 매핑 존재 여부 점검 및 제거 설정"
 
 scope=incomplete
-[[ "${CIIP_TOMCAT_MAPPING_SCOPE:-}" != complete ]] || scope=complete
+
 result="MANUAL"
 status="수동진단"
 summary="운영 web.xml 및 애플리케이션의 유효 매핑과 업무 필요성을 확인하세요."
 evidence=""
 if scan="$(inspect_tomcat_web_descriptors mappings "$scope" "$@" 2>/dev/null)"; then
-    read -r result checked findings incomplete <<< "$scan"
+    read -r _ checked findings incomplete <<< "$scan"
     evidence="서술자 ${checked}개, 서블릿 매핑 이름 ${findings}개, 확인 필요 ${incomplete}건"
-    if (( checked && findings )) && [[ "${CIIP_TOMCAT_MAPPING_REVIEW:-}" == UNAPPROVED ]]; then
-        result="VULNERABLE"
-    elif (( checked && ! incomplete )) && [[ "$scope" == complete && "${CIIP_TOMCAT_MAPPING_REVIEW:-}" == APPROVED ]]; then
-        result="GOOD"
-    fi
-    case "$result" in
-        GOOD) status="양호"; summary="확인한 범위에 불필요한 서블릿 매핑이 없습니다." ;;
-        VULNERABLE) status="취약"; summary="확인한 범위에 승인되지 않은 서블릿 매핑이 있습니다." ;;
+    case "${CIIP_TOMCAT_MAPPING_REVIEW:-}" in
+        APPROVED|UNAPPROVED) evidence+=" 담당자 입력: $CIIP_TOMCAT_MAPPING_REVIEW." ;;
     esac
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \

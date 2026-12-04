@@ -26,13 +26,12 @@ result="MANUAL"
 status="수동진단"
 summary="실제 업로드 설정과 다운로드 경로의 제한 여부를 확인하세요."
 evidence=""
-if scan="$(inspect_web_transfer_limits Tomcat "$download" "$@" 2>/dev/null)"; then
-    read -r result limited unlimited unresolved <<< "$scan"
-    evidence="업로드 제한 ${limited}건, 미제한 ${unlimited}건, 확인 필요 ${unresolved}건. 다운로드 ${download}"
-    case "$result" in
-        GOOD) status="양호"; summary="확인한 업로드와 다운로드 경로에 용량 통제가 적용됩니다." ;;
-        VULNERABLE) status="취약"; summary="용량 제한이 없는 전송 설정을 확인했습니다." ;;
-    esac
+if scan="$(inspect_web_transfer_limits Tomcat UNKNOWN "$@" 2>/dev/null)"; then
+    read -r _ limited unlimited unresolved <<< "$scan"
+    evidence="업로드 제한 ${limited}건, 미제한 ${unlimited}건, 확인 필요 ${unresolved}건. 다운로드에 대한 담당자 입력: ${download}"
+    if (( unlimited )); then
+        summary="제공된 서술자에 업로드 제한이 없는 multipart 설정이 있습니다. 실제 배포·프록시 제한 및 다운로드 정책과 대조하세요."
+    fi
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "read-only transfer limit configuration review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

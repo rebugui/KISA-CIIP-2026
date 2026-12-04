@@ -21,6 +21,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/deployment_scope.sh" || exit 1
 
 ITEM_ID="WEB-05"
 ITEM_NAME="지정하지않은CGI/ISAPI실행제한"
@@ -37,15 +38,14 @@ diagnose() {
     local diagnosis_result="MANUAL" status="수동진단" summary
     local checked=0 enabled=0 incomplete=0 output=""
 
-    if (( $# > 0 )); then
-        scope="complete"
-    elif [[ -n "${base}" ]]; then
+    if (( $# == 0 )) && [[ -n "${base}" ]]; then
         local -a deployed=()
         shopt -s nullglob
         deployed=("$base"/webapps/*/WEB-INF/web.xml)
         set -- "$base/conf/web.xml" ${deployed[@]+"${deployed[@]}"}
     fi
 
+    if tomcat_scope_matches web "$@" 2>/dev/null; then scope=complete; fi
     if command -v xsltproc >/dev/null 2>&1 &&
         output="$(inspect_tomcat_web_descriptors cgi "${scope}" "$@")"; then
         read -r diagnosis_result checked enabled incomplete <<< "${output}"

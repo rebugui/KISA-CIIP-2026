@@ -63,13 +63,8 @@ inspect_app_bases() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="Tomcat Host의 배포 경로와 기본 샘플 및 매뉴얼을 확인하세요."
 
-    if [[ -n "${CIIP_TOMCAT_WEBAPPS_DIR:-}" ]]; then
-        app_bases="$CIIP_TOMCAT_WEBAPPS_DIR"
-        if [[ "$app_bases" == *[[:cntrl:]]* ]]; then app_bases=UNRESOLVED; fi
-    else
-        app_bases="$(inspect_tomcat_app_bases "$catalina_base" "${CATALINA_HOME:-}" 2>/dev/null)" ||
-            app_bases=UNRESOLVED
-    fi
+    app_bases="$(inspect_tomcat_app_bases "$catalina_base" "${CATALINA_HOME:-}" 2>/dev/null)" ||
+        app_bases=UNRESOLVED
     if [[ -n "${CATALINA_HOME:-}" && -f "$marker" && -x "$marker" ]]; then
         while IFS= read -r app_base; do
             if [[ "$app_base" == DEFAULT_CONTEXT ]]; then

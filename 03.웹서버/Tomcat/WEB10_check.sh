@@ -22,12 +22,11 @@ result="MANUAL"
 status="수동진단"
 summary="운영 프록시 경로와 승인 목록을 확인하세요."
 evidence=""
-if scan="$(inspect_web_proxy_routes Tomcat "" "$@" 2>/dev/null)"; then
-    read -r result checked observed excess incomplete <<< "$scan"
+if scan="$(CIIP_TOMCAT_PROXY_REVIEW= inspect_web_proxy_routes Tomcat "" "$@" 2>/dev/null)"; then
+    read -r _ checked observed excess incomplete <<< "$scan"
     evidence="설정 ${checked}개, 프록시 경로 또는 후보 ${observed}건, 미승인 경로 ${excess}건, 확인 불가 ${incomplete}개"
-    case "$result" in
-        GOOD) status="양호"; summary="확인한 범위의 프록시 설정이 운영 승인 기준을 충족합니다." ;;
-        VULNERABLE) status="취약"; summary="승인되지 않은 프록시 경로가 확인되었습니다." ;;
+    case "${CIIP_TOMCAT_PROXY_REVIEW:-}" in
+        APPROVED|UNAPPROVED) evidence+=" 담당자 입력: $CIIP_TOMCAT_PROXY_REVIEW." ;;
     esac
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \

@@ -21,6 +21,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/deployment_scope.sh" || exit 1
 
 ITEM_ID="WEB-23"
 ITEM_NAME="LDAP알고리즘적절하게구성"
@@ -33,9 +34,7 @@ GUIDELINE_CRITERIA_BAD="LDAP 연결 인증 시 안전한 비밀번호 다이제�
 GUIDELINE_REMEDIATION="LDAP 연결 인증 시 SHA-256 이상의 알고리즘을 사용하도록 설정"
 
 scope=partial
-if (( $# )) && [[ "${CIIP_TOMCAT_LDAP_SCOPE:-}" == complete ]]; then
-    scope=complete
-elif (( $# == 0 )); then
+if (( $# == 0 )); then
     base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
     if [[ -n "$base" ]]; then
         shopt -s nullglob
@@ -44,6 +43,7 @@ elif (( $# == 0 )); then
     fi
 fi
 
+if tomcat_scope_matches context "$@" 2>/dev/null; then scope=complete; fi
 result="MANUAL"
 status="수동진단"
 summary="활성 서버 및 애플리케이션의 Realm 설정 범위를 확인하세요."

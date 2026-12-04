@@ -21,6 +21,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/deployment_scope.sh" || exit 1
 
 ITEM_ID="WEB-17"
 ITEM_NAME="웹서비스가상디렉토리삭제"
@@ -33,9 +34,7 @@ GUIDELINE_CRITERIA_BAD="불필요한 가상 디렉터리가 존재하는 경우"
 GUIDELINE_REMEDIATION="불필요한 가상 디렉터리 존재 여부 점검 및 삭제하도록 설정"
 
 scope=partial
-if (( $# )) && [[ "${CIIP_TOMCAT_CONTEXT_SCOPE:-}" == complete ]]; then
-    scope=complete
-elif (( $# == 0 )); then
+if (( $# == 0 )); then
     base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
     if [[ -n "$base" ]]; then
         shopt -s nullglob
@@ -43,6 +42,7 @@ elif (( $# == 0 )); then
             "$base"/conf/*/*/*.xml "$base"/webapps/*/META-INF/context.xml
     fi
 fi
+if tomcat_scope_matches context "$@" 2>/dev/null; then scope=complete; fi
 result="MANUAL"
 status="수동진단"
 summary="활성 Context와 가상 디렉터리의 업무 필요성을 확인하세요."

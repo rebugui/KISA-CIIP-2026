@@ -49,10 +49,8 @@ if (( $# <= 1 )) && [[ -n "$account_file" ]] &&
         result="VULNERABLE"
         status="취약"
         summary="Tomcat 관리 역할에 기본 계정명이 지정되어 있습니다."
-    elif [[ "${CIIP_TOMCAT_MANAGER_SCOPE:-}" == complete ]]; then
-        result="GOOD"
-        status="양호"
-        summary="확인한 전체 XML 관리 계정에서 기본 계정명 사용이 발견되지 않았습니다."
+    else
+        summary="제공된 계정 파일 밖의 관리 Realm과 배포된 관리자 앱을 확인하세요. 현재 XML에서는 기본 관리 계정명을 찾지 못했습니다."
     fi
 fi
 

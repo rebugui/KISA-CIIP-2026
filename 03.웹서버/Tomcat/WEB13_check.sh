@@ -30,18 +30,17 @@ GUIDELINE_CRITERIA_BAD="일반 사용자의 DB 연결 파일에 대한 접근을
 GUIDELINE_REMEDIATION="DB 연결 파일에 대한 접근 권한 제한 또는 불필요한 스크립트 매핑 제거 등을 통한 웹 서비스 내 DB 연결 취약점 제거 설정"
 
 scope=incomplete
-[[ "${CIIP_TOMCAT_DATA_SOURCE_ACCESS_REVIEW:-}" != RESTRICTED ]] || scope=complete
+
 result="MANUAL"
 status="수동진단"
 summary="운영 DB 연결 설정의 소유권과 웹 경로 노출, 불필요한 스크립트 매핑을 확인하세요."
 evidence=""
 if scan="$(inspect_tomcat_web_descriptors datasources "$scope" "$@" 2>/dev/null)"; then
-    read -r result checked findings incomplete <<< "$scan"
+    read -r _ checked findings incomplete <<< "$scan"
     evidence="서술자 ${checked}개, 접근 권한 초과 ${findings}건, 확인 필요 ${incomplete}건"
-    case "$result" in
-        GOOD) status="양호"; summary="검토한 DB 연결 설정에 일반 사용자 권한이 없고 웹 접근 제한을 확인했습니다." ;;
-        VULNERABLE) status="취약"; summary="DB 연결 설정 파일에 그룹 또는 기타 사용자 권한이 있습니다." ;;
-    esac
+    if (( findings )); then
+        summary="DB 연결 파일의 그룹·기타 권한이 확인되었습니다. 실제 접근 가능한 계정, 상위 경로 ACL 및 웹 노출 경로를 확인하세요."
+    fi
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "read-only Tomcat descriptor inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
