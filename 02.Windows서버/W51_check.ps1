@@ -33,44 +33,37 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check both network access policies as per KISA guideline:
-# 1. "네트워크 액세스: SAM 계정과 공유의 익명 열거 허용 안함" (RestrictAnonymous)
-# 2. "네트워크 액세스: SAM 계정의 익명 열거 허용 안함" (RestrictAnonymousSAM)
-try {
-    $secedit = secedit /export /cfg "$env:TEMP\secedit.tmp" 2>&1
-    $content = Get-Content "$env:TEMP\secedit.tmp" -ErrorAction SilentlyContinue
-    $restrictAnonymous = 0
-    $restrictAnonymousSAM = 0
-
-    if ($content -match 'RestrictAnonymous\s*=\s*(\d+)') {
-        $restrictAnonymous = [int]$matches[1]
+$policyPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'
+$commandExecuted = "Get-ItemProperty $policyPath (RestrictAnonymous, RestrictAnonymousSAM)"
+$evidence = @()
+$disabled = $false
+$unknown = $false
+foreach ($name in 'RestrictAnonymous', 'RestrictAnonymousSAM') {
+    try {
+        $value = (Get-ItemProperty -LiteralPath $policyPath -Name $name -ErrorAction Stop).$name
+        if ($value -isnot [int] -or $value -notin @(0, 1)) {
+            throw 'DWORD 0 또는 1인지 확인 필요'
+        }
+        $evidence += "$name=$value"
+        if ($value -eq 0) { $disabled = $true }
+    } catch {
+        $unknown = $true
+        $evidence += "$name 확인 필요: $_"
     }
-
-    if ($content -match 'RestrictAnonymousSAM\s*=\s*(\d+)') {
-        $restrictAnonymousSAM = [int]$matches[1]
-    }
-
-    Remove-Item "$env:TEMP\secedit.tmp" -ErrorAction SilentlyContinue
-
-    if ($restrictAnonymous -eq 1 -and $restrictAnonymousSAM -eq 1) {
-        $finalResult = "GOOD"
-        $summary = "'SAM계정과공유의익명열거허용안함' 정책이 '사용'으로 설정됨 (RestrictAnonymous=1, RestrictAnonymousSAM=1)"
-        $status = "양호"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "'SAM계정과공유의익명열거허용안함' 정책이 '사용안함'으로 설정됨 (RestrictAnonymous 또는 RestrictAnonymousSAM이 1이 아님)"
-        $status = "취약"
-    }
-
-    $commandExecuted = "secedit /export 및 레지스트리 HKLM\SYSTEM\CurrentControlSet\Control\LSA\RestrictAnonymous, RestrictAnonymousSAM 확인"
-    $commandOutput = "RestrictAnonymous=$restrictAnonymous, RestrictAnonymousSAM=$restrictAnonymousSAM"
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "secedit /export 및 레지스트리 HKLM\SYSTEM\CurrentControlSet\Control\LSA\RestrictAnonymous, RestrictAnonymousSAM 확인"
-    $commandOutput = "진단 실패: $_"
+}
+$commandOutput = $evidence -join ', '
+if ($disabled) {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = '익명 열거 금지 정책 중 사용 안 함으로 설정된 항목이 있습니다.'
+} elseif ($unknown) {
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '두 정책의 사용 여부를 모두 확인할 수 없습니다.'
+} else {
+    $finalResult = 'GOOD'
+    $status = '양호'
+    $summary = '두 익명 열거 금지 정책이 모두 사용으로 설정되어 있습니다.'
 }
 
 # 2. lib를 통한 결과 저장
