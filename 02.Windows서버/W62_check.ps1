@@ -33,79 +33,29 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check startup programs for unusual entries
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '시작 목록의 정기 점검 기록과 부팅 시 불필요한 프로그램·서비스 실행 여부를 확인하십시오.'
+$commandExecuted = 'Get-CimInstance Win32_StartupCommand'
 try {
-    $startupPaths = @(
-        'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup',
-        'C:\Users\*\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup',
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run',
-        'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\RunOnce',
-        'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
-    )
-
-    $hasUnusual = $false
-
-    foreach ($path in $startupPaths) {
-        if ($path -like 'HKLM:*' -or $path -like 'HKCU:*') {
-            # Registry path
-            try {
-                $items = Get-ItemProperty -Path $path -ErrorAction SilentlyContinue
-                if ($items) {
-                    $props = Get-Item -Path $path -ErrorAction SilentlyContinue |
-                             Select-Object -ExpandProperty Property -ErrorAction SilentlyContinue
-                    if ($props) {
-                        foreach ($prop in $props) {
-                            if ($prop -notlike '*default*' -and
-                                $prop -notlike '*Microsoft*' -and
-                                $prop -notlike '*Windows*' -and
-                                $prop -notlike '*Intel*' -and
-                                $prop -notlike '*AMD*' -and
-                                $prop -notlike '*NVIDIA*' -and
-                                $prop -notlike '*VMware*') {
-                                $hasUnusual = $true
-                                break
-                            }
-                        }
-                    }
-                }
-            } catch {
-                # Ignore registry access errors
-            }
-        } else {
-            # File system path
-            if (Test-Path $path) {
-                $items = Get-ChildItem $path -ErrorAction SilentlyContinue
-                if ($items) {
-                    foreach ($item in $items) {
-                        if ($item.Name -notlike '*desktop.ini' -and $item.Name -notlike '*.lnk') {
-                            $hasUnusual = $true
-                            break
-                        }
-                    }
-                }
-            }
-        }
+    $entries = @(Get-CimInstance Win32_StartupCommand -ErrorAction Stop)
+    $details = @("시작 명령 수: $($entries.Count)")
+    $details += $entries | ForEach-Object { "$($_.Location) - $($_.Name)" }
+    $periodic = $env:CIIP_WINDOWS_STARTUP_PERIODIC_REVIEW
+    $unnecessary = $env:CIIP_WINDOWS_UNNECESSARY_STARTUP
+    $details += "정기 점검 여부: $periodic / 불필요 항목 실행 여부: $unnecessary"
+    $commandOutput = $details -join [Environment]::NewLine
+    if ($periodic -eq 'YES' -and $unnecessary -eq 'NO') {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '기관 검토에서 정기 점검 및 불필요한 시작 항목의 비활성 상태를 확인했습니다.'
+    } elseif ($periodic -eq 'NO' -and $unnecessary -eq 'YES') {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = '기관 검토에서 정기 점검 미실시 및 불필요한 시작 항목 실행을 확인했습니다.'
     }
-
-    if (-not $hasUnusual) {
-        $finalResult = "GOOD"
-        $summary = "시작 프로그램 목록에 불필요하거나 의심스러운 항목이 없음"
-        $status = "양호"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "시작 프로그램 목록에 불필요하거나 의심스러운 항목이 존재함"
-        $status = "취약"
-    }
-
-    $commandExecuted = "Get-ItemProperty 및 Get-ChildItem (시작프로그램 경로 및 레지스트리 Run 키 확인)"
-    $commandOutput = "불필요한 항목 존재: $hasUnusual"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-ItemProperty 및 Get-ChildItem (시작프로그램 경로 및 레지스트리 Run 키 확인)"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "시작 프로그램 목록 조회 실패: $_"
 }
 
 # 2. lib를 통한 결과 저장
