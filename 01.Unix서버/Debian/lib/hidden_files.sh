@@ -1,0 +1,136 @@
+#!/bin/bash
+# Print only filesystem types, counts and status. Never pass collected names to the report.
+hidden_mount_table() {
+    local os="$1"
+    case "$os" in
+        Linux)
+            LC_ALL=C awk '{
+                for (i=7; i<=NF && $i!="-"; i++) {}
+                if (i+3>NF || $5!~/^\//) exit 1
+                print $(i+1) "\t" $5
+            }' /proc/self/mountinfo ;;
+        SunOS|HP-UX)
+            LC_ALL=C awk 'NF && $1!~/^#/ {
+                if (NF<4 || $2!~/^\//) exit 1
+                print $3 "\t" $2
+            }' /etc/mnttab ;;
+        AIX)
+            LC_ALL=C mount | LC_ALL=C awk '
+                $1=="node" || $1~/^-+$/ || !NF {next}
+                $1~/^\// && $2~/^\// && NF>=3 {print $3 "\t" $2; next}
+                $3~/^\// && NF>=4 {print $4 "\t" $3; next}
+                {exit 1}' ;;
+        *) return 1 ;;
+    esac
+}
+
+hidden_mount_class() {
+    case "$1" in
+        ext2|ext3|ext4|xfs|btrfs|jfs|jfs2|hfs|vxfs|ufs|zfs|vfat|msdos|exfat|ntfs|ntfs3|udfs|udf|iso9660|cdfs|squashfs|erofs|reiserfs|f2fs|overlay|tmpfs|ramfs) echo local ;;
+        nfs|nfs[234]|nfs4.*|cifs|smbfs|smb3|sshfs|fuse.sshfs|afs|ceph|glusterfs|fuse.glusterfs|9p|autofs) echo network ;;
+        proc|procfs|sysfs|dev|devfs|devtmpfs|devpts|devfd|fdfs|fd|mntfs|objfs|sharefs|ctfs|contract|namefs|specfs|sockfs|fifofs|doorfs|swapfs|mqueue|cgroup|cgroup2|pstore|securityfs|debugfs|tracefs|configfs|fusectl|hugetlbfs|bpf|efivarfs|binfmt_misc|nsfs|rpc_pipefs) echo virtual ;;
+        *) echo unknown ;;
+    esac
+}
+
+hidden_inventory() {
+    local os="$1" before after type mount class other other_class pattern entry counts
+    local i j shm=false root_found=0 scanned=0 remote=0 virtual=0 unknown=0 errors=0 files=0 dirs=0 links=0
+    local -a points=() classes=() expression=()
+    before="$(hidden_mount_table "$os")" && [[ -n "$before" ]] || return 1
+    while IFS=$'\t' read -r type mount; do
+        [[ -n "$type" && "$mount" == /* && "$mount" != *$'\t'* ]] || return 1
+        # mountinfo/mnttab encode spaces. An unrepresentable record invalidates the inventory.
+        mount="${mount//\\040/ }"
+        [[ "$mount" != *'\'* && "$mount" != *'//'* && "$mount/" != *'/../'* && "$mount/" != *'/./'* ]] || return 1
+        for other in ${points[@]+"${points[@]}"}; do [[ "$other" != "$mount" ]] || return 1; done
+        class="$(hidden_mount_class "$type")"
+        # Linux containers often mount /dev as tmpfs, while a tmpfs /tmp stores real files.
+        if [[ "$os" == Linux && "$mount" == /dev && "$type" == tmpfs ]]; then class=virtual; fi
+        if [[ "$os" == Linux && "$mount" == /dev/shm && "$type" == tmpfs ]]; then shm=true; fi
+        if [[ "$mount" == / ]]; then
+            root_found=1
+            [[ "$class" == local ]] || return 1
+        fi
+        points+=("$mount")
+        classes+=("$class")
+    done <<< "$before"
+    (( root_found )) || return 1
+    for ((i=0; i<${#points[@]}; i++)); do
+        mount="${points[i]}"; class="${classes[i]}"
+        case "$class" in
+            network) remote=$((remote+1)); continue ;;
+            virtual) virtual=$((virtual+1)); continue ;;
+            unknown) unknown=$((unknown+1)); continue ;;
+        esac
+        # A pseudo filesystem can itself contain tmpfs or bind mounts (for example, /proc).
+        for ((j=0; j<${#points[@]}; j++)); do
+            other="${points[j]}"; other_class="${classes[j]}"
+            # This independent Linux tmpfs stores user-created shared memory objects.
+            if [[ "$shm" == true && "$other" == /dev && "$other_class" == virtual &&
+                  ( "$mount" == /dev/shm || "$mount" == /dev/shm/* ) ]]; then continue; fi
+            if [[ "$other" != / && "$mount" == "$other/"* && "$other_class" != local ]]; then
+                class="$other_class"; break
+            fi
+        done
+        case "$class" in
+            network) remote=$((remote+1)); continue ;;
+            virtual) virtual=$((virtual+1)); continue ;;
+            unknown) unknown=$((unknown+1)); continue ;;
+        esac
+        expression=("$mount" -xdev)
+        # Explicit pruning also covers same-device binds and automount boundaries.
+        for other in "${points[@]}"; do
+            [[ "$other" != "$mount" && "$other" == "${mount%/}/"* ]] || continue
+            pattern="${other//\*/\\*}"; pattern="${pattern//\?/\\?}"; pattern="${pattern//\[/\\[}"
+            expression+=(-path "$pattern" -prune -o)
+        done
+        if counts="$(set -o pipefail; LC_ALL=C find "${expression[@]}" -name '.*' ! -name . ! -name .. \
+                \( -type f -o -type d -o -type l \) -exec /bin/sh -c '
+                    f=0; d=0; l=0
+                    for p do
+                        if [ -L "$p" ]; then l=$((l+1))
+                        elif [ -d "$p" ]; then d=$((d+1))
+                        elif [ -f "$p" ]; then f=$((f+1))
+                        else exit 1
+                        fi
+                    done
+                    printf "%s %s %s\n" "$f" "$d" "$l"
+                ' sh {} + 2>/dev/null | awk '{f+=$1; d+=$2; l+=$3} END {printf "%.0f %.0f %.0f",f,d,l}')"; then
+            scanned=$((scanned+1))
+        else
+            errors=$((errors+1))
+        fi
+        [[ "$counts" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]] || return 1
+        files=$((files+BASH_REMATCH[1])); dirs=$((dirs+BASH_REMATCH[2])); links=$((links+BASH_REMATCH[3]))
+    done
+    after="$(hidden_mount_table "$os")" && [[ "$before" == "$after" ]] || errors=$((errors+1))
+    printf '%s %s %s %s %s %s %s %s\n' "$scanned" "$remote" "$virtual" "$unknown" "$errors" "$files" "$dirs" "$links"
+}
+
+audit_local_hidden_files() {
+    local values rc os scanned remote virtual unknown errors files dirs links
+    diagnosis_result=MANUAL; status=수동진단
+    inspection_summary="마운트 목록과 접근 권한을 확인하고 로컬 파일시스템의 숨김 항목 용도를 검토하세요."
+    command_executed="현재 마운트 목록 전후 대조, 루트 및 각 로컬 마운트에서 find -xdev로 숨김 파일·디렉터리·링크 집계"
+    command_result="마운트 범위 또는 검색 결과 미확인. 네트워크·자동 마운트 및 가상 파일시스템은 점검 범위에서 제외합니다."
+    os="$(uname -s)" || return 0
+    if values="$(ciip_bounded_check 90 bash "$SCRIPT_DIR/lib/hidden_files.sh" "$os" 2>/dev/null)"; then
+        [[ "$values" =~ ^[0-9]+(\ [0-9]+){7}$ ]] || return 0
+        read -r scanned remote virtual unknown errors files dirs links <<< "$values"
+        command_result="검색 완료 로컬 마운트 ${scanned}개, 제외 네트워크·자동 ${remote}개, 제외 가상 ${virtual}개, 미분류 ${unknown}개, 검색·범위 오류 ${errors}개, 숨김 파일 ${files}개, 디렉터리 ${dirs}개, 링크 ${links}개"
+        if (( scanned && !(unknown || errors || files || dirs || links) )); then
+            diagnosis_result=GOOD; status=양호
+            inspection_summary="확인한 로컬 파일시스템 전체에서 숨김 파일·디렉터리·링크를 찾지 못했습니다."
+        fi
+    else
+        rc=$?
+        case "$rc" in 124|137) command_result+=" 검색 시간 제한 90초 초과." ;; esac
+    fi
+    return 0
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    set -o pipefail
+    hidden_inventory "$1"
+fi
