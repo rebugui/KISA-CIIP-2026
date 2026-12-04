@@ -34,28 +34,27 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check AutoAdminLogon registry value
+$commandExecuted = "Winlogon 레지스트리 키에서 AutoAdminLogon 조회"
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "AutoAdminLogon 값의 형식과 내용을 확인하십시오."
 try {
-    $autoAdminLogon = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoAdminLogon' -ErrorAction SilentlyContinue
-
-    if (-not $autoAdminLogon -or $autoAdminLogon.AutoAdminLogon -eq '0' -or $autoAdminLogon.AutoAdminLogon -eq '') {
+    $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction Stop
+    $value = $key.GetValue('AutoAdminLogon', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $commandOutput = "AutoAdminLogon 값 형식 또는 내용 확인 필요"
+    if ($null -eq $value -or ($value -is [string] -and $value -ceq '0')) {
         $finalResult = "GOOD"
-        $summary = "AutoAdminLogon 값이 없거나 0으로 설정됨 (자동 로그온 비활성화)"
         $status = "양호"
-    } else {
+        $summary = "AutoAdminLogon 값이 없거나 0으로 설정됨"
+        $commandOutput = if ($null -eq $value) { 'AutoAdminLogon 없음' } else { 'AutoAdminLogon=0' }
+    } elseif ($value -is [string] -and $value -ceq '1') {
         $finalResult = "VULNERABLE"
-        $summary = "AutoAdminLogon 값이 1로 설정됨 (자동 로그온 활성화 위험)"
         $status = "취약"
+        $summary = "AutoAdminLogon 값이 1로 설정됨"
+        $commandOutput = 'AutoAdminLogon=1'
     }
-
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoAdminLogon'"
-    $autoAdminLogonValue = if ($autoAdminLogon) { $autoAdminLogon.AutoAdminLogon } else { "없음" }
-    $commandOutput = "AutoAdminLogon=$autoAdminLogonValue"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -Name 'AutoAdminLogon'"
+    $summary = "Winlogon 키 조회 실패: 수동 확인 필요"
     $commandOutput = "진단 실패: $_"
 }
 
