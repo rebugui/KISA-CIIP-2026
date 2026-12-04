@@ -38,7 +38,8 @@ function inspect_aliases(    a,i,p,n,url,path,s,j,vh) {
     else for (n in aliases) print aliases[n]
 }
 function inspect_routes(    dest,groups,i,p,n,backend,j,rules,kind,s,rule,route,endpoint,k) {
-    listeners(1); dest=SUBSEP "destination"; collection(dest,"{")
+    listeners(1); dest=SUBSEP "destination"; s=SUBSEP "service"
+    if (typ[dest]!="{" || typ[s]!="{") fail()
     dest=dest SUBSEP "reverse_proxy"; collection(dest,"{")
     groups=dest SUBSEP "reverse_proxy_group"; collection(groups,"[")
     for (i=1;i<=count[groups];i++) {
@@ -46,7 +47,6 @@ function inspect_routes(    dest,groups,i,p,n,backend,j,rules,kind,s,rule,route,
         backend=p SUBSEP "reverse_proxy_server"; if (typ[backend]!="[") fail()
         backends[n]=backend
     }
-    s=SUBSEP "service"; collection(s,"{")
     for (k=1;k<=2;k++) {
         kind=(k==1?"uri":"ext"); rules=s SUBSEP kind
         if (!(rules in typ)) rules=SUBSEP kind
