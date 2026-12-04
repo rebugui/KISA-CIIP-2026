@@ -22,6 +22,38 @@ def jndi_name(element, prefix, keys):
     raise ValueError("data source identifier missing")
 
 
+def application_bindings(root, prefix, domain_names):
+    jdbc_prefixes = ("jdbc/", "/jdbc/", "java:comp/env/jdbc/")
+    records = set()
+    incomplete = False
+    for reference in root:
+        name = reference.tag.rsplit("}", 1)[-1]
+        if name not in ("res-ref", "res-env-ref"):
+            continue
+        try:
+            if reference.tag != prefix + name:
+                raise ValueError("unexpected resource reference namespace")
+            bindings = list(matching_children(reference, prefix, "jndi-info"))
+            if not bindings:
+                raise ValueError("resource binding missing")
+        except ValueError:
+            incomplete = True
+            continue
+        for binding in bindings:
+            try:
+                logical = identifier(binding, prefix, "ref-name")
+                export = identifier(binding, prefix, "export-name")
+                if not (logical or export):
+                    raise ValueError("resource binding has no identifier")
+                if logical.startswith(jdbc_prefixes) or export.startswith(jdbc_prefixes) or export in domain_names:
+                    if not export:
+                        raise ValueError("data source export name missing")
+                    records.add(export)
+            except ValueError:
+                incomplete = True
+    return records, incomplete
+
+
 def inspect_descriptor(root, root_name, domain_names):
     prefix = root.tag[:-len(root_name)]
     records = []
@@ -36,25 +68,13 @@ def inspect_descriptor(root, root_name, domain_names):
                 records.extend(jndi_name(entry, prefix, identifiers) for entry in definitions)
             elif len(source) or (source.text or "").strip() or source.tag != prefix + "data-source":
                 records.append(jndi_name(source, prefix, identifiers))
-    if root_name == "jeus-web-dd":
-        jdbc_prefixes = ("jdbc/", "/jdbc/", "java:comp/env/jdbc/")
-        for reference in matching_children(root, prefix, "res-ref", "res-env-ref"):
-            bindings = list(matching_children(reference, prefix, "jndi-info"))
-            if not bindings:
-                raise ValueError("resource binding missing")
-            for ref in bindings:
-                logical = identifier(ref, prefix, "ref-name")
-                export = identifier(ref, prefix, "export-name")
-                if not (logical or export):
-                    raise ValueError("resource binding has no identifier")
-                if logical.startswith(jdbc_prefixes) or export.startswith(jdbc_prefixes) or export in domain_names:
-                    if not export:
-                        raise ValueError("data source export name missing")
-                    records.append(export)
     distinct = set(records)
     if root_name == "domain" and len(distinct) != len(records):
         raise ValueError("duplicate data source definitions")
-    return distinct
+    if root_name == "jeus-web-dd":
+        bindings, incomplete = application_bindings(root, prefix, domain_names)
+        return distinct | bindings, incomplete
+    return distinct, False
 
 
 def inspect(policy, domain, applications):
@@ -75,10 +95,11 @@ def inspect(policy, domain, applications):
                 raise ValueError("unexpected JEUS descriptor")
             unsafe = bool(mode & 0o7177)
             exposed += unsafe and root_name == "domain"
-            records = inspect_descriptor(root, root_name, domain_names)
+            records, partial = inspect_descriptor(root, root_name, domain_names)
             if root_name == "domain":
                 domain_names = records
-            checked += 1
+            checked += not partial
+            incomplete += partial
             exposed += unsafe and root_name != "domain" and bool(records)
             if approved is not None:
                 excess += len(records - approved)

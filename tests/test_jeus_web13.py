@@ -49,6 +49,23 @@ class JeusDataSourceTests(unittest.TestCase):
                     output = subprocess.check_output([sys.executable, CHECK, policy, domain, app], text=True)
                     self.assertEqual(output.split()[0], "MANUAL")
 
+    def test_unresolved_reference_does_not_hide_independent_exposure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            domain, app, policy = (root / name for name in ("domain.xml", "jeus-web-dd.xml", "approved"))
+            domain.write_text("<domain/>")
+            domain.chmod(0o600)
+            valid = "<res-ref><jndi-info><export-name>jdbc/sales</export-name></jndi-info></res-ref>"
+            for bindings in (valid + "<res-ref/>", "<res-ref/>" + valid):
+                app.write_text(f"<jeus-web-dd>{bindings}</jeus-web-dd>")
+                for mode, approvals, expected in ((0o644, "jdbc/sales", "VULNERABLE 1 1 0 1"),
+                                                  (0o600, "", "VULNERABLE 1 0 1 1")):
+                    with self.subTest(mode=mode, bindings=bindings):
+                        policy.write_text(approvals)
+                        app.chmod(mode)
+                        output = subprocess.check_output([sys.executable, CHECK, policy, domain, app], text=True)
+                        self.assertEqual(output.strip(), expected)
+
     def test_distinct_definitions_cannot_share_one_export_name(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
