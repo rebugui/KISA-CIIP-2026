@@ -157,6 +157,10 @@ $env:CIIP_IIS_RESPONSE_HEADERS = ConvertTo-Json -InputObject @('C:\evidence\site
 .\03.웹서버_IIS_run_all.ps1
 # 여러 바인딩의 증적을 대조하려면 항목 스크립트에 파일 배열을 전달합니다.
 .\WEB16_check.ps1 -HeaderPath @('C:\evidence\site-a.headers', 'C:\evidence\site-b.headers')
+# WEB-26은 기본적으로 서버 전체의 로그 경로와 파일 권한을 검사합니다.
+# 특정 사이트를 재점검할 때는 사이트 이름을 지정합니다.
+.\WEB26_check.ps1 -SiteName 'Default Web Site'
+
 # WEB-12는 IIS 사이트와 가상 디렉터리 경로를 자동 조회합니다.
 # 자동 조회가 불가능하면 IIS 관리자에서 확인한 실제 경로를 직접 전달합니다.
 .\WEB12_check.ps1 -PhysicalRoot @('C:\inetpub\wwwroot', 'D:\sites\assets')

@@ -31,6 +31,7 @@ $SEVERITY = "중"
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
 . (Join-Path $PSScriptRoot 'lib/iis-log.ps1')
+$script:CiipReportTarget = if ($SiteName) { 'iis:site:' + $SiteName.ToLowerInvariant() } else { 'iis:server' }
 $scope = Get-IisConfiguredLogScope $SiteName
 $state = Measure-IisLogPermissions $scope
 $finalResult = $state.Verdict
