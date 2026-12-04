@@ -3,6 +3,7 @@ DBMS_PRODUCT=CUBRID
 DBMS_TARGET_VAR=CIIP_CUBRID_EVIDENCE_TARGET
 DBMS_TARGET_PATTERN='^[A-Za-z0-9_][A-Za-z0-9_.-]*(@[A-Za-z0-9_.-]+)?$'
 source "$SCRIPT_DIR/lib/dbms_review.sh" || return 1
+source "$SCRIPT_DIR/lib/bounded_check.sh" || return 1
 
 collect_account_evidence() (
 umask 077
@@ -299,13 +300,11 @@ dbms_auto_catalog() (
     case "$DBMS_TARGET" in *@*) [[ "$DBMS_TARGET" == *@localhost || "$DBMS_TARGET" == *@127.0.0.1 ]] || return 0 ;; esac
     command -v csql >/dev/null || return 0
     : > "$directory/tried-csql"
-    set -m
-    (set +m; ulimit -f 16384; collect_account_evidence "$DBMS_TARGET" "$account") </dev/null > "$directory/csql-output" 2>/dev/null &
-    local child=$! timer status=0
-    (set +m; sleep 30 && kill -KILL -- "-$child" 2>/dev/null) &
-    timer=$!
-    wait "$child" 2>/dev/null || status=$?
-    kill -- "-$timer" 2>/dev/null || :
-    wait "$timer" 2>/dev/null || :
-    if (( status == 0 )); then mv "$directory/csql-output" "$directory/ACCOUNT_EVIDENCE"; fi
+    ulimit -f 16384 || return 1
+    if ciip_bounded_check 30 bash "$SCRIPT_DIR/D01_check.sh" --collect-account-evidence \
+        "$DBMS_TARGET" "$account" </dev/null > "$directory/csql-output" 2>/dev/null; then
+        mv "$directory/csql-output" "$directory/ACCOUNT_EVIDENCE"
+    else
+        rm -f -- "$directory/csql-output"
+    fi
 )

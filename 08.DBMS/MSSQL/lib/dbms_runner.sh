@@ -1,16 +1,10 @@
 #!/bin/bash
 # Aggregate the product roster and review missing evidence after automatic checks.
+source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
+
 run_bounded_check() (
     cd "$SCRIPT_DIR" || exit 1
-    set -m
-    env DBMS_RUNALL_MODE=1 bash "$@" &
-    local child=$! limit status=0
-    ( set +m; sleep 30 && kill -KILL -- "-$child" 2>/dev/null ) &
-    limit=$!
-    wait "$child" || status=$?
-    kill -- "-$limit" 2>/dev/null || :
-    wait "$limit" 2>/dev/null || :
-    return "$status"
+    ciip_bounded_check 30 env "DBMS_RUNALL_MODE=1" bash "$@"
 )
 
 
@@ -285,7 +279,7 @@ for id in "${items[@]}"; do
     else
         status=$?
         reason="exit status $status"
-        [[ "$status" != 137 ]] || reason="timed out"
+        [[ "$status" != 137 && "$status" != 124 ]] || reason="timed out"
     fi
     if [[ -n "$reason" ]]; then
         printf '%s ERROR %s\n' "$id" "$reason" >&2

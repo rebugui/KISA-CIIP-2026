@@ -41,6 +41,7 @@ dbms_apply_input() {
                 printf -v "$var" '%s' "$2/$field"
             fi
             export "$var"
+            if declare -F dbms_record_approval >/dev/null; then dbms_record_approval "$field"; fi
         fi
     done
 }

@@ -94,4 +94,7 @@ diagnose() {
     verify_result_saved "$ITEM_ID"
 }
 
+source "$SCRIPT_DIR/lib/local_host.sh" || exit 1
+catalog_require_server_host "${DB_HOST:-localhost}" "주요 파일 및 상위 디렉터리의 소유자·권한과 ACL"
+
 diagnose "$@"

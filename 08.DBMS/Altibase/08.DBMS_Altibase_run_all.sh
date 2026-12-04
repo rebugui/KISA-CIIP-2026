@@ -8,17 +8,11 @@ altibase_target || exit 1
 platform=Altibase
 items=(D-01 D-02 D-03 D-04 D-05 D-06 D-07 D-09 D-10 D-11 D-17 D-18 D-20 D-21 D-25 D-26)
 
+source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
+
 run_bounded_check() (
     cd "$SCRIPT_DIR" || exit 1
-    set -m
-    env DBMS_RUNALL_MODE=1 bash "$@" &
-    local child=$! limit status=0
-    ( set +m; sleep 30 && kill -KILL -- "-$child" 2>/dev/null ) &
-    limit=$!
-    wait "$child" || status=$?
-    kill -- "-$limit" 2>/dev/null || :
-    wait "$limit" 2>/dev/null || :
-    return "$status"
+    ciip_bounded_check 30 env "DBMS_RUNALL_MODE=1" bash "$@"
 )
 
 
@@ -301,7 +295,7 @@ for id in "${items[@]}"; do
     else
         status=$?
         reason="exit status $status"
-        [[ "$status" != 137 ]] || reason="timed out"
+        [[ "$status" != 137 && "$status" != 124 ]] || reason="timed out"
     fi
     if [[ -n "$reason" ]]; then
         if (( errors )); then printf ',\n' >> "$workspace/errors"; fi
