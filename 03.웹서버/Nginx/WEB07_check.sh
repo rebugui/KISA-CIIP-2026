@@ -31,6 +31,17 @@ GUIDELINE_CRITERIA_GOOD="기본으로 생성되는 불필요한 파일 및 디�
 GUIDELINE_CRITERIA_BAD="기본으로 생성되는 불필요한 파일 및 디렉터리가 존재하는 경우"
 GUIDELINE_REMEDIATION="불필요한 파일 및 디렉터리를 제거하도록 설정"
 
+# A filesystem reader may follow a link that the active nginx worker cannot serve.
+path_has_symlink() {
+    local path="$1"
+    while [[ "$path" == /* && "$path" != / ]]; do
+        path="${path%/}"
+        [[ ! -L "$path" ]] || return 0
+        path="${path%/*}"
+    done
+    return 1
+}
+
 is_nginx_welcome_page() {
     local path="$1"
     [[ -f "$path" && -r "$path" ]] &&
@@ -47,9 +58,14 @@ diagnose() {
     if config="$(scan_nginx_config document_paths)"; then
         while IFS=$'\t' read -r kind root; do
             [[ -n "$root" ]] || continue
-            if [[ "$kind" == alias && "$root" == /* && "$root" != *'$'* && -f "$root" ]]; then
+            if [[ "$root" != /* || "$root" == / || "$root" == *'$'* ||
+                  "$root" =~ [[:cntrl:]] ]] || path_has_symlink "$root"; then
+                review=$((review + 1))
+                continue
+            fi
+            if [[ "$kind" == alias && -f "$root" ]]; then
                 checked=$((checked + 1))
-                if [[ ! -L "$root" ]] && is_nginx_welcome_page "$root"; then
+                if is_nginx_welcome_page "$root"; then
                     default_pages=$((default_pages + 1))
                 else
                     review=$((review + 1))
@@ -60,21 +76,20 @@ diagnose() {
         done <<< "$config"
     fi
     for root in ${roots[@]+"${roots[@]}"}; do
-        if [[ "$root" != /* || "$root" == / || "$root" =~ [[:cntrl:]] ||
-              ! -d "$root" || ! -r "$root" || ! -x "$root" ]]; then
+        if [[ ! -d "$root" || ! -r "$root" || ! -x "$root" ]]; then
             review=$((review + 1))
             continue
         fi
         checked=$((checked + 1))
         for filename in index.html index.nginx-debian.html; do
             index="$root/$filename"
-            if is_nginx_welcome_page "$index"; then
+            if [[ ! -L "$index" ]] && is_nginx_welcome_page "$index"; then
                 default_pages=$((default_pages + 1))
             elif [[ -L "$index" || ( -e "$index" && ! -r "$index" ) ]]; then
                 review=$((review + 1))
             fi
         done
-        if ! candidates="$(find -H "$root" \( -type l -o -name '*.bak' -o -name '*.old' -o -name '*.orig' -o -name '*.swp' -o -name '*.backup' \) -print 2>/dev/null)" ||
+        if ! candidates="$(find "$root" \( -type l -o -name '*.bak' -o -name '*.old' -o -name '*.orig' -o -name '*.swp' -o -name '*.backup' \) -print -quit 2>/dev/null)" ||
            [[ -n "$candidates" ]]; then
             review=$((review + 1))
         fi
@@ -84,8 +99,8 @@ diagnose() {
     if (( default_pages )); then
         result="VULNERABLE" status="취약"
         summary="웹 서비스 경로에서 Nginx 기본 시작 페이지를 확인했습니다."
-    elif (( checked )); then
-        summary="서비스 경로 목록과 백업 파일 또는 링크 후보의 용도를 확인하세요."
+    elif (( checked || review )); then
+        summary="서비스 경로의 백업 파일과 링크 후보를 검토하세요. 링크 대상은 Nginx 작업자의 권한, disable_symlinks 설정 및 실제 응답으로 확인하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "local nginx configuration and document root files" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
