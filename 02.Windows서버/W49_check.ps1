@@ -33,55 +33,63 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check remote shutdown privilege
+$commandExecuted = 'Win32_ComputerSystem.PartOfDomain; secedit /export /areas USER_RIGHTS'
+$tempFile = Join-Path $env:TEMP ("ciip-w49-" + [guid]::NewGuid() + ".inf")
 try {
-    $tempFile = Join-Path $env:TEMP "secedit_w49.tmp"
-
-    # Export security policy to temp file
-    $null = secedit /export /cfg $tempFile 2>&1
-
-    $content = Get-Content $tempFile -ErrorAction Stop
-    $remoteShutdown = 0
-
-    # Parse SeRemoteShutdownPrivilege
-    if ($content -match 'SeRemoteShutdownPrivilege\s*=\s*(.*)') {
-        $privilege = $matches[1].Trim()
-
-        # Check if only Administrators (S-1-5-32-544) have this privilege
-        # Format can be: *S-1-5-32-544 or S-1-5-32-544
-        if ($privilege -eq '*S-1-5-32-544' -or $privilege -eq 'S-1-5-32-544') {
-            $remoteShutdown = 1
+    $computer = if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
+        Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+    } else {
+        Get-WmiObject Win32_ComputerSystem -ErrorAction Stop
+    }
+    if ($computer.PartOfDomain -isnot [bool]) { throw '도메인 가입 여부 확인 필요' }
+    $exportArgs = @('/export', '/cfg', $tempFile, '/areas', 'USER_RIGHTS', '/quiet')
+    if ($computer.PartOfDomain) {
+        $exportArgs += '/mergedpolicy'
+        $commandExecuted += ' /mergedpolicy'
+    }
+    $null = & secedit @exportArgs
+    if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
+    $rows = @(Select-String -LiteralPath $tempFile -Pattern '^\s*SeRemoteShutdownPrivilege\s*=\s*(.*?)\s*$')
+    if ($rows.Count -ne 1) { throw '권한 할당 정책 행을 확인할 수 없습니다.' }
+    $assignment = $rows[0].Matches[0].Groups[1].Value
+    if (-not $assignment) { throw '권한 할당 목록이 비어 있습니다.' }
+    $unknown = $false
+    $other = $false
+    foreach ($principal in $assignment.Split(',')) {
+        $account = $principal.Trim()
+        try {
+            if ($account -match '^\*?(S-\d+(?:-\d+)+)$') {
+                $sid = New-Object System.Security.Principal.SecurityIdentifier($Matches[1])
+            } else {
+                $identity = New-Object System.Security.Principal.NTAccount($account)
+                $sid = $identity.Translate([System.Security.Principal.SecurityIdentifier])
+            }
+            if ($sid.Value -ne 'S-1-5-32-544') { $other = $true }
+        } catch {
+            $unknown = $true
         }
     }
-
-    $output = "SeRemoteShutdownPrivilege: $($matches[1])"
-
-    # Clean up temp file
-    Remove-Item $tempFile -ErrorAction SilentlyContinue
-
-    if ($remoteShutdown -eq 1) {
-        $finalResult = "GOOD"
-        $summary = "'원격시스템에서강제로시스템종료' 정책에 'Administrators'만 존재함"
-        $status = "양호"
+    $commandOutput = "SeRemoteShutdownPrivilege = $assignment"
+    if ($other) {
+        $finalResult = 'VULNERABLE'
+        $summary = 'Administrators 외 계정 또는 그룹에 원격 종료 권한이 있습니다.'
+        $status = '취약'
+    } elseif ($unknown) {
+        $finalResult = 'MANUAL'
+        $summary = '권한이 부여된 계정의 SID를 확인하십시오.'
+        $status = '수동진단'
     } else {
-        $finalResult = "VULNERABLE"
-        $summary = "'원격시스템에서강제로시스템종료' 정책에 'Administrators' 외 다른 계정 및 그룹이 존재함"
-        $status = "취약"
+        $finalResult = 'GOOD'
+        $summary = 'Administrators 그룹에만 원격 종료 권한이 있습니다.'
+        $status = '양호'
     }
-
-    $commandExecuted = "secedit /export 및 SeRemoteShutdownPrivilege 값 확인"
-    $commandOutput = $output
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "secedit /export 및 SeRemoteShutdownPrivilege 값 확인"
+    $finalResult = 'MANUAL'
+    $summary = '원격 종료 권한의 유효 정책을 확인하십시오.'
+    $status = '수동진단'
     $commandOutput = "진단 실패: $_"
-
-    # Clean up temp file if it exists
-    $tempFile = Join-Path $env:TEMP "secedit_w49.tmp"
-    Remove-Item $tempFile -ErrorAction SilentlyContinue
+} finally {
+    Remove-Item -LiteralPath $tempFile -ErrorAction SilentlyContinue
 }
 
 # 2. lib를 통한 결과 저장
