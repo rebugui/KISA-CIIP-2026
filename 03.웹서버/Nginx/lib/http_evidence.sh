@@ -204,6 +204,8 @@ web_http_body() {
 }
 
 web_index() (
+    local product="apache"
+    if [[ "${1:-}" == --tomcat ]]; then product=tomcat; shift; fi
     local marker="${1:-}" file tmp
     [[ "$marker" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo MANUAL; return; }
     shift
@@ -214,7 +216,7 @@ web_index() (
             web_http_body "$tmp/response" 200 "$tmp/body" || continue
         # Process plain HTML tags only. Embedded documents, scripts, comments
         # and quoted markup need a full HTML interpreter and human review.
-        if LC_ALL=C awk -v marker="$marker" '
+        if LC_ALL=C awk -v marker="$marker" -v product="$product" '
             { body = body $0 "\n"; if (length(body)>262144) { oversized=1; exit } }
             END {
                 lower = tolower(body)
@@ -225,12 +227,24 @@ web_index() (
                     tag = substr(body,RSTART,RLENGTH)
                     if (text ~ /[<>]/ || tag ~ /["=][^>]*[<>][^>]+>/) exit 1
                     if (title_open) {
-                        if (tolower(tag) != "</title>" || text !~ /^Index of \/[A-Za-z0-9._\/-]*$/) exit 1
-                        dir = substr(text,10); sub(/\/$/,"",dir); title_open=0
+                        if (tolower(tag) != "</title>") exit 1
+                        if (product=="tomcat") {
+                            gsub(/&#47;/,"/",text)
+                            if (text !~ /^Directory Listing For \[\/[A-Za-z0-9._\/-]*\]$/) exit 1
+                            dir=substr(text,24,length(text)-24)
+                        } else {
+                            if (text !~ /^Index of \/[A-Za-z0-9._\/-]*$/) exit 1
+                            dir=substr(text,10)
+                        }
+                        sub(/\/$/,"",dir); title_open=0
                     } else if (tolower(tag) == "<title>") { title_open=1; titles++ }
                     else if (tag ~ /^<a href="[^"<>]+">$/) {
                         path = substr(tag,10,length(tag)-11)
-                        if (path == marker || (titles==1 && path == dir "/" marker)) linked=1
+                        suffix=dir "/" marker
+                        if (path == marker || (titles==1 && path == suffix)) linked=1
+                        if (product=="tomcat" && titles==1 && path ~ /^\/[A-Za-z0-9._\/-]+$/ &&
+                            path !~ /\/\/|\/\.\.?\// && length(path)>length(suffix) &&
+                            substr(path,length(path)-length(suffix)+1)==suffix) linked=1
                     }
                     body = substr(body,RSTART+RLENGTH)
                 }
