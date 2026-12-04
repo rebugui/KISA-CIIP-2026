@@ -47,7 +47,9 @@ $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진과 프
 $command_result = ""
 $commandExecuted = "read-only SQL Server service and process owner SID inventory"
 
-if (!(Test-CiipMssqlLocalEvidenceTarget)) {
+$literalAddress = $null
+$isLiteralAddress = [Net.IPAddress]::TryParse($env:DB_HOST, [ref]$literalAddress)
+if (!(Test-CiipMssqlLocalEvidenceTarget) -and !$isLiteralAddress) {
     $diagnosis_result = 'MANUAL'
     $status = '수동진단'
     $inspection_summary = '대상 SQL Server의 Windows 호스트에서 이 항목을 실행하세요.'
@@ -58,6 +60,41 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
         $services = @(Get-CimInstance -ClassName Win32_Service -ErrorAction Stop | Where-Object {
             $_.State -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
         })
+        if ($env:DB_HOST -or $env:DB_PORT) {
+            $inspection_summary = '지정한 주소와 포트에서 수신하는 SQL Server 서비스의 PID와 실행 계정을 확인하세요.'
+            $commandExecuted = 'Get-NetTCPConnection Listen, Win32_Service, Win32_Process.GetOwnerSid'
+            $target = Get-CiipMssqlTarget
+            $addresses = if ($isLiteralAddress) { @($literalAddress) } else { @([Net.Dns]::GetHostAddresses($target.Name)) }
+            if (!$addresses.Count) { throw '대상 IP 미확인' }
+            $bindings = @(Get-NetTCPConnection -State Listen -LocalPort ([int]$target.Port) -ErrorAction Stop)
+            $owners = @(
+                foreach ($candidateAddress in $addresses) {
+                    $address = if ($candidateAddress.IsIPv4MappedToIPv6) { $candidateAddress.MapToIPv4() } else { $candidateAddress }
+                    if (![Net.IPAddress]::IsLoopback($address) -and
+                        !(Get-NetIPAddress -IPAddress $address.ToString() -ErrorAction Stop)) { throw '로컬 주소 미확인' }
+                    $ipv4 = $address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork
+                    $wildcard = if ($ipv4) { [Net.IPAddress]::Any } else { [Net.IPAddress]::IPv6Any }
+                    $matched = $false
+                    foreach ($binding in $bindings) {
+                        if ($binding.LocalPort -ne [int]$target.Port) { continue }
+                        $local = [Net.IPAddress]::Parse($binding.LocalAddress)
+                        if ($local.IsIPv4MappedToIPv6) { $local = $local.MapToIPv4() }
+                        if ($local.Equals($address) -or $local.Equals($wildcard)) {
+                            $matched = $true
+                            [uint32]$binding.OwningProcess
+                        } elseif ($ipv4 -and $local.Equals([Net.IPAddress]::IPv6Any)) {
+                            # Windows can also deliver IPv4 traffic to a dual-stack listener.
+                            [uint32]$binding.OwningProcess
+                        }
+                    }
+                    if (!$matched) { throw '대상 주소에 대응하는 수신 포트를 확인할 수 없습니다.' }
+                }
+            )
+            $unique = @($owners | Sort-Object -Unique)
+            if ($unique.Count -ne 1 -or !$unique[0]) { throw '리스너 소유 PID 미확인' }
+            $services = @($services | Where-Object { $_.ProcessId -eq $unique[0] })
+            if ($services.Count -ne 1) { throw '리스너와 일치하는 SQL Server 서비스를 확인할 수 없습니다.' }
+        }
         if ($services.Count -gt 0) {
             $checked = $system = 0
             foreach ($service in $services) {
@@ -92,7 +129,9 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
         }
     }
     catch {
-        $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진을 조회할 수 없습니다."
+        if (!$env:DB_HOST -and !$env:DB_PORT) {
+            $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진을 조회할 수 없습니다."
+        }
     }
 }
 

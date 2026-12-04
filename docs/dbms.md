@@ -224,6 +224,8 @@ sqlcmd -S tcp:db01,1433 -d Accounts -E -b -h -1 -W -w 65535 -i d18.sql -o d18.tx
 
 화면에 파일 절대경로를 입력하거나 전체 결과를 붙여 넣고 마침표 한 줄로 마칩니다. 기관 승인 자료는 화면에 표시된 대상과 자료명 표지 두 줄을 포함한 파일로 제출합니다. `run_all.ps1`은 자동 조회를 먼저 마치고 부족한 자료를 요청합니다. D-02·06의 로그인 목록은 한 번만 제출합니다. 선택한 대상이 원격이면 D-07·13·14의 Windows 서비스·ODBC·ACL은 대상 호스트에서 따로 점검합니다.
 
+Windows PowerShell D-07에서 `DB_HOST` 또는 `DB_PORT`를 지정하면 해당 TCP 리스너의 PID를 실행 중인 SQL Server 서비스 및 `sqlservr.exe`의 PID와 대조합니다. 이름이 여러 주소로 해석되면 모든 주소에서 같은 서비스를 확인해야 합니다. LocalSystem으로 실행되는 엔진은 취약으로 판정합니다. 다른 계정은 관리자 그룹 소속과 실제 권한을 별도로 확인하세요. 엔진이나 리스너 소유자를 확인할 수 없으면 수동진단입니다. [Get-NetTCPConnection](https://learn.microsoft.com/en-us/powershell/module/nettcpip/get-nettcpconnection)
+
 SQL Server 연결에는 클라이언트가 검증할 수 있는 서버 인증서를 사용합니다. 자체 서명 인증서를 사용하는 격리 로컬 시험에서만 `CIIP_MSSQL_TRUST_SERVER_CERT=1`을 지정하면 스크립트가 `sqlcmd -C`를 사용합니다. 연결 상태는 같은 옵션의 `sqlcmd`에서 `SELECT ORIGINAL_LOGIN();`으로 먼저 확인합니다.
 
 - `D-14`에는 대상 Linux 호스트에서 확인한 주요 파일과 디렉터리의 절대 경로를 전달합니다. Windows 파일 및 레지스트리 ACL은 대상 호스트에서 확인합니다.
