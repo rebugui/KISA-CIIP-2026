@@ -69,10 +69,11 @@ process_item_json() {
             fail()
         }
         # Validate structural and typed verdict fields before retaining the original JSON.
-        function json_value(depth, field,    ch, key, scalar, group, closing, k, keys) {
+        function json_value(depth, field,    ch, key, scalar, group, closing, k, keys, start) {
             space()
             if (depth > 128) fail()
             ch = substr(input, pos, 1)
+            if (depth == 1 && field == "operator_statement" && ch != "\"") fail()
             if (ch == "{" || ch == "[") {
                 group = ch == "{"
                 closing = group ? "}" : "]"
@@ -104,7 +105,12 @@ process_item_json() {
                 return
             }
             if (ch == "\"") {
+                start = pos
                 scalar = string()
+                if (depth == 1 && field == "operator_statement") {
+                    statement_start = start
+                    statement_end = pos - 1
+                }
                 if (depth == 2 && field == "inspection.summary") summary = scalar
                 if (depth == 1 && field == "item_id") actual_id = scalar
                 if (depth == 1 && field == "final_result") verdict = scalar
@@ -125,9 +131,10 @@ process_item_json() {
         { input = input $0 "\n" }
         END {
             pos = 1
-            if (operation == "record") {
+            if (operation == "record" || operation == "statement") {
                 space()
                 if (substr(input, pos, 1) != "{") fail()
+                opening = pos
                 json_value(0, "")
                 space()
                 if (pos <= length(input)) fail()
@@ -136,6 +143,20 @@ process_item_json() {
                 expected["MANUAL"] = "수동진단"; expected["N/A"] = "N/A"
                 if (!(verdict in expected)) exit 3
                 if (status != expected[verdict]) exit 4
+                if (operation == "statement") {
+                    if (verdict != "MANUAL") fail()
+                    file = ENVIRON["CIIP_ARGV_DIR"] "/statement.json"
+                    if ((getline statement < file) != 1) fail()
+                    close(file)
+                    if (statement_start) {
+                        previous = substr(input, statement_start+1, statement_end-statement_start-1)
+                        if (length(previous)) statement = previous "\\n" statement
+                        printf "%s%s%s", substr(input,1,statement_start), statement, substr(input,statement_end)
+                    } else {
+                        printf "%s\"operator_statement\":\"%s\",%s", substr(input,1,opening), statement, substr(input,opening+1)
+                    }
+                    exit
+                }
                 print verdict > (ENVIRON["CIIP_ARGV_DIR"] "/verdict")
                 print summary > (ENVIRON["CIIP_ARGV_DIR"] "/detail")
                 exit
@@ -234,7 +255,9 @@ for id in "${items[@]}"; do
             if [[ "$verdict" == MANUAL && ! -f "$workspace/eof" ]]; then
                 ciip_read_statement "[$id] $(cat "$workspace/detail")"
                 if [[ -n "$CIIP_STATEMENT" ]]; then
-                    CIIP_BATCH_STATEMENT="$CIIP_STATEMENT" run_item "$id" > "$workspace/output" || exit 1
+                    escape_json_string "$CIIP_STATEMENT" > "$workspace/statement.json"
+                    process_item_json statement "$workspace/output" "$workspace" "$id" > "$workspace/annotated" || exit 1
+                    mv "$workspace/annotated" "$workspace/output"
                     printf '%s 담당자 진술: %s\n' "$id" "$CIIP_STATEMENT" >> "$workspace/summary"
                 fi
                 (( ! CIIP_INPUT_ENDED )) || : > "$workspace/eof"
