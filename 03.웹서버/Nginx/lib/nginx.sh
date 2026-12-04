@@ -22,13 +22,16 @@ diagnose_nginx_feature() {
     if [[ -n "$config_path" && ( "$config_path" != /* || ! -f "$config_path" || ! -r "$config_path" ) ]]; then
         summary="CIIP_NGINX_CONFIG에 Nginx 서비스가 사용하는 읽을 수 있는 설정 파일의 절대 경로를 지정하세요."
     elif counts="$(scan_nginx_config "$directive")"; then
-        if [[ "$directive" != disable_symlinks && "$counts" != NO_HTTP_SERVER ]]; then
+        if [[ "$directive" != disable_symlinks && "$counts" != NO_HTTP_SERVER && "$counts" != LISTING_SCOPE_UNKNOWN ]]; then
             read -r enabled disabled partial <<< "$counts"
             evidence="$directive 활성화 ${enabled}건, 비활성화 ${disabled}건"
         fi
         if [[ "$counts" == NO_HTTP_SERVER ]]; then
             summary="점검 대상 HTTP 가상 서버를 설정에서 식별할 수 없습니다. 실제 서비스의 구성 파일과 리스너를 확인하세요."
             evidence="nginx -T에서 점검 대상 HTTP server 블록을 확인하지 못했습니다."
+        elif [[ "$counts" == LISTING_SCOPE_UNKNOWN ]]; then
+            summary="디렉터리 목록 설정이 범위별로 다릅니다. 대상 경로에 적용된 설정과 실제 디렉터리 응답을 확인하세요."
+            evidence="nginx -T에서 autoindex on과 off를 모두 확인했습니다."
         elif [[ "$directive" == disable_symlinks ]]; then
             read -r result enabled disabled partial <<< "$counts"
             evidence="링크 허용 설정 ${enabled}건, 전면 차단 지시자 ${disabled}건, 범위 제한 ${partial}건"
@@ -80,7 +83,11 @@ diagnose_nginx_feature() {
             esac
         else
             result="GOOD" status="양호"
-            summary="읽어들인 Nginx 구성에서 $directive 지시자로 기능을 활성화한 설정이 없습니다. 기본값은 off입니다."
+            if [[ "$directive" == autoindex ]]; then
+                summary="확인한 HTTP 서비스 구성에서 디렉터리 목록 표시가 비활성화되어 있습니다."
+            else
+                summary="읽어들인 Nginx 구성에서 $directive 지시자로 기능을 활성화한 설정이 없습니다. 기본값은 off입니다."
+            fi
         fi
     fi
 

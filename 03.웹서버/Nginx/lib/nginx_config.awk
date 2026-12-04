@@ -9,6 +9,10 @@ function statement(boundary,    name,value,i,key,active) {
     name=words[1]; value=tolower(words[2])
     if (boundary=="}") {
         if (n || depth<=0) fail()
+        if (scope=="autoindex" && depth==2 && block[1]=="http" && block[2]=="server") {
+            listing_servers[listing_local]++
+            listing_local=""
+        }
         if (scope=="http_tls" && tls_server_depth && depth==tls_server_depth) {
             tls_servers++
             if (!server_tls) servers_without_tls++
@@ -29,6 +33,7 @@ function statement(boundary,    name,value,i,key,active) {
         if (name=="stream" || name=="mail") ambiguous=1
     } else {
         if (!n) fail()
+        if (scope=="autoindex" && name=="include") listing_include=1
         if (name ~ /^(fastcgi_pass|scgi_pass|uwsgi_pass|cgi_pass|proxy_pass|grpc_pass)$/) backends++
         if (scope=="document_paths" || scope=="document_roots") {
             if (name=="root" || (scope=="document_paths" && name=="alias")) {
@@ -59,6 +64,12 @@ function statement(boundary,    name,value,i,key,active) {
             } else if (scope=="proxy_pass" || scope=="alias" || scope=="cgi_gateway") {
                 if (n!=2) fail()
                 enabled++
+            } else if (scope=="autoindex") {
+                if (n!=2 || value !~ /^(on|off)$/) fail()
+                if (value=="on") enabled++; else disabled++
+                if (depth==1 && block[1]=="http") listing_global=value
+                else if (depth==2 && block[1]=="http" && block[2]=="server") listing_local=value
+                else listing_other=1
             } else if (n==2 && value=="off") disabled++
             else if (scope=="dav_methods") {
                 if (n<2) fail()
@@ -96,6 +107,14 @@ END {
     if (failed || !NR || depth || in_word || n || quote || escaped) exit 1
     if (scope ~ /^(autoindex|cgi_gateway|proxy_pass|disable_symlinks|alias|dav_methods|ssi)$/ &&
         !(http && (direct_http_server || (included_server && !ambiguous)))) print "NO_HTTP_SERVER"
+    else if (scope=="autoindex" && enabled && disabled) {
+        if (listing_include || listing_other || ambiguous) print "LISTING_SCOPE_UNKNOWN"
+        else {
+            # A server without its own directive inherits the final http setting.
+            listing_servers[(listing_global=="on" ? "on" : "off")]+=listing_servers[""]
+            print listing_servers["on"]+0, listing_servers["off"]+0, backends+0
+        }
+    }
     else if (scope=="document_paths" || scope=="document_roots") { for (key in paths) print key }
     else if (scope=="http_tls") print enabled+0, (!http || !tls_servers || (enabled && (ambiguous || servers_without_tls))) ? 1 : 0
     else if (scope=="disable_symlinks") {
