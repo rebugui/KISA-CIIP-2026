@@ -37,6 +37,22 @@ GUIDELINE_REMEDIATION="웹 서비스 내 SSL/TLS 활성화 설정"
 host="${CIIP_HTTPS_HOST:-${CIIP_HTTP_HOST:-}}"
 port="${CIIP_HTTPS_PORT:-443}"
 loopback="${CIIP_HTTP_LOOPBACK:-127.0.0.1}"
+command="local TLS handshake and plain HTTP confirmation"
+CIIP_REPORT_INSTANCE="apache-tls:unselected"
+if [[ -n "$host" ]]; then
+    # A virtual host can serve different protocols on different local listeners.
+    if [[ ( "$host" =~ ^[A-Za-z0-9][A-Za-z0-9.-]{0,252}$ || "$host" =~ ^\[[0-9A-Fa-f:]+\]$ ||
+            ( "$host" == *:* && "$host" =~ ^[0-9A-Fa-f:]+$ ) ) &&
+          "$port" =~ ^[1-9][0-9]{0,4}$ && ( "$loopback" == ::1 || "$loopback" =~ ^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ) ]]; then
+        report_host=$(printf '%s' "$host" | LC_ALL=C tr 'A-Z' 'a-z')
+        if [[ "$report_host" == *:* && "$report_host" != \[* ]]; then report_host="[$report_host]"; fi
+        CIIP_REPORT_INSTANCE="https://${report_host}:${port} via ${loopback}"
+        command+=" ($CIIP_REPORT_INSTANCE)"
+    else
+        CIIP_REPORT_INSTANCE="apache-tls:invalid"
+        CIIP_HISTORY_UNSCOPED=1
+    fi
+fi
 result="MANUAL"
 status="수동진단"
 summary="로컬 HTTPS 가상 호스트와 리스너를 지정하고 TLS 적용 여부를 확인하세요."
@@ -55,7 +71,7 @@ if [[ -n "$host" ]] &&
     esac
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "local TLS handshake and plain HTTP confirmation" "$GUIDELINE_PURPOSE" \
+    "$command" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
     "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"
