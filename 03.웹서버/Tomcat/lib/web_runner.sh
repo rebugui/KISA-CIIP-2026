@@ -1,17 +1,11 @@
 #!/bin/bash
 # 웹서버 점검의 인자 전달, 진술 입력, 전수 보고서 생성.
 
+source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
+
 run_bounded_check() (
     cd "$SCRIPT_DIR" || exit 1
-    set -m
-    env "$mode=1" bash "$@" &
-    local child=$! limit status=0
-    ( set +m; sleep 30 && kill -KILL -- "-$child" 2>/dev/null ) &
-    limit=$!
-    wait "$child" || status=$?
-    kill -- "-$limit" 2>/dev/null || :
-    wait "$limit" 2>/dev/null || :
-    return "$status"
+    ciip_bounded_check 30 env "$mode=1" bash "$@"
 )
 
 run_single_check() {
