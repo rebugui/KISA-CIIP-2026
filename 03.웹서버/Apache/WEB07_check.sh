@@ -10,7 +10,7 @@
 # @Category    : Web Server
 # @Platform    : Apache
 # @Severity    : 상
-# @Title       : 불필요한파일제거
+# @Title       : 웹 서비스 경로 내 불필요한 파일 제거
 # @Description : 웹 서버 디렉터리 내의 불필요한 백업 파일, 샘플 파일, 테스트 파일 제거 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==========================================================================
@@ -23,7 +23,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 
 
 ITEM_ID="WEB-07"
-ITEM_NAME="불필요한파일제거"
+ITEM_NAME="웹 서비스 경로 내 불필요한 파일 제거"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="웹 서비스 설치 시 기본으로 생성되는 샘플, 매뉴얼 파일 등 서비스에 불필요한 파일을 제거하여 불필요한 공격 대상으로 이용되는 것을 방지하기 위함"

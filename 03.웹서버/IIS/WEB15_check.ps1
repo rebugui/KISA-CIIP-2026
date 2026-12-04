@@ -9,7 +9,7 @@
 # @Category    : Web Server
 # @Platform    : IIS (Windows Server)
 # @Severity    : 상
-# @Title       : 불필요한스크립트매핑제거
+# @Title       : 웹 서비스의 불필요한 스크립트 매핑 제거
 # @Description : 불필요한 스크립트 매핑(Handler Mappings), 특히 시스템 실행 파일(.exe, .dll, .bat, .cmd)에 대한 매핑을 제거하여 악의적인 스크립트 실행을 방지합니다. 불필요한 확장자 매핑은 공격자가 악성 스크립트를 업로드하여 실행할 수 있는 위험이 있습니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-15"
-$ITEM_NAME = "불필요한스크립트매핑제거"
+$ITEM_NAME = "웹 서비스의 불필요한 스크립트 매핑 제거"
 $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
@@ -90,7 +90,7 @@ try {
 
 # 가이드라인 변수
 $purpose = '웹 서비스에서 사용하지 않는 불필요 스크립트 매핑이 존재하는지 점검하여 잠재적 보안 위협을 방지하기 위함'
-$threat = '웹 서비스에서 불필요한 스크립트 매핑을 제거하지 않은 경우, 버퍼오버플로우(Buffer Overflow), 서비스 거부 공격(Denial of Service), 크로스 사이트 스크립팅(Cross-Site Scripting) 등의 공격 위험이 존재함'
+$threat = '웹 서비스에서 불필요한 스크립트 매핑을 제거하지 않은 경우, 버퍼오버플로우(Buffer Overflow), 서비스 거부 공격(Denial of Service), 크로스 사이트 스크립팅(Cross Site Scripting) 등의 공격 위험이 존재함'
 $criteria_good = '불필요한 스크립트 매핑이 존재하지 않는 경우'
 $criteria_bad = '불필요한 스크립트 매핑이 존재하는 경우'
 $remediation = '불필요한 스크립트 매핑 존재 여부 점검 및 제거 설정'
