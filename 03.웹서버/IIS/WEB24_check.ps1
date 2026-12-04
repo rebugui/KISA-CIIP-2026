@@ -9,7 +9,7 @@
 # @Category    : Web Server
 # @Platform    : IIS (Windows Server)
 # @Severity    : 중
-# @Title       : X-Frame-Options 헤더 설정
+# @Title       : 별도의 업로드 경로 사용 및 권한 설정
 # @Description : X-Frame-Options HTTP 헤더를 설정하여 Clickjacking 공격을 방지합니다. X-Frame-Options 헤더 미설정 시 공격자가 피해자 사이트를 iframe으로 로드하여 Clickjacking 공격이 가능합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
@@ -22,72 +22,57 @@ $LIB_DIR = Join-Path $SCRIPT_DIR "..\..\lib"
 . "${LIB_DIR}\result_manager.ps1"
 
 $ITEM_ID = "WEB-24"
-$ITEM_NAME = "X-Frame-Options 헤더 설정"
+$ITEM_NAME = "별도의 업로드 경로 사용 및 권한 설정"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+# Specify the effective paths for the application being inspected.
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "적용 중인 경로를 CIIP_IIS_UPLOAD_DIR 및 CIIP_IIS_DOCUMENT_ROOT에 지정하세요."
+$commandExecuted = "Get-Item and Get-Acl on the confirmed upload directory and document root"
+$commandOutput = ""
 try {
-    # IIS X-Frame-Options 헤더 확인
-    $sites = Get-Website
-    $sitesWithoutHeader = @()
-    $sitesWithHeader = @()
-
-    foreach ($site in $sites) {
-        $siteName = $site.Name
-        $path = $site.PhysicalPath
-
-        # web.config에서 customHeaders 확인
-        $webConfig = Join-Path $path "web.config"
-        $headerFound = $false
-
-        if (Test-Path $webConfig) {
-            [xml]$config = Get-Content $webConfig
-            $httpProtocol = $config.configuration.'system.webServer'.httpProtocol
-            if ($httpProtocol) {
-                foreach ($header in $httpProtocol.customHeaders.Collection) {
-                    if ($header.name -eq "X-Frame-Options") {
-                        $headerFound = $true
-                        $sitesWithHeader += "Site: $siteName, X-Frame-Options: $($header.value)"
-                        break
-                    }
-                }
+    $paths = foreach ($value in @($env:CIIP_IIS_UPLOAD_DIR, $env:CIIP_IIS_DOCUMENT_ROOT)) {
+        if ($value -notmatch '^[A-Za-z]:[\\/]') { throw '로컬 절대 경로 두 개가 필요합니다.' }
+        $dir = Get-Item -LiteralPath $value -Force -ErrorAction Stop
+        if ($dir -isnot [System.IO.DirectoryInfo]) { throw '디렉터리를 확인할 수 없습니다.' }
+        for ($parent = $dir; $parent; $parent = $parent.Parent) {
+            if ($parent.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+                throw '재분석 지점의 실제 대상과 웹 매핑을 확인하세요.'
             }
         }
-
-        # IIS 전체 설정 확인
-        if (-not $headerFound) {
-            $iisConfig = Get-WebConfiguration -Filter "/system.webServer/httpProtocol/customHeaders/add[@name='X-Frame-Options']" -Location $siteName -ErrorAction SilentlyContinue
-            if ($iisConfig) {
-                $headerFound = $true
-                $sitesWithHeader += "Site: $siteName, X-Frame-Options: $($iisConfig.value)"
-            }
-        }
-
-        if (-not $headerFound) {
-            $sitesWithoutHeader += "Site: $siteName, X-Frame-Options: Not configured"
-        }
+        $dir.FullName.TrimEnd('\') + '\'
     }
-
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter '/system.webServer/httpProtocol/customHeaders'"
-
-    if ($sitesWithoutHeader.Count -gt 0) {
+    $upload, $root = $paths
+    if ($upload.StartsWith($root, [StringComparison]::OrdinalIgnoreCase) -or
+        $root.StartsWith($upload, [StringComparison]::OrdinalIgnoreCase)) {
         $finalResult = "VULNERABLE"
-        $summary = "X-Frame-Options 헤더가 설정되지 않은 사이트가 있습니다: " + ($sitesWithoutHeader[0] + " 외 " + ($sitesWithoutHeader.Count - 1) + "개")
         $status = "취약"
-        $commandOutput = (($sitesWithHeader + $sitesWithoutHeader) -join "`n")
+        $summary = "업로드 경로와 문서 루트가 겹칩니다."
+        $commandOutput = "경로 분리 여부: 미분리"
     } else {
-        $finalResult = "GOOD"
-        $summary = "모든 웹사이트에 X-Frame-Options 헤더가 설정되어 있습니다. (보안 권고사항 준수)"
-        $status = "양호"
-        $commandOutput = $sitesWithHeader -join "`n"
+        $acl = Get-Acl -LiteralPath $upload -ErrorAction Stop
+        $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
+        $broad = @($rules | Where-Object {
+            $_.IdentityReference.Value -in @('S-1-1-0','S-1-5-11','S-1-5-32-545') -and
+            -not ($_.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)
+        })
+        $summary = "별도 경로의 웹 매핑과 그룹·거부 규칙을 포함한 일반 사용자의 유효 접근 권한을 확인하세요."
+        $commandOutput = "경로 분리 확인, Everyone·Authenticated Users·Users의 직접 적용 ACL 규칙 수: $($broad.Count)"
+        $allowsAccess = @($broad | Where-Object {
+            $_.AccessControlType -eq 'Allow' -and
+            ($_.FileSystemRights -band [Security.AccessControl.FileSystemRights]::ListDirectory)
+        })
+        $denials = @($rules | Where-Object { $_.AccessControlType -eq 'Deny' })
+        if ($allowsAccess.Count -gt 0 -and $denials.Count -eq 0) {
+            $finalResult = "VULNERABLE"
+            $status = "취약"
+            $summary = "일반 사용자 그룹에 업로드 디렉터리 목록 조회 권한이 부여되어 있습니다."
+        }
     }
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Website; Get-WebConfiguration -Filter '/system.webServer/httpProtocol/customHeaders'"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "경로 또는 ACL 확인 필요: $_"
 }
 
 # 2. lib를 통한 결과 저장
