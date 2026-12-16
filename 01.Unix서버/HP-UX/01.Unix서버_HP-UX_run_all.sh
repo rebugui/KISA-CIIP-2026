@@ -56,54 +56,23 @@ done
 run_single_check() {
     local item_id="$1"
     local script_file="${SCRIPT_DIR}/${item_id//-/}_check.sh"
-    local tmp_output=$(mktemp)
-
-    # 스크립트 파일 존재 확인
     if [ ! -f "$script_file" ]; then
         echo "[WARN] 스크립트 파일 없음: ${script_file}" >&2
         FAILED_ITEMS+=("$item_id")
-        rm -f "$tmp_output"
         return 1
     fi
 
-    # 진단 스크립트 실행 (출력 캡처)
-    local start_time=$(date +%s)
-    local exit_code=0
-
-    # run_all 모드 설정 후 스크립트 실행
-    export UNIX_RUNALL_MODE=1
-    bash "$script_file" < /dev/null > "$tmp_output" 2>&1 || exit_code=$?
-    unset UNIX_RUNALL_MODE
-
-    local end_time=$(date +%s)
-    local duration=$((end_time - start_time))
-
-    # 결과 JSON 파싱 (stdout 캡처에서 추출)
-    local json_output=""
-    local final_result=""
-    local summary=""
-    local item_name=""
-
-    # tmp_output에서 JSON 추출 (완전한 JSON 객체)
-    # 중괄호 깊이를 추적하여 완전한 JSON 추출
-    json_output=$(awk '
-    BEGIN { obj=0; brace=0; in_json=0 }
-    /^{/ {
-        if (brace == 0) {
-            obj = 1
-            in_json = 1
-        }
-        brace++
-    }
-    /^}/ {
-        brace--
-        if (brace == 0 && obj) {
-            print
-            exit
-        }
-    }
-    in_json { print }
-    ' "$tmp_output")
+    local exit_code=0 json_output="" final_result="" summary="" item_name=""
+    json_output=$(
+        set -o pipefail
+        export UNIX_RUNALL_MODE=1
+        bash "$script_file" </dev/null 2>&1 | awk '
+            done {next}
+            /^{/ {depth++}
+            depth {print}
+            depth && /^}/ {if (--depth == 0) done=1}
+        '
+    ) || exit_code=$?
 
     if [ "$exit_code" -eq 0 ]; then
         local reported_id
@@ -143,9 +112,6 @@ run_single_check() {
     if [ -n "${json_output}" ] && [ -n "${TXT_FILE:-}" ]; then
         append_runall_text_result "$json_output" "$TXT_FILE"
     fi
-
-    # 임시 파일 삭제
-    rm -f "$tmp_output"
 
     return $exit_code
 }
