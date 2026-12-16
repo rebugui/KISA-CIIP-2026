@@ -56,7 +56,7 @@ try {
         $evidence.Add("원격 대화형 로그온 수=$($active.Count)")
         if (!$active.Count) {
             $finalResult = 'N/A'
-            $status = '해당없음'
+            $status = 'N/A'
             $summary = '새 원격 데스크톱 연결을 허용하지 않으며 확인된 원격 대화형 로그온이 없습니다.'
         }
     } else {
