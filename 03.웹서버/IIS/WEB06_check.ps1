@@ -28,21 +28,32 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '사이트와 응용 프로그램의 Classic ASP 상위 경로 설정을 확인하고, 하위 경로별 재정의 및 다른 처리기의 접근 제한을 담당자와 대조하세요.'
+$commandExecuted = 'Get-Website; Get-WebApplication; Get-WebConfigurationProperty system.webServer/asp enableParentPaths'
+$evidence = [System.Collections.Generic.List[string]]::new()
 try {
-    # IIS 상위 디렉터리 접근 제한 확인 (normalized path)
-    $finalResult = "MANUAL"
-    $summary = "IIS는 기본적으로 상위 디렉터리 접근(..)을 차단합니다. 그러나 URL rewriting 등의 설정에 따라 다를 수 있으므로 수동 확인 필요."
-    $status = "수동진단"
-    $commandExecuted = "Get-WebConfiguration -Filter `"/system.webServer/rewrite`""
-    $commandOutput = "IIS는 기본적으로 .. 경로 차단. URL Rewrite 규칙 확인 필요."
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-WebConfiguration -Filter `"/system.webServer/rewrite`""
-    $commandOutput = "진단 실패: $_"
-}
+    Import-Module WebAdministration -ErrorAction Stop
+    foreach ($site in @(Get-Website -ErrorAction Stop)) {
+        $locations = @([string]$site.Name)
+        try {
+            foreach ($app in @(Get-WebApplication -Site $site.Name -ErrorAction Stop)) {
+                $locations += "$($site.Name)$($app.Path)"
+            }
+        } catch { $evidence.Add("$($site.Name) 응용 프로그램 목록 조회 실패") }
+        foreach ($location in $locations) {
+            $value = 'UNKNOWN'
+            try {
+                $property = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/asp' -Name enableParentPaths -ErrorAction Stop
+                if ($property.Value -is [bool]) { $value = [string]$property.Value }
+            } catch { }
+            $evidence.Add("$location enableParentPaths=$value")
+        }
+    }
+} catch { $evidence.Add('IIS 사이트 목록 또는 관리 모듈 조회 실패') }
+if (!$evidence.Count) { $evidence.Add('조회된 IIS 사이트 없음') }
+$commandOutput = $evidence -join "`n"
 
 # 2. lib를 통한 결과 저장
 $purpose = '상위 디렉터리 접근 제한 설정을 통해 비인가자의 특정 디렉터리에 대한 접근 및 열람을 제한하여 중요 파일 및 데이터를 보호하고,Unicode 버그 및 서비스 거부 공격 등을 방지하기 위함'
