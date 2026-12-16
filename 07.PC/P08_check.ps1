@@ -35,7 +35,7 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic using bcdedit
-# bcdedit의 OS Loader 식별자(identifier) 개수로 멀티부팅 여부 판단
+# BCD의 OS 파티션과 시스템 경로를 대조하고 연결된 Windows 복구 환경을 구분
 # 조회 권한 부족/실패 시 부트 항목 0개로 간주하지 않고 수동진단 처리
 $commandExecuted = 'bcdedit /enum osloader'
 $commandOutput = ""
@@ -52,23 +52,51 @@ try {
         $summary = "bcdedit 조회 실패 또는 권한 부족: 관리자 권한으로 멀티부팅 여부 수동 확인 필요"
         $status = "수동진단"
     } else {
-        $identifierLines = $bcdOutput -split "`r?`n" | Where-Object {
-            $_ -match '^\s*(identifier|식별자)\s+(\{current\}|\{default\}|\{[0-9a-fA-F-]+\})'
+        $targets = @{}
+        $identifiers = @{}
+        $linkedRecovery = @{}
+        $recoveryCandidates = @()
+        $ambiguous = $false
+        $blocks = $bcdOutput.Trim() -split '\r?\n[ \t]*\r?\n'
+        foreach ($block in $blocks) {
+            $fields = @{}
+            $lines = @($block -split '\r?\n')
+            if ($lines.Count -lt 3 -or $lines[1].Trim() -notmatch '^-+$') { $ambiguous = $true; continue }
+            foreach ($line in $lines[2..($lines.Count - 1)]) {
+                if ($line -notmatch '^\s*(\S+)\s+(.+?)\s*$') { continue }
+                $key = $matches[1]
+                $value = $matches[2]
+                if ($key -eq '식별자') { $key = 'identifier' }
+                if ($fields.ContainsKey($key)) { $ambiguous = $true }
+                $fields[$key] = $value
+            }
+            $id = [string]$fields.identifier
+            if ($id -notmatch '^\{(?:current|default|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\}$' -or $identifiers.ContainsKey($id)) {
+                $ambiguous = $true
+                continue
+            }
+            $identifiers[$id] = $true
+            if ($fields.osdevice -match '^partition=[a-z]:$' -and $fields.device -eq $fields.osdevice -and
+                $fields.systemroot -match '^\\[^\\:]+$' -and
+                $fields.path -in @(("$($fields.systemroot)\system32\winload.exe"), ("$($fields.systemroot)\system32\winload.efi")) -and !$fields.winpe) {
+                $targets["$($fields.osdevice)$($fields.systemroot)"] = $true
+                if ($fields.recoverysequence) { $linkedRecovery[$fields.recoverysequence] = $true }
+            } elseif ($fields.winpe -in @('Yes', '예') -and $fields.device -eq $fields.osdevice -and
+                $fields.osdevice -match '^ramdisk=\[[^\]]+\]\\Recovery\\WindowsRE\\Winre\.wim,\{[^}]+\}$') {
+                $recoveryCandidates += $id
+            } else {
+                $ambiguous = $true
+            }
         }
-        $actualBootEntries = @($identifierLines).Count
-
-        if ($actualBootEntries -eq 0) {
-            $finalResult = "MANUAL"
-            $summary = "bcdedit 조회는 성공했으나 OS Loader 항목을 확인하지 못함: 수동 확인 필요"
-            $status = "수동진단"
-        } elseif ($actualBootEntries -le 1) {
-            $finalResult = "GOOD"
-            $summary = "단일 부팅 구성 (OS Loader $actualBootEntries개)"
-            $status = "양호"
+        foreach ($id in $recoveryCandidates) {
+            if (!$linkedRecovery.ContainsKey($id)) { $ambiguous = $true }
+        }
+        $finalResult = "MANUAL"
+        $status = "수동진단"
+        if ($ambiguous -or !$targets.Count) {
+            $summary = "BCD 항목에서 Windows 부팅 대상과 복구 환경을 모두 식별할 수 없습니다. 디스크 구성과 설치 OS 목록을 확인하세요."
         } else {
-            $finalResult = "VULNERABLE"
-            $summary = "멀티 부팅 구성 감지 (OS Loader $actualBootEntries개)"
-            $status = "취약"
+            $summary = "BCD에서 Windows 부팅 대상 $($targets.Count)개와 연결된 복구 항목 $($recoveryCandidates.Count)개를 확인했습니다. 다른 부트 관리자 및 오래된 항목이 있는지 디스크 구성과 운영체제 설치 목록을 대조하세요."
         }
     }
 } catch {

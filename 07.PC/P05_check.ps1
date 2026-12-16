@@ -35,51 +35,33 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
-$commandExecuted = 'Get-Service | Where-Object { $_.Status -eq "Running" }'
+$commandExecuted = 'Get-Service -ErrorAction Stop'
 $commandOutput = ""
 try {
-    # KISA 가이드라인 기반 불필요한 서비스 목록 (17개)
-    $unnecessaryServices = @(
-        "TlntSvr",           # Telnet
-        "MSFTPSVC",          # FTP Publishing Service
-        "SMTPSVC",           # Simple Mail Transfer Protocol (SMTP)
-        "RemoteRegistry",    # Remote Registry Service
-        "Simptcp",           # Simple TCP/IP Services
-        "Server",            # Server Service (파일 공유)
-        "W3SVC",             # World Wide Web Publishing Service (IIS)
-        "TermService",       # Terminal Services (RDP) - 일부 환경
-        "Schedule",          # Task Scheduler
-        "Browser",           # Computer Browser
-        "WZCSVC",            # Wireless Configuration
-        "upnphost",          # Universal Plug and Play Host
-        "SSDPSRV",           # Simple Service Discovery Protocol
-        "RemoteAccess",      # Routing and Remote Access
-        "Messenger",         # Windows Messenger
-        "alerter",           # Alerter Service
-        "Clipsrv",           # ClipBook Service
-        "fax"                # Fax Service
+    $inventory = @(Get-Service -ErrorAction Stop)
+    if (!$inventory.Count) { throw '서비스 목록이 비어 있습니다.' }
+    $listed = @(
+        'Alerter', 'wuauserv', 'ClipSrv', 'Browser', 'CryptSvc', 'Dhcp',
+        'TrkWks', 'TrkSvr', 'Dnscache', 'ERSvc', 'WerSvc', 'hidserv',
+        'ImapiService', 'Irmon', 'Messenger', 'mnmsrvc', 'WmdmPmSN',
+        'Spooler', 'RemoteRegistry', 'simptcp', 'upnphost', 'WZCSVC'
     )
-
-    $runningServices = Get-Service | Where-Object { $_.Status -eq "Running" -and $_.StartType -ne "Disabled" }
-    $foundServices = @()
-
-    foreach ($svc in $runningServices) {
-        if ($unnecessaryServices -contains $svc.Name) {
-            $foundServices += "$($svc.Name) ($($svc.DisplayName))"
+    $review = @()
+    $details = foreach ($service in $inventory) {
+        if (!$service.Name -or !$service.Status) { throw '서비스 이름 또는 상태를 확인할 수 없습니다.' }
+        if ($service.Name -in $listed) {
+            if ($service.Status -ne 'Stopped') { $review += $service.Name }
+            "$($service.Name): $($service.Status)"
         }
     }
-
-    $serviceOutput = Get-Service | Where-Object { $_.Status -eq "Running" } | Out-String
-    $commandOutput = $serviceOutput
-
-    if ($foundServices.Count -gt 0) {
-        $finalResult = "VULNERABLE"
-        $foundList = $foundServices -join ', '
-        $summary = "불필요한 서비스 실행 중 ($($foundServices.Count)개): $foundList"
-        $status = "취약"
+    $commandOutput = "조회한 서비스 수: $($inventory.Count)`n" + ($details -join "`n")
+    if ($review.Count) {
+        $finalResult = "MANUAL"
+        $summary = "가이드 목록에서 중지되지 않은 서비스의 업무상 필요 여부를 확인하세요: $($review -join ', ')"
+        $status = "수동진단"
     } else {
         $finalResult = "GOOD"
-        $summary = "불필요한 서비스 실행 중 아님 (KISA 권고 서비스 18개 점검 완료)"
+        $summary = "가이드 목록에 해당하는 서비스가 중지되었거나 설치되지 않음"
         $status = "양호"
     }
 } catch {
