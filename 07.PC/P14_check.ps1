@@ -35,64 +35,39 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
+$details = @()
+$enabled = $false
 try {
-    # Windows Defender 실시간 감시 확인
-    $defender = Get-MpComputerStatus -ErrorAction SilentlyContinue
-
-    $realTimeEnabled = $false
-    if ($defender -ne $null -and $defender.RealTimeProtectionEnabled -eq $true) {
-        $realTimeEnabled = $true
-    }
-
-    # 제3자 백신 실시간 감시 확인
-    $thirdParty = Get-WmiObject -Namespace "root\SecurityCenter2" -Class "AntiVirusProduct" -ErrorAction SilentlyContinue
-    $thirdPartyRealTime = $false
-    $thirdPartyDetails = ""
-
-    if ($null -ne $thirdParty) {
-        foreach ($av in $thirdParty) {
-            $avName = $av.displayName
-            # productState 비트 플래그 확인
-            # 0x10 (16) = 실시간 보호 활성화, 0x1000 (4096) = 업데이트 됨
-            $stateVal = $av.productState
-            if ($null -ne $stateVal) {
-                $realTimeBit = ($stateVal -band 0x10) -ne 0
-                if ($realTimeBit) {
-                    $thirdPartyRealTime = $true
-                    $thirdPartyDetails = "$avName 실시간 감시 활성화"
-                }
-            }
-        }
-    }
-
-    if ($realTimeEnabled) {
-        $finalResult = "GOOD"
-        $summary = "Windows Defender 백신 실시간 감시 기능 활성화됨"
-        $status = "양호"
-    } elseif ($thirdPartyRealTime) {
-        $finalResult = "GOOD"
-        $summary = "제3자 백신 실시간 감시 기능 활성화됨: $thirdPartyDetails"
-        $status = "양호"
+    $defender = @(Get-MpComputerStatus -ErrorAction Stop)
+    if ($defender.Count -eq 1 -and $defender[0].RealTimeProtectionEnabled -is [bool]) {
+        $enabled = $defender[0].RealTimeProtectionEnabled
+        $details += "Defender RealTimeProtectionEnabled=$enabled"
     } else {
-        $finalResult = "VULNERABLE"
-        if ($null -ne $thirdParty -and !$thirdPartyRealTime) {
-            $summary = "제3자 백신 설치되었으나 실시간 감시 비활성화됨"
-        } else {
-            $summary = "백신 실시간 감시 기능 비활성화됨"
-        }
-        $status = "취약"
-    }
-
-    $commandOutput = $defender | ConvertTo-Json -Compress -ErrorAction SilentlyContinue
-    if ($null -eq $commandOutput) {
-        $commandOutput = "진단 실패 또는 백신 미설치"
+        $details += "Defender RealTimeProtectionEnabled: 확인 불가"
     }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandOutput = "진단 실패: $($_.Exception.Message)"
+    $details += "Defender 상태 조회 실패: $($_.Exception.Message)"
 }
+
+if ($enabled) {
+    $finalResult = "GOOD"
+    $summary = "Windows Defender 백신 실시간 감시 기능 활성화됨"
+    $status = "양호"
+} else {
+    $finalResult = "MANUAL"
+    $status = "수동진단"
+    $summary = "활성 실시간 감시를 확인하지 못했습니다. 설치된 백신 목록 및 제품 관리 화면에서 실시간 보호 상태를 확인하세요."
+    try {
+        $products = @(Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop)
+        $details += "SecurityCenter2 등록 항목 수: $($products.Count)"
+        foreach ($product in $products) {
+            $details += "displayName=$($product.displayName) productState=$($product.productState)"
+        }
+    } catch {
+        $details += "SecurityCenter2 등록 목록 조회 실패: $($_.Exception.Message)"
+    }
+}
+$commandOutput = $details -join "`n"
 
 # 2. Define guideline variables
 $purpose = '사용자가 인터넷(이동식 저장 매체 포함)을 통해 파일을 다운로드하거나 다운로드 받은 파일을 실행할 경우 백신 프로그램이 악성 코드 감염을 실시간으로 점검하고 있는지 확인하기 위함'
@@ -108,7 +83,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $commandOutput `
-    -CommandExecuted 'Get-MpComputerStatus' `
+    -CommandExecuted $(if ($enabled) { 'Get-MpComputerStatus' } else { 'Get-MpComputerStatus; Get-CimInstance root/SecurityCenter2 AntiVirusProduct' }) `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `
