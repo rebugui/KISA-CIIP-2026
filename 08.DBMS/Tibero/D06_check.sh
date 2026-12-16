@@ -8,7 +8,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 # 승인된 DB 세션에서 실행할 읽기 전용 증적 SQL을 출력합니다.
 if [[ $# == 1 && $1 == --print-sql ]]; then
@@ -23,6 +22,7 @@ TIBERO_SQL
     exit 0
 fi
 
+source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 
 # Cross-check observed login use against a complete DB account export.
@@ -114,7 +114,6 @@ GUIDELINE_REMEDIATION="사용자별 계정 생성 및 권한 부여"
 
 dbms_check() {
     diagnose_dbms_account_sharing "${CIIP_TIBERO_ACCOUNT_EVIDENCE:-}" \
-    "${CIIP_TIBERO_ACCOUNT_USAGE_EVIDENCE:-}"
+        "${CIIP_TIBERO_ACCOUNT_USAGE_EVIDENCE:-}"
 }
-
 tibero_run "$@"

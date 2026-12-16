@@ -9,7 +9,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 # 승인된 DB 세션에서 실행할 읽기 전용 증적 SQL을 출력합니다.
 if [[ $# == 1 && $1 == --print-sql ]]; then
@@ -22,6 +21,7 @@ TIBERO_SQL
     exit 0
 fi
 
+source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 
 # Evaluate reviewed lock and password-rotation evidence for installed default accounts.
@@ -93,5 +93,4 @@ GUIDELINE_REMEDIATION="기본(관리자)계정의 초기 비밀번호 및 권한
 dbms_check() {
     diagnose_dbms_default_accounts "${CIIP_TIBERO_DEFAULT_ACCOUNT_EVIDENCE:-}"
 }
-
 tibero_run "$@"

@@ -4,7 +4,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 # 승인된 DB 세션에서 실행할 읽기 전용 증적 SQL을 출력합니다.
 if [[ $# == 1 && $1 == --print-sql ]]; then
@@ -24,6 +23,7 @@ TIBERO_SQL
     exit 0
 fi
 
+source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 
 # Interpret aggregate PUBLIC grant evidence from a catalog-wide read-only query.
@@ -85,5 +85,4 @@ GUIDELINE_REMEDIATION="DBA 계정의 Role 설정에서 Public 그룹 권한 취�
 dbms_check() {
     diagnose_dbms_public_grants "${CIIP_TIBERO_PUBLIC_GRANT_EVIDENCE:-}"
 }
-
 tibero_run "$@"

@@ -8,7 +8,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 # 승인된 DB 세션에서 실행할 읽기 전용 증적 SQL을 출력합니다.
 if [[ $# == 1 && $1 == --print-sql ]]; then
@@ -28,6 +27,7 @@ TIBERO_SQL
     exit 0
 fi
 
+source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 
 diagnose_dbms_audit_policy() {
@@ -89,5 +89,4 @@ GUIDELINE_REMEDIATION="DBMS에 대한 감사 로그 저장 정책 수립, 적용
 dbms_check() {
     diagnose_dbms_audit_policy "${CIIP_TIBERO_AUDIT_POLICY_EVIDENCE:-}"
 }
-
 tibero_run "$@"

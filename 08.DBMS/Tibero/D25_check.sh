@@ -4,7 +4,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 # 승인된 DB 세션에서 실행할 읽기 전용 증적 SQL을 출력합니다.
 if [[ $# == 1 && $1 == --print-sql ]]; then
@@ -17,6 +16,7 @@ TIBERO_SQL
     exit 0
 fi
 
+source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 
 # Read installed version evidence from a product's local version command.
@@ -102,7 +102,6 @@ GUIDELINE_REMEDIATION="보안 패치가 적용된 버전으로 업데이트"
 
 dbms_check() {
     diagnose_dbms_patch_evidence Tibero "${TB_HOME:-}" tbboot '^[[:blank:]]*(Tibero[[:blank:]]+[0-9]+(\.[0-9]+)*[[:blank:]]+\(DB[[:blank:]]+[0-9]+(\.[0-9]+)+([[:blank:]]+[a-zA-Z0-9_.-]+)*\)([[:blank:]]+[Bb]uild[[:blank:]]+[0-9]+)?)[[:blank:]]*$' \
-    "${CIIP_TIBERO_RUNNING_BUILD_EVIDENCE:-}"
+        "${CIIP_TIBERO_RUNNING_BUILD_EVIDENCE:-}"
 }
-
 tibero_run "$@"

@@ -6,7 +6,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 # 승인된 DB 세션에서 실행할 읽기 전용 증적 SQL을 출력합니다.
 if [[ $# == 1 && $1 == --print-sql ]]; then
@@ -39,6 +38,7 @@ TIBERO_SQL
     exit 0
 fi
 
+source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 
 diagnose_dbms_password_baseline() {
@@ -121,8 +121,7 @@ GUIDELINE_REMEDIATION="기관 정책에 맞게 비밀번호 사용 기간 및 �
 
 dbms_check() {
     diagnose_dbms_password_baseline "${CIIP_TIBERO_PASSWORD_POLICY_EVIDENCE:-}" \
-    "${CIIP_TIBERO_PASSWORD_POLICY_MAX_DAYS:-}" \
-    "${CIIP_TIBERO_PASSWORD_POLICY_APPROVED_FUNCTIONS:-}"
+        "${CIIP_TIBERO_PASSWORD_POLICY_MAX_DAYS:-}" \
+        "${CIIP_TIBERO_PASSWORD_POLICY_APPROVED_FUNCTIONS:-}"
 }
-
 tibero_run "$@"

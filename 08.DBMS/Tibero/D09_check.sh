@@ -4,7 +4,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 # 승인된 DB 세션에서 실행할 읽기 전용 증적 SQL을 출력합니다.
 if [[ $# == 1 && $1 == --print-sql ]]; then
@@ -31,6 +30,7 @@ TIBERO_SQL
     exit 0
 fi
 
+source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 
 # Validate a read-only account-policy aggregate from the target database.
@@ -93,5 +93,4 @@ GUIDELINE_REMEDIATION="로그인 시도 횟수 제한 값 설정"
 dbms_check() {
     diagnose_dbms_password_policy "${CIIP_TIBERO_LOGIN_LIMIT_EVIDENCE:-}" 'D09_check.sh --print-sql 출력 SQL' "로그인 실패 횟수 제한"
 }
-
 tibero_run "$@"

@@ -4,8 +4,8 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
+source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 
 source "$SCRIPT_DIR/lib/listener_policy.sh" || exit 1
@@ -14,10 +14,11 @@ source "$SCRIPT_DIR/lib/listener_policy.sh" || exit 1
 
 diagnose_dbms_access_policy() {
     local result="MANUAL" status="수동진단" count evidence="" scan
-    local summary="실행 중인 설정 사본과 리스너 주소 체계를 확인하세요."
-    if [[ $# -ge 1 && $# -le 2 && "${CIIP_D10_ACTIVE_CONFIG:-0}" != 1 ]]; then
-        if [[ -f "$1" && -r "$1" && ! -L "$1" ]]; then
-            evidence="설정 사본을 확인했습니다. 실행 인스턴스 적용 여부는 미확인입니다."
+    local summary="실행 중인 리스너의 설정 사본과 주소 체계(ipv4, ipv6, both)를 확인하고 기관 승인 주소 목록과 대조하세요."
+    if (( $# > 0 )); then
+        if [[ -L "$1" ]]; then evidence="입력 경로가 심볼릭 링크입니다."
+        elif [[ ! -f "$1" || ! -r "$1" ]]; then evidence="지정한 설정 사본을 읽을 수 없습니다."
+        elif [[ "${CIIP_D10_ACTIVE_CONFIG:-0}" != 1 ]]; then evidence="설정 사본을 확인했습니다. 실행 인스턴스 적용 여부는 미확인입니다."
         fi
     fi
     if [[ $# -ge 1 && $# -le 2 && "${CIIP_D10_ACTIVE_CONFIG:-0}" == 1 ]] &&
@@ -34,7 +35,7 @@ diagnose_dbms_access_policy() {
                 summary="제공된 설정에서 지정 주소로만 접속을 제한하는 규칙이 적용되지 않습니다."
                 ;;
             MANUAL)
-                summary="설정 사본 또는 외부 목록으로 지정 주소만 허용되는지 확인할 수 없습니다."
+                summary="적용된 리스너의 주소 체계, 프로파일과 외부 허용 목록을 확인한 뒤 기관 승인 주소와 대조하세요."
                 ;;
         esac
     fi
@@ -55,5 +56,4 @@ GUIDELINE_REMEDIATION="DB 서버에 대해 지정된 IP 주소에서만 접근 �
 dbms_check() {
     diagnose_dbms_access_policy "$@"
 }
-
 tibero_run "$@"

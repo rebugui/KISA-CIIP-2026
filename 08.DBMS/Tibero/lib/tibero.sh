@@ -140,6 +140,67 @@ save_json_result() (
     printf '%s.json\n' "$path"
 )
 
+tibero_inventory_counts() {
+    local anchor="$1" evidence_id="$2" field="$3" allow_empty="$4" policy_available="$5" policy_input="$6" evidence_file="$7"
+    CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
+            -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
+            BEGIN { anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"] }
+            function invalid_value(value) {
+                return value == "" || value ~ /[[:cntrl:]]/ ||
+                    (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
+            }
+            FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
+            { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
+            FILENAME == ARGV[1] {
+                if (invalid_value($0)) invalid=1
+                approved["account:" $0]=1
+                next
+            }
+            {
+                sub(/^[[:blank:]]+/, "")
+                sub(/[[:blank:]]+$/, "")
+                if ($0 ~ /^(\[ERR-[[:xdigit:]]+|TB[RS]-[0-9]+)[[:blank:]]*:/) invalid=1
+                if ($0 == substr(prefix, 1, length(prefix)-1)) invalid=1
+                if (index($0, prefix) != 1) next
+                $0=substr($0, length(prefix)+1)
+            }
+            /^COUNT:/ {
+                count_seen++
+                if ($0 !~ /^COUNT:(0|[1-9][0-9]*):END$/ ||
+                    ($0 == "COUNT:0:END" && !allow_empty)) invalid=1
+                sub(/^COUNT:/, "")
+                sub(/:END$/, "")
+                inventory_size=$0+0
+                next
+            }
+            index($0, field ":") == 1 {
+                if ($0 !~ /:END$/) { invalid=1; next }
+                $0=substr($0, length(field)+2)
+                sub(/:END$/, "")
+                key="account:" $0
+                if (invalid_value($0) || key in seen) invalid=1
+                seen[key]=1
+                observed++
+                if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
+                    public_grants++
+                    if (policy_available && !(key in approved)) excess++
+                } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
+                    excess++
+                }
+                next
+            }
+            { invalid=1 }
+            END {
+                if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants)) exit 1
+                required_count=split(anchor, required, "\n")
+                for (i=1; i<=required_count; i++) {
+                    if (!(("account:" required[i]) in seen)) exit 1
+                }
+                print observed+0, excess+0, public_grants+0
+            }
+        ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file"
+}
+
 # A source marker is meaningful only when compared with a named inspection.
 tibero_run() (
     local field var path scratch=""
