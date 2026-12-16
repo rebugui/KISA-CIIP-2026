@@ -28,50 +28,64 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+$commandExecuted = 'Get-Website; Get-WebApplication; Get-ChildItem IIS:\AppPools; Get-LocalGroupMember (Administrators SID)'
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '응용 프로그램 풀 ID와 실제 계정의 실효 권한을 확인하세요.'
 try {
-    # IIS AppPool Identity 확인
-    $appPools = Get-WebApplicationPool
-    $rootAppPools = @()
-    $vulnerableFound = $false
-
-    foreach ($pool in $appPools) {
-        $poolName = $pool.Name
-        $identity = $pool.ProcessModel.IdentityType
-        $userName = $pool.ProcessModel.UserName
-
-        if ($identity -eq "LocalSystem" -or $identity -eq "0") {
-            # LocalSystem 또는 ApplicationPoolIdentity
-            $vulnerableFound = $true
-            $rootAppPools += "Pool: $poolName, Identity: $identity (권장 권한)"
-        } elseif ($userName -eq "Administrator" -or $userName -eq "DOMAIN\Administrator") {
-            $vulnerableFound = $true
-            $rootAppPools += "Pool: $poolName, User: $userName (관리자 권한)"
-        } else {
-            $rootAppPools += "Pool: $poolName, User: $userName (적절)"
+    Import-Module WebAdministration -ErrorAction Stop
+    $inventory = @(Get-ChildItem -LiteralPath 'IIS:\AppPools' -ErrorAction Stop)
+    $systemPool = $false
+    $assigned = @(
+        foreach ($site in @(Get-Website -ErrorAction Stop)) {
+            [string]$site.applicationPool
+            foreach ($app in @(Get-WebApplication -Site $site.Name -ErrorAction Stop)) {
+                [string]$app.applicationPool
+            }
+        }
+    )
+    $poolNames = @($inventory | ForEach-Object { [string]$_.Name })
+    $review = @($assigned | Where-Object { !$_ -or $_ -notin $poolNames }).Count -gt 0
+    $pools = @($inventory | Where-Object { $_.Name -in $assigned })
+    $details = foreach ($pool in $pools) {
+        $identity = [string]$pool.processModel.identityType
+        $account = [string]$pool.processModel.userName
+        if ($identity -in 'LocalSystem','0') { $systemPool = $true }
+        if ($identity -notin 'ApplicationPoolIdentity','4') { $review = $true }
+        "Pool=$($pool.Name) Identity=$identity Account=$account"
+    }
+    $commandOutput = "사이트 또는 응용프로그램에 할당된 풀 수: $($pools.Count)`n" + ($details -join "`n")
+    if (!$systemPool -and $pools.Count) {
+        $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop)
+        foreach ($pool in $pools) {
+            $identity = [string]$pool.processModel.identityType
+            $account = [string]$pool.processModel.userName
+            $virtual = $identity -in 'ApplicationPoolIdentity','4'
+            $manualMembership = $pool.processModel.manualGroupMembership
+            $poolName = "IIS APPPOOL\$($pool.Name)"
+            foreach ($member in $members) {
+                if (($virtual -and $member.Name -eq $poolName) -or
+                    ($identity -in 'SpecificUser','3' -and $account -and $account -eq $member.Name) -or
+                    ($virtual -and $manualMembership -is [bool] -and !$manualMembership -and
+                        [string]$member.SID -eq 'S-1-5-32-568')) {
+                    $systemPool = $true
+                    $commandOutput += "`n관리자 그룹 직접 권한 확인: $($pool.Name)"
+                } elseif ($member.ObjectClass -eq 'Group') {
+                    $review = $true
+                }
+            }
         }
     }
-
-    $commandExecuted = "Get-WebApplicationPool | Select-Object Name, ProcessModel"
-
-    if ($vulnerableFound) {
-        $finalResult = "VULNERABLE"
-        $summary = "하나 이상의 AppPool이 관리자 권한(LocalSystem, Administrator)으로 실행 중입니다: " + ($rootAppPools -join ", ")
-        $status = "취약"
-        $commandOutput = $rootAppPools -join "`n"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "모든 AppPool이 일반 사용자 권한(ApplicationPoolIdentity, NetworkService, LocalService 등)으로 실행 중입니다. (보안 권고사항 준수)"
-        $status = "양호"
-        $commandOutput = $rootAppPools -join "`n"
+    if ($systemPool) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = 'LocalSystem 또는 관리자 그룹 권한으로 구성된 응용 프로그램 풀이 있습니다.'
+    } elseif ($pools.Count -gt 0 -and !$review) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '조회한 모든 풀이 가이드 권장 전용 ID(ApplicationPoolIdentity)로 구성되어 있습니다.'
     }
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-WebApplicationPool | Select-Object Name, ProcessModel"
-    $commandOutput = "진단 실패: $_"
-}
+} catch { $commandOutput += "`n응용 프로그램 풀 또는 계정 권한 조회 실패: $($_.Exception.Message)" }
 
 # 가이드라인 변수
 $purpose = '웹 프로세스가 웹 서비스 운영에 필요한 최소한의 권한만을 갖도록 제한함으로써 웹 사이트 방문자가 웹 서비스의 취약점을 이용해 시스템에 대한 어떤 권한도 획득할 수 없도록하여 침해 사고 발생 시 피해 범위 확산을 방지하기 위함'
