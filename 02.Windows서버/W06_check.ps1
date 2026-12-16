@@ -36,31 +36,21 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check Administrators group members
+$commandExecuted = "Get-LocalGroupMember -SID S-1-5-32-544"
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '관리자 권한이 필요한 인원인지 승인 목록과 대조하고, 중첩 그룹의 실제 구성원도 확인하세요.'
 try {
-    $members = Get-LocalGroupMember -Group "Administrators" -ErrorAction Stop
-    $count = ($members | Measure-Object).Count
-    $names = ($members | ForEach-Object { $_.Name }) -join ', '
-
-    if ($count -le 1) {
-        $finalResult = "GOOD"
-        $summary = "Administrators 그룹 구성원이 최소한으로 유지됨 (1명 이하)"
-        $status = "양호"
-        $commandOutput = "Administrators Group Members ($count): $names"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "Administrators 그룹에 $count명의 구성원 존재: $names (불필요한 관리자 권한 제거 필요)"
-        $status = "취약"
-        $commandOutput = "Administrators Group Members ($count): $names"
+    $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop)
+    $details = foreach ($member in $members) { "$($member.Name) [$($member.ObjectClass)]" }
+    $commandOutput = (@("관리자 그룹 직접 구성원 $($members.Count)개") + @($details)) -join "`n"
+    if ($members.Count -eq 0 -or ($members.Count -eq 1 -and $members[0].ObjectClass -eq 'User' -and $members[0].Name)) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = '조회된 관리자 그룹의 사용자 수가 1명 이하입니다.'
     }
-
-    $commandExecuted = "Get-LocalGroupMember -Group 'Administrators'"
-
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-LocalGroupMember -Group 'Administrators'"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "관리자 그룹 구성원 조회 실패: $($_.Exception.GetType().Name)"
 }
 
 # 2. lib를 통한 결과 저장
