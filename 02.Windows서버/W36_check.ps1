@@ -35,53 +35,87 @@ if (-not (Test-RunallMode)) {
 }
 Write-Host ""
 
-# 1. Run diagnostic
+# Windows reports effective listener limits in milliseconds. Computer policy takes precedence over user policy.
+$namespace = 'root\cimv2\TerminalServices'
+$policyPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
+$command = 'Get-CimInstance Win32_TerminalServiceSetting, Win32_TSGeneralSetting, Win32_TSSessionSetting; Get-Item HKLM MaxIdleTime (DWORD)'
+$evidence = [System.Collections.Generic.List[string]]::new()
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '원격 접속 사용 여부와 각 RDP 수신기의 실효 유휴 시간 제한 및 사용자별 정책을 확인하세요.'
+
 try {
-    $regPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
-    $userPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
-
-    $maxIdleTime = $null
-    $minutes = 0
-    $out = ""
-
-    # Check policy path first
-    $policyProps = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue
-    if ($policyProps -and $policyProps.MaxIdleTime) {
-        $maxIdleTime = $policyProps.MaxIdleTime
-        $minutes = $maxIdleTime / 60000
-        $out = "Policy MaxIdleTime: $maxIdleTime ($minutes minutes)"
-    }
-
-    # If not found in policy, check user path
-    if (-not $maxIdleTime) {
-        $userProps = Get-ItemProperty -Path $userPath -ErrorAction SilentlyContinue
-        if ($userProps -and $userProps.UserTimeout) {
-            $maxIdleTime = $userProps.UserTimeout
-            $minutes = $maxIdleTime / 60000
-            $out = "UserTimeout: $maxIdleTime ($minutes minutes)"
+    $service = @(Get-CimInstance -Namespace $namespace -ClassName Win32_TerminalServiceSetting -ErrorAction Stop)
+    if ($service.Count -ne 1) { throw '원격 접속 구성 하나를 식별할 수 없습니다.' }
+    $allow = $service[0].AllowTSConnections
+    $evidence.Add("AllowTSConnections=$allow")
+    if ($null -eq $allow -or $allow -notin 0,1) { throw '원격 접속 허용 여부 미확인' }
+    if ($allow -eq 0) {
+        $command += '; Get-CimInstance Win32_LogonSession (LogonType 10,12)'
+        $active = @(Get-CimInstance -ClassName Win32_LogonSession -Filter 'LogonType=10 OR LogonType=12' -ErrorAction Stop)
+        $evidence.Add("원격 대화형 로그온 수=$($active.Count)")
+        if (!$active.Count) {
+            $finalResult = 'N/A'
+            $status = '해당없음'
+            $summary = '새 원격 데스크톱 연결을 허용하지 않으며 확인된 원격 대화형 로그온이 없습니다.'
+        }
+    } else {
+        $policy = $null
+        try {
+            $key = Get-Item -LiteralPath $policyPath -ErrorAction Stop
+            if ('MaxIdleTime' -in $key.GetValueNames()) {
+                $kind = $key.GetValueKind('MaxIdleTime')
+                if ($kind -ne 'DWord') { throw "MaxIdleTime 자료형=$kind (DWORD 필요)" }
+                $policy = [long]$key.GetValue('MaxIdleTime') -band [long]4294967295
+                $evidence.Add("HKLM MaxIdleTime=$policy ms (DWORD)")
+            } else { $evidence.Add('HKLM MaxIdleTime 값 없음') }
+        } catch [System.Management.Automation.ItemNotFoundException] {
+            $evidence.Add('HKLM MaxIdleTime 정책 키 없음')
+        }
+        $inventory = @(Get-CimInstance -Namespace $namespace -ClassName Win32_TSGeneralSetting -ErrorAction Stop)
+        $settings = @(Get-CimInstance -Namespace $namespace -ClassName Win32_TSSessionSetting -ErrorAction Stop)
+        $listeners = @($inventory | Where-Object { $_.TerminalName -ne 'Console' -and $_.TerminalProtocol -match '\bRDP\b' })
+        $unidentified = @($inventory | Where-Object { $_.TerminalName -ne 'Console' -and !$_.TerminalProtocol })
+        $unknown = !$listeners.Count -or $unidentified.Count -gt 0
+        $unsafe = $false
+        $evidence.Add("RDP 수신기 수=$($listeners.Count), 프로토콜 미확인=$($unidentified.Count)")
+        foreach ($listener in $listeners) {
+            $name = [string]$listener.TerminalName
+            $rows = @($settings | Where-Object { $_.TerminalName -eq $name })
+            if (!$name -or $rows.Count -ne 1) {
+                $unknown = $true
+                $evidence.Add("수신기 [$name] 유효 설정 수=$($rows.Count)")
+                continue
+            }
+            $idle = $rows[0].IdleSessionLimit
+            $source = $rows[0].PolicySourceIdleSessionLimit
+            $mode = $rows[0].TimeLimitPolicy
+            $evidence.Add("$name IdleSessionLimit=$idle ms, TimeLimitPolicy=$mode, PolicySourceIdleSessionLimit=$source")
+            if (($idle -isnot [uint32] -and $idle -isnot [int32]) -or $idle -lt 0 -or
+                $null -eq $mode -or $mode -notin 0,1 -or $null -eq $source -or $source -notin 0,1,2) {
+                $unknown = $true
+                continue
+            }
+            if ($null -ne $policy) {
+                if ($idle -ne $policy -or ($source -ne 1 -and $mode -ne 1)) { $unknown = $true; continue }
+            } elseif ($mode -ne 1 -or $source -eq 1) {
+                $unknown = $true
+                continue
+            }
+            if ($idle -eq 0 -or $idle -gt 1800000) { $unsafe = $true }
+        }
+        if ($unsafe) {
+            $finalResult = 'VULNERABLE'
+            $status = '취약'
+            $summary = '원격 접속을 허용하며 유휴 제한이 무제한(0) 또는 30분을 초과하는 RDP 수신기가 있습니다.'
+        } elseif (!$unknown) {
+            $finalResult = 'GOOD'
+            $status = '양호'
+            $summary = '원격 접속을 허용하는 RDP 수신기의 실효 유휴 제한이 모두 30분 이하입니다.'
         }
     }
-
-    # Evaluate result
-    if ($minutes -gt 0 -and $minutes -le 30) {
-        $finalResult = "GOOD"
-        $summary = "원격 터미널 접속 Timeout이 30분 이하로 설정됨"
-        $status = "양호"
-    } elseif ($minutes -gt 30) {
-        $finalResult = "VULNERABLE"
-        $summary = "원격 터미널 접속 Timeout이 30분 초과로 설정됨"
-        $status = "취약"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "원격 터미널 접속 Timeout이 설정되지 않음"
-        $status = "취약"
-    }
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $out = $_.Exception.Message
-}
+} catch { $evidence.Add("조회 또는 검증 실패: $($_.Exception.Message)") }
+$out = $evidence -join "`n"
 
 # Define guideline variables
 $purpose = "조직에서 부득이 원격 터미널 접속을 허용해야할 경우, 원격 터미널 접속 후 일정 시간 동안 이벤트가 발생하지 않은 호스트의 접속을 차단하여 비인가자의 불필요한 접근을 차단하고 정보의 노출을 방지하기 위함"
@@ -97,7 +131,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $out `
-    -CommandExecuted "Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'; Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'" `
+    -CommandExecuted $command `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `
