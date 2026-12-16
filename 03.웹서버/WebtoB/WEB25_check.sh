@@ -89,10 +89,10 @@ GUIDELINE_REMEDIATION="패치 적용에 따른 서비스 영향 정도를 정확
 
 home="$(webtob_install_home)" || home=""
 if [[ -n "$home" && -n "${WEBTOB_HOME:-${WEBTOB6_HOME_PATH:-}}" ]]; then
-    if [[ -x "$home/bin/wsadmin" ]]; then
-        diagnose_web_patch_evidence WebtoB "$home" wsadmin --version
-    else
+    if [[ -x "$home/bin/webtob" ]]; then
         diagnose_web_patch_evidence WebtoB "$home" webtob -v
+    else
+        diagnose_web_patch_evidence WebtoB "$home" wsadmin --version
     fi
 else
     diagnose_web_patch_evidence WebtoB "$home" wscfl -v
