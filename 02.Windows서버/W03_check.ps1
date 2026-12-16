@@ -36,71 +36,26 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check for unnecessary accounts
-# 참고: KISA 가이드라인에 구체적 기준이 없어, 업계 표준(90일) 적용
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '계정별 담당자와 업무 용도를 승인 목록 및 퇴직·전직 기록과 대조하세요. 도메인 계정은 도메인 담당자의 자료도 확인하세요.'
+$commandExecuted = 'Get-LocalUser'
 try {
-    $builtinAccounts = @('Administrator', 'Guest', 'DefaultAccount', 'WDAGUtilityAccount')
-    $currentDate = Get-Date
-    $daysThreshold = 90  # 업계 표준: 90일 이상 미사용 계정을 불필요한 계정으로 간주
-    $unnecessaryAccounts = @()
-
-    # Get all local users
-    $allUsers = Get-LocalUser
-
-    foreach ($user in $allUsers) {
-        # Skip built-in accounts
-        if ($user.Name -in $builtinAccounts) {
-            continue
-        }
-
-        # Check if account is disabled
-        if ($user.Enabled -eq $false) {
-            # Get last logon time using WMI (locale-independent)
-            try {
-                $lastLogonWmi = Get-WmiObject -Class Win32_NetworkLoginProfile -ErrorAction SilentlyContinue |
-                    Where-Object { $_.Name -eq $user.Name } |
-                    Sort-Object LastLogon -Descending |
-                    Select-Object -First 1 -ExpandProperty LastLogon
-
-                if ($lastLogonWmi) {
-                    $lastLogonDate = [Management.ManagementDateTimeConverter]::ToDateTime($lastLogonWmi)
-                    $daysSinceLogon = ($currentDate - $lastLogonDate).Days
-
-                    if ($daysSinceLogon -gt $daysThreshold) {
-                        $unnecessaryAccounts += "$($user.Name) (비활성화, $($daysSinceLogon)일 미로그온)"
-                    }
-                } else {
-                    # Cannot determine last logon, include disabled account for review
-                    $unnecessaryAccounts += "$($user.Name) (비활성화, 로그온 기록 없음)"
-                }
-            } catch {
-                # If last logon cannot be determined, mark for manual review
-                $unnecessaryAccounts += "$($user.Name) (비활성화, 확인 필요)"
-            }
-        }
+    try {
+        $accounts = @(Get-LocalUser -ErrorAction Stop | Select-Object Name, Enabled, LastLogon)
+    } catch {
+        $commandExecuted += '; Get-WmiObject Win32_UserAccount (LocalAccount=True)'
+        $accounts = @(Get-WmiObject -Class Win32_UserAccount -Filter 'LocalAccount=True' -ErrorAction Stop |
+            Select-Object Name, @{Name='Enabled'; Expression={if ($_.Disabled -is [bool]) { !$_.Disabled }}}, @{Name='LastLogon'; Expression={$null}})
     }
-
-    $commandExecuted = "Get-LocalUser; Get-WmiObject -Class Win32_NetworkLoginProfile | Where-Object { $_.Name -eq $user.Name } | Select-Object -First 1 -ExpandProperty LastLogon"
-
-    if ($unnecessaryAccounts.Count -gt 0) {
-        $accountList = $unnecessaryAccounts -join ', '
-        $finalResult = "VULNERABLE"
-        $summary = "불필요한 계정 발견 ($($unnecessaryAccounts.Count)개): $accountList`n`n기준: 90일 이상 로그온 없는 비활성화 계정"
-        $status = "취약"
-        $commandOutput = $accountList
-    } else {
-        $finalResult = "GOOD"
-        $summary = "시스템에 불필요한 계정이 존재하지 않음 (90일 이상 미로그온 비활성화 계정 기준)"
-        $status = "양호"
-        $commandOutput = "No unnecessary accounts found (90-day threshold applied)"
+    $lines = foreach ($account in $accounts | Sort-Object Name) {
+        $enabled = if ($account.Enabled -is [bool]) { [string]$account.Enabled } else { 'UNKNOWN' }
+        $logon = if ($account.LastLogon -is [datetime]) { $account.LastLogon.ToString('o') } else { 'UNKNOWN' }
+        "$($account.Name) Enabled=$enabled LastLogon=$logon"
     }
-
+    $commandOutput = (@("조회된 로컬 계정 $($accounts.Count)개") + @($lines)) -join "`n"
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-LocalUser; net user [accountname]"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "로컬 계정 목록 조회 실패: $($_.Exception.GetType().Name)"
 }
 
 # 2. lib를 통한 결과 저장
