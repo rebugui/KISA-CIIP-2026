@@ -9,7 +9,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
-
 # Inspect explicitly selected protected paths without reading their contents.
 
 diagnose_web_config_permissions() {

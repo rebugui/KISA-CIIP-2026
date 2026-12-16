@@ -8,7 +8,6 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
-
 # Inspect the vendor default-content paths named by the CIIP guideline.
 
 default_content_exists() (

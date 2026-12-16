@@ -23,7 +23,6 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
-
 diagnose_web_upload_directory() {
     local upload="$1" document_root="$2" mode
     local result="MANUAL" status="수동진단" evidence=""

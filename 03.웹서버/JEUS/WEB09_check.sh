@@ -8,7 +8,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
-
 # Read-only worker and parent process identity inspection.
 
 collect_web_processes() {
@@ -29,7 +28,6 @@ collect_web_processes() {
         ' "$entry" 2>/dev/null || continue
     done
 }
-
 
 diagnose_vendor_web_worker_account() {
     local product="$1" approved_uid="$2" processes counts observed root_workers other

@@ -8,7 +8,6 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
-
 # Extract version evidence using the selected product's documented read-only command.
 
 diagnose_web_patch_evidence() {
