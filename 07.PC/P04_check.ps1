@@ -35,70 +35,45 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
-$commandExecuted = 'net share; Get-SmbShareAccess'
-$commandOutput = ""
+$commandExecuted = 'Get-SmbShare -IncludeHidden; Get-SmbShareAccess'
+$details = @()
+$finalResult = "MANUAL"
+$status = "수동진단"
 try {
-    $shareOutput = net share 2>&1 | Out-String
-    $commandOutput = $shareOutput
-    $lines = $shareOutput -split '`r`?`n'
-    $basicShares = @('C$', 'ADMIN$', 'IPC$', 'print$')
-    $unnecessaryShares = @()
-    $everyoneAccessShares = @()
-
-    foreach ($line in $lines) {
-        if ([string]::IsNullOrWhiteSpace($line) -or $line -match '[가-힣]' -or $line -match '^-{10,}') {
-            continue
-        }
-        if ($line -match '^([A-Za-z\$][A-Za-z0-9\$\-_]*)\s+') {
-            $shareName = $matches[1]
-            if ($shareName -notin $basicShares) {
-                $unnecessaryShares += $shareName
-
-                # Check Everyone access for this share
-                try {
-                    $accessCheck = Get-SmbShareAccess -Name $shareName -ErrorAction SilentlyContinue
-                    foreach ($access in $accessCheck) {
-                        if ($access.AccountName -eq 'Everyone' -or $access.AccountName -like '*S-1-1-0') {
-                            if ($access.AccessControlType -eq 'Allow') {
-                                $everyoneAccessShares += "$shareName ($($access.AccessRight))"
-                            }
-                        }
-                    }
-                } catch {
-                    # PowerShell 5.1 compatibility: use net share with access check
-                    $shareDetail = net share $shareName 2>&1 | Out-String
-                    if ($shareDetail -match 'Everyone') {
-                        $everyoneAccessShares += "$shareName (access suspected)"
-                    }
-                }
+    $shares = @(Get-SmbShare -IncludeHidden -ErrorAction Stop)
+    $needsReview = $false
+    foreach ($share in $shares) {
+        $name = [string]$share.Name
+        $kind = [string]$share.ShareType
+        $details += "Name=$name Type=$kind Path=$($share.Path) Scope=$($share.ScopeName)"
+        if ($kind -in @('IPC', 'PrintQueue', 'CommunicationDevice')) { continue }
+        $needsReview = $true
+        if ($kind -ne 'FileSystemDirectory' -or !$name) { continue }
+        try {
+            $params = @{ Name = $name; ErrorAction = 'Stop' }
+            if ($share.ScopeName) { $params.ScopeName = $share.ScopeName }
+            $acl = @(Get-SmbShareAccess @params)
+            if (!$acl.Count) { $details += "  공유 권한 항목을 확인할 수 없습니다." }
+            foreach ($entry in $acl) {
+                $details += "  $($entry.AccountName) $($entry.AccessControlType) $($entry.AccessRight)"
             }
+        } catch {
+            $details += "  공유 권한 조회 실패: $_"
         }
     }
-
-    if ($unnecessaryShares.Count -eq 0) {
-        $finalResult = "GOOD"
-        $unnecessaryList = "(없음)"
-        $summary = "불필요한 공유 폴더가 존재하지 않음 (기본 공유 C$, ADMIN$, IPC$, print$만 존재)"
-        $status = "양호"
-    } elseif ($everyoneAccessShares.Count -gt 0) {
-        $finalResult = "VULNERABLE"
-        $unnecessaryList = $unnecessaryShares -join ', '
-        $everyoneList = $everyoneAccessShares -join ', '
-        $summary = "불필요한 공유 폴더 존재 + Everyone 권한: $unnecessaryList`nEveryone 권한 있는 공유: $everyoneList"
-        $status = "취약"
+    if ($needsReview) {
+        $summary = "공유 목록과 권한을 확인하고 담당자에게 업무 필요성, 실제 접근 권한 및 인증 설정 증적을 확인하세요."
     } else {
-        $finalResult = "VULNERABLE"
-        $unnecessaryList = $unnecessaryShares -join ', '
-        $summary = "불필요한 공유 폴더 존재: $unnecessaryList (Everyone 권한 없음)"
-        $status = "취약"
+        $finalResult = "GOOD"
+        $status = "양호"
+        $summary = "SMB 목록에 공유 폴더가 없습니다."
     }
+    $details += "조회된 SMB 공유 수: $($shares.Count)"
 } catch {
-    $finalResult = "MANUAL"
-    $unnecessaryList = "진단 실패"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $summary = "SMB 공유 목록을 조회할 수 없습니다. 관리자에게 공유 폴더 및 접근 권한 증적을 확인하세요."
+    $details += "공유 목록 조회 실패: $_"
 }
+$commandOutput = $details -join "`n"
 
 # 2. 결과 저장
 $purpose = '사용하지 않는 불필요한 공유 폴더를 해제하거나 불가피하게 사용하고 있는 공유 폴더의 경우 비밀번호를 설정하는 등의 조치를 통해 인가된 사용자만 접근할 수 있게 함으로써 무분별한 접근을 제한하기 위함'

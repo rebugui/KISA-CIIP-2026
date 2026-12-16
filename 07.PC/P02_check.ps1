@@ -35,68 +35,56 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
-$commandExecuted = "net accounts; reg query `"HKLM\SYSTEM\CurrentControlSet\Control\Lsa`" /v PasswordComplexity"
-$commandOutput = ""
+$commandExecuted = 'secedit /export /mergedpolicy /areas SECURITYPOLICY'
+$tempFile = Join-Path ([IO.Path]::GetTempPath()) ("ciip-pc02-" + [guid]::NewGuid() + ".inf")
+$values = @{}
 try {
-    # Check minimum password length
-    $out = net accounts 2>&1 | Out-String
-    $commandOutput = $out
-    $minLength = 0
-    $found = $false
-    $issues = @()
-
-    if ($out -match 'Minimum password length') {
-        if ($out -match 'Minimum password length\s*:\s*(\d+)') {
-            $minLength = [int]$matches[1]
-            $found = $true
-        }
-    } elseif ($out -match '최소 암호 길이') {
-        if ($out -match '최소 암호 길이\s*:\s*(\d+)') {
-            $minLength = [int]$matches[1]
-            $found = $true
+    $null = & secedit /export /mergedpolicy /cfg $tempFile /areas SECURITYPOLICY /quiet
+    if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
+    $inSystemAccess = $false
+    foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
+        if ($line -match '^\s*\[([^\]]+)\]\s*$') {
+            $inSystemAccess = $matches[1] -eq 'System Access'
+        } elseif ($inSystemAccess -and $line -match '^\s*(MinimumPasswordLength|PasswordComplexity)\s*=\s*(.*?)\s*$') {
+            $key = $matches[1]
+            if ($values.ContainsKey($key)) { throw "중복된 정책 설정: $key" }
+            $values[$key] = $matches[2]
         }
     }
-
-    if ($minLength -lt 8) {
-        $issues += "최소 암호 길이가 8자 미만임 (현재: ${minLength}자)"
-    }
-
-    # Check password complexity policy
-    $complexityCheck = $false
-    try {
-        $complexityOutput = reg query "HKLM\SYSTEM\CurrentControlSet\Control\Lsa" /v PasswordComplexity 2>&1 | Out-String
-        $commandOutput += "`n`n" + $complexityOutput
-
-        if ($complexityOutput -match 'PasswordComplexity\s+REG_DWORD\s+0x1') {
-            $complexityCheck = $true
-        } elseif ($complexityOutput -match 'PasswordComplexity\s+REG_DWORD\s+0x0') {
-            $issues += "암호 복잡성 정책 비활성화됨"
-        } else {
-            $issues += "암호 복잡성 정책 설정 확인 불가 (레지스트리 값 없음)"
-        }
-    } catch {
-        $issues += "암호 복잡성 정책 확인 실패: $_"
-    }
-
-    # Final judgment
-    if ($issues.Count -eq 0 -and $minLength -ge 8 -and $complexityCheck) {
-        $finalResult = "GOOD"
-        $summary = "최소 암호 길이 8자 이상 및 암호 복잡성 정책 활성화됨"
-        $status = "양호"
-    } elseif ($issues.Count -gt 0) {
-        $finalResult = "VULNERABLE"
-        $summary = "암호 정책 미준수: " + ($issues -join ", ")
-        $status = "취약"
-    } else {
-        $finalResult = "MANUAL"
-        $summary = "일부 정책 확인 불가: 수동 확인 필요"
-        $status = "수동진단"
-    }
+    $commandOutput = "MinimumPasswordLength=$($values.MinimumPasswordLength); PasswordComplexity=$($values.PasswordComplexity)"
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "병합된 보안 정책 확인 실패: $_"
+    $values = @{}
+    $commandExecuted += '; net accounts'
+    try {
+        $out = net accounts 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        $commandOutput += "`n$out"
+        $rows = @($out -split '\r?\n' | Where-Object { $_ -match '^\s*(Minimum password length|최소 암호 길이)\s*:' })
+        if ($code -eq 0 -and $rows.Count -eq 1 -and $rows[0] -match ':\s*(\d+)\s*$') {
+            $values.MinimumPasswordLength = $matches[1]
+        }
+    } catch { $commandOutput += "`n최소 암호 길이 조회 실패: $_" }
+} finally {
+    Remove-Item -LiteralPath $tempFile -ErrorAction SilentlyContinue
+}
+$length = 0
+$hasLength = [int]::TryParse($values.MinimumPasswordLength, [ref]$length) -and $length -ge 0
+$issues = @()
+if ($hasLength -and $length -lt 8) { $issues += "최소 암호 길이 ${length}자 (8자 미만)" }
+if ($values.PasswordComplexity -eq '0') { $issues += '암호 복잡성 정책 비활성화' }
+if ($issues.Count) {
+    $finalResult = 'VULNERABLE'
+    $summary = '확인된 암호 정책 미준수: ' + ($issues -join ', ')
+    $status = '취약'
+} elseif ($hasLength -and $values.PasswordComplexity -eq '1') {
+    $finalResult = 'GOOD'
+    $summary = '최소 암호 길이 8자 이상 및 암호 복잡성 정책 활성화됨'
+    $status = '양호'
+} else {
+    $finalResult = 'MANUAL'
+    $summary = '유효한 보안 정책에서 최소 암호 길이와 복잡성 설정을 확인하세요.'
+    $status = '수동진단'
 }
 
 # 2. 결과 저장
