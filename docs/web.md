@@ -6,7 +6,7 @@ JEUS, WebtoB, Altibase, Tibero, CUBRID의 각 제품 폴더에서 `*_run_all.sh`
 
 JEUS의 `WEB-25`는 `JEUS_HOME`에서 설치 버전을 조회합니다. WebtoB는 `WEBTOB_HOME`(6.1), `WEBTOB6_HOME_PATH`(6.0), `WEBTOBDIR`(5)에 지정된 설치 경로를 사용합니다. `WEB-07`과 `WEB-25`에서 여러 경로가 서로 다르면, 점검 대상에 해당하는 환경변수만 지정해 실행합니다. 결과에 기록된 버전을 실제 실행 버전, 벤더 보안 권고, 정기 패치 이력과 대조합니다.
 
-`WEB-07`은 같은 설치 경로에 관리 명령과 제품 파일이 있는 경우 기본 콘텐츠 경로를 검사합니다. JEUS는 `lib/system/bootstrap.jar`, WebtoB는 `bin/wsboot`를 확인합니다. 관리 명령만 복사한 디렉터리는 수동진단으로 기록합니다.
+`WEB-07`은 같은 설치 경로에 관리 명령과 제품 파일이 있는 경우 기본 콘텐츠 경로를 검사합니다. JEUS는 `lib/system/bootstrap.jar`, WebtoB는 `bin/wsboot`를 확인하며, 6.1 설치 구조에서는 `bin/webtob`와 `bin/configValidator` 조합도 인식합니다. 관리 명령만 복사한 디렉터리는 수동진단으로 기록합니다.
 
 Nginx `WEB-25`는 `nginx -v`의 버전 번호와, 패키지 관리자가 해당 실행 파일의 소유 패키지를 확인할 수 있을 때 배포판 리비전을 수집합니다. Linux에서 `CIIP_NGINX_SERVICE_PID`에 대상 Nginx의 PID를 지정하면 조회한 실행 파일과 실행 중 프로세스가 동일한 파일인지 확인합니다. 벤더 권고 적용 및 정기 패치 이력은 수동진단합니다.
 

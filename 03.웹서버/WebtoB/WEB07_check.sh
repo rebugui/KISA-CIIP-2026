@@ -101,8 +101,14 @@ GUIDELINE_REMEDIATION="불필요한 파일 및 디렉터리를 제거하도록 �
 
 home="$(webtob_install_home)" || home=""
 marker=wscfl
+installation_file=bin/wsboot
 if [[ -n "$home" && -n "${WEBTOB_HOME:-${WEBTOB6_HOME_PATH:-}}" ]]; then
     marker=wsadmin
-    if [[ -x "$home/bin/webtob" ]]; then marker=webtob; fi
+    if [[ -x "$home/bin/webtob" ]]; then
+        marker=webtob
+        if [[ -f "$home/bin/configValidator" ]]; then
+            installation_file=bin/configValidator
+        fi
+    fi
 fi
-diagnose_web_default_content "$home" "$marker" bin/wsboot docs/manuals samples
+diagnose_web_default_content "$home" "$marker" "$installation_file" docs/manuals samples
