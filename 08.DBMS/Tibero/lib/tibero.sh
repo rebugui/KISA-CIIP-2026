@@ -43,6 +43,7 @@ dbms_input_guide() {
 }
 
 dbms_extract() {
+    [[ -n "$DBMS_TARGET" ]] || return 1
     LC_ALL=C iconv -f UTF-8 -t UTF-8 < "$2" >/dev/null 2>&1 &&
         LC_ALL=C tr -d '\000' < "$2" | cmp -s - "$2" || return 1
     LC_ALL=C awk -v marker="CIIP:TARGET:$DBMS_TARGET:END" '
@@ -53,6 +54,12 @@ dbms_extract() {
         { print }
         END { if (seen != 1 || bad) exit 1 }
     ' "$2"
+}
+
+tibero_reject_field() {
+    local name="tibero_rejected_$1"
+    printf -v "$name" '%s' 1
+    export "$name"
 }
 
 # A target selected during the interview cannot inherit an unscoped legacy file.
@@ -66,6 +73,7 @@ dbms_validate_target_inputs() {
             if [[ ! -f "$path" || -L "$path" || ! -r "$path" ]] ||
                ! dbms_extract "$field" "$path" >/dev/null; then
                 unset "$var"
+                tibero_reject_field "$field"
             fi
         done
     done
@@ -85,6 +93,8 @@ dbms_auto_catalog() {
                [[ -f "$workspace/source" && ! -L "$workspace/source" ]] &&
                dbms_extract "$field" "$workspace/source" > "$workspace/parsed"; then
                 mv "$workspace/parsed" "$workspace/$field"
+            else
+                tibero_reject_field "$field"
             fi
             rm -f -- "$workspace/source" "$workspace/parsed"
         done
@@ -94,9 +104,8 @@ dbms_auto_catalog() {
 # The batch collector passes its validated files to separate item processes.
 # Restore the target row so each child applies the ordinary submission checks.
 dbms_record_approval() {
-    [[ "${tibero_batch_collector:-}" == 1 ]] || return 0
-    local var="CIIP_TIBERO_$1" path
-    path="${!var:-}"
+    [[ "${tibero_batch_collector:-}" == 1 && -n "${workspace:-}" ]] || return 0
+    local var="CIIP_TIBERO_$1" path="$workspace/$1"
     [[ -f "$path" ]] || return 0
     if [[ ! -f "$path.scoped" ]]; then
         { printf 'CIIP:TARGET:%s:END\n' "$DBMS_TARGET"; cat "$path"; } > "$path.scoped" || return 1
@@ -108,6 +117,16 @@ dbms_record_approval() {
 dbms_capture() {
     CIIP_REPORT_INSTANCE="$DBMS_TARGET"
     dbms_record=("$@")
+    if [[ "$4" == MANUAL ]]; then
+        local field flag rejected=""
+        for field in $(dbms_fields "$1"); do
+            flag="tibero_rejected_$field"
+            if [[ "${!flag:-}" == 1 ]]; then rejected+="${rejected:+, }$field"; fi
+        done
+        if [[ -n "$rejected" ]]; then
+            dbms_record[4]+=" 최초 제출에서 제외한 자료($rejected). 대상 표식과 조회 오류를 확인하고 증적을 다시 수집하세요."
+        fi
+    fi
 }
 
 # Keep the published schema check when writing historical individual reports.
@@ -128,22 +147,34 @@ tibero_run() (
     for field in $(dbms_fields "$ITEM_ID"); do
         var="CIIP_TIBERO_$field"
         path="${!var:-}"
-        [[ -f "$path" && -r "$path" ]] || continue
-        if ! LC_ALL=C grep -q 'CIIP:TARGET:' "$path"; then
-            if [[ -n "${CIIP_TIBERO_TARGET:-}" ]]; then unset "$var"; fi
+        [[ -n "$path" ]] || continue
+        unset "$var"
+        if [[ -z "$DBMS_TARGET" && -f "$path" && ! -L "$path" && -r "$path" ]] &&
+           ! is_runall_mode && LC_ALL=C grep -q 'CIIP:TARGET:' "$path"; then
+            dbms_ask_target "$ITEM_ID"
+            if [[ -z "$DBMS_TARGET" ]]; then dbms_ask_target() { :; }; fi
+        fi
+        if [[ -z "$DBMS_TARGET" || ! -f "$path" || -L "$path" || ! -r "$path" ]]; then
+            tibero_reject_field "$field"
             continue
         fi
-        if [[ -z "$DBMS_TARGET" ]] && ! is_runall_mode; then dbms_ask_target "$ITEM_ID"; fi
-        if [[ -z "$DBMS_TARGET" || -L "$path" ]]; then unset "$var"; continue; fi
         if [[ -z "$scratch" ]]; then
             umask 077
             scratch=$(mktemp -d) || return 1
             trap 'rm -rf -- "$scratch"' EXIT
         fi
         if (ulimit -f 16384; dbms_extract "$field" "$path" > "$scratch/$field") 2>/dev/null; then
-            printf -v "$var" '%s' "$scratch/$field"
+            if [[ "$field" == PASSWORD_POLICY_MAX_DAYS ]]; then
+                if [[ "$(awk 'END {print NR}' "$scratch/$field")" != 1 ]] ||
+                   ! IFS= read -r "$var" < "$scratch/$field"; then
+                    tibero_reject_field "$field"
+                    unset "$var"
+                fi
+            else
+                printf -v "$var" '%s' "$scratch/$field"
+            fi
         else
-            unset "$var"
+            tibero_reject_field "$field"
         fi
     done
     dbms_run "$@"
