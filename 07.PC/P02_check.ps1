@@ -55,6 +55,10 @@ try {
 } catch {
     $commandOutput = "병합된 보안 정책 확인 실패: $_"
     $values = @{}
+} finally {
+    Remove-Item -LiteralPath $tempFile -ErrorAction SilentlyContinue
+}
+if (-not $values.ContainsKey('MinimumPasswordLength')) {
     $commandExecuted += '; net accounts'
     try {
         $out = net accounts 2>&1 | Out-String
@@ -65,8 +69,6 @@ try {
             $values.MinimumPasswordLength = $matches[1]
         }
     } catch { $commandOutput += "`n최소 암호 길이 조회 실패: $_" }
-} finally {
-    Remove-Item -LiteralPath $tempFile -ErrorAction SilentlyContinue
 }
 $length = 0
 $hasLength = [int]::TryParse($values.MinimumPasswordLength, [ref]$length) -and $length -ge 0
