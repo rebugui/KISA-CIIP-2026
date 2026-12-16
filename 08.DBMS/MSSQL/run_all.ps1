@@ -39,6 +39,7 @@ $CiipMssqlReviewState = @{
     Eof = $false
     Submitted = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::Ordinal)
     Attempted = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::Ordinal)
+    Failures = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     Needs = @{}
     Cache = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     Asked = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::Ordinal)

@@ -1,6 +1,7 @@
 ﻿# SQL Server catalog evidence shared by the PowerShell item checks.
 $CiipMssqlLibrary = $PSScriptRoot
 $script:CiipMssqlSubmitted = $false
+$script:CiipMssqlFailure = $null
 $script:CiipMssqlEvidenceRejected = $false
 if (!(Get-Variable -Name CiipMssqlReviewState -ErrorAction SilentlyContinue)) { $CiipMssqlReviewState = $null }
 
@@ -153,9 +154,10 @@ function Get-CiipMssqlRows([string]$ItemId, [string]$Database, [string]$Query) {
         return $CiipMssqlReviewState.Cache[$key]
     }
     $nativeSucceeded = $false
+    $alreadyAttempted = $CiipMssqlReviewState -and $CiipMssqlReviewState.Attempted.ContainsKey($key)
     try {
         if ($CiipMssqlReviewState) {
-            if ($CiipMssqlReviewState.Attempted.ContainsKey($key)) { throw '직전 자동 조회 결과가 없습니다.' }
+            if ($alreadyAttempted) { throw '직전 자동 조회 결과가 없습니다.' }
             $CiipMssqlReviewState.Attempted[$key] = $true
         }
         if ($env:DB_HOST -or $env:DB_PORT) { $server = "tcp:$($target.Name),$($target.Port)" }
@@ -163,7 +165,23 @@ function Get-CiipMssqlRows([string]$ItemId, [string]$Database, [string]$Query) {
         Import-Module SqlServer -ErrorAction SilentlyContinue
         $rows = @(Invoke-Sqlcmd -ServerInstance $server -Database $Database -Query $Query -ConnectionTimeout 5 -QueryTimeout 15 -ErrorAction Stop)
         $nativeSucceeded = $true
-    } catch { $rows = @() }
+    } catch {
+        $rows = @()
+        if ($alreadyAttempted) {
+            $script:CiipMssqlFailure = $CiipMssqlReviewState.Failures[$key]
+        } else {
+            # Keep raw provider messages and connection details out of both reports.
+            $script:CiipMssqlFailure = switch -Regex ($_.Exception.Message) {
+                'certificate chain was issued by an authority that is not trusted|신뢰되지 않은 기관에서 인증서 체인' {
+                    'SQL 자동 조회 실패 (인증서 신뢰 오류)'
+                    break
+                }
+                'timeout expired|timed out|시간 초과' { 'SQL 자동 조회 실패 (시간 초과)'; break }
+                default { 'SQL 자동 조회 실패' }
+            }
+            if ($CiipMssqlReviewState) { $CiipMssqlReviewState.Failures[$key] = $script:CiipMssqlFailure }
+        }
+    }
     if (!$rows.Count -and !($nativeSucceeded -and $code -eq 'D20')) {
         $field = "CATALOG_$code"
         $path = [Environment]::GetEnvironmentVariable("CIIP_MSSQL_$field")
@@ -247,6 +265,10 @@ function Save-CiipMssqlResult {
     }
     if ($script:CiipMssqlEvidenceRejected -and $FinalResult -eq 'MANUAL') {
         $PSBoundParameters['InspectionSummary'] = "$InspectionSummary 제출한 자료의 호스트·포트·DB와 조회 완료 여부를 확인하세요."
+    }
+    if ($FinalResult -eq 'MANUAL' -and !$script:CiipMssqlSubmitted -and
+        $script:CiipMssqlFailure -and [string]::IsNullOrWhiteSpace($CommandResult)) {
+        $PSBoundParameters['InspectionSummary'] += " $script:CiipMssqlFailure"
     }
     Save-DualResult @PSBoundParameters
 }
