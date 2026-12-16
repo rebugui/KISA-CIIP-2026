@@ -42,20 +42,21 @@ try {
     $commandOutput = $out
     $maxAge = 0
 
-    if ($out -match 'Maximum password age') {
-        if ($out -match 'Maximum password age\s*\(\s*days\s*\)\s*:\s*(\d+)') {
-            $maxAge = [int]$matches[1]
-        }
-    } elseif ($out -match '최대 암호 사용 기간') {
-        if ($out -match '최대 암호 사용 기간\s*\(\s*일\s*\)\s*:\s*(\d+)') {
-            $maxAge = [int]$matches[1]
-        }
+    $unlimited = $false
+    $rows = @($out -split '\r?\n' | Where-Object {
+        $_ -match '^\s*(?:Maximum password age|최대 암호 사용 기간)'
+    })
+    if ($LASTEXITCODE -eq 0 -and $rows.Count -eq 1 -and
+        $rows[0] -match '^\s*(?:Maximum password age\s*\(\s*days\s*\)|최대 암호 사용 기간\s*\(\s*일\s*\))\s*:\s*(\d+|Unlimited|제한\s*없음)\s*$') {
+        $value = $matches[1]
+        $unlimited = $value -match '^(?:Unlimited|제한\s*없음)$'
+        if (!$unlimited) { [void][int]::TryParse($value, [ref]$maxAge) }
     }
     if ($maxAge -gt 0 -and $maxAge -le 90) {
         $finalResult = "GOOD"
         $summary = "최대 암호 사용 기간이 90일 이하로 설정됨"
         $status = "양호"
-    } elseif ($maxAge -gt 90) {
+    } elseif ($unlimited -or $maxAge -gt 90) {
         $finalResult = "VULNERABLE"
         $summary = "최대 암호 사용 기간이 90일을 초과하거나 제한 없음으로 설정됨"
         $status = "취약"
