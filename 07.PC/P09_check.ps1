@@ -39,7 +39,7 @@ if (-not (Test-RunallMode)) {
 # Reg: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache
 # Policy: HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache
 
-$commandExecuted = 'Get-ItemProperty: IE 정책 및 현재 사용자 Persistent, Edge ClearBrowsingDataOnExit'
+$commandExecuted = 'Get-ItemProperty: IE 정책 및 현재 사용자 Persistent, Edge ClearBrowsingDataOnExit 및 ClearCachedImagesAndFilesOnExit'
 $gpPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache'
 $iePath = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache'
 $edgePath = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
@@ -77,14 +77,22 @@ try {
         $regOutput += "$ieSource Persistent=$ie`n"
     }
     if ($null -ne $edge) {
-        $settings += ($edge -eq 1)
         $regOutput += "Edge 정책 ClearBrowsingDataOnExit=$edge`n"
     }
+    $edgeEffective = $edge
+    if ($edge -ne 1) {
+        $cache = Get-BrowserFlag $edgePath 'ClearCachedImagesAndFilesOnExit'
+        if ($null -ne $cache) {
+            $edgeEffective = $cache
+            $regOutput += "Edge 정책 ClearCachedImagesAndFilesOnExit=$cache`n"
+        }
+    }
+    if ($null -ne $edgeEffective) { $settings += ($edgeEffective -eq 1) }
     if ($settings.Count -gt 0 -and $settings -notcontains $false) {
         $finalResult = 'GOOD'
         $status = '양호'
         $summary = '조회된 브라우저 종료 시 삭제 설정이 활성화됐습니다.'
-    } elseif ($null -ne $ie -and $ie -eq 1 -and $null -eq $edge) {
+    } elseif ($null -ne $ie -and $ie -eq 1 -and $null -eq $edgeEffective) {
         $finalResult = 'VULNERABLE'
         $status = '취약'
         $summary = 'IE에서 종료 시 임시 인터넷 파일을 보존하도록 명시적으로 설정했습니다.'
