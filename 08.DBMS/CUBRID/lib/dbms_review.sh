@@ -15,7 +15,7 @@ dbms_ask_target() {
     local reply
     if [[ -z "$DBMS_TARGET" ]]; then
         printf 'DBA 자료를 입력할 대상 DB(%s)를 입력하세요. Enter 또는 EOF로 생략합니다.\n' "$DBMS_TARGET_VAR" >&2
-        if IFS= read -r reply && [[ "$reply" =~ $DBMS_TARGET_PATTERN && ${#reply} -le 160 ]]; then
+        if ciip_read_input_line reply && [[ "$reply" =~ $DBMS_TARGET_PATTERN && ${#reply} -le 160 ]]; then
             printf -v "$DBMS_TARGET_VAR" '%s' "$reply"
             export "$DBMS_TARGET_VAR"
             dbms_target
@@ -52,7 +52,7 @@ dbms_document_input() {
     local id="$1" field="$2" directory="$3" CIIP_STATEMENT CIIP_INPUT_ENDED
     while :; do
         printf '%s\n' '첫 줄 Enter는 생략합니다. 승인 문서의 절대경로를 입력하거나, 진술을 남기려면 첫 줄에 진술만 입력하세요.' >&2
-        if ! IFS= read -r line; then : > "$directory/eof"; return 1; fi
+        if ! ciip_read_input_line line; then : > "$directory/eof"; return 1; fi
         case "$line" in
             ''|.) return 1 ;;
             /*)
@@ -68,7 +68,7 @@ dbms_document_input() {
                 return 1 ;;
             *)
                 printf '%s\n' '이 입력은 승인 문서나 진술로 저장하지 않습니다. 한 줄에 . 을 쓴 뒤 같은 자료를 다시 입력하세요.' >&2
-                while IFS= read -r line; do [[ "$line" != "." ]] || break; done
+                while ciip_read_input_line line; do [[ "$line" != "." ]] || break; done
                 if [[ "$line" != "." ]]; then : > "$directory/eof"; return 1; fi
                 ;;
         esac
@@ -88,7 +88,7 @@ dbms_collect() {
             dbms_document_input "$id" "$field" "$directory" || continue
         else
             printf '%s\n' '첫 줄 Enter는 생략, 파일은 절대경로, 붙여넣기는 한 줄에 . 으로 마칩니다.' >&2
-            if ! IFS= read -r line; then : > "$directory/eof"; return 0; fi
+            if ! ciip_read_input_line line; then : > "$directory/eof"; return 0; fi
             [[ -n "$line" && "$line" != "." ]] || continue
         fi
         if [[ "$line" == /* ]]; then
@@ -105,7 +105,7 @@ dbms_collect() {
             while [[ "$line" != "." ]]; do
                 bytes=$((bytes + ${#line} + 1))
                 if (( bytes <= 8388608 )); then printf '%s\n' "$line" >> "$directory/input"; else complete=0; fi
-                if ! IFS= read -r line; then : > "$directory/eof"; complete=0; break; fi
+                if ! ciip_read_input_line line; then : > "$directory/eof"; complete=0; break; fi
             done
             if (( ! complete )); then rm -f -- "$directory/input"; continue; fi
         fi

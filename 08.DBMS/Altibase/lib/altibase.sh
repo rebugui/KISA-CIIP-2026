@@ -19,7 +19,7 @@ altibase_ask_target() {
     local reply
     if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then
         printf '%s\n' 'DBA 증적을 입력하려면 로컬 대상 DB의 이름(DB_NAME)을 입력하세요. Enter 또는 EOF는 생략합니다.' >&2
-        if IFS= read -r reply && [[ -n "$reply" ]]; then
+        if ciip_read_input_line reply && [[ -n "$reply" ]]; then
             if [[ "$reply" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$ ]]; then
                 export CIIP_ALTIBASE_TARGET="$reply"
                 altibase_target
@@ -148,7 +148,7 @@ altibase_collect() {
                 ;;
         esac
         printf '%s\n' '첫 줄 Enter는 생략, 붙여넣기 종료는 한 줄에 . 입니다. 파일은 첫 줄에 절대경로를 입력하세요.' >&2
-        if ! IFS= read -r line; then
+        if ! ciip_read_input_line line; then
             : > "$directory/eof"
             # Only free text can be retained without a completed input line.
             [[ "$accepts_statement" == 1 && -n "$line" && "$line" != /* ]] || return 0
@@ -168,7 +168,7 @@ altibase_collect() {
             *)
                 if (( accepts_statement )); then
                     printf '[%s] %s\n' "$field" "$line" >> "$directory/statement-$id"
-                    while IFS= read -r line || [[ -n "$line" ]]; do
+                    while ciip_read_input_line line || [[ -n "$line" ]]; do
                         [[ "$line" == "." ]] && break
                         printf '%s\n' "$line" >> "$directory/statement-$id"
                     done
@@ -182,7 +182,7 @@ altibase_collect() {
                 while [[ "$line" != "." ]]; do
                     bytes=$((bytes + ${#line} + 1))
                     if (( bytes <= 8388608 )); then printf '%s\n' "$line" >> "$directory/input"; else valid=0; fi
-                    if ! IFS= read -r line; then : > "$directory/eof"; valid=0; break; fi
+                    if ! ciip_read_input_line line; then : > "$directory/eof"; valid=0; break; fi
                 done
                 if (( ! valid )); then rm -f -- "$directory/input"; continue; fi
                 ;;
