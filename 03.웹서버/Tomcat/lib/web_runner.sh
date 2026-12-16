@@ -31,7 +31,7 @@ run_single_check() {
             arguments+=("$argument")
         done < "$arguments_dir/$item_id"
     fi
-    if [[ -n "${CIIP_RUN_ALL_ARGUMENTS:-}" ]]; then
+    if [[ -n "${CIIP_RUN_ALL_ARGUMENTS:-}" || "${WEB_STRICT_BATCH:-0}" == 1 ]]; then
         run_bounded_check "$script_file" ${arguments[@]+"${arguments[@]}"} < /dev/null > "$tmp_output" 2>/dev/null || exit_code=$?
     else
         env "$mode=1" bash "$script_file" ${arguments[@]+"${arguments[@]}"} < /dev/null > "$tmp_output" 2>/dev/null || exit_code=$?
@@ -46,7 +46,7 @@ run_single_check() {
     local reported_id=""
 
     local validation=legacy_record
-    [[ -z "${arguments_dir:-}" ]] || validation=record
+    [[ -z "${arguments_dir:-}" && "${WEB_STRICT_BATCH:-0}" != 1 ]] || validation=record
     json_output=$(process_item_json "$validation" "$tmp_output" "" "$item_id") || json_output=""
 
     if [ -n "$json_output" ]; then
@@ -197,6 +197,7 @@ process_item_json() {
                 if (depth == 2 && field == "inspection.status") status = scalar
             } else {
                 if (!match(substr(input, pos), /^(true|false|null|-?(0|[1-9][0-9]*)(\.[0-9]+)?([Ee][+-]?[0-9]+)?)/)) fail()
+                if (operation == "config" && tolower(sprintf("%g",substr(input,pos,RLENGTH)+0)) ~ /inf|nan/) fail()
                 pos += RLENGTH
             }
             formatted = formatted substr(input, start, pos-start)
@@ -211,6 +212,7 @@ process_item_json() {
         { input = input $0 "\n" }
         END {
             pos = 1
+            if (operation == "config") { json_value(0,""); space(); if (pos<=length(input)) fail(); exit }
             if (operation == "record" || operation == "legacy_record") {
                 count = split(input, lines, "\n")
                 for (i = 1; i <= count; i++) {
@@ -348,6 +350,12 @@ run_all() {
 
 main() (
     if [[ -z "${CIIP_RUN_ALL_ARGUMENTS:-}" ]]; then
+        if [[ "${WEB_STRICT_BATCH:-0}" == 1 ]]; then
+            local status=0 REPORT_PATH=""
+            run_all "$@" >&2 || status=$?
+            [[ -z "$REPORT_PATH" ]] || printf '%s\n' "$REPORT_PATH"
+            return "$status"
+        fi
         run_all "$@"
         return
     fi
