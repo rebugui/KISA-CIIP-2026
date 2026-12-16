@@ -38,37 +38,29 @@ if (-not (Test-RunallMode)) {
 $commandExecuted = "Get-Volume"
 $commandOutput = ""
 try {
-    $allVolumes = Get-Volume -ErrorAction SilentlyContinue
-    $nonNtfsVolumes = @()
+    $formats = @()
     $volumeDetails = @()
-
-    foreach ($vol in $allVolumes) {
-        if ($vol.DriveLetter) {
-            $driveInfo = $vol.DriveLetter + ":\"
-            $volObj = Get-Volume -DriveLetter $vol.DriveLetter -ErrorAction SilentlyContinue
-
-            if ($volObj -and $volObj.FileSystem) {
-                $fs = $volObj.FileSystem
-                $volumeDetails += "$($vol.DriveLetter): $fs"
-
-                if ($fs -ne "NTFS" -and $fs -ne "ReFS") {
-                    $nonNtfsVolumes += "$($vol.DriveLetter): ($fs)"
-                }
-            }
-        }
+    foreach ($vol in (Get-Volume -ErrorAction Stop)) {
+        $kind = [string]$vol.DriveType
+        if ($kind -in @('CD-ROM', 'Network', 'RAM Disk')) { continue }
+        $format = [string]$vol.FileSystem
+        $volumeDetails += "DriveLetter=$($vol.DriveLetter) Path=$($vol.Path) DriveType=$kind FileSystem=$format"
+        if ($kind -notin @('Fixed', 'Removable')) { $format = 'Unknown' }
+        $formats += $format
     }
-
     $commandOutput = $volumeDetails -join "`n"
-
-    if ($nonNtfsVolumes.Count -eq 0) {
+    if ($formats.Count -gt 0 -and @($formats -ne 'NTFS').Count -eq 0) {
         $finalResult = "GOOD"
-        $summary = "모든 볼륨이 NTFS(또는 ReFS) 포맷임 (총 $($volumeDetails.Count)개 볼륨 확인)"
+        $summary = "대상 디스크 볼륨 $($formats.Count)개 모두 NTFS"
         $status = "양호"
-    } else {
+    } elseif ($formats.Count -gt 0 -and @($formats -ne 'FAT32').Count -eq 0) {
         $finalResult = "VULNERABLE"
-        $nonNtfsList = $nonNtfsVolumes -join ', '
-        $summary = "NTFS가 아닌 볼륨 발견: $nonNtfsList"
+        $summary = "대상 디스크 볼륨 $($formats.Count)개 모두 FAT32"
         $status = "취약"
+    } else {
+        $finalResult = "MANUAL"
+        $summary = "디스크 관리에서 대상 볼륨과 파일 시스템을 확인하세요. 수집 결과가 전부 NTFS 또는 전부 FAT32인지 확인할 수 없습니다."
+        $status = "수동진단"
     }
 } catch {
     $finalResult = "MANUAL"
