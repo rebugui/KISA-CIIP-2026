@@ -10,13 +10,13 @@
 # @Platform    : IIS (Windows Server)
 # @Severity    : 중
 # @Title       : 웹서비스경로설정
-# @Description : 웹 서비스 경로를 기본 경로(C:\inetpub\wwwroot)가 아닌 별도의 분리된 경로로 설정하여 보안을 강화합니다. 기본 경로 사용 시 공격자가 웹 서버 구조를 쉽게 파악하고 공격 경로를 예측할 수 있는 위험이 있습니다.
+# @Description : IIS 사이트·앱·가상 디렉터리의 물리 경로를 확인해 기본 웹 루트 사용과 추가 분리 검토 대상을 구분합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 플랫폼 공통 보고 모듈 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
@@ -28,40 +28,57 @@ $SEVERITY = "중"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+$commandExecuted = 'Get-Website; Microsoft.Web.Administration.ServerManager.Sites.Applications.VirtualDirectories'
+$evidence = New-Object 'System.Collections.Generic.List[string]'
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '웹 서비스 경로가 다른 업무와 분리됐는지, 불필요한 경로가 없는지 담당자와 대조하세요.'
+$manager = $null
+$defaultRoot = ''
 try {
-    # IIS 웹사이트 경로 확인
-    $sites = Get-Website
-    $defaultPaths = @()
-
+    if (!$env:SystemDrive) { throw '시스템 드라이브 확인 실패' }
+    $defaultRoot = [IO.Path]::GetFullPath((Join-Path $env:SystemDrive 'inetpub\wwwroot')).TrimEnd('\')
+    Add-Type -Path (Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll') -ErrorAction Stop
+    $manager = New-Object Microsoft.Web.Administration.ServerManager
+    $sites = @(Get-Website -ErrorAction Stop)
+    if (!$sites.Count) { $evidence.Add('IIS 사이트가 없거나 조회 범위를 확인할 수 없습니다.') }
     foreach ($site in $sites) {
-        $path = $site.PhysicalPath
-        # 기본 경로 확인 (C:\inetpub\wwwroot, C:\inetpub\wwwroot\mysite 등)
-        if ($path -like "C:\inetpub\wwwroot*" -or $path -eq "C:\inetpub\wwwroot") {
-            $defaultPaths += "Site: $($site.Name), Path: $path (기본 경로 사용)"
+        $name = [string]$site.Name
+        $configured = $manager.Sites[$name]
+        if (!$name -or $null -eq $configured) {
+            $evidence.Add("사이트 [$name] 구성 조회 실패"); continue
+        }
+        foreach ($app in $configured.Applications) {
+            foreach ($directory in $app.VirtualDirectories) {
+                $raw = [string]$directory.PhysicalPath
+                $label = "Site=[$name] App=[$($app.Path)] Virtual=[$($directory.Path)]"
+                try {
+                    $expanded = [Environment]::ExpandEnvironmentVariables($raw)
+                    if (!$expanded -or $expanded -match '%[^%]+%' -or ![IO.Path]::IsPathRooted($expanded)) {
+                        throw '물리 경로 확인 필요'
+                    }
+                    $normalized = [IO.Path]::GetFullPath($expanded).TrimEnd('\')
+                    $item = Get-Item -LiteralPath $normalized -ErrorAction Stop
+                    if ($item -isnot [IO.DirectoryInfo]) { throw '물리 경로가 디렉터리가 아님' }
+                    if (([int]$item.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
+                        $evidence.Add("$label Path=$normalized 재분석 지점; 실제 대상 확인 필요")
+                        continue
+                    }
+                    $evidence.Add("$label Path=$normalized")
+                    if ([string]::Equals($normalized, $defaultRoot, [StringComparison]::OrdinalIgnoreCase) -or
+                        $normalized.StartsWith($defaultRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
+                        $finalResult = 'VULNERABLE'
+                        $status = '취약'
+                        $summary = 'IIS 기본 웹 루트 또는 그 하위 경로를 사용하는 서비스가 있습니다.'
+                        $evidence.Add("$label 기본 웹 루트 사용 확인")
+                    }
+                } catch { $evidence.Add("$label Path=$raw 조회 실패: $($_.Exception.Message)") }
+            }
         }
     }
-
-    $commandExecuted = "Get-Website | Select-Object Name, PhysicalPath"
-
-    if ($defaultPaths.Count -gt 0) {
-        $finalResult = "VULNERABLE"
-        $summary = "기본 경로(C:\inetpub\wwwroot)를 사용하는 웹사이트가 있습니다: " + ($defaultPaths -join ", ")
-        $status = "취약"
-        $commandOutput = $defaultPaths -join "`n"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "모든 웹사이트가 기본 경로가 아닌 별도의 분리된 경로를 사용합니다. (보안 권고사항 준수)"
-        $status = "양호"
-        $commandOutput = ($sites | ForEach-Object { "Site: $($_.Name), Path: $($_.PhysicalPath)" }) -join "`n"
-    }
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Website | Select-Object Name, PhysicalPath"
-    $commandOutput = "진단 실패: $_"
-}
+} catch { $evidence.Add("IIS 경로 조회 실패: $($_.Exception.Message)") }
+finally { if ($manager) { $manager.Dispose() } }
+$commandOutput = $evidence -join "`n"
 
 # 가이드라인 변수
 $purpose = '웹 서비스 영역 내 불필요한 경로를 분리해 웹 서비스의 침해가 시스템 영역으로 확장될 가능성을 최소화하기 위함'
