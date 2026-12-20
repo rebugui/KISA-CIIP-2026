@@ -209,7 +209,7 @@ generate_json_content() {
   "final_result": "${final_result}",
   "command": "${command_executed}",
   "command_result": "${command_result}",
-  "operator_statement": "$(escape_json_string "${CIIP_STATEMENT:-}")",
+  "operator_statement": "$(escape_json_string "${CIIP_STATEMENT:-}")",${statement_status_json:-}
   "guideline": {
     "purpose": "${guideline_purpose}",
     "security_threat": "${guideline_threat}",
@@ -325,7 +325,7 @@ ${command_result}
 
 점검 ID: ${inspection_id}${CIIP_REPORT_INSTANCE:+ (인스턴스 ${CIIP_REPORT_INSTANCE})}
 직전 점검 ID: ${previous_id:-없음}
-담당자 진술: ${CIIP_STATEMENT:-}
+${statement_status_text:-}담당자 진술: ${CIIP_STATEMENT:-}
 
 [${item_id}-END]
 
@@ -346,6 +346,7 @@ EOF
 }
 
 save_dual_result() {
+    local statement_status="" statement_status_json="" statement_status_text=""
     local CIIP_STATEMENT="${13:-}" inspection_id inspection_sequence=1 previous_id="" previous_json=null previous
     LAST_SAVED_ITEM_ID=""
     inspection_id=$(new_inspection_id) || return 1
@@ -361,6 +362,16 @@ save_dual_result() {
     LAST_INSPECTION_ID="$inspection_id"
     if ! is_runall_mode && [[ "$4" == MANUAL && -z "$CIIP_STATEMENT" ]]; then
         ciip_read_statement "[$1] $2 — $5"
+        if (( CIIP_INPUT_ENDED )); then
+            statement_status="입력 종료"
+            if [[ -n "$CIIP_STATEMENT" ]]; then statement_status="입력 도중 종료"; fi
+        elif [[ -n "$CIIP_STATEMENT" ]]; then
+            statement_status="답변"
+        else
+            statement_status="입력 건너뜀"
+        fi
+        printf -v statement_status_json '\n  "operator_statement_status": "%s",' "$statement_status"
+        printf -v statement_status_text '응답 상태: %s\n' "$statement_status"
     fi
     # Run-all 모드: JSON만 stdout로 직접 출력 (변수 할당 없이)
     if is_runall_mode; then

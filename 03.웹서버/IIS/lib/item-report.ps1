@@ -108,6 +108,7 @@ function Generate-JsonContent {
         hostname = (Get-Hostname)
     }
 
+    if ($operatorStatementStatus) { $json.operator_statement_status = $operatorStatementStatus }
     if ($CiipReportTarget) { $json.report_target = $CiipReportTarget }
     return ($json | ConvertTo-Json -Depth 5)
 }
@@ -245,6 +246,7 @@ function Save-TextResult {
     $txtLines += "점검 ID: $inspectionId"
     if ($CiipReportTarget) { $txtLines += "점검 대상: $CiipReportTarget" }
     $txtLines += "직전 점검 ID: $previousInspectionId"
+    if ($operatorStatementStatus) { $txtLines += "응답 상태: $operatorStatementStatus" }
     $txtLines += "담당자 진술: $operatorStatement"
     Write-CiipReportFile -Path $paths.TxtPath -Lines $txtLines
 
@@ -273,9 +275,18 @@ function Save-DualResult {
     $previous = Get-PreviousInspectionId $ScriptDir $ItemId (Get-Hostname)
     # Windows PowerShell 5.1 serializes the no-output sentinel as an empty JSON object.
     if (![string]::IsNullOrEmpty([string]$previous)) { $previousInspectionId = [string]$previous }
+    $operatorStatementStatus = ""
     $operatorStatement = ""
     if ($FinalResult -eq "MANUAL" -and -not (Test-RunallMode)) {
+        $script:EvidenceInputEnded = $false
         $operatorStatement = Read-OperatorStatement $ItemId $InspectionSummary
+        $operatorStatementStatus = if ($script:EvidenceInputEnded) {
+            if ($operatorStatement) { "입력 도중 종료" } else { "입력 종료" }
+        } elseif ($operatorStatement) {
+            "답변"
+        } else {
+            "입력 건너뜀"
+        }
     }
 
     # Run-all 모드: JSON만 stdout로 출력
