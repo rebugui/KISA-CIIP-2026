@@ -41,7 +41,7 @@ function Initialize-RunallTextFile {
 
     # 결과 디렉토리 생성
     if (-not (Test-Path $resultDir)) {
-        New-Item -Path $resultDir -ItemType Directory -Force | Out-Null
+        New-CiipReportDirectory -Path $resultDir
     }
 
     # 텍스트 파일 경로 설정
@@ -71,7 +71,7 @@ KISA 취약점 진단 시스템 - 전체 항목 진단 결과
 -----------------------------------------------------------------
 "@
 
-    $header | Out-File -LiteralPath $txtFile -Encoding UTF8 -NoClobber -ErrorAction Stop
+    Write-CiipReportFile -Path $txtFile -Lines $header
 
     return $txtFile
 }
@@ -244,7 +244,7 @@ function New-RunallAggregatedResults {
 
     # 결과 디렉토리 생성
     if (-not (Test-Path $resultDir)) {
-        New-Item -Path $resultDir -ItemType Directory -Force | Out-Null
+        New-CiipReportDirectory -Path $resultDir
     }
 
     # ResultsJson에서 passed/failed 추출
@@ -371,6 +371,6 @@ $($errorItemsArray -join "`n")
         items = $resultsJsonArray
     } | ConvertTo-Json -Depth 10
 
-    $jsonContent | Out-File -LiteralPath $jsonFile -Encoding UTF8 -NoClobber -ErrorAction Stop
+    Write-CiipReportFile -Path $jsonFile -Lines $jsonContent
     Write-Host "📊 통합 JSON 결과 저장: $jsonFile"
 }

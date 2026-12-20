@@ -55,7 +55,7 @@ function New-ResultFilePath {
 
     # 날짜별 폴더 생성 (results/YYYYMMDD/ 구조)
     if (-not (Test-Path $platformDir)) {
-        New-Item -ItemType Directory -Path $platformDir -Force | Out-Null
+        New-CiipReportDirectory -Path $platformDir
     }
 
     # 결과 파일 경로 반환: {HOSTNAME}_{ITEM_ID}_result_{YYYYMMDD}_{HHMMSS}
@@ -149,7 +149,7 @@ function Save-JsonResult {
 
     # 개별 실행 모드: 파일로 저장
     $paths = New-ResultFilePath -ItemId $ItemId
-    $jsonContent | Out-File -FilePath $paths.JsonPath -Encoding UTF8 -NoClobber -ErrorAction Stop
+    Write-CiipReportFile -Path $paths.JsonPath -Lines $jsonContent
 
     # JSON 유효성 검증
     try {
@@ -246,7 +246,7 @@ function Save-TextResult {
     if ($CiipReportTarget) { $txtLines += "점검 대상: $CiipReportTarget" }
     $txtLines += "직전 점검 ID: $previousInspectionId"
     $txtLines += "담당자 진술: $operatorStatement"
-    $txtLines | Out-File -FilePath $paths.TxtPath -Encoding UTF8 -NoClobber -ErrorAction Stop
+    Write-CiipReportFile -Path $paths.TxtPath -Lines $txtLines
 
     return $paths.TxtPath
 }
