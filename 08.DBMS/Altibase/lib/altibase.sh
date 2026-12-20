@@ -319,7 +319,11 @@ altibase_run() (
         altibase_apply_input "$ITEM_ID" "$scratch"
         altibase_evaluate "$@"
         if [[ -s "$scratch/statement-$ITEM_ID" ]]; then
-            ciip_read_statement() { CIIP_STATEMENT=$(cat "$scratch/statement-$ITEM_ID"); }
+            ciip_read_statement() {
+                CIIP_STATEMENT=$(cat "$scratch/statement-$ITEM_ID")
+                CIIP_INPUT_ENDED=0
+                [[ ! -f "$scratch/interrupted-$ITEM_ID" ]] || CIIP_INPUT_ENDED=1
+            }
         fi
     fi
     if [[ "${altibase_record[3]}" == MANUAL ]]; then
