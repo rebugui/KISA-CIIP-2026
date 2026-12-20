@@ -29,6 +29,9 @@ function Get-PreviousInspectionId {
     if (-not (Test-Path -LiteralPath $resultDir)) { return }
     $files = Get-ChildItem -LiteralPath $resultDir -Recurse -File -Filter '*.json' |
         Sort-Object LastWriteTimeUtc, Name -Descending
+    # 복사한 이전 보고서의 수정 시간이 최신이어도 이력의 마지막 기록을 우선한다.
+    $candidates = [Collections.Generic.List[string]]::new()
+    $referenced = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($file in $files) {
         try {
             $report = Get-Content -Raw -LiteralPath $file.FullName -Encoding UTF8 -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
@@ -36,11 +39,18 @@ function Get-PreviousInspectionId {
             $records = if ($report.items) { $report.items } else { $report }
             foreach ($record in $records) {
                 if ($record.item_id -ne $ItemId -or $record.final_result -notin @('GOOD','VULNERABLE','MANUAL','N/A')) { continue }
-                if ($CiipReportTarget -and $record.report_target -cne $CiipReportTarget) { continue }
-                if ($record.inspection_id) { return $record.inspection_id }
-                return "legacy:$($file.Name):$ItemId"
+                if ($record.hostname -and $record.hostname -ne $Hostname) { continue }
+                if (![string]::Equals([string]$record.report_target, [string]$CiipReportTarget, [StringComparison]::Ordinal)) { continue }
+                $id = if ($record.inspection_id) { [string]$record.inspection_id } else { "legacy:$($file.Name):$ItemId" }
+                $candidates.Add($id)
+                if ($record.previous_inspection_id) {
+                    [void]$referenced.Add([string]$record.previous_inspection_id)
+                }
             }
         } catch { continue }
+    }
+    foreach ($id in $candidates) {
+        if (!$referenced.Contains($id)) { return $id }
     }
 }
 
