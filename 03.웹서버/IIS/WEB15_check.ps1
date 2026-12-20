@@ -10,13 +10,13 @@
 # @Platform    : IIS (Windows Server)
 # @Severity    : 상
 # @Title       : 웹 서비스의 불필요한 스크립트 매핑 제거
-# @Description : 불필요한 스크립트 매핑(Handler Mappings), 특히 시스템 실행 파일(.exe, .dll, .bat, .cmd)에 대한 매핑을 제거하여 악의적인 스크립트 실행을 방지합니다. 불필요한 확장자 매핑은 공격자가 악성 스크립트를 업로드하여 실행할 수 있는 위험이 있습니다.
+# @Description : IIS 처리기 매핑을 수집해 업무 승인 목록과 대조할 증거를 제공합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 플랫폼 공통 보고 모듈 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
@@ -28,65 +28,29 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+$commandExecuted = "Get-Website; Get-WebConfiguration -Filter '/system.webServer/handlers' -Location <site>"
+$evidence = New-Object 'System.Collections.Generic.List[string]'
+$finalResult = 'MANUAL'
+$status = '수동진단'
+$summary = '사이트·애플리케이션별 처리기 매핑과 업무 승인 목록을 대조하세요. 확장자만으로 불필요 여부를 확정할 수 없습니다.'
 try {
-    # IIS Handler Mappings 확인
-    $sites = Get-Website
-    $unnecessaryHandlers = @()
-    $unnecessaryFound = $false
-
-    $unwantedExtensions = @(
-        ".exe",
-        ".dll",
-        ".bat",
-        ".cmd",
-        ".com",
-        ".vbs",
-        ".js",
-        ".htaccess"
-    )
-
+    $sites = @(Get-Website -ErrorAction Stop)
+    if (!$sites.Count) { $evidence.Add('IIS 사이트 없음 또는 조회 범위 확인 필요') }
     foreach ($site in $sites) {
-        $siteName = $site.Name
-
-        # Handler Mappings 확인
-        $handlers = Get-WebConfiguration -Filter "/system.webServer/handlers" -Location $siteName
-        if ($handlers) {
-            foreach ($handler in $handlers.Collection) {
-                $scriptProcessor = $handler.scriptProcessor
-                $path = $handler.path
-
-                # 불필요한 확장자 매핑 확인
-                foreach ($ext in $unwantedExtensions) {
-                    if ($path -eq $ext -or $path -like "*$ext") {
-                        $unnecessaryFound = $true
-                        $unnecessaryHandlers += "Site: $siteName, Handler: $($handler.name), Path: $path, Processor: $scriptProcessor"
-                    }
-                }
+        $siteName = [string]$site.Name
+        if (!$siteName) { $evidence.Add('이름 없는 사이트가 있어 매핑 조회 범위 확인 필요'); continue }
+        try {
+            $config = Get-WebConfiguration -Filter '/system.webServer/handlers' -Location $siteName -ErrorAction Stop
+            if ($null -eq $config) { throw '처리기 구성 없음 또는 조회 실패' }
+            $handlers = @($config.Collection)
+            $evidence.Add("Site=[$siteName] HandlerCount=$($handlers.Count)")
+            foreach ($handler in $handlers) {
+                $evidence.Add("Site=[$siteName] Name=$($handler.name) Path=$($handler.path) Verb=$($handler.verb) Modules=$($handler.modules) Processor=$($handler.scriptProcessor)")
             }
-        }
+        } catch { $evidence.Add("Site=[$siteName] 처리기 매핑 조회 실패: $($_.Exception.Message)") }
     }
-
-    $commandExecuted = "Get-WebConfiguration -Filter '/system.webServer/handlers'"
-
-    if ($unnecessaryFound) {
-        $finalResult = "VULNERABLE"
-        $summary = "불필요한 스크립트 매핑이 발견되었습니다: " + ($unnecessaryHandlers -join ", ")
-        $status = "취약"
-        $commandOutput = $unnecessaryHandlers -join "`n"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "불필요한 스크립트 매핑이 발견되지 않았습니다. (보안 권고사항 준수)"
-        $status = "양호"
-        $commandOutput = "Unnecessary handlers: Not found"
-    }
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-WebConfiguration -Filter '/system.webServer/handlers'"
-    $commandOutput = "진단 실패: $_"
-}
+} catch { $evidence.Add("IIS 사이트 조회 실패: $($_.Exception.Message)") }
+$commandOutput = $evidence -join "`n"
 
 # 가이드라인 변수
 $purpose = '웹 서비스에서 사용하지 않는 불필요 스크립트 매핑이 존재하는지 점검하여 잠재적 보안 위협을 방지하기 위함'
