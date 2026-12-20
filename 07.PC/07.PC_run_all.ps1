@@ -113,9 +113,8 @@ foreach ($itemId in $DIAGNOSIS_ITEMS) {
 $script:EvidenceInputEnded = $false
 for ($index = 0; $index -lt $RESULTS_JSON.Count; $index++) {
     $record = $RESULTS_JSON[$index] | ConvertFrom-Json
-    if ($record.final_result -eq "MANUAL" -and -not $script:EvidenceInputEnded) {
-        $statement = Read-OperatorStatement $record.item_id $record.inspection.summary
-        $record | Add-Member -Force -NotePropertyName operator_statement -NotePropertyValue $statement
+    if ($record.final_result -eq "MANUAL") {
+        Add-CiipBatchStatement -Record $record
         $RESULTS_JSON[$index] = $record | ConvertTo-Json -Depth 10
     }
     Append-RunallTextResult -JsonObj $RESULTS_JSON[$index] -TxtFile $Script:TXT_FILE

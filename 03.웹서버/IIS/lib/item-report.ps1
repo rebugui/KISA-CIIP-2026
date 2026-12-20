@@ -280,13 +280,7 @@ function Save-DualResult {
     if ($FinalResult -eq "MANUAL" -and -not (Test-RunallMode)) {
         $script:EvidenceInputEnded = $false
         $operatorStatement = Read-OperatorStatement $ItemId $InspectionSummary
-        $operatorStatementStatus = if ($script:EvidenceInputEnded) {
-            if ($operatorStatement) { "입력 도중 종료" } else { "입력 종료" }
-        } elseif ($operatorStatement) {
-            "답변"
-        } else {
-            "입력 건너뜀"
-        }
+        $operatorStatementStatus = Get-CiipStatementStatus -Statement $operatorStatement
     }
 
     # Run-all 모드: JSON만 stdout로 출력

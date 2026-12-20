@@ -81,10 +81,7 @@ try {
     $script:EvidenceInputEnded = $false
     foreach ($item in $items) {
         $record = $records[$item]
-        if ($record.final_result -eq 'MANUAL' -and -not $script:EvidenceInputEnded) {
-            $statement = Read-OperatorStatement $item $record.inspection.summary
-            $record | Add-Member -Force -NotePropertyName operator_statement -NotePropertyValue $statement
-        }
+        Add-CiipBatchStatement -Record $record
         $json = $record | ConvertTo-Json -Depth 10
         $results += $json
         Append-RunallTextResult -JsonObj $json -TxtFile $TXT_FILE

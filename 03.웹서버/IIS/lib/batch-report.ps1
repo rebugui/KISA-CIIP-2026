@@ -76,6 +76,18 @@ KISA 취약점 진단 시스템 - 전체 항목 진단 결과
     return $txtFile
 }
 
+function Add-CiipBatchStatement {
+    param($Record)
+    if ($Record.final_result -ne 'MANUAL') { return }
+    $status = "미질문"
+    if (-not $script:EvidenceInputEnded) {
+        $statement = Read-OperatorStatement $Record.item_id $Record.inspection.summary
+        $status = Get-CiipStatementStatus -Statement $statement
+        $Record | Add-Member -Force -NotePropertyName operator_statement -NotePropertyValue $statement
+    }
+    $Record | Add-Member -Force -NotePropertyName operator_statement_status -NotePropertyValue $status
+}
+
 function Append-RunallTextResult {
     <#
     .SYNOPSIS
@@ -151,7 +163,10 @@ ${commandResult}
 "@
 
         if ($json.report_target) { $content += "`n점검 대상: $($json.report_target)" }
-        Add-Content -Path $TxtFile -Value $content -Encoding UTF8
+        if ($json.PSObject.Properties['operator_statement_status']) {
+            $content += [Environment]::NewLine + "응답 상태: " + $json.operator_statement_status
+        }
+        Add-Content -LiteralPath $TxtFile -Value $content -Encoding UTF8
     }
     catch {
         Write-Warning "JSON 파싱 실패: $_"

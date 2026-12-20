@@ -15,6 +15,16 @@
     return ($lines -join [Environment]::NewLine)
 }
 
+function Get-CiipStatementStatus {
+    param([string]$Statement)
+    if ($script:EvidenceInputEnded) {
+        if ($Statement) { return "입력 도중 종료" }
+        return "입력 종료"
+    }
+    if ($Statement) { return "답변" }
+    return "입력 건너뜀"
+}
+
 # .NET 7 이상 Unix에서는 보고서를 생성하는 순간부터 소유자만 접근하도록 한다.
 function New-CiipReportDirectory {
     param([string]$Path)
