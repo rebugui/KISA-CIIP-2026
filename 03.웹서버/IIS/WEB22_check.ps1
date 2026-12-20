@@ -70,6 +70,45 @@ function Test-IisErrorFile($mode, [string]$path, [string]$prefix) {
     finally { if ($stream) { $stream.Dispose() } }
 }
 
+# A child web.config can replace the effective error response without creating an IIS application.
+# Keep the result manual unless every reachable child path can be inspected within a small bound.
+function Test-IisChildErrorScope([string]$physicalPath) {
+    $path = [Environment]::ExpandEnvironmentVariables($physicalPath)
+    if (!$path -or ![IO.Path]::IsPathRooted($path) -or $path -match '^[/\\]{2}|%[^%]+%') {
+        return 'MANUAL: 사이트 물리 경로를 로컬 절대경로로 확인할 수 없음'
+    }
+    try {
+        $root = Get-Item -LiteralPath $path -ErrorAction Stop
+        if ($root -isnot [IO.DirectoryInfo] -or
+            ([int]$root.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
+            return 'MANUAL: 사이트 물리 경로 또는 재분석 지점 확인 필요'
+        }
+        $pending = New-Object 'System.Collections.Generic.Stack[string]'
+        $pending.Push($root.FullName)
+        $visited = 0
+        $deadline = [DateTime]::UtcNow.AddSeconds(3)
+        while ($pending.Count) {
+            if ([DateTime]::UtcNow -gt $deadline) { return 'MANUAL: 하위 오류 설정 검색 시간 초과' }
+            $directory = $pending.Pop()
+            foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($directory)) {
+                $visited++
+                if ($visited -gt 5000) { return 'MANUAL: 하위 오류 설정 검색 범위 초과' }
+                $attributes = [IO.File]::GetAttributes($child)
+                if (([int]$attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    return 'MANUAL: 하위 재분석 지점의 오류 응답 확인 필요'
+                }
+                if (([int]$attributes -band [int][IO.FileAttributes]::Directory) -ne 0) {
+                    $pending.Push($child)
+                } elseif ($directory -ne $root.FullName -and
+                    [IO.Path]::GetFileName($child).Equals('web.config', [StringComparison]::OrdinalIgnoreCase)) {
+                    return 'MANUAL: 하위 web.config의 유효 오류 응답 확인 필요'
+                }
+            }
+        }
+        return ''
+    } catch { return "MANUAL: 하위 오류 설정 검색 실패 ($($_.Exception.GetType().Name))" }
+}
+
 $observations = New-Object 'System.Collections.Generic.List[string]'
 function Add-Observation([string]$location, [string]$outcome) {
     $observations.Add("$outcome [$location]")
@@ -81,6 +120,13 @@ try {
     foreach ($site in $sites) {
         $name = [string]$site.Name
         if (!$name) { Add-Observation 'IIS' 'MANUAL: 사이트 이름 누락'; continue }
+        $childScope = Test-IisChildErrorScope ([string]$site.PhysicalPath)
+        if ($childScope) { Add-Observation $name $childScope }
+        try {
+            if (@(Get-WebVirtualDirectory -Site $name -ErrorAction Stop).Count -gt 0) {
+                Add-Observation $name 'MANUAL: 가상 디렉터리의 유효 오류 응답 확인 필요'
+            }
+        } catch { Add-Observation $name "MANUAL: 가상 디렉터리 조회 실패 ($($_.Exception.GetType().Name))" }
         $locations = @($name)
         try {
             foreach ($application in @(Get-WebApplication -Site $name -ErrorAction Stop)) {
