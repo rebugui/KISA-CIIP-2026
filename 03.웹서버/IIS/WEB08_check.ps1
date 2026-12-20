@@ -16,7 +16,7 @@
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 플랫폼 공통 보고 모듈 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
@@ -28,8 +28,8 @@ $SEVERITY = "하"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-# Set each state after verifying all applicable transfer endpoints.
-# LIMITED, DISABLED, UNLIMITED; missing or incomplete evidence is UNKNOWN.
+# 담당자가 확인한 전송 경로 상태를 기록한다. 상태값만으로 양호를 확정하지 않는다.
+# LIMITED, DISABLED, UNLIMITED; 누락되거나 불완전한 증적은 UNKNOWN.
 $upload = $env:CIIP_IIS_UPLOAD_STATE
 $download = $env:CIIP_IIS_DOWNLOAD_STATE
 $states = @('LIMITED', 'DISABLED', 'UNLIMITED')
@@ -37,7 +37,7 @@ if ($upload -notin $states) { $upload = 'UNKNOWN' }
 if ($download -notin $states) { $download = 'UNKNOWN' }
 $finalResult = 'MANUAL'
 $status = '수동진단'
-$summary = '사이트 설정과 실제 업로드·다운로드 경로의 제한을 확인하세요.'
+$summary = '사이트 설정과 실제 업로드·다운로드 경로의 제한값 및 기관 허용 한도를 대조하세요.'
 $commandExecuted = 'Microsoft.Web.Administration.ServerManager.GetWebConfiguration'
 $evidence = @("Upload=$upload Download=$download")
 $manager = $null
@@ -64,11 +64,9 @@ try {
 if ($upload -eq 'UNLIMITED' -or $download -eq 'UNLIMITED') {
     $finalResult = 'VULNERABLE'
     $status = '취약'
-    $summary = '용량 제한이 없는 전송 경로가 확인됐습니다.'
+    $summary = '담당자가 용량 제한이 없는 전송 경로를 확인했습니다.'
 } elseif ($complete -and $upload -ne 'UNKNOWN' -and $download -ne 'UNKNOWN') {
-    $finalResult = 'GOOD'
-    $status = '양호'
-    $summary = '확인한 업로드·다운로드 경로의 전송이 제한되거나 비활성화되어 있습니다.'
+    $summary = '전송 상태와 IIS 요청 한도를 수집했습니다. 다운로드 경로별 실효 제한값과 기관 허용 한도를 대조해야 합니다.'
 }
 $commandOutput = $evidence -join "`n"
 
