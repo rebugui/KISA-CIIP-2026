@@ -10,7 +10,7 @@
 # @Category    : UNIX > 3. 서비스 관리
 # @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
 # @Severity    : (상)
-# @Title       : 주기적 보안 패치 적용
+# @Title       : 주기적 보안 패치 및 벤더 권고 사항 적용
 # @Description : OS 보안 패치 적용 상태 및 패치 관리 정책 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-64"
-ITEM_NAME="주기적 보안 패치 적용"
+ITEM_NAME="주기적 보안 패치 및 벤더 권고 사항 적용"
 SEVERITY="(상)"
 
 GUIDELINE_PURPOSE="주기적인 패치 적용을 통해 시스템 안정성 및 보안성을 확보하기 위함"

@@ -10,7 +10,7 @@
 # @Category    : Unix Server
 # @Platform    : HP-UX
 # @Severity    : 상
-# @Title       : 패스워드 파일 보호
+# @Title       : 비밀번호 파일 보호
 # @Description : /etc/passwd 비밀번호 필드 보호 확인 (Trusted Mode 또는 Shadow)
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
@@ -22,7 +22,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-04"
-ITEM_NAME="패스워드 파일 보호"
+ITEM_NAME="비밀번호 파일 보호"
 SEVERITY="상"
 
 # 가이드라인 정보

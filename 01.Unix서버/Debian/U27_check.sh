@@ -10,7 +10,7 @@
 # @Category    : Unix Server
 # @Platform    : Debian
 # @Severity    : 상
-# @Title       : .rhosts, hosts.equiv 사용 금지
+# @Title       : $HOME/.rhosts, hosts.equiv 사용 금지
 # @Description : .rhosts, hosts.equiv 파일 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
@@ -22,7 +22,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-27"
-ITEM_NAME=".rhosts, hosts.equiv 사용 금지"
+ITEM_NAME='$HOME/.rhosts, hosts.equiv 사용 금지'
 SEVERITY="상"
 
 # 가이드라인 정보
