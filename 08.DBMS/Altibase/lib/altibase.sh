@@ -172,7 +172,10 @@ altibase_collect() {
                         [[ "$line" == "." ]] && break
                         printf '%s\n' "$line" >> "$directory/statement-$id"
                     done
-                    [[ "$line" == "." ]] || : > "$directory/eof"
+                    if [[ "$line" != "." ]]; then
+                        : > "$directory/eof"
+                        : > "$directory/interrupted-$id"
+                    fi
                     printf '%s\n' '입력한 설명은 담당자 진술로 기록합니다. 승인 여부는 원본 자료로 확인해야 합니다.' >&2
                     continue
                 fi

@@ -64,7 +64,10 @@ dbms_document_input() {
                 if [[ -n "$CIIP_STATEMENT" ]]; then
                     printf '[%s] %s\n' "$field" "$CIIP_STATEMENT" >> "$directory/statement-$id"
                 fi
-                (( ! CIIP_INPUT_ENDED )) || : > "$directory/eof"
+                if (( CIIP_INPUT_ENDED )); then
+                    : > "$directory/eof"
+                    if [[ -n "$CIIP_STATEMENT" ]]; then : > "$directory/interrupted-$id"; fi
+                fi
                 return 1 ;;
             *)
                 printf '%s\n' '이 입력은 승인 문서나 진술로 저장하지 않습니다. 한 줄에 . 을 쓴 뒤 같은 자료를 다시 입력하세요.' >&2

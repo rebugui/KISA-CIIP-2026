@@ -355,6 +355,22 @@ ciip_statement_status() {
     fi
 }
 
+# 파일 기반 전수 보고서에서 검증이 끝난 단일 JSON 객체에 응답 상태를 기록한다.
+ciip_record_file_statement_status() {
+    local directory="$1" item="$2" state="$3"
+    LC_ALL=C awk -v state="$state" '
+        !written && /^[[:space:]]*\{/ {
+            # 재점검 이력에서 객체 경계를 인식할 수 있도록 첫 줄을 보존한다.
+            sub(/\{/, "{\n  \"operator_statement_status\": \"" state "\",")
+            written=1
+        }
+        { print }
+        END { if (!written) exit 1 }
+    ' "$directory/output" > "$directory/annotated" || return 1
+    mv "$directory/annotated" "$directory/output" || return 1
+    printf '%s 응답 상태: %s\n' "$item" "$state" >> "$directory/summary"
+}
+
 # RESULTS_JSON 배열과 TXT_FILE을 사용하는 전수 보고서의 후속 인터뷰.
 ciip_record_batch_statements() {
     local fields state

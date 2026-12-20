@@ -61,14 +61,19 @@ for id in "${items[@]}"; do
         mv -- "$workspace/auto-$id" "$workspace/output"
         if batch_json record "$workspace/output" "$id" 2>/dev/null; then
             IFS= read -r verdict < "$workspace/verdict"
+            interview_state="미질문"
             if [[ "$verdict" == MANUAL && "$CIIP_INPUT_ENDED" == 0 ]]; then
                 ciip_read_statement "[$id] $(cat "$workspace/detail")"
+                interview_state=$(ciip_statement_status)
                 if [[ -n "$CIIP_STATEMENT" ]]; then
                     escape_json_string "$CIIP_STATEMENT" > "$workspace/statement.json"
                     batch_json statement "$workspace/output" "$id" > "$workspace/annotated" || exit 1
                     mv "$workspace/annotated" "$workspace/output"
                     batch_json record "$workspace/output" "$id" || exit 1
                 fi
+            fi
+            if [[ "$verdict" == MANUAL ]]; then
+                ciip_record_file_statement_status "$workspace" "$id" "$interview_state" || exit 1
             fi
             case "$verdict" in
                 GOOD) good=$((good + 1)) ;;

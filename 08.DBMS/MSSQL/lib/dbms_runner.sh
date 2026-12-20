@@ -244,11 +244,15 @@ for id in "${items[@]}"; do
     elif final_item "$id" > "$workspace/output" 2>/dev/null; then
         if process_item_json record "$workspace/output" "$workspace" "$id"; then
             IFS= read -r verdict < "$workspace/verdict"
+            interview_state="미질문"
             CIIP_STATEMENT=""
             if [[ -s "$workspace/statement-$id" ]]; then
                 CIIP_STATEMENT=$(cat "$workspace/statement-$id")
+                interview_state="답변"
+                if [[ -f "$workspace/interrupted-$id" ]]; then interview_state="입력 도중 종료"; fi
             elif [[ "$verdict" == MANUAL && ! -f "$workspace/eof" ]]; then
                 ciip_read_statement "[$id] $(cat "$workspace/detail")"
+                interview_state=$(ciip_statement_status)
                 (( ! CIIP_INPUT_ENDED )) || : > "$workspace/eof"
             fi
             if [[ -n "$CIIP_STATEMENT" ]]; then
@@ -256,6 +260,9 @@ for id in "${items[@]}"; do
                 process_item_json statement "$workspace/output" "$workspace" "$id" > "$workspace/annotated" || exit 1
                 mv "$workspace/annotated" "$workspace/output"
                 printf '%s 담당자 진술: %s\n' "$id" "$CIIP_STATEMENT" >> "$workspace/summary"
+            fi
+            if [[ "$verdict" == MANUAL ]]; then
+                ciip_record_file_statement_status "$workspace" "$id" "$interview_state" || exit 1
             fi
             case "$verdict" in
                 GOOD) good=$((good+1)) ;;
