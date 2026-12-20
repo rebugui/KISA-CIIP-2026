@@ -83,6 +83,10 @@ function Add-CiipBatchStatement {
     if (-not $script:EvidenceInputEnded) {
         $statement = Read-OperatorStatement $Record.item_id $Record.inspection.summary
         $status = Get-CiipStatementStatus -Statement $statement
+        if ($Record.PSObject.Properties['operator_statement'] -and $Record.operator_statement) {
+            $previous = [string]$Record.operator_statement
+            $statement = if ($statement) { $previous + [Environment]::NewLine + $statement } else { $previous }
+        }
         $Record | Add-Member -Force -NotePropertyName operator_statement -NotePropertyValue $statement
     }
     $Record | Add-Member -Force -NotePropertyName operator_statement_status -NotePropertyValue $status

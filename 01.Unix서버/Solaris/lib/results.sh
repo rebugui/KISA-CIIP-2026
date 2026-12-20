@@ -575,6 +575,10 @@ append_runall_text_result() (
             print "양호 기준: " fields["judgment_criteria_good"]
             print "취약 기준: " fields["judgment_criteria_bad"]
             print "조치 방법: " fields["remediation"]
+            if (length(fields["operator_statement"])) {
+                print "[" id "] 담당자 진술"
+                print fields["operator_statement"]
+            }
             print "\n" separator
         }
     ' <<< "$1" >> "$2"

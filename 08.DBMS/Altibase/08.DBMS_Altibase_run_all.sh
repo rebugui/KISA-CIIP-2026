@@ -104,6 +104,7 @@ process_item_json() {
                 start = pos
                 scalar = string()
                 if (depth == 1 && field == "operator_statement") {
+                    original_statement = scalar
                     statement_start = start
                     statement_end = pos - 1
                 }
@@ -153,6 +154,7 @@ process_item_json() {
                     }
                     exit
                 }
+                printf "%s", original_statement > (ENVIRON["CIIP_ARGV_DIR"] "/original-statement")
                 print verdict > (ENVIRON["CIIP_ARGV_DIR"] "/verdict")
                 print summary > (ENVIRON["CIIP_ARGV_DIR"] "/detail")
                 exit
@@ -267,7 +269,16 @@ for id in "${items[@]}"; do
                     escape_json_string "$CIIP_STATEMENT" > "$workspace/statement.json"
                     process_item_json statement "$workspace/output" "$workspace" "$id" > "$workspace/annotated" || exit 1
                     mv "$workspace/annotated" "$workspace/output"
-                    printf '%s 담당자 진술: %s\n' "$id" "$CIIP_STATEMENT" >> "$workspace/summary"
+                fi
+                if [[ -s "$workspace/original-statement" || -n "$CIIP_STATEMENT" ]]; then
+                    {
+                        printf '%s 담당자 진술: ' "$id"
+                        if [[ -s "$workspace/original-statement" ]]; then
+                            cat "$workspace/original-statement"
+                            printf '\n'
+                        fi
+                        if [[ -n "$CIIP_STATEMENT" ]]; then printf '%s\n' "$CIIP_STATEMENT"; fi
+                    } >> "$workspace/summary"
                 fi
             fi
             if [[ "$verdict" == MANUAL ]]; then
