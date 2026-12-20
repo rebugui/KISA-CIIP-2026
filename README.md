@@ -19,6 +19,8 @@ git clone https://github.com/rebugui/KISA-CIIP-2026.git
 cd KISA-CIIP-2026
 ```
 
+GitHub의 **Download ZIP**을 이용한다면 Debian에서 `LC_ALL=C.UTF-8 unzip KISA-CIIP-2026-master.zip`으로 압축을 푸세요. `01.Unix서버`가 `01.Unix#Uc11c#Ubc84`처럼 표시되면 빈 폴더에서 이 명령으로 다시 풀고 `KISA-CIIP-2026-master/`로 이동하세요.
+
 **Debian 서버**에서 한 항목을 먼저 확인하려면 아래 첫 번째 명령을 실행하세요. 두 번째 명령은 같은 서버의 Unix 항목 67개를 점검합니다.
 
 ```bash
