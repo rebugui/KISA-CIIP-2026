@@ -10,13 +10,13 @@
 # @Platform    : IIS (Windows Server)
 # @Severity    : 상
 # @Title       : 웹서비스경로내파일의접근통제
-# @Description : 웹서비스 경로 내 백업 파일(.bak), 설정 파일(.config), 소스 코드 등 민감한 파일에 대한 웹 접근을 차단하여 정보 노출을 방지합니다. IIS Request Filtering을 사용하여 파일 확장자별 접근 제어가 필요합니다.
+# @Description : IIS 사이트 물리 경로의 파일·디렉터리 ACL을 확인하고 불필요한 일반 사용자 접근 권한을 검토합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
 $ErrorActionPreference = 'Stop'
 
-# lib 로드
+# 플랫폼 공통 보고 모듈 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
 
@@ -28,66 +28,88 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+function Get-BroadWriteResult([string]$path) {
+    try {
+        $allow = $false
+        $deny = $false
+        $writeMask = [int64](
+            [Security.AccessControl.FileSystemRights]::WriteData -bor
+            [Security.AccessControl.FileSystemRights]::AppendData -bor
+            [Security.AccessControl.FileSystemRights]::Delete -bor
+            [Security.AccessControl.FileSystemRights]::DeleteSubdirectoriesAndFiles -bor
+            [Security.AccessControl.FileSystemRights]::ChangePermissions -bor
+            [Security.AccessControl.FileSystemRights]::TakeOwnership -bor
+            [Security.AccessControl.FileSystemRights]::WriteAttributes -bor
+            [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes)
+        foreach ($ace in (Get-Acl -LiteralPath $path -ErrorAction Stop).Access) {
+            try { $sid = $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
+            catch { return 'MANUAL: ACL 주체 SID 확인 실패' }
+            if ($sid -notin 'S-1-1-0','S-1-5-11','S-1-5-32-545') { continue }
+            if (([int64]$ace.FileSystemRights -band $writeMask) -eq 0) { continue }
+            if ($ace.AccessControlType -eq 'Deny') { $deny = $true }
+            elseif ($ace.AccessControlType -eq 'Allow') { $allow = $true }
+        }
+        if ($deny) { return 'MANUAL: 일반 사용자 허용·거부 ACL의 실효 권한 확인 필요' }
+        if ($allow) { return 'VULNERABLE: Everyone·Authenticated Users·Users 쓰기/삭제 권한 확인' }
+        return ''
+    } catch { return "MANUAL: ACL 조회 실패 ($($_.Exception.GetType().Name))" }
+}
+
+$commandExecuted = 'Get-Website; 사이트 물리 경로의 전체 하위 파일·디렉터리 Get-Acl'
+$observations = New-Object 'System.Collections.Generic.List[string]'
+$vulnerable = 0
+$unknown = 0
+$visited = 0
+$candidate = 0
 try {
-    # IIS 웹서비스 경로 내 불필요한 파일 확인
-    $sites = Get-Website
-    $sensitiveFiles = @()
-    $fileFound = $false
-
-    $sensitivePatterns = @(
-        "*.bak",
-        "*.old",
-        "*.tmp",
-        "*.log",
-        "*.sql",
-        "*.mdb",
-        "*.db",
-        "*.ini",
-        "*.conf",
-        "*.config",
-        ".git",
-        ".svn",
-        "*.ps1",
-        "*.bat",
-        "*.cmd"
-    )
-
+    $sites = @(Get-Website -ErrorAction Stop)
+    if (!$sites.Count) { $unknown++; $observations.Add('MANUAL: IIS 사이트 없음') }
     foreach ($site in $sites) {
-        $path = $site.PhysicalPath
-        if (Test-Path $path) {
-            foreach ($pattern in $sensitivePatterns) {
-                $files = Get-ChildItem -Path $path -Filter $pattern -Recurse -ErrorAction SilentlyContinue
-                foreach ($file in $files) {
-                    if ($file.FullName -notlike "*\logs\*") {
-                        $fileFound = $true
-                        $relativePath = $file.FullName.Substring($path.Length)
-                        $sensitiveFiles += "Site: $($site.Name), File: $relativePath"
-                    }
+        $name = [string]$site.Name
+        $path = [Environment]::ExpandEnvironmentVariables([string]$site.PhysicalPath)
+        if (!$name -or !$path -or ![IO.Path]::IsPathRooted($path) -or $path -match '^[/\\]{2}|%[^%]+%') {
+            $unknown++; $observations.Add("MANUAL: 사이트 [$name] 물리 경로 확인 필요"); continue
+        }
+        try {
+            $root = Get-Item -LiteralPath $path -ErrorAction Stop
+            if ($root -isnot [IO.DirectoryInfo]) { throw '사이트 물리 경로가 디렉터리가 아님' }
+            $pending = New-Object 'System.Collections.Generic.Stack[System.IO.FileSystemInfo]'
+            $pending.Push($root)
+            $deadline = [DateTime]::UtcNow.AddSeconds(5)
+            while ($pending.Count) {
+                if ($visited -ge 5000 -or [DateTime]::UtcNow -gt $deadline) {
+                    $unknown++; $observations.Add("MANUAL: 사이트 [$name] ACL 검색 범위 또는 시간 초과"); break
+                }
+                $node = $pending.Pop()
+                $visited++
+                if (([int]$node.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
+                    $unknown++; $observations.Add("MANUAL: 사이트 [$name] 재분석 지점 $($node.FullName)"); continue
+                }
+                $result = Get-BroadWriteResult $node.FullName
+                if ($result) {
+                    $observations.Add("$result [$name] $($node.FullName)")
+                    if ($result.StartsWith('VULNERABLE:')) { $vulnerable++ } else { $unknown++ }
+                }
+                if ($node.Name -match '(?i)\.(bak|old|sql|mdb|db|ini|conf|config)$') { $candidate++ }
+                if ($node -is [IO.DirectoryInfo]) {
+                    try { foreach ($child in $node.EnumerateFileSystemInfos()) { $pending.Push($child) } }
+                    catch { $unknown++; $observations.Add("MANUAL: 사이트 [$name] 하위 경로 열거 실패 ($($_.Exception.GetType().Name))") }
                 }
             }
-        }
+        } catch { $unknown++; $observations.Add("MANUAL: 사이트 [$name] 물리 경로 조회 실패 ($($_.Exception.Message))") }
     }
+} catch { $unknown++; $observations.Add("MANUAL: IIS 사이트 조회 실패 ($($_.Exception.GetType().Name))") }
 
-    $commandExecuted = "Get-Website; Get-ChildItem -Path [SitePath] -Filter *.bak,*.old,*.tmp,*.log,*.sql,*.mdb,*.db,*.ini,*.conf,*.config,.git,.svn,*.ps1,*.bat,*.cmd -Recurse"
-
-    if ($fileFound) {
-        $finalResult = "VULNERABLE"
-        $summary = "웹서비스 경로 내에 접근이 제한되어야 할 민감한 파일이 발견되었습니다: " + ($sensitiveFiles[0] + " 외 " + ($sensitiveFiles.Count - 1) + "개")
-        $status = "취약"
-        $commandOutput = $sensitiveFiles -join "`n"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "웹서비스 경로 내에 노출되면 안되는 민감한 파일이 없습니다. (보안 권고사항 준수)"
-        $status = "양호"
-        $commandOutput = "Sensitive files: Not found in web paths"
-    }
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Website; Get-ChildItem -Path [SitePath] -Recurse"
-    $commandOutput = "진단 실패: $_"
+$commandOutput = "ACL 확인 객체 $visited개, 파일명 검토 후보 $candidate개, 광범위 쓰기 $vulnerable개, 추가 확인 $unknown개"
+if ($observations.Count) { $commandOutput += "`n" + ($observations -join "`n") }
+if ($vulnerable) {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = '웹 서비스 경로에서 일반 사용자 그룹의 쓰기·삭제 권한을 확인했습니다.'
+} else {
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '사이트·애플리케이션·가상 디렉터리의 주요 파일과 승인 사용자 범위를 대조하세요. 파일명만으로 접근 통제 적합성을 확정하지 않습니다.'
 }
 
 # 가이드라인 변수
