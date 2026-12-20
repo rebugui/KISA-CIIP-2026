@@ -50,17 +50,24 @@ JEUS·WebtoB·Tibero·CUBRID·Altibase 전수 실행기는 Bash로 동작합니�
 | [웹 서비스](03.웹서버/) | Apache, Nginx, Tomcat, IIS 각 26개 · JEUS 18개 · WebtoB 20개 | IIS는 PowerShell, 나머지는 Bash |
 | [DBMS](08.DBMS/) | MySQL, PostgreSQL, Oracle 각 26개 · MSSQL 실행 환경별 26개 · Altibase 16개 · Tibero 16개 · CUBRID 7개 | Bash, MSSQL은 PowerShell도 제공 |
 
-**제품별 검증 범위**
+### 제품별 검증 범위
 
-- Altibase 7.2.0.0.0과 CUBRID 10.1.8·10.2.19·11.4.7에서는 실행 중인 DB의 계정·권한을 조회하고 개별·전수 결과를 대조했습니다.
-- JEUS·WebtoB는 설정 사본과 HTTP 응답으로, Tibero는 설치 빌드와 DBA 제출 자료로 점검했습니다. 세 제품의 실기동 환경에서 판정을 대조하는 작업은 남아 있습니다.
-- Windows PC 점검 18개는 Windows Server 2022의 관리자·표준 사용자 계정에서 실행했습니다. Windows 10·11 클라이언트 정책과 AIX·HP-UX·Solaris의 기본 명령·권한 판정은 해당 운영체제에서 검증할 단계입니다.
+아래 기록은 시험 당시의 배포본에 해당합니다. 제품 버전과 설치 구성에 따라 확인할 수 있는 범위가 달라집니다.
+
+| 대상 | 확인한 범위와 한계 |
+| --- | --- |
+| Windows PC | [Windows 10 Pro · `174332d`](https://github.com/rebugui/KISA-CIIP-2026/commit/174332df9cf321e0b2d9caea3012d1363251b7ad)와 [Windows 11 Enterprise 평가판 · `01a98ee`](https://github.com/rebugui/KISA-CIIP-2026/commit/01a98eed9aef11eac452dcb12aff2351f6b1bce7)에서 관리자와 표준 사용자가 각각 18개 항목을 실행했습니다. Windows 10의 PC-02·09 수정판과 두 운영체제의 최신 보고서 모듈은 재검증이 필요합니다. |
+| AIX·HP-UX·Solaris | 각 운영체제에서 기본 명령의 출력과 권한별 판정을 대조하는 작업이 남아 있습니다. |
+| Altibase·CUBRID | Altibase 7.2.0.0.0과 CUBRID 10.1.8·10.2.19·11.4.7에서 실행 중인 DB의 개별·전수 결과를 대조했습니다. |
+| JEUS·WebtoB·Tibero | JEUS·WebtoB는 설정 사본과 HTTP 응답, Tibero는 설치 빌드와 DBA 제출 자료를 사용했습니다. 세 제품 모두 실행 중인 제품과의 판정 대조가 남아 있습니다. |
 
 ## 판정과 증적 해석
 
-담당자가 직접 실행하면서 증적 요청에 답할 수 있습니다. 자료가 없으면 Enter로 해당 질문을 건너뛰세요. 담당자 설명만 확보한 항목은 진술을 보고서에 남기고, 판정 근거가 부족하면 `MANUAL`로 유지합니다. 후속 인터뷰에서는 해당 항목의 진술과 원본 설정 또는 승인 문서를 대조하세요.
+자료가 없으면 Enter로 질문을 건너뛸 수 있습니다. 실행한 플랫폼 폴더의 `results/`에서 JSON·TXT 보고서를 확인하세요.
 
-실행한 플랫폼 폴더의 `results/` 아래에서 JSON·TXT 보고서를 확인하세요. 제품과 접속 대상에 따라 하위 경로가 달라집니다. JSON의 `item_id`로 가이드 항목을 찾고, `final_result`와 `inspection.summary`를 함께 읽으세요.
+- **판정 근거** — `item_id`로 항목을 찾고 `final_result`와 `inspection.summary`를 함께 읽으세요.
+- **후속 인터뷰** — `operator_statement`는 담당자 진술입니다. 진술만 있으면 `MANUAL`로 남겨 원본 자료와 대조합니다. 응답 상태(`operator_statement_status`)가 ‘입력 건너뜀’이면 담당자가 질문을 넘겼고, ‘미질문’이면 앞서 입력이 종료돼 그 질문을 받지 못한 것입니다.
+- **재점검** — `previous_inspection_id`를 이전 보고서의 `inspection_id`와 대조해 같은 대상·항목의 이력을 확인하세요.
 
 | 판정 | 확인할 내용 |
 | --- | --- |
@@ -69,7 +76,7 @@ JEUS·WebtoB·Tibero·CUBRID·Altibase 전수 실행기는 Bash로 동작합니�
 | `MANUAL` · 수동진단 | 필요한 권한, 유효 설정 또는 기관 승인 기록을 확인해 판정을 마무리합니다. |
 | `N/A` · 해당 없음 | 대상 환경이 항목의 적용 범위에서 제외되는 사유를 확인합니다. |
 
-일괄 실행 오류가 있으면 해당 항목의 결과를 다시 확인하세요. 보고서에는 호스트명, 계정명, 내부 경로와 담당자 진술이 포함될 수 있습니다. 실행한 폴더를 공유할 때는 `results/`를 제외하세요. Git은 이 폴더를 기본적으로 무시하지만 직접 복사하거나 압축하면 보고서도 함께 전달됩니다.
+일괄 실행 오류가 있으면 해당 항목의 결과를 다시 확인하세요. 보고서에는 호스트명, 계정명, 내부 경로와 담당자 진술이 포함될 수 있습니다. 실행한 폴더를 공유할 때는 `results/`를 제외하세요. 저장소 루트의 `.gitignore`는 `results/`를 기본적으로 제외합니다. 플랫폼 폴더만 따로 복사하면 이 규칙은 따라가지 않습니다.
 
 ## 제품별 실행 안내
 
