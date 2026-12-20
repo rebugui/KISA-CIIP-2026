@@ -345,6 +345,46 @@ EOF
     echo "${result_path}.txt"
 }
 
+ciip_statement_status() {
+    if (( CIIP_INPUT_ENDED )); then
+        if [[ -n "$CIIP_STATEMENT" ]]; then echo "입력 도중 종료"; else echo "입력 종료"; fi
+    elif [[ -n "$CIIP_STATEMENT" ]]; then
+        echo "답변"
+    else
+        echo "입력 건너뜀"
+    fi
+}
+
+# RESULTS_JSON 배열과 TXT_FILE을 사용하는 전수 보고서의 후속 인터뷰.
+ciip_record_batch_statements() {
+    local fields state
+    local index record question statement_json item_label
+    local CIIP_STATEMENT="" CIIP_INPUT_ENDED=0
+    local slot='"operator_statement": ""'
+    for index in "${!RESULTS_JSON[@]}"; do
+        record=${RESULTS_JSON[index]}
+        [[ "$record" == *'"final_result": "MANUAL"'* && "$record" == *"$slot"* ]] || continue
+        item_label=$(printf '%s\n' "$record" | sed -n 's/^  "item_id": "\([^"]*\)",$/\1/p')
+        CIIP_STATEMENT=""
+        state="미질문"
+        if (( ! CIIP_INPUT_ENDED )); then
+            question=$(printf '%s\n' "$record" | sed -n 's/^    "summary": "\(.*\)",$/\1/p')
+            ciip_read_statement "[$item_label] $question"
+            state=$(ciip_statement_status)
+        fi
+        statement_json=""
+        if [[ -n "$CIIP_STATEMENT" ]]; then
+            statement_json=$(escape_json_string "$CIIP_STATEMENT")
+        fi
+        printf -v fields '"operator_statement": "%s",\n  "operator_statement_status": "%s"' "$statement_json" "$state"
+        RESULTS_JSON[index]="${record%%"$slot"*}${fields}${record#*"$slot"}"
+        printf '\n[%s] 응답 상태: %s\n' "$item_label" "$state" >> "$TXT_FILE"
+        if [[ -n "$CIIP_STATEMENT" ]]; then
+            printf '[%s] 담당자 진술\n%s\n' "$item_label" "$CIIP_STATEMENT" >> "$TXT_FILE"
+        fi
+    done
+}
+
 save_dual_result() {
     local statement_status="" statement_status_json="" statement_status_text=""
     local CIIP_STATEMENT="${13:-}" inspection_id inspection_sequence=1 previous_id="" previous_json=null previous
@@ -362,14 +402,7 @@ save_dual_result() {
     LAST_INSPECTION_ID="$inspection_id"
     if ! is_runall_mode && [[ "$4" == MANUAL && -z "$CIIP_STATEMENT" ]]; then
         ciip_read_statement "[$1] $2 — $5"
-        if (( CIIP_INPUT_ENDED )); then
-            statement_status="입력 종료"
-            if [[ -n "$CIIP_STATEMENT" ]]; then statement_status="입력 도중 종료"; fi
-        elif [[ -n "$CIIP_STATEMENT" ]]; then
-            statement_status="답변"
-        else
-            statement_status="입력 건너뜀"
-        fi
+        statement_status=$(ciip_statement_status)
         printf -v statement_status_json '\n  "operator_statement_status": "%s",' "$statement_status"
         printf -v statement_status_text '응답 상태: %s\n' "$statement_status"
     fi

@@ -170,22 +170,7 @@ main() {
     done
 
     # 자동 수집을 모두 마친 후 수동진단 항목의 진술만 추가한다.
-    local index record question statement_json item_label
-    local CIIP_STATEMENT="" CIIP_INPUT_ENDED=0
-    local slot='"operator_statement": ""'
-    for index in "${!RESULTS_JSON[@]}"; do
-        record=${RESULTS_JSON[index]}
-        [[ "$record" == *'"final_result": "MANUAL"'* && "$record" == *"$slot"* ]] || continue
-        item_label=$(printf '%s\n' "$record" | sed -n 's/^  "item_id": "\([^"]*\)",$/\1/p')
-        question=$(printf '%s\n' "$record" | sed -n 's/^    "summary": "\(.*\)",$/\1/p')
-        ciip_read_statement "[$item_label] $question"
-        if [[ -n "$CIIP_STATEMENT" ]]; then
-            statement_json=$(escape_json_string "$CIIP_STATEMENT")
-            RESULTS_JSON[index]="${record%%"$slot"*}\"operator_statement\": \"${statement_json}\"${record#*"$slot"}"
-            printf '\n[%s] 담당자 진술\n%s\n' "$item_label" "$CIIP_STATEMENT" >> "$TXT_FILE"
-        fi
-        if (( CIIP_INPUT_ENDED )); then break; fi
-    done
+    ciip_record_batch_statements
 
     # 진단 종료 시간
     local end_time=$(date +%s)
