@@ -76,9 +76,9 @@ run_single_check() {
         if [[ "$item_id" != U-25 ]]; then set --; fi
         bash "$script_file" "$@" </dev/null 2>&1 | awk '
             done {next}
-            /^{/ {depth++}
+            /^[{]/ {depth++}
             depth {print}
-            depth && /^}/ {if (--depth == 0) done=1}
+            depth && /^[}]/ {if (--depth == 0) done=1}
         '
     ) || exit_code=$?
 
