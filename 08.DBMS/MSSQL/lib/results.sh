@@ -223,6 +223,12 @@ generate_json_content() {
 EOF
 }
 
+# 새 보고서와 디렉터리만 소유자 전용으로 만들고 호출자의 umask는 유지한다.
+make_report_directory() (
+    umask go-rwx
+    mkdir -p "$1"
+)
+
 create_result_file_path() {
     local item_id="$1"
     local script_dir="${2:-${SCRIPT_DIR}}"
@@ -230,7 +236,7 @@ create_result_file_path() {
     local hostname=$(get_hostname)
 
     # 날짜별 폴더 생성 (FR-003: results/YYYYMMDD/ 구조)
-    mkdir -p "${platform_dir}" || return 1
+    make_report_directory "${platform_dir}" || return 1
 
     # 결과 파일 경로 반환: {HOSTNAME}_{ITEM_ID}_result_{YYYYMMDD}_{HHMMSS}
     echo "${platform_dir}/${hostname}_${item_id}_result_${LAST_INSPECTION_ID:-$TIMESTAMP}"
@@ -275,7 +281,7 @@ save_json_result() {
     # 개별 실행 모드: 파일로 저장
     local result_path
     result_path=$(create_result_file_path "${item_id}") || return 1
-    (set -C; printf '%s\n' "$json_content" > "${result_path}.json") || return 1
+    (umask go-rwx; set -C; printf '%s\n' "$json_content" > "${result_path}.json") || return 1
 
     echo "${result_path}.json"
 }
@@ -303,7 +309,7 @@ save_text_result() {
     # Appendix C 형식으로 텍스트 결과 생성 (PC run_all 표준 형식)
     local result_path
     result_path=$(create_result_file_path "${item_id}") || return 1
-    (set -C; cat > "${result_path}.txt" << EOF
+    (umask go-rwx; set -C; cat > "${result_path}.txt" << EOF
 ============================================================
 [${item_id}] ${item_name}
 ============================================================
@@ -427,14 +433,14 @@ init_runall_text_file() {
     local result_dir="${script_dir}/${RESULT_DIR_BASE}/${date_suffix}"
 
     # 결과 디렉토리 생성
-    mkdir -p "${result_dir}"
+    make_report_directory "${result_dir}" || return 1
 
     # 텍스트 파일 경로 설정 (전역 변수)
     local normalized_category="${category// /_}"  # 공백을 언더스코어로 변환
     TXT_FILE="${result_dir}/${hostname}_${normalized_category}_${platform}_all_results_${timestamp}.txt"
 
     # 헤더 생성
-    (set -C; cat > "${TXT_FILE}" << EOF
+    (umask go-rwx; set -C; cat > "${TXT_FILE}" << EOF
 ==============================================================================
 KISA-CIIP-2026 Vulnerability Assessment Scripts
 Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
@@ -461,7 +467,8 @@ EOF
     printf '%s' "${TXT_FILE}"
 }
 
-append_runall_text_result() {
+append_runall_text_result() (
+    umask go-rwx
     # The runner supplies pretty-printed records, one scalar per line. Decode
     # each JSON escape once so literal Windows paths and quoted text survive.
     LC_ALL=C awk '
@@ -511,7 +518,7 @@ append_runall_text_result() {
             print "\n" separator
         }
     ' <<< "$1" >> "$2"
-}
+)
 
 create_runall_aggregated_results() {
     local category="$1"
@@ -584,7 +591,7 @@ create_runall_aggregated_results() {
     local result_dir="${script_dir}/${RESULT_DIR_BASE}/${date_suffix}"
 
     # 결과 디렉토리 생성
-    mkdir -p "${result_dir}"
+    make_report_directory "${result_dir}" || return 1
 
     # 통계를 텍스트 파일에 append
     if [ -n "${TXT_FILE:-}" ] && [ -f "${TXT_FILE}" ]; then
@@ -652,6 +659,7 @@ EOF
 
     # 최종 JSON 생성
     (
+        umask go-rwx
         set -C
         exec > "$json_file" || exit 1
         echo "{"
