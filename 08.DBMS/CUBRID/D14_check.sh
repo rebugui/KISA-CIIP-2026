@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | CUBRID | D-14 | 주요 설정 파일 권한
 
 set -euo pipefail

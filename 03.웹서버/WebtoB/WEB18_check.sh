@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | WebtoB | WEB-18 | WebDAV 메서드 제한
 
 set -euo pipefail

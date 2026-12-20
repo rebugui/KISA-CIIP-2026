@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | Tibero | D-25 | 주기적 보안 패치 및 벤더 권고 사항 적용
 
 set -euo pipefail

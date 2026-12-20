@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | Altibase | D-04 | 관리자 권한 검토
 
 set -euo pipefail

@@ -1,8 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Version: 1.0.1
-# @Last Updated: 2026-05-20
+# @Last Updated: 2026-12-21
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : All
@@ -18,7 +17,6 @@ Write-Host ""
 Write-Host "==============================================================================" -ForegroundColor Cyan
 Write-Host "KISA-CIIP-2026 Vulnerability Assessment Scripts" -ForegroundColor Cyan
 Write-Host "Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved." -ForegroundColor Cyan
-Write-Host "Version: 1.0.0" -ForegroundColor Cyan
 Write-Host "Last Updated: 2026-05-20" -ForegroundColor Cyan
 Write-Host "==============================================================================" -ForegroundColor Cyan
 Write-Host ""

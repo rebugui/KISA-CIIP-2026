@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | Tibero | D-08 | 사용자 비밀번호 해시 알고리즘
 
 set -euo pipefail

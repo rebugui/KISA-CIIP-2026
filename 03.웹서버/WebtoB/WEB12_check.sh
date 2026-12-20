@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | WebtoB | WEB-12 | 웹 별칭 제한
 
 set -euo pipefail

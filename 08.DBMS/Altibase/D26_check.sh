@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | Altibase | D-26 | 감사 기록 정책
 # D26_check.sh --print-sql의 CIIP 상태 행을 사용합니다.
 # 감사 대상, 실제 기록 생성, 저장 및 보존을 승인된 기관 정책과 대조합니다.

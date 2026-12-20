@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | JEUS | WEB-11 | 서비스 문서 루트 분리
 
 set -euo pipefail

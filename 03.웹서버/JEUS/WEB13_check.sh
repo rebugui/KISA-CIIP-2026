@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | JEUS | WEB-13 | DB 연결 설정 파일 노출
 
 set -euo pipefail

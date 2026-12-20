@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | JEUS | WEB-15 | 불필요한 서블릿 매핑 제한
 
 set -euo pipefail

@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | Altibase | D-20 | 객체 소유자 제한
 # 전체 카탈로그에서 D20_check.sh --print-sql을 실행한 결과를 사용합니다.
 # 승인 소유자 파일에 계정명을 한 줄에 하나씩 지정합니다.

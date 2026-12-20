@@ -2,8 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Version: 1.1.0
-# @Last Updated: 2026-02-24
+# @Last Updated: 2026-12-21
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-07

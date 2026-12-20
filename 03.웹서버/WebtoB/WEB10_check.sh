@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | WebtoB | WEB-10 | 프록시 경로 승인
 
 set -euo pipefail

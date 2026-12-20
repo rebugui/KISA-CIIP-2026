@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | JEUS | WEB-16 | HTTP 헤더 정보 노출
 
 set -euo pipefail

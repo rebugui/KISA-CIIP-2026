@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | WebtoB | WEB-09 | 요청 처리 프로세스 권한
 # 대상 서비스가 실행 중인 호스트 또는 컨테이너에서 실행합니다.
 # CIIP_WEBTOB_SERVICE_UID에 승인된 전용 서비스 계정의 숫자 UID를 지정합니다.

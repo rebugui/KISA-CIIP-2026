@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | JEUS | WEB-03 | 비밀번호 파일 권한 관리
 
 set -euo pipefail

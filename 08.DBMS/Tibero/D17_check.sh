@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | Tibero | D-17 | 감사 저장소 접근 검토
 # 실제 AUDIT_TRAIL 설정을 확인합니다. DB 저장은 감사 객체 소유권과 직접·간접
 # 권한을, OS 저장은 로그 경로의 소유권·ACL 및 그룹 멤버십을 검토합니다.

@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | WebtoB | WEB-06 | 상위 디렉터리 접근 제한
 
 set -euo pipefail

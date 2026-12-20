@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | WebtoB | WEB-20 | SSL/TLS 설정과 동작
 
 set -euo pipefail

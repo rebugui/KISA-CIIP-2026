@@ -264,8 +264,6 @@ run_all() {
     echo "=============================================================================="
     echo "KISA-CIIP-2026 Vulnerability Assessment Scripts"
     echo "Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved."
-    echo "Version: 1.0.0"
-    echo "Last Updated: 2026-01-17"
     echo "=============================================================================="
     echo ""
 

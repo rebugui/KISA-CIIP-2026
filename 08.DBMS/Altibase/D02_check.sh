@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | Altibase | D-02 | 불필요 계정 확인
 
 set -euo pipefail

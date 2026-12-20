@@ -1,4 +1,5 @@
 #!/bin/bash
+# @Last Updated: 2026-12-21
 # KISA CIIP 2026 | WebtoB | WEB-14 | 주요 설정 접근 권한
 # http.m 등 실제 보호 대상의 절대 경로를 인수로 전달합니다.
 # CIIP_WEBTOB_SERVICE_UID에 승인된 전용 서비스 계정의 숫자 UID를 지정합니다.
