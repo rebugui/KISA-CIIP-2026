@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
 
 ITEM_ID="D-15"
-ITEM_NAME="관리자이외의사용자가오라클리스너의접속을통해리스너로그및trace파일에대한변경제한"
+ITEM_NAME="관리자 이외의 사용자가 오라클 리스너의 접속을 통해 리스너 로그 및 trace 파일에 대한 변경 제한"
 SEVERITY="하"
 
 # 가이드라인 정보

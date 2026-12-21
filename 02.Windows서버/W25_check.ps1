@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-25"
-$ITEM_NAME = "DNS Zone Transfer설정"
+$ITEM_NAME = "DNS Zone Transfer 설정"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

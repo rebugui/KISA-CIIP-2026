@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-33"
-$ITEM_NAME = "HTTP/FTP/SMTP배너차단"
+$ITEM_NAME = "HTTP/FTP/SMTP 배너차단"
 $SEVERITY = "하"
 $CATEGORY = "2.서비스관리"
 

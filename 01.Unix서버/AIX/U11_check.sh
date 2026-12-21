@@ -56,7 +56,7 @@ audit_system_account_shells() {
 
 
 ITEM_ID="U-11"
-ITEM_NAME="사용자 Shell 점검"
+ITEM_NAME="사용자 shell 점검"
 SEVERITY="하"
 
 # 가이드라인 정보

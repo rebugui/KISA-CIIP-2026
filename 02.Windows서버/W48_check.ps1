@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-48"
-$ITEM_NAME = "로그온하지않고시스템종료허용"
+$ITEM_NAME = "로그 온하지 않고 시스템 종료 허용"
 $SEVERITY = "상"
 $CATEGORY = "5.보안관리"
 

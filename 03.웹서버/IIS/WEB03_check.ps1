@@ -20,7 +20,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-03"
-$ITEM_NAME = "비밀번호파일권한관리"
+$ITEM_NAME = "비밀번호 파일 권한 관리"
 $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"

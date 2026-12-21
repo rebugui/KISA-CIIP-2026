@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-43"
-ITEM_NAME="NIS, NIS+ 점검"
+ITEM_NAME="NIS, NIS +점검"
 SEVERITY="상"
 
 # 가이드라인 정보

@@ -21,7 +21,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-04"
-$ITEM_NAME = "웹서비스디렉터리리스팅방지설정"
+$ITEM_NAME = "웹 서비스 디렉터리 리 스팅 방지 설정"
 $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"

@@ -44,7 +44,7 @@ web_command_package() {
 }
 
 ITEM_ID="WEB-25"
-ITEM_NAME="주기적보안패치및벤더권고사항적용"
+ITEM_NAME="주기적 보안 패치 및 벤더 권고 사항 적용"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="주기적인 최신 보안 패치를 통해 보안성 및 시스템 안정성을 확보하기 위함"

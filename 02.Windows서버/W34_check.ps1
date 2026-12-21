@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-34"
-$ITEM_NAME = "Telnet서비스비활성화"
+$ITEM_NAME = "Telnet 서비스 비활성화"
 $SEVERITY = "중"
 $CATEGORY = "2.서비스관리"
 

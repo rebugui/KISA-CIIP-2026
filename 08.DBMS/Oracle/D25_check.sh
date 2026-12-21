@@ -52,7 +52,7 @@ if [[ $# == 1 && $1 == --print-sql ]]; then
 fi
 
 ITEM_ID="D-25"
-ITEM_NAME="주기적보안패치및벤더권고사항적용"
+ITEM_NAME="주기적 보안 패치 및 벤더 권고 사항 적용"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="안전한 버전의 데이터베이스를 사용하여 알려진 보안 취약점으로 인한 공격을 차단하기 위함"

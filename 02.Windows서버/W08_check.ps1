@@ -25,7 +25,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-08"
-$ITEM_NAME = "계정잠금기간설정"
+$ITEM_NAME = "계정 잠금 기간 설정"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 

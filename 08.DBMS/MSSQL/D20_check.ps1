@@ -33,7 +33,7 @@ Initialize-CiipMssqlReport $Database
 
 # Parameters
 $ITEM_ID = "D-20"
-$ITEM_NAME = "인가되지않은Object Owner의제한"
+$ITEM_NAME = "인가되지 않은 Object Owner의 제한"
 $SEVERITY = "하"
 $CATEGORY = "2.접근제어"
 

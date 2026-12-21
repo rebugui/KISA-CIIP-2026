@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-04"
-$ITEM_NAME = "공유폴더제거"
+$ITEM_NAME = "공유 폴더 제거"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

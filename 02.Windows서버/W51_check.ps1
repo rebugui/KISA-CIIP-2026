@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-51"
-$ITEM_NAME = "SAM계정과공유의익명열거허용안함"
+$ITEM_NAME = "SAM 계정과 공유의 익명 열거 허용 안 함"
 $SEVERITY = "상"
 $CATEGORY = "5.보안관리"
 

@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-17"
-$ITEM_NAME = "CD, DVD, USB 메모리 등과 같은 미디어의 자동 실행 방지 등 이동식 미디어에 대한 보안대책 수립"
+$ITEM_NAME = "CD, DVD, USB 메모리 등과 같은 미디어의 자동실행 방지 등 이동식 미디어에 대한 보안대책 수립"
 $SEVERITY = "상"
 $CATEGORY = "4.보안관리"
 

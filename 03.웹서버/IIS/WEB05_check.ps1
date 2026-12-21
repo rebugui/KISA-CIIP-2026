@@ -22,7 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-05"
-$ITEM_NAME = "지정하지않은CGI/ISAPI실행제한"
+$ITEM_NAME = "지정하지 않은 CGI/ISAPI 실행 제한"
 $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"

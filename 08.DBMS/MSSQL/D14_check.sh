@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
 
 ITEM_ID="D-14"
-ITEM_NAME="데이터베이스의주요설정파일,비밀번호파일등과같은주요파일들의접근권한이적절하게설정"
+ITEM_NAME="데이터베이스의 주요 설정 파일, 비밀번호 파일 등과 같은 주요 파일들의 접근 권한이 적절하게 설정"
 SEVERITY="중"
 
 # 가이드라인 정보

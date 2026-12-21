@@ -25,7 +25,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-05"
-$ITEM_NAME = "해독가능한암호화를사용하여암호저장해제"
+$ITEM_NAME = "해독 가능한 암호화를 사용하여 암호 저장 해제"
 $SEVERITY = "상"
 $CATEGORY = "1.계정관리"
 

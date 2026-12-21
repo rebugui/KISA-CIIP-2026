@@ -143,7 +143,7 @@ audit_unix_ftp_accounts() {
 
 
 ITEM_ID="U-55"
-ITEM_NAME="FTP 계정 Shell 제한"
+ITEM_NAME="FTP 계정 shell 제한"
 SEVERITY="중"
 
 # 가이드라인 정보

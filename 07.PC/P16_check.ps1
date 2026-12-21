@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-16"
-$ITEM_NAME = "화면보호기대기시간설정및재시작시암호보호설정"
+$ITEM_NAME = "화면 보호기 대기 시간 설정 및 재시작 시 암호 보호 설정"
 $SEVERITY = "상"
 $CATEGORY = "4.보안관리"
 

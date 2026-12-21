@@ -26,7 +26,7 @@ Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-08"
-$ITEM_NAME = "안전한암호화알고리즘사용"
+$ITEM_NAME = "안전한 암호화 알고리즘 사용"
 $SEVERITY = "상"
 $CATEGORY = "1.계정관리"
 

@@ -27,7 +27,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-14"
-ITEM_NAME="root 홈, 패스 디렉터리 권한 및 PATH 설정"
+ITEM_NAME="root 홈, 패스 디렉터리 권한 및 패스 설정"
 SEVERITY="상"
 
 # 가이드라인 정보

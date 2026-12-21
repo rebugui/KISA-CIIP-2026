@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-12"
-$ITEM_NAME = "Windows자동로그인점검"
+$ITEM_NAME = "Windows 자동 로그인 점검"
 $SEVERITY = "중"
 $CATEGORY = "4.보안관리"
 

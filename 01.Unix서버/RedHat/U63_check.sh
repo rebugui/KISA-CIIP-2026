@@ -85,7 +85,7 @@ audit_unix_root_file() {
 
 
 ITEM_ID="U-63"
-ITEM_NAME="사용자 sudo 명령어 사용 제한"
+ITEM_NAME="sudo 명령어 접근 관리"
 SEVERITY="(중)"
 
 GUIDELINE_PURPOSE="비인가자가 관리자 권한을 남용하여 시스템 손상, 악성 코드 실행, 민감한 데이터 유출 등의 보안 위협을 방지하기 위함"

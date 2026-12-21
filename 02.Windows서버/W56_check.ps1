@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-56"
-$ITEM_NAME = "SMB세션중단관리설정"
+$ITEM_NAME = "SMB 세션 중단 관리 설정"
 $SEVERITY = "중"
 $CATEGORY = "5.보안관리"
 

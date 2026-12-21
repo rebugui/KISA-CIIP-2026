@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-03"
-$ITEM_NAME = "복구콘솔에서자동로그온을금지하도록설정"
+$ITEM_NAME = "복구 콘솔에서 자동 로그 온을 금지하도록 설정"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 

@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-18"
-ITEM_NAME="/etc/security/passwd 파일 소유자 및 권한 설정 (AIX)"
+ITEM_NAME="/etc/shadow 파일 소유자 및 권한 설정"
 SEVERITY="상"
 
 # 가이드라인 정보

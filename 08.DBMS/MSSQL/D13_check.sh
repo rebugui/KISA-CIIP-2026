@@ -23,7 +23,7 @@ source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
 
 ITEM_ID="D-13"
-ITEM_NAME="불필요한ODBC/OLE-DB데이터소스와드라이브를제거하여사용"
+ITEM_NAME="불필요한 ODBC/OLE-DB 데이터 소스와 드라이브를 제거하여 사용"
 SEVERITY="중"
 
 # 가이드라인 정보

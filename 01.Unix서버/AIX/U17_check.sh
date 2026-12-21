@@ -95,7 +95,7 @@ audit_unix_startup_permissions() {
 
 
 ITEM_ID="U-17"
-ITEM_NAME="시스템 시작 스크립트 및 SUID/SGID 파일 권한 설정 (AIX)"
+ITEM_NAME="시스템 시작 스크립트 권한 설정"
 SEVERITY="상"
 
 # 가이드라인 정보

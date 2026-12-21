@@ -27,7 +27,7 @@ Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-01"
-$ITEM_NAME = "기본계정의 비밀번호, 정책 등을 변경하여 사용"
+$ITEM_NAME = "기본 계정의 비밀번호, 정책 등을 변경하여 사용"
 $SEVERITY = "상"
 $CATEGORY = "1.계정관리"
 

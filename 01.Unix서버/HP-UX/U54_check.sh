@@ -111,7 +111,7 @@ audit_unix_ftp_transport() {
 
 
 ITEM_ID="U-54"
-ITEM_NAME="암호화되지 않은 FTP 서비스 비활성화"
+ITEM_NAME="암호화되지 않는 FTP 서비스 비활성화"
 SEVERITY="중"
 
 # 가이드라인 정보

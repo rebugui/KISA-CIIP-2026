@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-35"
-$ITEM_NAME = "불필요한ODBC/OLE-DB데이터소스와드라이브제거"
+$ITEM_NAME = "불필요한 ODBC/OLE-DB 데이터 소스와 드라이브 제거"
 $SEVERITY = "중"
 $CATEGORY = "2.서비스관리"
 

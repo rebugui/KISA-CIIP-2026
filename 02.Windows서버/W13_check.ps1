@@ -25,7 +25,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-13"
-$ITEM_NAME = "콘솔로그온시로컬계정에서빈암호사용제한"
+$ITEM_NAME = "콘솔 로그 온 시 로컬 계정에서 빈 암호 사용 제한"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 

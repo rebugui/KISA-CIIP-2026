@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-52"
-$ITEM_NAME = "Autologon기능제어"
+$ITEM_NAME = "Autologon 기능 제어"
 $SEVERITY = "상"
 $CATEGORY = "5.보안관리"
 

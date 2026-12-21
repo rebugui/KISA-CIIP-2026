@@ -33,7 +33,7 @@ Initialize-CiipMssqlReport $Database
 
 # Parameters
 $ITEM_ID = "D-21"
-$ITEM_NAME = "인가되지 않은 GRANT OPTION 사용 제한"
+$ITEM_NAME = "인가되지 않은 GRANTOPTION 사용 제한"
 $SEVERITY = "중"
 $CATEGORY = "3.옵션관리"
 

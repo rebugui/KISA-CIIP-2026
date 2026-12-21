@@ -22,7 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-20"
-$ITEM_NAME = "NetBIOS바인딩서비스구동점검"
+$ITEM_NAME = "NetBIOS 바인 딩 서비스 구동 점검"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

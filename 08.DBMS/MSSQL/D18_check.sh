@@ -23,7 +23,7 @@ source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
 
 ITEM_ID="D-18"
-ITEM_NAME="응용프로그램또는DBA계정의Role이Public으로설정되지않도록조정"
+ITEM_NAME="응용 프로그램 또는 DBA 계정의 Role이 Public으로 설정되지 않도록 조정"
 SEVERITY="상"
 
 # 가이드라인 정보

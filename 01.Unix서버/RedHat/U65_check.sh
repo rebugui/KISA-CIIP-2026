@@ -81,7 +81,7 @@ audit_linux_time_sync() {
 
 
 ITEM_ID="U-65"
-ITEM_NAME="NTP 서비스 설정 및 동기화"
+ITEM_NAME="NTP 및 시각 동기화 설정"
 SEVERITY="(중)"
 
 GUIDELINE_PURPOSE="인증 및 감사 목적을 위한 시간 동기화는 필수적이며, 안전하고 승인된 NTP 서비스와 동기화하기 위함"

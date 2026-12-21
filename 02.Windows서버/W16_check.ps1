@@ -24,7 +24,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-16"
-$ITEM_NAME = "공유권한및사용자그룹설정"
+$ITEM_NAME = "공유 권한 및 사용자 그룹 설정"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

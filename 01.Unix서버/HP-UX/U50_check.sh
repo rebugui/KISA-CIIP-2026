@@ -22,7 +22,7 @@ source "${SCRIPT_DIR}/lib/results.sh"
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 ITEM_ID="U-50"
-ITEM_NAME="DNS Zone Transfer 설정"
+ITEM_NAME="DNS ZoneTransfer 설정"
 SEVERITY="상"
 
 # 가이드라인 정보

@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-10"
-$ITEM_NAME = "주기적보안패치및벤더권고사항적용"
+$ITEM_NAME = "주기적 보안 패치 및 벤더 권고 사항 적용"
 $SEVERITY = "상"
 $CATEGORY = "3.패치관리"
 

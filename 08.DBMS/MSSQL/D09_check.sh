@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
 
 ITEM_ID="D-09"
-ITEM_NAME="일정횟수의로그인실패시이에대한잠금정책설정"
+ITEM_NAME="일정 횟수의 로그인 실패 시 이에 대한 잠금 정책 설정"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="일정 횟수의 로그인 실패 시 계정 잠금 정책을 설정하여 비인가자의 자동화된 무차별 대입 공격, 사전 대입 공격 등을 통한 사용자 계정 비밀번호 유출을 방지하기 위함"

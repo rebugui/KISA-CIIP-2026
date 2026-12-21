@@ -24,7 +24,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-19"
-$ITEM_NAME = "불필요한IIS서비스구동점검"
+$ITEM_NAME = "불필요한 IIS 서비스 구동 점검"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

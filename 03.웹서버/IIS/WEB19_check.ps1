@@ -22,7 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-19"
-$ITEM_NAME = "웹 서비스 SSI(Server Side Includes) 사용 제한"
+$ITEM_NAME = "웹 서비스 SSI(Server Side Includes)사용 제한"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 

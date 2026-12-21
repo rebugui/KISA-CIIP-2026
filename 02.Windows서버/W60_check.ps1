@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-60"
-$ITEM_NAME = "보안채널데이터디지털암호화또는서명"
+$ITEM_NAME = "보안 채널 데이터 디지털 암호화 또는 서명"
 $SEVERITY = "중"
 $CATEGORY = "5.보안관리"
 

@@ -23,7 +23,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 
 
 ITEM_ID="WEB-02"
-ITEM_NAME="취약한비밀번호사용제한"
+ITEM_NAME="취약한 비밀번호 사용 제한"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="관리자 계정의 비밀번호가 복잡 도 기준에 맞게 적용되어 있는지 점검하여, 비인가자에 의한 비밀번호 유추 공격 및 관리자 권한 탈취 등을 방지하기 위함"

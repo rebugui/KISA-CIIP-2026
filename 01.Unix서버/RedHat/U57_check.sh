@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-57"
-ITEM_NAME="ftpusers 파일 설정"
+ITEM_NAME="Ftpusers 파일 설정"
 SEVERITY="(중)"
 
 GUIDELINE_PURPOSE="root 계정의 FTP 직접 접속을 제한하여 root 비밀번호 정보 노출을 방지하기 위함"

@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-54"
-$ITEM_NAME = "Dos공격방어레지스트리설정"
+$ITEM_NAME = "Dos 공격 방어 레지스트리 설정"
 $SEVERITY = "중"
 $CATEGORY = "5.보안관리"
 

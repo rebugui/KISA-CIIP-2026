@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-50"
-$ITEM_NAME = "보안감사를로그할수없는경우즉시시스템종료"
+$ITEM_NAME = "보안 감사를 로그 할 수 없는 경우 즉시 시스템 종료"
 $SEVERITY = "상"
 $CATEGORY = "5.보안관리"
 

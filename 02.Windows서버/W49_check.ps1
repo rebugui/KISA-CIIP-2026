@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-49"
-$ITEM_NAME = "원격시스템에서강제로시스템종료"
+$ITEM_NAME = "원격 시스템에서 강제로 시스템 종료"
 $SEVERITY = "상"
 $CATEGORY = "5.보안관리"
 

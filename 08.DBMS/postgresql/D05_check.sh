@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/postgresql.sh" || exit 1
 
 ITEM_ID="D-05"
-ITEM_NAME="비밀번호재사용에대한제약설정"
+ITEM_NAME="비밀번호 재사용에 대한 제약 설정"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="비밀번호 재사용 제약 설정 적용 여부를 점검하여 비밀번호 변경 시 이전 비밀번호 재사용을 제약하여 형식적인 비밀번호 변경을 원천적으로 차단하기 위함"

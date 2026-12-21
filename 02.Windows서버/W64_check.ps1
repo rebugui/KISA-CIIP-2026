@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-64"
-$ITEM_NAME = "윈도우방화벽설정"
+$ITEM_NAME = "윈도우 방화벽 설정"
 $SEVERITY = "중"
 $CATEGORY = "5.보안관리"
 

@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-59"
-$ITEM_NAME = "LANManager인증수준"
+$ITEM_NAME = "LAN Manager 인증 수준"
 $SEVERITY = "중"
 $CATEGORY = "5.보안관리"
 

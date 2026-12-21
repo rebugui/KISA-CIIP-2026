@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-23"
-$ITEM_NAME = "공유서비스에대한익명접근제한설정"
+$ITEM_NAME = "공유 서비스에 대한 익명 접근 제한 설정"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

@@ -51,7 +51,7 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 
 # Parameters
 $ITEM_ID = "D-03"
-$ITEM_NAME = "비밀번호 사용기간 및 복잡도를 기관의 정책에 맞도록 설정"
+$ITEM_NAME = "비밀번호 사용 기간 및 복잡 도를 기관의 정책에 맞도록 설정"
 $SEVERITY = "상"
 $CATEGORY = "1.계정관리"
 

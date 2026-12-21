@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-47"
-$ITEM_NAME = "화면보호기설정"
+$ITEM_NAME = "화면 보호기 설정"
 $SEVERITY = "상"
 $CATEGORY = "5.보안관리"
 

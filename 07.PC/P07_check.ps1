@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-07"
-$ITEM_NAME = "파일시스템이NTFS포맷으로설정"
+$ITEM_NAME = "파일 시스템이 NTFS 포맷으로 설정"
 $SEVERITY = "중"
 $CATEGORY = "2.서비스관리"
 

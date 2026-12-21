@@ -24,7 +24,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-17"
-$ITEM_NAME = "하드디스크기본공유제거"
+$ITEM_NAME = "하드 디스크 기본 공유 제거"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

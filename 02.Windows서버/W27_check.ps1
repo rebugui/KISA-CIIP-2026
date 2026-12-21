@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-27"
-$ITEM_NAME = "최신Windows OS Build버전적용"
+$ITEM_NAME = "최신 Windows OS Build 버전 적용"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

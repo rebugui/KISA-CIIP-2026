@@ -23,7 +23,7 @@ source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 
 ITEM_ID="WEB-04"
-ITEM_NAME="웹서비스디렉터리리스팅방지설정"
+ITEM_NAME="웹 서비스 디렉터리 리 스팅 방지 설정"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="웹 서버에 대한 디렉터리 리스 팅 기능을 차단하여 디렉터리 내의 모든 파일에 대한 접근 및 정보 노출을 차단하기 위함"

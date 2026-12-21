@@ -25,7 +25,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-06"
-$ITEM_NAME = "관리자그룹에최소한의사용자포함"
+$ITEM_NAME = "관리자 그룹에 최소한의 사용자 포함"
 $CATEGORY = "1.계정관리"
 
 # run_all 모드가 아닐 때만 진단 정보 출력

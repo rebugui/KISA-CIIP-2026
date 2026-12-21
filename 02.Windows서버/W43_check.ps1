@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-43"
-$ITEM_NAME = "이벤트로그파일접근통제설정"
+$ITEM_NAME = "이벤트 로그 파일 접근 통제 설정"
 $SEVERITY = "중"
 $CATEGORY = "4.로그관리"
 

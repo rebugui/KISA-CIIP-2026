@@ -26,7 +26,7 @@ Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-10"
-$ITEM_NAME = "원격에서DB서버로의접속제한"
+$ITEM_NAME = "원격에서 DB 서버로의 접속 제한"
 $SEVERITY = "상"
 $CATEGORY = "2.접근제어"
 

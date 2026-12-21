@@ -25,7 +25,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-12"
-$ITEM_NAME = "익명SID/이름변환허용해제"
+$ITEM_NAME = "익명 SID/ 이름 변환 허용 해제"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 

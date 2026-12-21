@@ -152,7 +152,7 @@ diagnose_dbms_account_inventory() {
 
 
 ITEM_ID="D-04"
-ITEM_NAME="데이터베이스관리자권한을꼭필요한계정및그룹에대해서만허용"
+ITEM_NAME="데이터베이스 관리자 권한을 꼭 필요한 계정 및 그룹에 대해서만 허용"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="관리자 권한이 필요한 계정과 그룹에만 관리자 권한을 부여하였는지 점검하여 관리자 권한의 남용을 방지하여 계정 유출로 인한 비인가자의 DB 접근 가능성을 최소화하고자함"

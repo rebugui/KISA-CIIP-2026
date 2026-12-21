@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-62"
-$ITEM_NAME = "시작프로그램목록분석"
+$ITEM_NAME = "시작 프로그램 목록 분석"
 $SEVERITY = "중"
 $CATEGORY = "5.보안관리"
 

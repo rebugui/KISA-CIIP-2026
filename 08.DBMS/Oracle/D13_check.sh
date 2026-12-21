@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/oracle_review.sh" || exit 1
 
 ITEM_ID="D-13"
-ITEM_NAME="불필요한ODBC/OLE-DB데이터소스와드라이브를제거하여사용"
+ITEM_NAME="불필요한 ODBC/OLE-DB 데이터 소스와 드라이브를 제거하여 사용"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="불필요한 데이터 소스 및 드라이버를 제거함으로써 비인가자에 의한 데이터베이스 접속 및 자료 유출을 차단하기 위함"

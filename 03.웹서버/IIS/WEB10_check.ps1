@@ -22,7 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-10"
-$ITEM_NAME = "불필요한프록시설정제한"
+$ITEM_NAME = "불필요한 프 록 시 설정 제한"
 $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"

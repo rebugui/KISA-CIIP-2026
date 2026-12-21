@@ -79,7 +79,7 @@ audit_unix_home_permissions() {
 
 
 ITEM_ID="U-31"
-ITEM_NAME="홈 디렉터리 소유자 및 권한 설정"
+ITEM_NAME="홈 디렉토리 소유자 및 권한 설정"
 SEVERITY="중"
 
 # 가이드라인 정보

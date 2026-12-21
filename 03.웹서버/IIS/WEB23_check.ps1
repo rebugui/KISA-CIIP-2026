@@ -22,7 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-23"
-$ITEM_NAME = "LDAP알고리즘적절하게구성"
+$ITEM_NAME = "LDAP 알고리즘 적절하게 구성"
 
 $finalResult = "N/A"
 $status = "N/A"

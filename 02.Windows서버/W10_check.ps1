@@ -25,7 +25,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-10"
-$ITEM_NAME = "마지막사용자이름표시안함"
+$ITEM_NAME = "마지막 사용자 이름 표시 안 함"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 

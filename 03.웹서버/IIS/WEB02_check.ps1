@@ -29,7 +29,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 # 메타데이터
 # ============================================================================
 $ITEM_ID = "WEB-02"
-$ITEM_NAME = "취약한비밀번호사용제한"
+$ITEM_NAME = "취약한 비밀번호 사용 제한"
 $SEVERITY = "상"
 
 # 가이드라인 정보

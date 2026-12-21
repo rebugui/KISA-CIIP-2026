@@ -21,7 +21,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
 ITEM_ID="WEB-08"
-ITEM_NAME="웹서비스파일업로드및다운로드용량제한"
+ITEM_NAME="웹 서비스 파일 업로드 및 다운로드 용량 제한"
 SEVERITY="하"
 
 GUIDELINE_PURPOSE="기반 시설 시스템은 원칙적으로 파일 업로드 및 다운로드를 금지하지만 불가피하게 파일의 업로드 및 다운로드 기능이 필요한 경우, 파일의 용량 제한을 설정하여 불필요한 업로드 및 다운로드를 방지해 서버의 과부하를 예방하고, 웹 서버 자원을 효율적으로 관리하기 위함"

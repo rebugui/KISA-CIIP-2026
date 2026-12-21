@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-32"
-$ITEM_NAME = "DNS서비스구동점검"
+$ITEM_NAME = "DNS 서비스 구동 점검"
 $SEVERITY = "중"
 $CATEGORY = "2.서비스관리"
 

@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-58"
-$ITEM_NAME = "사용자별홈디렉터리권한설정"
+$ITEM_NAME = "사용자별 홈 디렉터리 권한 설정"
 $SEVERITY = "중"
 $CATEGORY = "5.보안관리"
 

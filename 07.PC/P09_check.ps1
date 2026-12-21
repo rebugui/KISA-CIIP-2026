@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-09"
-$ITEM_NAME = "브라우저종료시임시인터넷파일폴더의내용을삭제하도록설정"
+$ITEM_NAME = "브라우저 종료 시 임시 인터넷 파일 폴더의 내용을 삭제하도록 설정"
 $SEVERITY = "하"
 $CATEGORY = "2.서비스관리"
 

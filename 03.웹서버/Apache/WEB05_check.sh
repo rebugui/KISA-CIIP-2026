@@ -23,7 +23,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 ITEM_ID="WEB-05"
-ITEM_NAME="지정하지않은CGI/ISAPI실행제한"
+ITEM_NAME="지정하지 않은 CGI/ISAPI 실행 제한"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="CGI 스크립트를 정해진 디렉터리에서만 실행되도록하여 악의적인 파일의 업로드 및 실행을 방지하기 위함"

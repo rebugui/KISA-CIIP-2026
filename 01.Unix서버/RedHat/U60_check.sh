@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-60"
-ITEM_NAME="SNMP 서비스 Community String 복잡성 설정"
+ITEM_NAME="SNMP Community String 복잡성 설정"
 SEVERITY="(중)"
 
 GUIDELINE_PURPOSE="SNMP 서비스의 Community String의 복잡성 설정을 통해 비인가자의 비밀번호 추측 공격에 대비하기 위함"

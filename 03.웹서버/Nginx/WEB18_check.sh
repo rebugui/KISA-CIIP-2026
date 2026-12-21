@@ -23,7 +23,7 @@ source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 
 ITEM_ID="WEB-18"
-ITEM_NAME="웹서비스WebDAV비활성화"
+ITEM_NAME="웹 서비스 WebDAV 비활성화"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="WebDAV 서비스를 비활성화하여,WebDAV에서 발견되는 다수의 인증 우회 취약점을 제거하고자함"

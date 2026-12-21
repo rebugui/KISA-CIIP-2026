@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 
 ITEM_ID="D-09"
-ITEM_NAME="일정횟수의로그인실패시이에대한잠금정책설정"
+ITEM_NAME="일정 횟수의 로그인 실패 시 이에 대한 잠금 정책 설정"
 SEVERITY="중"
 
 # 가이드라인 정보

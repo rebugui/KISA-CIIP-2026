@@ -24,7 +24,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-15"
-$ITEM_NAME = "사용자개인키사용시암호입력"
+$ITEM_NAME = "사용자 개인 키 사용 시 암호 입력"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

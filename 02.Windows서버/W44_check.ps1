@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-44"
-$ITEM_NAME = "원격으로액세스할수있는레지스트리경로"
+$ITEM_NAME = "원격으로 액세스할 수 있는 레지스트리 경로"
 $SEVERITY = "상"
 $CATEGORY = "5.보안관리"
 

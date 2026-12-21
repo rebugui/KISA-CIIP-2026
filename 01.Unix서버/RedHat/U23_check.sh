@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-23"
-ITEM_NAME="SUID, SGID, Stickybit 설정 파일 점검"
+ITEM_NAME="SUID, SGID, Sticky bit 설정 파일 점검"
 SEVERITY="상"
 
 # 가이드라인 정보

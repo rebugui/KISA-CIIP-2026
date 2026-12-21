@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 ITEM_ID="WEB-17"
-ITEM_NAME="웹서비스가상디렉토리삭제"
+ITEM_NAME="웹 서비스 가상 디렉터리 삭제"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="불필요한 가상 디렉터리를 삭제하여 공격이 가능한 영역을 최소화하고 정보 노출 방지 및 권한 상승 공격 등의 위험을 제거하기 위함"

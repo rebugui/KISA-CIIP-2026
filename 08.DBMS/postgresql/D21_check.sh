@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/postgresql.sh" || exit 1
 
 ITEM_ID="D-21"
-ITEM_NAME="인가되지 않은 GRANT OPTION 사용 제한"
+ITEM_NAME="인가되지 않은 GRANTOPTION 사용 제한"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="GRANTOPTION을 ROLE에 의해 설정하여 권한의 남용을 방지하고, 안정성을 확보하기 위함"

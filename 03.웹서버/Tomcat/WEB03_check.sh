@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 
 ITEM_ID="WEB-03"
-ITEM_NAME="비밀번호파일권한관리"
+ITEM_NAME="비밀번호 파일 권한 관리"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="비밀번호 파일의 접근 권한을 적절하게 설정하여 비인가자가 비밀번호 파일에 무단 접근 및 유출 등을 방지하기 위함"

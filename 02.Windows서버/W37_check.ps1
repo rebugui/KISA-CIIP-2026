@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-37"
-$ITEM_NAME = "예약된작업에의심스러운명령이등록되어있는지점검"
+$ITEM_NAME = "예약된 작업에 의심스러운 명령이 등록되어 있는지 점검"
 $SEVERITY = "중"
 $CATEGORY = "2.서비스관리"
 

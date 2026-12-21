@@ -192,7 +192,7 @@ record_unix_native_filter_evidence() {
 
 
 ITEM_ID="U-61"
-ITEM_NAME="SNMP 서비스 접근 제어 설정"
+ITEM_NAME="SNMP Access Control 설정"
 SEVERITY="(상)"
 
 GUIDELINE_PURPOSE="SNMP 접근 제어 설정을 통해 비인가자의 접근을 차단하기 위함"

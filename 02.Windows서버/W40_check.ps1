@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-40"
-$ITEM_NAME = "정책에따른시스템로깅설정"
+$ITEM_NAME = "정책에 따른 시스템로깅 설정"
 $SEVERITY = "중"
 $CATEGORY = "4.로그관리"
 

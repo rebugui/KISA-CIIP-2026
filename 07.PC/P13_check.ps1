@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-13"
-$ITEM_NAME = "바이러스백신프로그램설치및주기적업데이트"
+$ITEM_NAME = "바이러스 백신 프로그램 설치 및 주기적 업데이트"
 $SEVERITY = "상"
 $CATEGORY = "4.보안관리"
 

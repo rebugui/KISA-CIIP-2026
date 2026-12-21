@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-21"
-$ITEM_NAME = "암호화되지않는FTP서비스비활성화"
+$ITEM_NAME = "암호화되지 않는 FTP 서비스 비활성화"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

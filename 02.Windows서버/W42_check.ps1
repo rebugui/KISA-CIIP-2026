@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-42"
-$ITEM_NAME = "이벤트로그관리설정"
+$ITEM_NAME = "이벤트 로그 관리 설정"
 $SEVERITY = "하"
 $CATEGORY = "4.로그관리"
 

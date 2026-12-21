@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
 ITEM_ID="WEB-12"
-ITEM_NAME="웹서비스링크사용금지"
+ITEM_NAME="웹 서비스 링크 사용 금지"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="무분별한 심볼 릭 링크, 별칭(aliases) 등을 제거하여 허용하지 않은 경로에서의 접근을 차단해 경로 검증을 우회한 시스템 파일 접근을 방지하기 위함"

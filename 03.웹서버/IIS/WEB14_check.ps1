@@ -22,7 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-14"
-$ITEM_NAME = "웹서비스경로내파일의접근통제"
+$ITEM_NAME = "웹 서비스 경로 내 파일의 접근 통제"
 $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"

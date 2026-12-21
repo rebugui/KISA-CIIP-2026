@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-36"
-$ITEM_NAME = "원격터미널접속타임아웃설정"
+$ITEM_NAME = "원격 터미널 접속 타임 아웃 설정"
 $SEVERITY = "중"
 $CATEGORY = "2.서비스관리"
 

@@ -22,7 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-13"
-$ITEM_NAME = "웹서비스설정파일노출제한"
+$ITEM_NAME = "웹 서비스 설정 파일 노출 제한"
 $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"

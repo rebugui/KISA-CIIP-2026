@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-12"
-ITEM_NAME="세션 종료시간 설정"
+ITEM_NAME="세션 종료 시간 설정"
 SEVERITY="하"
 
 # 가이드라인 정보

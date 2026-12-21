@@ -97,7 +97,7 @@ diagnose_dbms_account_sharing() {
 
 
 ITEM_ID="D-06"
-ITEM_NAME="DB사용자계정을개별적으로부여하여사용"
+ITEM_NAME="DB 사용자 계정을 개별적으로 부여하여 사용"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="사용자별 별도 DBMS 계정을 사용하여 DB에 접근하는지 점검하여 DB 계정 공유 사용으로 발생할 수 있는 로그 감사 추적 문제를 대비하고자함"

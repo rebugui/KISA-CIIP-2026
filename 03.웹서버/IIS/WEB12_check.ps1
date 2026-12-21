@@ -24,7 +24,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-12"
-$ITEM_NAME = "웹서비스링크사용금지"
+$ITEM_NAME = "웹 서비스 링크 사용 금지"
 $SEVERITY = "중"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"

@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-53"
-$ITEM_NAME = "이동식미디어포맷및꺼내기허용"
+$ITEM_NAME = "이동식 미디어 포맷 및 꺼내기 허용"
 $SEVERITY = "상"
 $CATEGORY = "5.보안관리"
 

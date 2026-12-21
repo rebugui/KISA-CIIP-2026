@@ -187,7 +187,7 @@ diagnose_mssql_endpoint_owner() {
 }
 
 ITEM_ID="D-07"
-ITEM_NAME="root권한으로서비스구동제한"
+ITEM_NAME="root 권한으로 서비스 구동 제한"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="root 권한을 제한적으로 사용함으로써 시스템의 손상, 데이터의 유출 및 변조 등을 차단하여 보안 위협을 방지하기 위함"

@@ -26,7 +26,7 @@ Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-17"
-$ITEM_NAME = "AuditTable은데이터베이스관리자계정으로접근하도록제한"
+$ITEM_NAME = "AuditTable은 데이터베이스 관리자 계정으로 접근하도록 제한"
 $SEVERITY = "하"
 $CATEGORY = "2.접근제어"
 

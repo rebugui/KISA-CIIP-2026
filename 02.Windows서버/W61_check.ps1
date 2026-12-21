@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-61"
-$ITEM_NAME = "파일및디렉토리보호"
+$ITEM_NAME = "파일 및 디렉토리 보호"
 $SEVERITY = "중"
 $CATEGORY = "5.보안관리"
 

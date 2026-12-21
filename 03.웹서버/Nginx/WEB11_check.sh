@@ -21,7 +21,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
 ITEM_ID="WEB-11"
-ITEM_NAME="웹서비스경로설정"
+ITEM_NAME="웹 서비스 경로 설정"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="웹 서비스 영역 내 불필요한 경로를 분리해 웹 서비스의 침해가 시스템 영역으로 확장될 가능성을 최소화하기 위함"

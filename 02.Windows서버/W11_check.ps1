@@ -24,7 +24,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-11"
-$ITEM_NAME = "로컬로그온허용"
+$ITEM_NAME = "로컬 로그 온 허용"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 

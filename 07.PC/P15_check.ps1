@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-15"
-$ITEM_NAME = "OS에서제공하는침입차단기능활성화"
+$ITEM_NAME = "OS에서 제공하는 침입 차단 기능 활성화"
 $SEVERITY = "상"
 $CATEGORY = "4.보안관리"
 

@@ -50,7 +50,7 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 
 # Parameters
 $ITEM_ID = "D-06"
-$ITEM_NAME = "DB사용자계정을개별적으로부여하여사용"
+$ITEM_NAME = "DB 사용자 계정을 개별적으로 부여하여 사용"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 

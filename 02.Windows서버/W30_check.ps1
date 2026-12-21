@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-30"
-$ITEM_NAME = "SNMP Community String복잡성설정"
+$ITEM_NAME = "SNMP Community String 복잡성 설정"
 $SEVERITY = "중"
 $CATEGORY = "2.서비스관리"
 

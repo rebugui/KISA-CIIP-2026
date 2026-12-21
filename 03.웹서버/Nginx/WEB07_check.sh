@@ -21,7 +21,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
 ITEM_ID="WEB-07"
-ITEM_NAME="웹서비스경로내불필요한파일제거"
+ITEM_NAME="웹 서비스 경로 내 불필요한 파일 제거"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="웹 서비스 설치 시 기본으로 생성되는 샘플, 매뉴얼 파일 등 서비스에 불필요한 파일을 제거하여 불필요한 공격 대상으로 이용되는 것을 방지하기 위함"

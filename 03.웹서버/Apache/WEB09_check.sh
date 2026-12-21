@@ -96,7 +96,7 @@ diagnose_web_worker_account() {
 
 
 ITEM_ID="WEB-09"
-ITEM_NAME="웹서비스프로세스권한제한"
+ITEM_NAME="웹 서비스 프로세스 권한 제한"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="웹 프로세스가 웹 서비스 운영에 필요한 최소한의 권한만을 갖도록 제한함으로써 웹 사이트 방문자가 웹 서비스의 취약점을 이용해 시스템에 대한 어떤 권한도 획득할 수 없도록하여 침해 사고 발생 시 피해 범위 확산을 방지하기 위함"

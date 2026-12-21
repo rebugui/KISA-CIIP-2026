@@ -86,7 +86,7 @@ audit_unix_mail_relay() {
 
 
 ITEM_ID="U-47"
-ITEM_NAME="스팸 메일 릴레이 제한"
+ITEM_NAME="스팸메일 릴레이 제한"
 SEVERITY="상"
 
 # 가이드라인 정보

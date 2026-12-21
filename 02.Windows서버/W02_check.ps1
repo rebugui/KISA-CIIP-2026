@@ -25,7 +25,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-02"
-$ITEM_NAME = "Guest계정비활성화"
+$ITEM_NAME = "Guest 계정 비활성화"
 $SEVERITY = "상"
 $CATEGORY = "1.계정관리"
 

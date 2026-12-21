@@ -23,7 +23,7 @@ source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 source "$SCRIPT_DIR/lib/deployment_scope.sh" || exit 1
 
 ITEM_ID="WEB-19"
-ITEM_NAME="웹서비스SSI(Server Side Includes)사용제한"
+ITEM_NAME="웹 서비스 SSI(Server Side Includes)사용 제한"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="웹 서비스 내 SSI 사용을 제한하여 불법적인 데이터 접근을 차단하여 웹 서버의 보안을 강화하기 위함"

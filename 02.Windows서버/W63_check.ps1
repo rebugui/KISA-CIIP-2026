@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-63"
-$ITEM_NAME = "도메인컨트롤러-사용자의시간동기화"
+$ITEM_NAME = "도메인 컨트롤러-사용자의 시간 동기화"
 $SEVERITY = "중"
 $CATEGORY = "5.보안관리"
 

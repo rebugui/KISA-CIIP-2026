@@ -24,7 +24,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-14"
-$ITEM_NAME = "원격터미널접속가능한사용자그룹제한"
+$ITEM_NAME = "원격터미널 접속 가능한 사용자 그룹 제한"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 

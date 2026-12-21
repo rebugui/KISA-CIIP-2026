@@ -23,7 +23,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
 
 ITEM_ID="WEB-26"
-ITEM_NAME="로그디렉터리및파일권한설정"
+ITEM_NAME="로그 디렉터리 및 파일 권한 설정"
 SEVERITY="중"
 
 GUIDELINE_PURPOSE="로그 파일에 공격자에게 유용한 정보가 들어 있을 수 있으므로 권한 관리를 통해 비인가자에 의한 정보 유출, 로그 파일의 훼손 및 변조를 방지하기 위함"

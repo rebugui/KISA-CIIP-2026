@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-45"
-$ITEM_NAME = "백신프로그램설치"
+$ITEM_NAME = "백신 프로그램 설치"
 $SEVERITY = "상"
 $CATEGORY = "5.보안관리"
 

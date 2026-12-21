@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-06"
-$ITEM_NAME = "비인가상용메신저사용금지"
+$ITEM_NAME = "비인가 상용 메신저 사용 금지"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

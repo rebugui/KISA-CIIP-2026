@@ -126,7 +126,7 @@ audit_unix_logging_evidence() {
 
 
 ITEM_ID="U-66"
-ITEM_NAME="정책에 따른 시스템 로깅 설정"
+ITEM_NAME="정책에 따른 시스템로깅 설정"
 SEVERITY="중"
 
 # 가이드라인 정보

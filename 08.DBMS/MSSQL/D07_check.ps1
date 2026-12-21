@@ -23,7 +23,7 @@ Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-07"
-$ITEM_NAME = "root권한으로서비스구동제한"
+$ITEM_NAME = "root 권한으로 서비스 구동 제한"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 

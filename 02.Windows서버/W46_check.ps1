@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-46"
-$ITEM_NAME = "SAM파일접근통제설정"
+$ITEM_NAME = "SAM 파일 접근 통제 설정"
 $SEVERITY = "상"
 $CATEGORY = "5.보안관리"
 

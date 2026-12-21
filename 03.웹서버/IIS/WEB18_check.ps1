@@ -22,7 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-18"
-$ITEM_NAME = "웹서비스WebDAV비활성화"
+$ITEM_NAME = "웹 서비스 WebDAV 비활성화"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 

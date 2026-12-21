@@ -26,7 +26,7 @@ Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-11"
-$ITEM_NAME = "DBA이외의인가되지않은사용자가시스템테이블에접근할수없도록설정"
+$ITEM_NAME = "DBA 이외의 인가되지 않은 사용자가 시스템 테이블에 접근할 수 없도록 설정"
 $SEVERITY = "상"
 $CATEGORY = "2.접근제어"
 

@@ -22,7 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-22"
-$ITEM_NAME = "에러페이지관리"
+$ITEM_NAME = "에러 페이지 관리"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 

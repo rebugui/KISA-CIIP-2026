@@ -21,7 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-31"
-ITEM_NAME="홈 디렉터리 소유자 및 권한 설정"
+ITEM_NAME="홈 디렉토리 소유자 및 권한 설정"
 SEVERITY="중"
 
 # 가이드라인 정보

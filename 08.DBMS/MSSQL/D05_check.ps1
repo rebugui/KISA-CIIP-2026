@@ -51,7 +51,7 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 
 # Parameters
 $ITEM_ID = "D-05"
-$ITEM_NAME = "비밀번호재사용에대한제약설정"
+$ITEM_NAME = "비밀번호 재사용에 대한 제약 설정"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 

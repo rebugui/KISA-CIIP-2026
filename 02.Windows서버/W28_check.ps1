@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-28"
-$ITEM_NAME = "터미널서비스암호화수준설정"
+$ITEM_NAME = "터미널 서비스 암호화 수준 설정"
 $SEVERITY = "중"
 $CATEGORY = "2.서비스관리"
 

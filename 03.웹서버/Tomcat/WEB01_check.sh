@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 
 ITEM_ID="WEB-01"
-ITEM_NAME="Default관리자계정명변경"
+ITEM_NAME="Default 관리자 계정 명 변경"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="기본 관리자 계정 명과 같은 알려진 계정 명을 유추하기 어려운 계정 명으로 변경 후 사용하여 공격자에 의한 추측 공격 및 무단 접근 등을 방지하고 보안을 강화하기 위함"

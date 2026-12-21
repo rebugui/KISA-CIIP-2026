@@ -77,7 +77,7 @@ audit_linux_logging_evidence() {
 
 
 ITEM_ID="U-66"
-ITEM_NAME="정책에 따른 시스템 로깅 설정"
+ITEM_NAME="정책에 따른 시스템로깅 설정"
 SEVERITY="(중)"
 
 GUIDELINE_PURPOSE="보안 사고 발생 시 원인 파악 및 각종 침해 사실 확인을 하기 위함"

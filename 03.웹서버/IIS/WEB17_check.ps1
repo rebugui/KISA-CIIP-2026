@@ -22,7 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-17"
-$ITEM_NAME = "웹서비스가상디렉토리삭제"
+$ITEM_NAME = "웹 서비스 가상 디렉터리 삭제"
 
 $finalResult = "N/A"
 $status = "N/A"

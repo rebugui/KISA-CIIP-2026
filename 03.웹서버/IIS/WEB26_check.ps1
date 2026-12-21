@@ -24,7 +24,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-26"
-$ITEM_NAME = "로그디렉터리및파일권한설정"
+$ITEM_NAME = "로그 디렉터리 및 파일 권한 설정"
 $SEVERITY = "중"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"

@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-55"
-$ITEM_NAME = "사용자가프린터드라이버를설치할수없게함"
+$ITEM_NAME = "사용자가 프린터 드라이버를 설치할 수 없게 함"
 $SEVERITY = "중"
 $CATEGORY = "5.보안관리"
 

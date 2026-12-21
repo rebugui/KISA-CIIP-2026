@@ -19,7 +19,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/postgresql.sh" || exit 1
 
 ITEM_ID="D-01"
-ITEM_NAME="기본계정의 비밀번호, 정책 등을 변경하여 사용"
+ITEM_NAME="기본 계정의 비밀번호, 정책 등을 변경하여 사용"
 SEVERITY="상"
 
 # 가이드라인 정보

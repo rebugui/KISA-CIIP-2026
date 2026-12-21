@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-57"
-$ITEM_NAME = "로그온시경고메시지설정"
+$ITEM_NAME = "로그 온 시 경고 메시지 설정"
 $SEVERITY = "하"
 $CATEGORY = "5.보안관리"
 

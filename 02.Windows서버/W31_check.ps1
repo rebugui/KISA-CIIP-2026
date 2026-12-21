@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-31"
-$ITEM_NAME = "SNMP Access Control설정"
+$ITEM_NAME = "SNMP Access Control 설정"
 $SEVERITY = "중"
 $CATEGORY = "2.서비스관리"
 

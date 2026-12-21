@@ -22,7 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-24"
-$ITEM_NAME = "FTP접근제어설정"
+$ITEM_NAME = "FTP 접근 제어 설정"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 

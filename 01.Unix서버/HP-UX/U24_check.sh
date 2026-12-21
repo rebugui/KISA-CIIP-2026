@@ -95,7 +95,7 @@ audit_unix_environment_permissions() {
 
 
 ITEM_ID="U-24"
-ITEM_NAME="사용자, 시스템 환경변수 파일 소유자 및 권한 설정"
+ITEM_NAME="사용자, 시스템 환경 변수 파일 소유자 및 권한 설정"
 SEVERITY="상"
 
 # 가이드라인 정보

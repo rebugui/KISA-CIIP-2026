@@ -20,7 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 
 ITEM_ID="U-55"
-ITEM_NAME="FTP 계정 Shell 제한"
+ITEM_NAME="FTP 계정 shell 제한"
 SEVERITY="(중)"
 
 # 가이드라인 정보

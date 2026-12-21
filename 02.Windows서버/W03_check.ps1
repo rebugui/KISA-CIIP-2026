@@ -25,7 +25,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-03"
-$ITEM_NAME = "불필요한계정제거"
+$ITEM_NAME = "불필요한 계정 제거"
 $SEVERITY = "상"
 $CATEGORY = "1.계정관리"
 

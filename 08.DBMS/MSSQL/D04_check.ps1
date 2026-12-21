@@ -26,7 +26,7 @@ Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-04"
-$ITEM_NAME = "데이터베이스관리자권한을꼭필요한계정및그룹에대해서만허용"
+$ITEM_NAME = "데이터베이스 관리자 권한을 꼭 필요한 계정 및 그룹에 대해서만 허용"
 $SEVERITY = "상"
 $CATEGORY = "1.계정관리"
 

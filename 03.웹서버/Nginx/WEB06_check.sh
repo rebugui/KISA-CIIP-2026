@@ -22,7 +22,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
 ITEM_ID="WEB-06"
-ITEM_NAME="웹서비스상위디렉터리접근제한설정"
+ITEM_NAME="웹 서비스 상위 디렉터리 접근 제한 설정"
 SEVERITY="상"
 
 GUIDELINE_PURPOSE="상위 디렉터리 접근 제한 설정을 통해 비인가자의 특정 디렉터리에 대한 접근 및 열람을 제한하여 중요 파일 및 데이터를 보호하고,Unicode 버그 및 서비스 거부 공격 등을 방지하기 위함"

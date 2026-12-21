@@ -23,7 +23,7 @@ Initialize-CiipMssqlReport 'master'
 
 # Parameters
 $ITEM_ID = "D-12"
-$ITEM_NAME = "안전한리스너비밀번호설정및사용"
+$ITEM_NAME = "안전한 리스너 비밀번호 설정 및 사용"
 $SEVERITY = "상"
 $CATEGORY = "2.접근제어"
 

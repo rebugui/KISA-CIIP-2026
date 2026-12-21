@@ -24,7 +24,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 
 $ITEM_ID = "WEB-20"
-$ITEM_NAME = "SSL/TLS활성화"
+$ITEM_NAME = "SSL/TLS 활성화"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 

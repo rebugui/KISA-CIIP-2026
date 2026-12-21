@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 
 # Parameters
 $ITEM_ID = "W-41"
-$ITEM_NAME = "NTP및시각동기화설정"
+$ITEM_NAME = "NTP 및 시각 동기화 설정"
 $SEVERITY = "중"
 $CATEGORY = "4.로그관리"
 

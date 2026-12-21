@@ -23,7 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "PC-11"
-$ITEM_NAME = "지원이 종료되지 않은 Windows OS Build 적용"
+$ITEM_NAME = "지원이 종료되지 않은 WindowsOSBuild 적용"
 $SEVERITY = "상"
 $CATEGORY = "3.패치관리"
 
