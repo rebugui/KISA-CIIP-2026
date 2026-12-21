@@ -80,8 +80,10 @@ run_single_check() {
     ) || exit_code=$?
 
     if [ "$exit_code" -eq 0 ]; then
-        local reported_id
-        reported_id=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"item_id":[[:space:]]*"\([^"]*\)".*/\1/p')
+        LC_ALL=C CIIP_ITEM_IDS="$item_id" awk -v operation=unix_record \
+            -f "$SCRIPT_DIR/lib/batch_json.awk" <<< "$json_output" || exit_code=1
+    fi
+    if [ "$exit_code" -eq 0 ]; then
         item_name=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"item_name":[[:space:]]*"\([^"]*\)".*/\1/p')
         final_result=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"final_result":[[:space:]]*"\([^"]*\)".*/\1/p')
         summary=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"summary":[[:space:]]*"\([^"]*\)".*/\1/p')
@@ -89,9 +91,6 @@ run_single_check() {
             GOOD|VULNERABLE|MANUAL|N/A) ;;
             *) exit_code=1 ;;
         esac
-        if [[ "$reported_id" != "$item_id" ]]; then
-            exit_code=1
-        fi
     fi
 
     if [ "$exit_code" -eq 0 ]; then

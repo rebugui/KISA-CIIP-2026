@@ -32,14 +32,14 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 # ============================================================================
 $CATEGORY = "PC"
 $PLATFORM = "Windows"
-$TOTAL_ITEMS = 18  # P-01~P-18
+$TOTAL_ITEMS = 18  # PC-01~PC-18
 
 # 결과 저장 배열
 $RESULTS_JSON = @()
 $failedCount = 0
 
-# 진단 항목 목록 (P-01~P-18)
-$DIAGNOSIS_ITEMS = 1..18 | ForEach-Object { "P-{0:D2}" -f $_ }
+# 진단 항목 목록 (PC-01~PC-18)
+$DIAGNOSIS_ITEMS = 1..18 | ForEach-Object { "PC-{0:D2}" -f $_ }
 
 # ============================================================================
 # 진단 실행 함수 (PowerShell run_all 패턴)
@@ -49,11 +49,15 @@ $DIAGNOSIS_ITEMS = 1..18 | ForEach-Object { "P-{0:D2}" -f $_ }
 function Run-SingleCheck {
     param([string]$ItemId)
 
-    $scriptFile = Join-Path $SCRIPT_DIR (($ItemId -replace '-', '') + '_check.ps1')
+    # P01_check.ps1 is the legacy filename for control PC-01.
+    $fileId = $ItemId -replace '^PC-', 'P-'
+    $scriptFile = Join-Path $SCRIPT_DIR (($fileId -replace '-', '') + '_check.ps1')
     $previousMode = $env:PC_RUNALL_MODE
     $env:PC_RUNALL_MODE = "1"
     try {
-        $record = Get-RunallCheckResult -Path $scriptFile -ItemId $ItemId
+        $record = Get-RunallCheckResult -Path $scriptFile -ItemId $fileId
+        $record.item_id = $ItemId
+        if ($record.final_result -eq "ERROR") { $record.item_name = $ItemId }
     }
     finally {
         if ($null -eq $previousMode) {

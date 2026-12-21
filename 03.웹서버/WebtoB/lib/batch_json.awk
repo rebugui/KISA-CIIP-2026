@@ -1,4 +1,4 @@
-# Strict JSON input and result validation for the vendor web batch runner.
+# Strict JSON input and result validation for Unix and vendor web batch runners.
 function fail() { exit 1 }
 function space() { while (substr(input, pos, 1) ~ /^[ \t\r\n]$/) pos++ }
 function take(char) {
@@ -111,7 +111,7 @@ BEGIN {
 { input = input $0 "\n" }
 END {
     pos = 1
-    if (operation == "record" || operation == "statement") {
+    if (operation == "record" || operation == "statement" || operation == "unix_record") {
         space()
         if (substr(input, pos, 1) != "{") {
             json_value(0, "")
@@ -127,6 +127,12 @@ END {
         expected["GOOD"] = "양호"; expected["VULNERABLE"] = "취약"
         expected["MANUAL"] = "수동진단"; expected["N/A"] = "N/A"
         if (!(verdict in expected)) exit 3
+        if (operation == "unix_record") {
+            # Older Unix reports also use the verdict code or a spaced manual label.
+            if (status == expected[verdict] || status == verdict ||
+                (verdict == "MANUAL" && status == "수동 진단")) exit 0
+            exit 4
+        }
         if (status != expected[verdict]) exit 4
         if (operation == "statement") {
             if (verdict != "MANUAL") fail()
