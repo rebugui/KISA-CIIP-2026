@@ -158,19 +158,10 @@ function Save-JsonResult {
         return
     }
 
-    # 개별 실행 모드: 파일로 저장
+    # 이력 조회에 쓰이는 JSON은 저장 전에 검증한다.
+    $null = $jsonContent | ConvertFrom-Json -ErrorAction Stop
     $paths = New-ResultFilePath -ItemId $ItemId
     Write-CiipReportFile -Path $paths.JsonPath -Lines $jsonContent
-
-    # JSON 유효성 검증
-    try {
-        $null = $jsonContent | ConvertFrom-Json
-    } catch {
-        Write-Error "❌ 치명적 오류: JSON 유효성 검증 실패"
-        Write-Error "파일: $($paths.JsonPath)"
-        throw
-    }
-
     return $paths.JsonPath
 }
 
@@ -312,32 +303,28 @@ function Save-DualResult {
         return
     }
 
-    # 개별 실행 모드: JSON + TXT 파일 생성
-    $jsonPath = Save-JsonResult -ItemId $ItemId `
-        -ItemName $ItemName `
-        -Status $Status `
-        -FinalResult $FinalResult `
-        -InspectionSummary $InspectionSummary `
-        -CommandResult $CommandResult `
-        -CommandExecuted $CommandExecuted `
-        -GuidelinePurpose $GuidelinePurpose `
-        -GuidelineThreat $GuidelineThreat `
-        -GuidelineCriteriaGood $GuidelineCriteriaGood `
-        -GuidelineCriteriaBad $GuidelineCriteriaBad `
-        -GuidelineRemediation $GuidelineRemediation
-
-    $txtPath = Save-TextResult -ItemId $ItemId `
-        -ItemName $ItemName `
-        -Status $Status `
-        -FinalResult $FinalResult `
-        -InspectionSummary $InspectionSummary `
-        -CommandResult $CommandResult `
-        -CommandExecuted $CommandExecuted `
-        -GuidelinePurpose $GuidelinePurpose `
-        -GuidelineThreat $GuidelineThreat `
-        -GuidelineCriteriaGood $GuidelineCriteriaGood `
-        -GuidelineCriteriaBad $GuidelineCriteriaBad `
-        -GuidelineRemediation $GuidelineRemediation
+    # TXT가 완성된 뒤에만 JSON을 이력에 추가한다.
+    $report = @{
+        ItemId = $ItemId
+        ItemName = $ItemName
+        Status = $Status
+        FinalResult = $FinalResult
+        InspectionSummary = $InspectionSummary
+        CommandResult = $CommandResult
+        CommandExecuted = $CommandExecuted
+        GuidelinePurpose = $GuidelinePurpose
+        GuidelineThreat = $GuidelineThreat
+        GuidelineCriteriaGood = $GuidelineCriteriaGood
+        GuidelineCriteriaBad = $GuidelineCriteriaBad
+        GuidelineRemediation = $GuidelineRemediation
+    }
+    $txtPath = Save-TextResult @report
+    try {
+        $jsonPath = Save-JsonResult @report
+    } catch {
+        Remove-Item -LiteralPath $txtPath -ErrorAction SilentlyContinue
+        throw
+    }
 
     return @{
         JsonPath = $jsonPath

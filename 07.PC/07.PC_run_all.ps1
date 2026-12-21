@@ -121,9 +121,18 @@ for ($index = 0; $index -lt $RESULTS_JSON.Count; $index++) {
     }
     Append-RunallTextResult -JsonObj $RESULTS_JSON[$index] -TxtFile $Script:TXT_FILE
     if ($record.operator_statement) {
-        Add-Content -LiteralPath $Script:TXT_FILE -Encoding UTF8 -Value ("담당자 진술: " + $record.operator_statement)
+        Add-Content -LiteralPath $Script:TXT_FILE -Encoding UTF8 -ErrorAction Stop -Value ("담당자 진술: " + $record.operator_statement)
     }
 }
+
+# 통합 결과 파일 생성 (result_manager.ps1 함수 사용)
+New-RunallAggregatedResults `
+    -Category $CATEGORY `
+    -Platform $PLATFORM `
+    -ScriptDir $SCRIPT_DIR `
+    -TotalItems $TOTAL_ITEMS `
+    -ResultsJson $RESULTS_JSON `
+    -RunTimestamp $Script:RUN_TIMESTAMP
 
 # 진단 종료 시간
 $endTime = Get-Date
@@ -137,15 +146,6 @@ Write-Host "총 소요 시간: $([int]$totalDuration)초 ($([int]($totalDuration
 Write-Host "진단 항목: ${TOTAL_ITEMS}개"
 Write-Host "===================================================================" -ForegroundColor Magenta
 Write-Host ""
-
-# 통합 결과 파일 생성 (result_manager.ps1 함수 사용)
-New-RunallAggregatedResults `
-    -Category $CATEGORY `
-    -Platform $PLATFORM `
-    -ScriptDir $SCRIPT_DIR `
-    -TotalItems $TOTAL_ITEMS `
-    -ResultsJson $RESULTS_JSON `
-    -RunTimestamp $Script:RUN_TIMESTAMP
 
 Write-Host ""
 Write-Host "[완료] 전체 진단 완료" -ForegroundColor Green

@@ -110,7 +110,7 @@ function Append-RunallTextResult {
     )
 
     try {
-        $json = $JsonObj | ConvertFrom-Json
+        $json = $JsonObj | ConvertFrom-Json -ErrorAction Stop
 
         $itemId = $json.item_id
         $itemName = $json.item_name
@@ -167,11 +167,11 @@ ${commandResult}
         if ($json.PSObject.Properties['operator_statement_status']) {
             $content += [Environment]::NewLine + "응답 상태: " + $json.operator_statement_status
         }
-        Add-Content -LiteralPath $TxtFile -Value $content -Encoding UTF8
     }
     catch {
-        Write-Warning "JSON 파싱 실패: $_"
+        throw "JSON 파싱 실패: $_"
     }
+    Add-Content -LiteralPath $TxtFile -Value $content -Encoding UTF8 -ErrorAction Stop
 }
 
 function Get-RunallCheckResult {
@@ -353,7 +353,7 @@ $($errorItemsArray -join "`n")
 
 "@
 
-        Add-Content -LiteralPath $Script:TXT_FILE -Value $stats -Encoding UTF8
+        Add-Content -LiteralPath $Script:TXT_FILE -Value $stats -Encoding UTF8 -ErrorAction Stop
 
         # 텍스트 파일에 푸터 추가
         $footer = @"
@@ -363,7 +363,7 @@ $($errorItemsArray -join "`n")
 =================================================================
 "@
 
-        Add-Content -LiteralPath $Script:TXT_FILE -Value $footer -Encoding UTF8
+        Add-Content -LiteralPath $Script:TXT_FILE -Value $footer -Encoding UTF8 -ErrorAction Stop
         Write-Host "📄 통합 텍스트 결과 완료: $Script:TXT_FILE"
     }
 
