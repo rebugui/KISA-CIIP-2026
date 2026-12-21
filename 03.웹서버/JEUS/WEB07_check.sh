@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 중
 # KISA CIIP 2026 | JEUS | WEB-07 | 기본 샘플 및 매뉴얼 파일 확인
 
 set -euo pipefail

@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 하
 # KISA CIIP 2026 | Altibase | D-17 | 감사 저장소 접근 검토
 # 실제 감사 로그 저장 경로 또는 syslog 대상을 확인하고 파일·디렉터리 ACL,
 # 소유권 및 그룹 멤버십을 검토하여 유효 접근 주체를 수집합니다.

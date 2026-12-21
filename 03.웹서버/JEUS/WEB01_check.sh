@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 상
 # KISA CIIP 2026 | JEUS | WEB-01 | 기본 관리자 계정명
 
 set -euo pipefail

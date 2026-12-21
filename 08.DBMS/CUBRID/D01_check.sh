@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 상
 # KISA CIIP 2026 | CUBRID | D-01 | 기본 계정의 비밀번호, 정책 등을 변경하여 사용
 
 set -euo pipefail

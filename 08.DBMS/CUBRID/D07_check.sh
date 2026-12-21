@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 중
 # KISA CIIP 2026 | CUBRID | D-07 | root 권한으로 서비스 구동 제한
 
 set -euo pipefail

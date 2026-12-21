@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 하
 # KISA CIIP 2026 | WebtoB | WEB-08 | 업로드 및 다운로드 용량 제한
 
 set -euo pipefail

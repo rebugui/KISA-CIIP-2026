@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 상
 # KISA CIIP 2026 | JEUS | WEB-04 | 디렉터리 리스팅 방지
 
 set -euo pipefail

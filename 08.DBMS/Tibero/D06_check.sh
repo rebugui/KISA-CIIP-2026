@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 중
 # KISA CIIP 2026 | Tibero | D-06 | DB 계정 공유 여부
 # D06_check.sh --print-sql로 전체 계정을 조회하고 접근 승인 및 실제 로그인 기록을 대조합니다.
 # 사용 유형 증적은 헤더 없이 계정명<TAB>INDIVIDUAL|SHARED|NON_INTERACTIVE|UNKNOWN 형식입니다.

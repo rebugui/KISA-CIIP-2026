@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 상
 # KISA CIIP 2026 | WebtoB | WEB-05 | CGI 서비스 설정
 
 set -euo pipefail

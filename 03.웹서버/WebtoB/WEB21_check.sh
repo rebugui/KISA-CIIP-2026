@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 중
 # KISA CIIP 2026 | WebtoB | WEB-21 | HTTP 리디렉션
 
 set -euo pipefail

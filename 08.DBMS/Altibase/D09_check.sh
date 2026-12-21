@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 중
 # KISA CIIP 2026 | Altibase | D-09 | 로그인 실패 횟수 제한
 
 set -euo pipefail

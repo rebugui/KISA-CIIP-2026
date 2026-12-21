@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 중
 # KISA CIIP 2026 | Tibero | D-05 | 비밀번호 재사용 제한
 
 set -euo pipefail

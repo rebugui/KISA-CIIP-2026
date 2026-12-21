@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 중
 # KISA CIIP 2026 | WebtoB | WEB-26 | 로그 디렉터리 및 파일 권한 설정
 
 set -euo pipefail

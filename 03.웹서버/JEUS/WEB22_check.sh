@@ -1,5 +1,6 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
+# @Severity: 하
 # KISA CIIP 2026 | JEUS | WEB-22 | 오류 페이지 관리
 
 set -euo pipefail
