@@ -126,7 +126,7 @@ dbms_capture() { dbms_record=("$@"); }
 dbms_run() (
     umask 077
     local -a dbms_record=()
-    local scratch statement=''
+    local scratch statement='' interrupted=0
     dbms_target
     dbms_check "$@"
     if ! is_runall_mode && [[ "${dbms_record[3]}" == MANUAL ]]; then
@@ -138,7 +138,8 @@ dbms_run() (
         dbms_check "$@"
         if [[ "${dbms_record[3]}" == MANUAL ]]; then
             dbms_collect "$ITEM_ID" "$scratch"
-            if [[ -s "$scratch/statement-$ITEM_ID" ]]; then statement=$(cat "$scratch/statement-$ITEM_ID"); fi
+            if [[ -s "$scratch/statement-$ITEM_ID" ]]; then ciip_load_statement statement < "$scratch/statement-$ITEM_ID" || return 1; fi
+            if [[ -f "$scratch/interrupted-$ITEM_ID" ]]; then interrupted=1; fi
             dbms_apply_input "$ITEM_ID" "$scratch"
             dbms_check "$@"
         fi
@@ -148,6 +149,6 @@ dbms_run() (
     fi
     # Only a named DB can share a history with an earlier inspection on this host.
     if [[ -z "$DBMS_TARGET" ]]; then previous_inspection() { return 0; }; fi
-    save_dual_result "${dbms_record[@]}" "$statement"
+    save_dual_result "${dbms_record[@]}" "$statement" "$interrupted"
     verify_result_saved "$ITEM_ID"
 )

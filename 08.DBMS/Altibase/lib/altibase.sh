@@ -320,7 +320,7 @@ altibase_run() (
         altibase_evaluate "$@"
         if [[ -s "$scratch/statement-$ITEM_ID" ]]; then
             ciip_read_statement() {
-                CIIP_STATEMENT=$(cat "$scratch/statement-$ITEM_ID")
+                ciip_load_statement CIIP_STATEMENT < "$scratch/statement-$ITEM_ID" || return 1
                 CIIP_INPUT_ENDED=0
                 [[ ! -f "$scratch/interrupted-$ITEM_ID" ]] || CIIP_INPUT_ENDED=1
             }

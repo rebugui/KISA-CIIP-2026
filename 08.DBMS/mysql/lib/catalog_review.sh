@@ -53,10 +53,11 @@ catalog_approval_record() {
 }
 
 catalog_save_result() {
-    local statement=""
+    local statement="" interrupted=0
     dbms_target || return 1
     if [[ "${CIIP_CATALOG_REVIEWED:-}" == 1 && "${CIIP_CATALOG_STATEMENT_FD:-}" == 3 ]]; then
-        statement=$(cat <&3) || return 1
+        ciip_load_statement statement <&3 || return 1
+        interrupted=${CIIP_CATALOG_STATEMENT_INTERRUPTED:-0}
     fi
     if [[ "$4" == MANUAL && -z "${CIIP_CATALOG_REVIEWED:-}" ]] && ! is_runall_mode; then
         local fields field scratch updated=0 status=0
@@ -69,8 +70,12 @@ catalog_save_result() {
                 for field in $fields; do
                     [[ ! -f "$scratch/$field" ]] || updated=1
                 done
-                if [[ -s "$scratch/statement-$1" ]]; then statement=$(cat "$scratch/statement-$1"); fi
-                if (( updated )); then
+                if [[ -s "$scratch/statement-$1" ]]; then
+                    ciip_load_statement statement < "$scratch/statement-$1" || status=1
+                fi
+                if [[ -f "$scratch/interrupted-$1" ]]; then interrupted=1; fi
+                if (( updated && ! status )); then
+                    CIIP_CATALOG_STATEMENT_INTERRUPTED="$interrupted" \
                     CIIP_CATALOG_REVIEWED=1 CIIP_CATALOG_STATEMENT_FD=3 bash "$SCRIPT_DIR/${1//-/}_check.sh" ${catalog_arguments[@]+"${catalog_arguments[@]}"} 3<<< "$statement" || status=$?
                 fi
             fi
@@ -81,8 +86,8 @@ catalog_save_result() {
     if [[ -n "${CIIP_CATALOG_APPROVAL_FIELDS:-}" ]]; then
         local -a record=("$@")
         record[5]+="${record[5]:+$'\n'}승인 문서 대조 대상: $DBMS_TARGET / 자료: $CIIP_CATALOG_APPROVAL_FIELDS"
-        save_dual_result "${record[@]}" "$statement"
+        save_dual_result "${record[@]}" "$statement" "$interrupted"
     else
-        save_dual_result "$@" "$statement"
+        save_dual_result "$@" "$statement" "$interrupted"
     fi
 }

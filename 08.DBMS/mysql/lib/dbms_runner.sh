@@ -249,7 +249,7 @@ for id in "${items[@]}"; do
             interview_state="미질문"
             CIIP_STATEMENT=""
             if [[ -s "$workspace/statement-$id" ]]; then
-                CIIP_STATEMENT=$(cat "$workspace/statement-$id")
+                ciip_load_statement CIIP_STATEMENT < "$workspace/statement-$id" || exit 1
                 interview_state="답변"
                 if [[ -f "$workspace/interrupted-$id" ]]; then interview_state="입력 도중 종료"; fi
             elif [[ "$verdict" == MANUAL && ! -f "$workspace/eof" ]]; then

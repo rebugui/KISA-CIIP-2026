@@ -345,6 +345,14 @@ EOF
     echo "${result_path}.txt"
 }
 
+# 문서 입력에서 추가한 마지막 줄바꿈만 제거하고 진술의 빈 줄은 보존한다.
+ciip_load_statement() {
+    local saved
+    saved=$(cat && printf '.') || return 1
+    saved=${saved%.}
+    printf -v "$1" '%s' "${saved%$'\n'}"
+}
+
 ciip_statement_status() {
     if (( CIIP_INPUT_ENDED )); then
         if [[ -n "$CIIP_STATEMENT" ]]; then echo "입력 도중 종료"; else echo "입력 종료"; fi
@@ -416,8 +424,14 @@ save_dual_result() {
         previous_json="\"$(escape_json_string "$previous_id")\""
     fi
     LAST_INSPECTION_ID="$inspection_id"
-    if ! is_runall_mode && [[ "$4" == MANUAL && -z "$CIIP_STATEMENT" ]]; then
-        ciip_read_statement "[$1] $2 — $5"
+    if ! is_runall_mode && [[ "$4" == MANUAL ]]; then
+        local CIIP_INPUT_ENDED=0
+        if [[ -z "$CIIP_STATEMENT" ]]; then
+            ciip_read_statement "[$1] $2 — $5"
+        elif [[ "${14:-0}" == 1 ]]; then
+            # Only an interruption of this saved answer counts, not EOF on a later field.
+            CIIP_INPUT_ENDED=1
+        fi
         statement_status=$(ciip_statement_status)
         printf -v statement_status_json '\n  "operator_statement_status": "%s",' "$statement_status"
         printf -v statement_status_text '응답 상태: %s\n' "$statement_status"
