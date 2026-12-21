@@ -459,10 +459,11 @@ save_dual_result() {
         if [[ "$4" == MANUAL && -z "$CIIP_STATEMENT" ]]; then CIIP_STATEMENT="${CIIP_BATCH_STATEMENT:-}"; fi
         save_json_result "$@" || return $?
     else
-        local text_path json_path
-        json_path=$(save_json_result "$@") || return 1
-        if ! text_path=$(save_text_result "$@"); then
-            rm -- "$json_path"
+        # History reads JSON, so publish it only after the TXT has finished.
+        local text_path
+        text_path=$(save_text_result "$@") || return 1
+        if ! save_json_result "$@" >/dev/null; then
+            rm -- "$text_path"
             return 1
         fi
         echo ""
