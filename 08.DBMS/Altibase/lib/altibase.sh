@@ -297,7 +297,7 @@ altibase_evaluate() {
 
 altibase_run() (
     local -a altibase_record=()
-    local scratch adopted_target
+    local scratch adopted_target statement="" interrupted=0
     umask 077
     altibase_target || return 1
     scratch=$(mktemp -d) || return 1
@@ -319,11 +319,8 @@ altibase_run() (
         altibase_apply_input "$ITEM_ID" "$scratch"
         altibase_evaluate "$@"
         if [[ -s "$scratch/statement-$ITEM_ID" ]]; then
-            ciip_read_statement() {
-                ciip_load_statement CIIP_STATEMENT < "$scratch/statement-$ITEM_ID" || return 1
-                CIIP_INPUT_ENDED=0
-                [[ ! -f "$scratch/interrupted-$ITEM_ID" ]] || CIIP_INPUT_ENDED=1
-            }
+            ciip_load_statement statement < "$scratch/statement-$ITEM_ID" || return 1
+            if [[ -f "$scratch/interrupted-$ITEM_ID" ]]; then interrupted=1; fi
         fi
     fi
     if [[ "${altibase_record[3]}" == MANUAL ]]; then
@@ -342,7 +339,7 @@ altibase_run() (
         altibase_record[4]+=" 후속 인터뷰에서 대상 인스턴스의 원본 조회 결과와 기관 기준을 대조하세요."
     fi
     if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then previous_inspection() { return 0; }; fi
-    save_dual_result "${altibase_record[@]}"
+    save_dual_result "${altibase_record[@]}" "$statement" "$interrupted"
     verify_result_saved "$ITEM_ID"
 )
 

@@ -424,7 +424,7 @@ save_dual_result() {
         previous_json="\"$(escape_json_string "$previous_id")\""
     fi
     LAST_INSPECTION_ID="$inspection_id"
-    if ! is_runall_mode && [[ "$4" == MANUAL ]]; then
+    if ! is_runall_mode && [[ "$4" == MANUAL || -n "$CIIP_STATEMENT" ]]; then
         local CIIP_INPUT_ENDED=0
         if [[ -z "$CIIP_STATEMENT" ]]; then
             ciip_read_statement "[$1] $2 — $5"

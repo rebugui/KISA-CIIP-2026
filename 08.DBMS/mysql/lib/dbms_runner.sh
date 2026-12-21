@@ -272,7 +272,7 @@ for id in "${items[@]}"; do
                     if [[ -n "$CIIP_STATEMENT" ]]; then printf '%s\n' "$CIIP_STATEMENT"; fi
                 } >> "$workspace/summary"
             fi
-            if [[ "$verdict" == MANUAL ]]; then
+            if [[ "$verdict" == MANUAL || -n "$CIIP_STATEMENT" ]]; then
                 ciip_record_file_statement_status "$workspace" "$id" "$interview_state" || exit 1
             fi
             case "$verdict" in

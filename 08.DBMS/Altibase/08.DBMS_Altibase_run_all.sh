@@ -142,7 +142,6 @@ process_item_json() {
                 if (!(verdict in expected)) exit 3
                 if (status != expected[verdict]) exit 4
                 if (operation == "statement") {
-                    if (verdict != "MANUAL") fail()
                     file = ENVIRON["CIIP_ARGV_DIR"] "/statement.json"
                     if ((getline statement < file) != 1) fail()
                     close(file)
@@ -254,7 +253,7 @@ for id in "${items[@]}"; do
     elif final_item "$id" > "$workspace/output" 2>/dev/null; then
         if process_item_json record "$workspace/output" "$workspace" "$id"; then
             IFS= read -r verdict < "$workspace/verdict"
-            if [[ "$verdict" == MANUAL ]]; then
+            if [[ "$verdict" == MANUAL || -s "$workspace/statement-$id" ]]; then
                 interview_state="미질문"
                 CIIP_STATEMENT=""
                 if [[ -s "$workspace/statement-$id" ]]; then
@@ -281,8 +280,6 @@ for id in "${items[@]}"; do
                         if [[ -n "$CIIP_STATEMENT" ]]; then printf '%s\n' "$CIIP_STATEMENT"; fi
                     } >> "$workspace/summary"
                 fi
-            fi
-            if [[ "$verdict" == MANUAL ]]; then
                 ciip_record_file_statement_status "$workspace" "$id" "$interview_state" || exit 1
             fi
             case "$verdict" in
