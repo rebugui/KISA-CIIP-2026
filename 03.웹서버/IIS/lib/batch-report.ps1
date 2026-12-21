@@ -120,8 +120,7 @@ function Append-RunallTextResult {
 
         $command = $json.command
         $commandResult = $json.command_result
-        # \r\n 이스케이프 문자를 실제 줄바꿈으로 변환
-        $commandResult = $commandResult -replace '\\r\\n', "`r`n" -replace '\\n', "`n" -replace '\\r', "`r"
+        # ConvertFrom-Json이 줄바꿈을 복원하므로 경로와 문자열의 역슬래시는 그대로 둔다.
         $finalResult = $json.final_result
 
         # guideline 추출
