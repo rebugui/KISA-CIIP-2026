@@ -387,6 +387,8 @@ ciip_record_batch_statements() {
     local slot='"operator_statement": ""'
     for index in "${!RESULTS_JSON[@]}"; do
         record=${RESULTS_JSON[index]}
+        # Keep an existing response state, including an explicit skip with no text.
+        [[ "$record" != *'"operator_statement_status":'* ]] || continue
         [[ "$record" == *'"final_result": "MANUAL"'* && "$record" == *"$slot"* ]] || continue
         item_label=$(printf '%s\n' "$record" | sed -n 's/^  "item_id": "\([^"]*\)",$/\1/p')
         CIIP_STATEMENT=""
@@ -587,6 +589,9 @@ append_runall_text_result() (
             print "양호 기준: " fields["judgment_criteria_good"]
             print "취약 기준: " fields["judgment_criteria_bad"]
             print "조치 방법: " fields["remediation"]
+            if (length(fields["operator_statement_status"])) {
+                print "[" id "] 응답 상태: " fields["operator_statement_status"]
+            }
             if (length(fields["operator_statement"])) {
                 print "[" id "] 담당자 진술"
                 print fields["operator_statement"]
