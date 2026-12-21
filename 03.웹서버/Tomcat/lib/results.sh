@@ -242,6 +242,17 @@ create_result_file_path() {
     echo "${platform_dir}/${hostname}_${item_id}_result_${LAST_INSPECTION_ID:-$TIMESTAMP}"
 }
 
+# Only clean up a file after this process has opened it without overwriting a prior report.
+ciip_write_new_report() (
+    umask go-rwx
+    set -C
+    exec > "$1" || exit 1
+    if ! cat; then
+        rm -- "$1"
+        exit 1
+    fi
+)
+
 save_json_result() {
     local item_id="$1"
     local item_name="$2"
@@ -281,7 +292,7 @@ save_json_result() {
     # 개별 실행 모드: 파일로 저장
     local result_path
     result_path=$(create_result_file_path "${item_id}") || return 1
-    (umask go-rwx; set -C; printf '%s\n' "$json_content" > "${result_path}.json") || return 1
+    ciip_write_new_report "${result_path}.json" <<< "$json_content" || return 1
 
     echo "${result_path}.json"
 }
@@ -309,7 +320,7 @@ save_text_result() {
     # Appendix C 형식으로 텍스트 결과 생성 (PC run_all 표준 형식)
     local result_path
     result_path=$(create_result_file_path "${item_id}") || return 1
-    (umask go-rwx; set -C; cat > "${result_path}.txt" << EOF
+    ciip_write_new_report "${result_path}.txt" << EOF || return 1
 ============================================================
 [${item_id}] ${item_name}
 ============================================================
@@ -340,7 +351,6 @@ ${statement_status_text:-}담당자 진술: ${CIIP_STATEMENT:-}
 
 ============================================================
 EOF
-    ) || return 1
 
     echo "${result_path}.txt"
 }
@@ -449,9 +459,12 @@ save_dual_result() {
         if [[ "$4" == MANUAL && -z "$CIIP_STATEMENT" ]]; then CIIP_STATEMENT="${CIIP_BATCH_STATEMENT:-}"; fi
         save_json_result "$@" || return $?
     else
-        local text_path
-        save_json_result "$@" >/dev/null || return 1
-        text_path=$(save_text_result "$@") || return 1
+        local text_path json_path
+        json_path=$(save_json_result "$@") || return 1
+        if ! text_path=$(save_text_result "$@"); then
+            rm -- "$json_path"
+            return 1
+        fi
         echo ""
         cat "${text_path}" || return $?
     fi
@@ -522,7 +535,7 @@ init_runall_text_file() {
     TXT_FILE="${result_dir}/${hostname}_${normalized_category}_${platform}_all_results_${timestamp}.txt"
 
     # 헤더 생성
-    (umask go-rwx; set -C; cat > "${TXT_FILE}" << EOF
+    ciip_write_new_report "${TXT_FILE}" << EOF || return 1
 ==============================================================================
 KISA-CIIP-2026 Vulnerability Assessment Scripts
 Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
@@ -541,7 +554,6 @@ KISA 취약점 진단 시스템 - 전체 항목 진단 결과
 진단 통계
 -----------------------------------------------------------------
 EOF
-    ) || return 1
 
     # TXT_FILE 전역 변수 설정 (호출자에게 반환)
     printf '%s' "${TXT_FILE}"
@@ -749,6 +761,10 @@ EOF
         umask go-rwx
         set -C
         exec > "$json_file" || exit 1
+        # Preserve the path even if Bash 3.2 unwinds locals before EXIT.
+        local cleanup
+        printf -v cleanup 'rm -- %q' "$json_file"
+        trap "$cleanup" EXIT
         echo "{"
         echo "  \"category\": \"${category}\","
         echo "  \"platform\": \"${platform}\","
@@ -787,7 +803,8 @@ EOF
         done
         echo ""
         echo "  ]"
-        echo "}"
+        echo "}" || exit 1
+        trap - EXIT
     ) || return 1
 
     REPORT_PATH="$json_file"

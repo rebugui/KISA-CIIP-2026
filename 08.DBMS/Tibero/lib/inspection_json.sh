@@ -152,13 +152,15 @@ process_item_json() {
 
 # Publish only complete UTF-8 inspection records with the expected ID and verdict.
 write_inspection_json() (
-    local path="$1" item_id="$2" temporary
+    local path="$1" item_id="$2" temporary cleanup
     temporary=$(mktemp "${path}.XXXXXX") || return 1
-    trap 'rm -f -- "$temporary"' EXIT
+    # Bash 3.2 can unwind local variables before the EXIT trap on an error.
+    printf -v cleanup 'rm -f -- %q' "$temporary"
+    trap "$cleanup" EXIT
     printf '%s\n' "$3" > "$temporary" || return 1
     if ! process_item_json validate "$temporary" "" "$item_id"; then
         printf 'JSON 유효성 검증 실패: %s\n' "$path" >&2
         return 1
     fi
-    mv -- "$temporary" "$path"
+    ciip_write_new_report "$path" < "$temporary"
 )
