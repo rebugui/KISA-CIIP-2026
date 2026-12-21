@@ -688,7 +688,7 @@ create_runall_aggregated_results() {
         fi
 
         # Bash before 4.4 treats direct expansion of empty arrays as unset under nounset.
-        cat >> "${TXT_FILE}" << EOF
+        cat >> "${TXT_FILE}" << EOF || return 1
 
 총 항목: ${total_items}
 양호: ${good_count}
@@ -725,7 +725,7 @@ $(printf '%s\n' ${error_items_array[@]+"${error_items_array[@]}"})
 
 EOF
         # 텍스트 파일에 푸터 추가
-        cat >> "${TXT_FILE}" << EOF
+        cat >> "${TXT_FILE}" << EOF || return 1
 
 =================================================================
 진단 시간: $(date '+%Y-%m-%d %H:%M:%S')
@@ -783,7 +783,7 @@ EOF
             else
                 echo ","
             fi
-            printf '%s\n' "$json_obj" | sed 's/^/    /'
+            printf '%s\n' "$json_obj" | sed 's/^/    /' || exit 1
         done
         echo ""
         echo "  ]"

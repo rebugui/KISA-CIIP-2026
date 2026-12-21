@@ -106,10 +106,14 @@ run_single_check() {
 
     # 텍스트 파일에 결과 append
     if [ -n "${json_output}" ] && [ -n "${TXT_FILE:-}" ]; then
-        append_runall_text_result "$json_output" "$TXT_FILE"
+        append_runall_text_result "$json_output" "$TXT_FILE" || {
+            echo "[ERROR] ${item_id} TXT 보고서 기록 실패" >&2
+            return 2
+        }
     fi
 
-    return $exit_code
+    # 종료 코드 2는 보고서 저장 실패에만 사용한다.
+    (( exit_code == 0 ))
 }
 
 # ============================================================================
@@ -131,7 +135,10 @@ main() {
     check_disk_space
 
     # 텍스트 파일 초기화
-    TXT_FILE=$(init_runall_text_file "${CATEGORY}" "${PLATFORM}" "${SCRIPT_DIR}")
+    TXT_FILE=$(init_runall_text_file "${CATEGORY}" "${PLATFORM}" "${SCRIPT_DIR}") || {
+        echo "[ERROR] TXT 보고서 초기화 실패" >&2
+        return 1
+    }
 
     # 진단 시작 시간
     local start_time=$(date +%s)
@@ -144,16 +151,33 @@ main() {
         if run_single_check "$item_id"; then
             :
         else
+            # 점검 오류는 집계하되 보고서 쓰기 오류는 즉시 중단한다.
+            [[ $? -ne 2 ]] || return 1
             echo "[WARN] ${item_id} 진단 실패" >&2
         fi
     done
 
     # 자동 수집을 모두 마친 후 수동진단 항목의 진술만 추가한다.
-    ciip_record_batch_statements
+    ciip_record_batch_statements || {
+        echo "[ERROR] 담당자 응답 저장 실패" >&2
+        return 1
+    }
 
     # 진단 종료 시간
     local end_time=$(date +%s)
     local total_duration=$((end_time - start_time))
+
+    # 통합 결과 파일 생성
+    create_runall_aggregated_results \
+        "${CATEGORY}" \
+        "${PLATFORM}" \
+        "${SCRIPT_DIR}" \
+        "${TOTAL_ITEMS}" \
+        --failed-items ${FAILED_ITEMS[@]+"${FAILED_ITEMS[@]}"} -- \
+        ${RESULTS_JSON[@]+"${RESULTS_JSON[@]}"} || {
+        echo "[ERROR] 통합 보고서 저장 실패" >&2
+        return 1
+    }
 
     echo ""
     echo "==================================================================="
@@ -163,17 +187,6 @@ main() {
     echo "성공: ${#PASSED_ITEMS[@]}개"
     echo "실패: ${#FAILED_ITEMS[@]}개"
     echo "==================================================================="
-    echo ""
-
-    # 통합 결과 파일 생성
-    create_runall_aggregated_results \
-        "${CATEGORY}" \
-        "${PLATFORM}" \
-        "${SCRIPT_DIR}" \
-        "${TOTAL_ITEMS}" \
-        --failed-items ${FAILED_ITEMS[@]+"${FAILED_ITEMS[@]}"} -- \
-        ${RESULTS_JSON[@]+"${RESULTS_JSON[@]}"}
-
     echo ""
     echo "[완료] 전체 진단 완료"
     echo ""
