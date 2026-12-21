@@ -6,6 +6,35 @@ $SCRIPT:RESULT_DIR_BASE = "results"
 $SCRIPT:DATE_SUFFIX = (Get-Date).ToString("yyyyMMdd")
 $SCRIPT:TIMESTAMP = (Get-Date).ToString("yyyyMMdd_HHmmss")
 
+# PowerShell 7 can convert ISO text in evidence and interview answers to local time.
+# Preserve strings in the flat fields and the two nested report objects.
+function ConvertFrom-CiipItemJson {
+    param([string]$Json)
+    if ($PSVersionTable.PSVersion -ge [version]'7.5') {
+        return ConvertFrom-Json -InputObject $Json -DateKind String -ErrorAction Stop
+    }
+    $item = ConvertFrom-Json -InputObject $Json -ErrorAction Stop
+    if ($PSVersionTable.PSVersion.Major -eq 7 -and $item -is [pscustomobject]) {
+        $doc = [System.Text.Json.JsonDocument]::Parse($Json)
+        try {
+            foreach ($field in $item.PSObject.Properties) {
+                if ($field.Value -is [datetime]) {
+                    $field.Value = $doc.RootElement.GetProperty($field.Name).GetString()
+                } elseif ($field.Value -is [pscustomobject]) {
+                    foreach ($part in $field.Value.PSObject.Properties) {
+                        if ($part.Value -is [datetime]) {
+                            $part.Value = $doc.RootElement.GetProperty($field.Name).GetProperty($part.Name).GetString()
+                        }
+                    }
+                }
+            }
+        } finally {
+            $doc.Dispose()
+        }
+    }
+    return $item
+}
+
 function Get-Hostname {
     return [System.Net.Dns]::GetHostName()
 }
@@ -110,7 +139,7 @@ function Append-RunallTextResult {
     )
 
     try {
-        $json = $JsonObj | ConvertFrom-Json -ErrorAction Stop
+        $json = ConvertFrom-CiipItemJson $JsonObj
 
         $itemId = $json.item_id
         $itemName = $json.item_name
@@ -187,7 +216,7 @@ function Get-RunallCheckResult {
                 $parsed = @(
                     foreach ($entry in $output) {
                         if ($entry -isnot [string] -or -not $entry.TrimStart().StartsWith("{")) { continue }
-                        try { $entry | ConvertFrom-Json -ErrorAction Stop } catch { continue }
+                        try { ConvertFrom-CiipItemJson $entry } catch { continue }
                     }
                 )
                 $acceptedIds = @($ItemId)
@@ -274,7 +303,7 @@ function New-RunallAggregatedResults {
 
     foreach ($jsonObj in $ResultsJson) {
         try {
-            $parsed = $jsonObj | ConvertFrom-Json -ErrorAction Stop
+            $parsed = ConvertFrom-CiipItemJson $jsonObj
             $resultsJsonArray += $parsed
 
             # final_result에 따라 분류

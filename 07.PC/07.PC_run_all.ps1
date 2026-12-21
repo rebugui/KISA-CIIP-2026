@@ -114,7 +114,7 @@ foreach ($itemId in $DIAGNOSIS_ITEMS) {
 
 $script:EvidenceInputEnded = $false
 for ($index = 0; $index -lt $RESULTS_JSON.Count; $index++) {
-    $record = $RESULTS_JSON[$index] | ConvertFrom-Json
+    $record = ConvertFrom-CiipItemJson $RESULTS_JSON[$index]
     if ($record.final_result -eq "MANUAL") {
         Add-CiipBatchStatement -Record $record
         $RESULTS_JSON[$index] = $record | ConvertTo-Json -Depth 10
