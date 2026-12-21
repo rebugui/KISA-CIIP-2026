@@ -29,8 +29,8 @@ GUIDELINE_CRITERIA_GOOD="ObjectOwner가 SYS,SYSTEM, 관리자 계정 등으로 �
 GUIDELINE_CRITERIA_BAD="ObjectOwner가 일반 사용자에게도 존재하는 경우"
 GUIDELINE_REMEDIATION="Object Owner를 SYS, SYSTEM, 관리자 계정으로 제한 설정"
 
-catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
-    "가이드 D-20의 객체 소유자 점검은 MySQL에 적용되지 않습니다. MySQL 테이블은 스키마에 속하며 저장 객체의 DEFINER는 실행 권한 컨텍스트입니다." \
-    "" "KISA D-20 applicability" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" \
+    "MySQL 저장 객체의 DEFINER만으로 D-20의 객체 소유자와 승인 여부를 확정할 수 없습니다. 기관의 객체 관리 기준과 승인 내역을 대조하세요." \
+    "미확인 자료: 대상 객체별 관리 책임 계정, 변경 권한 내역 및 기관의 승인 계정 목록" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"
