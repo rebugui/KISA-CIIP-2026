@@ -66,7 +66,8 @@ JEUS·WebtoB·Tibero·CUBRID·Altibase 전수 실행기는 Bash로 동작합니�
 자료가 없으면 Enter로 질문을 건너뛸 수 있습니다. 실행한 플랫폼 폴더의 `results/`에서 JSON·TXT 보고서를 확인하세요.
 
 - **판정 근거** — `item_id`로 항목을 찾고 `final_result`와 `inspection.summary`를 함께 읽으세요.
-- **후속 인터뷰** — `operator_statement`는 담당자 진술입니다. 진술만 있으면 `MANUAL`로 남겨 원본 자료와 대조합니다. 응답 상태(`operator_statement_status`)가 ‘입력 건너뜀’이면 담당자가 질문을 넘겼고, ‘미질문’이면 앞서 입력이 종료돼 그 질문을 받지 못한 것입니다.
+- **수동진단** — 간략 TXT에는 명령 결과가 생략됩니다. 같은 이름의 JSON에서 `inspection_id`로 기록을 찾고 `command_result`와 `guideline`의 양호·취약 기준을 대조하세요. 명령 결과가 비어 있으면 `inspection.summary`에서 필요한 원본 자료를 확인하세요.
+- **후속 인터뷰** — `operator_statement`는 담당자 진술입니다. 원본 자료로 확인할 때까지 `MANUAL`로 유지하세요. `operator_statement_status`가 ‘입력 도중 종료’이면 답변이 일부만 저장됐습니다. ‘입력 건너뜀’은 담당자가 질문을 넘긴 경우이고, ‘미질문’은 앞선 입력 종료로 질문을 받지 못한 경우입니다. 추가 질문을 넘겨도 기존 진술은 남을 수 있습니다.
 - **재점검** — `previous_inspection_id`를 이전 보고서의 `inspection_id`와 대조해 같은 대상·항목의 이력을 확인하세요.
 
 | 판정 | 확인할 내용 |
