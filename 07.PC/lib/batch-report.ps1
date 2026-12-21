@@ -40,7 +40,7 @@ function Initialize-RunallTextFile {
     $resultDir = Join-Path $ScriptDir "$RESULT_DIR_BASE\$dateSuffix"
 
     # 결과 디렉토리 생성
-    if (-not (Test-Path $resultDir)) {
+    if (-not (Test-Path -LiteralPath $resultDir)) {
         New-CiipReportDirectory -Path $resultDir
     }
 
@@ -259,7 +259,7 @@ function New-RunallAggregatedResults {
     $resultDir = Join-Path $ScriptDir "$RESULT_DIR_BASE\$dateSuffix"
 
     # 결과 디렉토리 생성
-    if (-not (Test-Path $resultDir)) {
+    if (-not (Test-Path -LiteralPath $resultDir)) {
         New-CiipReportDirectory -Path $resultDir
     }
 
@@ -313,7 +313,7 @@ function New-RunallAggregatedResults {
     $naCount = $naItemsArray.Count
 
     # 통계를 텍스트 파일에 append
-    if ($Script:TXT_FILE -and (Test-Path $Script:TXT_FILE)) {
+    if ($Script:TXT_FILE -and (Test-Path -LiteralPath $Script:TXT_FILE)) {
         $goodRate = if ($TotalItems -gt 0) { "{0:N1}" -f (($goodCount * 100.0) / $TotalItems) } else { "0.0" }
 
         $stats = @"
@@ -353,7 +353,7 @@ $($errorItemsArray -join "`n")
 
 "@
 
-        Add-Content -Path $Script:TXT_FILE -Value $stats -Encoding UTF8
+        Add-Content -LiteralPath $Script:TXT_FILE -Value $stats -Encoding UTF8
 
         # 텍스트 파일에 푸터 추가
         $footer = @"
@@ -363,7 +363,7 @@ $($errorItemsArray -join "`n")
 =================================================================
 "@
 
-        Add-Content -Path $Script:TXT_FILE -Value $footer -Encoding UTF8
+        Add-Content -LiteralPath $Script:TXT_FILE -Value $footer -Encoding UTF8
         Write-Host "📄 통합 텍스트 결과 완료: $Script:TXT_FILE"
     }
 

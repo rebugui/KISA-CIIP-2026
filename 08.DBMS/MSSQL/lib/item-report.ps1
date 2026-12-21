@@ -64,7 +64,7 @@ function New-ResultFilePath {
     $hostname = Get-Hostname
 
     # 날짜별 폴더 생성 (results/YYYYMMDD/ 구조)
-    if (-not (Test-Path $platformDir)) {
+    if (-not (Test-Path -LiteralPath $platformDir)) {
         New-CiipReportDirectory -Path $platformDir
     }
 
