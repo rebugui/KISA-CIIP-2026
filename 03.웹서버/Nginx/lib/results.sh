@@ -381,7 +381,7 @@ ciip_record_file_statement_status() {
 
 # RESULTS_JSON 배열과 TXT_FILE을 사용하는 전수 보고서의 후속 인터뷰.
 ciip_record_batch_statements() {
-    local fields state
+    local fields state entry interview_text=""
     local index record question statement_json item_label
     local CIIP_STATEMENT="" CIIP_INPUT_ENDED=0
     local slot='"operator_statement": ""'
@@ -404,11 +404,17 @@ ciip_record_batch_statements() {
         fi
         printf -v fields '"operator_statement": "%s",\n  "operator_statement_status": "%s"' "$statement_json" "$state"
         RESULTS_JSON[index]="${record%%"$slot"*}${fields}${record#*"$slot"}"
-        printf '\n[%s] 응답 상태: %s\n' "$item_label" "$state" >> "$TXT_FILE"
+        # Keep response states and their answers together across shared filesystem writes.
+        printf -v entry '\n[%s] 응답 상태: %s\n' "$item_label" "$state"
+        interview_text+="$entry"
         if [[ -n "$CIIP_STATEMENT" ]]; then
-            printf '[%s] 담당자 진술\n%s\n' "$item_label" "$CIIP_STATEMENT" >> "$TXT_FILE"
+            printf -v entry '[%s] 담당자 진술\n%s\n' "$item_label" "$CIIP_STATEMENT"
+            interview_text+="$entry"
         fi
     done
+    if [[ -n "$interview_text" ]]; then
+        printf '%s' "$interview_text" >> "$TXT_FILE"
+    fi
 }
 
 save_dual_result() {
