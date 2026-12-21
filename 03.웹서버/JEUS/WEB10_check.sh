@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | JEUS | WEB-10 | 프록시 경로 승인
+# KISA CIIP 2026 | JEUS | WEB-10 | 불필요한 프 록 시 설정 제한
 
 set -euo pipefail
 

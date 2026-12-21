@@ -9,7 +9,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : MySQL
 # @Severity    : 하
-# @Title       : 인가되지않은Object Owner의제한
+# @Title       : 인가되지 않은 Object Owner의 제한
 # @Description : Object Owner가 인가된 계정에게만 존재하는지 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

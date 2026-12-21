@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | Tibero | D-10 | 원격 접속 제한
+# KISA CIIP 2026 | Tibero | D-10 | 원격에서 DB 서버로의 접속 제한
 
 set -euo pipefail
 

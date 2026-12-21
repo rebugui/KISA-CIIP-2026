@@ -8,7 +8,7 @@
 # @Category    : Windows Server
 # @Platform    : Windows Server 2008, 2012, 2016, 2019, 2022
 # @Severity    : 중
-# @Title       : SMB세션중단관리설정
+# @Title       : SMB 세션 중단 관리 설정
 # @Description : SMB 세션 타임아웃 설정으로 서비스 거부 공격 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

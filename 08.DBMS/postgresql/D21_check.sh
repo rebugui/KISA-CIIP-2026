@@ -10,7 +10,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : PostgreSQL
 # @Severity    : 중
-# @Title       : DBMS COPY 파일 접근 권한 점검
+# @Title       : 인가되지 않은 GRANTOPTION 사용 제한
 # @Description : 불필요한 접속 경로 제한 및 접근 통제
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

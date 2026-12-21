@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 중
-# KISA CIIP 2026 | Tibero | D-09 | 로그인 실패 횟수 제한
+# KISA CIIP 2026 | Tibero | D-09 | 일정 횟수의 로그인 실패 시 이에 대한 잠금 정책 설정
 
 set -euo pipefail
 

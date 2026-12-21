@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | Tibero | D-01 | 기본 계정 초기 비밀번호
+# KISA CIIP 2026 | Tibero | D-01 | 기본 계정의 비밀번호, 정책 등을 변경하여 사용
 # D01_check.sh --print-sql과 설치 기본 계정 목록 및 비밀번호 변경 기록을 대조합니다.
 # CIIP:D01:COUNT:<행 수>:END 뒤에 CIIP:D01:<상태>:<계정명>:END를 기록합니다.
 # 영구 잠금은 LOCKED, 초기 비밀번호 변경 확인은 CHANGED, 잠기지 않은 초기

@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | Tibero | D-26 | 감사 기록 정책
+# KISA CIIP 2026 | Tibero | D-26 | 데이터베이스의 접근, 변경, 삭제 등의 감사 기록이 기관의 감사 기록 정책에 적합하도록 설정
 # D26_check.sh --print-sql의 CIIP 상태 행을 사용합니다.
 # 감사 대상, 실제 기록 생성, 저장 및 보존을 승인된 기관 정책과 대조합니다.
 # 전체 적용은 MATCH, 미수립·미적용은 GAP, 증적 부족은 UNKNOWN으로 표기합니다.

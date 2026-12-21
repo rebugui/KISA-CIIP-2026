@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | WebtoB | WEB-18 | WebDAV 메서드 제한
+# KISA CIIP 2026 | WebtoB | WEB-18 | 웹 서비스 WebDAV 비활성화
 
 set -euo pipefail
 

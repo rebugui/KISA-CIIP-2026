@@ -9,7 +9,7 @@
 # @Category    : UNIX > 3. 서비스 관리
 # @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
 # @Severity    : (중)
-# @Title       : 정책에 따른 시스템 로깅 설정
+# @Title       : 정책에 따른 시스템로깅 설정
 # @Description : rsyslog/syslog 서비스 설정 및 로그 기록 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

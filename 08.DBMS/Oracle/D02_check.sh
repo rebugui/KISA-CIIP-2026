@@ -9,8 +9,8 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : Oracle
 # @Severity    : 상
-# @Title       : DBMS 진단 항목 D-02
-# @Description : DBMS 진단 항목 D-02 관련 점검
+# @Title       : 데이터베이스의 불필요 계정을 제거하거나, 잠금 설정 후 사용
+# @Description : DBMS에 존재하는 계정 중 DB 관리나 운용에 사용하지 않는 불필요한 계정이 존재하는지 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 

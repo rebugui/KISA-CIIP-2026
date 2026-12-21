@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 중
-# KISA CIIP 2026 | CUBRID | D-14 | 주요 설정 파일 권한
+# KISA CIIP 2026 | CUBRID | D-14 | 데이터베이스의 주요 설정 파일, 비밀번호 파일 등과 같은 주요 파일들의 접근 권한이 적절하게 설정
 
 set -euo pipefail
 

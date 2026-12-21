@@ -9,7 +9,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : MySQL
 # @Severity    : 중
-# @Title       : 비밀번호재사용에대한제약설정
+# @Title       : 비밀번호 재사용에 대한 제약 설정
 # @Description : 비밀번호 재사용 제약 설정 유무를 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | Altibase | D-02 | 불필요 계정 확인
+# KISA CIIP 2026 | Altibase | D-02 | 데이터베이스의 불필요 계정을 제거하거나, 잠금 설정 후 사용
 
 set -euo pipefail
 

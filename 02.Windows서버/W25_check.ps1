@@ -8,7 +8,7 @@
 # @Category    : Windows Server
 # @Platform    : Windows Server 2008, 2012, 2016, 2019, 2022
 # @Severity    : 상
-# @Title       : DNS Zone Transfer설정
+# @Title       : DNS Zone Transfer 설정
 # @Description : DNS Zone Transfer 제한으로 DNS 정보 유출 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

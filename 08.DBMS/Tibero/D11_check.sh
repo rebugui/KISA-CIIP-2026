@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | Tibero | D-11 | 시스템 테이블 접근 제한
+# KISA CIIP 2026 | Tibero | D-11 | DBA 이외의 인가되지 않은 사용자가 시스템 테이블에 접근할 수 없도록 설정
 # D11_check.sh --print-sql을 읽기 전용으로 실행하고 보호 대상과 공개용 뷰를 구분합니다.
 # 보호 대상의 소유권, 직접 권한, 상속 역할 및 시스템 권한으로 유효 접근 주체를 확인합니다.
 # 검토가 끝난 경우 증적에 CIIP:D11:COUNT:<행 수>:END와

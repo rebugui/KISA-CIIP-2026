@@ -8,7 +8,7 @@
 # @Category    : Windows Server
 # @Platform    : Windows Server 2008, 2012, 2016, 2019, 2022
 # @Severity    : 중
-# @Title       : Telnet서비스비활성화
+# @Title       : Telnet 서비스 비활성화
 # @Description : 취약 프로토콜인 Telnet 서비스 비활성화로 인증 정보 노출 차단
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

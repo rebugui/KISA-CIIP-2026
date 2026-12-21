@@ -9,7 +9,7 @@
 # @Category    : UNIX > 5. 서비스 관리
 # @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
 # @Severity    : (중)
-# @Title       : NTP 서비스 설정 및 동기화
+# @Title       : NTP 및 시각 동기화 설정
 # @Description : NTP 서비스 활성화 여부 및 시간 동기화 상태 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

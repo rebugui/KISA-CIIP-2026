@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 중
-# KISA CIIP 2026 | WebtoB | WEB-17 | 가상 디렉터리 제한
+# KISA CIIP 2026 | WebtoB | WEB-17 | 웹 서비스 가상 디렉터리 삭제
 
 set -euo pipefail
 

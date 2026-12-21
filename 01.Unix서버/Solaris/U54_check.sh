@@ -9,7 +9,7 @@
 # @Category    : Unix Server
 # @Platform    : Solaris (Oracle)
 # @Severity    : 중
-# @Title       : 암호화되지 않은 FTP 서비스 비활성화
+# @Title       : 암호화되지 않는 FTP 서비스 비활성화
 # @Description : 암호화되지 않은 FTP 서비스 실행 여부 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

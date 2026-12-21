@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 중
-# KISA CIIP 2026 | WebtoB | WEB-19 | SSI 서비스 설정
+# KISA CIIP 2026 | WebtoB | WEB-19 | 웹 서비스 SSI(Server Side Includes)사용 제한
 
 set -euo pipefail
 

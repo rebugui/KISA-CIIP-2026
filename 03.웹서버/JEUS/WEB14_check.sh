@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | JEUS | WEB-14 | 주요 설정 접근 권한
+# KISA CIIP 2026 | JEUS | WEB-14 | 웹 서비스 경로 내 파일의 접근 통제
 # accounts.xml 등 실제 보호 대상의 절대 경로를 인수로 전달합니다.
 # CIIP_JEUS_SERVICE_UID에 승인된 전용 서비스 계정의 숫자 UID를 지정합니다.
 # CIIP_JEUS_SERVICE_GID에는 승인된 전용 그룹의 숫자 GID를 지정합니다.

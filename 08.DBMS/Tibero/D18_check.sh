@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | Tibero | D-18 | PUBLIC 권한 검토
+# KISA CIIP 2026 | Tibero | D-18 | 응용 프로그램 또는 DBA 계정의 Role이 Public으로 설정되지 않도록 조정
 
 set -euo pipefail
 

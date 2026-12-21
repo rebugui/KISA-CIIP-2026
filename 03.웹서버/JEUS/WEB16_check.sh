@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 중
-# KISA CIIP 2026 | JEUS | WEB-16 | HTTP 헤더 정보 노출
+# KISA CIIP 2026 | JEUS | WEB-16 | 웹 서비스 헤더 정보 노출 제한
 
 set -euo pipefail
 

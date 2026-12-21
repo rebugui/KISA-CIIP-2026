@@ -9,7 +9,7 @@
 # @Category    : UNIX > 1. 계정 관리
 # @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
 # @Severity    : (중)
-# @Title       : 사용자 sudo 명령어 사용 제한
+# @Title       : sudo 명령어 접근 관리
 # @Description : sudoers 파일 권한 및 소유자 설정 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

@@ -9,7 +9,7 @@
 # @Category    : Unix Server
 # @Platform    : Solaris (Oracle)
 # @Severity    : 상
-# @Title       : 스팸 메일 릴레이 제한
+# @Title       : 스팸메일 릴레이 제한
 # @Description : 메일 릴레이 제한 설정 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 중
-# KISA CIIP 2026 | Altibase | D-06 | DB 계정 공유 여부
+# KISA CIIP 2026 | Altibase | D-06 | DB 사용자 계정을 개별적으로 부여하여 사용
 # D06_check.sh --print-sql로 전체 계정을 조회하고 접근 승인 및 실제 로그인 기록을 대조합니다.
 # 사용 유형 증적은 헤더 없이 계정명<TAB>INDIVIDUAL|SHARED|NON_INTERACTIVE|UNKNOWN 형식입니다.
 # NON_INTERACTIVE는 사람의 로그인에 사용되지 않는 서비스 계정 또는 로그인 불가 계정입니다.

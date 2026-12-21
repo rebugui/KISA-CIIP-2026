@@ -8,7 +8,7 @@
 # @Category    : Windows Server
 # @Platform    : Windows Server 2008, 2012, 2016, 2019, 2022
 # @Severity    : 상
-# @Title       : FTP접근제어설정
+# @Title       : FTP 접근 제어 설정
 # @Description : FTP 서비스의 IP 기반 접근 제어로 무단 접속 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

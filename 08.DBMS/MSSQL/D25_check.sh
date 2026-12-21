@@ -10,7 +10,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : MSSQL
 # @Severity    : 상
-# @Title       : 주기적 보안 패치 및 벤더 권고사항 적용
+# @Title       : 주기적 보안 패치 및 벤더 권고 사항 적용
 # @Description : 대상 인스턴스의 실행 빌드와 승인된 보안 패치 기준 비교
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

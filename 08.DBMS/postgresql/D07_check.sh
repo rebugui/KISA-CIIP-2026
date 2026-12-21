@@ -10,7 +10,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : PostgreSQL
 # @Severity    : 중
-# @Title       : root권한으로서비스구동제한
+# @Title       : root 권한으로 서비스 구동 제한
 # @Description : 과도한 권한 부여 방지 및 최소 권한 원칙 적용
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

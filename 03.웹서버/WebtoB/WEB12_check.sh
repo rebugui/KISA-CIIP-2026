@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 중
-# KISA CIIP 2026 | WebtoB | WEB-12 | 웹 별칭 제한
+# KISA CIIP 2026 | WebtoB | WEB-12 | 웹 서비스 링크 사용 금지
 
 set -euo pipefail
 

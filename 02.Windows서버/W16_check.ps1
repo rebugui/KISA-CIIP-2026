@@ -10,7 +10,7 @@
 # @Category    : Windows Server
 # @Platform    : Windows Server 2008, 2012, 2016, 2019, 2022
 # @Severity    : 상
-# @Title       : 공유권한및사용자그룹설정
+# @Title       : 공유 권한 및 사용자 그룹 설정
 # @Description : 공유 폴더 권한 설정 점검으로 Everyone 권한 부여 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

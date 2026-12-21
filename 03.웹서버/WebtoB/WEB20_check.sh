@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | WebtoB | WEB-20 | SSL/TLS 설정과 동작
+# KISA CIIP 2026 | WebtoB | WEB-20 | SSL/TLS 활성화
 
 set -euo pipefail
 

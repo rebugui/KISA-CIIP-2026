@@ -9,7 +9,7 @@
 # @Category    : Unix Server
 # @Platform    : Debian
 # @Severity    : 중
-# @Title       : FTP 계정 Shell 제한
+# @Title       : FTP 계정 shell 제한
 # @Description : FTP 계정의 Shell 제한 설정 여부 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

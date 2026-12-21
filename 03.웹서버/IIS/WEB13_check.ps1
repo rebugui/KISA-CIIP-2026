@@ -8,7 +8,7 @@
 # @Category    : Web Server
 # @Platform    : IIS (Windows Server)
 # @Severity    : 상
-# @Title       : 웹서비스설정파일노출제한
+# @Title       : 웹 서비스 설정 파일 노출 제한
 # @Description : IIS 응용 프로그램의 DB 연결 파일 요청 필터와 처리기 매핑을 점검합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

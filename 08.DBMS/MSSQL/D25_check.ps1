@@ -8,7 +8,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : MSSQL (Windows)
 # @Severity    : 상
-# @Title       : 주기적보안패치및벤더권고사항적용
+# @Title       : 주기적 보안 패치 및 벤더 권고 사항 적용
 # @Description : MSSQL 보안패치 적용 현황 및 최신 버전 사용 여부 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

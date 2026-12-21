@@ -9,7 +9,7 @@
 # @Category    : UNIX > 2. 서비스 관리
 # @Platform    : RedHat
 # @Severity    : (중)
-# @Title       : ftpusers 파일 설정
+# @Title       : Ftpusers 파일 설정
 # @Description : ftpusers 파일에 root 계정 등 시스템 계정 접근 제한 설정 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

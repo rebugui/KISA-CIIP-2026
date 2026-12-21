@@ -9,7 +9,7 @@
 # @Category    : UNIX > 4. 웹 서비스 관리
 # @Platform    : RedHat
 # @Severity    : (중)
-# @Title       : FTP 계정 Shell 제한
+# @Title       : FTP 계정 shell 제한
 # @Description : FTP 계정에 부여된 쉘이 시스템 접근을 차단하는 쉘인지 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

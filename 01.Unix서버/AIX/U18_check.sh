@@ -9,7 +9,7 @@
 # @Category    : Unix Server
 # @Platform    : AIX
 # @Severity    : 상
-# @Title       : /etc/security/passwd 파일 소유자 및 권한 설정 (AIX)
+# @Title       : /etc/shadow 파일 소유자 및 권한 설정
 # @Description : root:system 400 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

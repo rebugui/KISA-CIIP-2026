@@ -9,7 +9,7 @@
 # @Category    : Unix Server
 # @Platform    : Debian
 # @Severity    : 상
-# @Title       : 사용자, 시스템 환경변수 파일 소유자 및 권한 설정
+# @Title       : 사용자, 시스템 환경 변수 파일 소유자 및 권한 설정
 # @Description : .bashrc, .profile 등 권한 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

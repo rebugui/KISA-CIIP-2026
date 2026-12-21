@@ -9,7 +9,7 @@
 # @Category    : Unix Server
 # @Platform    : Debian
 # @Severity    : 하
-# @Title       : 사용자 Shell 점검
+# @Title       : 사용자 shell 점검
 # @Description : 로그인이 불필요한 계정(daemon, bin, sys, adm 등)에 쉘 부여 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

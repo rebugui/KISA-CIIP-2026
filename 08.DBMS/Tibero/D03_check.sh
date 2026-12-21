@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | Tibero | D-03 | 비밀번호 사용 기간 및 복잡도
+# KISA CIIP 2026 | Tibero | D-03 | 비밀번호 사용 기간 및 복잡 도를 기관의 정책에 맞도록 설정
 # D03_check.sh --print-sql을 읽기 전용으로 실행한 전체 결과를 사용합니다.
 # 기관 최대 일수와 실제 규칙을 검증한 함수 이름 목록을 지정합니다.
 

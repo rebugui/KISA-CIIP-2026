@@ -10,7 +10,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : MSSQL
 # @Severity    : 중
-# @Title       : 일정횟수의로그인실패시이에대한잠금정책설정
+# @Title       : 일정 횟수의 로그인 실패 시 이에 대한 잠금 정책 설정
 # @Description : 보안 감사 로그 기록 및 관리를 통한 추적성 확보
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

@@ -9,7 +9,7 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : MySQL
 # @Severity    : 중
-# @Title       : 인가되지 않은 GRANT OPTION 사용 제한
+# @Title       : 인가되지 않은 GRANTOPTION 사용 제한
 # @Description : MySQL 직접 GRANT OPTION 부여를 승인 계정과 대조
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

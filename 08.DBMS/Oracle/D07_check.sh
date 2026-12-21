@@ -9,8 +9,8 @@
 # @Category    : DBMS (Database Management System)
 # @Platform    : Oracle
 # @Severity    : 중
-# @Title       : DBMS 진단 항목 D-07
-# @Description : DBMS 진단 항목 D-07 관련 점검
+# @Title       : root 권한으로 서비스 구동 제한
+# @Description : 서비스 구동 시 root 계정 또는 root 권한으로 구동되는지 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 

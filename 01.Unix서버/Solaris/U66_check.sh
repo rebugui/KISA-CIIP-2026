@@ -9,7 +9,7 @@
 # @Category    : Unix Server
 # @Platform    : Solaris (Oracle)
 # @Severity    : 중
-# @Title       : 정책에 따른 시스템 로깅 설정
+# @Title       : 정책에 따른 시스템로깅 설정
 # @Description : rsyslog/syslog-ng 설정 및 로그 기록 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

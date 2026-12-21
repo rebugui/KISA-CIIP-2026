@@ -9,7 +9,7 @@
 # @Category    : UNIX > 1. 계정 관리
 # @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
 # @Severity    : (하)
-# @Title       : 사용자 Shell 점검
+# @Title       : 사용자 shell 점검
 # @Description : 로그인이 불필요한 계정(adm, sys, daemon 등)에 쉘 부여 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

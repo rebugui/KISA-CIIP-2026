@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 하
-# KISA CIIP 2026 | Altibase | D-17 | 감사 저장소 접근 검토
+# KISA CIIP 2026 | Altibase | D-17 | AuditTable은 데이터베이스 관리자 계정으로 접근하도록 제한
 # 실제 감사 로그 저장 경로 또는 syslog 대상을 확인하고 파일·디렉터리 ACL,
 # 소유권 및 그룹 멤버십을 검토하여 유효 접근 주체를 수집합니다.
 # 검토 범위에 DB 감사 저장 객체가 있으면 소유권과 직접·간접 권한도 포함합니다.

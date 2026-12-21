@@ -9,7 +9,7 @@
 # @Category    : Unix Server
 # @Platform    : HP-UX
 # @Severity    : 상
-# @Title       : NIS, NIS+ 점검
+# @Title       : NIS, NIS +점검
 # @Description : NIS 실행 및 기동 설정과 NIS+ 사용 여부 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

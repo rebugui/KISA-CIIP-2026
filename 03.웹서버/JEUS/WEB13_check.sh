@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | JEUS | WEB-13 | DB 연결 설정 파일 노출
+# KISA CIIP 2026 | JEUS | WEB-13 | 웹 서비스 설정 파일 노출 제한
 
 set -euo pipefail
 

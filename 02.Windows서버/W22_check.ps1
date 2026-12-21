@@ -8,7 +8,7 @@
 # @Category    : Windows Server
 # @Platform    : Windows Server 2008, 2012, 2016, 2019, 2022
 # @Severity    : 상
-# @Title       : FTP디렉토리접근권한설정
+# @Title       : FTP 디렉토리 접근 권한 설정
 # @Description : FTP 디렉토리의 쓰기 권한 제거로 무단 파일 업로드 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

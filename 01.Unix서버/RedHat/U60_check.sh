@@ -9,7 +9,7 @@
 # @Category    : UNIX > 5. 서비스 관리
 # @Platform    : SOLARIS, LINUX, AIX, HP-UX 등
 # @Severity    : (중)
-# @Title       : SNMP 서비스 Community String 복잡성 설정
+# @Title       : SNMP Community String 복잡성 설정
 # @Description : 기본 Community String(public, private) 사용 및 복잡성 검증
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================

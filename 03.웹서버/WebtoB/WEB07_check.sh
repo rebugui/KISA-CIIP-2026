@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 중
-# KISA CIIP 2026 | WebtoB | WEB-07 | 기본 샘플 및 매뉴얼 파일 확인
+# KISA CIIP 2026 | WebtoB | WEB-07 | 웹 서비스 경로 내 불필요한 파일 제거
 
 set -euo pipefail
 

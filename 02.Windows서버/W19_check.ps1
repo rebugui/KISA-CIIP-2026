@@ -10,7 +10,7 @@
 # @Category    : Windows Server
 # @Platform    : Windows Server 2008, 2012, 2016, 2019, 2022
 # @Severity    : 상
-# @Title       : 불필요한IIS서비스구동점검
+# @Title       : 불필요한 IIS 서비스 구동 점검
 # @Description : 불필요한 IIS 서비스 구동 여부 점검으로 웹 서비스 취약점 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================

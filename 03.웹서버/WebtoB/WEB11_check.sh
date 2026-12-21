@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 중
-# KISA CIIP 2026 | WebtoB | WEB-11 | 서비스 문서 루트 분리
+# KISA CIIP 2026 | WebtoB | WEB-11 | 웹 서비스 경로 설정
 
 set -euo pipefail
 
