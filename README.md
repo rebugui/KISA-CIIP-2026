@@ -12,30 +12,20 @@
 
 ## 빠른 시작
 
-작업 PC에서 배포본을 내려받고 점검할 서버에 해당 플랫폼 폴더를 복사합니다. 폴더 안에 있는 `lib/`도 함께 복사하세요. MSSQL은 Bash와 PowerShell 모두 `08.DBMS/MSSQL/` 폴더 하나로 실행합니다. Windows PC는 `07.PC/` 폴더 하나를 복사하세요.
+1. 작업 PC에서 [저장소](https://github.com/rebugui/KISA-CIIP-2026)의 **Code → Download ZIP**을 선택하거나 `git clone https://github.com/rebugui/KISA-CIIP-2026.git`을 실행하세요.
+2. 점검 대상에 **해당 플랫폼 폴더 하나를 통째로** 복사하세요. 폴더 안의 `lib/`가 필요합니다. 예를 들어 Debian 서버에는 `01.Unix서버/Debian/`만 복사하면 됩니다.
+3. 복사한 폴더에서 터미널을 열고 아래 예시 중 하나를 실행하세요. 개별 점검은 한 항목을 재확인할 때, 전수 실행은 해당 플랫폼의 모든 항목을 확인할 때 사용합니다.
 
-```sh
-git clone https://github.com/rebugui/KISA-CIIP-2026.git
-cd KISA-CIIP-2026
-```
+| 복사한 폴더 | 실행 환경 | 개별 점검 | 전수 실행 |
+| --- | --- | --- | --- |
+| `Debian/` | Bash | `bash ./U01_check.sh` | `bash ./01.Unix서버_Debian_run_all.sh` |
+| `07.PC/` | PowerShell | `.\P01_check.ps1` | `.\07.PC_run_all.ps1` |
+| `MSSQL/` | Bash | `bash ./D25_check.sh` | `bash ./08.DBMS_MSSQL_run_all.sh` |
+| `MSSQL/` | PowerShell | `.\D25_check.ps1` | `.\run_all.ps1` |
 
-GitHub의 **Download ZIP**을 이용한다면 Debian에서 `LC_ALL=C.UTF-8 unzip KISA-CIIP-2026-master.zip`으로 압축을 푸세요. `01.Unix서버`가 `01.Unix#Uc11c#Ubc84`처럼 표시되면 빈 폴더에서 이 명령으로 다시 풀고 `KISA-CIIP-2026-master/`로 이동하세요.
+MSSQL은 `08.DBMS/MSSQL/` 안에 두 실행 환경의 파일이 함께 있습니다. 다른 플랫폼에서도 사용하는 셸에 맞춰 폴더 안에서 이름이 `run_all.sh` 또는 `run_all.ps1`로 끝나는 파일을 찾으세요.
 
-**Debian 서버**에서 한 항목을 먼저 확인하려면 아래 첫 번째 명령을 실행하세요. 두 번째 명령은 같은 서버의 Unix 항목 67개를 점검합니다.
-
-```bash
-bash 01.Unix서버/Debian/U01_check.sh
-bash 01.Unix서버/Debian/01.Unix서버_Debian_run_all.sh
-```
-
-**Windows PC**에서는 복사한 `07.PC` 폴더에서 PowerShell을 여세요. 첫 번째 명령은 한 항목을, 두 번째 명령은 18개 항목을 점검합니다.
-
-```powershell
-.\P01_check.ps1
-.\07.PC_run_all.ps1
-```
-
-예를 들어 Debian 폴더를 `/opt/ciip/Debian/`에 복사하면 어느 디렉터리에서든 `bash /opt/ciip/Debian/U01_check.sh`로 다시 점검할 수 있습니다. Windows Server와 IIS도 각각 해당 플랫폼 폴더만 복사해 실행할 수 있습니다.
+Debian에서 ZIP을 풀었을 때 `01.Unix서버`가 `01.Unix#Uc11c#Ubc84`로 표시되면 빈 폴더에서 `LC_ALL=C.UTF-8 unzip KISA-CIIP-2026-master.zip`으로 다시 풀어 주세요.
 
 JEUS·WebtoB·Tibero·CUBRID·Altibase 전수 실행기는 Bash로 동작합니다. JEUS 18개 항목은 Python 없이 실행됩니다. JEUS XML 자동 판독에는 xsltproc를 사용하며, 도구가 없으면 확인할 설정을 수동진단으로 기록합니다. WebtoB 20개 항목은 플랫폼 내부의 Bash·awk로 설정을 읽습니다. DB에서 증적을 직접 수집하려면 제품 클라이언트와 읽기 권한이 필요할 수 있습니다.
 
@@ -56,7 +46,7 @@ JEUS·WebtoB·Tibero·CUBRID·Altibase 전수 실행기는 Bash로 동작합니�
 
 | 대상 | 확인한 범위와 한계 |
 | --- | --- |
-| Windows PC | [Windows 10 Pro · `174332d`](https://github.com/rebugui/KISA-CIIP-2026/commit/174332df9cf321e0b2d9caea3012d1363251b7ad)와 [Windows 11 Enterprise 평가판 · `01a98ee`](https://github.com/rebugui/KISA-CIIP-2026/commit/01a98eed9aef11eac452dcb12aff2351f6b1bce7)에서 관리자와 표준 사용자가 각각 18개 항목을 실행했습니다. Windows 10의 PC-02·09 수정판과 두 운영체제의 최신 보고서 모듈은 재검증이 필요합니다. |
+| Windows PC | [시험 당시 커밋 `7d6d3aa`](https://github.com/rebugui/KISA-CIIP-2026/commit/7d6d3aa80b1edb88ef1be7fdbe39c83853f53044)에서 Windows 10 Pro와 Windows 11 Enterprise 평가판의 관리자·표준 사용자로 각각 18개 항목을 실행했습니다. 이후 변경된 보고서 모듈은 두 운영체제에서 재검증이 필요합니다. |
 | AIX·HP-UX·Solaris | 각 운영체제에서 기본 명령의 출력과 권한별 판정을 대조하는 작업이 남아 있습니다. |
 | Altibase·CUBRID | Altibase 7.2.0.0.0과 CUBRID 10.1.8·10.2.19·11.4.7에서 실행 중인 DB의 개별·전수 결과를 대조했습니다. |
 | JEUS·WebtoB·Tibero | JEUS·WebtoB는 설정 사본과 HTTP 응답, Tibero는 설치 빌드와 DBA 제출 자료를 사용했습니다. 세 제품 모두 실행 중인 제품과의 판정 대조가 남아 있습니다. |
@@ -77,7 +67,7 @@ JEUS·WebtoB·Tibero·CUBRID·Altibase 전수 실행기는 Bash로 동작합니�
 | `MANUAL` · 수동진단 | 필요한 권한, 유효 설정 또는 기관 승인 기록을 확인해 판정을 마무리합니다. |
 | `N/A` · 해당 없음 | 대상 환경이 항목의 적용 범위에서 제외되는 사유를 확인합니다. |
 
-일괄 실행 오류가 있으면 해당 항목의 결과를 다시 확인하세요. 보고서에는 호스트명, 계정명, 내부 경로와 담당자 진술이 포함될 수 있습니다. 실행한 폴더를 공유할 때는 `results/`를 제외하세요. 저장소 루트의 `.gitignore`는 `results/`를 기본적으로 제외합니다. 플랫폼 폴더만 따로 복사하면 이 규칙은 따라가지 않습니다.
+전수 실행 후 JSON의 `error_items`가 0보다 크면 `execution_errors`에서 실패한 항목과 사유를 확인하세요. 해당 항목을 다시 실행하기 전까지 점검이 완료되지 않은 상태입니다. 보고서에는 호스트명, 계정명, 내부 경로와 담당자 진술이 포함될 수 있습니다. 실행한 폴더를 공유할 때는 `results/`를 제외하세요. 저장소 루트의 `.gitignore`는 `results/`를 기본적으로 제외합니다. 플랫폼 폴더만 따로 복사하면 이 규칙은 따라가지 않습니다.
 
 ## 제품별 실행 안내
 
