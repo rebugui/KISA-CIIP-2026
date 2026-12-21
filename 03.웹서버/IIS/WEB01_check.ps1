@@ -30,7 +30,7 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 try {
     # IIS는 이 항목이 해당하지 않음 (Tomcat, JEUS 대상)
     $finalResult = "N/A"
-    $summary = "이 진단 항목은 Tomcat, JEUS에 적용됩니다. IIS의 경우 Windows 서버 관리자 계정 정책(W-01)을 참고하세요."
+    $summary = "WEB-01의 점검 대상은 Tomcat과 JEUS입니다. IIS의 Administrator는 참고란의 기본 계정 예시입니다. Windows 서버 관리자 계정 정책은 W-01에서 별도로 확인하세요."
     $status = "N/A"
     $commandExecuted = "N/A"
     $commandOutput = "N/A"
