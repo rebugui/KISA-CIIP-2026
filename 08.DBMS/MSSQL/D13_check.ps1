@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : D-13
@@ -53,7 +53,7 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
     $status = '수동진단'
     $inspection_summary = '대상 SQL Server의 Windows 호스트에서 이 항목을 실행하세요.'
     $command_result = '원격 대상의 Windows 호스트 증적이 필요합니다.'
-    $commandExecuted = 'Windows 호스트 점검'
+    $commandExecuted = '원격 대상이라 Windows 레지스트리를 조회하지 않음'
 } else {
     # ODBC 데이터소스 확인
     try {
@@ -82,19 +82,24 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
     }
 
     $inspection_summary = "ODBC/OLE-DB 데이터소스 확인이 필요합니다.`r`n`r`n"
-    $inspection_summary += "검증 방법:`r`n"
-    $inspection_summary += "1. ODBC 데이터소스 관리자 실행:`r`n"
-    $inspection_summary += "   - odbcad32.exe 실행 (시스템 DSN 탭)`r`n"
-    $inspection_summary += "2. 사용하지 않는 데이터소스 확인`r`n"
-    $inspection_summary += "   - 양호: 필요한 DSN만 존재`r`n"
-    $inspection_summary += "   - 취약: 불필요한 DSN 다수 존재`r`n`r`n"
+    $inspection_summary += "확인 범위: 이 PowerShell 프로세스에서 보이는 시스템 DSN과 현재 사용자 DSN의 이름과 개수 (조회 실패는 확인 결과에 표시)`r`n"
+    $inspection_summary += "미확인 범위: 비트 수가 다른 시스템 DSN(32비트/64비트), 다른 사용자의 DSN, 파일 DSN, ODBC 드라이버, OLE DB 공급자, 업무상 필요 여부`r`n`r`n"
+    $inspection_summary += "수동 확인:`r`n"
+    $inspection_summary += "1. ODBC 데이터 원본 관리자(32비트/64비트)에서 시스템 DSN과 드라이버 확인`r`n"
+    $inspection_summary += "2. 사용하지 않는 데이터소스와 드라이버, OLE DB 공급자 확인`r`n"
+    $inspection_summary += "   - 양호: 불필요한 ODBC/OLE-DB가 설치되지 않음`r`n"
+    $inspection_summary += "   - 취약: 불필요한 ODBC/OLE-DB가 하나라도 설치됨`r`n`r`n"
     $inspection_summary += "조치 방법:`r`n"
     $inspection_summary += "- 불필요한 DSN 삭제`r`n"
     $inspection_summary += "- 사용하지 않는 ODBC 드라이버 제거`r`n`r`n"
-    $inspection_summary += "검증 결과:`r`n"
-    $inspection_summary += ($resultDetails -join "`r`n")
+    $inspection_summary += "확인 결과:`r`n"
+    if ($resultDetails.Count -gt 0) {
+        $inspection_summary += ($resultDetails -join "`r`n")
+    } else {
+        $inspection_summary += '시스템 DSN과 현재 사용자 DSN의 레지스트리 키를 찾지 못했습니다.'
+    }
 
-    $commandExecuted = "Get-ChildItem HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC\ Data\ Sources"
+    $commandExecuted = "레지스트리 키가 있을 때만 값 이름 조회: Get-Item -Path 'HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources', 'HKCU:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources' (조회 오류가 나면 이후 키는 확인하지 않음)"
     $command_result = $resultDetails -join "`n"
 
     $diagnosis_result = "MANUAL"

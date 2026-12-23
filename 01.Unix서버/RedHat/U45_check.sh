@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-45
@@ -51,8 +51,8 @@ diagnose() {
     if command -v sendmail &>/dev/null; then
         mail_installed=true
         sendmail_cmd_output=$(sendmail -d0.4 -bv < /dev/null 2>&1 || echo "Command failed")
-        mail_version=$(echo "$sendmail_cmd_output" | grep "Version" | head -1 || echo "Unknown")
-        mail_info="${mail_info}Sendmail: ${mail_version}${newline}"
+        mail_version=$(echo "$sendmail_cmd_output" | grep "Version" | head -1 || echo "제품·버전 확인 안 됨")
+        mail_info="${mail_info}sendmail 명령 응답: ${mail_version}${newline}"
     else
         sendmail_cmd_output="sendmail 명령어 없음"
     fi
@@ -61,8 +61,8 @@ diagnose() {
     if command -v postconf &>/dev/null; then
         mail_installed=true
         postconf_cmd_output=$(postconf mail_version 2>/dev/null || echo "Command failed")
-        mail_version=$(echo "$postconf_cmd_output" | grep "mail_version" | awk '{print $3}' || echo "Unknown")
-        mail_info="${mail_info}Postfix: ${mail_version}${newline}"
+        mail_version=$(echo "$postconf_cmd_output" | grep "mail_version" | awk '{print $3}' || echo "제품·버전 확인 안 됨")
+        mail_info="${mail_info}postconf 명령 응답: ${mail_version}${newline}"
     else
         postconf_cmd_output="postconf 명령어 없음"
     fi
@@ -71,8 +71,8 @@ diagnose() {
     if command -v exim &>/dev/null; then
         mail_installed=true
         exim_cmd_output=$(exim --version 2>&1 || echo "Command failed")
-        mail_version=$(echo "$exim_cmd_output" | head -1 || echo "Unknown")
-        mail_info="${mail_info}Exim: ${mail_version}${newline}"
+        mail_version=$(echo "$exim_cmd_output" | head -1 || echo "제품·버전 확인 안 됨")
+        mail_info="${mail_info}exim 명령 응답: ${mail_version}${newline}"
     else
         exim_cmd_output="exim 명령어 없음"
     fi
@@ -110,13 +110,13 @@ diagnose() {
         local cmd_check=$(command -v sendmail postconf exim 2>&1 || echo "No mail commands found")
         local svc_check=$(systemctl is-active --quiet sendmail 2>/dev/null && echo "Sendmail: active" || echo "Sendmail: inactive"; systemctl is-active --quiet postfix 2>/dev/null && echo "Postfix: active" || echo "Postfix: inactive"; systemctl is-active --quiet exim 2>/dev/null && echo "Exim: active" || echo "Exim: inactive")
         command_result="[Command: command -v sendmail postconf exim]${newline}${cmd_check}${newline}${newline}[Command: systemctl is-active mail services]${newline}${svc_check}"
-        command_executed="command -v sendmail postconf exim; systemctl is-active --quiet sendmail postfix exim"
+        command_executed="sendmail·postconf·exim 명령 존재 확인 (없어서 버전은 조회하지 않음); sendmail·postfix·exim 서비스 활성 상태 조회"
     else
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="메일 서비스 설치됨 - 버전 확인 필요: 최신 보안 패치 적용 여부 수동 확인 권장"
         command_result="${mail_info}${newline}${newline}[Sendmail Command Output]${newline}${sendmail_cmd_output}${newline}${newline}[Postfix Command Output]${newline}${postconf_cmd_output}${newline}${newline}[Exim Command Output]${newline}${exim_cmd_output}${newline}${newline}[Service Status]${newline}Sendmail: ${sendmail_svc_output}${newline}Postfix: ${postfix_svc_output}${newline}Exim: ${exim_svc_output}"
-        command_executed="sendmail -d0.4 -bv < /dev/null; postconf mail_version; exim --version; systemctl is-active --quiet sendmail postfix exim"
+        command_executed="sendmail·postconf·exim 명령 존재 확인 후 있는 명령만 버전 조회; sendmail·postfix·exim 서비스 활성 상태 조회"
     fi
 
     local package version missing=0
@@ -171,6 +171,8 @@ diagnose() {
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="기관 승인 목록과 일치하지 않는 메일 서버 RPM 버전이 있습니다."
+    elif [[ "$mail_installed" == true ]] && (( ${#installed[@]} == 0 )); then
+        inspection_summary="메일 관련 명령 또는 실행 중인 서비스만 확인했습니다. postfix·sendmail·exim RPM은 확인되지 않아 설치된 제품과 버전을 알 수 없습니다. 실제 사용 제품과 패치 적용 여부를 확인하세요."
     fi
 
     save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"

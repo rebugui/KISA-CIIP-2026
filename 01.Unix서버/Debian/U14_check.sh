@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-14
@@ -120,20 +120,20 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="root의 PATH를 확인할 수 없습니다. 관리자 로그인 환경에서 실행하세요."
-        command_result="$root_home_perms"
-        command_executed="root 세션의 PATH 확인"
+        command_result="세션 PATH 판정 근거: 확인 불가 | 참고(판정 제외): ${root_home_perms}"
+        command_executed="root 세션 PATH 확인 불가 (root 세션이 아니거나 PATH가 비어 있음); 참고용으로 /root 권한 조회"
     elif [ "$path_has_dot" = true ]; then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="root PATH에 현재 디렉토리(.) 포함: ${path_issues%, }"
-        command_result="${path_issues%, } | ${root_home_perms}"
-        command_executed="echo \$PATH | grep ':' | tr ':' '\\n' | grep '^.$'"
+        command_result="세션 PATH 판정 근거: ${path_issues%, } | 참고(판정 제외): ${root_home_perms}"
+        command_executed="점검 시작 시 받은 root 세션 PATH의 앞·중간 항목 검사 (환경 설정 파일 미확인); 참고용으로 /root와 PATH 디렉터리 권한 조회"
     else
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="root PATH의 앞이나 중간에 현재 디렉터리 요소가 없습니다."
-        command_result="${root_home_perms}"
-        command_executed="echo \$PATH && stat -c '%a:%U:%G' /root"
+        command_result="세션 PATH 판정 근거: 앞·중간에 현재 디렉터리 요소 없음 | 참고(판정 제외): ${root_home_perms}"
+        command_executed="점검 시작 시 받은 root 세션 PATH의 앞·중간 항목 검사 (환경 설정 파일 미확인); 참고용으로 /root와 PATH 디렉터리 권한 조회"
     fi
     if [[ -n "$path_dirs_issues" ]]; then
         command_result+=" | 참고: ${path_dirs_issues%, }"
