@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-13
@@ -10,7 +10,7 @@
 # @Platform    : Apache
 # @Severity    : 상
 # @Title       : 웹 서비스 설정 파일 노출 제한
-# @Description : 디렉터리 리스팅 기능 비활성화 여부 점검
+# @Description : DB 연결 파일에 대한 접근 권한, 스크립트 매핑 등 웹 서비스에서의 DB 연결 취약점 존재 여부 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==========================================================================
 
@@ -38,7 +38,7 @@ diagnose() {
     local status="N/A"
     local inspection_summary="가이드에서 WEB-13의 점검 대상을 Tomcat, IIS, JEUS로 지정합니다. 해당 제품이 함께 배포된 경우 그 플랫폼에서 DB 연결 파일 접근 제한과 스크립트 매핑을 확인하세요."
     local command_result="N/A - Apache not in scope for WEB-13"
-    local command_executed="echo 'Apache WEB-13 check skipped (refer to WEB-04)'"
+    local command_executed="N/A"
 
     # Run-all 모드 확인
     save_dual_result \

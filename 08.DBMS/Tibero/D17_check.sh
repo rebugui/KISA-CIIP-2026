@@ -1,5 +1,5 @@
 #!/bin/bash
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # @Severity: 하
 # KISA CIIP 2026 | Tibero | D-17 | AuditTable은 데이터베이스 관리자 계정으로 접근하도록 제한
 # 실제 AUDIT_TRAIL 설정을 확인합니다. DB 저장은 감사 객체 소유권과 직접·간접
@@ -48,11 +48,13 @@ diagnose_dbms_account_inventory() {
     anchor="${3-$anchor}"
     local result="MANUAL" status="수동진단" evidence=""
     local summary="같은 대상 DB의 전체 ${label} 조회 증적과 승인 목록을 지정하세요."
+    local method="대조 미실시: 사용할 수 있는 감사 저장소 접근 주체 자료 또는 승인 목록 없음"
 
     if [[ -f "$evidence_file" && -r "$evidence_file" &&
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
         if counts="$(tibero_inventory_counts "$anchor" "$evidence_id" "$field" "$allow_empty" "$policy_available" "$policy_input" "$evidence_file")"; then
             read -r observed excess public_grants <<< "$counts"
+            method="대조 완료: 입력한 감사 저장소 접근 주체 자료와 승인 목록 (자료 수집 방법 미확인)"
             evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
             if (( public_grants )); then
                 result="VULNERABLE"
@@ -65,23 +67,24 @@ diagnose_dbms_account_inventory() {
             elif (( excess )); then
                 result="VULNERABLE"
                 status="취약"
-                summary="카탈로그 조회 결과에 승인 목록에 없는 ${label} 기록이 있습니다."
+                summary="입력한 자료에 승인 목록에 없는 ${label} 기록이 있습니다."
             else
                 result="GOOD"
                 status="양호"
                 if (( observed )); then
-                    summary="조회한 ${label} 기록이 모두 승인 목록에 포함됩니다."
+                    summary="입력한 자료의 ${label} 기록이 모두 승인 목록에 포함됩니다."
                 else
                     summary="전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다."
                 fi
             fi
         else
             summary="증적의 전체 건수, 조회 행과 승인 목록 형식을 확인하세요."
+            method="대조 미완료: 입력 자료 또는 승인 목록의 건수·형식 확인 필요"
         fi
     fi
 
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only vendor account inventory export" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$method" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

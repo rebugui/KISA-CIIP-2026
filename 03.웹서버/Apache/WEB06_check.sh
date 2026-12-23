@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-06
@@ -95,7 +95,7 @@ diagnose() {
         status="수동진단"
         inspection_summary="Apache 설정 파일을 찾을 수 없습니다. 상위 디렉터리 접근 제한 설정을 수동으로 확인하세요."
         command_result="Apache configuration file not found"
-        command_executed="ls -la /etc/apache2/apache2.conf /etc/httpd/conf/httpd.conf /usr/local/apache2/conf/httpd.conf"
+        command_executed="[ -f /etc/apache2/apache2.conf ]; [ -f /etc/httpd/conf/httpd.conf ]; [ -f /usr/local/apache2/conf/httpd.conf ]"
         # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
@@ -125,7 +125,7 @@ diagnose() {
     local directory_protections=""
     directory_protections=$(grep -h -A2 "<Directory" "${apache_conf}" /etc/apache2/sites-available/*.conf 2>/dev/null | grep -E "Require|Allow|Deny" | head -5 || true)
 
-    command_executed="grep -h 'AllowOverride' ${apache_conf} /etc/apache2/sites-available/*.conf 2>/dev/null | grep -v '^\\s*#'; grep -A2 '<Directory' ${apache_conf} | grep -E 'Require|Allow|Deny'"
+    command_executed="grep -h 'AllowOverride' ${apache_conf} /etc/apache2/sites-available/*.conf /etc/apache2/conf-available/*.conf 2>/dev/null | grep -v '^\\s*#' | head -5; grep -h -A2 '<Directory' ${apache_conf} /etc/apache2/sites-available/*.conf 2>/dev/null | grep -E 'Require|Allow|Deny' | head -5"
 
     inspection_summary="Apache는 기본적으로 상위 디렉터리 접근(../, ..\\)을 차단하지만, 정확한 진단을 위해서는 수동 확인이 필요합니다."
 
