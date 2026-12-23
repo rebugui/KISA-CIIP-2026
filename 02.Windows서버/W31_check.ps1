@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-31
@@ -73,7 +73,7 @@ try {
                 $valid++
             }
         }
-        $commandOutput = "SNMP 실행 중, $source 허용 관리자 항목 $($names.Count)개, 확인한 호스트 $valid개"
+        $commandOutput = "SNMP 실행 중, $source 허용 관리자 항목 $($names.Count)개, 확인한 호스트 ${valid}개"
         if (!$names.Count -and $source -eq '로컬') {
             $finalResult = 'VULNERABLE'
             $status = '취약'

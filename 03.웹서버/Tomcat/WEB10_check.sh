@@ -1,5 +1,5 @@
 #!/bin/bash
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # @Severity: 상
 # KISA CIIP 2026 | Tomcat | WEB-10 | 불필요한 프 록 시 설정 제한
 
@@ -25,8 +25,10 @@ status="수동진단"
 summary="운영 프록시 경로와 승인 목록을 확인하세요."
 evidence=""
 if scan="$(CIIP_TOMCAT_PROXY_REVIEW= inspect_web_proxy_routes Tomcat "" "$@" 2>/dev/null)"; then
-    read -r _ checked observed excess incomplete <<< "$scan"
-    evidence="설정 ${checked}개, 프록시 경로 또는 후보 ${observed}건, 미승인 경로 ${excess}건, 확인 불가 ${incomplete}개"
+    read -r _ checked observed _ incomplete <<< "$scan"
+    routes="${observed}건"
+    if (( checked == 0 )); then routes="미확인"; fi
+    evidence="설정 ${checked}개, 프록시 경로 또는 후보 ${routes}, 미승인 경로 건수 미확인, 확인 불가 ${incomplete}개"
     case "${CIIP_TOMCAT_PROXY_REVIEW:-}" in
         APPROVED|UNAPPROVED) evidence+=" 담당자 입력: $CIIP_TOMCAT_PROXY_REVIEW." ;;
     esac

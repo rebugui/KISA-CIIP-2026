@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-29
@@ -58,7 +58,7 @@ try {
             $right = $key.GetValue($name)
             if ($right -is [int] -and $right -in 2,4,8,16) { $enabled++ }
         }
-        $commandOutput = "SNMP 실행 중, $source 커뮤니티 항목 $($names.Count)개, 사용 권한이 설정된 항목 $enabled개"
+        $commandOutput = "SNMP 실행 중, $source 커뮤니티 항목 $($names.Count)개, 사용 권한이 설정된 항목 ${enabled}개"
         $summary = 'SNMP가 실행 중입니다. 승인된 모니터링 대상·사용 목적과 커뮤니티 설정을 운영 자료로 대조하세요.'
     } else {
         $commandOutput = "SNMP 서비스 상태: $($agent.Status)"

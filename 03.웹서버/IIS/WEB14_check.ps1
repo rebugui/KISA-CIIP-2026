@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-14
@@ -99,7 +99,7 @@ try {
     }
 } catch { $unknown++; $observations.Add("MANUAL: IIS 사이트 조회 실패 ($($_.Exception.GetType().Name))") }
 
-$commandOutput = "ACL 확인 객체 $visited개, 파일명 검토 후보 $candidate개, 광범위 쓰기 $vulnerable개, 추가 확인 $unknown개"
+$commandOutput = "ACL 확인 객체 ${visited}개, 파일명 검토 후보 ${candidate}개, 광범위 쓰기 ${vulnerable}개, 추가 확인 ${unknown}개"
 if ($observations.Count) { $commandOutput += "`n" + ($observations -join "`n") }
 if ($vulnerable) {
     $finalResult = 'VULNERABLE'
