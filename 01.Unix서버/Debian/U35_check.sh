@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-35
@@ -56,7 +56,11 @@ diagnose() {
             END { print n+0 }
         ' "$file" 2>/dev/null)"; then
             observed=$((observed + 1))
-            command_result+="${file}: 관련 설정 행 ${count}개"$'\n'
+            if [[ "$file" == /etc/exports ]]; then
+                command_result+="${file}: 주석·빈 줄을 제외한 전체 행 ${count}개 (익명 접근 허용 여부 미확인)"$'\n'
+            else
+                command_result+="${file}: 관련 설정 행 ${count}개"$'\n'
+            fi
         else
             command_result+="${file}: 조회 불가"$'\n'
         fi
