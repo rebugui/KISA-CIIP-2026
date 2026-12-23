@@ -6,6 +6,10 @@ KISA의 **2026년 주요정보통신기반시설 기술적 취약점 분석·평
 
 > **배포 상태** — 현재 `master`는 전수 재검토 중인 개발본입니다. 공식 버전은 [GitHub Releases](https://github.com/rebugui/KISA-CIIP-2026/releases)에 게시할 때 부여합니다. 점검 이력을 추적할 수 있도록 사용한 커밋 SHA를 보고서와 함께 보관하세요.
 
+> **v0.10.0 사용자는 Solaris `U-12`를 다시 확인하세요.** 이 버전은 관리자 계정 수로 세션 종료 시간을 잘못 판정했습니다. 기존 결과를 폐기하고 로그인 셸의 원본 설정과 실제 적용 여부를 확인하세요. 현재 `master`에서는 이 항목을 수동진단(`MANUAL`)으로 남깁니다.
+>
+> `master`에서는 Windows Server `W-29`·`W-31`과 IIS `WEB-14`의 누락된 숫자, Tomcat `WEB-10`의 미확인 건수, Debian·RedHat `U-35`의 전체 행 수 표기도 바로잡았습니다. 이 6개 항목의 판정 조건은 그대로입니다. **기존 ZIP에는 위 수정이 포함되지 않습니다.**
+
 ## 빠른 시작
 
 1. 작업 PC에서 [저장소 ZIP](https://github.com/rebugui/KISA-CIIP-2026/archive/refs/heads/master.zip)을 내려받아 압축을 풉니다.
