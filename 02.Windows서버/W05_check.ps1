@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-05
@@ -36,49 +36,49 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check reversible encryption password storage
+$tempFile = $null
 try {
-    $tempFile = "$env:TEMP\secedit.tmp"
+    $tempFile = Join-Path $env:TEMP ("ciip-w05-" + [guid]::NewGuid() + ".inf")
     secedit /export /cfg $tempFile 2>&1 | Out-Null
-    $content = Get-Content $tempFile -ErrorAction SilentlyContinue
-    Remove-Item $tempFile -ErrorAction SilentlyContinue
+    if ($LASTEXITCODE -ne 0) { throw "보안 정책 내보내기에 실패했습니다 (종료 코드 $LASTEXITCODE)." }
+    if (-not (Test-Path -LiteralPath $tempFile -PathType Leaf)) { throw '내보낸 정책 파일이 없습니다.' }
 
-    $value = 0
-    $found = $false
-
-    # Try to find ClearTextPassword setting
-    foreach ($line in $content) {
-        if ($line -match 'ClearTextPassword\s*=\s*(\d+)') {
-            $value = [int]$matches[1]
-            $found = $true
-            break
+    $section = ''
+    $values = @()
+    foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
+        if ($line -match '^\s*\[([^\]]+)\]\s*$') {
+            $section = $Matches[1]
+        } elseif ($section -eq 'System Access' -and $line -match '^\s*ClearTextPassword\s*=\s*(.*?)\s*$') {
+            $values += $Matches[1]
         }
     }
+    if ($values.Count -eq 0) { throw '내보낸 정책에서 ClearTextPassword 설정을 찾지 못했습니다.' }
+    if ($values.Count -gt 1) { throw '내보낸 정책에 ClearTextPassword 설정이 여러 번 있습니다.' }
+    if ($values[0] -notin @('0', '1')) { throw "ClearTextPassword 값이 0 또는 1이 아닙니다: '$($values[0])'" }
 
-    if ($found -and $value -eq 0) {
+    if ($values[0] -eq '0') {
         $finalResult = "GOOD"
         $summary = "해독 가능한 암호화를 사용하여 암호 저장 정책이 '사용 안 함'으로 설정됨"
         $status = "양호"
         $commandOutput = "ClearTextPassword = 0 (Disabled)"
-    } elseif ($found -and $value -eq 1) {
+    } else {
         $finalResult = "VULNERABLE"
         $summary = "해독 가능한 암호화를 사용하여 암호 저장 정책이 '사용'으로 설정됨 (보안 심각 위협)"
         $status = "취약"
         $commandOutput = "ClearTextPassword = 1 (Enabled)"
-    } else {
-        $finalResult = "GOOD"
-        $summary = "정책을 찾을 수 없음 (기본값 '사용 안 함'으로 간주)"
-        $status = "양호"
-        $commandOutput = "ClearTextPassword not found (assumed disabled)"
     }
 
     $commandExecuted = "secedit /export (ClearTextPassword 정책 확인)"
 
 } catch {
     $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
+    $summary = "해독 가능한 암호화를 사용하여 암호 저장 정책을 확인하지 못했습니다. 로컬 보안 정책의 암호 정책에서 설정을 직접 확인하세요. 사유: $($_.Exception.Message)"
     $status = "수동진단"
     $commandExecuted = "secedit /export"
     $commandOutput = "진단 실패: $_"
+} finally {
+    # 이번 실행에서 만든 임시 파일만 삭제한다.
+    if ($tempFile) { Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue }
 }
 
 # 2. lib를 통한 결과 저장
