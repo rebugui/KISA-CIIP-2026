@@ -51,7 +51,15 @@
         <xsl:text>&#9;</xsl:text>
         <xsl:value-of select="count(//Context/Resources[translate(@allowLinking,'TRUE','true')='true'])" />
         <xsl:text>&#9;</xsl:text>
-        <xsl:value-of select="count(//Context[@allowLinking or @aliases])+count(//Context/Resources[* or (@allowLinking and not(translate(@allowLinking,'TRUEFALS','truefals')='true' or translate(@allowLinking,'TRUEFALS','truefals')='false'))])" />
+        <xsl:value-of select="count(//Context[@aliases])+count(//Context/Resources[* or (@allowLinking and not(translate(@allowLinking,'TRUEFALS','truefals')='true' or translate(@allowLinking,'TRUEFALS','truefals')='false'))])" />
+        <xsl:text>&#10;</xsl:text>
+        <!-- Tomcat 7 reads allowLinking from Context: enabled, unrecognised, all without aliases. -->
+        <xsl:text>CTX&#9;</xsl:text>
+        <xsl:value-of select="count(//Context[translate(@allowLinking,'TRUE','true')='true'])" />
+        <xsl:text>&#9;</xsl:text>
+        <xsl:value-of select="count(//Context[not(@aliases)][@allowLinking and not(translate(@allowLinking,'TRUEFALS','truefals')='true' or translate(@allowLinking,'TRUEFALS','truefals')='false')])" />
+        <xsl:text>&#9;</xsl:text>
+        <xsl:value-of select="count(//Context[@allowLinking and not(@aliases)])" />
         <xsl:text>&#10;</xsl:text>
       </xsl:when>
       <xsl:when test="$mode='datasources'">
@@ -65,11 +73,20 @@
         <xsl:text>&#9;</xsl:text>
         <xsl:value-of select="count(//Realm[@className='JNDIRealm' or substring(@className,string-length(@className)-9)='.JNDIRealm'])" />
         <xsl:text>&#10;</xsl:text>
+        <xsl:text>LINK&#9;0&#9;</xsl:text>
+        <xsl:value-of select="count(//Realm[contains(@className,'JAASRealm')])" />
+        <xsl:text>&#10;</xsl:text>
+        <xsl:text>DIGEST&#9;</xsl:text>
+        <xsl:value-of select="count(//Realm[contains(@className,'JNDIRealm')][string(@userPassword) and not(CredentialHandler) and (translate(@digest,'mdsha','MDSHA')='MD5' or translate(@digest,'mdsha','MDSHA')='SHA' or translate(@digest,'mdsha','MDSHA')='SHA-1')])" />
+        <xsl:text>&#10;</xsl:text>
       </xsl:when>
       <xsl:when test="$mode='contexts'">
         <xsl:text>OBS</xsl:text>
         <xsl:text>&#9;</xsl:text>
         <xsl:value-of select="count(//Context[string(@docBase) or string(@path)])" />
+        <xsl:text>&#10;</xsl:text>
+        <xsl:text>LINK&#9;0&#9;</xsl:text>
+        <xsl:value-of select="count(//Context[string(@aliases)])" />
         <xsl:text>&#10;</xsl:text>
       </xsl:when>
       <xsl:when test="$mode='proxy'">
@@ -158,6 +175,18 @@
             <xsl:value-of select="concat('v',@docBase)" />
             <xsl:text>&#10;</xsl:text>
           </xsl:for-each>
+        </xsl:for-each>
+      </xsl:when>
+      <xsl:when test="$mode='endpoints'">
+        <xsl:text>COUNT&#9;</xsl:text>
+        <xsl:value-of select="count(/Server/Service/Connector[not(contains(@protocol,'AJP'))])" />
+        <xsl:text>&#9;</xsl:text>
+        <xsl:value-of select="count(/Server/Service/Engine/Host)" />
+        <xsl:text>&#10;</xsl:text>
+        <xsl:for-each select="//Valve[contains(@className,'AccessLogValve')]">
+          <xsl:text>LOGDIR&#9;v</xsl:text>
+          <xsl:value-of select="@directory" />
+          <xsl:text>&#10;</xsl:text>
         </xsl:for-each>
       </xsl:when>
       <xsl:when test="$mode='host-context'">

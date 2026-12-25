@@ -19,7 +19,7 @@ WITH configured_limits AS (
 ), account_limits AS (
     SELECT CASE WHEN p.attempts = 'DEFAULT' THEN d.attempts ELSE p.attempts END AS attempts
     FROM DBA_USERS u
-    LEFT JOIN configured_limits p ON p.PROFILE = u.PROFILE
+    LEFT JOIN configured_limits p ON p.PROFILE = COALESCE(u.PROFILE, 'DEFAULT')
     LEFT JOIN configured_limits d ON d.PROFILE = 'DEFAULT'
     WHERE u.AUTHENTICATION_TYPE = 'PASSWORD'
 )

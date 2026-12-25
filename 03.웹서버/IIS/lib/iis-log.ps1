@@ -86,6 +86,18 @@ function Get-IisConfiguredLogScope([string]$SiteName) {
         } else { $scope.Unknown++ }
     } catch { $scope.Unknown++ }
     finally { if ($manager) { $manager.Dispose() } }
+    # HTTP.sys writes its own error log outside the site log directories.
+    if (-not $SiteName -and $env:SystemRoot) {
+        try {
+            $parameters = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\HTTP\Parameters' -ErrorAction Stop
+            $base = [string]$parameters.ErrorLoggingDir
+            if (-not $base) { $base = Join-Path $env:SystemRoot 'System32\LogFiles' }
+            $httpErr = Join-Path ([Environment]::ExpandEnvironmentVariables($base)) 'HTTPERR'
+            if ((Test-Path -LiteralPath $httpErr) -and @(Get-ChildItem -LiteralPath $httpErr -File -Force -ErrorAction Stop).Count) {
+                $scope.Roots += $httpErr
+            }
+        } catch { $scope.Unknown++ }
+    }
     $scope
 }
 

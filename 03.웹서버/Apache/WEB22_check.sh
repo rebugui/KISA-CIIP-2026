@@ -46,6 +46,17 @@ if scan="$(web_error_pages "$@" 2>/dev/null)"; then
         VULNERABLE) status="취약"; summary="오류 응답에 제품 기본 페이지 또는 내부 정보 노출이 확인됐습니다." ;;
     esac
 fi
+if [[ -n "$evidence" && ( " $* " == *" --case "* || " $* " == *" --default "* ) ]]; then
+    codes="" listing=0
+    for argument in "$@"; do
+        case "$argument" in
+            --required) listing=1 ;;
+            --*) listing=0 ;;
+            *) if (( listing )) && [[ "$argument" =~ ^[0-9]{3}$ ]]; then codes="${codes:+$codes, }$argument"; fi ;;
+        esac
+    done
+    evidence+=" 점검 범위: 필수 코드(${codes:-404, 500})에 대해 지정한 응답만 점검했습니다. 그 밖의 오류 코드와 다른 가상 호스트·경로는 점검하지 않았습니다."
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "saved HTTP error response review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

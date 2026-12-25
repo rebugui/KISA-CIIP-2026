@@ -62,7 +62,8 @@ diagnose_vendor_web_worker_account() {
                     for (i=3; i<=NF; i++) {
                         if ($i ~ /^-Djeus[.]home=.+/) home=1
                         if ($i == "jeus.server.ServerBootstrapper" ||
-                            $i == "jeus.server.admin.MasterServerBootstrapper") bootstrap=1
+                            $i == "jeus.server.admin.MasterServerBootstrapper" ||
+                            $i == "jeus.server.admin.DomainAdminServerBootstrapper") bootstrap=1
                     }
                     if (!home || !bootstrap) next
                 } else if (product == "Tomcat") {

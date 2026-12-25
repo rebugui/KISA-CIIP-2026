@@ -63,25 +63,37 @@ diagnose() {
     # 1) /etc/security/user 파일 확인
     # ============================================================================
     local security_user_file="/etc/security/user"
+    local value_unknown=false
 
     if [ -f "$security_user_file" ]; then
         # Raw output 저장 (root 섹션 추출)
         security_user_output=$(awk '/^root:/,/^$/ {print}' "$security_user_file" 2>/dev/null || echo "")
 
         # 각 설정값 추출 (root 계정 기준)
-        local minlen=$(awk '/^root:/,/^$/ {print}' "$security_user_file" | grep "minlen" | awk '{print $3}')
-        local minalpha=$(awk '/^root:/,/^$/ {print}' "$security_user_file" | grep "minalpha" | awk '{print $3}')
-        local minother=$(awk '/^root:/,/^$/ {print}' "$security_user_file" | grep "minother" | awk '{print $3}')
-        local maxage=$(awk '/^root:/,/^$/ {print}' "$security_user_file" | grep "maxage" | awk '{print $3}')
-
-        # AIX 기본값 (설정되지 않은 경우)
-        # minlen: 기본값 0 (제한 없음), minalpha/minother: 기본값 0, maxage: 기본값 0
+        # root 구획의 값을 우선하고, 없으면 default 구획의 값을 적용한다.
+        local effective="" key=""
+        local minlen="" minalpha="" minother="" maxage=""
+        for key in minlen minalpha minother maxage; do
+            effective=$(awk -v key="$key" '
+                /^[[:space:]]*([*#]|$)/ { next }
+                /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
+                $1 == key && $2 == "=" { if (stanza == "root") own=$3; else if (stanza == "default") base=$3 }
+                END { print (own != "" ? own : base) }
+            ' "$security_user_file" 2>/dev/null || true)
+            [[ -z "$effective" || "$effective" =~ ^[0-9]+$ ]] || { value_unknown=true; effective=""; }
+            case "$key" in
+                minlen) minlen="$effective" ;;
+                minalpha) minalpha="$effective" ;;
+                minother) minother="$effective" ;;
+                maxage) maxage="$effective" ;;
+            esac
+        done
         minlen=${minlen:-0}
         minalpha=${minalpha:-0}
         minother=${minother:-0}
         maxage=${maxage:-0}
 
-        config_details="[AIX /etc/security/user] root account: "
+        config_details="[AIX /etc/security/user] root 유효값: "
         config_details="${config_details}minlen=${minlen}, "
         config_details="${config_details}minalpha=${minalpha}, "
         config_details="${config_details}minother=${minother}, "
@@ -94,7 +106,7 @@ diagnose() {
         local maxage_ok=false
 
         # 설정이 하나라도 있는지 확인
-        if [ -n "$(awk '/^root:/,/^$/ {print}' "$security_user_file" | grep -E 'minlen|minalpha|minother|maxage')" ]; then
+        if grep -E '^[[:space:]]*(minlen|minalpha|minother|maxage)[[:space:]]*=' "$security_user_file" >/dev/null 2>&1; then
             has_policy=true
         fi
 
@@ -114,7 +126,7 @@ diagnose() {
         fi
 
         # maxage 검증: 90일 이하 (0이면 무제한이므로 취약)
-        if [ "$maxage" -gt 0 ] && [ "$maxage" -le 90 ]; then
+        if [ "$maxage" -gt 0 ] && [ "$maxage" -le 12 ]; then
             maxage_ok=true
         fi
 
@@ -142,10 +154,33 @@ diagnose() {
         is_secure=true
     fi
 
+    # default·개별 구획: 적힌 값이 기준 미달이면 1(위반), default에 값이 없으면 2(확인 필요)
+    local stanza_state=0
+    if [ -f "$security_user_file" ]; then
+        awk '
+            /^[[:space:]]*([*#]|$)/ { next }
+            /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
+            $2 == "=" && $1 ~ /^(minlen|minalpha|minother|maxage)$/ {
+                if ($3 !~ /^[0-9]+$/) unknown=1
+                else if (($1 == "minlen" && $3+0 < 8) || ($1 ~ /^min(alpha|other)$/ && $3+0 < 1) || ($1 == "maxage" && ($3+0 < 1 || $3+0 > 12))) failed=1
+                if (stanza == "default") seen[$1]=1
+            }
+            END { if (failed) exit 1; if (unknown) exit 3; if (!(seen["minlen"] && seen["minalpha"] && seen["minother"] && seen["maxage"])) exit 2 }
+        ' "$security_user_file" 2>/dev/null || stanza_state=$?
+    fi
+
     if [ "$has_policy" = false ]; then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="비밀번호 관리 정책 미설정 (/etc/security/user 설정 없음)"
+    elif [ "$is_secure" = true ] && [ "$stanza_state" = 1 ]; then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="default 또는 개별 계정 구획에 기준에 미달하는 비밀번호 정책 값이 있음"
+    elif [ "$is_secure" = true ] && [ "$stanza_state" != 0 ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="root 구획은 기준을 충족하나 default 구획의 값이 없어 다른 계정의 유효값 확인 필요"
     elif [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"
@@ -167,6 +202,20 @@ diagnose() {
     #echo "판정: ${diagnosis_result}"
     #echo "설명: ${inspection_summary}"
     #echo ""
+
+    if [ ! -f "$security_user_file" ] || [ ! -r "$security_user_file" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="/etc/security/user가 없거나 읽을 수 없어 비밀번호 정책을 확인하지 못함"
+    elif [ "$stanza_state" != 1 ] && { [ "$value_unknown" = true ] || [ "$stanza_state" = 3 ]; }; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="/etc/security/user의 정책 값을 정수로 해석할 수 없음"
+    elif [ "$stanza_state" = 1 ]; then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="default 또는 개별 계정 구획에 기준에 미달하는 비밀번호 정책 값이 있음"
+    fi
 
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
     # Run-all 모드 확인

@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_special_permissions() {
     local exec_end="$1" counts complete=true
@@ -89,7 +90,31 @@ GUIDELINE_REMEDIATION="불필요한 SUID,SGID 권한 또는 해당 파일 제거
 
 diagnose() {
     local status inspection_summary command_result command_executed
-    audit_unix_special_permissions ';' -fstype nfs
+    # 네트워크 마운트 지점은 내려가지 않는다(NFS 외 유형 포함).
+    local prune=('(' -fstype nfs) mount_path mount_type search=true
+    if unix_read_mounts AIX && (( ${#UNIX_NETWORK_MOUNTS[@]} )); then
+        # find 가 -path 를 지원하지 않으면 전체 검색이 실패하므로 먼저 확인한다.
+        if find /dev/null -path /dev/null -prune >/dev/null 2>&1; then
+            for mount_path in "${UNIX_NETWORK_MOUNTS[@]}"; do
+                prune+=(-o -path "$mount_path")
+            done
+        else
+            for mount_type in "${UNIX_NETWORK_TYPES[@]}"; do
+                [[ "$mount_type" == nfs ]] || search=false
+            done
+        fi
+    fi
+    prune+=(')')
+    if [[ "$search" == true ]]; then
+        audit_unix_special_permissions ';' "${prune[@]}"
+    else
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="NFS 외 네트워크 마운트를 검색에서 제외할 수 없어 검색하지 않았습니다."
+        command_executed="mount"
+        command_result="검색 미실행"
+    fi
+    unix_network_mount_gate AIX
 
     save_dual_result \
         "${ITEM_ID}" \

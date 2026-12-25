@@ -84,6 +84,8 @@ diagnose() {
                 else file_out_of_range++
                 next
             }
+            /^[[:blank:]]*readonly[[:blank:]]+TMOUT([[:blank:]]+#.*)?[[:blank:]]*$/ &&
+                (file_compliant || file_out_of_range) { next }
             /(^|[^[:alnum:]_])TMOUT([^[:alnum:]_]|$)/ { complex++ }
             { other_commands = 1 }
             END {
@@ -110,6 +112,53 @@ diagnose() {
     fi
 
     # 결과 생성
+    # csh 계열 로그인 계정은 TMOUT이 아니라 autologout(분)을 사용한다.
+    if [ "$diagnosis_result" = GOOD ]; then
+        local csh_users="" csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
+        if [ -r /etc/passwd ]; then
+            csh_users=$(awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
+        else
+            csh_unknown=true
+        fi
+        if [ -n "$csh_users" ]; then
+            for csh_file in /etc/csh.cshrc /etc/csh.login /etc/profile.d/*.csh; do
+                [ -e "$csh_file" ] || continue
+                if ! csh_value=$(awk '
+                    { sub(/#.*/, "") }
+                    /(^|[;)[:space:]])unset[[:space:]]+autologout/ { print "0"; next }
+                    /(^|[;)[:space:]])set[[:space:]]+autologout([[:space:]]*=|[[:space:]]|$)/ {
+                        sub(/.*set[[:space:]]+autologout[[:space:]]*=?[[:space:]]*[(]?[[:space:]]*/, "")
+                        sub(/[[:space:]);].*/, "")
+                        print ($0 == "" ? "unknown" : $0)
+                    }
+                ' "$csh_file" 2>/dev/null); then
+                    csh_unknown=true
+                    continue
+                fi
+                csh_values="${csh_values} ${csh_value}"
+            done
+            for csh_value in $csh_values; do
+                if [[ ! "$csh_value" =~ ^[0-9]+$ ]]; then
+                    csh_unknown=true
+                elif (( 10#$csh_value < 1 || 10#$csh_value > 10 )); then
+                    csh_problem="autologout ${csh_value}"
+                fi
+            done
+            [ -n "${csh_values// /}" ] || csh_problem="autologout 미설정"
+            command_result="${command_result}"$'\n'"[csh 계정] ${csh_users% } / autologout:${csh_values:- 없음}"
+        fi
+        if [ "$csh_unknown" = true ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="csh 사용 계정 또는 autologout 설정을 확인하지 못함"
+        elif [ -n "$csh_problem" ]; then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="csh 로그인 계정(${csh_users% })의 자동 종료 설정이 기준(10분 이하)에 맞지 않음: ${csh_problem}"
+        fi
+        command_executed+="; awk (csh 계정과 /etc/csh.cshrc·csh.login autologout)"
+    fi
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

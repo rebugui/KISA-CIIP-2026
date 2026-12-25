@@ -19,6 +19,7 @@ inspect_evidence() (
     tmp=$(mktemp -d) || return 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     if [[ -n "$policy" ]] && { ! web_snapshot "$policy" "$tmp/policy" ||
+        ! LC_ALL=C awk '{ sub(/\r$/,""); print }' "$tmp/policy" > "$tmp/policy.lf" || ! mv -f "$tmp/policy.lf" "$tmp/policy" ||
         ! awk -F '\t' 'NF!=3 || !length($1) || $2 !~ /^\// || !length($3) || ($1 $2 $3) ~ /[[:cntrl:]]/ { exit 1 }' "$tmp/policy"; }; then
         echo 'MANUAL 0 0 0 1'; return
     fi

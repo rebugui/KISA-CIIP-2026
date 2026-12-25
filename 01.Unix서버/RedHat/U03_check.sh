@@ -40,19 +40,52 @@ diagnose() {
     # 1. 실제 데이터 추출 (RedHat 기준)
     local pam_file="/etc/pam.d/system-auth"
     # deny 설정값 추출 (첫 번째 매칭되는 숫자만 추출)
-    local deny_val=$(grep -E "pam_faillock.so|pam_tally2.so" $pam_file | grep "deny=" | sed 's/.*deny=\([0-9]*\).*/\1/' | head -n 1 || echo "미설정")
-
-    # 2. 판정 로직 (5회 초과 또는 미설정 시 취약)
-    if [ "$deny_val" = "미설정" ] || [ "$deny_val" -gt 10 ]; then
+    local module_lines="" deny_val="" conf=/etc/security/faillock.conf conf_deny="" conf_bad=false
+    local target name value evidence="" weak=false unsure=false
+    if [[ -e "$conf" || -L "$conf" ]]; then
+        if [[ -f "$conf" && -r "$conf" ]]; then
+            conf_deny=$(awk -F= '{ sub(/#.*/, "") } $1 ~ /^[[:space:]]*deny[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$conf" 2>/dev/null) || conf_bad=true
+        else
+            conf_bad=true
+        fi
+    fi
+    # password-auth(원격 인증)에도 같은 잠금이 적용돼야 한다.
+    for target in "$pam_file" /etc/pam.d/password-auth; do
+        name="${target##*/}"
+        [[ "$target" == "$pam_file" || -e "$target" || -L "$target" ]] || continue
+        if [[ ! -r "$target" ]]; then
+            unsure=true
+            evidence+="[$name] 조회 불가 "
+            continue
+        fi
+        module_lines=$(sed 's/#.*//' "$target" 2>/dev/null | grep -E "pam_(faillock|tally2|tally)[.]so") || module_lines=""
+        value=$(printf '%s\n' "$module_lines" | grep -E "(^|[[:space:]])deny=" | sed 's/.*deny=\([^[:space:]]*\).*/\1/' | head -n 1) || value=""
+        # PAM 인자가 없는 pam_faillock은 faillock.conf 값을 쓴다.
+        if [[ -z "$value" && "$module_lines" == *pam_faillock.so* ]]; then
+            [[ "$conf_bad" == false ]] || unsure=true
+            value="$conf_deny"
+        fi
+        evidence+="[$name] deny=${value} "
+        if [[ -z "$module_lines" ]]; then
+            weak=true
+        elif [[ ! "$value" =~ ^[0-9]+$ ]]; then
+            unsure=true
+        elif (( 10#$value == 0 || 10#$value > 10 )); then
+            weak=true
+        fi
+    done
+    if [[ "$weak" == true ]]; then
         status="취약"
         diagnosis_result="VULNERABLE"
-        inspection_summary="계정 잠금 임계값이 설정되지 않았거나 기준(10회)을 초과했습니다."
+        inspection_summary="계정 잠금 임계값이 설정되지 않았거나 기준(10회)을 초과한 인증 설정이 있습니다."
+    elif [[ "$unsure" == true ]]; then
+        status="수동진단"
+        diagnosis_result="MANUAL"
+        inspection_summary="system-auth·password-auth 또는 faillock.conf의 적용 임계값을 확인할 수 없습니다."
     fi
+    command_result="${evidence% }"
+    command_executed="grep -E 'pam_faillock|pam_tally2' /etc/pam.d/system-auth /etc/pam.d/password-auth; awk deny $conf"
 
-    # 3. command_result에 실제 설정값 기록 (개행 제거)
-    command_result="[system-auth] deny=${deny_val}"
-
-    # [중요] U-02와 동일하게 12개의 인자를 모두 전달
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
         "${inspection_summary}" "${command_result}" "${command_executed}" \

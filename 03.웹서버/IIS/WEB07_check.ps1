@@ -129,6 +129,15 @@ while ($pending.Count) {
         }
     } catch { $gaps++; Add-IisFileEvidence "디렉터리 또는 파일 조회 불가: $path" }
 }
+# The stock sample folder counts even when no site maps it.
+if ($env:SystemDrive) {
+    $sample = "$($env:SystemDrive)\inetpub\iissamples"
+    try {
+        $null = Get-Item -LiteralPath $sample -Force -ErrorAction Stop
+        if (-not $visited.ContainsKey($sample)) { $candidates++; Add-IisFileEvidence "IIS 샘플 폴더 존재: $sample" }
+    } catch [System.Management.Automation.ItemNotFoundException] {
+    } catch { $gaps++; Add-IisFileEvidence "IIS 샘플 폴더 존재 확인 불가: $sample" }
+}
 $commandOutput = (@("매핑된 물리 경로 $($roots.Count)개, 열람한 디렉터리 $($visited.Count)개, 항목 ${entries}개, 기본 페이지 ${confirmed}개, 후보 ${candidates}개, 미확인 ${gaps}개") + $details.ToArray()) -join [Environment]::NewLine
 if ($confirmed) {
     $finalResult = 'VULNERABLE'; $status = '취약'

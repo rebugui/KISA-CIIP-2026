@@ -65,7 +65,7 @@ audit_unix_src_logging_state() {
 
 audit_unix_logging_processes() {
     local processes
-    if processes=$(LC_ALL=C ps -e -o comm 2>/dev/null | awk '
+    if processes=$(LC_ALL=C UNIX95=1 ps -e -o comm 2>/dev/null | awk '
         NR > 1 {
             seen++
             name=$1

@@ -43,11 +43,50 @@ diagnose() {
     local command_result="" command_executed="named-checkconf -p -x로 영역별 allow-transfer 상속 정책 조회"
     local file counts broad blocked review
     local -a candidates=()
+    local named_state="" proc_file proc_name argument previous named_path other_dns=""
+    for proc_file in /proc/[0-9]*/comm; do
+        { read -r proc_name <"$proc_file"; } 2>/dev/null || continue
+        case "$proc_name" in
+            pdns_server*|nsd|"nsd: "*|knotd) [[ " $other_dns " == *" $proc_name "* ]] || other_dns+="${other_dns:+ }$proc_name" ;;
+        esac
+    done
+    command_executed+="; /proc의 BIND 외 DNS 프로세스 확인"
+    if [[ -z "${CIIP_BIND_CONFIG:-}" ]]; then
+        # 실행 중인 named의 -c 경로. stopped, default(-c 없음), unknown 또는 경로.
+        if [[ -r /proc/self/comm || -r /proc/1/comm ]]; then
+            # 다른 사용자 프로세스가 숨겨질 수 있으므로 미실행 확인은 root에서만 인정한다.
+            if (( EUID == 0 )); then named_state=stopped; else named_state=unseen; fi
+            for proc_file in /proc/[0-9]*/comm; do
+                { read -r proc_name <"$proc_file"; } 2>/dev/null || continue
+                [[ "$proc_name" == named || "$proc_name" == named-pkcs11 || "$proc_name" == named-sdb ]] || continue
+                named_path=default previous=""
+                if [[ ! -r "${proc_file%comm}cmdline" ]]; then
+                    named_path=unknown
+                else
+                    while IFS= read -r -d '' argument; do
+                        if [[ "$previous" == -c ]]; then named_path="$argument"
+                        elif [[ "$argument" == -t* ]]; then named_path=unknown; break
+                        elif [[ "$argument" == -c?* ]]; then named_path="${argument#-c}"
+                        fi
+                        previous="$argument"
+                    done <"${proc_file%comm}cmdline"
+                fi
+                [[ "$named_path" == default || "$named_path" == /* ]] || named_path=unknown
+                if [[ "$named_state" != stopped && "$named_state" != unseen && "$named_state" != "$named_path" ]]; then named_path=unknown; fi
+                named_state="$named_path"
+            done
+        else
+            named_state=unknown
+        fi
+        command_executed+="; /proc의 named 실행 인자 조회"
+    fi
     if [[ -n "${CIIP_BIND_CONFIG:-}" ]]; then
         if [[ "$CIIP_BIND_CONFIG" == /* && -f "$CIIP_BIND_CONFIG" ]]; then
             candidates+=("$CIIP_BIND_CONFIG")
         fi
-    else
+    elif [[ "$named_state" == /* ]]; then
+        [[ ! -f "$named_state" ]] || candidates+=("$named_state")
+    elif [[ "$named_state" != unknown ]]; then
         for file in /etc/bind/named.conf /etc/named.conf; do
             [[ ! -f "$file" ]] || candidates+=("$file")
         done
@@ -81,6 +120,8 @@ acl_depth > 0 {
     if ($0 ~ /[{][[:space:]]*$/) depth++
     next
 }
+# "} keys {" 같은 행은 닫고 다시 열어 깊이가 같다.
+/^[[:space:]]*}.*[{][[:space:]]*$/ { next }
 $1 == "plugin" { review++ }
 scope[depth] == "view" && ($1 ~ /^(match-clients|match-destinations)$/ ||
     ($1 == "match-recursive-only" && $2 == "yes;")) { restricted_view[block[depth]] = 1 }
@@ -163,6 +204,30 @@ END {
             inspection_summary="확인한 전송 대상 영역의 적용 정책이 전면 차단으로 설정되어 있습니다."
         else
             inspection_summary="영역별 전송 제한과 승인된 보조 서버를 대조하세요."
+        fi
+    fi
+
+    (( ${#candidates[@]} != 1 )) || command_result+=$'\n'"읽은 설정: ${candidates[0]}"
+    if [[ "$named_state" == unknown ]]; then
+        inspection_summary="실행 중인 named의 설정 경로를 확정할 수 없습니다. CIIP_BIND_CONFIG로 지정하세요."
+    elif [[ "$named_state" == unseen && "$diagnosis_result" == VULNERABLE ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="설정은 전체 전송을 허용하지만 named 실행 여부를 확인할 수 없습니다(root 권한 필요)."
+    elif [[ "$named_state" == stopped ]]; then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="실행 중인 DNS(named) 서비스가 확인되지 않습니다(남은 설정이 있으면 참고)."
+    fi
+    if [[ -n "$other_dns" ]]; then
+        command_result+=$'\n'"BIND 외 DNS 서버 프로세스: ${other_dns}"
+        local other_note="BIND가 아닌 DNS 서버(${other_dns})가 실행 중입니다. 해당 서버의 Zone Transfer 허용 대상을 확인하세요."
+        if [[ "$diagnosis_result" == GOOD ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="$other_note"
+        elif [[ "$diagnosis_result" == MANUAL ]]; then
+            inspection_summary+=" $other_note"
         fi
     fi
 

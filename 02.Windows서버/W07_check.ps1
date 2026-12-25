@@ -38,7 +38,7 @@ if (-not (Test-RunallMode)) {
 # 1. Check EveryoneIncludesAnonymous policy
 try {
     $path = "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa"
-    $value = (Get-ItemProperty -Path $path -ErrorAction SilentlyContinue).EveryoneIncludesAnonymous
+    $value = (Get-ItemProperty -Path $path -ErrorAction Stop).EveryoneIncludesAnonymous
 
     if ($null -eq $value -or $value -eq 0) {
         $finalResult = "GOOD"

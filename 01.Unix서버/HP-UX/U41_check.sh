@@ -24,7 +24,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 audit_unix_automount() {
     local platform="$1" nfsconf="$2" mount_table="$3"
     shift 3
-    local state result map active=0 configured=0 unknown=0
+    local state result map active=0 configured=0 unknown=0 maps=0 off=false
     command_executed="자동 마운트 프로세스, 제품별 서비스 상태 및 마스터 맵 조회"
     if result=$(count_unix_daemons 'automount|automountd|amd') && [[ "$result" =~ ^[0-9]+$ ]]; then
         active="$result"
@@ -41,7 +41,7 @@ audit_unix_automount() {
             '); then
                 case "$state" in
                     active) active=$((active + 1)) ;;
-                    inactive) ;;
+                    inactive) off=true ;;
                     *) unknown=$((unknown + 1)) ;;
                 esac
             else
@@ -52,18 +52,24 @@ audit_unix_automount() {
             if state=$(read_unix_startup_switch "$nfsconf" AUTOMOUNT); then
                 case "$state" in
                     enabled) configured=$((configured + 1)) ;;
-                    disabled) ;;
+                    disabled) off=true ;;
                     *) unknown=$((unknown + 1)) ;;
                 esac
             else
                 unknown=$((unknown + 1))
+            fi
+            if state=$(read_unix_startup_switch "$nfsconf" AUTOFS); then
+                case "$state" in
+                    enabled) configured=$((configured + 1)) ;;
+                    unknown) unknown=$((unknown + 1)) ;;
+                esac
             fi
             ;;
         Solaris)
             if state=$(LC_ALL=C svcs -H -o state svc:/system/filesystem/autofs:default 2>/dev/null); then
                 case "$state" in
                     online|degraded) active=$((active + 1)) ;;
-                    disabled) ;;
+                    disabled) off=true ;;
                     offline|maintenance) configured=$((configured + 1)) ;;
                     *) unknown=$((unknown + 1)) ;;
                 esac
@@ -93,16 +99,17 @@ audit_unix_automount() {
         if [[ -f "$map" ]] &&
            result=$(awk '!/^[[:space:]]*([#]|$)/ { n++ } END { print n+0 }' "$map" 2>/dev/null) &&
            [[ "$result" =~ ^[0-9]+$ ]]; then
-            configured=$((configured + result))
+            maps=$((maps + result))
         else
             unknown=$((unknown + 1))
         fi
     done
+    [[ "$off" == true ]] || configured=$((configured + maps))
 
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="자동 마운트 설정과 실제 서비스 상태를 대조하세요."
-    command_result="실행 근거 ${active}건, 설정 근거 ${configured}건, 확인 불가 ${unknown}건"
+    command_result="실행 근거 ${active}건, 설정 근거 ${configured}건, 마스터 맵 행 ${maps}건, 확인 불가 ${unknown}건"
     if (( active > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

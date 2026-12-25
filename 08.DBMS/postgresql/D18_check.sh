@@ -67,8 +67,7 @@ diagnose() {
     read -r checked findings incomplete < <(scan_postgresql_catalogs "$query" \
         '^CIIP:D18:(0|[1-9][0-9]{0,9}):END$' 'CIIP:D18:0:END')
     if (( findings )); then
-        result="VULNERABLE" status="취약"
-        summary="애플리케이션 테이블·뷰 또는 열에 PUBLIC 권한이 부여되어 있습니다."
+        summary="애플리케이션 테이블·뷰 또는 열에 PUBLIC 권한이 있습니다. 응용 프로그램·DBA 역할의 권한인지 확인하세요."
     elif (( checked && ! incomplete )); then
         result="GOOD" status="양호"
         summary="점검한 애플리케이션 테이블·뷰 및 열에 PUBLIC 권한이 없습니다."

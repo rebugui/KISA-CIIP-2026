@@ -45,6 +45,23 @@ has_uncertain_acl() {
     [[ "$permissions" == *+ || "$listing" == *$'\n'* ]]
 }
 
+# cub_master runs once per installation; a second one is a target this run did not check.
+other_installations() {
+    local home=$1 list count pid
+    if [[ "$OSTYPE" == linux* ]] && (( EUID != 0 )) && [[ -e /proc/self/status && ! -r /proc/1/status ]]; then
+        printf '다른 계정의 프로세스를 볼 수 없어 다른 CUBRID 설치의 실행 여부를 확인하지 못했습니다.'
+        return 0
+    fi
+    list=$(LC_ALL=C UNIX95=1 ps -e -o pid= -o comm= 2>/dev/null) || return 1
+    list=$(LC_ALL=C awk '{ sub(/.*\//, "", $2) } $2 == "cub_master" { print $1 }' <<< "$list") || return 1
+    count=$(LC_ALL=C awk 'NF { found++ } END { print found+0 }' <<< "$list") || return 1
+    if (( count > 1 )); then
+        printf '점검하지 않은 다른 CUBRID 설치가 실행 중입니다(cub_master %s개).' "$count"
+    elif (( count == 1 )) && [[ -e /proc/self/exe && ! "/proc/$list/exe" -ef "$home/bin/cub_master" ]]; then
+        printf '실행 중인 cub_master가 점검한 설치의 것인지 확인하지 못했습니다.'
+    fi
+}
+
 diagnose() {
     local home="${CUBRID:-}" config_dir config file_mode dir_mode home_mode
     local server server_owner="" server_mode bin_owner bin_mode owner path owners_unverified=0 acls_unverified=0
@@ -62,7 +79,7 @@ diagnose() {
           -f "$config" && ! -L "$config" ]] &&
         file_mode="$(read_mode "$config")" && dir_mode="$(read_mode "$config_dir")" &&
         home_mode="$(read_mode "$home")"; then
-        evidence="설치 디렉터리: ${home_mode}"$'\n'"conf: ${dir_mode}"$'\n'"cubrid.conf: ${file_mode}"
+        evidence="점검한 설치 경로: ${home}"$'\n'"설치 디렉터리: ${home_mode}"$'\n'"conf: ${dir_mode}"$'\n'"cubrid.conf: ${file_mode}"
         if [[ ! -L "$home/bin" && -f "$server" && ! -L "$server" ]] &&
             bin_mode="$(read_mode "$home/bin")" && server_mode="$(read_mode "$server")" &&
             (( ((8#$bin_mode | 8#$server_mode) & 0022) == 0 )) &&
@@ -143,6 +160,16 @@ diagnose() {
             summary="cubrid.conf가 600 또는 640이며 확인한 구성·비밀번호 파일과 설치·설정 디렉터리에 그룹·기타 사용자 쓰기 권한이 없습니다."
         else
             summary="설정 파일 및 설치 경로와 그 상위 디렉터리의 소유자, ACL 및 수정 권한을 확인하세요."
+        fi
+    fi
+
+    local gap
+    if [[ "$result" == GOOD && -z "${CIIP_CUBRID_EVIDENCE_TARGET:-}" ]]; then
+        gap=$(other_installations "$home") || gap='다른 CUBRID 설치의 실행 여부를 확인하지 못했습니다.'
+        if [[ -n "$gap" ]]; then
+            result="MANUAL"
+            status="수동진단"
+            summary="$gap 점검한 설치 경로: $home"
         fi
     fi
 

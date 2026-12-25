@@ -36,6 +36,64 @@ GUIDELINE_REMEDIATION="root 계정을 포함한 사용자 계정의 비밀번호
 # ============================================================================
 
 # 진단 수행
+# PAM 비밀번호 스택의 이전 비밀번호 기억 설정: ok(4회 이상), low(4회 미만), unknown(미설정·확인 불가).
+password_remember_state() {
+    local file="$1" lines line value state=unknown conf=/etc/security/pwhistory.conf by_default
+    local re='^[[:space:]]*password[[:space:]]+(required|requisite|sufficient|\[[^]]*\])[[:space:]]+[^[:space:]]*pam_(pwhistory|unix)[.]so'
+    local arg='[[:space:]]remember=([0-9]+)[[:space:]]'
+    [[ -f "$file" && -r "$file" ]] && lines="$(sed 's/#.*//' "$file" 2>/dev/null)" || { echo unknown; return 0; }
+    while IFS= read -r line; do
+        [[ "$line" =~ $re ]] || continue
+        value="" by_default=""
+        if [[ "$line " =~ $arg ]]; then
+            value="${BASH_REMATCH[1]}"
+        elif [[ "$line" == *pam_pwhistory.so* && "$line " != *[[:space:]]conf=* && "$line " != *[[:space:]]remember=* ]]; then
+            # 인자와 설정 파일에 remember가 없으면 모듈 기본값 10이 적용된다.
+            if [[ -f "$conf" && -r "$conf" ]]; then
+                value="$(awk '{ sub(/#.*/, ""); gsub(/[[:space:]]/, "") } /^remember/ { seen=1; v="" } /^remember=[0-9]+$/ { sub(/^remember=/, ""); v=$0 } END { print seen ? v : "default" }' "$conf" 2>/dev/null)" || value=""
+            elif [[ ! -e "$conf" && ! -L "$conf" ]] && [[ ! -d "${conf%/*}" || -x "${conf%/*}" ]]; then
+                value=default
+            fi
+            [[ "$value" != default ]] || { value=10; by_default="(pam_pwhistory 기본값 10)"; }
+        fi
+        [[ -n "$value" ]] || continue
+        if (( 10#$value >= 4 )); then
+            echo "ok${by_default}"
+            return 0
+        fi
+        state=low
+    done <<< "$lines"
+    echo "$state"
+}
+
+# 복잡성·사용 기간이 양호여도 비밀번호 기억 4회 이상이 확인되어야 양호이다.
+apply_password_remember() {
+    local file result states="" low=0 unknown=0
+    for file in "$@"; do
+        result="$(password_remember_state "$file")"
+        states+=" ${file##*/}=${result}"
+        [[ "$result" != low ]] || low=1
+        [[ "$result" != unknown ]] || unknown=1
+    done
+    command_result+=" | [비밀번호 기억]${states}"
+    command_executed+="; PAM pam_pwhistory·pam_unix remember 및 /etc/security/pwhistory.conf 확인"
+    if (( low )) && [[ "$diagnosis_result" == VULNERABLE ]]; then
+        inspection_summary+=" 이전 비밀번호 기억 횟수도 4회 미만입니다."
+    elif (( low )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="이전 비밀번호 기억 횟수가 4회 미만입니다."
+    elif [[ "$diagnosis_result" == GOOD ]]; then
+        if (( unknown )); then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="복잡성·사용 기간은 기준을 충족하나 이전 비밀번호 기억(remember 4회 이상) 설정을 확인할 수 없습니다."
+        else
+            inspection_summary+=" 이전 비밀번호 기억 4회 이상도 확인했습니다."
+        fi
+    fi
+}
+
 diagnose() {
 
     diagnosis_result="unknown"
@@ -51,6 +109,7 @@ diagnose() {
     local config_details=""
     local found_pam_module=false
     local complexity_ok=false
+    local complexity_review=false
     local age_ok=false
 
     # Raw command outputs
@@ -93,12 +152,26 @@ diagnose() {
         local dcredit=$(echo "$pam_output" | grep -oP 'dcredit=\K-?[0-9]+' | head -1)
         local ocredit=$(echo "$pam_output" | grep -oP 'ocredit=\K-?[0-9]+' | head -1)
 
+        # PAM 행에 없는 값은 pwquality.conf에서 읽는다(PAM 인자 우선, 마지막 선언 적용).
+        local pwquality_conf="/etc/security/pwquality.conf" conf_used="" key value
+        if [[ "$pam_output" == *pam_pwquality.so* && "$pam_output" != *[[:space:]]conf=* &&
+              -f "$pwquality_conf" && -r "$pwquality_conf" ]]; then
+            for key in minlen ucredit lcredit dcredit ocredit; do
+                [[ -z "${!key}" ]] || continue
+                value="$(awk -v key="$key" '{ sub(/#.*/, ""); sub(/=/, " ") } $1 == key { v = (NF == 2) ? $2 : "invalid" } END { print v }' "$pwquality_conf" 2>/dev/null)" || value=""
+                [[ "$value" =~ ^-?[0-9]+$ ]] || continue
+                printf -v "$key" '%s' "$value"
+                conf_used+=" ${key}=${value}"
+            done
+        fi
+
         config_details="[PAM 복잡성] ${active_pam_file}: "
         config_details="${config_details}minlen=${minlen:-미설정}, "
         config_details="${config_details}ucredit=${ucredit:-미설정}, "
         config_details="${config_details}lcredit=${lcredit:-미설정}, "
         config_details="${config_details}dcredit=${dcredit:-미설정}, "
         config_details="${config_details}ocredit=${ocredit:-미설정}"
+        [[ -z "$conf_used" ]] || config_details+=" (pwquality.conf 값:${conf_used})"
 
         # 판정: 모든 설정이 적절한지 확인
         # minlen >= 8, ucredit <= -1, lcredit <= -1, dcredit <= -1, ocredit <= -1
@@ -133,6 +206,12 @@ diagnose() {
            [ "$lcredit_ok" = true ] && [ "$dcredit_ok" = true ] && \
            [ "$ocredit_ok" = true ]; then
             complexity_ok=true
+        elif [[ "$pam_output" == *pam_pwquality.so* ]] &&
+             { [[ -z "$minlen" ]] || "$minlen_ok"; } && { [[ -z "$ucredit" ]] || "$ucredit_ok"; } &&
+             { [[ -z "$lcredit" ]] || "$lcredit_ok"; } && { [[ -z "$dcredit" ]] || "$dcredit_ok"; } &&
+             { [[ -z "$ocredit" ]] || "$ocredit_ok"; }; then
+            # PAM 행에 없는 값은 pwquality.conf에 있을 수 있다.
+            complexity_review=true
         fi
     else
         config_details="[PAM 복잡성] 모듈 미설치 (pam_pwquality.so 또는 pam_cracklib.so 없음)"
@@ -235,7 +314,7 @@ diagnose() {
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="비밀번호 복잡성 정책 미설정 (PAM 모듈 없음)"
-    elif [[ ( "$pam_unknown" == false && "$complexity_ok" == false ) ||
+    elif [[ ( "$pam_unknown" == false && "$complexity_ok" == false && "$complexity_review" == false ) ||
             ( "$age_unknown" == false && "$age_ok" == false ) || "$existing_age_bad" == true ]]; then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -244,6 +323,10 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="PAM 및 비밀번호 사용 기간 설정 파일의 조회 권한을 확인하세요."
+    elif [[ "$complexity_review" == true ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="PAM 행에 없는 복잡성 값을 pwquality.conf 등 실제 적용 설정에서 확인하세요 (${config_details})"
     elif [[ "$account_age_unknown" == true ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
@@ -262,6 +345,11 @@ diagnose() {
         command_result+="${newline}설정 조회 불가: ${unreadable[*]}"
     fi
     command_executed="grep -E 'pam_pwquality.so|pam_cracklib.so' /etc/pam.d/common-password /etc/pam.d/passwd; grep -E '^PASS_(MAX|MIN)_DAYS' /etc/login.defs"
+    if [[ -n "${conf_used:-}" ]]; then
+        command_result+="${newline}[/etc/security/pwquality.conf]${conf_used}"
+    fi
+    command_executed+="; /etc/security/pwquality.conf의 minlen·credit 값 확인"
+    apply_password_remember /etc/pam.d/common-password
 
     #echo ""
     #echo "진단 결과: ${status}"

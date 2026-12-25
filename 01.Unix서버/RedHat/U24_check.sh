@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-24"
 ITEM_NAME="사용자, 시스템 환경 변수 파일 소유자 및 권한 설정"
@@ -47,7 +48,10 @@ inspect_environment_file() {
     fi
     owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}"
     checked=$((checked + 1))
-    if (( (10#$owner != 0 && 10#$owner != 10#$expected_owner) || (8#$mode & 0022) != 0 )); then
+    if [[ "$file" == /etc/* ]] && (( 10#$owner == 0 && (8#$mode & 0022) == 0020 )) &&
+        [[ "$(stat -Lc '%g' -- "$file" 2>/dev/null)" == 0 ]]; then
+        unknown=$((unknown + 1))
+    elif (( (10#$owner != 0 && 10#$owner != 10#$expected_owner) || (8#$mode & 0022) != 0 )); then
         violations=$((violations + 1))
     fi
 }
@@ -69,17 +73,17 @@ diagnose() {
     local inspection_summary="로컬 계정의 홈 환경 설정을 모두 확인할 수 없습니다."
     local command_result="" command_executed="시스템 및 로컬 계정 홈 환경 파일의 대상 UID·쓰기 권한 조회"
     local env_files=(.bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
-    local uid home name file
+    local account uid home name file
     local checked=0 violations=0 unknown=0
     if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
           ( ! -d /etc/profile.d || ! -r /etc/profile.d || ! -x /etc/profile.d ) ]]; then
         unknown=$((unknown + 1))
     fi
-    for file in /etc/profile /etc/environment /etc/bashrc /etc/bash.bashrc /etc/profile.d/*.sh; do
+    for file in /etc/profile /etc/environment /etc/bashrc /etc/bash.bashrc /etc/csh.login /etc/csh.cshrc /etc/profile.d/*.sh; do
         inspect_environment_file "$file" 0
     done
     if [[ -r /etc/passwd ]]; then
-        while IFS=: read -r _ _ uid _ _ home _; do
+        while IFS=: read -r account _ uid _ _ home _ || [[ -n "$account$uid$home" ]]; do
             if [[ ! "$uid" =~ ^[0-9]+$ || "$home" != /* ]]; then
                 unknown=$((unknown + 1))
                 continue
@@ -92,7 +96,7 @@ diagnose() {
             for name in "${env_files[@]}"; do
                 inspect_environment_file "$home/$name" "$uid"
             done
-        done </etc/passwd
+        done < <(ciip_account_list passwd /etc/passwd homes)
     else
         unknown=$((unknown + 1))
     fi
@@ -107,6 +111,7 @@ diagnose() {
         inspection_summary="확인한 시스템 및 로컬 홈의 환경 파일 소유자와 쓰기 권한이 기준을 충족합니다."
     fi
 
+    ciip_account_gate --homes /etc/passwd passwd
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

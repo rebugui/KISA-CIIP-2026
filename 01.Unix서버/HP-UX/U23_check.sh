@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_special_permissions() {
     local exec_end="$1" counts complete=true
@@ -90,6 +91,7 @@ GUIDELINE_REMEDIATION="불필요한 SUID,SGID 권한 또는 해당 파일 제거
 diagnose() {
     local status inspection_summary command_result command_executed
     audit_unix_special_permissions ';' '!' -local
+    unix_network_mount_gate HP-UX
 
     save_dual_result \
         "${ITEM_ID}" \

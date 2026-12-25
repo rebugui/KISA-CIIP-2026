@@ -37,6 +37,11 @@ collect_dbms_processes() {
     done
 }
 
+# hidepid: other accounts' processes may be missing from the list.
+dbms_process_view_restricted() {
+    [[ "$OSTYPE" == linux* ]] && (( EUID != 0 )) && [[ -e /proc/self/status && ! -r /proc/1/status ]]
+}
+
 diagnose_dbms_service_account() {
     local platform="$1"
     shift
@@ -85,6 +90,8 @@ diagnose_dbms_service_account() {
             result="VULNERABLE"
             status="취약"
             summary="현재 프로세스 범위에 유효 UID가 0인 ${platform} 데몬이 있습니다."
+        elif (( observed && ! unresolved )) && dbms_process_view_restricted; then
+            summary="다른 계정의 프로세스를 볼 수 없는 /proc 환경입니다. 전체 프로세스를 볼 수 있는 권한으로 다시 확인하세요."
         elif (( observed && ! unresolved )) && [[ -z "$required" || "$required_observed" == 1 ]]; then
             result="GOOD"
             status="양호"
@@ -168,7 +175,9 @@ SQL
     file="$data_dir/postmaster.pid"
     [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 1
     { IFS= read -r pid && IFS= read -r pid_dir && IFS= read -r pid_time && IFS= read -r pid_port; } < "$file" || return 1
-    [[ "$pid" == "$parent" && "$pid_dir" -ef "$data_dir" && "$pid_time" == "$start" && "$pid_port" == "$port" ]] || return 1
+    [[ "$pid" == "$parent" && "$pid_dir" -ef "$data_dir" && "$pid_port" == "$port" && "$pid_time" =~ ^[0-9]+$ ]] || return 1
+    # The lock file is written shortly before pg_postmaster_start_time() is recorded.
+    (( start >= pid_time && start - pid_time <= 10 )) || return 1
     tool=$(postgresql_control_tool "$pid") || return 1
     control=$(LC_ALL=C "$tool" "$data_dir" 2>/dev/null) || return 1
     [[ "$(awk -F: '$1=="Database system identifier" {gsub(/[[:space:]]/, "", $2); print $2}' <<< "$control")" == "$cluster" ]] || return 1

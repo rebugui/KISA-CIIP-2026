@@ -149,7 +149,9 @@ diagnose() {
         library=$(realpath "$home/lib/libcubrid.so" 2>/dev/null) &&
         [[ "${library%/*}" == "${home%/}/lib" && -f "$library" ]]; then
         if evidence=$(cubrid_running_build "${home%/}" "$target" "$library"); then
-            if [[ "$approved" =~ ^[0-9]+(\.[0-9]+){3}(-[[:xdigit:]]+)?$ && "$evidence" == "$approved" ]]; then
+            if [[ -z "$target" ]] && [[ "$OSTYPE" == linux* ]] && (( EUID != 0 )) && [[ -e /proc/self/status && ! -r /proc/1/status ]]; then
+                summary="다른 계정의 프로세스를 볼 수 없는 /proc 환경입니다. 대상 DB를 지정하거나 전체 프로세스를 볼 수 있는 권한으로 다시 확인하세요."
+            elif [[ "$approved" =~ ^[0-9]+(\.[0-9]+){3}(-[[:xdigit:]]+)?$ && "$evidence" == "$approved" ]]; then
                 result=GOOD; status=양호
                 summary="대상 서버가 사용하는 CUBRID 엔진 빌드가 기관 승인 빌드와 일치합니다."
             else

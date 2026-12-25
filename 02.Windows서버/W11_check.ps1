@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-11
@@ -35,42 +35,68 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check local logon allowed users
+$tempFile = $null
 try {
-    $right = secedit /export /cfg "$env:TEMP\secedit.tmp" 2>&1
-    $content = Get-Content "$env:TEMP\secedit.tmp"
-    Remove-Item "$env:TEMP\secedit.tmp" -ErrorAction SilentlyContinue
+    $tempFile = Join-Path $env:TEMP ("ciip-w11-" + [guid]::NewGuid() + ".inf")
+    secedit /export /cfg $tempFile 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "보안 정책 내보내기에 실패했습니다 (종료 코드 $LASTEXITCODE)." }
+    if (-not (Test-Path -LiteralPath $tempFile -PathType Leaf)) { throw '내보낸 정책 파일이 없습니다.' }
 
-    $allowedSIDs = @()
-    $content | Where-Object { $_ -match 'SeInteractiveLogonRight\s*=\s*(.+)' } | ForEach-Object {
-        $values = $Matches[1].Trim()
-        $allowedSIDs += $values -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne '' }
+    $section = ''
+    $values = @()
+    foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
+        if ($line -match '^\s*\[([^\]]+)\]\s*$') {
+            $section = $Matches[1]
+        } elseif ($section -eq 'Privilege Rights' -and $line -match '^\s*SeInteractiveLogonRight\s*=\s*(.*?)\s*$') {
+            $values += $Matches[1]
+        }
     }
+    if ($values.Count -eq 0) { throw '내보낸 정책에서 SeInteractiveLogonRight 설정을 찾지 못했습니다.' }
+    if ($values.Count -gt 1) { throw '내보낸 정책에 SeInteractiveLogonRight 설정이 여러 번 있습니다.' }
+    $allowedSIDs = @($values[0] -split ',' | ForEach-Object { $_.Trim() })
+    if ($allowedSIDs -contains '') { throw 'SeInteractiveLogonRight 값이나 목록의 일부가 비어 있습니다.' }
 
-    # Criteria expects only Administrators (S-1-5-32-544) and IUSR/Local Service (S-1-5-19)
+    # 가이드 허용 계정은 Administrators(S-1-5-32-544)와 IUSR(S-1-5-17, NT AUTHORITY\IUSR, IUSR_<컴퓨터이름>)이다.
+    # IUSR_ 계정은 이 컴퓨터 이름과 일치하는 것만 허용하고, 그 밖의 IUSR_ 계정은 수동 확인한다.
+    $iusrPattern = '^(\*S-1-5-17|NT AUTHORITY\\IUSR)$'
+    if ($env:COMPUTERNAME) { $iusrPattern += '|^IUSR_' + [regex]::Escape($env:COMPUTERNAME) + '$' }
     $builtinAllowed = @('*S-1-5-32-544', '*S-1-5-19')
-    $extraSIDs = $allowedSIDs | Where-Object { $_ -notin $builtinAllowed -and $_ -notmatch '^\*S-1-5-21' }
+    $extraSIDs = @($allowedSIDs | Where-Object { $_ -notin $builtinAllowed -and $_ -notmatch $iusrPattern -and $_ -notmatch '(^IUSR(_[^\\]*)?|\\IUSR(_[^\\]+)?)$' -and $_ -notmatch '^\*S-1-5-21' })
+    # S-1-5-19는 IUSR가 아니며 S-1-5-21 계정과 그룹은 이름과 용도를 확인하지 않으므로 양호의 근거가 될 수 없다.
+    $unverifiedSIDs = @($allowedSIDs | Where-Object { $_ -ne '*S-1-5-32-544' -and $_ -notmatch $iusrPattern })
 
-    if ($extraSIDs.Count -eq 0) {
-        $finalResult = "GOOD"
-        $summary = "로컬 로그온 허용 정책에 Administrators, IUSR만 존재"
-        $status = "양호"
-        $commandOutput = "SeInteractiveLogonRight: Built-in groups only ($($allowedSIDs -join ', '))"
-    } else {
+    if ($extraSIDs.Count -gt 0) {
         $finalResult = "VULNERABLE"
         $extraUsersList = $extraSIDs -join ', '
         $summary = "로컬 로그온 허용 정책에 추가 계정 존재: $extraUsersList"
         $status = "취약"
         $commandOutput = "SeInteractiveLogonRight: $extraUsersList"
+    } elseif ($unverifiedSIDs.Count -gt 0) {
+        $finalResult = "MANUAL"
+        $summary = "로컬 로그온 허용 정책에 자동으로 판정할 수 없는 계정 또는 그룹이 있습니다: $($unverifiedSIDs -join ', '). 로컬 보안 정책 원본에서 이름을 확인하고 Administrators, IUSR_ 외 계정이나 그룹인지 확인하세요."
+        $status = "수동진단"
+        $commandOutput = "SeInteractiveLogonRight: $($allowedSIDs -join ', ')"
+    } else {
+        $finalResult = "GOOD"
+        $summary = "로컬 로그온 허용 정책에 Administrators만 존재"
+        if (@($allowedSIDs | Where-Object { $_ -match $iusrPattern }).Count -gt 0) {
+            $summary = "로컬 로그온 허용 정책에 Administrators, IUSR 외 다른 계정 없음"
+        }
+        $status = "양호"
+        $commandOutput = "SeInteractiveLogonRight: $($allowedSIDs -join ', ')"
     }
 
     $commandExecuted = "secedit /export (SeInteractiveLogonRight 확인)"
 
 } catch {
     $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
+    $summary = "로컬 로그온 허용 정책을 확인하지 못했습니다. 로컬 보안 정책의 사용자 권한 할당에서 설정을 직접 확인하세요. 사유: $($_.Exception.Message)"
     $status = "수동진단"
     $commandExecuted = "secedit /export"
     $commandOutput = "진단 실패: $_"
+} finally {
+    # 이번 실행에서 만든 임시 파일만 삭제한다.
+    if ($tempFile) { Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue }
 }
 
 # 2. lib를 통한 결과 저장

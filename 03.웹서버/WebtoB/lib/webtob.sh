@@ -94,7 +94,7 @@ webtob_handler_facts() {
                 if (name==kind || name=="ALL") {if (values[i]~/^-/) no=1; else yes=1}
             }
             if (yes && no) exit 1
-            disabled+=no; candidate+=yes
+            disabled+=no; candidate+=yes; if ($1=="NODE" && no) node_disabled=1
           }
           $1=="SVRGROUP" && $3=="@" {if (groups[$2]++) exit 1}
           $1=="SVRGROUP" && $3=="SVRTYPE" && toupper($4)==kind {handlers[$2]=1; candidate++}
@@ -108,7 +108,11 @@ webtob_handler_facts() {
                 if (s in maxproc && (maxproc[s] !~ /^[0-9]+$/ || length(maxproc[s])>10)) exit 1
                 if (!(s in maxproc) || maxproc[s]+0>0) active=1
             }
-            if (kind=="SSI" && disabled) {active=0; if (disabled==scopes) candidate=0}
+            if (kind=="SSI" && disabled) {
+              # -SSI on some VHOSTs does not disable the handler for the other scopes.
+              if (node_disabled || disabled==scopes) active=0
+              if (disabled==scopes) candidate=0
+            }
             print active+0,(candidate?1:0)
           }' "$tmp/rows"
 }
@@ -171,3 +175,65 @@ webtob_methods() (
     if ((enabled)); then verdict=VULNERABLE; elif ((disabled && !unknown)); then verdict=GOOD; fi
     printf '%s %d %d %d\n' "$verdict" "$disabled" "$enabled" "$unknown"
 )
+
+# Existence checks only: what else is served that the reviewed evidence does not cover.
+webtob_running_present() {
+    local processes
+    processes="$(LC_ALL=C ps -e -ww -o args= 2>/dev/null)" || return 0
+    grep -Eq '^(([^[:blank:]]*/)?(wsm|htl|hth[0-9]*|webtob)([[:blank:]]|$)|WebtoB[[:blank:]]+Engine-[0-9]+)' <<< "$processes"
+}
+
+# 0 when CIIP_WEBTOB_CONFIG has several virtual hosts, or they cannot be checked.
+webtob_other_hosts() {
+    local config="${CIIP_WEBTOB_CONFIG:-}" supplied="${1:-1}" rows count
+    # A declared instance is the operator's statement of the reviewed scope.
+    [[ -z "${CIIP_WEB_INSTANCE:-}" ]] || return 1
+    if [[ -z "$config" ]]; then webtob_running_present; return; fi
+    local format
+    format="$(webtob_format "$config" "$config" 2>/dev/null)" || return 0
+    if [[ "$format" != text ]]; then
+        count="$(webtob_policy_query hosts "$format" "$config" 2>/dev/null)" && [[ "$count" =~ ^[0-9]+$ ]] || return 0
+        (( count > 1 && count > supplied ))
+        return
+    fi
+    rows="$(LC_ALL=C awk -v keys=HOSTNAME -v section_filter=VHOST -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)" || return 0
+    count="$(awk -F '\t' '$3=="@" {n++} END {print n+0}' <<< "$rows")"
+    (( count > 1 && count > supplied ))
+}
+
+web_main_config_missing() {
+    local config="${CIIP_WEBTOB_CONFIG:-}" path other found
+    for path in "$@"; do
+        other="$config"
+        [[ -n "$other" ]] || other="${path%/*}/http.m"
+        [[ -e "$other" ]] || continue
+        found=0
+        for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
+        (( found )) || return 0
+    done
+    return 1
+}
+
+web_log_other_targets() {
+    local config="${CIIP_WEBTOB_CONFIG:-}" rows value parent known
+    if [[ -z "$config" ]]; then webtob_running_present; return; fi
+    local format
+    format="$(webtob_format "$config" "$config" 2>/dev/null)" || return 0
+    if [[ "$format" != text ]]; then
+        ! webtob_policy_query logs "$format" "$config" >/dev/null 2>&1
+        return
+    fi
+    rows="$(LC_ALL=C awk -v keys=FILENAME -v section_filter=LOGGING -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)" || return 0
+    while IFS= read -r value; do
+        [[ -n "$value" ]] || continue
+        [[ "$value" == /* ]] || return 0
+        value="$(cd -- "${value%/*}" 2>/dev/null && pwd -P)" || return 0
+        known=0
+        for parent in "$@"; do
+            parent="$(cd -- "$parent" 2>/dev/null && pwd -P)" || continue
+            [[ "$value" == "$parent" || "$value" == "$parent/"* ]] && known=1
+        done
+        (( known )) || return 0
+    done < <(awk -F '\t' '$3=="FILENAME" {print $4}' <<< "$rows")
+    return 1
+}

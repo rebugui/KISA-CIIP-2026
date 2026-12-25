@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 audit_unix_home_existence() {
     local passwd_file="$1" uid_min="$2" platform="${3:-}"
@@ -39,7 +40,9 @@ audit_unix_home_existence() {
             case "$platform:$user:$((10#$uid))" in
                 Solaris:nobody:60001|Solaris:noaccess:60002|Solaris:nobody4:65534) continue ;;
             esac
+            # 하한 미만(시스템) 계정의 홈 누락은 위반으로 확정하지 않고 확인 대상으로 둔다.
             if (( 10#$uid != 0 && 10#$uid < uid_min )); then
+                if [[ "$home" == /* && -d "$home" ]]; then checked=$((checked + 1)); else unknown=$((unknown + 1)); fi
                 continue
             fi
             if [[ "$home" != /* ]]; then
@@ -56,7 +59,7 @@ audit_unix_home_existence() {
                     *) unknown=$((unknown + 1)) ;;
                 esac
             fi
-        done < "$passwd_file"
+        done < <(ciip_account_list passwd "$passwd_file" homes)
     else
         unknown=$((unknown + 1))
     fi
@@ -97,6 +100,7 @@ diagnose() {
     local status inspection_summary command_result command_executed
     audit_unix_home_existence /etc/passwd 1000
 
+    ciip_account_gate --homes /etc/passwd passwd
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

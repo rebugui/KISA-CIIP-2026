@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-30"
 ITEM_NAME="UMASK 설정 관리"
@@ -49,21 +50,24 @@ diagnose() {
           ( ! -d /etc/profile.d || ! -r /etc/profile.d || ! -x /etc/profile.d ) ]]; then
         invalid=$((invalid + 1))
     fi
-    for file in /etc/profile /etc/bash.bashrc /etc/bashrc /etc/profile.d/*.sh /etc/login.defs; do
+    for file in /etc/profile /etc/bash.bashrc /etc/bashrc /etc/profile.d/*.sh /etc/csh.cshrc /etc/csh.login /etc/login.defs /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$file" ]] && files+=("$file")
     done
 
     uid_min="$(awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
     if [[ -r /etc/passwd ]]; then
-        while IFS=: read -r _ _ uid _ _ home shell; do
+        while IFS=: read -r _ _ uid _ _ home shell || [[ -n "$uid$home$shell" ]]; do
             case "${shell##*/}" in false|nologin|null) continue ;; esac
             if [[ ! "$uid" =~ ^[0-9]+$ ]]; then
                 invalid=$((invalid + 1))
                 continue
             fi
             if (( 10#$uid != 0 && 10#$uid < 10#$uid_min )); then
-                continue
+                case "${shell##*/}" in
+                    ''|sh|bash|rbash|dash|ash|ksh|zsh|csh|tcsh|fish) ;;
+                    *) continue ;;
+                esac
             fi
             if [[ "$home" != /* || ! -d "$home" || ! -x "$home" ]]; then
                 invalid=$((invalid + 1))
@@ -71,10 +75,10 @@ diagnose() {
             fi
             [[ -z "${reviewed_homes[$home]+set}" ]] || continue
             reviewed_homes["$home"]=1
-            for file in "$home"/.bash_profile "$home"/.bash_login "$home"/.profile "$home"/.bashrc; do
+            for file in "$home"/.bash_profile "$home"/.bash_login "$home"/.profile "$home"/.bashrc "$home"/.kshrc "$home"/.cshrc "$home"/.login; do
                 [[ -f "$file" ]] && files+=("$file")
             done
-        done </etc/passwd
+        done < <(ciip_account_list passwd /etc/passwd homes)
     else
         invalid=$((invalid + 1))
     fi
@@ -86,6 +90,13 @@ diagnose() {
                 if (NF == 2) print $2; else print "unknown"
                 next
             }
+            FILENAME ~ /vsftpd[.]conf$/ {
+                line=$0
+                gsub(/[[:space:]]/, "", line)
+                if (line ~ /^local_umask=/) { sub(/^[^=]*=/, "", line); print (line == "" ? "unknown" : line) }
+                next
+            }
+            FILENAME != "/etc/login.defs" && $1 == "export" && NF == 2 && $2 == "umask" { next }
             FILENAME != "/etc/login.defs" && $1 == "umask" {
                 if (NF == 2) print $2; else print "unknown"
                 next
@@ -115,6 +126,7 @@ diagnose() {
         fi
     fi
 
+    ciip_account_gate --homes /etc/passwd passwd
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

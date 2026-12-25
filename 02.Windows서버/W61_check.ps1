@@ -43,11 +43,16 @@ try {
     $mountedIds = @(Get-CimInstance Win32_MountPoint -ErrorAction Stop | ForEach-Object { $_.Volume.DeviceID })
     $checked = @($volumes | Where-Object { $_.DriveLetter -or $_.DeviceID -in $mountedIds })
     $commandOutput = ($checked | ForEach-Object { "$($_.Name) $($_.FileSystem)" }) -join [Environment]::NewLine
+    $excluded = @($volumes | Where-Object { -not ($_.DriveLetter -or $_.DeviceID -in $mountedIds) })
+    foreach ($volume in $excluded) {
+        $commandOutput += "$([Environment]::NewLine)제외(드라이브 문자·연결 지점 없음): $($volume.Name) $($volume.FileSystem) SystemVolume=$($volume.SystemVolume)"
+    }
+    $excludedFat = @($excluded | Where-Object { $_.FileSystem -in 'FAT','FAT16','FAT32' -and $_.SystemVolume -ne $true })
     if ($checked | Where-Object { $_.FileSystem -in 'FAT','FAT16','FAT32' }) {
         $finalResult = "VULNERABLE"
         $summary = "고정 볼륨에 FAT 파일 시스템이 있습니다."
         $status = "취약"
-    } elseif ($checked.Count -gt 0 -and -not ($checked | Where-Object { $_.FileSystem -ne 'NTFS' })) {
+    } elseif ($checked.Count -gt 0 -and -not ($checked | Where-Object { $_.FileSystem -ne 'NTFS' }) -and -not $excludedFat.Count) {
         $finalResult = "GOOD"
         $summary = "확인한 고정 볼륨이 모두 NTFS를 사용합니다."
         $status = "양호"

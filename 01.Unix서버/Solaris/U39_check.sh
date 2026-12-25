@@ -24,7 +24,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 audit_unix_nfs_server() {
     local platform="$1" nfsconf="$2"
     shift 2
-    local active=0 configured=0 unknown=0 result file
+    local active=0 configured=0 unknown=0 result file shares=0
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="NFS 서버 실행 상태와 기관의 서비스 승인 여부를 확인하세요."
@@ -32,6 +32,13 @@ audit_unix_nfs_server() {
 
     if result=$(count_unix_daemons 'nfsd|rpc[.]nfsd|mountd|rpc[.]mountd|ganesha[.]nfsd') && [[ "$result" =~ ^[0-9]+$ ]]; then
         active=$((active + result))
+    else
+        unknown=$((unknown + 1))
+    fi
+
+    local helpers=0
+    if result=$(count_unix_daemons '(rpc[.])?(statd|lockd)') && [[ "$result" =~ ^[0-9]+$ ]]; then
+        helpers="$result"
     else
         unknown=$((unknown + 1))
     fi
@@ -88,14 +95,19 @@ audit_unix_nfs_server() {
         if [[ -f "$file" ]] &&
            result="$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { count++ } END { print count+0 }' "$file" 2>/dev/null)" &&
            [[ "$result" =~ ^[0-9]+$ ]]; then
-            configured=$((configured + result))
+            shares=$((shares + result))
         else
             unknown=$((unknown + 1))
         fi
     done
 
-    command_result="NFS 서버 실행 근거 ${active}건, 설정 근거 ${configured}건, 확인 불가 ${unknown}건"
-    if (( active == 0 && configured == 0 && unknown == 0 )); then
+    # HP-UX·Solaris는 기동 스위치·SMF 비활성이 확인되면 남은 공유 설정을 참고로만 남긴다.
+    [[ "$platform" != AIX ]] || configured=$((configured + shares))
+    command_result="NFS 서버 실행 근거 ${active}건, 설정 근거 ${configured}건, 남은 공유 설정 ${shares}건, 확인 불가 ${unknown}건"
+    command_result+=", NFS 보조 데몬(statd·lockd) ${helpers}건"
+    if (( active == 0 && configured == 0 && unknown == 0 && helpers > 0 )); then
+        inspection_summary="NFS 관련 데몬(statd·lockd)이 실행 중입니다. 업무상 필요한지 확인하세요."
+    elif (( active == 0 && configured == 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="확인한 범위에서 실행 중인 NFS 서버나 활성 공유 설정을 찾지 못했습니다."

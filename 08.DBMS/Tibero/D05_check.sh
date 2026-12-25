@@ -27,12 +27,12 @@ WITH configured_limits AS (
     SELECT CASE WHEN p.reuse_time = 'DEFAULT' THEN d.reuse_time ELSE p.reuse_time END AS reuse_time,
            CASE WHEN p.reuse_max = 'DEFAULT' THEN d.reuse_max ELSE p.reuse_max END AS reuse_max
     FROM DBA_USERS u
-    LEFT JOIN configured_limits p ON p.PROFILE = u.PROFILE
+    LEFT JOIN configured_limits p ON p.PROFILE = COALESCE(u.PROFILE, 'DEFAULT')
     LEFT JOIN configured_limits d ON d.PROFILE = 'DEFAULT'
     WHERE u.AUTHENTICATION_TYPE = 'PASSWORD'
 ), classified AS (
     SELECT CASE
-        WHEN reuse_time = 'UNLIMITED' AND reuse_max = 'UNLIMITED' THEN 'UNKNOWN'
+        WHEN reuse_time = 'UNLIMITED' AND reuse_max = 'UNLIMITED' THEN 'UNRESTRICTED'
         WHEN (reuse_time = 'UNLIMITED' OR
               REGEXP_LIKE(reuse_time, '^([1-9][0-9]*([.][0-9]+)?|0?[.]0*[1-9][0-9]*)$'))
          AND (reuse_max = 'UNLIMITED' OR REGEXP_LIKE(reuse_max, '^[1-9][0-9]*$')) THEN 'RESTRICTED'
@@ -41,8 +41,9 @@ WITH configured_limits AS (
     FROM account_limits
 )
 SELECT 'CIIP:D05:COUNT:' || TRIM(TO_CHAR(COUNT(*))) || ':' ||
-       TRIM(TO_CHAR(COUNT(CASE WHEN policy = 'RESTRICTED' THEN 1 END))) ||
-       ':0:END' AS CIIP_EVIDENCE
+       TRIM(TO_CHAR(COUNT(CASE WHEN policy = 'RESTRICTED' THEN 1 END))) || ':' ||
+       TRIM(TO_CHAR(COUNT(CASE WHEN policy = 'UNRESTRICTED' THEN 1 END))) ||
+       ':END' AS CIIP_EVIDENCE
 FROM classified;
 TIBERO_SQL
     exit 0

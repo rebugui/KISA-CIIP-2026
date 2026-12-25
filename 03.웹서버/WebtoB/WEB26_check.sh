@@ -10,6 +10,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
+source "$SCRIPT_DIR/lib/account_sources.sh" || exit 1
 
 ITEM_ID="WEB-26"
 ITEM_NAME="로그 디렉터리 및 파일 권한 설정"
@@ -19,4 +20,5 @@ GUIDELINE_CRITERIA_GOOD="로그 디렉터리 및 파일에 일반 사용자의 �
 GUIDELINE_CRITERIA_BAD="로그 디렉터리 및 파일에 일반 사용자의 접근 권한이 있는 경우"
 GUIDELINE_REMEDIATION="로그 디렉터리 및 파일에 일반 사용자 접근 권한 제거 설정"
 
+source "$SCRIPT_DIR/lib/webtob.sh" || exit 1
 diagnose_web_log_permissions CIIP_WEBTOB_LOG_DIR "" "$@"

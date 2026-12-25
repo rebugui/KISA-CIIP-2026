@@ -60,13 +60,41 @@ mssql_live_query() {
     SQLCMDPASSWORD="$password" "${client[@]}" -Q "SET NOCOUNT ON; $query" </dev/null 2>/dev/null
 }
 
+dbms_unchecked_targets() {
+    local rows
+    # D-07 scans every server process.
+    case "$1" in D-07) return 0 ;; esac
+    if [[ -z "${DB_HOST:-}${DB_PORT:-}" ]]; then
+        rows=$(dbms_other_processes 'SQL Server 인스턴스' '^sqlservr$') || return 1
+        if [[ -n "$rows" ]]; then printf '%s' "$rows"; return 0; fi
+    fi
+    case "$1" in D-02|D-06) ;; *) return 0 ;; esac
+    # Submitted rows alone cannot show whether other databases exist.
+    local submitted_only='DBA 제출 자료만으로는 다른 데이터베이스를 확인할 수 없습니다.'
+    if ! command -v sqlcmd >/dev/null 2>&1; then
+        printf '%s' "$submitted_only"
+        return 0
+    fi
+    rows=$(mssql_live_query "SELECT CONCAT('CIIP:CONTAINED:', COUNT(*), ':END') FROM sys.databases WHERE containment <> 0;") || {
+        # An unreachable server means the submitted rows were judged.
+        local var="CIIP_MSSQL_CATALOG_$(mssql_catalog_code "$1")"
+        [[ -n "${!var:-}" ]] && ! mssql_live_query "SELECT 'CIIP:PING';" >/dev/null || return 1
+        printf '%s' "$submitted_only"
+        return 0
+    }
+    rows=$(tr -d '[:space:]' <<< "$rows")
+    [[ "$rows" =~ ^CIIP:CONTAINED:([0-9]+):END$ ]] || return 1
+    if (( BASH_REMATCH[1] > 0 )); then
+        printf '자체 인증 사용자를 둘 수 있는 포함 데이터베이스가 %s개 있습니다. 데이터베이스 사용자를 확인하세요.' "${BASH_REMATCH[1]}"
+    fi
+}
+
 mssql_login_sql() {
     cat <<'SQL'
 IF IS_SRVROLEMEMBER('sysadmin') = 1 BEGIN
         WITH accounts AS (
             SELECT name FROM sys.server_principals
             WHERE type IN ('S','U','G','E','X') AND is_disabled = 0
-              AND name NOT IN ('##MS_PolicyEventProcessingLogin##','##MS_PolicyTsqlExecutionLogin##')
         )
         SELECT CONCAT('CIIP:D02:COUNT:', COUNT(*), ':END') FROM accounts
         UNION ALL

@@ -92,7 +92,7 @@ record_unix_auxiliary_banners() {
 
 audit_unix_login_banner() {
     local platform="$1" etc="$2" file checker="" candidate issue motd remote banner result
-    local ssh="설정 조회 불가" scoped=0 services=0 unknown=0
+    local ssh="설정 조회 불가" scoped=0 services=0 unknown=0 herald=0
     local pattern='warning|unauthori[sz]ed|authorized (users|personnel) only|prohibited|경고|무단|접속.?금지'
     local daemons='(in[.])?(telnetd|ftpd)|vsftpd|proftpd|pure-ftpd|sendmail|smtpd|exim|exim4|master|named|named[0-9]+|unbound|dnsmasq|knotd|pdns_server'
     diagnosis_result="MANUAL"
@@ -175,6 +175,22 @@ audit_unix_login_banner() {
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="확인한 콘솔과 SSH 배너에서 경고 문구가 확인되었고 기타 서비스의 활성 근거가 없습니다."
+    elif [[ "$issue" == "없음" && "$motd" == "없음" && "$ssh" == "배너 미설정" && "$banner" == none ]] &&
+         (( scoped == 0 && services == 0 && unknown == 0 )); then
+        # AIX는 login.cfg의 herald가 로그인 경고를 대신할 수 있어 없음이 확인될 때만 취약이다.
+        if [[ "$platform" == AIX ]]; then
+            file="$etc/security/login.cfg"
+            if [[ -f "$file" && -r "$file" ]]; then
+                LC_ALL=C grep -qiE '^[[:space:]]*herald[[:alnum:]_]*[[:space:]]*=' "$file" 2>/dev/null || herald=$?
+            fi
+        else
+            herald=1
+        fi
+        if (( herald == 1 )); then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="콘솔(issue·motd)과 SSH에 로그인 경고 메시지가 설정되어 있지 않습니다."
+        fi
     fi
 }
 

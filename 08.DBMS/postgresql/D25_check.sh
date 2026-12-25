@@ -57,7 +57,7 @@ diagnose() {
     local command_result="" command_executed="psql (SHOW server_version)"
     local server_version
     if prompt_postgresql_connection &&
-        server_version=$(PGPASSWORD="${DB_ADMIN_PASS}" pg_catalog_read postgres -XAt -v ON_ERROR_STOP=1 \
+        server_version=$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -v ON_ERROR_STOP=1 \
             -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres \
             -c "$(pg_item_query)" 2>/dev/null) &&
         [[ "$server_version" =~ ^[0-9]+(\.[0-9]+)+ && ! "$server_version" =~ [[:cntrl:]] ]]; then

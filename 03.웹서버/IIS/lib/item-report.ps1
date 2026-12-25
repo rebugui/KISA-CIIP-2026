@@ -271,6 +271,16 @@ function Save-DualResult {
         [string]$ScriptDir = $SCRIPT_DIR
     )
 
+    # Report-only note for a stopped IIS web service; the verdict is unchanged.
+    if ($ItemId -like 'WEB-*' -and $env:OS -eq 'Windows_NT') {
+        try {
+            $webService = Get-Service -Name W3SVC -ErrorAction Stop
+            if ([string]$webService.Status -ne 'Running') {
+                $CommandResult = "$CommandResult 서비스 상태: W3SVC 서비스가 실행 중이 아닙니다($($webService.Status)). 판정은 설정·증적 기준입니다."
+            }
+        } catch { $CommandResult = "$CommandResult 서비스 상태: W3SVC 상태를 확인하지 못했습니다." }
+    }
+
     $inspectionId = [guid]::NewGuid().ToString("N")
     $previousInspectionId = $null
     $previous = Get-PreviousInspectionId $ScriptDir $ItemId (Get-Hostname)

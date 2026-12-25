@@ -40,7 +40,7 @@ if scan="$(inspect_tomcat_web_descriptors links "$scope" "$@" 2>/dev/null)"; the
     evidence="서술자 ${checked}개, 링크 허용 설정 ${findings}건, 확인 필요 ${incomplete}건"
     case "$result" in
         GOOD) status="양호"; summary="검토한 전체 Context 범위에서 링크 허용 설정이 확인되지 않았습니다." ;;
-        VULNERABLE) status="취약"; summary="심볼릭 링크를 허용하는 Resources 설정을 확인했습니다." ;;
+        VULNERABLE) status="취약"; summary="심볼릭 링크를 허용하는 Context 또는 Resources 설정을 확인했습니다." ;;
     esac
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \

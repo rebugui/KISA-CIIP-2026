@@ -22,30 +22,42 @@ source "${SCRIPT_DIR}/lib/results.sh"
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_nfs_access() {
-    local platform="$1" config="$2" table="${3-}"
+    local platform="$1" config="$2" table="${3-}" dfstab="${4-}"
     local file result reported="" configured=0 violations=0 unknown=0 live="조회 불가"
     local policy_files=("$config")
     if [[ "$platform" == Solaris ]]; then
         policy_files+=("$table")
     fi
+    if [[ -n "$dfstab" ]]; then
+        policy_files+=("$dfstab")
+        if [[ -d "${dfstab%/*}" && ! -x "${dfstab%/*}" ]]; then
+            unknown=$((unknown + 1))
+        fi
+    fi
 
     for file in "${policy_files[@]}"; do
         [[ -e "$file" || -L "$file" ]] || continue
         audit_unix_root_file "$file" 0644
+        # 권한이 0644 이내이면 소유자만으로 취약 처리하지 않고 확인 대상으로 남긴다.
+        if [[ "$diagnosis_result" == VULNERABLE && "$command_result" =~ 권한\ ([0-7]{4}), ]] &&
+           (( (8#${BASH_REMATCH[1]} & ~8#0644) == 0 )); then
+            diagnosis_result="MANUAL"
+        fi
         case "$diagnosis_result" in
             VULNERABLE) violations=$((violations + 1)) ;;
             MANUAL) unknown=$((unknown + 1)) ;;
         esac
         reported+="$command_result"$'\n'
     done
-    if [[ -e "$config" || -L "$config" ]]; then
-        if [[ -f "$config" ]] &&
-           result=$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$config" 2>/dev/null); then
-            configured="$result"
+    for file in "$config" ${dfstab:+"$dfstab"}; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        if [[ -f "$file" ]] &&
+           result=$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
+            configured=$((configured + result))
         else
             unknown=$((unknown + 1))
         fi
-    fi
+    done
 
     case "$platform" in
         AIX)
@@ -108,7 +120,10 @@ GUIDELINE_REMEDIATION="NFS 서비스를 사용하지 않는 경우 서비스 중
 
 diagnose() {
     local status="" inspection_summary="" command_result="" command_executed=""
-    audit_unix_nfs_access HP-UX /etc/exports /etc/xtab
+    audit_unix_nfs_access HP-UX /etc/exports /etc/xtab /etc/dfs/dfstab
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state HP-UX nfs /etc
+    apply_unix_service_state NFS
 
     save_dual_result \
         "${ITEM_ID}" \

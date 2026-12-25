@@ -31,9 +31,13 @@ GUIDELINE_REMEDIATION="AuditTable 접근 권한을 관리자 계정으로 제한
 
 pg_item_query() {
     local object="$1"
-    printf '%s\n' "WITH target AS (
+    printf '%s\n' "WITH RECURSIVE target AS (
                 SELECT c.oid, c.relowner FROM pg_catalog.pg_class c
                 WHERE c.oid = pg_catalog.to_regclass('$object') AND c.relkind IN ('r','p')
+                UNION
+                SELECT c.oid, c.relowner FROM target t
+                JOIN pg_catalog.pg_inherits i ON i.inhparent = t.oid
+                JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid
             ), privileged AS (
                 SELECT r.oid FROM pg_catalog.pg_roles r CROSS JOIN target t
                 WHERE has_table_privilege(r.oid, t.oid,
@@ -65,7 +69,7 @@ diagnose() {
     local database="${CIIP_POSTGRESQL_AUDIT_DB:-postgres}" object query state
     local result="MANUAL" status="수동진단"
     local summary="기관의 감사 테이블을 스키마.테이블 형식으로 지정하세요."
-    local checked=0 violations=0 incomplete=0
+    local checked=0 violations=0 incomplete=0 reviewed=""
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
 
@@ -79,8 +83,9 @@ diagnose() {
             if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" -XAt -w -v ON_ERROR_STOP=1 \
                 "${connection[@]}" --dbname="$database" -c "$query" </dev/null 2>/dev/null)"; then
                 case "$state" in
-                    CIIP:D17:RESTRICTED:END) checked=$((checked + 1)); continue ;;
+                    CIIP:D17:RESTRICTED:END) checked=$((checked + 1)); reviewed="${reviewed:+$reviewed, }$object"; continue ;;
                     CIIP:D17:EXCESS:END)
+                        reviewed="${reviewed:+$reviewed, }$object"
                         checked=$((checked + 1)); violations=$((violations + 1)); continue ;;
                 esac
             fi
@@ -98,8 +103,12 @@ diagnose() {
     elif (( incomplete )); then
         summary="감사 데이터베이스와 테이블 이름, 카탈로그 조회 가능 여부를 확인하세요."
     fi
+    local evidence="확인한 감사 테이블 ${checked}개, 권한 기준 위반 ${violations}개, 추가 확인 ${incomplete}개"
+    if (( checked )); then
+        evidence+=" 점검 범위: 지정한 감사 테이블(${reviewed})만 점검했습니다. 목록에 없는 테이블은 감사 테이블인지 확인하지 않았습니다."
+    fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-        "확인한 감사 테이블 ${checked}개, 권한 기준 위반 ${violations}개, 추가 확인 ${incomplete}개" \
+        "$evidence" \
         "read-only PostgreSQL audit table privilege inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

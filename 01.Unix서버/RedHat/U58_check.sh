@@ -83,6 +83,25 @@ diagnose() {
         command_result="프로세스 목록 조회 실패 또는 실행 권한 제한"
     fi
 
+    # 이름이 다른 SNMP 에이전트는 UDP 161 수신으로 확인한다.
+    if [[ "$diagnosis_result" == GOOD ]]; then
+        local udp_list udp_ports="" udp_file
+        if udp_list="$(ss -H -uln 2>/dev/null)"; then
+            udp_ports="$(awk '$4 ~ /:161$/ { n++ } END { print n+0 }' <<< "$udp_list")"
+        elif [[ -r /proc/net/udp ]]; then
+            local udp_tables=(/proc/net/udp)
+            [[ ! -r /proc/net/udp6 ]] || udp_tables+=(/proc/net/udp6)
+            udp_ports="$(awk 'FNR > 1 && toupper($2) ~ /:00A1$/ { n++ } END { print n+0 }' "${udp_tables[@]}" 2>/dev/null)" || udp_ports=""
+        fi
+        command_executed+="; ss -H -uln (UDP 161)"
+        if [[ "$udp_ports" != 0 ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="UDP 161 수신을 확인했거나 조회하지 못했습니다. 해당 포트를 사용하는 서비스를 확인하세요."
+            command_result+=" / UDP 161 수신 ${udp_ports:-조회 불가}"
+        fi
+    fi
+
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
         "${inspection_summary}" "${command_result}" "${command_executed}" \

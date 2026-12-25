@@ -37,6 +37,28 @@ function inspect_aliases(    a,i,p,n,url,path,s,j,vh) {
     if (query=="active_alias") print has_alias+0
     else for (n in aliases) print aliases[n]
 }
+# One name on several listeners is one host; listeners without a VHOST share the default.
+function inspect_hosts(    i,j,p,vh,key,seen,total) {
+    listeners(0)
+    for (i=1;i<=count[servers];i++) {
+        p=servers SUBSEP i; if (!valid_vhosts(p)) fail()
+        vh=p SUBSEP "vhosts"
+        if (!count[vh]) { if (!seen[""]++) total++ }
+        for (j=1;j<=count[vh];j++) {
+            key=tolower(val[vh,j,"host_name",1])
+            if (!seen[key]++) total++
+        }
+    }
+    print total+0
+}
+# The structured log target schema is not supported; only its absence is confirmed.
+function inspect_logs(    p,parts,n) {
+    listeners(0)
+    for (p in typ) {
+        n=split(p,parts,SUBSEP)
+        if (tolower(parts[n]) ~ /log/) fail()
+    }
+}
 function inspect_routes(    dest,groups,i,p,n,backend,j,rules,kind,s,rule,route,endpoint,k) {
     listeners(1); dest=SUBSEP "destination"; s=SUBSEP "service"
     if (typ[dest]!="{" || typ[s]!="{") fail()
@@ -160,6 +182,8 @@ END {
     if (bad) exit 1
     if (query=="active_alias" || query=="aliases") inspect_aliases()
     else if (query=="routes") inspect_routes()
+    else if (query=="hosts") inspect_hosts()
+    else if (query=="logs") inspect_logs()
     else if (query=="CGI") inspect_fcgi()
     else if (query=="methods") inspect_methods()
     else fail()

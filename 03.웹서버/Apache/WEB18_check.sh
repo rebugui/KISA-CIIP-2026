@@ -80,6 +80,10 @@ if [[ -n "${CIIP_APACHE_DAV_HOST:-}" && -n "${CIIP_APACHE_DAV_PATH:-}" ]] &&
     fi
 fi
 
+if [[ "$result" == GOOD ]] && apache_other_instance; then
+    result="MANUAL" status="수동진단"
+    summary="실행 중이거나 구성된 다른 Apache 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_APACHE_CONFIG로 지정해 점검하세요."
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "Apache module inventory and local HTTP OPTIONS" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

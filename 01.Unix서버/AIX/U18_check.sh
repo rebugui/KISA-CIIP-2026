@@ -45,20 +45,20 @@ diagnose() {
     local status="수동진단"
     local inspection_summary="/etc/security/passwd의 소유자와 권한을 확인할 수 없습니다."
     local command_result="저장소 경로·파일 유형 또는 소유자와 권한 조회 결과를 확인할 수 없습니다."
-    local command_executed="LC_ALL=C ls -ldn (패스워드 저장소)"
+    local command_executed="LC_ALL=C ls -eldn (패스워드 저장소)"
 
     if [[ -f "$target_file" && ! -L "$target_file" ]]; then
-        if metadata=$(LC_ALL=C ls -ldn "$target_file" 2>/dev/null); then
+        if metadata=$(LC_ALL=C ls -eldn "$target_file" 2>/dev/null); then
             read -r access links owner rest <<< "$metadata"
         fi
         if [[ "$owner" =~ ^[0-9]+$ &&
-              "$access" =~ ^[-d][r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]([+@.])?$ ]]; then
+              "$access" =~ ^[-d][r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]([+@.-])?$ ]]; then
             command_result="${target_file} 소유자 UID ${owner}, 권한 ${access}"
             if [[ "$owner" != 0 || "${access:2:8}" != '--------' ]]; then
                 diagnosis_result="VULNERABLE"
                 status="취약"
                 inspection_summary="/etc/security/passwd 소유자가 root가 아니거나 0400의 허용 비트를 벗어났습니다."
-            elif (( ${#access} > 10 )); then
+            elif (( ${#access} > 10 )) && [[ "${access:10}" != - ]]; then
                 inspection_summary="확장 접근 제어 표시가 있습니다. 유효 권한이 root 읽기 범위에 있는지 확인하세요."
             else
                 diagnosis_result="GOOD"

@@ -93,6 +93,8 @@ diagnose() {
         if [[ ! -f "$login" || ! -r "$login" ]] || ! retries=$(read_login_setting "$login" RETRIES); then
             usable=false
         else
+            # 5.8 이하는 미설정을 제품 기본값으로 인정하지 않는다(가이드: 미설정은 취약).
+            if [[ "$legacy" == true && -z "$retries" ]]; then retries=0; fi
             retries=${retries:-5}
         fi
         if [[ "$legacy" == true ]]; then
@@ -130,6 +132,11 @@ diagnose() {
         fi
     fi
 
+    if [[ "$result" == GOOD && -n "${CIIP_SOLARIS_LOGIN_DEFAULTS_FILE:-}${CIIP_SOLARIS_SECURITY_POLICY_FILE:-}${CIIP_SOLARIS_USER_ATTR_FILE:-}" ]]; then
+        result="MANUAL"
+        status="수동진단"
+        summary="환경변수로 지정한 대체 파일을 읽었습니다($login, $policy). 실제 시스템 설정을 확인하세요."
+    fi
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         evidence="$source 조회에서 계정 잠금 여부·실패 횟수의 유효값을 확보하지 못했습니다."
     fi

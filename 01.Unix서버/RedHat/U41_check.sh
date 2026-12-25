@@ -45,9 +45,13 @@ diagnose() {
     local command_result="" command_executed="서비스 상태·프로세스 이름·mountinfo·fstab 조회"
     local active=0 enabled=0 schedules=0 mount_count="" process_file process_name
 
-    if systemctl is-active --quiet autofs.service amd.service automountd.service 2>/dev/null; then
-        active=1
-    fi
+    local state_rc=0 state_unknown=0
+    systemctl is-active --quiet autofs.service amd.service automountd.service 2>/dev/null || state_rc=$?
+    case "$state_rc" in
+        0) active=1 ;;
+        3|4|127) ;;
+        *) if [[ ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then state_unknown=1; fi ;;
+    esac
     if systemctl is-enabled --quiet autofs.service amd.service automountd.service 2>/dev/null; then
         enabled=1
     fi
@@ -63,13 +67,13 @@ diagnose() {
         $4 ~ /(^|,)x-systemd[.]automount(,|$)/ || $3 == "autofs" { n++ }
         END { print n+0 }
     ' /etc/fstab 2>/dev/null)" || schedules=""
-    mount_count="$(awk '/ - autofs / { n++ } END { print n+0 }' /proc/self/mountinfo 2>/dev/null)" || mount_count=""
+    mount_count="$(awk '/ - autofs / && $5 != "/proc/sys/fs/binfmt_misc" { n++ } END { print n+0 }' /proc/self/mountinfo 2>/dev/null)" || mount_count=""
     command_result="자동 마운트 데몬 실행 근거 ${active}, 기동 등록 근거 ${enabled}, fstab 설정 ${schedules:-조회 불가}건, autofs 마운트 ${mount_count:-조회 불가}건"
     if (( active > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="자동 마운트 데몬이 실행 중입니다."
-    elif [[ -r /proc/self/comm && "$enabled" == 0 && "$schedules" == 0 && "$mount_count" == 0 ]]; then
+    elif [[ "$state_unknown" == 0 && -r /proc/self/comm && "$enabled" == 0 && "$schedules" == 0 && "$mount_count" == 0 ]]; then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="확인한 호스트 범위에서 자동 마운트 데몬이나 활성 마운트를 찾지 못했습니다."

@@ -19,6 +19,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
+source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 
 ITEM_ID="WEB-16"
@@ -42,6 +43,10 @@ if scan="$(web_headers "$@" 2>/dev/null)"; then
         GOOD) status="양호"; summary="제공된 정상 및 오류 헤더에서 버전이나 운영체제 정보가 보이지 않습니다." ;;
         VULNERABLE) status="취약"; summary="응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다." ;;
     esac
+fi
+if [[ "$result" == GOOD ]] && apache_other_hosts "" "$#"; then
+    result="MANUAL" status="수동진단"
+    summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "saved HTTP response header review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

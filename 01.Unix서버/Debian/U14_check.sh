@@ -72,7 +72,7 @@ diagnose() {
             local index
             # A lone entry is still first. In a longer PATH, skip only the trailing entry.
             for ((index=0; index == 0 || index < ${#path_entries[@]}-2; index++)); do
-                if [[ -z "${path_entries[index]}" || "${path_entries[index]}" == "." ]]; then
+                if [[ -z "${path_entries[index]}" || "${path_entries[index]}" =~ ^\.(/+\.?)*$ ]]; then
                     path_has_dot=true
                     path_issues="PATH 앞 또는 중간에 현재 디렉터리 요소 존재"
                     break
@@ -128,6 +128,12 @@ diagnose() {
         inspection_summary="root PATH에 현재 디렉토리(.) 포함: ${path_issues%, }"
         command_result="세션 PATH 판정 근거: ${path_issues%, } | 참고(판정 제외): ${root_home_perms}"
         command_executed="점검 시작 시 받은 root 세션 PATH의 앞·중간 항목 검사 (환경 설정 파일 미확인); 참고용으로 /root와 PATH 디렉터리 권한 조회"
+    elif [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="sudo로 실행되어 확인한 PATH가 root 로그인 PATH와 다를 수 있습니다. root 로그인 환경의 PATH를 확인하세요. su - 로 root 로그인 셸에서 다시 실행하세요."
+        command_result="세션 PATH 판정 근거: sudo 실행 환경 PATH | 참고(판정 제외): ${root_home_perms}"
+        command_executed="점검 시작 시 받은 sudo 세션 PATH 검사; 참고용으로 /root와 PATH 디렉터리 권한 조회"
     else
         diagnosis_result="GOOD"
         status="양호"

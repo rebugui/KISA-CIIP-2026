@@ -13,6 +13,8 @@ source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 # Inspect explicitly selected protected paths without reading their contents.
 
+source "$SCRIPT_DIR/lib/jeus.sh" || exit 1
+
 diagnose_web_config_permissions() {
     local approved_uid="$1" approved_gid="$2"
     shift 2
@@ -52,6 +54,8 @@ diagnose_web_config_permissions() {
             fi
         fi
     done
+
+    if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
 
     evidence="점검 경로 ${checked}개, 기타 사용자 권한 부여 ${exposed}개, 추가 확인 ${unresolved}개"
     if (( exposed )); then

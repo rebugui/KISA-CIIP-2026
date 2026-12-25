@@ -137,6 +137,20 @@ diagnose() {
     fi
 
     # 최종 판정
+    # 11.v3의 AUTH_MAXTRIES가 기준 밖이면 다른 값으로 양호를 내지 않는다.
+    local auth_maxtries=""
+    if [ -f /etc/default/security ]; then
+        auth_maxtries=$(awk -F= '/^[[:space:]]*AUTH_MAXTRIES[[:space:]]*=/ { v=$2; sub(/#.*/, "", v); gsub(/[[:space:]]/, "", v); last=v } END { print last }' /etc/default/security 2>/dev/null || true)
+    fi
+    if [[ "$auth_maxtries" =~ ^[0-9]+$ ]] && { [ "$auth_maxtries" -lt 1 ] || [ "$auth_maxtries" -gt 10 ]; }; then
+        is_secure=false
+        config_details="${config_details:+${config_details}, }AUTH_MAXTRIES=${auth_maxtries} (기준 밖)"
+    elif [[ "$auth_maxtries" =~ ^[0-9]+$ ]] && [ -z "${config_details:-}" ]; then
+        # 다른 잠금 설정이 없으면 11.v3의 AUTH_MAXTRIES 값으로 판정한다.
+        is_secure=true
+        config_details="AUTH_MAXTRIES=${auth_maxtries}"
+    fi
+
     if [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"
@@ -152,6 +166,12 @@ diagnose() {
   # echo "판정: ${diagnosis_result}" >&2
   # echo "설명: ${inspection_summary}" >&2
     echo "" >&2
+
+    if [ -e /etc/default/security ] && [ ! -r /etc/default/security ] && [ "$is_secure" != true ] && [ -z "${config_details:-}" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="/etc/default/security를 읽을 수 없어 계정 잠금 임계값을 확인하지 못함"
+    fi
 
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
     # Run-all 모드 확인

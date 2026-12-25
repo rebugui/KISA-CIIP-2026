@@ -1,6 +1,7 @@
 # Extract named WebtoB 5 sections without evaluating any configuration text.
 function invalid() { failed=1; exit 1 }
-function finish_entry() { if (section && !entry) invalid() }
+# Sections whose entries are all commented out are valid; NODE and VHOST must not be empty.
+function finish_entry() { if ((section=="NODE" || section=="VHOST") && !entry) invalid() }
 function token(value, quoted,   upper) {
     if (value ~ /[[:cntrl:]]/ || (!quoted && toupper(value)=="*INCLUDE")) invalid()
     if (await_value) {
@@ -16,7 +17,7 @@ function token(value, quoted,   upper) {
         key=toupper(pending); pending=""; await_value=1; return
     }
     if (pending) {
-        entry=pending; pending=""
+        entry=pending; pending=""; entries++
         if (!section || (section=="NODE" && node_names[entry]++)) invalid()
         if (!section_filter || section==section_filter) print section,entry,"@",""
     }
@@ -51,6 +52,6 @@ BEGIN { OFS="\t"; n=split(keys,items,","); for (i=1;i<=n;i++) wanted[items[i]]=1
 }
 END {
     if (failed || await_value || quote || !section) exit 1
-    if (pending) { entry=pending; if (section=="NODE" && node_names[entry]++) exit 1; if (!section_filter || section==section_filter) print section,entry,"@","" }
-    if (!entry) exit 1
+    if (pending) { entry=pending; entries++; if (section=="NODE" && node_names[entry]++) exit 1; if (!section_filter || section==section_filter) print section,entry,"@","" }
+    if (!entries || ((section=="NODE" || section=="VHOST") && !entry)) exit 1
 }

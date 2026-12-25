@@ -62,7 +62,9 @@ vendor_error_case() {
     fi
     vendor_error_text "$input" 0 "$dir/body" || return 1
     found=$(LC_ALL=C awk -v mode=leak -f "$parser" "$dir/body") || return 1
-    if [[ "$found" == yes || "$is_default" == 1 ]]; then printf 'bad\n'; return; fi
+    if [[ "$found" == yes ]]; then printf 'bad\n'; return; fi
+    # A default page without any disclosure is not a violation by the label alone.
+    [[ "$is_default" != 1 ]] || return 1
     [[ "$found" == no && "$unresolved" == 0 ]] || return 1
     web_snapshot "$approved" "$dir/template" &&
         vendor_error_text "$dir/template" 1 "$dir/approved" &&

@@ -99,7 +99,7 @@ audit_unix_ftp_transport() {
         fi
     fi
 
-    if [[ "$diagnosis_result" != GOOD ]] || (( configs > 0 )); then
+    if [[ "$diagnosis_result" != GOOD ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="실제 FTP 서비스가 계정 유형별 평문 로그인과 평문 데이터 전송을 차단하는지 확인하세요."

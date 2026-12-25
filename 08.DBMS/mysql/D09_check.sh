@@ -40,7 +40,6 @@ WITH account_policy AS (
                '$.Password_locking.password_lock_time_days')), '0') AS lock_days
     FROM mysql.user
     WHERE account_locked = 'N'
-      AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
 ), classified AS (
     SELECT CASE
         WHEN plugin NOT IN ('caching_sha2_password','sha256_password','mysql_native_password')

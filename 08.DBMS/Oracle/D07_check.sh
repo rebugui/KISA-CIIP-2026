@@ -57,6 +57,10 @@ collect_dbms_processes() {
     done
 }
 
+dbms_process_view_restricted() {
+    [[ "$OSTYPE" == linux* ]] && (( EUID != 0 )) && [[ -e /proc/self/status && ! -r /proc/1/status ]]
+}
+
 diagnose_dbms_service_account() {
     local platform="$1"
     shift
@@ -79,11 +83,13 @@ diagnose_dbms_service_account() {
     fi
     processes="$(LC_ALL=C awk '{print $1, $2, tolower($3), $4}' <<<"$processes")"
     if [[ -n "$processes" ]]; then
+        local listener_root=0
         while read -r uid state command pid; do
             [[ "$state" == [ZXx]* ]] && continue
             command="${command##*/}"
             if [[ "$command" == tnslsnr ]]; then
                 evidence+="공용 리스너 tnslsnr: effective UID ${uid} (SID 소속 미확인)"$'\n'
+                [[ "$uid" != 0 ]] || listener_root=1
                 continue
             fi
             for daemon in "$@"; do
@@ -117,6 +123,10 @@ diagnose_dbms_service_account() {
             result="VULNERABLE"
             status="취약"
             summary="현재 프로세스 범위에 유효 UID가 0인 ${platform} 데몬이 있습니다."
+        elif (( listener_root )); then
+            summary="root로 실행 중인 tnslsnr가 있습니다. 대상 DB의 리스너인지 확인하세요."
+        elif (( observed && ! unresolved )) && dbms_process_view_restricted; then
+            summary="다른 계정의 프로세스를 볼 수 없는 /proc 환경입니다. 전체 프로세스를 볼 수 있는 권한으로 다시 확인하세요."
         elif (( observed && ! unresolved )) && [[ -z "$required" || "$required_observed" == 1 ]]; then
             result="GOOD"
             status="양호"

@@ -32,6 +32,11 @@ audit_unix_nfs_access() {
     for file in "${policy_files[@]}"; do
         [[ -e "$file" || -L "$file" ]] || continue
         audit_unix_root_file "$file" 0644
+        # 권한이 0644 이내이면 소유자만으로 취약 처리하지 않고 확인 대상으로 남긴다.
+        if [[ "$diagnosis_result" == VULNERABLE && "$command_result" =~ 권한\ ([0-7]{4}), ]] &&
+           (( (8#${BASH_REMATCH[1]} & ~8#0644) == 0 )); then
+            diagnosis_result="MANUAL"
+        fi
         case "$diagnosis_result" in
             VULNERABLE) violations=$((violations + 1)) ;;
             MANUAL) unknown=$((unknown + 1)) ;;
@@ -109,6 +114,9 @@ GUIDELINE_REMEDIATION="NFS 서비스를 사용하지 않는 경우 서비스 중
 diagnose() {
     local status="" inspection_summary="" command_result="" command_executed=""
     audit_unix_nfs_access Solaris /etc/dfs/dfstab /etc/dfs/sharetab
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state Solaris nfs /etc
+    apply_unix_service_state NFS
 
     save_dual_result \
         "${ITEM_ID}" \

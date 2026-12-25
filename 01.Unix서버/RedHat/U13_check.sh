@@ -38,6 +38,22 @@ diagnose() {
     local status="수동진단" inspection_summary="" command_result="" command_executed=""
     audit_linux_password_algorithms "/etc/pam.d/system-auth"
 
+    if [[ "$diagnosis_result" == GOOD ]]; then
+        local inline_weak=""
+        if ! inline_weak="$(awk -F: '
+            !/^[#+-]/ && ($2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/)) { printf "%s ", $1 }
+        ' /etc/passwd 2>/dev/null)"; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="/etc/passwd의 비밀번호 필드를 확인하지 못함"
+        elif [[ -n "$inline_weak" ]]; then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="/etc/passwd에 취약한 알고리즘의 해시가 저장된 계정: ${inline_weak% }"
+            command_result+=" / ${inspection_summary}"
+        fi
+    fi
+
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
         "${inspection_summary}" "${command_result}" "${command_executed}" \

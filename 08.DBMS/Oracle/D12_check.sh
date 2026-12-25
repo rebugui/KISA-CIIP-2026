@@ -45,8 +45,13 @@ diagnose() {
             evidence="실행 중인 리스너 주 버전: ${major}"
             case "$security" in
                 OFF)
-                    result="VULNERABLE" status="취약"
-                    summary="실행 중인 리스너의 관리 인증이 꺼져 있습니다."
+                    if (( major >= 12 )); then
+                        result="N/A" status="N/A"
+                        summary="Oracle 12c 이상은 리스너 비밀번호 기능을 지원하지 않습니다. 참고: 로컬 OS 인증이 꺼져 있습니다(OFF)."
+                    else
+                        result="VULNERABLE" status="취약"
+                        summary="실행 중인 리스너의 관리 인증이 꺼져 있습니다."
+                    fi
                     ;;
                 "ON: Local OS Authentication")
                     if (( major >= 12 )); then

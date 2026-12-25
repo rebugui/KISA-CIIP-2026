@@ -110,7 +110,8 @@ diagnose() {
         if [[ -f "$index" && ! -L "$index" && -r "$index" ]]; then
             if { [[ -r "$template" ]] && grep -Fq '<title>Apache2 Debian Default Page: It works</title>' "$template" &&
                 cmp -s "$index" "$template"; } ||
-                { grep -Fq '<title>It works! Apache httpd</title>' "$index" && grep -Fq '<p>It works!</p>' "$index"; }; then
+                { grep -Fq '<title>It works! Apache httpd</title>' "$index" && grep -Fq '<p>It works!</p>' "$index"; } ||
+                [[ "$(tr -d ' \t\r\n' < "$index")" == '<html><body><h1>Itworks!</h1></body></html>' ]]; then
                 default_pages=$((default_pages+1))
             fi
         fi

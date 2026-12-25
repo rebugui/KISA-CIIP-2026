@@ -140,7 +140,7 @@ GUIDELINE_REMEDIATION="디렉터리 내 로그 파일 소유자 및 권한 변�
 
 diagnose() {
     local status inspection_summary command_result command_executed
-    audit_unix_log_permissions "/var/log" "/var/adm/messages"
+    audit_unix_log_permissions "/var/log" "/var/adm/messages" /var/adm/*.log /var/adm/syslog /var/adm/sulog
 
     save_dual_result \
         "${ITEM_ID}" \

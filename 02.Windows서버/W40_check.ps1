@@ -38,66 +38,68 @@ Write-Host ""
 try {
     # Get audit policy using auditpol command
     $auditOutput = auditpol /get /category:* /r 2>&1
+    $exitCode = $LASTEXITCODE
     $out = $auditOutput | Out-String
 
     # Parse the CSV output
-    $auditPolicy = $auditOutput | ConvertFrom-Csv -Delimiter ',' -Header 'Subcategory','Setting','InclusionSetting'
-    $out += "`n총 $($auditPolicy.Count)개의 감사 정책 확인됨`n"
+    $auditPolicy = @($auditOutput | ConvertFrom-Csv -Delimiter ',' -Header 'MachineName','PolicyTarget','Subcategory','Guid','Setting','ExclusionSetting')
 
-    if ($auditPolicy) {
-        # Critical audit categories to check (Korean and English)
-        $criticalAudits = @(
-            '로그온',
-            'Logon',
-            '계정 관리',
-            'Account Management',
-            '정책 변경',
-            'Policy Change',
-            '권한 사용',
-            'Privilege Use'
-        )
+    # 가이드 권고 기준. 하위 범주는 표시 언어와 무관한 GUID(0CCE92xx)로 대응한다.
+    $criteria = @(
+        @{ Name = '계정 관리'; Ids = '3[5-9A]'; Success = $false }
+        @{ Name = '계정 로그온 이벤트'; Ids = '3F|4[0-2]'; Success = $true }
+        @{ Name = '권한 사용'; Ids = '2[89A]'; Success = $true }
+        @{ Name = '디렉터리 서비스 액세스'; Ids = '3[B-E]'; Success = $false }
+        @{ Name = '로그온 이벤트'; Ids = '1[5-9A-C]|4[379]'; Success = $true }
+        @{ Name = '정책 변경'; Ids = '2F|3[0-4]'; Success = $true }
+    )
 
-        $allConfigured = $true
-        $unconfiguredItems = @()
-
-        # Check each critical audit
-        foreach ($auditKeyword in $criticalAudits) {
-            $found = $auditPolicy | Where-Object {
-                $_.Subcategory -like "*$auditKeyword*" -and $_.Setting -ne '없음' -and $_.Setting -ne 'No Auditing'
-            }
-
-            if (-not $found) {
-                $allConfigured = $false
-                $unconfiguredItems += $auditKeyword
-            }
+    $unmet = @()
+    $review = @()
+    $matched = 0
+    $out += "`n주요 감사 정책 상태:`n"
+    foreach ($item in $criteria) {
+        $pattern = "^\{?0CCE92($($item.Ids))-69AE-11D9-BED3-505054503030\}?$"
+        $rows = @($auditPolicy | Where-Object { $_.Guid -match $pattern })
+        $matched += $rows.Count
+        $required = if ($item.Success) { '성공 및 실패' } else { '실패' }
+        foreach ($row in $rows) {
+            $out += "  - [$($item.Name), 권고: $required] $($row.Subcategory): $($row.Setting)`n"
         }
-
-        # Add detailed status to output
-        $out += "주요 감사 정책 상태:`n"
-        foreach ($auditKeyword in $criticalAudits) {
-            $matching = $auditPolicy | Where-Object { $_.Subcategory -like "*$auditKeyword*" }
-            if ($matching) {
-                foreach ($match in $matching) {
-                    $out += "  - $($match.Subcategory): $($match.Setting)`n"
-                }
-            }
+        $unknownRows = @($rows | Where-Object {
+            $_.Setting -notmatch '성공|실패|Success|Failure' -and
+            $_.Setting -notin '없음','감사 안 함','감사 없음','No Auditing'
+        })
+        $types = @('실패|Failure')
+        if ($item.Success) { $types += '성공|Success' }
+        $missing = $false
+        $partial = $false
+        foreach ($type in $types) {
+            $hit = @($rows | Where-Object { $_.Setting -match $type }).Count
+            if (-not $hit -and -not $unknownRows.Count) { $missing = $true }
+            elseif ($hit -ne $rows.Count) { $partial = $true }
         }
+        if (-not $rows.Count -or $unknownRows.Count) { $review += $item.Name }
+        elseif ($missing) { $unmet += $item.Name }
+        elseif ($partial) { $review += $item.Name }
+    }
 
-        if ($allConfigured) {
-            $finalResult = "GOOD"
-            $summary = "감사 정책 권고 기준에 따라 감사 설정이 됨"
-            $status = "양호"
-        } else {
-            $missing = $unconfiguredItems -join ', '
-            $finalResult = "VULNERABLE"
-            $summary = "감사 정책 권고 기준에 따라 감사 설정이 되어 있지 않음 (미설정 항목: $missing)"
-            $status = "취약"
-        }
-    } else {
-        $out = "감사 정책을 확인할 수 없음"
+    if ($exitCode -or -not $matched) {
         $finalResult = "MANUAL"
         $summary = "진단 실패: 수동으로 감사 정책 확인 필요"
         $status = "수동진단"
+    } elseif ($unmet.Count) {
+        $finalResult = "VULNERABLE"
+        $summary = "감사 정책 권고 기준에 따라 감사 설정이 되어 있지 않음 (미충족 항목: $($unmet -join ', '))"
+        $status = "취약"
+    } elseif ($review.Count) {
+        $finalResult = "MANUAL"
+        $summary = "일부 하위 범주의 감사 설정을 권고 기준과 대조하세요. ($($review -join ', '))"
+        $status = "수동진단"
+    } else {
+        $finalResult = "GOOD"
+        $summary = "감사 정책 권고 기준에 따라 감사 설정이 됨"
+        $status = "양호"
     }
 } catch {
     $finalResult = "MANUAL"

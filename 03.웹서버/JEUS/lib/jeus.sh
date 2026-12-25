@@ -18,10 +18,11 @@ jeus_accounts() (
             n=split(setting,a,":"); alg=toupper(a[1])
             if (alg ~ /^S?SHA-[0-9]+$/) sub(/-/,"",alg)
             if (n!=6 || a[2]<1) return "UNKNOWN"
-            if (alg ~ /^(BASE64|MD5|SMD5|SHA1|SSHA1|DES|DESEDE)$/) return "WEAK"
+            if (alg ~ /^(BASE64|MD5|SMD5)$/) return "WEAK"
+            if (alg ~ /^(SHA1|SSHA1|DES|DESEDE)$/) return "UNKNOWN"
             if (a[4]!="true" || a[5]!="true" || a[6]!="true" || a[2]%4 || a[3]>2) return "UNKNOWN"
             size=a[2]/4*3-a[3]
-            if (alg=="SHA") return size==20?"WEAK":"UNKNOWN"
+            if (alg=="SHA") return "UNKNOWN"
             if (alg !~ /^S?SHA(256|384|512)$/) return "UNKNOWN"
             width=substr(alg,length(alg)-2)/8
             return ((alg ~ /^SSHA/ && size>width) || (alg !~ /^SSHA/ && size==width)) ? "STRONG" : "UNKNOWN"
@@ -31,11 +32,14 @@ jeus_accounts() (
             accounts[$1]=$2; next
         }
         { sub(/\r$/,""); if (!($0 in accounts) || seen[$0]++) invalid=1
-          count++; if (control=="names") weak+=(tolower($0) ~ /^(administrator|admin|root|jeus|manager|superuser)([_.-]?[0-9]+)?$/)
+          count++; if (control=="names") {
+              listed=(tolower($0) ~ /^(administrator|admin|root|jeus|manager|superuser|test)([_.-]?[0-9]+)?$/)
+              weak+=listed; unsure+=(!listed && tolower($0) ~ /(^|[_.-])(administrator|admin|root|jeus|manager|superuser)|(administrator|admin|root|jeus|manager|superuser)([_.-]?[0-9]+)?($|[_.-])/)
+          }
           else { state=classify(accounts[$0]); weak+=(state=="WEAK"); strong+=(state=="STRONG"); unknown+=(state=="UNKNOWN") } }
         END {
             if (!count || invalid) { print fallback; exit }
-            verdict=weak?"VULNERABLE":(unknown?"MANUAL":"GOOD")
+            verdict=weak?"VULNERABLE":((unknown || unsure)?"MANUAL":"GOOD")
             if (control=="names") print verdict,count,weak+0; else print verdict,strong+0,weak+0,unknown+0
         }' "$tmp/accounts" "$tmp/approved"
 )
@@ -57,10 +61,10 @@ jeus_mappings() (
     tmp=$(mktemp -d) || return 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     if ! web_snapshot "$policy" "$tmp/policy" ||
-       ! awk -F '\t' 'NF!=2 || $1=="" || seen[$0]++ {exit 1}' "$tmp/policy"; then echo "MANUAL 0 0 0 1"; return; fi
+       ! awk -F '\t' '{sub(/\r$/,"")} NF!=2 || $1=="" || seen[$0]++ {exit 1}' "$tmp/policy"; then echo "MANUAL 0 0 0 1"; return; fi
     for file in "$@"; do
         if jeus_facts mappings "$file" > "$tmp/records"; then
-            metrics=$(awk 'FILENAME==ARGV[1] {allow[$0]=1; next}
+            metrics=$(awk 'FILENAME==ARGV[1] {sub(/\r$/,""); allow[$0]=1; next}
                 !seen[$0]++ {n++; if (!($0 in allow)) unmatched++}
                 END {print n+0,unmatched+0}' "$tmp/policy" "$tmp/records")
             read -r count unmatched <<< "$metrics"
@@ -110,26 +114,52 @@ jeus_aliases() (
     printf '%s %d %d %d %d %d %d\n' "$verdict" "$checked" "$enabled" "$partial" "$roots" "$links" "$unavailable"
 )
 
+# Fallback without a parser: a readable regular file holding a data source outside XML comments.
+jeus_holds_data_source() {
+    [[ -f "$1" && ! -L "$1" && -r "$1" ]] || return 1
+    LC_ALL=C awk '
+        {
+            line=$0
+            while (line != "") {
+                at=index(line, comment ? "-->" : "<!--")
+                if (!comment) text=text (at ? substr(line,1,at-1) : line)
+                if (!at) break
+                line=substr(line, at+(comment ? 3 : 4)); comment=!comment
+            }
+            text=text "\n"
+        }
+        END { exit text !~ /<([A-Za-z0-9_-]+:)?data-source([[:space:]\/>]|$)/ }
+    ' "$1"
+}
+
 jeus_datasources() (
     local policy="$1" file expected=domain perms exposed=0 checked=0 excess=0 incomplete=0
-    local tmp metrics missing unapproved count approved=1 verdict=MANUAL
+    local tmp metrics missing unapproved count approved=1 verdict=MANUAL sources=0 root
     shift
     tmp=$(mktemp -d) || return 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     : > "$tmp/domain"
-    if ! web_snapshot "$policy" "$tmp/policy" || ! awk '!NF || /^[[:space:]]|[[:space:]]$/ {exit 1}' "$tmp/policy"; then
+    if ! web_snapshot "$policy" "$tmp/policy" || ! awk '{sub(/\r$/,"")} !NF || /^[[:space:]]|[[:space:]]$/ {exit 1}' "$tmp/policy"; then
         approved=0; incomplete=1; : > "$tmp/policy"
     fi
     for file in "$@"; do
-        if [[ "$(jeus_facts root "$file")" != "$expected" ]]; then
+        perms=$(stat -c %a -- "$file" 2>/dev/null || stat -f %Lp "$file" 2>/dev/null) || perms=""
+        root=$(jeus_facts root "$file") || root=""
+        if [[ "$root" != "$expected" ]]; then
+            # A missing or failing parser must not hide an exposed domain configuration.
+            if [[ -z "$root" && "$expected" == domain && "$perms" =~ ^[0-7]{3,4}$ ]] &&
+               (( 8#$perms & 07037 )) && jeus_holds_data_source "$file"; then exposed=$((exposed+1)); fi
             incomplete=$((incomplete+1)); expected=jeus-web-dd; continue
         fi
-        perms=$(stat -c %a -- "$file" 2>/dev/null || stat -f %Lp "$file" 2>/dev/null) || perms=""
         if [[ ! "$perms" =~ ^[0-7]{3,4}$ ]]; then incomplete=$((incomplete+1)); expected=jeus-web-dd; continue; fi
-        if [[ "$expected" == domain ]] && (( 8#$perms & 07177 )); then exposed=$((exposed+1)); fi
-        if ! jeus_facts data "$file" > "$tmp/facts"; then incomplete=$((incomplete+1)); expected=jeus-web-dd; continue; fi
+        if ! jeus_facts data "$file" > "$tmp/facts"; then
+            # An unreadable domain configuration may hold data sources.
+            if [[ "$expected" == domain ]] && (( 8#$perms & 07037 )) &&
+                jeus_holds_data_source "$file"; then exposed=$((exposed+1)); fi
+            incomplete=$((incomplete+1)); expected=jeus-web-dd; continue
+        fi
         if metrics=$(LC_ALL=C awk -F '\t' -v kind="$expected" -v approved="$approved" '
-            FILENAME==ARGV[1] { allow[$0]=1; next }
+            FILENAME==ARGV[1] { sub(/\r$/,""); allow[$0]=1; next }
             FILENAME==ARGV[2] { domain[$0]=1; next }
             $1=="P" { partial=1 }
             $1=="D" { if (kind=="domain" && $2 in records) invalid=1; records[$2]=1 }
@@ -142,13 +172,48 @@ jeus_datasources() (
                 print partial+0,excess+0,n+0
             }' "$tmp/policy" "$tmp/domain" "$tmp/facts"); then
             read -r missing unapproved count <<< "$metrics"
+            sources=$((sources+count))
             incomplete=$((incomplete+missing)); checked=$((checked+1-missing)); excess=$((excess+unapproved))
-            if [[ "$expected" == domain ]]; then awk -F '\t' '$1=="D" {print $2}' "$tmp/facts" > "$tmp/domain"
-            elif ((count && (8#$perms & 07177))); then exposed=$((exposed+1)); fi
+            local holds=$count
+            if [[ "$expected" == domain ]]; then holds=$((count+missing)); fi
+            if ((holds && (8#$perms & 07037))); then exposed=$((exposed+1))
+            elif ((holds && (8#$perms & 0140))); then incomplete=$((incomplete+1)); fi
+            if [[ "$expected" == domain ]]; then awk -F '\t' '$1=="D" {print $2}' "$tmp/facts" > "$tmp/domain"; fi
         else incomplete=$((incomplete+1)); fi
         expected=jeus-web-dd
     done
     if ((exposed || excess)); then verdict=VULNERABLE
-    elif ((checked && !incomplete)); then verdict=GOOD; fi
+    elif ((checked && sources && !incomplete)); then verdict=GOOD; fi
     printf '%s %d %d %d %d\n' "$verdict" "$checked" "$exposed" "$excess" "$incomplete"
 )
+
+# Existence checks only, beside the reviewed domain files and log directories.
+web_main_config_missing() {
+    local path accounts other found
+    for path in "$@"; do
+        [[ "${path##*/}" == domain.xml ]] || continue
+        accounts="${path%/*}/security"
+        for other in "$accounts/accounts.xml" "$accounts"/*/accounts.xml; do
+            [[ -e "$other" ]] || continue
+            found=0
+            for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
+            (( found )) || return 0
+        done
+    done
+    return 1
+}
+
+web_log_other_targets() {
+    local directory other path known
+    for directory in "$@"; do
+        directory="${directory%/}"
+        [[ "$directory" == */servers/*/logs ]] || continue
+        for other in "${directory%/*/logs}"/*/logs; do
+            [[ -d "$other" ]] || continue
+            known=0
+            for path in "$@"; do [[ "$path" -ef "$other" ]] && known=1; done
+            (( known )) || return 0
+        done
+    done
+    return 1
+}

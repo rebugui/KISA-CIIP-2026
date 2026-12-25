@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-06"
 ITEM_NAME="사용자 계정 su 기능 제한"
@@ -66,7 +67,8 @@ diagnose() {
             if [[ "$rule" =~ (^|[[:space:]])group=([^[:space:]]+) ]]; then
                 group="${BASH_REMATCH[2]}"
             fi
-            if getent group "$group" >/dev/null 2>&1; then
+            if getent group "$group" >/dev/null 2>&1 ||
+               { [[ ! "$rule" =~ (^|[[:space:]])group= ]] && getent group 0 >/dev/null 2>&1; }; then
                 is_secure=true
                 check_type="PAM"
                 break
@@ -106,7 +108,7 @@ diagnose() {
     command_result="[File: $pam_file]${newline}$(grep "pam_wheel.so" "$pam_file" 2>/dev/null || echo "[pam_wheel.so not configured]")${newline}${newline}${su_perm_output}${newline}${newline}${wheel_group_output}"
     command_executed="grep pam_wheel.so $pam_file; ls -l $su_bin; getent group wheel"
 
-    local interactive_accounts
+    local interactive_accounts external_accounts=""
     interactive_accounts="$(awk -F: '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid=1; next }
         $1 == "root" && $3+0 == 0 { root++; next }
@@ -129,6 +131,23 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="su 실행 파일의 소유자와 실행 권한을 가진 그룹의 승인 범위를 확인하세요."
+    elif [[ "$interactive_accounts" == 0 && "${CIIP_UNIX_SU_ROOT_ONLY:-}" == 1 ]] &&
+        ciip_external_account_source passwd; then
+        external_accounts="$(ciip_account_list passwd /etc/passwd | awk -F: '
+            NF == 7 && $1 != "" && !($1 == "root" && $3+0 == 0) && $7 !~ /(^|\/)(nologin|false|sync|shutdown|halt)$/ { count++ }
+            END { print count+0 }
+        ')" || external_accounts=0
+        command_executed+="; getent passwd"
+        command_result+="${newline}[담당자 값 불일치] CIIP_UNIX_SU_ROOT_ONLY=1, 외부 계정 저장소 사용(또는 확인 불가), getent로 확인한 외부 대화형 계정 ${external_accounts}개"
+        if (( external_accounts > 0 )); then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="root 전용 환경으로 지정했지만 외부 계정 저장소에서 일반 사용자 계정이 확인되었고 su 명령어 사용 제한이 없습니다."
+        else
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="root 전용 환경으로 지정했지만 외부 계정 저장소의 일반 사용자 유무를 확인할 수 없습니다. 외부 계정을 직접 확인하세요."
+        fi
     elif [[ "$interactive_accounts" == 0 && "${CIIP_UNIX_SU_ROOT_ONLY:-}" == 1 ]]; then
         diagnosis_result="GOOD"
         status="양호"

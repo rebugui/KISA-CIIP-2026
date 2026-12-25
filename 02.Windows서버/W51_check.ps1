@@ -45,9 +45,10 @@ foreach ($name in 'RestrictAnonymous', 'RestrictAnonymousSAM') {
             throw 'DWORD 0 또는 1인지 확인 필요'
         }
         $evidence += "$name=$value"
-        if ($value -eq 0) { $disabled = $true }
+        # 판단기준의 정책은 RestrictAnonymous이며 SAM 값은 참고로만 기록한다.
+        if ($value -eq 0 -and $name -eq 'RestrictAnonymous') { $disabled = $true }
     } catch {
-        $unknown = $true
+        if ($name -eq 'RestrictAnonymous') { $unknown = $true }
         $evidence += "$name 확인 필요: $_"
     }
 }
@@ -55,15 +56,15 @@ $commandOutput = $evidence -join ', '
 if ($disabled) {
     $finalResult = 'VULNERABLE'
     $status = '취약'
-    $summary = '익명 열거 금지 정책 중 사용 안 함으로 설정된 항목이 있습니다.'
+    $summary = 'SAM 계정과 공유의 익명 열거 허용 안 함 정책이 사용 안 함입니다.'
 } elseif ($unknown) {
     $finalResult = 'MANUAL'
     $status = '수동진단'
-    $summary = '두 정책의 사용 여부를 모두 확인할 수 없습니다.'
+    $summary = '익명 열거 금지 정책의 사용 여부를 확인할 수 없습니다.'
 } else {
     $finalResult = 'GOOD'
     $status = '양호'
-    $summary = '두 익명 열거 금지 정책이 모두 사용으로 설정되어 있습니다.'
+    $summary = 'SAM 계정과 공유의 익명 열거 허용 안 함 정책이 사용입니다.'
 }
 
 # 2. lib를 통한 결과 저장

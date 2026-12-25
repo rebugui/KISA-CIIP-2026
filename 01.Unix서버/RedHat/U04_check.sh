@@ -42,13 +42,13 @@ diagnose() {
         NF != 7 || !$1 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ { malformed++; next }
         { total++ }
         $2 == "" { empty++; next }
-        $2 != "x" && $2 != "*" && $2 != "!" && $2 != "!!" { exposed++ }
+        $2 != "x" && $2 != "*" && $2 != "!" && $2 != "!!" && $2 !~ /^\$[0-9a-z]+\$.+\$[.\/0-9A-Za-z]+$/ { exposed++ }
         END { printf "%d:%d:%d:%d", total, empty, exposed, malformed }
     ' /etc/passwd 2>/dev/null)" &&
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local total="${BASH_REMATCH[1]}" empty="${BASH_REMATCH[2]}"
         local exposed="${BASH_REMATCH[3]}" malformed="${BASH_REMATCH[4]}"
-        command_result="계정 레코드 ${total}개, 빈 비밀번호 필드 ${empty}개, 보호 표식 외 값 ${exposed}개, 형식 오류 ${malformed}개"
+        command_result="계정 레코드 ${total}개, 빈 비밀번호 필드 ${empty}개, 보호 표식·해시 외 값 ${exposed}개, 형식 오류 ${malformed}개"
         if (( empty || exposed )) || [[ ! -f /etc/shadow ]]; then
             diagnosis_result="VULNERABLE"
             status="취약"

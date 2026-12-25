@@ -33,7 +33,7 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Win32_UserProfile, 로컬 계정 HomeDirectory 및 Get-Acl'
+$commandExecuted = 'Win32_UserProfile, 로컬 계정 HomeDirectory 및 Get-Acl, Win32_ComputerSystem.PartOfDomain'
 $paths = @()
 $unknown = @()
 $exposed = @()
@@ -70,7 +70,15 @@ foreach ($path in @($paths | Sort-Object -Unique)) {
         elseif (!$rules.Count) { $unknown += $path }
     } catch { $unknown += $path }
 }
-$commandOutput = "검사 대상: $($paths -join ', ') / Everyone 허용: $($exposed -join ', ') / 확인 필요: $($unknown -join ', ')"
+# AD 조회 없이 로컬에서 도메인 가입 여부만 확인한다.
+$domainState = '확인 실패'
+try {
+    $partOfDomain = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).PartOfDomain
+    if ($partOfDomain -is [bool]) {
+        if ($partOfDomain) { $domainState = '가입' } else { $domainState = '미가입' }
+    }
+} catch { }
+$commandOutput = "검사 대상: $($paths -join ', ') / Everyone 허용: $($exposed -join ', ') / 확인 필요: $($unknown -join ', ') / 도메인 가입: $domainState"
 if ($exposed.Count) {
     $finalResult = 'VULNERABLE'
     $status = '취약'
@@ -79,6 +87,14 @@ if ($exposed.Count) {
     $finalResult = 'MANUAL'
     $status = '수동진단'
     $summary = '계정 홈 경로와 접근 권한을 추가 확인하십시오.'
+} elseif ($domainState -eq '가입') {
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '확인한 경로에는 Everyone 허용 권한이 없으나 도메인 가입 서버입니다. 이 서버에 있는 AD 사용자 홈 폴더(homeDirectory)의 권한을 확인하십시오.'
+} elseif ($domainState -ne '미가입') {
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '도메인 가입 여부를 확인하지 못했습니다. 도메인 가입 서버라면 이 서버에 있는 AD 사용자 홈 폴더(homeDirectory)의 권한을 확인하십시오.'
 } else {
     $finalResult = 'GOOD'
     $status = '양호'

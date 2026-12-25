@@ -38,9 +38,17 @@ if (-not (Test-RunallMode)) {
 # 1. Check LimitBlankPasswordUse policy
 try {
     $path = "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa"
-    $value = (Get-ItemProperty -Path $path -ErrorAction SilentlyContinue).LimitBlankPasswordUse
+    $value = $null
+    try {
+        $value = (Get-ItemProperty -Path $path -ErrorAction Stop).LimitBlankPasswordUse
+    } catch [System.Management.Automation.ItemNotFoundException] { }
 
-    if ($value -eq 1) {
+    if ($null -eq $value) {
+        $finalResult = "MANUAL"
+        $summary = "LimitBlankPasswordUse 값이 없어 적용 중인 정책 확인 필요"
+        $status = "수동진단"
+        $commandOutput = "LimitBlankPasswordUse 값 없음"
+    } elseif ($value -eq 1) {
         $finalResult = "GOOD"
         $summary = "'콘솔 로그온 시 로컬 계정에서 빈 암호 사용 제한' 정책이 '사용'으로 설정됨"
         $status = "양호"

@@ -50,9 +50,6 @@ try {
         if ($log.MaximumSizeInBytes -lt 10MB) {
             $violations += "${logName}: 최대 로그 크기 10,240KB 미만"
         }
-        if ($log.LogMode -eq 'Circular') {
-            $violations += "${logName}: 용량 도달 시 보존 기간과 관계없이 덮어씀"
-        }
     }
 
     if ($violations.Count -gt 0) {

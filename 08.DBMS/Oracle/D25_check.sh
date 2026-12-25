@@ -37,7 +37,8 @@ WITH latest_actions AS (
 SELECT 'CIIP:D25:PATCH:SYS:' ||
        COUNT(CASE WHEN latest = 1 AND (status IS NULL OR status <> 'SUCCESS') THEN 1 END) || ':' ||
        COUNT(CASE WHEN latest = 1 AND status = 'SUCCESS' AND (action IS NULL OR action <> 'APPLY') THEN 1 END) || ':END'
-FROM latest_actions;
+FROM latest_actions
+HAVING COUNT(*) > 0;
 ORACLE_SQL
 }
 
@@ -93,7 +94,7 @@ diagnose() {
                 evidence+=" / 패치별 최신 SQL 작업의 비성공 기록 ${count}건 / 구형 증적에 적용·롤백 구분 없음"
             else
                 count=""
-                evidence+=" / SQL 패치 이력 조회 불가"
+                evidence+=" / SQL 패치 이력 조회 불가 또는 적용 기록 없음"
             fi
 
             if [[ "$approved" =~ ^[0-9]+(\.[0-9]+){4}$ ]]; then

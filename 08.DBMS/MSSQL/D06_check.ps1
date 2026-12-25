@@ -29,8 +29,7 @@ function Get-MssqlActiveLoginNames {
 IF IS_SRVROLEMEMBER('sysadmin') = 1
     SELECT name AS AccountName, COUNT_BIG(*) OVER () AS TotalAccounts
     FROM sys.server_principals
-    WHERE type IN ('S','U','G','E','X') AND is_disabled = 0
-      AND name NOT IN ('##MS_PolicyEventProcessingLogin##','##MS_PolicyTsqlExecutionLogin##');
+    WHERE type IN ('S','U','G','E','X') AND is_disabled = 0;
 "@
 
     $accounts = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)

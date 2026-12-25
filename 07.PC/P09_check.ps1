@@ -46,6 +46,7 @@ $edgePath = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
 function Get-BrowserFlag([string]$Path, [string]$Name) {
     try { $key = Get-ItemProperty -LiteralPath $Path -ErrorAction Stop }
     catch [System.Management.Automation.ItemNotFoundException] { return }
+    if ($null -eq $key) { return }
     $property = $key.PSObject.Properties[$Name]
     if ($null -eq $property) { return }
     if ($property.Value -isnot [int] -or $property.Value -notin @(0, 1)) {
@@ -69,6 +70,12 @@ try {
         $ie = Get-BrowserFlag $iePath 'Persistent'
         $ieSource = 'IE 현재 사용자'
     }
+    if ($null -eq $ie) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = 'IE의 종료 시 임시 인터넷 파일 삭제 설정이 없습니다.'
+        $regOutput += "IE 컴퓨터 정책·현재 사용자 Persistent: 설정 없음`n"
+    }
     $edge = Get-BrowserFlag $edgePath 'ClearBrowsingDataOnExit'
     $settings = @()
     if ($null -ne $ie) {
@@ -87,7 +94,7 @@ try {
         }
     }
     if ($null -ne $edgeEffective) { $settings += ($edgeEffective -eq 1) }
-    if ($settings.Count -gt 0 -and $settings -notcontains $false) {
+    if ($null -ne $ie -and $settings.Count -gt 0 -and $settings -notcontains $false) {
         $finalResult = 'GOOD'
         $status = '양호'
         $summary = '조회된 브라우저 종료 시 삭제 설정이 활성화됐습니다.'
@@ -95,7 +102,7 @@ try {
         $finalResult = 'VULNERABLE'
         $status = '취약'
         $summary = 'IE에서 종료 시 임시 인터넷 파일을 보존하도록 명시적으로 설정했습니다.'
-    } elseif (!$settings.Count) {
+    } elseif ($null -ne $ie -and !$settings.Count) {
         $regOutput = '해당 레지스트리에 명시적인 종료 시 삭제 설정이 없습니다.'
     }
 } catch {

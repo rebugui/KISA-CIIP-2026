@@ -111,7 +111,7 @@ diagnose() {
             max_age=days ? values["MAXDAYS"] : 7*values["MAXWEEKS"]
             good=(values["PASSLENGTH"]+0>=8 && values["MINUPPER"]+0>=1 && values["MINLOWER"]+0>=1 &&
                   values["MINDIGIT"]+0>=1 && values["MINSPECIAL"]+0>=1 && values["HISTORY"]+0>=4 &&
-                  values["WHITESPACE"]=="NO" && min_age>=1 && max_age>=min_age && max_age<=90)
+                  (!("WHITESPACE" in values) || values["WHITESPACE"]=="NO") && min_age>=1 && max_age>=min_age && max_age<=90)
             printf "%s", (good ? "GOOD" : "VULNERABLE")
             count=split(keys, order, " ")
             for (i=1; i<=count; i++) {
@@ -132,6 +132,11 @@ diagnose() {
         fi
     fi
 
+    if [[ "$result" == GOOD && -n "${CIIP_SOLARIS_PASSWORD_DEFAULTS_FILE:-}" ]]; then
+        result="MANUAL"
+        status="수동진단"
+        summary="환경변수로 지정한 대체 파일을 읽었습니다($policy). 실제 시스템 설정을 확인하세요."
+    fi
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         evidence="$source 조회에서 비밀번호 복잡도·사용 기간·재사용 제한의 유효값을 확보하지 못했습니다."
     fi

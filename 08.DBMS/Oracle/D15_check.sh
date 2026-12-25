@@ -39,7 +39,7 @@ diagnose() {
     local output config log alias oracle_owner="" binary setting="UNKNOWN"
     local start_date start_epoch="" config_epoch="" config_age="시작 시각 비교 불가"
     local result="MANUAL" status="수동진단" evidence=""
-    local checked=0 writable=0 uncertain=0 predates_start=0
+    local checked=0 writable=0 uncertain=0 predates_start=0 config_writable=0
     local summary="지정한 리스너의 설정 경로와 관리 변경 제한을 확인하세요."
 
     if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
@@ -55,6 +55,7 @@ diagnose() {
                                 stat -Lf '%u' "$binary" 2>/dev/null)" || oracle_owner=""
             fi
             check_path "$config"
+            config_writable=$writable
             if [[ "$log" == /* && -f "$log" ]]; then
                 check_path "$log"
             else
@@ -99,9 +100,9 @@ diagnose() {
                 fi
             fi
             evidence="ADMIN_RESTRICTIONS 설정값 ${setting}, ${config_age}, 권한 조회 ${checked}건, 공개 쓰기 ${writable}건, 추가 확인 ${uncertain}건"
-            if [[ "$setting" == OFF ]] && (( predates_start && writable )); then
+            if [[ "$setting" == OFF ]] && (( predates_start && config_writable )); then
                 result="VULNERABLE" status="취약"
-                summary="리스너 설정의 관리 변경 제한이 꺼져 있고 관련 파일 또는 경로에 공개 쓰기 권한이 있습니다."
+                summary="리스너 설정의 관리 변경 제한이 꺼져 있고 설정 파일 또는 경로에 공개 쓰기 권한이 있습니다."
             elif [[ "$setting" == ON && -n "$oracle_owner" ]] &&
                  (( predates_start && ! writable && ! uncertain )); then
                 result="GOOD" status="양호"

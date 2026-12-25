@@ -33,7 +33,7 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Get-Service; Get-DnsServerZone; Get-DnsServerZoneTransferPolicy'
+$commandExecuted = 'Get-Service; Get-DnsServerZone; Get-DnsServerZoneTransferPolicy; Get-DnsServerVirtualizationInstance'
 $evidence = @()
 $openTransfer = $false
 $unknown = $false
@@ -44,7 +44,17 @@ try {
     } elseif ($service.Status -eq 'Running') {
         Import-Module DnsServer -ErrorAction Stop
         $zones = @(Get-DnsServerZone -ErrorAction Stop)
-        $serverPolicies = @(Get-DnsServerZoneTransferPolicy -ErrorAction Stop)
+        # 전송 정책 cmdlet이 없는 버전에서도 영역의 SecureSecondaries는 판정한다.
+        $serverPolicies = @()
+        $hasPolicy = [bool](Get-Command Get-DnsServerZoneTransferPolicy -ErrorAction SilentlyContinue)
+        if ($hasPolicy) {
+            try {
+                $serverPolicies = @(Get-DnsServerZoneTransferPolicy -ErrorAction Stop)
+            } catch {
+                $unknown = $true
+                $evidence += "서버 전송 정책 조회 실패: $_"
+            }
+        }
         foreach ($zone in $zones) {
             if ($zone.ZoneType -in @('Forwarder', 'Stub', 'Cache')) { continue }
             try {
@@ -52,7 +62,15 @@ try {
                     throw '영역 종류 확인 필요'
                 }
                 $detail = Get-DnsServerZone -Name $zone.ZoneName -ErrorAction Stop
-                $policies = @(Get-DnsServerZoneTransferPolicy -ZoneName $zone.ZoneName -ErrorAction Stop)
+                $policies = @()
+                if ($hasPolicy) {
+                    try {
+                        $policies = @(Get-DnsServerZoneTransferPolicy -ZoneName $zone.ZoneName -ErrorAction Stop)
+                    } catch {
+                        $unknown = $true
+                        $evidence += "$($zone.ZoneName) 전송 정책 조회 실패: $_"
+                    }
+                }
                 $mode = [string]$detail.SecureSecondaries
                 $evidence += "$($zone.ZoneName) SecureSecondaries=$mode"
                 if ($serverPolicies.Count -or $policies.Count) {
@@ -69,6 +87,21 @@ try {
             }
         }
         $evidence += "조회한 영역 수: $($zones.Count)"
+        # 가상 인스턴스는 존재만 확인한다. cmdlet이 없는 버전은 기능 자체가 없다.
+        if (Get-Command Get-DnsServerVirtualizationInstance -ErrorAction SilentlyContinue) {
+            try {
+                $instances = @(Get-DnsServerVirtualizationInstance -ErrorAction Stop | Where-Object {
+                    $_ -and $_.VirtualizationInstance -notin '.','default' -and $_.Name -notin '.','default'
+                })
+                if ($instances.Count) {
+                    $unknown = $true
+                    $evidence += "점검하지 않은 DNS 가상 인스턴스 $($instances.Count)개 확인 필요"
+                }
+            } catch {
+                $unknown = $true
+                $evidence += "DNS 가상 인스턴스 조회 실패: $_"
+            }
+        }
     } else {
         throw "DNS 서비스 상태 확인 필요: $($service.Status)"
     }

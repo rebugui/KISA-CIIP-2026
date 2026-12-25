@@ -115,6 +115,8 @@ web_redirect_target() {
         }
         function port(s) { return s ~ /^[0-9]+$/ && length(s)<=5 && s+0>=1 && s+0<=65535 }
         function verdict(url,    host,authority,endbr,tail,p,user,scheme,at) {
+            if (sub(/^[?]/,"",expected)) open_host=1
+            if (sub(/^[?]/,"",expected_port)) open_port=1
             if (index(expected,":") && substr(expected,1,1)!="[") expected="[" expected "]"
             expected=hostname(expected)
             if (expected=="!" || !port(expected_port) || !length(url) || url ~ /[^!-~]|\\/) return "MANUAL"
@@ -138,7 +140,10 @@ web_redirect_target() {
                 p=substr(tail,2)+0
             }
             if (host=="!") return "MANUAL"
-            return (scheme=="https" && !user && host==expected && p==expected_port+0 ? "GOOD" : "VULNERABLE")
+            if (scheme!="https" || user) return "VULNERABLE"
+            if (host==expected && p==expected_port+0) return "GOOD"
+            if ((host!=expected && !open_host) || (p!=expected_port+0 && !open_port)) return "VULNERABLE"
+            return "MANUAL"
         }
         { print verdict($0) }
     '
@@ -213,6 +218,28 @@ web_header_scan() {
             if ($0 ~ /[\001-\010\012-\037\177]/ || !colon || name !~ /^[a-z0-9!#$%&\047*+.^_`|~-]+$/ || $0 ~ /\r/) { bad=1; next }
             gsub(/^[ \t]+|[ \t]+$/, "",value)
             if (!value) next
+            # Only the Via comment names a product; its protocol and host are not versions.
+            if (name=="via") {
+                depth=0; comment=""; found=0; foreign=0
+                for (i=1;i<=length(value);i++) {
+                    c=substr(value,i,1)
+                    if (c=="(") depth++
+                    if (depth) comment=comment c
+                    if (depth && (c==")" || i==length(value))) {
+                        if (c==")") depth--
+                        if (!depth || i==length(value)) {
+                            gsub(/[\200-\377]/, "_", comment)
+                            if (discloses(comment)) {
+                                # Another product may be a front proxy, not the inspected server.
+                                if (comment ~ /(apache|apache tomcat|apache-coyote|nginx|jeus|webtob|microsoft-iis|microsoft-httpapi)\//) found=1
+                                else foreign=1
+                            }
+                            comment=""
+                        }
+                    }
+                }
+                if (found) leaks++; else if (foreign) unknown++
+            }
             if (name ~ /^(server|x-powered-by|x-aspnet-version|x-aspnetmvc-version|x-runtime-version)$/) {
                 token_value=value
                 gsub(/[\200-\377]/, "_", token_value)
@@ -355,7 +382,7 @@ web_error_pages() (
         # Inspect completed headers before considering any supplied template.
         LC_ALL=C awk '{ print; if ($0=="" || $0=="\r") exit }' "$tmp/response" > "$tmp/headers"
         read -r prev _ unresolved <<< "$(web_header_scan "$tmp/headers")"
-        if [[ "$mode" == --default || "$prev" != 0 ]] ||
+        if [[ "$prev" != 0 ]] ||
            LC_ALL=C grep -Eiq '(JEUS|WebtoB|nginx|Apache( Tomcat)?|Microsoft-IIS)[/ v]+[0-9]|(java|javax|jakarta|jeus)\.[[:alnum:]_.]+(Exception|Error)|at [[:alnum:]_.$]+\([[:alnum:]_.$]+\.java:[0-9]+\)|traceback \(most recent call last\):' "$tmp/body"; then
             bad=$((bad+1))
         elif [[ "$unresolved" == 0 ]] && ! grep -Eiq 'nginx|<script|<iframe' "$tmp/body" &&

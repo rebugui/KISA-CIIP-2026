@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-08"
 ITEM_NAME="관리자 그룹에 최소한의 계정 포함"
@@ -55,14 +56,24 @@ diagnose() {
         done
     fi
 
-    if [[ -n "$wheel_members" ]] || [[ "$has_extra_root_member" == true ]]; then
-        status="취약"  # 또는 "검토필요"
-        diagnosis_result="VULNERABLE"
+    if [[ -n "$(tr ',' '\n' <<< "$wheel_members" | tr -d ' \t' | grep -vx -e root -e '')" ]] ||
+       [[ "$has_extra_root_member" == true ]]; then
+        status="수동진단"
+        diagnosis_result="MANUAL"
         inspection_summary="관리자 그룹에 등록된 계정이 식별되었습니다. 인가된 사용자인지 수동 점검이 필요합니다. (발견: ${root_members:-root}, ${wheel_members:-wheel없음})"
+    elif [[ ! -r /etc/passwd ]] || [[ -n "$(ciip_account_list passwd /etc/passwd | awk -F: '$4 ~ /^0+$/ && $1 != "root" && !($1 ":" $3 ~ /^(sync:5|shutdown:6|halt:7|operator:11)$/) { print $1 }')" ]]; then
+        status="수동진단"
+        diagnosis_result="MANUAL"
+        inspection_summary="기본 GID가 0인 root 외 계정이 있거나 계정 목록을 확인할 수 없습니다. 인가된 사용자인지 확인하세요."
+    elif ! grep -q "^root:" /etc/group 2>/dev/null; then
+        status="수동진단"
+        diagnosis_result="MANUAL"
+        inspection_summary="/etc/group을 읽을 수 없거나 root 그룹 정보가 없습니다. 관리자 그룹 구성원을 확인하세요."
     fi
 
     local command_result="[root: ${root_members:-root}] [wheel: ${wheel_members:-none}]"
 
+    ciip_account_gate passwd group
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
         "${inspection_summary}" "${command_result}" "${command_executed}" \

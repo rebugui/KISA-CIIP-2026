@@ -67,7 +67,9 @@ diagnose_dbms_account_inventory() {
             { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
             FILENAME == ARGV[1] {
                 if (invalid_value($0)) invalid=1
+                policy_rows++
                 approved["account:" $0]=1
+                folded["account:" tolower($0)]=1
                 next
             }
             {
@@ -98,6 +100,8 @@ diagnose_dbms_account_inventory() {
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
                     if (policy_available && !(key in approved)) excess++
+                } else if (policy_available && !(key in approved) && (tolower(key) in folded)) {
+                    casing++
                 } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
                     excess++
                 }
@@ -106,14 +110,15 @@ diagnose_dbms_account_inventory() {
             { invalid=1 }
             END {
                 if (invalid || count_seen != 1 || inventory_size != observed) exit 1
+                if (policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0
+                print observed+0, excess+0, public_grants+0, casing+0
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
-            read -r observed excess public_grants <<< "$counts"
+            read -r observed excess public_grants casing <<< "$counts"
             evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
             if (( ! policy_available )); then
                 evidence="확인한 ${label} ${observed}건, 기관 승인 목록 미제공"
@@ -130,6 +135,9 @@ diagnose_dbms_account_inventory() {
                 result="VULNERABLE"
                 status="취약"
                 summary="카탈로그 조회 결과에 승인 목록에 없는 ${label} 기록이 있습니다."
+            elif (( casing )); then
+                evidence+=", 대소문자만 다른 항목 ${casing}건"
+                summary="승인 목록과 대소문자만 다른 이름이 있습니다. 서버 데이터 정렬을 확인해 같은 계정인지 대조하세요."
             else
                 result="GOOD"
                 status="양호"

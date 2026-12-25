@@ -35,7 +35,7 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check antivirus software installation
 try {
-    $avProducts = Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct' -ErrorAction SilentlyContinue
+    $avProducts = Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct' -ErrorAction SilentlyContinue -ErrorVariable avQueryError
     $detectionDetails = @()
 
     if ($avProducts) {
@@ -61,10 +61,21 @@ try {
                 $detectionDetails += "Service: $($svc.Name) - $($svc.DisplayName)"
             }
 
-            $finalResult = "GOOD"
-            $summary = "바이러스 백신 프로그램이 설치됨 (서비스 감지)"
-            $status = "양호"
+            if ($avServices | Where-Object { "$($_.Name) $($_.DisplayName)" -match 'anti[- ]?virus|anti[- ]?malware|virusscan|antivir' }) {
+                $finalResult = "GOOD"
+                $summary = "바이러스 백신 프로그램이 설치됨 (서비스 감지)"
+                $status = "양호"
+            } else {
+                $finalResult = "MANUAL"
+                $summary = "이름 일부만 일치하는 서비스가 있어 백신인지 확인 필요"
+                $status = "수동진단"
+            }
             $commandOutput = $detectionDetails -join "`n"
+        } elseif ($avQueryError) {
+            $finalResult = "MANUAL"
+            $summary = "백신 등록 정보를 조회할 수 없어 설치 여부 확인 필요"
+            $status = "수동진단"
+            $commandOutput = "SecurityCenter2 조회 실패: $($avQueryError[0])"
         } else {
             $finalResult = "VULNERABLE"
             $summary = "바이러스 백신 프로그램이 설치되어 있지 않음"

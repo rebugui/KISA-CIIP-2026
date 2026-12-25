@@ -60,6 +60,11 @@ audit_unix_startup_permissions() {
                     printf "unknown\n"
                     continue
                 fi
+                # 판단기준은 시작 스크립트 파일만 다룬다. 디렉터리 상태는 참고로만 센다.
+                if [[ "$mode" == d* && ! -L "$entry" ]]; then
+                    if [[ "$uid" != 0 || "${mode:8:1}" == w ]]; then printf "dirnote\n"; fi
+                    continue
+                fi
                 if [[ "$mode" == -* ]]; then
                     printf "file\n"
                 fi
@@ -74,19 +79,20 @@ audit_unix_startup_permissions() {
             /^file$/ { files++ }
             /^violation$/ { violations++ }
             /^unknown$/ { unknown++ }
-            END { printf "%d:%d:%d", files, violations, unknown }
+            /^dirnote$/ { dirnotes++ }
+            END { printf "%d:%d:%d:%d", files, violations, unknown, dirnotes }
         ')" || complete=false
-    if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+    if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local files="${BASH_REMATCH[1]}" violations="${BASH_REMATCH[2]}" unknown="${BASH_REMATCH[3]}"
-        command_result="시작 파일 ${files}개, 기준 미충족 ${violations}개, 확인 필요 ${unknown}개, 검색 완료 ${complete}"
+        command_result="시작 파일 ${files}개, 기준 미충족 ${violations}개, 확인 필요 ${unknown}개, 검색 완료 ${complete}, 참고(판정 제외) 디렉터리 ${BASH_REMATCH[4]}개"
         if (( violations > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
-            inspection_summary="시작 경로에 root 소유가 아니거나 기타 사용자가 쓸 수 있는 파일 또는 디렉터리가 있습니다."
+            inspection_summary="시작 경로에 root 소유가 아니거나 기타 사용자가 쓸 수 있는 시작 파일이 있습니다."
         elif [[ "$complete" == true ]] && (( files > 0 && unknown == 0 )); then
             diagnosis_result="GOOD"
             status="양호"
-            inspection_summary="확인한 시작 파일과 디렉터리의 소유권 및 쓰기 권한이 기준을 충족합니다."
+            inspection_summary="확인한 시작 파일의 소유권 및 쓰기 권한이 기준을 충족합니다."
         fi
     fi
 }

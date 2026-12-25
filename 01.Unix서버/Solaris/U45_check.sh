@@ -128,9 +128,7 @@ audit_unix_mail_versions() {
 
     command_result+="확인한 패키지 ${installed}개, 승인 목록에서 대조한 패키지 ${compared}개, 불일치 ${unmatched}개"
     if (( unmatched > 0 )); then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="설치된 메일 서버 패키지 버전이 해당 패키지의 기관 승인 버전과 일치하지 않습니다."
+        inspection_summary="설치 버전이 기관 승인 목록의 버전과 다릅니다. 설치 버전이 최신 보안 패치 수준인지 확인하세요."
     fi
 }
 

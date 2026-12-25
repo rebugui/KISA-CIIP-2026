@@ -135,7 +135,7 @@ diagnose() {
                     F)
                         [[ -f "$path" ]] || { incomplete=1; continue; }
                         files=$((files + 1))
-                        if (( (8#$mode & 07137) != 0 )); then unsafe=$((unsafe + 1)); fi
+                        if (( (8#$mode & 0022) != 0 )); then unsafe=$((unsafe + 1)); fi
                         ;;
                     *) incomplete=1; continue ;;
                 esac
@@ -150,7 +150,7 @@ diagnose() {
             elif (( incomplete || files < 3 || directories != 1 )); then
                 inspection_summary="설정 파일, 데이터 디렉터리 또는 그 상위 경로의 권한 일부를 확인할 수 없습니다."
             else
-                inspection_summary="활성 설정 파일의 640 이하 권한과 데이터 디렉터리의 쓰기 제한을 확인했습니다. 로그와 psql 히스토리 및 별도 설정 경로의 권한을 추가 확인하세요."
+                inspection_summary="활성 설정 파일과 데이터 디렉터리에 그룹·기타 사용자의 수정 권한이 없음을 확인했습니다. 로그와 psql 히스토리 및 별도 설정 경로의 권한을 추가 확인하세요."
             fi
         fi
     fi

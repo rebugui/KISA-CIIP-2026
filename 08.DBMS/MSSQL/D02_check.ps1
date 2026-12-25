@@ -29,8 +29,7 @@ function Get-MssqlActiveLoginNames {
 IF IS_SRVROLEMEMBER('sysadmin') = 1
     SELECT name AS AccountName, COUNT_BIG(*) OVER () AS TotalAccounts
     FROM sys.server_principals
-    WHERE type IN ('S','U','G','E','X') AND is_disabled = 0
-      AND name NOT IN ('##MS_PolicyEventProcessingLogin##','##MS_PolicyTsqlExecutionLogin##');
+    WHERE type IN ('S','U','G','E','X') AND is_disabled = 0;
 "@
 
     $accounts = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -82,6 +81,7 @@ try {
     $policy = Get-CiipMssqlPolicy $ITEM_ID 'APPROVED_LOGINS'
     if ($null -ne $policy) {
         $approved = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        if (!@($policy.Lines).Count) { throw "Empty SQL Server approval list." }
         foreach ($line in $policy.Lines) {
             if ($line -cmatch '^[ ]*$|[\x00-\x1f\x7f]') {
                 throw "Invalid SQL Server account approval."
@@ -89,12 +89,17 @@ try {
             $null = $approved.Add($line)
         }
         if (!$accounts) { $accounts = Get-MssqlActiveLoginNames }
-        $unapproved = @($accounts | Where-Object { -not $approved.Contains($_) }).Count
+        $folded = [System.Collections.Generic.HashSet[string]]::new($approved, [StringComparer]::OrdinalIgnoreCase)
+        $unapproved = @($accounts | Where-Object { -not $folded.Contains($_) }).Count
+        $casing = @($accounts | Where-Object { -not $approved.Contains($_) -and $folded.Contains($_) }).Count
         $command_result = "전체 활성 계정 $($accounts.Count)개, 미승인 계정 ${unapproved}개"
         if ($unapproved -gt 0) {
             $diagnosis_result = "VULNERABLE"
             $status = "취약"
             $inspection_summary = "카탈로그에서 승인 목록에 없는 활성 계정을 확인했습니다."
+        }
+        elseif ($casing -gt 0) {
+            $inspection_summary = "승인 목록과 대소문자만 다른 계정 ${casing}개가 있습니다. 서버 데이터 정렬을 확인해 대조하세요."
         }
         else {
             $diagnosis_result = "GOOD"

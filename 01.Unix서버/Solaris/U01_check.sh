@@ -53,6 +53,10 @@ diagnose() {
     local ssh_service_output="" # SSH 서비스 확인 결과
     local telnet_service_output="" # Telnet 서비스 확인 결과
     local newline=$'\n'
+    local unverified=""
+    if ! ps -ef >/dev/null 2>&1 || ! netstat -an >/dev/null 2>&1; then
+        unverified="프로세스 또는 포트 조회 실패; "
+    fi
 
     # -------------------------------------------------------------------------
     # SSH 서비스 실행 확인 (svcs 명령어 사용 - Solaris SMF)
@@ -146,6 +150,7 @@ diagnose() {
         # 서비스 실행 중인 경우 상세 진단
         # ==========================================================================
         local ssh_secure=false
+        local ssh_config_missing=false
         local telnet_secure=false
         local config_details=""
         local ssh_config_output=""
@@ -158,7 +163,13 @@ diagnose() {
         local sshd_config_file="/etc/ssh/sshd_config"
 
         # SSH 설정 파일 존재 확인
-        if [ ! -f "$sshd_config_file" ]; then
+        if [ -f "$sshd_config_file" ] && [ ! -r "$sshd_config_file" ]; then
+            unverified="${unverified}sshd_config 읽기 불가; "
+            config_details="[SSH] 설정 읽기 불가"
+            ssh_config_output="[READ FAILED]"
+            ssh_secure=true
+        elif [ ! -f "$sshd_config_file" ]; then
+            ssh_config_missing=true
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="SSH 설정 파일 없음 (${sshd_config_file})"
@@ -168,8 +179,8 @@ diagnose() {
         else
             # PermitRootLogin 설정 확인 (주석 포함)
             local ssh_config_commented=$(grep -E "^[\s]*#*[\s]*PermitRootLogin" "$sshd_config_file" 2>/dev/null | head -1 || true)
-            ssh_config_output=$(grep -E "^[\s]*PermitRootLogin" "$sshd_config_file" 2>/dev/null | grep -v "^#" | head -1 || true)
-            local permit_root_setting=$(echo "$ssh_config_output" | awk '{print $2}')
+            ssh_config_output=$(sed '/^[[:space:]]*[Mm][Aa][Tt][Cc][Hh][[:space:]]/,$d' "$sshd_config_file" 2>/dev/null | grep -i "^[[:space:]]*PermitRootLogin[[:space:]=]" | head -1 || true)
+            local permit_root_setting=$(echo "$ssh_config_output" | sed 's/=/ /' | awk '{print $2}' | tr '[:upper:]' '[:lower:]' | tr -d '"')
 
             if [ -z "$permit_root_setting" ]; then
                 config_details="[SSH] PermitRootLogin 설정 없음 (기본값: yes)"
@@ -183,8 +194,12 @@ diagnose() {
             else
                 config_details="[SSH] PermitRootLogin ${permit_root_setting}"
                 case "$permit_root_setting" in
-                    no|prohibit-password|without-password)
+                    no)
                         ssh_secure=true
+                        ;;
+                    prohibit-password|without-password)
+                        # 비밀번호 외 방식의 root 직접 접속은 허용된다.
+                        ssh_secure=false
                         ;;
                     yes)
                         ssh_secure=false
@@ -194,6 +209,10 @@ diagnose() {
                         ssh_secure=false
                         ;;
                 esac
+            fi
+            if [ "$ssh_secure" = true ] && [ -n "$(awk 'tolower($1) == "match" { m=1; next } m && tolower($1) == "permitrootlogin" && tolower($2) != "no" { print }' "$sshd_config_file" 2>/dev/null)" ]; then
+                unverified="${unverified}Match 블록의 조건부 root 접속 허용; "
+                config_details="${config_details} (Match 블록에서 허용)"
             fi
         fi
     else
@@ -211,41 +230,24 @@ diagnose() {
     local pam_login_output=""
 
     if [ "$telnet_active" = true ]; then
-        # Check /etc/securetty
-        local securetty_file="/etc/securetty"
-        if [ -f "$securetty_file" ]; then
-            securetty_output=$(grep -E "^[\s]*pts" "$securetty_file" 2>/dev/null || echo "")
-            if [ -n "$securetty_output" ]; then
-                telnet_secure=false
-                telnet_details="[Telnet] /etc/securetty에 pts 설정 존재 (취약)"
-            else
-                telnet_secure=true
-                telnet_details="[Telnet] /etc/securetty에 pts 설정 없음 (양호)"
-            fi
+        # Solaris는 /etc/default/login의 CONSOLE 설정으로 root 로그인을 콘솔로 제한한다.
+        local login_defaults="/etc/default/login" console_value=""
+        if [ ! -r "$login_defaults" ]; then
+            unverified="${unverified}/etc/default/login 확인 불가; "
+            telnet_secure=true
+            telnet_details="[Telnet] /etc/default/login 확인 불가"
+            securetty_output="[READ FAILED]"
         else
-            # Solaris에서 securetty 파일이 존재하지 않는 경우
-            # Telnet 서비스가 실행 중이면 securetty가 없는 것은 취약할 수 있음
-            telnet_secure=false
-            telnet_details="[Telnet] /etc/securetty 파일 없음 (취약)"
-            securetty_output="파일 없음"
+            console_value=$(awk '/^[[:space:]]*CONSOLE[[:space:]]*=/ { sub(/^[^=]*=/, ""); sub(/[[:space:]]*(#.*)?$/, ""); v=$0 } END { print v }' "$login_defaults" 2>/dev/null || true)
+            securetty_output="CONSOLE=${console_value:-(미설정)}"
+            case "$console_value" in
+                /dev/console) telnet_secure=true ;;
+                "") telnet_secure=false ;;
+                *) telnet_secure=true; unverified="${unverified}CONSOLE 값(${console_value}) 확인 필요; " ;;
+            esac
+            telnet_details="[Telnet] ${securetty_output}"
         fi
-
-        # Check /etc/pam.d/login for pam_securetty.so
-        local pam_login_file="/etc/pam.d/login"
-        if [ -f "$pam_login_file" ]; then
-            pam_login_output=$(grep -E "^[\s]*auth.*required.*pam_securetty.so" "$pam_login_file" 2>/dev/null || echo "")
-            if [ -n "$pam_login_output" ]; then
-                # pam_securetty.so가 설정되어 있으면 /etc/securetty가 있어야 함
-                telnet_details="${telnet_details}, [PAM] pam_securetty.so 설정됨"
-            else
-                # securetty 파일이 있지만 모듈이 없으면 securetty가 무시됨
-                telnet_secure=false
-                telnet_details="${telnet_details}, [PAM] pam_securetty.so 설정 없음 (취약)"
-            fi
-        else
-            telnet_details="${telnet_details}, [PAM] /etc/pam.d/login 파일 없음"
-            pam_login_output="파일 없음"
-        fi
+        pam_login_output="N/A"
     else
         # Telnet 서비스 미실행: 양호로 처리
         telnet_secure=true
@@ -280,8 +282,8 @@ diagnose() {
 
     # Telnet 부분 추가
     if [ "$telnet_active" = true ]; then
-        command_result="${command_result}${telnet_service_output}[/etc/securetty]${newline}${securetty_output}${newline}${newline}[/etc/pam.d/login]${newline}${pam_login_output}"
-        command_executed="${command_executed}; svcs -l svc:/network/telnet:default; inetadm -l telnet; grep -E '^[\\s]*pts' /etc/securetty; grep -E '^[\\s]*auth.*required.*pam_securetty.so' /etc/pam.d/login"
+        command_result="${command_result}${telnet_service_output}[/etc/default/login]${newline}${securetty_output}"
+        command_executed="${command_executed}; svcs -l svc:/network/telnet:default; inetadm -l telnet; grep CONSOLE /etc/default/login"
     else
         command_result="${command_result}[Telnet Service Status]${newline}[Service: not running]"
         command_executed="${command_executed}; svcs -l svc:/network/telnet:default; inetadm -l telnet"
@@ -302,6 +304,18 @@ diagnose() {
     fi
 
     # 결과 저장 (전통적 모드)
+    if [ "$diagnosis_result" = "GOOD" ] && [ -n "$unverified" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="원격 접속 설정을 모두 확인하지 못함: ${unverified%; }"
+    fi
+
+    if [ "${ssh_config_missing:-false}" = true ] && [ "${telnet_secure:-false}" = true ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="SSH 설정 파일을 찾지 못해 root 접속 제한을 확인하지 못함"
+    fi
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

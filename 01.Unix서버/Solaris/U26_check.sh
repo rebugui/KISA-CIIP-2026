@@ -19,17 +19,18 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_device_inventory() {
     local directory="$1" exec_end="$2" counts complete=true
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="/dev 파일 시스템을 모두 확인할 수 없습니다."
-    command_executed="find ${directory} -xdev로 장치 노드, 일반 파일, 일반 파일 링크 및 끊어진 링크 집계"
+    command_executed="find ${directory} ${UNIX_DEVICE_SUBMOUNTS[*]-} -xdev로 장치 노드, 일반 파일, 일반 파일 링크 및 끊어진 링크 집계"
     command_result=""
 
     [[ -d "$directory" && -x "$BASH" ]] || return 0
-    counts="$(find "$directory" -xdev \( -type b -o -type c -o -type f -o -type l \) \
+    counts="$(find "$directory" ${UNIX_DEVICE_SUBMOUNTS[@]+"${UNIX_DEVICE_SUBMOUNTS[@]}"} -xdev \( -type b -o -type c -o -type f -o -type l \) \
         \( -exec "$BASH" -c '
             for entry do
                 if [[ -b "$entry" || -c "$entry" ]]; then
@@ -88,7 +89,13 @@ GUIDELINE_REMEDIATION="major, minor number를 가지지 않는 device 파일 제
 
 diagnose() {
     local status inspection_summary command_result command_executed
+    local submounts=()
+    if unix_read_mounts Solaris /dev; then
+        submounts=(${UNIX_SUBMOUNTS[@]+"${UNIX_SUBMOUNTS[@]}"})
+    fi
+    UNIX_DEVICE_SUBMOUNTS=(${submounts[@]+"${submounts[@]}"})
     audit_unix_device_inventory /dev '+'
+    unix_network_mount_gate Solaris
 
     save_dual_result \
         "${ITEM_ID}" \

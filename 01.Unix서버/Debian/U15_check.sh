@@ -26,13 +26,13 @@ linux_local_mount_paths() {
         case "$filesystem" in
             ext[234]|xfs|btrfs|zfs|f2fs|jfs|reiserfs|bcachefs|nilfs2|overlay|tmpfs) ;;
             *)
-                [[ "$source" == /dev/* ]] || continue
+                [[ "$source" == /dev/* && "$source" != /dev/fuse ]] || continue
                 ;;
         esac
         # findmnt raw output hex-escapes spaces, backslashes and control characters.
         printf -v path '%b' "$target"
         case "$path" in
-            /|/proc|/proc/*|/sys|/sys/*|/dev|/dev/*) continue ;;
+            /|/proc|/proc/*|/sys|/sys/*|/dev) continue ;;
             /*) printf '%s\0' "$path" ;;
         esac
     done
@@ -63,7 +63,7 @@ audit_linux_orphan_ownership() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="파일 시스템 검색이 완료되지 않았습니다."
-    command_executed="findmnt and find <filesystem> -xdev ( -nouser -o -nogroup )"
+    command_executed="findmnt and find <filesystem> -xdev -nouser"
 
     collect_linux_local_scan_roots || errors=$((errors + 1))
 
@@ -73,7 +73,7 @@ audit_linux_orphan_ownership() {
             continue
         fi
         # find evaluates mountpoint entries even when -xdev prevents descent.
-        if ! matches="$(find "$path" -xdev \( -nouser -o -nogroup \) -printf '%D\n' 2>/dev/null |
+        if ! matches="$(find "$path" -xdev -nouser -printf '%D\n' 2>/dev/null |
                          awk -v device="$device" '"d" $0 == "d" device { count++ } END { print count+0 }')"; then
             errors=$((errors + 1))
         fi
@@ -83,15 +83,15 @@ audit_linux_orphan_ownership() {
             errors=$((errors + 1))
         fi
     done
-    command_result="검색 시작 경로 ${#roots[@]}개 / 소유자 또는 그룹이 없는 항목 ${total}건 / 검색 오류 ${errors}건"
+    command_result="검색 시작 경로 ${#roots[@]}개 / 소유자가 없는 항목 ${total}건 / 검색 오류 ${errors}건"
     if (( total > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
-        inspection_summary="검색 범위에서 소유자 또는 그룹이 없는 파일 시스템 항목이 발견됐습니다."
+        inspection_summary="검색 범위에서 소유자가 없는 파일 시스템 항목이 발견됐습니다."
     elif (( errors == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="검색한 파일 시스템에서 소유자나 그룹이 없는 항목을 발견하지 못했습니다."
+        inspection_summary="검색한 파일 시스템에서 소유자가 없는 항목을 발견하지 못했습니다."
     fi
 }
 
@@ -116,6 +116,25 @@ GUIDELINE_REMEDIATION="소유자가 존재하지 않는 파일 및 디렉터리 
 diagnose() {
     local status inspection_summary command_result command_executed
     audit_linux_orphan_ownership
+
+    # 네트워크 마운트가 있거나 목록을 읽지 못하면 양호로 보지 않는다.
+    local mount_list="" network_paths="" mount_note=""
+    if ! mount_list="$(findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
+        mount_note="마운트 목록을 조회하지 못해 검색 범위를 확정할 수 없습니다."
+    else
+        network_paths="$(awk '$NF ~ /^(nfs[234]?|cifs|smbfs|smb3|ncpfs|afs|glusterfs|fuse\.glusterfs|ceph|fuse\.ceph|fuse\.sshfs|lustre|gpfs|9p|davfs|fuse\.davfs|fuse\.s3fs|beegfs)$/ { printf "%s ", $1 }' <<< "$mount_list")"
+        # 로컬·가상으로 알려진 것 외의 FUSE, 가상머신 공유 폴더도 검색하지 않은 원격 경로로 본다.
+        network_paths+="$(awk '$NF == "virtiofs" || $NF == "vboxsf" || ($NF ~ /^fuse(\.|$)/ && $NF !~ /^fuse\.(lxcfs|gvfsd-fuse|portal|glusterfs|ceph|sshfs|davfs|s3fs)$/ && ($(NF-1) !~ /^\/dev\// || $(NF-1) == "/dev/fuse")) { printf "%s ", $1 }' <<< "$mount_list")"
+        [[ -z "$network_paths" ]] || mount_note="네트워크 마운트는 검색하지 않았습니다: ${network_paths% }"
+    fi
+    if [[ -n "$mount_note" ]]; then
+        command_result+=$'\n'"$mount_note"
+        if [[ "$diagnosis_result" == GOOD ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="$mount_note"
+        fi
+    fi
 
     save_dual_result \
         "${ITEM_ID}" \

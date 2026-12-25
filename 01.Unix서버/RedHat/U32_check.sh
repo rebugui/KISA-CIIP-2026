@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-32"
 ITEM_NAME="홈 디렉토리로 지정한 디렉토리의 존재 관리"
@@ -46,28 +47,35 @@ diagnose() {
     local uid_min uid home shell checked=0 missing=0 unknown=0
     uid_min="$(awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
+    if [[ -e /etc/login.defs && ! -r /etc/login.defs ]]; then
+        unknown=$((unknown + 1))
+    fi
 
     if [[ -r /etc/passwd ]]; then
-        while IFS=: read -r _ _ uid _ _ home shell; do
+        while IFS=: read -r _ _ uid _ _ home shell || [[ -n "$uid$home$shell" ]]; do
             case "${shell##*/}" in false|nologin|null) continue ;; esac
             if [[ ! "$uid" =~ ^[0-9]+$ ]]; then
                 unknown=$((unknown + 1))
                 continue
             fi
             if (( 10#$uid != 0 && 10#$uid < 10#$uid_min )); then
-                continue
+                case "${shell##*/}" in
+                    ''|sh|bash|rbash|dash|ash|ksh|zsh|csh|tcsh|fish) ;;
+                    *) continue ;;
+                esac
             fi
             if [[ "$home" != /* ]]; then
                 missing=$((missing + 1))
             elif [[ -d "$home" ]]; then
                 checked=$((checked + 1))
-            elif (( EUID == 0 )) || [[ -e "$home" ]]; then
+            elif [[ -e "$home" ]] || { (( EUID == 0 )) &&
+                    [[ "$(LC_ALL=C stat -L -- "$home" 2>&1 >/dev/null)" =~ (No\ such\ file|Not\ a\ directory) ]]; }; then
                 missing=$((missing + 1))
             else
                 unknown=$((unknown + 1))
             fi
-        done </etc/passwd
-        command_result="root 및 UID_MIN 이상 로그인 계정 홈 존재 ${checked}건, 유효한 디렉터리 없음 ${missing}건, 확인 불가 ${unknown}건"
+        done < <(ciip_account_list passwd /etc/passwd homes)
+        command_result="로그인 계정 홈 존재 ${checked}건, 유효한 디렉터리 없음 ${missing}건, 확인 불가 ${unknown}건"
         if (( missing > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -79,6 +87,7 @@ diagnose() {
         fi
     fi
 
+    ciip_account_gate --homes /etc/passwd passwd
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

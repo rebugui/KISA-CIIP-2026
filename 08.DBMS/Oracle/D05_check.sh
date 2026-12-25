@@ -21,7 +21,7 @@ source "$SCRIPT_DIR/lib/oracle_review.sh" || exit 1
 query_password_reuse_inventory() {
     cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
--- Resolve DEFAULT before applying the guide thresholds and Oracle reuse semantics.
+-- Resolve DEFAULT before applying Oracle reuse semantics.
 WITH configured_limits AS (
     SELECT PROFILE,
            MAX(CASE WHEN RESOURCE_NAME = 'PASSWORD_REUSE_TIME' THEN LIMIT END) AS reuse_time,
@@ -31,13 +31,15 @@ WITH configured_limits AS (
       AND RESOURCE_NAME IN ('PASSWORD_REUSE_TIME', 'PASSWORD_REUSE_MAX')
     GROUP BY PROFILE
 ), account_limits AS (
-    SELECT CASE WHEN p.reuse_time = 'DEFAULT' THEN d.reuse_time ELSE p.reuse_time END AS reuse_time,
-           CASE WHEN p.reuse_max = 'DEFAULT' THEN d.reuse_max ELSE p.reuse_max END AS reuse_max
+    SELECT CASE WHEN u.AUTHENTICATION_TYPE <> 'PASSWORD' THEN 'UNKNOWN'
+                WHEN p.reuse_time = 'DEFAULT' THEN d.reuse_time ELSE p.reuse_time END AS reuse_time,
+           CASE WHEN u.AUTHENTICATION_TYPE <> 'PASSWORD' THEN 'UNKNOWN'
+                WHEN p.reuse_max = 'DEFAULT' THEN d.reuse_max ELSE p.reuse_max END AS reuse_max
     FROM SYS.DBA_USERS u
     LEFT JOIN configured_limits p ON p.PROFILE = u.PROFILE
     LEFT JOIN configured_limits d ON d.PROFILE = 'DEFAULT'
-    WHERE u.AUTHENTICATION_TYPE = 'PASSWORD'
-      AND u.ACCOUNT_STATUS NOT LIKE '%LOCKED%'
+    WHERE u.AUTHENTICATION_TYPE <> 'NONE'
+      AND (u.ACCOUNT_STATUS NOT LIKE '%LOCKED%' OR u.ACCOUNT_STATUS LIKE '%LOCKED(TIMED)%')
 ), normalized AS (
     SELECT reuse_time, reuse_max,
            CASE WHEN REGEXP_LIKE(reuse_time, '^([0-9]+([.,][0-9]+)?|[.,][0-9]+)$')
@@ -48,12 +50,10 @@ WITH configured_limits AS (
 ), classified AS (
     SELECT CASE
         WHEN reuse_time = 'UNLIMITED' AND reuse_max = 'UNLIMITED' THEN 'UNRESTRICTED'
-        -- An unlimited resource alongside a positive finite resource prohibits reuse.
-        WHEN (reuse_time = 'UNLIMITED' AND changes > 0) OR
-             (reuse_max = 'UNLIMITED' AND
-              REGEXP_LIKE(reuse_time, '^[0-9]*([.,][0-9]+)?$') AND
-              REGEXP_LIKE(reuse_time, '[1-9]')) THEN 'RESTRICTED'
-        WHEN days >= 365 AND changes >= 10 THEN 'RESTRICTED'
+        -- Any configured positive limit restricts reuse.
+        WHEN (changes > 0 OR (REGEXP_LIKE(reuse_time, '^[0-9]*([.,][0-9]+)?$') AND REGEXP_LIKE(reuse_time, '[1-9]')))
+          AND (reuse_time = 'UNLIMITED' OR days IS NOT NULL)
+          AND (reuse_max = 'UNLIMITED' OR changes IS NOT NULL) THEN 'RESTRICTED'
         WHEN days IS NOT NULL AND changes IS NOT NULL THEN 'UNRESTRICTED'
         WHEN days = 0 AND reuse_max = 'UNLIMITED' THEN 'UNRESTRICTED'
         WHEN changes = 0 AND reuse_time = 'UNLIMITED' THEN 'UNRESTRICTED'

@@ -81,7 +81,10 @@ diagnose() {
     for file in /usr/bin/crontab /usr/bin/at /usr/bin/atq /usr/bin/atrm /usr/bin/batch /etc/crontab /etc/cron.allow /etc/cron.deny /etc/at.allow /etc/at.deny /etc/cron.d/*; do
         [[ -e "$file" || -L "$file" ]] || continue
         mode=0640
-        case "$file" in /usr/bin/*) mode=0750 ;; esac
+        case "$file" in
+            /usr/bin/batch) mode=0755 ;;
+            /usr/bin/*) mode=0750 ;;
+        esac
         audit_linux_root_file "$file" "$mode"
         case "$diagnosis_result" in
             GOOD) checked=$((checked + 1)) ;;
@@ -89,6 +92,31 @@ diagnose() {
             *) unknown=$((unknown + 1)) ;;
         esac
         evidence+="${command_result:-$file 조회 불가}"$'\n'
+    done
+    # 사용자 작업 목록(spool). 디렉터리를 볼 수 없으면 확인 불가로 둔다.
+    local spool
+    for spool in /var/spool/cron /var/spool/cron/crontabs /var/spool/cron/atjobs /var/spool/at; do
+        [[ -e "$spool" || -L "$spool" ]] || continue
+        if [[ ! -d "$spool" || ! -r "$spool" || ! -x "$spool" ]]; then
+            unknown=$((unknown + 1))
+            evidence+="$spool 디렉터리 목록 또는 검색 권한 확인 필요"$'\n'
+            continue
+        fi
+        for file in "$spool"/*; do
+            [[ -f "$file" ]] || continue
+            # at 작업 파일은 실행 비트(0700)가 정상이다.
+            case "$spool" in */at|*/atjobs) mode=0700 ;; *) mode=0640 ;; esac
+            # 작업 목록은 해당 사용자가 소유하는 것이 정상이므로 권한만 본다.
+            local job_mode=""
+            if job_mode="$(stat -Lc '%a' -- "$file" 2>/dev/null)" && [[ "$job_mode" =~ ^[0-7]{1,4}$ ]]; then
+                checked=$((checked + 1))
+                (( (8#$job_mode & ~(8#$mode)) == 0 )) || violations=$((violations + 1))
+                evidence+="$file 권한 $job_mode"$'\n'
+            else
+                unknown=$((unknown + 1))
+                evidence+="$file 조회 불가"$'\n'
+            fi
+        done
     done
     diagnosis_result="MANUAL"
     status="수동진단"

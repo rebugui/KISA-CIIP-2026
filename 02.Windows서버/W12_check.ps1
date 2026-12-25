@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-23
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-12
@@ -35,31 +35,48 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check AllowAnonymousLookup policy
+# 1. Check effective LSAAnonymousNameLookup policy
+$tempFile = $null
+$commandExecuted = "secedit /export (LSAAnonymousNameLookup 확인)"
 try {
-    $path = "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa"
-    $value = (Get-ItemProperty -Path $path -ErrorAction SilentlyContinue).AllowAnonymousLookup
+    $tempFile = Join-Path $env:TEMP ("ciip-w12-" + [guid]::NewGuid() + ".inf")
+    secedit /export /cfg $tempFile 2>&1 | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "보안 정책 내보내기에 실패했습니다 (종료 코드 $LASTEXITCODE)." }
+    if (-not (Test-Path -LiteralPath $tempFile -PathType Leaf)) { throw '내보낸 정책 파일이 없습니다.' }
 
-    if ($null -eq $value -or $value -eq 0) {
+    $section = ''
+    $values = @()
+    foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
+        if ($line -match '^\s*\[([^\]]+)\]\s*$') {
+            $section = $Matches[1]
+        } elseif ($section -eq 'System Access' -and $line -match '^\s*LSAAnonymousNameLookup\s*=\s*(.*?)\s*$') {
+            $values += $Matches[1]
+        }
+    }
+    if ($values.Count -eq 0) { throw '내보낸 정책에서 LSAAnonymousNameLookup 설정을 찾지 못했습니다.' }
+    if ($values.Count -gt 1) { throw '내보낸 정책에 LSAAnonymousNameLookup 설정이 여러 번 있습니다.' }
+    if ($values[0] -notin @('0', '1')) { throw "LSAAnonymousNameLookup 값이 0 또는 1이 아닙니다: '$($values[0])'" }
+
+    if ($values[0] -eq '0') {
         $finalResult = "GOOD"
         $summary = "'익명 SID/이름 변환 허용' 정책이 '사용 안 함'으로 설정됨"
         $status = "양호"
-        $commandOutput = "AllowAnonymousLookup = 0 (Disabled)"
+        $commandOutput = "LSAAnonymousNameLookup = 0 (Disabled)"
     } else {
         $finalResult = "VULNERABLE"
         $summary = "'익명 SID/이름 변환 허용' 정책이 '사용'으로 설정됨 (보안 위협)"
         $status = "취약"
-        $commandOutput = "AllowAnonymousLookup = $value (Enabled)"
+        $commandOutput = "LSAAnonymousNameLookup = 1 (Enabled)"
     }
-
-    $commandExecuted = "Get-ItemProperty -Path '$path'"
 
 } catch {
     $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
+    $summary = "'익명 SID/이름 변환 허용' 정책을 확인하지 못했습니다. 로컬 보안 정책의 보안 옵션에서 설정을 직접 확인하세요. 사유: $($_.Exception.Message)"
     $status = "수동진단"
-    $commandExecuted = "Get-ItemProperty -Path '$path'"
     $commandOutput = "진단 실패: $_"
+} finally {
+    # 이번 실행에서 만든 임시 파일만 삭제한다.
+    if ($tempFile) { Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue }
 }
 
 # 2. lib를 통한 결과 저장

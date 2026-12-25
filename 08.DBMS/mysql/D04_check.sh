@@ -38,21 +38,56 @@ WITH RECURSIVE admin_accounts (User, Host) AS (
        OR Create_role_priv = 'Y' OR Drop_role_priv = 'Y'
        OR Reload_priv = 'Y' OR Shutdown_priv = 'Y' OR File_priv = 'Y'
        OR Process_priv = 'Y' OR Create_tablespace_priv = 'Y'
-       OR Repl_client_priv = 'Y' OR Repl_slave_priv = 'Y' OR Show_db_priv = 'Y'
+       OR Repl_slave_priv = 'Y'
     UNION DISTINCT
     SELECT User, Host FROM mysql.global_grants
     UNION DISTINCT
     SELECT e.TO_USER, e.TO_HOST
     FROM mysql.role_edges e JOIN admin_accounts a
       ON BINARY e.FROM_USER = BINARY a.User AND e.FROM_HOST = a.Host
+), minor_accounts (User, Host) AS (
+    SELECT User, Host FROM mysql.user WHERE Repl_client_priv = 'Y' OR Show_db_priv = 'Y'
+    UNION DISTINCT
+    SELECT e.TO_USER, e.TO_HOST
+    FROM mysql.role_edges e JOIN minor_accounts a
+      ON BINARY e.FROM_USER = BINARY a.User AND e.FROM_HOST = a.Host
+), holders AS (
+    SELECT User, Host, 'GRANT' AS kind FROM admin_accounts
+    UNION ALL
+    SELECT m.User, m.Host, 'REVIEW' FROM minor_accounts m
+    WHERE NOT EXISTS (SELECT 1 FROM admin_accounts a
+                      WHERE BINARY a.User = BINARY m.User AND a.Host = m.Host)
 ), target AS (
-    SELECT CONCAT(User, '@', Host, '|SYSTEM:ADMIN') AS entry FROM admin_accounts
-    WHERE User NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
+    SELECT CONCAT(User, '@', Host, '|SYSTEM:ADMIN') AS entry, kind FROM holders
+    WHERE NOT (User IN ('mysql.sys','mysql.session','mysql.infoschema') AND Host = 'localhost' AND EXISTS (
+          SELECT 1 FROM mysql.user u
+          WHERE BINARY u.User = BINARY holders.User AND u.Host = holders.Host
+            AND u.account_locked = 'Y'))
       AND LENGTH(TRIM(@@GLOBAL.mandatory_roles)) = 0
 )
-SELECT CONCAT('CIIP:D04:COUNT:', COUNT(*), ':END') FROM target
+SELECT CONCAT('CIIP:D04:COUNT:', COUNT(*), ':END') FROM target WHERE kind = 'GRANT'
 UNION ALL
-SELECT CONCAT('CIIP:D04:GRANT:', entry, ':END') FROM target;
+SELECT CONCAT('CIIP:D04:', kind, ':', entry, ':END') FROM target;
+SQL
+}
+
+mysql_item_sql57() {
+    cat <<'SQL'
+SELECT CONCAT('CIIP:D04:COUNT:', COUNT(*), ':END') FROM mysql.user
+WHERE (Super_priv = 'Y' OR Grant_priv = 'Y' OR Create_user_priv = 'Y' OR Reload_priv = 'Y'
+       OR Shutdown_priv = 'Y' OR File_priv = 'Y' OR Process_priv = 'Y'
+       OR Create_tablespace_priv = 'Y' OR Repl_slave_priv = 'Y')
+  AND NOT (User IN ('mysql.sys','mysql.session','mysql.infoschema') AND Host = 'localhost' AND account_locked = 'Y')
+UNION ALL
+SELECT CONCAT('CIIP:D04:', IF(Super_priv = 'Y' OR Grant_priv = 'Y' OR Create_user_priv = 'Y' OR Reload_priv = 'Y'
+       OR Shutdown_priv = 'Y' OR File_priv = 'Y' OR Process_priv = 'Y'
+       OR Create_tablespace_priv = 'Y' OR Repl_slave_priv = 'Y', 'GRANT', 'REVIEW'),
+       ':', User, '@', Host, '|SYSTEM:ADMIN:END') FROM mysql.user
+WHERE (Super_priv = 'Y' OR Grant_priv = 'Y' OR Create_user_priv = 'Y' OR Reload_priv = 'Y'
+       OR Shutdown_priv = 'Y' OR File_priv = 'Y' OR Process_priv = 'Y'
+       OR Create_tablespace_priv = 'Y' OR Repl_slave_priv = 'Y'
+       OR Repl_client_priv = 'Y' OR Show_db_priv = 'Y')
+  AND NOT (User IN ('mysql.sys','mysql.session','mysql.infoschema') AND Host = 'localhost' AND account_locked = 'Y');
 SQL
 }
 

@@ -18,6 +18,8 @@ inspect_evidence() (
     local file value checked=0 enabled=0 partial=0 roots=0 links=0 unavailable=0 verdict=MANUAL tmp
     tmp=$(mktemp -d) || exit 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
+    local matched scanned_root
+    local -a configs=() scanned_roots=()
     while (( $# )); do
         if [[ "$1" == --document-root ]]; then
             (( $# >= 2 )) || return 1
@@ -27,17 +29,38 @@ inspect_evidence() (
                  ! find "$file" -type l -print0 > "$tmp/links" 2>/dev/null; then unavailable=$((unavailable+1))
             else
                 roots=$((roots+1))
+                scanned_roots+=("${file%/}")
                 while IFS= read -r -d '' value; do links=$((links+1)); done < "$tmp/links"
             fi
         else
             if value=$(webtob_alias_facts active_alias "$1" "$tmp") && [[ "$value" =~ ^[01]$ ]]; then
-                checked=$((checked+1)); enabled=$((enabled+value))
+                checked=$((checked+1)); enabled=$((enabled+value)); configs+=("$1")
             else partial=$((partial+1)); fi
             shift
         fi
     done
     if ((enabled)); then verdict=VULNERABLE
     elif (( checked && roots && !partial && !links && !unavailable )); then verdict=GOOD; fi
+    # Every configured DOCROOT must be one of the scanned roots.
+    if [[ "$verdict" == GOOD ]]; then
+        for file in ${configs[@]+"${configs[@]}"}; do
+            webtob_snapshot "$file" "$tmp/config" && format=$(webtob_format "$file" "$tmp/config") || { verdict=MANUAL; break; }
+            if [[ "$format" == text ]]; then
+                LC_ALL=C awk -v keys=DOCROOT -f "$SCRIPT_DIR/lib/webtob_text.awk" "$tmp/config" > "$tmp/rows" || { verdict=MANUAL; break; }
+            else
+                # The built-in "docs" fallback is not a configured DOCROOT.
+                webtob_query roots "$format" "$tmp/config" > "$tmp/roots" || { verdict=MANUAL; break; }
+                awk '$0!="docs" {print "VHOST\t-\tDOCROOT\t" $0}' "$tmp/roots" > "$tmp/rows"
+            fi
+            while IFS= read -r value; do
+                matched=0
+                for scanned_root in ${scanned_roots[@]+"${scanned_roots[@]}"}; do
+                    [[ "$value" == "$scanned_root" || "$value" == "$scanned_root/"* || "$value" -ef "$scanned_root" ]] && matched=1
+                done
+                (( matched )) || verdict=MANUAL
+            done < <(awk -F '\t' '$3=="DOCROOT" {sub(/\/$/,"",$4); print $4}' "$tmp/rows")
+        done
+    fi
     printf '%s %d %d %d %d %d %d\n' "$verdict" "$checked" "$enabled" "$partial" "$roots" "$links" "$unavailable"
 )
 

@@ -31,4 +31,4 @@ GUIDELINE_CRITERIA_BAD="인가되지 않은 계정, 퇴직자 계정, 테스트 
 GUIDELINE_REMEDIATION="계정별 용도를 파악한 후 불필요한 계정 삭제"
 
 diagnose_postgresql_role_policy CIIP_POSTGRES_APPROVED_ROLES \
-    "${CIIP_POSTGRES_APPROVED_ROLES:-}" "운영 역할" "SELECT rolname FROM pg_catalog.pg_roles WHERE left(rolname, 3) <> 'pg_'"
+    "${CIIP_POSTGRES_APPROVED_ROLES:-}" "운영 역할" "SELECT rolname FROM pg_catalog.pg_roles WHERE left(rolname, 3) <> 'pg_' OR current_setting('server_version_num')::int < 90600"

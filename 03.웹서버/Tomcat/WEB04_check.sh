@@ -60,11 +60,15 @@ diagnose() {
         set -- "${base}/conf/web.xml"
     fi
 
-    if tomcat_scope_matches web "$@" 2>/dev/null; then scope=complete; fi
+    local matched=0
+    tomcat_scope_matches web "$@" 2>/dev/null || matched=$?
+    if (( matched == 0 || matched == 2 )); then scope=complete; fi
     if command -v xsltproc >/dev/null 2>&1 &&
         output="$(inspect_tomcat_web_descriptors listings "${scope}" "$@")"; then
         read -r diagnosis_result checked enabled incomplete <<< "${output}"
     fi
+    if (( matched == 2 )) && [[ "${diagnosis_result}" == GOOD ]]; then diagnosis_result=MANUAL; fi
+    if (( matched == 2 )); then scope=partial; fi
 
     case "${diagnosis_result}" in
         GOOD)

@@ -52,7 +52,7 @@ if version=$(PGCONNECT_TIMEOUT=5 PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" 
     pattern='^PostgreSQL [0-9]+(\.[0-9]+)+[^,]* on ([a-zA-Z0-9_.-]+), compiled by .+, (32|64)-bit$'
     if [[ "$version" =~ $pattern ]]; then
         platform="${BASH_REMATCH[2]}"
-        if [[ "$platform" =~ ^[A-Za-z0-9_]+-([A-Za-z0-9_]+-)?(linux(-(gnu[a-z0-9]*|musl[a-z0-9]*))?|darwin[0-9.]*|freebsd[0-9.]*|openbsd[0-9.]*|netbsd[0-9.]*|solaris[0-9.]*)$ ]]; then
+        if [[ "$platform" =~ ^[A-Za-z0-9_]+-([A-Za-z0-9_]+-)?(linux(-(gnu[a-z0-9]*|musl[a-z0-9]*))?|darwin[0-9.]*|freebsd[0-9.]*|openbsd[0-9.]*|netbsd[0-9.]*|solaris[0-9.]*|aix[0-9.]*|hpux[0-9.]*)$ ]]; then
             result="N/A"
             evidence="PostgreSQL 서버 빌드 플랫폼: $platform"
         elif [[ "$platform" =~ -(mingw(32|64)|windows(-msvc)?)$ ]]; then

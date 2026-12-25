@@ -98,9 +98,8 @@ function Test-IisChildErrorScope([string]$physicalPath) {
                 }
                 if (([int]$attributes -band [int][IO.FileAttributes]::Directory) -ne 0) {
                     $pending.Push($child)
-                } elseif ($directory -ne $root.FullName -and
-                    [IO.Path]::GetFileName($child).Equals('web.config', [StringComparison]::OrdinalIgnoreCase)) {
-                    return 'MANUAL: 하위 web.config의 유효 오류 응답 확인 필요'
+                } elseif ([IO.Path]::GetFileName($child).Equals('web.config', [StringComparison]::OrdinalIgnoreCase)) {
+                    if ($directory -ne $root.FullName) { return 'MANUAL: 하위 web.config의 유효 오류 응답 확인 필요' }
                 }
             }
         }
@@ -127,15 +126,34 @@ try {
             }
         } catch { Add-Observation $name "MANUAL: 가상 디렉터리 조회 실패 ($($_.Exception.GetType().Name))" }
         $locations = @($name)
+        $physical = @{ $name = [string]$site.PhysicalPath }
         try {
             foreach ($application in @(Get-WebApplication -Site $name -ErrorAction Stop)) {
                 if (!$application.Path) { Add-Observation $name 'MANUAL: 애플리케이션 경로 누락' }
-                elseif ($application.Path -ne '/') { $locations += "$name$($application.Path)" }
+                elseif ($application.Path -ne '/') {
+                    $locations += "$name$($application.Path)"
+                    $physical["$name$($application.Path)"] = [string]$application.PhysicalPath
+                    # An application may live outside the site root; inspect its child web.config files too.
+                    $childScope = Test-IisChildErrorScope ([string]$application.PhysicalPath)
+                    if ($childScope) { Add-Observation "$name$($application.Path)" $childScope }
+                }
             }
         } catch { Add-Observation $name "MANUAL: 애플리케이션 조회 실패 ($($_.Exception.GetType().Name))" }
         foreach ($location in $locations) {
             try {
                 $section = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/httpErrors' -ErrorAction Stop
+                # A web.config of the site or application overrides applicationHost.config.
+                # An application without its own file still inherits from a parent application or the site root.
+                $inherited = $false
+                $scope = $location
+                while ($scope) {
+                    $parentFolder = [Environment]::ExpandEnvironmentVariables([string]$physical[$scope])
+                    if ($parentFolder -and (Test-Path -LiteralPath (Join-Path $parentFolder 'web.config') -ErrorAction SilentlyContinue)) { $inherited = $true }
+                    $scope = if ($scope.Length -gt $name.Length) { $scope.Substring(0, $scope.LastIndexOf('/')) } else { '' }
+                }
+                if ($inherited) {
+                    $section = Get-WebConfiguration -PSPath "MACHINE/WEBROOT/APPHOST/$location" -Filter 'system.webServer/httpErrors' -ErrorAction Stop
+                }
                 if (!$section) { Add-Observation $location 'MANUAL: httpErrors 설정 누락'; continue }
                 $mode = [string]$section.errorMode
                 if ($mode -in 'Detailed','DetailedLocalOnly','0','2') {

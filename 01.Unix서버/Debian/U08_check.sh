@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-08"
 ITEM_NAME="관리자 그룹에 최소한의 계정 포함"
@@ -42,7 +43,7 @@ diagnose() {
     local command_result="" counts
     local command_executed="/etc/group의 GID 0 그룹과 /etc/passwd의 기본 GID 0 계정 대조"
 
-    if counts="$(awk -F: '
+    if [[ -r /etc/passwd && -r /etc/group ]] && counts="$(awk -F: '
         FILENAME == ARGV[1] {
             if (NF != 4 || $3 !~ /^[0-9]+$/) { invalid++; next }
             if ($3 !~ /^0+$/) next
@@ -59,15 +60,15 @@ diagnose() {
             for (name in members) total++
             printf "%d:%d:%d:%d", groups, root_group, total, invalid
         }
-    ' /etc/group /etc/passwd 2>/dev/null)" &&
+    ' <(ciip_account_list group /etc/group) <(ciip_account_list passwd /etc/passwd) 2>/dev/null)" &&
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local groups="${BASH_REMATCH[1]}" root_group="${BASH_REMATCH[2]}"
         local members="${BASH_REMATCH[3]}" invalid="${BASH_REMATCH[4]}"
         command_result="로컬 GID 0 그룹 ${groups}개, root 외 기본·보조 구성원 ${members}명, 형식 오류 ${invalid}건"
         if (( members > 0 )); then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="로컬 GID 0 그룹에 root 외 기본 또는 보조 구성원이 있습니다."
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="로컬 GID 0 그룹에 root 외 구성원이 있습니다. 기관이 승인한 관리자인지 확인하고 불필요한 계정은 제거하세요."
         elif (( groups == 1 && root_group == 1 && invalid == 0 )); then
             diagnosis_result="GOOD"
             status="양호"
@@ -76,6 +77,7 @@ diagnose() {
     fi
 
     # 결과 저장
+    ciip_account_gate passwd group
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

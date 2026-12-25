@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-05"
 ITEM_NAME="root 이외의 UID가 '0' 금지"
@@ -47,7 +48,7 @@ diagnose() {
         $3 ~ /^0+$/ && $1 == "root" { root++; next }
         $3 ~ /^0+$/ { other++ }
         END { printf "%d:%d:%d", root, other, malformed }
-    ' /etc/passwd 2>/dev/null)" &&
+    ' <(ciip_account_list passwd /etc/passwd) 2>/dev/null)" &&
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local roots="${BASH_REMATCH[1]}" other="${BASH_REMATCH[2]}" malformed="${BASH_REMATCH[3]}"
         command_result="로컬 UID 0의 root 레코드 ${roots}건, root 외 레코드 ${other}건, 형식 오류 ${malformed}건"
@@ -65,6 +66,7 @@ diagnose() {
     fi
 
     # 결과 저장
+    ciip_account_gate passwd
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

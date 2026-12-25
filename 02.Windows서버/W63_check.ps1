@@ -37,15 +37,25 @@ if (-not (Test-RunallMode)) {
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "도메인에 적용된 Kerberos 정책에서 컴퓨터 시계 동기화 최대 허용 오차를 확인하십시오."
-$policyPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Kerberos\Parameters'
-$commandExecuted = "Get-ItemProperty -Path '$policyPath' -Name 'MaxClockSkew'"
+$commandExecuted = 'secedit /export /areas SECURITYPOLICY /mergedpolicy ([Kerberos Policy] MaxClockSkew)'
+$tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("ciip-w63-" + [guid]::NewGuid() + ".inf")
 try {
-    $policy = Get-ItemProperty -Path $policyPath -Name 'MaxClockSkew' -ErrorAction Stop
-    $minutes = $policy.MaxClockSkew
-    if ($minutes -isnot [int] -or $minutes -lt 1 -or $minutes -gt 99999) {
-        $commandOutput = "MaxClockSkew 값을 확인할 수 없거나 정책의 유효 범위(1~99,999분)를 벗어났습니다."
+    $null = & secedit /export /cfg $tempFile /areas SECURITYPOLICY /mergedpolicy /quiet
+    if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
+    $values = @()
+    $inKerberos = $false
+    foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
+        if ($line -match '^\s*\[([^\]]+)\]\s*$') {
+            $inKerberos = $Matches[1] -eq 'Kerberos Policy'
+        } elseif ($inKerberos -and $line -match '^\s*MaxClockSkew\s*=\s*(.*?)\s*$') {
+            $values += $Matches[1]
+        }
+    }
+    $minutes = 0
+    if ($values.Count -ne 1 -or -not [int]::TryParse($values[0], [ref]$minutes) -or $minutes -lt 1 -or $minutes -gt 99999) {
+        $commandOutput = "적용된 [Kerberos Policy] MaxClockSkew 값을 확인할 수 없습니다. 읽은 값: $($values -join ', ')"
     } else {
-        $commandOutput = "MaxClockSkew: $minutes minutes"
+        $commandOutput = "[Kerberos Policy] MaxClockSkew: $minutes minutes"
         if ($minutes -le 5) {
             $finalResult = "GOOD"
             $summary = "컴퓨터 시계 동기화 최대 허용 오차가 5분 이하로 설정됨"
@@ -58,6 +68,8 @@ try {
     }
 } catch {
     $commandOutput = "MaxClockSkew 조회 실패: $_"
+} finally {
+    Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
 }
 
 # 2. lib를 통한 결과 저장

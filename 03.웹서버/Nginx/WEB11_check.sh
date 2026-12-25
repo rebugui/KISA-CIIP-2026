@@ -44,12 +44,14 @@ diagnose() {
 
     if config="$(scan_nginx_config document_paths)"; then
         while IFS=$'\t' read -r kind path; do
+            if [[ "$kind" == unresolved ]]; then unresolved=$((unresolved + 1)); continue; fi
             [[ -z "$path" ]] || roots+=("$path")
         done <<< "$config"
     fi
     if [[ -f "$policy" && -r "$policy" ]]; then
         valid_policy=1
         while IFS= read -r path || [[ -n "$path" ]]; do
+            path="${path%$'\r'}"
             if resolved="$(resolve_root "$path")"; then
                 approved+=("$resolved")
             else
@@ -85,6 +87,10 @@ diagnose() {
     elif (( checked && ! unresolved )); then
         result="GOOD" status="양호"
         summary="nginx -T에서 확인한 문서 루트와 별칭의 실제 경로가 기관 승인 목록과 일치합니다."
+    fi
+    if [[ "$result" == GOOD ]] && nginx_other_instance; then
+        result="MANUAL" status="수동진단"
+        summary="실행 중인 다른 Nginx 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_NGINX_CONFIG로 지정해 점검하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "nginx -T에서 확인한 운영 경로 ${checked}개, 기준 위반 ${violations}개, 확인 필요 ${unresolved}개, 제출한 경로 $#개" \

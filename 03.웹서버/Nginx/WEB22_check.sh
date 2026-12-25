@@ -19,6 +19,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
+source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
 ITEM_ID="WEB-22"
 ITEM_NAME="에러 페이지 관리"
@@ -44,6 +45,10 @@ if scan="$(web_error_pages "$@" 2>/dev/null)"; then
         GOOD) status="양호"; summary="필수 오류 응답에서 승인된 페이지 내용을 확인했습니다." ;;
         VULNERABLE) status="취약"; summary="오류 응답에 제품 기본 페이지 또는 내부 정보 노출이 확인됐습니다." ;;
     esac
+fi
+if [[ "$result" == GOOD ]] && nginx_other_hosts; then
+    result="MANUAL" status="수동진단"
+    summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "saved HTTP error response review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

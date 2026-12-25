@@ -29,6 +29,7 @@ WITH dba_grantees AS (
 )
 SELECT 'CIIP:D11:' || COUNT(*) || ':END'
 FROM SYS.dba_tab_privs
+CROSS JOIN (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
 WHERE (owner = 'SYS' OR table_name LIKE 'DBA!_%' ESCAPE '!')
   AND privilege <> 'EXECUTE'
   AND grantee NOT IN (
@@ -49,8 +50,11 @@ WHERE (owner = 'SYS' OR table_name LIKE 'DBA!_%' ESCAPE '!')
   )
   AND NOT EXISTS (
       SELECT 1 FROM SYS.dba_roles
-      WHERE role = dba_tab_privs.grantee AND oracle_maintained = 'Y'
-  );
+      WHERE role = dba_tab_privs.grantee AND oracle_maintained = 'Y' AND role <> 'CONNECT'
+  )
+UNION ALL
+SELECT 'CIIP:D11:LEGACY:END' FROM (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
+WHERE EXISTS (SELECT 1 FROM SYS.dba_users WHERE username = 'SYS' AND ORACLE_MAINTAINED = 'N');
 ORACLE_SQL
 }
 
@@ -79,13 +83,15 @@ diagnose() {
     local summary="대상 Oracle 서비스의 시스템 객체 권한을 조회할 수 있는지 확인하세요."
 
     if output="$(run_oracle_sql query_system_object_grants)"; then
-        count="$(awk '/^CIIP:D11:/{print}' <<< "$output")"
+        count="$(awk '/^CIIP:D11:/ && !/^CIIP:D11:LEGACY:END$/' <<< "$output")"
         if [[ "$count" =~ ^CIIP:D11:(0|[1-9][0-9]{0,14}):END$ ]]; then
             count="${BASH_REMATCH[1]}"
             evidence="가이드 점검 범위의 비인가 권한 부여 ${count}건"
             if [[ "$count" == 0 ]]; then
                 result="GOOD" status="양호"
                 summary="가이드 점검 범위에서 비인가 계정 또는 역할에 부여된 시스템 객체 권한이 없습니다."
+            elif [[ $'\n'"$output"$'\n' == *$'\nCIIP:D11:LEGACY:END\n'* ]]; then
+                summary="이 Oracle 버전은 내장 계정 표시(ORACLE_MAINTAINED)가 없습니다. 권한 보유자가 내장 계정인지 확인하세요."
             else
                 result="VULNERABLE" status="취약"
                 summary="가이드 점검 범위에서 비인가 계정 또는 역할에 부여된 시스템 객체 권한이 확인되었습니다."

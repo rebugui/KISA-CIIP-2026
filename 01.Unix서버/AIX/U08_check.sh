@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-08"
 ITEM_NAME="관리자 그룹에 최소한의 계정 포함"
@@ -84,9 +85,17 @@ diagnose() {
     command_executed="grep '^root:' /etc/group; grep '^system:' /etc/group"
 
     if [ "$is_vulnerable" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="${vuln_details} 확인됨"
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="관리자 그룹 구성원의 승인 여부 확인 필요: ${unauthorized%, }"
+    elif [ ! -r /etc/group ] || [ -z "$system_group_check" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="/etc/group의 관리자 그룹(system)을 확인할 수 없음"
+    elif [ -n "$(echo "$system_group_check" | awk -F: '{ n=split($4, m, ","); for (i=1; i<=n; i++) { gsub(/[[:space:]]/, "", m[i]); if (m[i] != "" && m[i] != "root") print m[i] } }')" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="관리자 그룹(system)의 구성원이 필요한 계정인지 확인 필요: ${system_group_check}"
     else
         diagnosis_result="GOOD"
         status="양호"
@@ -94,6 +103,24 @@ diagnose() {
     fi
 
     # 결과 저장
+    # 기본 GID가 관리자 그룹(0)인 계정은 /etc/group의 구성원 목록에 나타나지 않는다.
+    if [ "$diagnosis_result" = GOOD ]; then
+        local primary_members=""
+        if ! primary_members=$(awk -F: '!/^[#+-]/ && $4 == "0" && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
+           [ ! -r /etc/passwd ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="/etc/passwd를 읽을 수 없어 기본 그룹이 관리자 그룹인 계정을 확인하지 못함"
+        elif [ -n "$primary_members" ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="기본 그룹(GID 0)이 관리자 그룹인 계정의 필요 여부 확인: ${primary_members% }"
+            command_result="${command_result}${newline}[GID 0 primary] ${primary_members% }"
+        fi
+        command_executed+="; awk (GID 0) /etc/passwd"
+    fi
+
+    ciip_account_gate passwd group
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

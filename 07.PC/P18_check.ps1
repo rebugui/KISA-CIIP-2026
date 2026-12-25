@@ -43,24 +43,31 @@ try {
     $disabledSettings = @()
     $missingSettings = @()
     $unexpectedSettings = @()
+    $failedSettings = @()
 
     foreach ($regName in $regNames) {
         $effectiveValue = $null
         $effectiveSource = $null
 
-        $policyValue = Get-ItemProperty -Path $policyPath -Name $regName -ErrorAction SilentlyContinue
-        if ($policyValue -ne $null -and $policyValue.PSObject.Properties.Name -contains $regName) {
-            $effectiveValue = [int]$policyValue.$regName
-            $effectiveSource = "Policy: $policyPath"
-        } else {
-            $commandOutputLines += "$regName : Policy not set ($policyPath)"
-
-            # 정책이 없으면 실제 원격 지원 설정 경로 확인
-            $actualValue = Get-ItemProperty -Path $actualPath -Name $regName -ErrorAction SilentlyContinue
-            if ($actualValue -ne $null -and $actualValue.PSObject.Properties.Name -contains $regName) {
-                $effectiveValue = [int]$actualValue.$regName
-                $effectiveSource = "Actual: $actualPath"
+        try {
+            foreach ($source in @(@('Policy', $policyPath), @('Actual', $actualPath))) {
+                $key = $null
+                try { $key = Get-ItemProperty -Path $source[1] -ErrorAction Stop }
+                catch [System.Management.Automation.ItemNotFoundException] { }
+                if ($null -ne $key -and $key.PSObject.Properties.Name -contains $regName) {
+                    $effectiveValue = $key.$regName
+                    $effectiveSource = "$($source[0]): $($source[1])"
+                    break
+                }
+                if ($source[0] -eq 'Policy') {
+                    $commandOutputLines += "$regName : Policy not set ($policyPath)"
+                }
             }
+        } catch {
+            # 조회 실패 시 다음 경로 값으로 대체하지 않음
+            $failedSettings += $regName
+            $commandOutputLines += "$regName : 조회 실패 ($_)"
+            continue
         }
 
         if ($null -eq $effectiveValue) {
@@ -68,7 +75,9 @@ try {
             $commandOutputLines += "$regName : Not set (actual path: $actualPath)"
         } else {
             $commandOutputLines += "$regName : $effectiveValue ($effectiveSource)"
-            if ($effectiveValue -eq 0) {
+            if ($effectiveValue -isnot [int]) {
+                $unexpectedSettings += "$regName='$effectiveValue'($($effectiveValue.GetType().Name))"
+            } elseif ($effectiveValue -eq 0) {
                 $disabledSettings += $regName
             } elseif ($effectiveValue -eq 1) {
                 $enabledSettings += $regName
@@ -82,6 +91,10 @@ try {
         $finalResult = "VULNERABLE"
         $summary = "원격 지원 기능 허용 설정 감지: $($enabledSettings -join ', ') = 1"
         $status = "취약"
+    } elseif ($failedSettings.Count -gt 0) {
+        $finalResult = "MANUAL"
+        $summary = "원격 지원 설정 조회 실패 ($($failedSettings -join ', ')): 수동 확인 필요"
+        $status = "수동진단"
     } elseif ($unexpectedSettings.Count -gt 0) {
         $finalResult = "MANUAL"
         $summary = "원격 지원 설정값이 예상 범위를 벗어남 ($($unexpectedSettings -join ', ')): 수동 확인 필요"

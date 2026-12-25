@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-24
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-07
@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-07"
 ITEM_NAME="불필요한 계정 제거"
@@ -91,17 +92,71 @@ diagnose() {
     command_result="[Check 1: /etc/passwd 필터링]${newline}${passwd_check_output}${newline}${newline}[Check 2: last (HP-UX)]${newline}${last_check_output}"
     command_executed="awk -F: '\$3 >= 1000 && \$7 !~ /nologin|false/ {print \$1}' /etc/passwd; last"
 
-    if [ "$is_vulnerable" = true ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
+    # 로그인 기록만으로는 업무상 필요 여부를 확정할 수 없다.
+    diagnosis_result="MANUAL"
+    status="수동진단"
+    if [ ! -r /etc/passwd ]; then
+        inspection_summary="/etc/passwd를 읽을 수 없어 계정 목록을 확인하지 못함"
+    elif [ "$is_vulnerable" = true ]; then
         unused_accounts=$(echo "$unused_accounts" | tr -s ' ' | sed 's/^ *//;s/ *$//')
-        inspection_summary="90일 이상 미사용 계정 발견: ${unused_accounts}"
+        inspection_summary="최근 로그인 기록이 없는 계정의 업무상 필요 여부 확인 필요: ${unused_accounts}"
     else
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="90일 이상 미사용 계정 없음 (시스템 계정 및 로그인 불가 계정은 점검 대상에서 제외됨)"
+        inspection_summary="로컬 계정의 업무상 필요 여부를 확인 필요. 점검 대상 필터(UID 1000 이상) 밖의 계정과 외부 저장소 계정은 확인하지 않음"
     fi
 
+    local policy="${CIIP_UNIX_APPROVED_LOCAL_ACCOUNTS:-}" policy_input counts total excess valid_policy
+    if [ -n "$policy" ]; then
+        policy_input=/dev/null
+        if [[ -f "$policy" && -r "$policy" ]]; then
+            policy_input="$policy"
+            # awk가 '이름=값' 형태의 경로를 대입문으로 읽지 않게 한다.
+            [[ "$policy_input" == /* ]] || policy_input="./$policy_input"
+        fi
+        if [[ -f /etc/passwd && -r /etc/passwd ]] &&
+            counts=$(LC_ALL=C awk -F: '
+                FILENAME == ARGV[1] {
+                    sub(/\r$/, "")
+                    if ($0 == "") next
+                    if ($0 ~ /[[:space:]:]/ || ("name:" $0) in approved) policy_invalid=1
+                    approved["name:" $0]=1
+                    entries++
+                    next
+                }
+                NF != 7 || $1 == "" || $1 ~ /^[+-]/ || $1 ~ /[[:space:]]/ || $3 !~ /^-?[0-9]+$/ || seen[$1]++ {
+                    invalid=1
+                    next
+                }
+                {
+                    total++
+                    if (!(("name:" $1) in approved)) excess++
+                }
+                END {
+                    if (invalid || !total) exit 1
+                    print total, excess+0, (entries>0 && !policy_invalid)
+                }
+            ' "$policy_input" /etc/passwd); then
+            read -r total excess valid_policy <<< "$counts"
+            command_executed+="; /etc/passwd 전체 계정과 기관 승인 목록 대조"
+            if (( valid_policy )); then
+                command_result+="${newline}${newline}[승인 목록 대조] 로컬 계정 ${total}개, 승인 목록에 없는 계정 ${excess}개"
+                if (( excess )); then
+                    diagnosis_result="VULNERABLE"
+                    status="취약"
+                    inspection_summary="기관의 승인 목록에 없는 로컬 계정이 있습니다."
+                else
+                    diagnosis_result="GOOD"
+                    status="양호"
+                    inspection_summary="모든 로컬 계정이 기관의 승인 목록에 포함되어 있습니다."
+                fi
+            else
+                inspection_summary="승인 목록을 읽을 수 있는지 확인하고 계정명을 중복 없이 한 줄에 하나씩 지정하세요."
+            fi
+        else
+            inspection_summary="로컬 계정 파일을 읽을 수 있는지와 계정 행 형식을 확인하세요."
+        fi
+    fi
+
+    ciip_account_gate passwd
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

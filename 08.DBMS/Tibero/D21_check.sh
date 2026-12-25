@@ -72,8 +72,17 @@ diagnose_dbms_account_inventory() {
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
         if counts="$(tibero_inventory_counts "$anchor" "$evidence_id" "$field" "$allow_empty" "$policy_available" "$policy_input" "$evidence_file")"; then
             read -r observed excess public_grants <<< "$counts"
-            evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
-            if (( public_grants )); then
+            evidence="확인한 ${label} ${observed}건"
+            if (( policy_available )); then evidence+=", 승인 목록에 없는 항목 ${excess}건"; fi
+            # D-21: 직접 부여는 승인 목록에 있어도 취약 (ROLE 경유는 조회에서 제외).
+            if [[ "$ITEM_ID" == D-21 ]] && (( observed )); then
+                result="VULNERABLE"
+                status="취약"
+                evidence="확인한 ${label} ${observed}건"
+                if (( public_grants )); then evidence+=", PUBLIC 재부여 권한 ${public_grants}건"; fi
+                if (( policy_available )); then evidence+=", 승인 목록에 없는 항목 ${excess}건"; fi
+                summary="ROLE이 아닌 직접 WITH GRANT OPTION 부여를 확인했습니다. 승인 목록 등재 여부와 관계없이 취약입니다."
+            elif (( public_grants )); then
                 result="VULNERABLE"
                 status="취약"
                 evidence="확인한 ${label} ${observed}건, PUBLIC 재부여 권한 ${public_grants}건"

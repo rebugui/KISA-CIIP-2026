@@ -32,6 +32,11 @@ audit_unix_mail_queue() {
     command_result=""
 
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
+        if unix_path_blocked "$file"; then
+            unknown=$((unknown + 1))
+            command_result+="$file: 접근 거부로 조회 불가"$'\n'
+            continue
+        fi
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && policy=$(read_sendmail_privacy_policy "$file" queue); then
             case "$policy" in
@@ -53,6 +58,11 @@ audit_unix_mail_queue() {
     fi
 
     for file in "$usr/sbin/postsuper" "$usr/local/sbin/postsuper"                 "$usr/sbin/exiqgrep" "$usr/bin/exiqgrep" "$usr/local/sbin/exiqgrep" "$usr/local/bin/exiqgrep"; do
+        if unix_path_blocked "$file"; then
+            unknown=$((unknown + 1))
+            command_result+="$file: 접근 거부로 조회 불가"$'\n'
+            continue
+        fi
         [[ -e "$file" || -L "$file" ]] || continue
         if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):[0-9]+$ ]]; then
             unknown=$((unknown + 1))
@@ -114,6 +124,9 @@ diagnose() {
 
     local status inspection_summary command_result command_executed
     audit_unix_mail_queue /etc /usr
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state AIX smtp /etc
+    apply_unix_service_state SMTP
 
     save_dual_result \
         "${ITEM_ID}" \

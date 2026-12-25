@@ -84,10 +84,10 @@ diagnose() {
                 continue
             fi
             local auth_pattern='^[[:space:]]*-?auth[[:space:]]'
-            local module_pattern='[[:space:]]([^[:space:]]*/)?pam_(faillock|tally2)[.]so([[:space:]]|$)'
+            local module_pattern='[[:space:]]([^[:space:]]*/)?pam_(faillock|tally2|tally)[.]so([[:space:]]|$)'
             raw_pam_output="$(sed 's/#.*//' <<< "$pam_content" |
                 grep -E "$auth_pattern" | grep -E "$module_pattern" |
-                grep -E 'pam_tally2[.]so([[:space:]]|$)|pam_faillock[.]so[[:space:]].*[[:space:]]authfail([[:space:]]|$)|pam_faillock[.]so[[:space:]]+authfail([[:space:]]|$)' || true)"
+                grep -E 'pam_tally2?[.]so([[:space:]]|$)|pam_faillock[.]so[[:space:]].*[[:space:]]authfail([[:space:]]|$)|pam_faillock[.]so[[:space:]]+authfail([[:space:]]|$)' || true)"
             if [[ -n "$raw_pam_output" ]]; then
                 matched_pam_file="$pam_file"
 
@@ -96,6 +96,8 @@ diagnose() {
                     pam_module_name="pam_faillock.so"
                 elif echo "$raw_pam_output" | grep -q "pam_tally2.so"; then
                     pam_module_name="pam_tally2.so"
+                elif echo "$raw_pam_output" | grep -q "pam_tally.so"; then
+                    pam_module_name="pam_tally.so"
                 fi
 
                 # Extract deny value
@@ -125,10 +127,10 @@ diagnose() {
         unreadable+=("/etc/security/faillock.conf")
     elif [ "$pam_module_name" == "pam_faillock.so" ] && [ -f "/etc/security/faillock.conf" ]; then
         if [ -z "$deny_val" ]; then
-            conf_output=$(grep -E "^deny" /etc/security/faillock.conf 2>/dev/null) || {
+            conf_output=$(grep -E "^[[:space:]]*deny[[:space:]]*=" /etc/security/faillock.conf 2>/dev/null) || {
                 if (( $? > 1 )); then unreadable+=("/etc/security/faillock.conf"); fi
             }
-            local conf_deny=$(echo "$conf_output" | cut -d= -f2 | tr -d ' ')
+            local conf_deny=$(echo "$conf_output" | sed 's/#.*//' | cut -d= -f2 | tr -d '[:space:]')
             if [[ "$conf_deny" =~ ^[0-9]+$ ]]; then
                 if [ "$conf_deny" -ge 1 ] && [ "$conf_deny" -le 10 ]; then
                     is_secure=true
@@ -148,7 +150,7 @@ diagnose() {
         local temp_output=""
         for pam_file in "${pam_auth_files[@]}"; do
             if [ -f "$pam_file" ]; then
-                local grep_result=$(grep -E "pam_faillock.so|pam_tally2.so" "$pam_file" 2>/dev/null || echo "")
+                local grep_result=$(grep -E "pam_faillock.so|pam_tally2?.so" "$pam_file" 2>/dev/null || echo "")
                 if [ -n "$grep_result" ]; then
                     temp_output="${temp_output}[${pam_file}]${newline}${grep_result}${newline}"
                 fi
@@ -169,6 +171,10 @@ diagnose() {
         status="수동진단"
         command_result="설정 조회 불가: ${unreadable[*]}${newline}${raw_pam_output:-}"
         inspection_summary="계정 잠금 정책이 적용되는 PAM 설정 및 임계값 파일의 조회 권한을 확인하세요."
+    elif [ "$is_secure" = true ] && [[ "$matched_pam_file" == */login && -f /etc/pam.d/common-auth ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="잠금 설정이 /etc/pam.d/login에만 있고 common-auth에는 없습니다. 다른 로그인 경로의 잠금 적용을 확인하세요."
     elif [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"

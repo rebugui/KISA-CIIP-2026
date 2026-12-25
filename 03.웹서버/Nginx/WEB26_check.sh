@@ -21,6 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 
 source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
+source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
 ITEM_ID="WEB-26"
 ITEM_NAME="로그 디렉터리 및 파일 권한 설정"

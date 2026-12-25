@@ -36,6 +36,43 @@ GUIDELINE_REMEDIATION="불필요한 SUID,SGID 권한 또는 해당 파일 제거
 # ============================================================================
 
 # 진단 수행
+linux_local_mount_paths() {
+    local target source filesystem path
+    while read -r target source filesystem; do
+        case "$filesystem" in
+            ext[234]|xfs|btrfs|zfs|f2fs|jfs|reiserfs|bcachefs|nilfs2|overlay|tmpfs) ;;
+            *)
+                [[ "$source" == /dev/* && "$source" != /dev/fuse ]] || continue
+                ;;
+        esac
+        # findmnt raw output hex-escapes spaces, backslashes and control characters.
+        printf -v path '%b' "$target"
+        case "$path" in
+            /|/proc|/proc/*|/sys|/sys/*|/dev) continue ;;
+            /*) printf '%s\0' "$path" ;;
+        esac
+    done
+}
+
+collect_linux_local_scan_roots() {
+    local inventory path device root_device complete=true
+    roots=(/)
+    if inventory="$(findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" &&
+       [[ -n "$inventory" ]] && root_device="$(stat -Lc '%d' / 2>/dev/null)"; then
+        while IFS= read -r -d '' path; do
+            if ! device="$(stat -Lc '%d' -- "$path" 2>/dev/null)"; then
+                complete=false
+            elif [[ "$device" != "$root_device" ]]; then
+                roots+=("$path")
+            fi
+        done < <(linux_local_mount_paths <<< "$inventory")
+    else
+        complete=false
+    fi
+
+    [[ "$complete" == true ]]
+}
+
 diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
@@ -45,7 +82,7 @@ diagnose() {
 
     local -a roots=()
     if (( $# == 0 )); then
-        roots=(/)
+        collect_linux_local_scan_roots || complete=false
     fi
     for root in "$@"; do
         if [[ "$root" == /* && -d "$root" && ! -L "${root%/}" ]]; then
@@ -82,6 +119,25 @@ diagnose() {
             else
                 inspection_summary="특수 권한 비트가 설정된 파일의 업무상 필요 여부를 기관 승인 목록과 대조하세요."
             fi
+        fi
+    fi
+
+    # 네트워크 마운트가 있거나 목록을 읽지 못하면 양호로 보지 않는다.
+    local mount_list="" network_paths="" mount_note=""
+    if ! mount_list="$(findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
+        mount_note="마운트 목록을 조회하지 못해 검색 범위를 확정할 수 없습니다."
+    else
+        network_paths="$(awk '$NF ~ /^(nfs[234]?|cifs|smbfs|smb3|ncpfs|afs|glusterfs|fuse\.glusterfs|ceph|fuse\.ceph|fuse\.sshfs|lustre|gpfs|9p|davfs|fuse\.davfs|fuse\.s3fs|beegfs)$/ { printf "%s ", $1 }' <<< "$mount_list")"
+        # 로컬·가상으로 알려진 것 외의 FUSE, 가상머신 공유 폴더도 검색하지 않은 원격 경로로 본다.
+        network_paths+="$(awk '$NF == "virtiofs" || $NF == "vboxsf" || ($NF ~ /^fuse(\.|$)/ && $NF !~ /^fuse\.(lxcfs|gvfsd-fuse|portal|glusterfs|ceph|sshfs|davfs|s3fs)$/ && ($(NF-1) !~ /^\/dev\// || $(NF-1) == "/dev/fuse")) { printf "%s ", $1 }' <<< "$mount_list")"
+        [[ -z "$network_paths" ]] || mount_note="네트워크 마운트는 검색하지 않았습니다: ${network_paths% }"
+    fi
+    if [[ -n "$mount_note" ]]; then
+        command_result+=$'\n'"$mount_note"
+        if [[ "$diagnosis_result" == GOOD ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="$mount_note"
         fi
     fi
 

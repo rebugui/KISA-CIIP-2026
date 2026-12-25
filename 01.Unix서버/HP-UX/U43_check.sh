@@ -23,7 +23,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_nis_evidence() {
     local platform="$1" etc="$2" result file variable
-    local running=0 nisplus=0 native_running=0 configured=0 unknown=0
+    local running=0 nisplus=0 native_running=0 configured=0 unknown=0 leftover=0
     local nis='ypbind|ypserv|(rpc[.])?yp(passwdd|xfrd|updated)'
     local pair='^([0-9]+):([0-9]+)$'
     diagnosis_result="MANUAL"
@@ -31,7 +31,7 @@ audit_unix_nis_evidence() {
     inspection_summary="NIS 실행 상태 또는 구성 범위를 모두 확인할 수 없습니다."
     command_executed="NIS 데몬, 이름 서비스 설정 및 플랫폼별 서비스 관리 상태 조회"
 
-    if result=$(LC_ALL=C ps -e -o comm 2>/dev/null | awk -v names="$nis" '
+    if result=$(LC_ALL=C UNIX95=1 ps -e -o comm 2>/dev/null | awk -v names="$nis" '
         NR > 1 && NF {
             seen++
             name=$1
@@ -57,7 +57,7 @@ audit_unix_nis_evidence() {
             }
             END { print count+0 }
         ' "$file" 2>/dev/null); then
-            configured=$((configured + result))
+            leftover=$((leftover + result))
         else
             unknown=$((unknown + 1))
         fi
@@ -65,7 +65,7 @@ audit_unix_nis_evidence() {
     file="$etc/yp.conf"
     if [[ -e "$file" || -L "$file" ]]; then
         if [[ -f "$file" ]] && result=$(awk '{ sub(/#.*/, "") } NF { count++ } END { print count+0 }' "$file" 2>/dev/null); then
-            configured=$((configured + result))
+            leftover=$((leftover + result))
         else
             unknown=$((unknown + 1))
         fi
@@ -126,7 +126,9 @@ audit_unix_nis_evidence() {
             ;;
     esac
 
-    command_result="NIS 데몬 ${running}개, 서비스 활성 상태 ${native_running}건, NIS+ 데몬 ${nisplus}개, NIS 구성 또는 상태 확인 필요 ${configured}건, 조회 불가 ${unknown}건"
+    # HP-UX·Solaris는 기동 변수·SMF 비활성이 확인되면 남은 이름 서비스 설정을 참고로만 남긴다.
+    [[ "$platform" != AIX ]] || configured=$((configured + leftover))
+    command_result="NIS 데몬 ${running}개, 서비스 활성 상태 ${native_running}건, NIS+ 데몬 ${nisplus}개, NIS 구성 또는 상태 확인 필요 ${configured}건, 조회 불가 ${unknown}건, 남은 이름 서비스 설정 ${leftover}건"
     if (( running + native_running > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

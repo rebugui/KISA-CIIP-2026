@@ -20,9 +20,13 @@ WITH settings AS (
                     THEN TRIM(TO_CHAR(PASSWORD_LIFE_TIME))
                 WHEN PASSWORD_LIMIT_FLAG = 'T' AND PASSWORD_LIFE_TIME = 0
                     THEN 'UNLIMITED'
+                WHEN PASSWORD_LIMIT_FLAG = 'F'
+                    THEN 'UNLIMITED'
                 ELSE 'UNKNOWN' END AS lifetime,
            CASE WHEN PASSWORD_LIMIT_FLAG = 'T'
                     THEN COALESCE(PASSWORD_VERIFY_FUNCTION, 'NONE')
+                WHEN PASSWORD_LIMIT_FLAG = 'F'
+                    THEN 'NONE'
                 ELSE 'UNKNOWN' END AS verify_function
     FROM SYSTEM_.DBA_USERS_
     WHERE USER_TYPE = 'U' AND USER_NAME <> 'SYSTEM_'

@@ -76,8 +76,11 @@ webtob_tls_inspect() (
             done < "$dir/endpoints"
         else (( unknown+=1 )); fi
     fi
+    # A host served only without TLS keeps the result from being confirmed.
+    local uncovered
+    uncovered=$(awk '$1=="tls"{t[$2]=1} $1=="plainhost"{p[$2]=1} END{if (!("*" in t)) for (h in p) if (!(h in t)) n++; print n+0}' "$dir/listeners")
     local verdict=MANUAL
     if (( disabled && !enabled && !unknown && !verified )); then verdict=VULNERABLE
-    elif (( enabled && enabled==verified && !unknown )); then verdict=GOOD; fi
+    elif (( enabled && enabled==verified && !unknown && !uncovered )); then verdict=GOOD; fi
     printf '%s %d %d %d %d\n' "$verdict" "$enabled" "$disabled" "$verified" "$unknown"
 )

@@ -33,7 +33,7 @@ audit_linux_inet_services() {
     local inetd_enabled=0 inetd_numeric=0 xinetd_scope=0
 
     if [[ -e /etc/inetd.conf || -L /etc/inetd.conf ]]; then
-        if [[ -f /etc/inetd.conf ]] && config="$(awk -v names="$names" -v ports="$port_pattern" '
+        if [[ -f /etc/inetd.conf ]] && config="$(awk -v names="$names" -v ports="$port_pattern" -v daemons="$daemon_pattern" '
             /^[[:space:]]*#/ { next }
             {
                 service = $1
@@ -41,6 +41,12 @@ audit_linux_inet_services() {
                 if (service ~ ("^(" names ")(/(tcp|udp)6?)?$")) n++
                 else if (NF >= 6 && $3 ~ /^(tcp|udp)(4|6|46)?(,|$)/ &&
                          service ~ /^[0-9]+$/ && (service + 0) ~ ("^(" ports ")$")) numeric++
+                else if (daemons != "" && NF >= 6 && $3 ~ /^(tcp|udp)(4|6|46)?(,|$)/) {
+                    program = $6
+                    sub(/^.*\//, "", program)
+                    if (program == "tcpd" && NF >= 7) { program = $7; sub(/^.*\//, "", program) }
+                    if (program ~ daemons) n++
+                }
             }
             END { print n+0, numeric+0 }
         ' /etc/inetd.conf 2>/dev/null)"; then
@@ -69,35 +75,79 @@ audit_linux_inet_services() {
         fi
         unresolved=$((unresolved + xinetd_scope))
     fi
+    local xinetd_disabled=" " xinetd_no=0 xinetd_running=0 tcp_only=0
+    if [[ -f /etc/xinetd.conf ]]; then
+        xinetd_disabled=" $(awk '
+            { sub(/#.*/, "") }
+            $1 == "defaults" { defaults=1 }
+            defaults && $1 == "disabled" && ($2 == "=" || $2 == "+=") { for (i=3; i<=NF; i++) printf "%s ", $i }
+            /}/ { defaults=0 }
+        ' /etc/xinetd.conf 2>/dev/null) " || xinetd_disabled=" "
+    fi
+    # r 계열은 TCP 서비스이며 UDP 512~514는 다른 서비스이다.
+    [[ "$port_pattern" != '512|513|514' ]] || tcp_only=1
     local directory_unresolved=0
     if [[ ! -x /etc ]] || { [[ -e /etc/xinetd.d || -L /etc/xinetd.d ]] &&
         [[ ! -d /etc/xinetd.d || ! -x /etc/xinetd.d ]]; }; then
         directory_unresolved=1
         unresolved=$((unresolved + 1))
     fi
-    for service in "${services[@]}"; do
-        file="/etc/xinetd.d/$service"
-        if [[ -e "$file" || -L "$file" ]]; then
-            if [[ -f "$file" ]] && config="$(awk -F= '
+    # 파일 이름이 아니라 /etc/xinetd.d의 모든 파일에서 service 구역 이름을 읽는다.
+    local state_line state_name
+    if (( ! directory_unresolved )); then
+        for file in /etc/xinetd.d/*; do
+            [[ -e "$file" || -L "$file" ]] || continue
+            case "${file##*/}" in *.*|*~) continue ;; esac
+            if [[ -f "$file" ]] && config="$(awk -v names="$names" -v base="${file##*/}" -v services="${services[*]}" '
+                BEGIN { n=split(services, list, " "); for (i=1; i<=n; i++) listed[list[i]]=1 }
+                function wanted(name) { return name ~ ("^(" names ")$") || (name in listed) }
+                function close_block() {
+                    if (current != "" && wanted(current)) print current, (state == "" ? "?" : state)
+                    current=""; state=""
+                }
                 { sub(/#.*/, "") }
-                tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ {
-                    gsub(/[[:space:]]/, "", $2)
-                    value = tolower($2)
-                    if (!seen[value]++) print value
+                $1 == "service" { close_block(); current=tolower($2); sub(/[{]$/, "", current); blocks++; next }
+                $1 ~ /^}/ { close_block(); next }
+                tolower($0) ~ /^[[:space:]]*disable[[:space:]]*=/ {
+                    value=$0
+                    sub(/^[^=]*=/, "", value)
+                    gsub(/[[:space:]]/, "", value)
+                    state=(state == "" || state == tolower(value)) ? tolower(value) : "?"
+                    if (!blocks) loose=state
+                }
+                END {
+                    close_block()
+                    if (!blocks && wanted(base)) print base, (loose == "" ? "?" : loose)
                 }
             ' "$file" 2>/dev/null)"; then
-                case "$config" in
-                    yes) ;;
-                    no) enabled=$((enabled + 1)) ;;
-                    *) unresolved=$((unresolved + 1)) ;;
-                esac
+                while read -r state_name state_line; do
+                    case "$state_line" in
+                        ""|yes) ;;
+                        no)
+                            if [[ "$xinetd_disabled" == *" $state_name "* ]]; then
+                                :
+                            elif [[ "$names" == telnet ]]; then
+                                xinetd_no=$((xinetd_no + 1))
+                            else
+                                enabled=$((enabled + 1))
+                            fi
+                            ;;
+                        *) unresolved=$((unresolved + 1)) ;;
+                    esac
+                done <<< "$config"
             else
                 unresolved=$((unresolved + 1))
             fi
-        fi
-        if systemctl is-active --quiet "$service.service" "$service.socket" 2>/dev/null; then
-            enabled=$((enabled + 1))
-        fi
+        done
+    fi
+    for service in "${services[@]}"; do
+        local state_rc=0
+        systemctl is-active --quiet "$service.service" "$service.socket" 2>/dev/null || state_rc=$?
+        case "$state_rc" in
+            0) enabled=$((enabled + 1)) ;;
+            3|4|127) ;;
+            *) if [[ -z "$daemon_pattern" || ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then unresolved=$((unresolved + 1)); fi ;;
+        esac
     done
 
     local process_file process_name
@@ -109,15 +159,23 @@ audit_linux_inet_services() {
         done
     fi
 
+    if (( xinetd_no > 0 )) && [[ -r /proc/self/comm ]]; then
+        for process_file in /proc/[0-9]*/comm; do
+            if { read -r process_name <"$process_file"; } 2>/dev/null && [[ "$process_name" == xinetd ]]; then
+                xinetd_running=1
+            fi
+        done
+    fi
+
     local ports=0
     if listeners="$(ss -H -tuln 2>/dev/null)"; then
-        ports="$(awk -v ports="$port_pattern" '$5 ~ (":(" ports ")$") { n++ } END { print n+0 }' <<< "$listeners")"
+        ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '!(tcp_only && $1 ~ /^udp/) && $5 ~ (":(" ports ")$") { n++ } END { print n+0 }' <<< "$listeners")"
     elif [[ -r /proc/net/tcp && -r /proc/net/udp ]]; then
         local -a tables=(/proc/net/tcp /proc/net/udp)
         for file in /proc/net/tcp6 /proc/net/udp6; do
             [[ ! -r "$file" ]] || tables+=("$file")
         done
-        if ! ports="$(awk -v ports="$port_pattern" '
+        if ! ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '
             function hex_to_dec(value,    i, digit, sum) {
                 value=toupper(value)
                 for (i=1; i<=length(value); i++) {
@@ -127,6 +185,7 @@ audit_linux_inet_services() {
                 }
                 return sum
             }
+            tcp_only && FILENAME ~ /udp6?$/ { next }
             FNR > 1 && ($4 == "0A" || (FILENAME ~ /udp6?$/ && $3 ~ /^0+:0000$/)) {
                 split($2, address, ":")
                 if (hex_to_dec(address[2]) ~ ("^(" ports ")$")) n++
@@ -138,6 +197,14 @@ audit_linux_inet_services() {
         fi
     else
         unresolved=$((unresolved + 1))
+    fi
+    # 중지된 xinetd의 telnet 설정은 서비스를 제공하지 않는다. 확인할 수 없으면 수동진단.
+    if (( xinetd_no > 0 )); then
+        if (( xinetd_running )); then
+            enabled=$((enabled + xinetd_no))
+        elif (( EUID != 0 || ports > 0 )) || [[ ! -r /proc/self/comm ]]; then
+            unresolved=$((unresolved + xinetd_no))
+        fi
     fi
     command_result="대상 서비스 활성 근거 ${enabled}건, 설정 확인 필요 ${unresolved}건, 해당 기본 포트 수신 ${ports}건"
     if (( directory_unresolved )); then
@@ -183,6 +250,29 @@ GUIDELINE_REMEDIATION="echo, discard, daytime, chargen, ntp, dns,snmp 등의 서
 diagnose() {
     local status="" inspection_summary="" command_result="" command_executed=""
     audit_linux_inet_services 'echo|chargen|daytime|discard|time' '7|9|13|19|37' '' echo chargen daytime discard time
+
+    # 가이드는 SNMP·DNS·NTP도 DoS에 취약한 서비스로 든다.
+    local dos_running="" ntp_running="" proc_file proc_name
+    systemctl is-active --quiet snmpd.service 2>/dev/null && dos_running+="SNMP "
+    { systemctl is-active --quiet named.service 2>/dev/null || systemctl is-active --quiet bind9.service 2>/dev/null; } && dos_running+="DNS "
+    for proc_file in /proc/[0-9]*/comm; do
+        { read -r proc_name <"$proc_file"; } 2>/dev/null || continue
+        case "$proc_name" in
+            snmpd) [[ "$dos_running" == *SNMP* ]] || dos_running+="SNMP " ;;
+            named) [[ "$dos_running" == *DNS* ]] || dos_running+="DNS " ;;
+            ntpd|chronyd|systemd-timesyn*) ntp_running="$proc_name" ;;
+        esac
+    done
+    if [[ -n "$dos_running" ]]; then
+        command_result+=$'\n'"실행 중: ${dos_running% }"
+        if [[ "$diagnosis_result" == GOOD ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="${dos_running% } 서비스가 실행 중입니다. 업무상 필요한 서비스인지 확인하세요."
+        fi
+    fi
+    [[ -z "$ntp_running" ]] || inspection_summary+=" (NTP 데몬 ${ntp_running} 실행 중: 시각 동기화 필요 여부는 별도 확인)"
+    command_executed+="; SNMP·DNS·NTP 서비스·프로세스 확인"
 
     save_dual_result \
         "${ITEM_ID}" \

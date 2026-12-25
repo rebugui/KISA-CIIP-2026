@@ -37,7 +37,16 @@ if (-not (Test-RunallMode)) {
 try {
     # First check if RDP is actually in use
     $rdpEnabled = $false
-    $tsEnabled = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction SilentlyContinue).fDenyTSConnections
+    $tsEnabled = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop).fDenyTSConnections
+    # 그룹 정책 값이 있으면 로컬 값보다 우선한다. 읽기 거부는 수동진단
+    $policy = $null
+    try {
+        $policy = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction Stop
+    } catch [System.Management.Automation.ItemNotFoundException] { }
+    if ($null -ne $policy.fDenyTSConnections) { $tsEnabled = $policy.fDenyTSConnections }
+    if ($tsEnabled -ne 0 -and $tsEnabled -ne 1) {
+        throw "fDenyTSConnections 값을 확인할 수 없음: '$tsEnabled'"
+    }
     if ($tsEnabled -eq 0) {
         $rdpEnabled = $true
     }
@@ -50,7 +59,12 @@ try {
         $commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'"
     } else {
         $regPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
-        $encryptionLevel = (Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue).MinEncryptionLevel
+        # 읽기 거부는 아래 catch에서 수동진단, 키 없음은 값 없음과 동일
+        $encryptionLevel = $null
+        try {
+            $encryptionLevel = (Get-ItemProperty -Path $regPath -ErrorAction Stop).MinEncryptionLevel
+        } catch [System.Management.Automation.ItemNotFoundException] { }
+        if ($null -ne $policy.MinEncryptionLevel) { $encryptionLevel = $policy.MinEncryptionLevel }
 
         if ($encryptionLevel) {
             $commandOutput = "MinEncryptionLevel: $encryptionLevel"
@@ -67,9 +81,9 @@ try {
                 $status = "취약"
             }
         } else {
-            $finalResult = "VULNERABLE"
-            $summary = "RDP 사용 중이나 암호화 수준 설정을 찾을 수 없음"
-            $status = "취약"
+            $finalResult = "MANUAL"
+            $summary = "RDP 사용 중이나 암호화 수준 설정값이 없어 적용 수준 확인 필요"
+            $status = "수동진단"
             $commandOutput = "레지스트리 값 없음 (MinEncryptionLevel) - RDP 활성화 상태"
         }
     }
@@ -80,8 +94,30 @@ try {
     $commandOutput = $_.Exception.Message
 }
 
-$commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' (fDenyTSConnections); Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' (MinEncryptionLevel)"
+$commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' (fDenyTSConnections); Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' (MinEncryptionLevel); Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'; Get-CimInstance Win32_Service (TermService)"
 
+# TermService 중지 확인 시 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.
+$rdpState = $null
+try {
+    $rdp = @(Get-CimInstance -ClassName Win32_Service -Filter "Name='TermService'" -ErrorAction Stop)
+    if ($rdp.Count -eq 1) {
+        $rdpState = [string]$rdp[0].State
+        $rdpEvidence = "TermService State=$rdpState, StartMode=$($rdp[0].StartMode)"
+    } else {
+        $rdpEvidence = "TermService 조회 결과 $($rdp.Count)건 (상태 미확인)"
+    }
+} catch { $rdpEvidence = "TermService 조회 실패: $($_.Exception.Message)" }
+if ($rdpState -eq 'Stopped') {
+    $finalResult = 'N/A'
+    $status = 'N/A'
+    $summary = '원격 데스크톱 서비스(TermService)가 중지되어 있어 해당 없음입니다.'
+} elseif ($rdpState -ne 'Running') {
+    $rdpEvidence += "`n설정 점검 결과(참고): $status - $summary"
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '원격 데스크톱 서비스(TermService)의 상태를 확정할 수 없습니다. 서비스 상태와 설정 점검 결과를 확인하세요.'
+}
+$commandOutput = "$commandOutput`n$rdpEvidence"
 # 2. lib를 통한 결과 저장
 $purpose = "원격 데스크톱 서비스 암호화 설정으로 데이터를 암호화하여 클라이언트와 서버 간의 통신에서 전송되는 데이터를 보호하기 위함"
 $threat = "서버 접속 시에 낮은 암호화 수준을 적용할 경우 악의적인 사용자에 의해 서버와 클라이언트 간 주고받는 정보가 노출될 위험이 존재함"

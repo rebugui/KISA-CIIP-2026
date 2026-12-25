@@ -37,32 +37,44 @@ if (-not (Test-RunallMode)) {
 # 1. Check default administrative shares (C$, D$, ADMIN$)
 try {
     $path = "HKLM:\SYSTEM\CurrentControlSet\Services\lanmanserver\parameters"
-    $autoShare = (Get-ItemProperty -Path $path -ErrorAction SilentlyContinue).AutoShareServer
+    $errors = @()
+    $autoShare = $null
+    try {
+        $autoShare = (Get-ItemProperty -Path $path -ErrorAction Stop).AutoShareServer
+    } catch {
+        $errors += "AutoShareServer 조회 실패: $_"
+    }
 
-    $defaultShares = Get-WmiObject -Class Win32_Share -ErrorAction SilentlyContinue | Where-Object {
-        $_.Name -match '^\w+\$' -and $_.Name -ne 'IPC$'
+    $defaultShares = @()
+    try {
+        $defaultShares = @(Get-WmiObject -Class Win32_Share -ErrorAction Stop | Where-Object {
+            $_.Name -match '^([A-Za-z]|ADMIN)\$$'
+        })
+    } catch {
+        $errors += "Win32_Share 조회 실패: $_"
     }
 
     $shareNames = ($defaultShares | ForEach-Object { $_.Name }) -join ', '
 
-    if ($autoShare -eq 0 -and ($defaultShares.Count -eq 0)) {
-        $finalResult = "GOOD"
-        $summary = "레지스트리 AutoShareServer가 0이며 기본 공유(C$, D$, ADMIN$ 등)가 존재하지 않음"
-        $status = "양호"
-        $commandOutput = "AutoShareServer = 0, No default shares found"
-    } elseif ($autoShare -eq 1 -or ($defaultShares.Count -gt 0)) {
+    if ($autoShare -eq 1 -or ($defaultShares.Count -gt 0)) {
         $finalResult = "VULNERABLE"
         $summary = "레지스트리 AutoShareServer가 1이거나 기본 공유(C$, D$, ADMIN$ 등)가 존재함 (보안 위협)"
         $status = "취약"
         $commandOutput = "AutoShareServer = $autoShare, Default shares: $shareNames"
-    } else {
+    } elseif ($autoShare -eq 0 -and $errors.Count -eq 0) {
         $finalResult = "GOOD"
-        $summary = "기본 공유가 존재하지 않음"
+        $summary = "레지스트리 AutoShareServer가 0이며 기본 공유(C$, D$, ADMIN$ 등)가 존재하지 않음"
         $status = "양호"
-        $commandOutput = "No default shares found"
+        $commandOutput = "AutoShareServer = 0, No default shares found"
+    } else {
+        $finalResult = "MANUAL"
+        $summary = "AutoShareServer 값 또는 기본 공유 목록을 확인하지 못함: 수동 확인 필요"
+        $status = "수동진단"
+        $commandOutput = "AutoShareServer = $(if ($null -eq $autoShare) { '(값 없음 또는 미확인)' } else { $autoShare }), Default shares: $shareNames"
     }
+    if ($errors.Count -gt 0) { $commandOutput += "`n" + ($errors -join "`n") }
 
-    $commandExecuted = "reg query '$path' /v AutoShareServer"
+    $commandExecuted = "reg query '$path' /v AutoShareServer; Get-WmiObject -Class Win32_Share"
 
 } catch {
     $finalResult = "MANUAL"

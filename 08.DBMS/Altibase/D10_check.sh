@@ -171,17 +171,32 @@ inspect_listener_policy() (
                     key=net[i]
                     if (substr(key,1,2) != family || covered(seen,key)) continue
                     if (priority && (action[i] == "deny") != sweep) continue
-                    if (action[i] == "permit") remember(permits,key)
+                    if (action[i] == "permit") {
+                        remember(permits,key)
+                        judge_range(family, length(key)-2)
+                    }
                     else denied=1
                     remember(seen,key)
                 }
             }
             return denied && (family in seen) && !(family in permits)
         }
+        # The acceptable range is the institution criterion; there is no built-in default.
+        function judge_range(family, len,    min,width) {
+            min = ENVIRON[family == "4:" ? "CIIP_ALTIBASE_D10_MIN_PREFIX_IPV4" : "CIIP_ALTIBASE_D10_MIN_PREFIX_IPV6"]
+            width = family == "4:" ? 32 : 128
+            if (!((family, len) in shown)) {
+                shown[family, len] = 1
+                lengths[family] = lengths[family] (lengths[family] == "" ? "" : ",") "/" len
+            }
+            if (min !~ /^[1-9][0-9]?[0-9]?$/ || min+0 > width) unjudged=1
+            else if (len < min+0) below=1
+        }
         function verdict(priority) {
+            below=0; unjudged=0
             if (scope != "ipv6" && !evaluate_order(priority, "4:")) return "VULNERABLE"
             if (scope != "ipv4" && !evaluate_order(priority, "6:")) return "VULNERABLE"
-            return "GOOD"
+            return below ? "VULNERABLE" : (unjudged ? "MANUAL" : "GOOD")
         }
         function evaluate(    i,n,line,ordered,prioritized) {
             if ((reference != "") != (ARGC == 3) || (reference != "" && reference !~ /^\//) ||
@@ -193,7 +208,7 @@ inspect_listener_policy() (
             }
             ordered = verdict(0)
             prioritized = verdict(1)
-            print (order == "first-match" ? ordered : (order == "permit-priority" ? prioritized : (ordered == prioritized ? ordered : "MANUAL"))), total+0
+            print (order == "first-match" ? ordered : (order == "permit-priority" ? prioritized : (ordered == prioritized ? ordered : "MANUAL"))), total+0, (lengths["4:"] == "" ? "-" : lengths["4:"]), (lengths["6:"] == "" ? "-" : lengths["6:"])
         }
     ' "${copies[@]}"
 )
@@ -201,7 +216,7 @@ inspect_listener_policy() (
 # Inspect a selected, approved copy of the active DB listener configuration.
 
 diagnose_dbms_access_policy() {
-    local result="MANUAL" status="수동진단" count evidence="" scan
+    local result="MANUAL" status="수동진단" count evidence="" scan permit4 permit6
     local summary="실행 중인 리스너의 설정 사본과 주소 체계(ipv4, ipv6, both)를 확인하고 기관 승인 주소 목록과 대조하세요."
     if (( $# > 0 )); then
         if [[ -L "$1" ]]; then evidence="입력 경로가 심볼릭 링크입니다."
@@ -211,7 +226,7 @@ diagnose_dbms_access_policy() {
     fi
     if [[ $# -ge 1 && $# -le 2 && "${CIIP_D10_ACTIVE_CONFIG:-0}" == 1 ]] &&
         scan="$(inspect_listener_policy "${CIIP_D10_ADDRESS_FAMILY:-}" "$@" 2>/dev/null)"; then
-        read -r result count <<< "$scan"
+        read -r result count permit4 permit6 <<< "$scan"
         evidence="확인한 IP 규칙 ${count}개"
         case "$result" in
             GOOD)
@@ -220,12 +235,15 @@ diagnose_dbms_access_policy() {
                 ;;
             VULNERABLE)
                 status="취약"
-                summary="제공된 설정에서 지정 주소로만 접속을 제한하는 규칙이 적용되지 않습니다."
+                summary="제공된 설정에서 지정 주소로만 접속을 제한하는 규칙이 적용되지 않았거나 허용 범위가 지정한 기관 기준보다 넓습니다."
                 ;;
             MANUAL)
-                summary="적용된 리스너의 주소 체계, 규칙 순서와 외부 허용 목록을 확인한 뒤 기관 승인 주소와 대조하세요."
+                summary="적용된 리스너의 주소 체계, 규칙 순서와 외부 허용 목록을 확인한 뒤 기관 승인 주소와 대조하세요. 자동 판정하려면 CIIP_ALTIBASE_D10_MIN_PREFIX_IPV4(1~32), CIIP_ALTIBASE_D10_MIN_PREFIX_IPV6(1~128) 중 점검 주소 체계에 필요한 값을 지정하세요."
                 ;;
         esac
+        if [[ -n "${permit4:-}" ]]; then
+            summary+=" 유효 허용 규칙의 프리픽스 길이: IPv4 ${permit4}, IPv6 ${permit6}. 적용 기준(최소 프리픽스): IPv4 ${CIIP_ALTIBASE_D10_MIN_PREFIX_IPV4:-미지정}, IPv6 ${CIIP_ALTIBASE_D10_MIN_PREFIX_IPV6:-미지정}."
+        fi
     fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only database access policy inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
@@ -241,7 +259,26 @@ GUIDELINE_CRITERIA_GOOD="DB 서버에 지정된 IP 주소에서만 접근 가능
 GUIDELINE_CRITERIA_BAD="DB 서버에 지정된 IP 주소에서만 접근 가능하도록 제한하지 않은 경우"
 GUIDELINE_REMEDIATION="DB 서버에 대해 지정된 IP 주소에서만 접근 가능하도록 설정"
 
+# 대화형 단독 실행에서는 주소 체계에 필요한 기관 기준(최소 프리픽스)을 한 번 묻는다.
+ask_prefix_policy() {
+    local family name reply
+    for family in 4 6; do
+        case "${CIIP_D10_ADDRESS_FAMILY:-}" in both|"ipv$family") ;; *) continue ;; esac
+        name="CIIP_ALTIBASE_D10_MIN_PREFIX_IPV$family"
+        [[ -z "${!name:-}" ]] || continue
+        printf '기관이 허용하는 IPv%s 최소 프리픽스 길이(%s)를 입력하세요. Enter 또는 EOF는 생략합니다.\n' "$family" "$name" >&2
+        ciip_read_input_line reply || return 0
+        [[ -z "$reply" ]] || export "$name=$reply"
+    done
+}
+
 altibase_check() {
     diagnose_dbms_access_policy "$@"
+    # 설정 검사가 끝났는데 기준이 없어 남은 수동진단만 다시 판정한다.
+    if ! is_runall_mode && [[ -z "${prefix_asked:-}" && "${altibase_record[3]}" == MANUAL && "${altibase_record[4]}" == *'프리픽스 길이:'* ]]; then
+        prefix_asked=1
+        ask_prefix_policy
+        diagnose_dbms_access_policy "$@"
+    fi
 }
 altibase_run "$@"

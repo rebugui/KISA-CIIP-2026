@@ -51,12 +51,17 @@ is_nginx_welcome_page() {
 diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="배포 설정 및 승인 자료를 대조해 웹 서비스 경로 목록을 지정하세요."
-    local config kind root filename index candidates checked=0 default_pages=0 review=0
+    local config prefix kind root filename index candidates checked=0 default_pages=0 review=0
     local -a roots=()
 
     if config="$(scan_nginx_config document_paths)"; then
         while IFS=$'\t' read -r kind root; do
             [[ -n "$root" ]] || continue
+            if [[ "$kind" == unresolved ]]; then review=$((review + 1)); continue; fi
+            if [[ "$root" != /* && "$root" != *'$'* ]] && prefix="$(nginx -V 2>&1)" &&
+                [[ "$prefix" =~ --prefix=([^[:space:]]+) ]]; then
+                root="${BASH_REMATCH[1]%/}/$root"
+            fi
             if [[ "$root" != /* || "$root" == / || "$root" == *'$'* ||
                   "$root" =~ [[:cntrl:]] ]] || path_has_symlink "$root"; then
                 review=$((review + 1))

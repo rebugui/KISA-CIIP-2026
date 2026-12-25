@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-24
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-18
@@ -35,6 +35,64 @@ GUIDELINE_REMEDIATION="플랫폼별 패스워드 저장소를 확인하고 소�
 # 진단 함수
 # ============================================================================
 
+# Trusted Mode: /tcb/files/auth/<문자>/<계정> 파일의 소유자·권한만 조회한다(내용은 읽지 않음).
+# diagnose의 diagnosis_result·status·inspection_summary·command_result를 갱신한다.
+audit_trusted_store() {
+    local base="$1" dir file metadata access links owner rest
+    local checked=0 bad=0 unknown=0 bad_list=""
+    local restore
+    restore="$(shopt -p nullglob dotglob || true)"
+    shopt -s nullglob dotglob
+
+    if [[ -r "$base" && -x "$base" ]]; then
+        for dir in "$base" "$base"/*; do
+            [[ "$dir" != "$base/system" ]] || continue
+            # 디렉터리에는 0400 기준을 적용하지 않고, 파일 교체가 가능한 상태만 확인 대상으로 남긴다.
+            metadata="$(LC_ALL=C ls -ldn "$dir" 2>/dev/null)" || metadata=""
+            access="" owner=""
+            read -r access links owner rest <<< "$metadata" || true
+            if [[ -L "$dir" || ! -d "$dir" || ! -r "$dir" || ! -x "$dir" ||
+                  "$access" != d* || "$owner" != 0 || "${access:8:1}" == w ]]; then
+                unknown=$((unknown + 1))
+            fi
+            [[ "$dir" != "$base" && -d "$dir" && ! -L "$dir" && -r "$dir" && -x "$dir" ]] || continue
+            for file in "$dir"/*; do
+                metadata="$(LC_ALL=C ls -ldn "$file" 2>/dev/null)" || metadata=""
+                access="" owner=""
+                read -r access links owner rest <<< "$metadata" || true
+                if [[ ! "$owner" =~ ^[0-9]+$ ||
+                      ! "$access" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]([+@.])?$ ]]; then
+                    unknown=$((unknown + 1))
+                    continue
+                fi
+                checked=$((checked + 1))
+                if [[ "$owner" != 0 || "${access:2:8}" != '--------' ]]; then
+                    bad=$((bad + 1))
+                    (( bad > 20 )) || bad_list+=$'\n'"${file} 소유자 UID ${owner}, 권한 ${access}"
+                elif (( ${#access} > 10 )); then
+                    unknown=$((unknown + 1))
+                fi
+            done
+        done
+    else
+        unknown=1
+    fi
+    eval "$restore"
+
+    command_result="${base} 계정별 파일 ${checked}개 확인, 기준 위반 ${bad}개, 확인 필요 ${unknown}건${bad_list}"
+    if (( bad > 0 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="Trusted Mode 계정별 패스워드 파일의 소유자가 root가 아니거나 0400의 허용 비트를 벗어났습니다."
+    elif (( unknown > 0 || checked == 0 )); then
+        inspection_summary="Trusted Mode 계정별 패스워드 파일을 모두 확인할 수 없습니다. root 권한으로 디렉터리와 파일의 소유자·권한·ACL을 확인하세요."
+    else
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="Trusted Mode 계정별 패스워드 파일의 소유자가 root이고 권한이 0400 허용 범위입니다."
+    fi
+}
+
 # 진단 수행
 diagnose() {
 
@@ -54,12 +112,15 @@ diagnose() {
         target_file="$shadow"
     fi
 
-    if [[ -n "$target_file" ]]; then
+    if [[ "$target_file" == "$trusted" ]]; then
+        command_executed="LC_ALL=C ls -ldn ${trusted} 및 계정별 파일 (내용 미열람)"
+        audit_trusted_store "$trusted"
+    elif [[ -n "$target_file" ]]; then
         if metadata=$(LC_ALL=C ls -ldn "$target_file" 2>/dev/null); then
             read -r access links owner rest <<< "$metadata"
         fi
         if [[ "$owner" =~ ^[0-9]+$ &&
-              "$access" =~ ^[-d][r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]([+@.])?$ ]]; then
+              "$access" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]([+@.])?$ ]]; then
             command_result="${target_file} 소유자 UID ${owner}, 권한 ${access}"
             if [[ "$owner" != 0 || "${access:2:8}" != '--------' ]]; then
                 diagnosis_result="VULNERABLE"

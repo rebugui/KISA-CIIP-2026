@@ -62,7 +62,7 @@ function Get-FtpRestrictionResult {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'IIS FTP의 마스터, 사이트, 하위 경로별 실효 IP 제한을 확인하십시오.'
-$commandExecuted = 'Microsoft.Web.Administration: FTP bindings, ApplicationHost.config locations, system.ftpServer/security/ipSecurity'
+$commandExecuted = 'Microsoft.Web.Administration: FTP bindings, ApplicationHost.config locations, system.ftpServer/security/ipSecurity; Get-Service MSFTPSVC'
 $details = @()
 $exposed = @()
 $incomplete = $false
@@ -111,6 +111,19 @@ try {
         }
     } else {
         $details += 'IIS 사이트에서 FTP 바인딩이 발견되지 않았습니다.'
+    }
+    # IIS 6 방식 FTP 서비스(MSFTPSVC)는 ApplicationHost.config에 나타나지 않는다.
+    try {
+        $legacy = Get-Service -Name 'MSFTPSVC' -ErrorAction Stop
+        if (!$legacy -or $legacy.Status -ne 'Stopped') {
+            $details += 'MSFTPSVC 서비스가 중지 상태가 아닙니다. IIS 6 관리자의 FTP 접근 제한을 확인하십시오.'
+            $incomplete = $true
+        }
+    } catch {
+        if ($_.FullyQualifiedErrorId -notlike 'NoServiceFoundForGivenName*') {
+            $details += "MSFTPSVC 조회 실패: $_"
+            $incomplete = $true
+        }
     }
     if ($exposed.Count) {
         $finalResult = 'VULNERABLE'

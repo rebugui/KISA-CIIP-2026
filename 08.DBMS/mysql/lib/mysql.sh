@@ -25,7 +25,7 @@ dbms_fields() {
     case "$1" in
         D-01) echo DEFAULT_CREDENTIAL_REVIEW ;;
         D-02) echo APPROVED_ACCOUNTS ;;
-        D-03) echo PASSWORD_MAX_DAYS PASSWORD_MIN_LENGTH ;;
+        D-03) echo PASSWORD_MAX_DAYS PASSWORD_MIN_LENGTH PASSWORD_MIN_NUMBER_COUNT PASSWORD_MIN_MIXED_CASE_COUNT PASSWORD_MIN_SPECIAL_CHAR_COUNT ;;
         D-04) echo APPROVED_ADMIN_GRANTS ;;
         D-06) echo ACCOUNT_USAGE_EVIDENCE ;;
         D-11) echo SYSTEM_TABLE_APPROVED_ADMINS ;;
@@ -51,10 +51,33 @@ catalog_field_guide() {
         MANDATORY_ROLE_REVIEW) echo '필수 역할 권한 검토 결과 RESTRICTED 또는 PRIVILEGED 한 줄' ;;
         PASSWORD_MAX_DAYS) echo '기관 정책에서 승인한 최대 사용 일수 숫자 한 줄' ;;
         PASSWORD_MIN_LENGTH) echo '기관 정책에서 승인한 최소 길이 숫자 한 줄' ;;
+        PASSWORD_MIN_NUMBER_COUNT) echo '기관 정책의 숫자 최소 개수 한 줄(요구하지 않으면 0)' ;;
+        PASSWORD_MIN_MIXED_CASE_COUNT) echo '기관 정책의 영문 대·소문자 각 최소 개수 한 줄(요구하지 않으면 0)' ;;
+        PASSWORD_MIN_SPECIAL_CHAR_COUNT) echo '기관 정책의 특수문자 최소 개수 한 줄(요구하지 않으면 0)' ;;
         *) echo '승인된 user@host 계정을 한 줄에 하나씩 입력' ;;
     esac
 }
 dbms_target || return 1
+
+dbms_unchecked_targets() {
+    # 제출 자료만으로는 양호를 내지 않는다: 직접 조회가 실패하면 제출 자료로 판정한 것이다.
+    case "$1" in
+        D-17|D-18|D-21)
+            local query query57=""
+            query=$(mysql_item_sql) || return 1
+            if declare -F mysql_item_sql57 >/dev/null; then query57=$(mysql_item_sql57); fi
+            if ! run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$query" </dev/null >/dev/null 2>&1 &&
+               ! { [[ -n "$query57" ]] && [[ $(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT VERSION()' </dev/null 2>/dev/null) == 5.7.* ]] &&
+                   run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$query57" </dev/null >/dev/null 2>&1; }; then
+                printf 'DBA 제출 자료만으로는 양호를 확정할 수 없습니다.'
+                return 0
+            fi ;;
+    esac
+    # D-07 scans every server process; D-14 judges the option files named by the user.
+    case "$1" in D-07|D-14) return 0 ;; esac
+    [[ "${DB_HOST:-localhost}" == localhost && -z "${DB_PORT:-}" && -z "${MYSQL_UNIX_PORT:-}" ]] || return 0
+    dbms_other_processes 'MySQL 인스턴스' '^(mysqld|mariadbd)$'
+}
 
 run_mysql_catalog() {
     local user="$1" password="$2"
@@ -74,10 +97,10 @@ run_mysql_catalog() {
 mysql_account_rows_sql() {
     cat <<'SQL'
 SELECT CONCAT('CIIP:D02:COUNT:', COUNT(*), ':END')
-FROM mysql.user WHERE User NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
+FROM mysql.user WHERE NOT (User IN ('mysql.sys','mysql.session','mysql.infoschema') AND Host = 'localhost')
 UNION ALL
 SELECT CONCAT('CIIP:D02:ACCOUNT:', User, '@', Host, ':END')
-FROM mysql.user WHERE User NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
+FROM mysql.user WHERE NOT (User IN ('mysql.sys','mysql.session','mysql.infoschema') AND Host = 'localhost')
   AND User NOT REGEXP '[[:cntrl:]]' AND Host NOT REGEXP '[[:cntrl:]]'
   AND INSTR(User, '@') = 0 AND INSTR(Host, '@') = 0
   AND INSTR(User, CHAR(92)) = 0 AND INSTR(Host, CHAR(92)) = 0;
@@ -200,7 +223,7 @@ SQL
 }
 
 diagnose_dbms_account_inventory() {
-    local evidence_file="$1" policy_file="$2" counts observed excess public_grants
+    local evidence_file="$1" policy_file="$2" counts observed excess public_grants review
     local evidence_id="${5:-${ITEM_ID//-/}}"
     local policy_input="$policy_file" policy_available=1
     local field="ACCOUNT" anchor="SYS" label="계정" allow_empty=0
@@ -219,7 +242,7 @@ diagnose_dbms_account_inventory() {
         label="객체 소유자"
     elif [[ "$ITEM_ID" == D-21 ]]; then
         anchor=""
-        label="객체 권한 재부여 주체"
+        label="객체 권한 재부여 주체(제품 기본 관리자 제외)"
         allow_empty=1
         if [[ -z "$policy_file" && "${4:-0}" == 1 ]]; then
             policy_input=/dev/null
@@ -240,7 +263,7 @@ diagnose_dbms_account_inventory() {
             -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
             BEGIN {
                 anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"]
-                needs_approval=(prefix ~ /^CIIP:D0[24]:/)
+                needs_approval=(prefix ~ /^CIIP:(D02|D04|D11):/)
             }
             function invalid_value(value) {
                 return value == "" || value ~ /[[:cntrl:]]/ ||
@@ -262,10 +285,21 @@ diagnose_dbms_account_inventory() {
                 if (index($0, prefix) != 1) next
                 $0=substr($0, length(prefix)+1)
             }
+            /^REVIEW:/ && (prefix == "CIIP:D04:" || prefix == "CIIP:D11:" || prefix == "CIIP:D21:") {
+                if ($0 !~ /^REVIEW:.+:END$/ || $0 ~ /[[:cntrl:]]/) { invalid=1; next }
+                $0=substr($0, 8)
+                sub(/:END$/, "")
+                if ("account:" $0 in seen) invalid=1
+                seen["account:" $0]=1
+                # D-21: 제품 기본 관리자(로컬 root)는 판정에서 제외한다.
+                if (prefix == "CIIP:D21:" && $0 ~ /^root@(localhost|127\.0\.0\.1|::1)$/) next
+                if (prefix == "CIIP:D21:" || !policy_available || !(("account:" $0) in approved)) review++
+                next
+            }
             /^COUNT:/ {
                 count_seen++
                 if ($0 !~ /^COUNT:(0|[1-9][0-9]*):END$/ ||
-                    ($0 == "COUNT:0:END" && !allow_empty)) invalid=1
+                    ($0 == "COUNT:0:END" && !allow_empty && prefix != "CIIP:D04:")) invalid=1
                 sub(/^COUNT:/, "")
                 sub(/:END$/, "")
                 inventory_size=$0+0
@@ -278,6 +312,7 @@ diagnose_dbms_account_inventory() {
                 key="account:" $0
                 if (invalid_value($0) || key in seen) invalid=1
                 seen[key]=1
+                if (prefix == "CIIP:D21:" && $0 ~ /^root@(localhost|127\.0\.0\.1|::1)$/) { exempted++; next }
                 observed++
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
@@ -289,18 +324,26 @@ diagnose_dbms_account_inventory() {
             }
             { invalid=1 }
             END {
-                if (invalid || count_seen != 1 || inventory_size != observed) exit 1
+                if (invalid || count_seen != 1 || inventory_size != observed+exempted || (prefix == "CIIP:D04:" && !observed && !review)) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0
+                print observed+0, excess+0, public_grants+0, review+0
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
-            read -r observed excess public_grants <<< "$counts"
+            read -r observed excess public_grants review <<< "$counts"
             evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
-            if (( ! policy_available )); then
+            # D-21: 직접 부여는 승인 목록에 있어도 취약 (ROLE 경유는 조회에서 제외).
+            if [[ "$ITEM_ID" == D-21 ]] && (( observed )); then
+                result="VULNERABLE"
+                status="취약"
+                evidence="확인한 ${label} ${observed}건"
+                if (( public_grants )); then evidence+=", PUBLIC 재부여 권한 ${public_grants}건"; fi
+                if (( policy_available )); then evidence+=", 승인 목록에 없는 항목 ${excess}건"; fi
+                summary="ROLE이 아닌 직접 WITH GRANT OPTION 부여를 확인했습니다. 승인 목록 등재 여부와 관계없이 취약입니다."
+            elif (( ! policy_available )) && ! { [[ "$ITEM_ID" == D-21 ]] && (( ! observed && ! review )); }; then
                 evidence="확인한 ${label} ${observed}건, 기관 승인 목록 미제공"
                 summary="조회 결과와 대조할 기관 승인 목록을 지정하세요."
             elif (( public_grants )); then
@@ -315,6 +358,12 @@ diagnose_dbms_account_inventory() {
                 result="VULNERABLE"
                 status="취약"
                 summary="카탈로그 조회 결과에 승인 목록에 없는 ${label} 기록이 있습니다."
+            elif [[ "$ITEM_ID" == D-21 ]] && (( review )); then
+                evidence+=", 추가 확인 대상 ${review}건"
+                summary="누구에게도 부여하지 않은 역할이거나 역할·사용자 구분이 불분명한 잠긴 계정에 GRANT OPTION이 있어 확인이 필요합니다."
+            elif (( review )); then
+                evidence+=", 추가 확인 대상 ${review}건"
+                summary="승인 목록에 없는 잠긴 계정·역할, 보조 시스템 스키마 권한 또는 SHOW DATABASES·REPLICATION CLIENT만 가진 계정이 있어 확인이 필요합니다."
             else
                 result="GOOD"
                 status="양호"
@@ -378,6 +427,11 @@ mysql_parse_item_rows() {
             if (index($0,prefix "COUNT:")==1) {
                 if (count++ || $0 !~ ("^" prefix "COUNT:(0|[1-9][0-9]*):END$")) bad=1
                 split($0, fields, ":"); expected=fields[4]+0
+            } else if (index($0,prefix "REVIEW:")==1) {
+                reviews++
+                account=substr($0,length(prefix)+8,length($0)-length(prefix)-11)
+                if (code=="D04" && !sub(/[|]SYSTEM:ADMIN$/,"",account)) bad=1
+                if ($0 !~ /:END$/ || account !~ /^[^@]*@[^@]+$/ || account ~ /[[:cntrl:]\\|]/ || seen[account]++) bad=1
             } else {
                 key=prefix (code=="D04" ? "GRANT:" : "ACCOUNT:")
                 if (index($0,key)!=1 || $0 !~ /:END$/) bad=1
@@ -394,7 +448,7 @@ mysql_parse_item_rows() {
                 if (NF!=3 || !integer($1) || !integer($2) || !integer($3) || $2+0>$1+0 ||
                     (code!="D01" && $2+$3>$1+0)) bad=1
             } else if (code=="D03") {
-                if (NF!=9 || !integer($1) || !integer($2) || !integer($3) || $2+0>$1+0 ||
+                if ((NF!=9 && NF!=10) || (NF==10 && !integer($10)) || !integer($1) || !integer($2) || !integer($3) || $2+0>$1+0 ||
                     $4 !~ /^(ABSENT|LOW|MEDIUM|STRONG|UNKNOWN)$/) bad=1
                 for (i=5;i<=9;i++) if (!integer($i)) bad=1
                 if ($9+0>5 || (!$1 && $3+0) || ($4=="ABSENT" && ($5+$6+$7+$8+$9)!=0)) bad=1
@@ -405,10 +459,10 @@ mysql_parse_item_rows() {
                 if ($0 !~ /^(Win32|Win64|Windows|Linux|FreeBSD|OpenBSD|NetBSD|SunOS|AIX|HP-UX|Darwin)$/ &&
                     $0 !~ /^(macos|osx|solaris|freebsd)[0-9]+([.][0-9]+)*$/) bad=1
             } else if (code=="D17" || code=="D26") {
-                if (NF!=5 || $1!~/^[01]$/ || $2!~/^[01]$/ || $3!~/^[01]$/ ||
+                if (NF!=(code=="D17" ? 6 : 5) || (code=="D17" && $6!~/^[012]$/) || $1!~/^[01]$/ || $2!~/^[01]$/ || $3!~/^[01]$/ ||
                     $4!~/^(NONE|TABLE|FILE|TABLE,FILE|FILE,TABLE)$/ || $5!~/^[01]$/) bad=1
             } else if (code=="D18") {
-                if ($0 !~ /^[01]$/) bad=1
+                if ($0 !~ /^[0-3]$/) bad=1
             } else if (code=="D25") {
                 if (NF!=1 || !version($1)) bad=1
             } else bad=1
@@ -416,7 +470,7 @@ mysql_parse_item_rows() {
         }
         END {
             if (code=="D04" || code=="D11" || code=="D21") {
-                if (count!=1 || rows!=expected || (!rows && code!="D21")) bad=1
+                if (count!=1 || rows!=expected || (!rows && code!="D21" && !(code=="D04" && reviews))) bad=1
             } else if (rows!=1) bad=1
             if (bad || (target!="" && done!=1)) exit 1
         }'
@@ -441,6 +495,12 @@ mysql_item_rows() {
     query=$(mysql_item_sql) || return 1
     if ! rows=$(run_mysql_catalog "$user" "$password" -e "$query" </dev/null 2>/dev/null); then
         rows=""
+        local version
+        if declare -F mysql_item_sql57 >/dev/null &&
+           version=$(run_mysql_catalog "$user" "$password" -e 'SELECT VERSION()' </dev/null 2>/dev/null) &&
+           [[ "$version" =~ ^5\.7\.[0-9]+ && "$version" != *MariaDB* ]]; then
+            rows=$(run_mysql_catalog "$user" "$password" -e "$(mysql_item_sql57)" </dev/null 2>/dev/null) || rows=""
+        fi
         if [[ "$code" == D25 ]]; then
             # Accounts without performance_schema access can still read the server build.
             rows=$(run_mysql_catalog "$user" "$password" -e 'SELECT VERSION_WITH_UPDATE()' </dev/null 2>/dev/null) ||
@@ -451,6 +511,11 @@ mysql_item_rows() {
         if [[ -n "${mysql_catalog_workspace:-}" ]]; then : > "$mysql_catalog_workspace/asked-CATALOG_$code"; fi
         printf '%s\n' "$parsed"
     elif [[ -n "${!field:-}" ]] && parsed=$(mysql_read_item_export "${!field}" "$code"); then
+        printf '%s\n' "$parsed"
+    elif [[ -z "$rows" ]] && declare -F mysql_item_sql_basic >/dev/null &&
+        rows=$(run_mysql_catalog "$user" "$password" -e "$(mysql_item_sql_basic)" </dev/null 2>/dev/null) &&
+        parsed=$(mysql_parse_item_rows "$code" <<< "$rows"); then
+        # 부분 조회 결과: DBA 조회 결과 요청을 막지 않도록 asked 표시를 남기지 않는다.
         printf '%s\n' "$parsed"
     else
         return 1

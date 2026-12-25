@@ -28,10 +28,14 @@ WITH object_grants AS (
 ), direct_grantees AS (
     SELECT DISTINCT p.grantee
     FROM object_grants p
+    CROSS JOIN (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
     WHERE p.owner NOT IN ('SYS', 'MDSYS', 'ORDPLUGINS', 'ORDSYS', 'SYSTEM', 'WMSYS', 'SDB', 'LBACSYS')
-      AND NOT EXISTS (
-          SELECT 1 FROM SYS.dba_users u
-          WHERE u.username = p.owner AND u.oracle_maintained = 'Y'
+      AND NOT (
+          EXISTS (SELECT 1 FROM SYS.dba_users
+                  WHERE username = p.owner AND ORACLE_MAINTAINED = 'Y')
+          AND (p.grantee = 'PUBLIC' OR EXISTS (
+              SELECT 1 FROM SYS.dba_users
+              WHERE username = p.grantee AND ORACLE_MAINTAINED = 'Y'))
       )
       AND (p.grantee = 'PUBLIC' OR (
           NOT EXISTS (SELECT 1 FROM SYS.dba_roles r WHERE r.role = p.grantee)
@@ -43,7 +47,10 @@ WITH object_grants AS (
 )
 SELECT 'CIIP:D21:COUNT:' || COUNT(*) || ':END' FROM direct_grantees
 UNION ALL
-SELECT 'CIIP:D21:ACCOUNT:' || grantee || ':END' FROM direct_grantees;
+SELECT 'CIIP:D21:ACCOUNT:' || grantee || ':END' FROM direct_grantees
+UNION ALL
+SELECT 'CIIP:D21:LEGACY:END' FROM (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
+WHERE EXISTS (SELECT 1 FROM SYS.dba_users WHERE username = 'SYS' AND ORACLE_MAINTAINED = 'N');
 ORACLE_SQL
 }
 
@@ -81,10 +88,11 @@ ORACLE_SYSDBA="${ORACLE_SYSDBA:-sys as sysdba}"
 
 diagnose() (
     local approval="${CIIP_ORACLE_APPROVED_GRANT_OPTION:-}" snapshot
-    if [[ -f "$approval" && -r "$approval" ]] && snapshot="$(mktemp)"; then
+    [[ -f "$approval" && -r "$approval" ]] || approval=""
+    if snapshot="$(mktemp)"; then
         trap 'rm -f -- "$snapshot"' EXIT
         if run_oracle_sql query_grant_option_inventory > "$snapshot"; then
-            diagnose_dbms_account_inventory "$snapshot" "$approval" ""
+            diagnose_dbms_account_inventory "$snapshot" "$approval" "" 1
             return
         fi
     fi

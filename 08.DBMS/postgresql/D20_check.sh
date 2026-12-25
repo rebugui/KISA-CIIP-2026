@@ -33,6 +33,7 @@ GUIDELINE_REMEDIATION="Object Owner를 SYS, SYSTEM, 관리자 계정으로 제�
 
 # Inventory user relations, routines and schemas in the selected database.
 object_owners="
+    SELECT owners.rolname FROM (
     SELECT r.rolname
     FROM pg_catalog.pg_class c
     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
@@ -51,6 +52,9 @@ object_owners="
     JOIN pg_catalog.pg_database d ON d.datname = current_database()
     LEFT JOIN pg_catalog.pg_roles db_owner ON db_owner.oid = d.datdba
     WHERE left(n.nspname, 3) <> 'pg_' AND n.nspname <> 'information_schema'
+    ) AS owners
+    -- The guide query leaves superuser-owned objects out.
+    WHERE NOT EXISTS (SELECT s.oid FROM pg_catalog.pg_roles s WHERE s.rolname = owners.rolname AND s.rolsuper)
     "
 
 diagnose_postgresql_role_policy CIIP_POSTGRES_APPROVED_OBJECT_OWNERS \

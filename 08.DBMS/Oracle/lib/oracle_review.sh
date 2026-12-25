@@ -155,6 +155,58 @@ dbms_record_approval() {
     fi
 }
 
+oracle_scope_cdb_sql() {
+    printf '%s\n' 'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 200' \
+        "SELECT 'CIIP:SCOPE:PING:END' FROM SYS.DUAL;" \
+        "SELECT 'CIIP:SCOPE:CDB:' || value || ':END' FROM SYS.V_\$PARAMETER WHERE name = 'enable_pluggable_database';" \
+        "SELECT 'CIIP:SCOPE:CHECKED:END' FROM SYS.DUAL;"
+}
+
+oracle_scope_pdb_sql() {
+    printf '%s\n' 'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 200' \
+        "SELECT 'CIIP:SCOPE:PDBS:' || COUNT(*) || ':END' FROM SYS.V_\$PDBS WHERE name <> 'PDB\$SEED' AND SYS_CONTEXT('USERENV', 'CON_NAME') = 'CDB\$ROOT';" \
+        "SELECT 'CIIP:SCOPE:HIDDEN:END' FROM SYS.DUAL WHERE SYS_CONTEXT('USERENV', 'CON_NAME') = 'CDB\$ROOT' AND NOT EXISTS (SELECT 1 FROM SYS.V_\$PDBS WHERE name = 'PDB\$SEED');"
+}
+
+dbms_unchecked_targets() {
+    local rows
+    case "$1" in
+        D-10|D-12|D-15)
+            [[ -z "${CIIP_ORACLE_LISTENER:-}" ]] || return 0
+            dbms_other_processes 'Oracle 리스너' '^tnslsnr$' ;;
+        D-14)
+            rows=$(dbms_other_processes 'Oracle 인스턴스(설치 홈)' '^ora_pmon_') || return 1
+            [[ -z "$rows" ]] || printf '%s 각 설치 홈과 인스턴스의 주요 파일 권한을 확인하세요.' "${rows% 대상을 각각 지정해 확인하세요.}" ;;
+        D-01|D-02|D-03|D-04|D-05|D-06|D-08|D-09|D-11|D-17|D-18|D-20|D-21|D-22|D-25|D-26)
+            # Submitted rows alone cannot show whether other PDBs exist.
+            local submitted_only='DBA 제출 자료만으로는 다른 PDB와 데이터베이스를 확인할 수 없습니다.'
+            if [[ -z "${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}" ]] || ! command -v sqlplus >/dev/null 2>&1; then
+                printf '%s' "$submitted_only"
+                return 0
+            fi
+            if ! rows=$(run_oracle_live_sql oracle_scope_cdb_sql); then
+                # Without the ping row the server was not reached, so submitted rows were judged.
+                local field="CATALOG_${1//-/}" var="CIIP_ORACLE_CATALOG_${1//-/}" input
+                input=${!var:-}
+                [[ "$rows" != *CIIP:SCOPE:PING:END* && -f "$input" &&
+                   "$input" != "${CIIP_ORACLE_NATIVE_DIRECTORY:-}/native-$field" ]] || return 1
+                printf '%s' "$submitted_only"
+                return 0
+            fi
+            rows=$(tr -d ' \t\r' <<< "$rows")
+            [[ "$rows" == *CIIP:SCOPE:CHECKED:END* ]] || return 1
+            [[ "$rows" == *CIIP:SCOPE:CDB:TRUE:END* ]] || return 0
+            rows=$(run_oracle_live_sql oracle_scope_pdb_sql) || return 1
+            rows=$(tr -d ' \t\r' <<< "$rows")
+            [[ "$rows" =~ CIIP:SCOPE:PDBS:([0-9]+):END ]] || return 1
+            if (( BASH_REMATCH[1] > 0 )); then
+                printf 'CDB 루트만 점검했습니다. 점검하지 않은 PDB가 %s개 있습니다.' "${BASH_REMATCH[1]}"
+            elif [[ "$rows" == *CIIP:SCOPE:HIDDEN:END* ]]; then
+                printf '접속 계정에 PDB 목록(PDB$SEED 포함)이 보이지 않아 다른 PDB의 존재 여부를 확인하지 못했습니다.'
+            fi ;;
+    esac
+}
+
 oracle_save_result() {
     if [[ "$4" == MANUAL && -z "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]] &&
        oracle_catalog_item "$1" && ! is_runall_mode; then
@@ -261,7 +313,8 @@ diagnose_dbms_account_inventory() {
             -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
             BEGIN {
                 anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"]
-                needs_approval=(prefix ~ /^CIIP:D0[24]:/)
+                needs_approval=(prefix ~ /^CIIP:(D02|D04|D17|D20):/)
+                exempt_admin=(prefix ~ /^CIIP:(D17|D20):/)
             }
             function invalid_value(value) {
                 return value == "" || value ~ /[[:cntrl:]]/ ||
@@ -303,25 +356,43 @@ diagnose_dbms_account_inventory() {
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
                     if (policy_available && !(key in approved)) excess++
+                } else if (exempt_admin && ($0 == "SYS" || $0 == "SYSTEM" || (prefix == "CIIP:D20:" && $0 == "PUBLIC"))) {
+                    next
                 } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
                     excess++
                 }
                 next
             }
+            /^LEGACY:END$/ { legacy=1; next }
             { invalid=1 }
             END {
-                if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants)) exit 1
+                if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants && prefix != "CIIP:D21:")) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0
+                print observed+0, excess+0, public_grants+0, legacy+0
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
-            read -r observed excess public_grants <<< "$counts"
-            evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
-            if (( public_grants )); then
+            read -r observed excess public_grants legacy <<< "$counts"
+            evidence="확인한 ${label} ${observed}건"
+            if (( policy_available )); then evidence+=", 승인 목록에 없는 항목 ${excess}건"; fi
+            # D-21: 직접 부여는 승인 목록에 있어도 취약 (ROLE 경유는 조회에서 제외).
+            if [[ "$ITEM_ID" == D-21 ]] && (( observed && (public_grants || !legacy) )); then
+                result="VULNERABLE"
+                status="취약"
+                evidence="확인한 ${label} ${observed}건"
+                if (( public_grants )); then evidence+=", PUBLIC 재부여 권한 ${public_grants}건"; fi
+                if (( policy_available )); then evidence+=", 승인 목록에 없는 항목 ${excess}건"; fi
+                summary="ROLE이 아닌 직접 WITH GRANT OPTION 부여를 확인했습니다. 승인 목록 등재 여부와 관계없이 취약입니다."
+            elif [[ "$ITEM_ID" == D-21 ]] && (( ! policy_available && observed )); then
+                evidence="확인한 ${label} ${observed}건, 기관 승인 목록 미제공"
+            elif [[ "$ITEM_ID" == D-21 ]] && (( observed && legacy )); then
+                summary="이 Oracle 버전은 내장 계정 표시(ORACLE_MAINTAINED)가 없습니다. 직접 부여 계정이 내장 계정인지 확인하세요. 일반 사용자라면 승인 여부와 관계없이 취약입니다."
+            elif [[ "$ITEM_ID" == D-02 ]] && (( legacy )); then
+                summary="이 Oracle 버전은 내장 계정 표시(ORACLE_MAINTAINED)가 없습니다. 영구 잠금 계정을 포함한 조회 계정이 내장 계정인지와 필요성을 확인하세요."
+            elif (( public_grants )); then
                 result="VULNERABLE"
                 status="취약"
                 evidence="확인한 ${label} ${observed}건, PUBLIC 재부여 권한 ${public_grants}건"
@@ -329,6 +400,8 @@ diagnose_dbms_account_inventory() {
                     evidence+=", 승인 목록에 없는 항목 ${excess}건"
                 fi
                 summary="카탈로그 조회 결과에서 PUBLIC의 객체 권한 재부여를 확인했습니다."
+            elif (( excess && legacy )); then
+                summary="이 Oracle 버전은 내장 계정 표시(ORACLE_MAINTAINED)가 없습니다. 승인 목록에 없는 ${label}가 내장 계정인지 확인하세요."
             elif (( excess )); then
                 result="VULNERABLE"
                 status="취약"

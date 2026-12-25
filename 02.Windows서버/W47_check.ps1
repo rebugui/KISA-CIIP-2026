@@ -34,7 +34,7 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check screen saver settings
-$commandExecuted = 'Get-ItemProperty (HKCU Desktop 및 사용자 화면 보호기 정책)'
+$commandExecuted = 'Get-ItemProperty (HKCU Desktop 및 사용자 화면 보호기 정책); Get-ChildItem HKLM ProfileList'
 try {
     $effective = @{}
     foreach ($path in 'HKCU:\Control Panel\Desktop','HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop') {
@@ -57,10 +57,35 @@ try {
         $finalResult = 'GOOD'
         $status = '양호'
         $summary = '현재 사용자의 화면보호기가 활성이고 대기시간은 10분 이하이며 해제 암호를 사용합니다.'
+        # 다른 사용자 프로필은 존재만 확인하고 설정은 읽지 않는다.
+        try {
+            $currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            $others = @(Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction Stop |
+                Where-Object { $_.PSChildName -match '^S-1-(5-21|12-1)-[0-9-]+$' -and $_.PSChildName -ne $currentSid })
+            if ($others.Count) {
+                $finalResult = 'MANUAL'
+                $status = '수동진단'
+                $summary = '현재 사용자는 기준을 충족하지만 점검하지 않은 다른 사용자 프로필이 있습니다.'
+                $commandOutput += " / 점검하지 않은 사용자 프로필: $($others.Count)개"
+            }
+        } catch {
+            $finalResult = 'MANUAL'
+            $status = '수동진단'
+            $summary = '다른 사용자 프로필의 존재 여부를 확인할 수 없습니다.'
+            $commandOutput += " / 프로필 목록 조회 실패: $_"
+        }
     } else {
         $finalResult = 'VULNERABLE'
         $status = '취약'
         $summary = '현재 사용자의 화면보호기 실행 설정, 대기시간 또는 해제 암호가 기준을 충족하지 않습니다.'
+        # 대기시간 값을 해석할 수 없고 다른 조건은 충족하면 확인 필요
+        if (!$validTimeout -and $null -ne $effective['ScreenSaveTimeOut'] -and
+            ![string]::IsNullOrWhiteSpace($effective['SCRNSAVE.EXE']) -and
+            $effective.ScreenSaveActive -eq '1' -and $effective.ScreenSaverIsSecure -eq '1') {
+            $finalResult = 'MANUAL'
+            $status = '수동진단'
+            $summary = '화면보호기 대기시간 값을 해석할 수 없어 확인이 필요합니다.'
+        }
     }
 } catch {
     $finalResult = 'MANUAL'

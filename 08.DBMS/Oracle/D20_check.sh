@@ -21,14 +21,27 @@ source "$SCRIPT_DIR/lib/oracle_review.sh" || exit 1
 query_object_owner_inventory() {
     cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
-WITH object_owners AS (
-    SELECT DISTINCT owner
-    FROM SYS.dba_objects
-    WHERE oracle_maintained <> 'Y' OR owner IN ('SYS', 'SYSTEM')
+WITH dba_holders AS (
+    SELECT grantee FROM SYS.dba_role_privs
+    START WITH granted_role = 'DBA'
+    CONNECT BY NOCYCLE PRIOR grantee = granted_role
+), object_owners AS (
+    SELECT DISTINCT o.owner
+    FROM SYS.dba_objects o
+    CROSS JOIN (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
+    WHERE o.owner IN ('SYS', 'SYSTEM')
+       OR (o.owner <> 'PUBLIC'
+           AND EXISTS (SELECT 1 FROM SYS.dba_objects m
+                       WHERE m.owner = o.owner AND ORACLE_MAINTAINED <> 'Y')
+           -- DBA 역할 보유 계정은 관리자 계정이므로 위반 대상에서 뺀다.
+           AND o.owner NOT IN (SELECT grantee FROM dba_holders))
 )
 SELECT 'CIIP:D20:COUNT:' || COUNT(*) || ':END' FROM object_owners
 UNION ALL
-SELECT 'CIIP:D20:ACCOUNT:' || owner || ':END' FROM object_owners;
+SELECT 'CIIP:D20:ACCOUNT:' || owner || ':END' FROM object_owners
+UNION ALL
+SELECT 'CIIP:D20:LEGACY:END' FROM (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
+WHERE EXISTS (SELECT 1 FROM SYS.dba_objects WHERE owner = 'SYS' AND object_name = 'DUAL' AND ORACLE_MAINTAINED = 'N');
 ORACLE_SQL
 }
 

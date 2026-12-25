@@ -33,13 +33,24 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Get-Service; Get-SmbShare; LanmanServer 익명 세션 정책'
+$commandExecuted = 'Get-Service; Get-SmbShare; LanmanServer 익명 세션 정책; 로컬 수신 포트 TCP 21/2049, UDP 69'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '공유 서비스의 익명 인증 설정을 확인하십시오.'
 try {
     $services = @(Get-Service -ErrorAction Stop | Where-Object { $_.Status -eq 'Running' })
-    $other = @($services | Where-Object { $_.Name -match 'ftp|^NfsService$|^NfsServer$|^WDSServer$' })
+    $other = @($services | Where-Object { $_.Name -match 'ftp|filezilla|^NfsService$|^NfsServer$|^WDSServer$' -or $_.DisplayName -match 'ftp|filezilla' } | ForEach-Object { $_.Name })
+    try {
+        $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        foreach ($listener in $network.GetActiveTcpListeners()) {
+            if ($listener.Port -in @(21, 2049)) { $other += "TCP $($listener.Port) 수신" }
+        }
+        foreach ($listener in $network.GetActiveUdpListeners()) {
+            if ($listener.Port -eq 69) { $other += 'UDP 69 수신' }
+        }
+    } catch {
+        $other += "수신 포트 조회 실패: $_"
+    }
     $shares = @()
     $exceptions = @()
     $restricted = $null
@@ -53,7 +64,7 @@ try {
             $exceptions = @($shares | Where-Object { $_.Name -in $names })
         }
     }
-    $commandOutput = "SMB 디스크 공유: $($shares.Name -join ', ') / RestrictNullSessAccess=$restricted / 익명 예외 공유: $($exceptions.Name -join ', ') / 추가 확인 서비스: $($other.Name -join ', ')"
+    $commandOutput = "SMB 디스크 공유: $($shares.Name -join ', ') / RestrictNullSessAccess=$restricted / 익명 예외 공유: $($exceptions.Name -join ', ') / 추가 확인 서비스: $($other -join ', ')"
     if ($exceptions.Count -and $restricted -is [int] -and $restricted -eq 1) {
         $finalResult = 'VULNERABLE'
         $status = '취약'

@@ -113,9 +113,119 @@ diagnose_nginx_feature() {
         fi
     fi
 
+    if [[ "$result" == GOOD ]] && nginx_other_instance; then
+        result="MANUAL" status="수동진단"
+        summary="실행 중이거나 구성된 다른 Nginx 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_NGINX_CONFIG로 지정해 점검하세요."
+    fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "$command_executed" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
+}
+
+# Existence checks only: what else is served that the inspected configuration does not cover.
+nginx_process_args() {
+    LC_ALL=C ps -e -ww -o args= 2>/dev/null && return 0
+    local entry line found=1
+    for entry in /proc/[0-9]*/cmdline; do
+        [[ -r "$entry" ]] || continue
+        line="$(tr '\0' ' ' < "$entry" 2>/dev/null)" || continue
+        found=0
+        [[ -z "$line" ]] || printf '%s\n' "$line"
+    done
+    return "$found"
+}
+
+nginx_dump() {
+    local -a arguments=(-T)
+    [[ -z "${CIIP_NGINX_CONFIG:-}" ]] || arguments+=(-c "$CIIP_NGINX_CONFIG")
+    LC_ALL=C nginx "${arguments[@]}" 2>/dev/null
+}
+
+nginx_server_present() {
+    local processes
+    processes="$(nginx_process_args)" || return 0
+    grep -Eq '^(nginx:|([^[:blank:]]*/)?nginx([[:blank:]]|$))' <<< "$processes"
+}
+
+nginx_config_unknown() {
+    command -v nginx >/dev/null 2>&1 || nginx_server_present
+}
+
+nginx_main_config() {
+    local dump line
+    dump="$(nginx_dump)" || return 1
+    line="${dump%%$'\n'*}"
+    [[ "$line" == "# configuration file "*: ]] || return 1
+    line="${line#\# configuration file }"
+    printf '%s\n' "${line%:}"
+}
+
+# 0 when a running instance uses another binary or configuration, or ps fails.
+nginx_other_instance() {
+    [[ -z "${CIIP_NGINX_CONFIG:-}" ]] || return 1
+    local processes standard main="" value i
+    local -a argv
+    processes="$(nginx_process_args)" || return 0
+    while read -r -a argv; do
+        [[ "${argv[0]:-} ${argv[1]:-} ${argv[2]:-}" == "nginx: master process" ]] || continue
+        if [[ "${argv[3]:-}" == /* ]]; then
+            standard="$(command -v nginx)" || return 0
+            [[ "${argv[3]}" -ef "$standard" ]] || return 0
+        fi
+        for (( i=4; i<${#argv[@]}; i++ )); do
+            case "${argv[i]}" in
+                -p*) return 0 ;;
+                -c*)
+                    value="${argv[i]#-c}"
+                    [[ -n "$value" ]] || value="${argv[i+1]:-}"
+                    [[ -n "$main" ]] || main="$(nginx_main_config)" || return 0
+                    [[ "$value" -ef "$main" ]] || return 0 ;;
+            esac
+        done
+    done <<< "$processes"
+    return 1
+}
+
+# 0 when more than one named host is configured ("plain_hosts": HTTP hosts only), or unknown.
+nginx_other_hosts() {
+    local scope="${1:-hosts}" supplied="${2:-1}" names count
+    if ! names="$(nginx_dump | LC_ALL=C awk -v scope="$scope" -f "$SCRIPT_DIR/lib/nginx_config.awk" 2>/dev/null)"; then
+        nginx_config_unknown
+        return
+    fi
+    count="$(grep -c . <<< "$names" || :)"
+    (( count > 1 && count > supplied ))
+}
+
+web_main_config_missing() {
+    local main path
+    if ! main="$(nginx_main_config)"; then nginx_config_unknown; return; fi
+    for path in "$@"; do [[ "$path" -ef "$main" ]] && return 1; done
+    return 0
+}
+
+web_log_other_targets() {
+    local values value directory parent known prefix
+    if ! values="$(nginx_dump | LC_ALL=C awk -v scope=logs -f "$SCRIPT_DIR/lib/nginx_config.awk" 2>/dev/null)"; then
+        nginx_config_unknown
+        return
+    fi
+    while IFS= read -r value; do
+        case "$value" in ''|off|stderr|syslog:*|memory:*|/dev/*) continue ;; esac
+        if [[ "$value" != /* && "$value" != *'$'* ]] && prefix="$(nginx -V 2>&1)" &&
+            [[ "$prefix" =~ --prefix=([^[:space:]]+) ]]; then
+            value="${BASH_REMATCH[1]%/}/$value"
+        fi
+        [[ "$value" == /* && "${value%/*}" != *'$'* ]] || return 0
+        directory="$(cd -- "${value%/*}" 2>/dev/null && pwd -P)" || return 0
+        known=0
+        for parent in "$@"; do
+            parent="$(cd -- "$parent" 2>/dev/null && pwd -P)" || continue
+            [[ "$directory" == "$parent" || "$directory" == "$parent/"* ]] && known=1
+        done
+        (( known )) || return 0
+    done <<< "$values"
+    return 1
 }

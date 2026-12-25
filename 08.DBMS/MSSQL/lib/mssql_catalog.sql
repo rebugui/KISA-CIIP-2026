@@ -20,7 +20,6 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1 BEGIN
         WITH accounts AS (
             SELECT name FROM sys.server_principals
             WHERE type IN ('S','U','G','E','X') AND is_disabled = 0
-              AND name NOT IN ('##MS_PolicyEventProcessingLogin##','##MS_PolicyTsqlExecutionLogin##')
         )
         SELECT CONCAT('CIIP:D02:COUNT:', COUNT(*), ':END') FROM accounts
         UNION ALL

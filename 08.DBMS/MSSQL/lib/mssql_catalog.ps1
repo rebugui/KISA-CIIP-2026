@@ -270,5 +270,38 @@ function Save-CiipMssqlResult {
         $script:CiipMssqlFailure -and [string]::IsNullOrWhiteSpace($CommandResult)) {
         $PSBoundParameters['InspectionSummary'] += " $script:CiipMssqlFailure"
     }
+    $gap = $null
+    if ($FinalResult -eq 'GOOD' -and $ItemId -ne 'D-07') {
+        if ($script:CiipMssqlSubmitted -and $ItemId -in @('D-02','D-06')) { $gap = 'DBA 제출 자료만으로는 다른 데이터베이스를 확인할 수 없습니다.' }
+        try {
+            if (!$env:DB_HOST -and !$env:DB_PORT) {
+                $services = @(Get-Service -ErrorAction Stop | Where-Object {
+                    $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
+                })
+                if ($services.Count -gt 1) { $gap = "점검하지 않은 다른 SQL Server 인스턴스가 실행 중입니다($($services.Count)개)." }
+            }
+            if (!$gap -and $ItemId -in @('D-02','D-06') -and !$script:CiipMssqlSubmitted) {
+                $target = Get-CiipMssqlTarget
+                if ($env:DB_HOST -or $env:DB_PORT) { $server = "tcp:$($target.Name),$($target.Port)" }
+                else { $server = Get-CiipMssqlLocalInstance }
+                $row = Invoke-Sqlcmd -ServerInstance $server -Database master -Query 'SELECT COUNT(*) AS n FROM sys.databases WHERE containment <> 0' -ConnectionTimeout 5 -QueryTimeout 15 -ErrorAction Stop
+                if ([int]$row.n -gt 0) { $gap = "자체 인증 사용자를 둘 수 있는 포함 데이터베이스가 $($row.n)개 있습니다." }
+            }
+        } catch { $gap = "$gap 점검하지 않은 다른 대상의 존재 여부를 확인하지 못했습니다.".Trim() }
+        if ($gap) {
+            $PSBoundParameters['FinalResult'] = 'MANUAL'
+            $PSBoundParameters['Status'] = '수동진단'
+            $PSBoundParameters['InspectionSummary'] += " $gap"
+        }
+    }
+    if ($PSBoundParameters['FinalResult'] -ne 'MANUAL' -or $gap) {
+        try {
+            if ($env:DB_HOST -or $env:DB_PORT -or $script:CiipMssqlSubmitted) {
+                $connected = Get-CiipMssqlTarget
+                $shown = "$($connected.Name):$($connected.Port)"
+            } else { $shown = Get-CiipMssqlLocalInstance }
+        } catch { $shown = '확인 불가' }
+        $PSBoundParameters['CommandResult'] = (@($CommandResult, "접속 대상: $shown") | Where-Object { $_ }) -join "`n"
+    }
     Save-DualResult @PSBoundParameters
 }

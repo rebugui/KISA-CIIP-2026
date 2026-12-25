@@ -123,6 +123,9 @@ bash ./03.웹서버_Tomcat_run_all.sh
 # WEB-16과 WEB-22는 실제 응답 증적을 전달해 판정합니다.
 # bash WEB16_check.sh site.headers
 # bash WEB22_check.sh --case 404 approved-404.html response-404.http --case 500 approved-500.html response-500.http
+# 애플리케이션이 여러 개면 앱마다 묶음을 지정합니다. 하나라도 빠지면 양호가 되지 않습니다.
+# bash WEB22_check.sh --required 404 --app ROOT --case 404 approved.html root-404.http \
+#   --app manager --case 404 approved.html manager-404.http
 ```
 
 Nginx의 `WEB-04`에서 백엔드 디렉터리 목록을 확인하려면 `bash WEB04_check.sh marker.txt response.http`에 시험 파일 이름과 저장한 HTTP 응답을 전달합니다. 응답에 목록과 정확한 시험 파일 링크가 있으면 취약으로 기록합니다.

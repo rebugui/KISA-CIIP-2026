@@ -33,15 +33,17 @@ WITH profile_settings AS (
     GROUP BY PROFILE
 ), settings AS (
     SELECT u.USERNAME,
+           CASE WHEN u.AUTHENTICATION_TYPE <> 'PASSWORD' THEN 'UNKNOWN' ELSE
            COALESCE(CASE WHEN p.lifetime = 'DEFAULT' THEN d.lifetime ELSE p.lifetime END,
-                    'UNKNOWN') AS lifetime,
+                    'UNKNOWN') END AS lifetime,
+           CASE WHEN u.AUTHENTICATION_TYPE <> 'PASSWORD' THEN 'UNKNOWN' ELSE
            COALESCE(CASE WHEN p.verify_function = 'DEFAULT' THEN d.verify_function ELSE p.verify_function END,
-                    'UNKNOWN') AS verify_function
+                    'UNKNOWN') END AS verify_function
     FROM SYS.DBA_USERS u
     LEFT JOIN profile_settings p ON p.PROFILE = u.PROFILE
     LEFT JOIN profile_settings d ON d.PROFILE = 'DEFAULT'
-    WHERE u.AUTHENTICATION_TYPE = 'PASSWORD'
-      AND u.ACCOUNT_STATUS NOT LIKE '%LOCKED%'
+    WHERE u.AUTHENTICATION_TYPE <> 'NONE'
+      AND (u.ACCOUNT_STATUS NOT LIKE '%LOCKED%' OR u.ACCOUNT_STATUS LIKE '%LOCKED(TIMED)%')
 )
 SELECT 'CIIP:D03:COUNT:' || TRIM(TO_CHAR(COUNT(*))) || ':END' AS CIIP_EVIDENCE FROM settings
 UNION ALL

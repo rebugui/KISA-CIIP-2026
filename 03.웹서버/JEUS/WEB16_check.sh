@@ -33,6 +33,9 @@ if scan="$(web_headers "$@" 2>/dev/null)"; then
         VULNERABLE) status="취약"; summary="응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다." ;;
     esac
 fi
+if [[ "${checked:-0}" != 0 ]]; then
+    evidence+=" 점검 범위: 지정한 헤더 증적만 점검했습니다. 증적이 없는 리스너·가상 호스트의 응답은 점검하지 않았습니다."
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "saved HTTP response header review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

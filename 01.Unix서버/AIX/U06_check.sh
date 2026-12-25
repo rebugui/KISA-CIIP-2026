@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-06"
 ITEM_NAME="사용자 계정 su 기능 제한"
@@ -54,6 +55,7 @@ diagnose() {
     local wheel_group_output=""
     local su_perm_output=""
     local details=""
+    local review_group=""
 
     # 1. Wheel Group Check
     if grep -q "^wheel:" /etc/group; then
@@ -76,10 +78,14 @@ diagnose() {
         # Check last 3 characters (others permissions)
         local others_perm="${perms:7:3}"
 
-        if [[ "$others_perm" == "---" ]]; then
+        local su_group=$(echo "$su_ls" | awk '{print $4}')
+        if [[ "$others_perm" != *[xt] && "$su_group" != wheel ]]; then
+             review_group="$su_group"
+             details="${details}, su 소유 그룹 ${su_group}의 구성원 확인 필요"
+        elif [[ "$others_perm" != *[xt] ]]; then
              is_secure=true
              check_type="File Permission"
-             details="${details}, su 명령어 실행 권한 제한됨 (Others: ---)"
+             details="${details}, su 명령어 실행 권한 제한됨 (Others 실행 권한 없음)"
         else
              is_secure=false
              details="${details}, su 명령어 실행 권한이 일반 사용자에게 허용됨 (Others: ${others_perm})"
@@ -98,6 +104,10 @@ diagnose() {
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="su 명령어가 특정 그룹만 사용 가능하도록 제한됨 ($check_type)"
+    elif [ -n "$review_group" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="su 실행이 ${review_group} 그룹에 제한되어 있음. 그룹 구성원이 su 사용 대상자인지 확인 필요"
     else
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -105,6 +115,54 @@ diagnose() {
     fi
 
     # 결과 저장
+    if [ ! -f "$su_bin" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="su 실행 파일을 확인하지 못함"
+    fi
+
+    # 확장 ACL은 기본 권한 문자만으로 유효 권한을 알 수 없다.
+    if [ "$diagnosis_result" = GOOD ]; then
+        local acl_listing=""
+        if ! acl_listing=$(LC_ALL=C ls -eld "$su_bin" 2>/dev/null) || [ "${acl_listing:10:1}" = + ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="su 실행 파일의 확장 ACL 표시가 있거나 확인하지 못했습니다. ACL의 실행 권한을 확인하세요."
+            command_result="${command_result}${newline}[ls -eld] ${acl_listing}"
+        fi
+        command_executed+="; ls -eld $su_bin (확장 권한 표시)"
+    fi
+
+    # 일반 사용자 계정 없이 root만 쓰면 su 제한이 불필요하다.
+    if [ "$diagnosis_result" != GOOD ] && [ -f "$su_bin" ]; then
+        local root_only=0 low_accounts=""
+        low_accounts="$(ciip_root_only_accounts /etc/passwd)" || root_only=$?
+        command_executed+="; /etc/passwd 일반 사용자 계정 확인"
+        case "$root_only" in
+            0)
+                diagnosis_result="GOOD"
+                status="양호"
+                inspection_summary="root 외 일반 사용자 계정이 없어 su 명령어 사용 제한이 필요하지 않음"
+                command_result="${command_result}${newline}[/etc/passwd] root 외 일반 사용자 계정 없음"
+                ;;
+            2)
+                diagnosis_result="MANUAL"
+                status="수동진단"
+                inspection_summary="일반 사용자 계정 유무를 끝까지 확인하지 못함(파일 읽기·형식 오류 또는 외부 계정 저장소). root 외 계정이 있으면 su 사용 제한을 확인하세요."
+                [ -z "$low_accounts" ] || command_result="${command_result}${newline}[/etc/passwd] 낮은 UID 서비스 계정: ${low_accounts}"
+                ;;
+            3)
+                command_result="${command_result}${newline}[/etc/passwd] 낮은 UID 서비스 계정: ${low_accounts}"
+                # su 소유 그룹·ACL 확인 사유가 이미 있으면 그 요약을 유지한다.
+                if [ "$diagnosis_result" = VULNERABLE ]; then
+                    diagnosis_result="MANUAL"
+                    status="수동진단"
+                    inspection_summary="su 명령어 사용 제한(파일 권한)이 설정되지 않았으나 root 외 로그인 계정이 낮은 UID 서비스 계정뿐임: ${low_accounts}. 일반 사용자가 쓰는 계정인지 확인 필요"
+                fi
+                ;;
+        esac
+    fi
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

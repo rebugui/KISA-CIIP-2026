@@ -36,7 +36,8 @@ pg_item_query() {
     )
     SELECT 'CIIP:D10:' || CASE WHEN NOT EXISTS (
         SELECT 1 FROM listeners
-        WHERE address NOT IN ('', 'localhost', '127.0.0.1')
+        WHERE address NOT IN ('', 'localhost')
+          AND address !~ '^127([.](25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])){3}$'
           AND address !~ '^(0{1,4}:){7}0{0,3}1$'
           AND NOT (
               address ~ '^(0{1,4}(:0{1,4})*)?::(0{1,4}:)*0{0,3}1$'

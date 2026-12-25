@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 inspect_unix_environment_file() {
@@ -49,7 +50,7 @@ audit_unix_environment_permissions() {
     status="수동진단"
     inspection_summary="로컬 계정의 홈 환경 설정을 모두 확인할 수 없습니다."
     local env_files=(.bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
-    local uid home name file evidence="" ls_flags
+    local account uid home name file evidence="" ls_flags
     local checked=0 violations=0 unknown=0
     ls_flags="$(unix_access_ls_flags)"
     command_executed="시스템 및 로컬 계정 홈 환경 파일의 대상 UID·쓰기 권한 및 ls $ls_flags 확장 권한 표시 조회"
@@ -57,9 +58,14 @@ audit_unix_environment_permissions() {
         inspect_unix_environment_file "$file" 0
     done
     if [[ -r "$account_file" ]]; then
-        while IFS=: read -r _ _ uid _ _ home _; do
+        while IFS=: read -r account _ uid _ _ home _ || [[ -n "$account$uid$home" ]]; do
             if [[ ! "$uid" =~ ^[0-9]+$ || "$home" != /* ]]; then
                 unknown=$((unknown + 1))
+                continue
+            fi
+            if unix_path_blocked "$home"; then
+                unknown=$((unknown + 1))
+                evidence+="$home: 접근 거부로 조회 불가"$'\n'
                 continue
             fi
             [[ -d "$home" ]] || continue
@@ -70,7 +76,7 @@ audit_unix_environment_permissions() {
             for name in "${env_files[@]}"; do
                 inspect_unix_environment_file "$home/$name" "$uid"
             done
-        done <"$account_file"
+        done < <(ciip_account_list passwd "$account_file" homes)
     else
         unknown=$((unknown + 1))
     fi
@@ -114,8 +120,9 @@ GUIDELINE_REMEDIATION="환경 변수 파일의 일반 사용자 쓰기 권한 �
 diagnose() {
     local status="" inspection_summary="" command_result="" command_executed=""
     audit_unix_environment_permissions /etc/passwd /etc/profile /etc/environment \
-        /etc/bashrc /etc/bash.bashrc /etc/profile.d/*.sh
+        /etc/bashrc /etc/bash.bashrc /etc/csh.login /etc/csh.cshrc /etc/profile.d/*.sh
 
+    ciip_account_gate --homes /etc/passwd passwd
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

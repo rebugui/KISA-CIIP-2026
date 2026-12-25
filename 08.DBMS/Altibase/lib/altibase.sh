@@ -102,6 +102,11 @@ altibase_import() {
 
 altibase_apply_input() {
     local field var
+    # 도구가 직접 조회한 D-21 자료만 0건 양호를 낼 수 있다.
+    if [[ "$1" == D-21 ]]; then
+        export CIIP_ALTIBASE_D21_LIVE=""
+        [[ ! -f "$2/live-GRANT_OPTION_EVIDENCE" ]] || CIIP_ALTIBASE_D21_LIVE=1
+    fi
     for field in $(altibase_fields "$1"); do
         var="CIIP_ALTIBASE_$field"
         if [[ -f "$2/$field" ]]; then
@@ -277,6 +282,7 @@ altibase_auto_catalog() (
             END { if (started != 1 || ended != 1 || active || bad || !rows) exit 1 }
         ' "$output" > "$directory/query-output"; then
             mv "$directory/query-output" "$directory/${fields[i]}"
+            : > "$directory/live-${fields[i]}"
         fi
         rm -f -- "$directory/query-output"
     done
@@ -302,9 +308,12 @@ altibase_run() (
     altibase_target || return 1
     scratch=$(mktemp -d) || return 1
     trap 'rm -rf -- "$scratch"' EXIT
+    # 상위 일괄 실행이 넘긴 직접 조회 표시는 유지한다.
+    local inherited_live="${CIIP_ALTIBASE_D21_LIVE:-}"
     adopted_target="${CIIP_ALTIBASE_TARGET:-}"
     altibase_import "$scratch" "$ITEM_ID"
     altibase_apply_input "$ITEM_ID" "$scratch"
+    if is_runall_mode; then CIIP_ALTIBASE_D21_LIVE="$inherited_live"; fi
     altibase_evaluate "$@"
     if ! is_runall_mode && [[ "${altibase_record[3]}" == MANUAL ]]; then
         altibase_ask_target
@@ -347,7 +356,16 @@ altibase_inventory_counts() {
     local anchor="$1" evidence_id="$2" field="$3" allow_empty="$4" policy_available="$5" policy_input="$6" evidence_file="$7"
     CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
             -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
-            BEGIN { anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"] }
+            BEGIN {
+                anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"]
+                needs_approval=(prefix ~ /^CIIP:(D11|D17|D20):/)
+                # Accounts the guide itself excludes from these reviews.
+                if (prefix == "CIIP:D02:") exempt["PUBLIC"]=1
+                if (prefix ~ /^CIIP:(D11|D17|D20):/) exempt["SYSTEM_"]=1
+                if (prefix ~ /^CIIP:(D17|D20):/) exempt["SYS"]=1
+                # D-21: 제품 기본 관리자와 카탈로그 소유자는 건수에서도 제외한다.
+                if (prefix == "CIIP:D21:") builtin["SYS"]=builtin["SYSTEM_"]=1
+            }
             function invalid_value(value) {
                 return value == "" || value ~ /[[:cntrl:]]/ ||
                     (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
@@ -356,6 +374,7 @@ altibase_inventory_counts() {
             { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
             FILENAME == ARGV[1] {
                 if (invalid_value($0)) invalid=1
+                policy_rows++
                 approved["account:" $0]=1
                 next
             }
@@ -383,10 +402,13 @@ altibase_inventory_counts() {
                 key="account:" $0
                 if (invalid_value($0) || key in seen) invalid=1
                 seen[key]=1
+                if ($0 in builtin) { exempted++; next }
                 observed++
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
                     if (policy_available && !(key in approved)) excess++
+                } else if ($0 in exempt) {
+                    next
                 } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
                     excess++
                 }
@@ -394,7 +416,8 @@ altibase_inventory_counts() {
             }
             { invalid=1 }
             END {
-                if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants)) exit 1
+                if (invalid || count_seen != 1 || inventory_size != observed+exempted || (!policy_available && observed && !public_grants && prefix != "CIIP:D21:")) exit 1
+                if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1

@@ -19,6 +19,13 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
+
+unix_path_blocked() {
+    local path="$1"
+    while [[ ! -e "$path" && "$path" == /?*/* ]]; do path="${path%/*}"; done
+    [[ -d "$path" && ! -x "$path" ]]
+}
 
 unix_umask_candidates() {
     LC_ALL=C awk -v login_defaults="$2" '
@@ -28,6 +35,7 @@ unix_umask_candidates() {
             sub(/^[[:space:]]+/, "")
             sub(/[[:space:]]+$/, "")
         }
+        /^export[[:space:]]+umask;?$/ { next }
         login_defaults {
             if ($0 ~ /^UMASK[[:space:]]*=/) {
                 sub(/^UMASK[[:space:]]*=[[:space:]]*/, "")
@@ -95,18 +103,36 @@ diagnose() {
         "/root/.bashrc"
         "/root/.profile"
         "/etc/default/login"
+        "/etc/security/user"
     )
 
+    # 로그인 계정의 시작 파일이 UMASK를 다시 바꿀 수 있다.
+    local account_home
+    if [ -r /etc/passwd ]; then
+        while IFS= read -r account_home; do
+            account_home="${account_home%/}"
+            umask_files+=("$account_home/.profile" "$account_home/.kshrc" "$account_home/.cshrc" "$account_home/.login" "$account_home/.bash_profile" "$account_home/.bashrc")
+        done < <(ciip_account_list passwd /etc/passwd homes | awk -F: '!/^[#+-]/ && $6 ~ /^\// && $7 !~ /(nologin|false)$/ && $7 !~ /\/(sync|shutdown|halt)$/ && !seen[$6]++ { print $6 }' 2>/dev/null)
+    fi
+    local blocked=0
     local safe=0 weak=0 invalid=0 candidates value actual_file login_defaults
 
     for umask_file in "${umask_files[@]}"; do
         for actual_file in $umask_file; do
+            if unix_path_blocked "$actual_file"; then
+                blocked=$((blocked + 1))
+                continue
+            fi
             [[ -f "$actual_file" || -L "$actual_file" ]] || continue
             config_files_checked=$((config_files_checked + 1))
             login_defaults=0
             [[ "$actual_file" == */default/login ]] && login_defaults=1
             if [[ ! -f "$actual_file" ]] ||
-               ! candidates="$(unix_umask_candidates "$actual_file" "$login_defaults" 2>/dev/null)"; then
+               ! candidates="$(if [[ "$actual_file" == */security/user ]]; then
+                    awk '$1 == "umask" && $2 == "=" { print $3 }' "$actual_file"
+                else
+                    unix_umask_candidates "$actual_file" "$login_defaults"
+                fi 2>/dev/null)"; then
                 invalid=$((invalid + 1))
                 continue
             fi
@@ -124,12 +150,12 @@ diagnose() {
     done
 
     command_executed="awk (startup files and login defaults)"
-    command_result="설정 파일 ${config_files_checked}개, 그룹·기타 쓰기 차단 ${safe}건, 미차단 ${weak}건, 해석 불가 ${invalid}건"
+    command_result="설정 파일 ${config_files_checked}개, 그룹·기타 쓰기 차단 ${safe}건, 미차단 ${weak}건, 해석 불가 ${invalid}건, 접근 거부 ${blocked}건"
     if (( invalid == 0 && weak > 0 && safe == 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="확인한 UMASK 설정에서 그룹 또는 기타 사용자의 쓰기 권한을 차단하지 않습니다."
-    elif (( invalid == 0 && safe > 0 && weak == 0 )); then
+    elif (( invalid == 0 && blocked == 0 && safe > 0 && weak == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="확인한 UMASK 설정이 그룹과 기타 사용자의 쓰기 권한을 차단합니다."
@@ -138,6 +164,7 @@ diagnose() {
         status="수동진단"
         inspection_summary="설정 누락, 상충 또는 해석 불가로 실제 로그인 세션의 UMASK를 확인해야 합니다."
     fi
+    ciip_account_gate --homes /etc/passwd passwd
 
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
     # Run-all 모드 확인

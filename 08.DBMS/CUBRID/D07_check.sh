@@ -29,6 +29,11 @@ collect_dbms_processes() {
     done
 }
 
+# hidepid: other accounts' processes may be missing from the list.
+dbms_process_view_restricted() {
+    [[ "$OSTYPE" == linux* ]] && (( EUID != 0 )) && [[ -e /proc/self/status && ! -r /proc/1/status ]]
+}
+
 diagnose_dbms_service_account() {
     local platform="$1"
     shift
@@ -77,6 +82,8 @@ diagnose_dbms_service_account() {
             result="VULNERABLE"
             status="취약"
             summary="현재 프로세스 범위에 유효 UID가 0인 ${platform} 데몬이 있습니다."
+        elif (( observed && ! unresolved )) && dbms_process_view_restricted; then
+            summary="다른 계정의 프로세스를 볼 수 없는 /proc 환경입니다. 전체 프로세스를 볼 수 있는 권한으로 다시 확인하세요."
         elif (( observed && ! unresolved )) && [[ -z "$required" || "$required_observed" == 1 ]]; then
             result="GOOD"
             status="양호"
@@ -127,7 +134,7 @@ cubrid_scope_processes() {
             continue
         fi
         case "$name" in
-            cub_server|cub_pl|cub_master|cub_broker|cub_manager|cub_cas) ;;
+            cub_server|cub_pl|cub_javasp|cub_master|cub_broker|cub_manager|cub_cas) ;;
             *) continue ;;
         esac
         awk -v pid="${directory##*/}" '
@@ -184,7 +191,7 @@ diagnose_named_cubrid_account() {
                     cub_pl)
                         if [[ "$parent" != "$pid" ]]; then continue; fi
                         pl=$((pl + 1)) ;;
-                    cub_master|cub_broker|cub_manager|cub_cas)
+                    cub_javasp|cub_master|cub_broker|cub_manager|cub_cas)
                         shared=$((shared + 1))
                         if [[ "$uid" == 0 ]]; then shared_root=$((shared_root + 1)); fi
                         [[ "$uid" =~ ^[0-9]+$ ]] || uncertain=1
@@ -231,6 +238,6 @@ dbms_check() {
         diagnose_named_cubrid_account "$CIIP_CUBRID_EVIDENCE_TARGET"
         return
     fi
-    diagnose_dbms_service_account CUBRID --require cub_server cub_master cub_broker cub_manager cub_server cub_cas cub_pl
+    diagnose_dbms_service_account CUBRID --require cub_server cub_master cub_broker cub_manager cub_server cub_cas cub_pl cub_javasp
 }
 dbms_run "$@"

@@ -60,6 +60,8 @@ try {
             $identity = [string]$pool.processModel.identityType
             $account = [string]$pool.processModel.userName
             $virtual = $identity -in 'ApplicationPoolIdentity','4'
+            # '.\계정'과 도메인 없는 이름은 로컬 계정 이름과 같은 형식으로 비교한다.
+            if ($account -match '^(\.\\)?([^\\@]+)$') { $account = "$env:COMPUTERNAME\$($Matches[2])" }
             $manualMembership = $pool.processModel.manualGroupMembership
             $poolName = "IIS APPPOOL\$($pool.Name)"
             foreach ($member in $members) {

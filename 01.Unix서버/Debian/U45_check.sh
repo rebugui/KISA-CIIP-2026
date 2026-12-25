@@ -91,9 +91,9 @@ diagnose() {
             command_result+=$'\n'"실행 중 Exim SMTP 데몬 ${exim_running}개, 설치 실행 파일과 일치 ${exim_verified}개"
         fi
         if (( missing > 0 )); then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="기관 승인 목록과 일치하지 않는 메일 서버 패키지 버전이 있습니다."
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="기관 승인 목록과 일치하지 않는 메일 서버 버전이 있습니다. 승인 목록 갱신 여부, 실제 사용 여부, 최신 보안 패치 적용을 확인하세요."
         elif [[ "$approval_available" == true && "$exim_installed" == true ]] &&
              (( installed == 1 && exim_running > 0 && exim_verified == exim_running )); then
             diagnosis_result="GOOD"
@@ -101,6 +101,20 @@ diagnose() {
             inspection_summary="확인한 Exim SMTP 데몬이 기관 승인 패키지의 설치 실행 파일을 사용하고 있습니다."
         elif (( installed > 0 )) && [[ "$approval_available" == true ]]; then
             inspection_summary="설치 패키지가 승인 버전과 일치합니다. 실제 데몬이 해당 빌드로 실행 중인지 확인하세요."
+        fi
+    fi
+
+    if [[ "$diagnosis_result" == GOOD ]]; then
+        local other_mta="" mta_file mta_name
+        for mta_file in /proc/[0-9]*/comm; do
+            { read -r mta_name <"$mta_file"; } 2>/dev/null || continue
+            case "$mta_name" in master|sendmail|smtpd|opensmtpd) other_mta="$mta_name"; break ;; esac
+        done
+        if [[ -n "$other_mta" ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="Exim 외의 메일 서버로 보이는 프로세스(${other_mta})가 실행 중입니다. 종류와 버전을 확인하세요."
+            command_result+=$'\n'"다른 메일 프로세스: ${other_mta}"
         fi
     fi
 

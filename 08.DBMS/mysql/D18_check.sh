@@ -29,11 +29,43 @@ GUIDELINE_CRITERIA_GOOD="DBA 계정의 Role이 Public으로 설정되지 않은 
 GUIDELINE_CRITERIA_BAD="DBA 계정의 Role이 Public으로 설정된 경우"
 GUIDELINE_REMEDIATION="DBA 계정의 Role 설정에서 Public 그룹 권한 취소"
 
+# 0: 필수 역할 없음, 1: 관리자·mysql 스키마 권한 미확인, 2: 그런 권한 있음, 3: 역할 해석 실패.
 mysql_item_sql() {
     cat <<'SQL'
-SELECT IF(LENGTH(TRIM(@@GLOBAL.mandatory_roles)) = 0, 0, 1);
+WITH RECURSIVE m (s) AS (
+    SELECT REPLACE(REPLACE(REPLACE(REPLACE(@@GLOBAL.mandatory_roles, '`', ''), '''', ''), '"', ''), ' ', '')
+), mroles (User, Host) AS (
+    SELECT u.User, u.Host FROM mysql.user u CROSS JOIN m
+    WHERE FIND_IN_SET(BINARY CONCAT(u.User, '@', u.Host), BINARY m.s)
+       OR (u.Host = '%' AND FIND_IN_SET(BINARY u.User, BINARY m.s))
+), closure (User, Host) AS (
+    SELECT User, Host FROM mroles
+    UNION DISTINCT
+    SELECT e.FROM_USER, e.FROM_HOST FROM mysql.role_edges e JOIN closure c
+      ON BINARY e.TO_USER = BINARY c.User AND e.TO_HOST = c.Host
+), privileged (User, Host) AS (
+    SELECT User, Host FROM mysql.user
+    WHERE Select_priv = 'Y' OR Insert_priv = 'Y' OR Update_priv = 'Y' OR Delete_priv = 'Y'
+       OR Create_priv = 'Y' OR Drop_priv = 'Y' OR Alter_priv = 'Y' OR Grant_priv = 'Y'
+       OR Super_priv = 'Y' OR Reload_priv = 'Y' OR Shutdown_priv = 'Y' OR Process_priv = 'Y'
+       OR File_priv = 'Y' OR Repl_slave_priv = 'Y' OR Create_user_priv = 'Y'
+       OR Create_tablespace_priv = 'Y' OR Create_role_priv = 'Y' OR Drop_role_priv = 'Y'
+    UNION SELECT User, Host FROM mysql.global_grants
+    UNION SELECT User, Host FROM mysql.db WHERE 'mysql' LIKE Db
+    UNION SELECT User, Host FROM mysql.tables_priv WHERE Db = 'mysql' AND (Table_priv <> '' OR Column_priv <> '')
+)
+SELECT CASE
+    WHEN LENGTH(s) = 0 THEN 0
+    WHEN EXISTS (SELECT 1 FROM closure c JOIN privileged p
+                 ON BINARY p.User = BINARY c.User AND p.Host = c.Host) THEN 2
+    WHEN (SELECT COUNT(*) FROM mroles) < LENGTH(s) - LENGTH(REPLACE(s, ',', '')) + 1 THEN 3
+    ELSE 1 END
+FROM m;
 SQL
 }
+
+# 5.7 has no roles.
+mysql_item_sql57() { echo 'SELECT 0;'; }
 
 if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
 
@@ -45,7 +77,7 @@ diagnose() {
     local summary="대상 MySQL 인스턴스의 mandatory_roles 설정을 확인하세요."
 
     if configured="$(mysql_item_rows)" &&
-        [[ "$configured" =~ ^[01]$ ]]; then
+        [[ "$configured" =~ ^[0-3]$ ]]; then
         mysql_rows_ready=1
         if [[ "$configured" == 0 ]]; then
             result="GOOD"
@@ -53,7 +85,14 @@ diagnose() {
             summary="실행 중인 서버에 모든 계정에 부여되는 필수 역할이 설정돼 있지 않습니다."
         else
             evidence="mandatory_roles 설정 있음"
-            case "${CIIP_MYSQL_MANDATORY_ROLE_REVIEW:-}" in
+            local review="${CIIP_MYSQL_MANDATORY_ROLE_REVIEW:-}"
+            if [[ "$configured" == 2 ]]; then
+                review=PRIVILEGED
+                evidence+=", 필수 역할(상속 포함)의 관리자 또는 mysql 스키마 권한 있음"
+            elif [[ "$configured" == 3 && "$review" != PRIVILEGED ]]; then
+                review=UNRESOLVED
+            fi
+            case "$review" in
                 RESTRICTED) result="GOOD"; status="양호"; summary="필수 역할에 관리자 또는 보호 대상 접근 권한이 없음을 확인했습니다." ;;
                 PRIVILEGED) result="VULNERABLE"; status="취약"; summary="모든 계정에 부여되는 역할에 관리자 또는 보호 대상 접근 권한이 있습니다." ;;
                 *) summary="필수 역할의 실제 권한과 상속된 역할을 확인하세요." ;;

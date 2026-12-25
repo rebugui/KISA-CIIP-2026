@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 audit_unix_home_permissions() {
     local passwd_file="$1" uid_min="$2" platform="${3:-}"
@@ -26,7 +27,7 @@ audit_unix_home_permissions() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="누락된 홈, 그룹 쓰기 권한 또는 확장 ACL의 실제 접근 권한을 확인해야 합니다."
-    command_executed="로컬 passwd 계정의 홈 디렉터리를 ls -ldnL로 조회"
+    command_executed="로컬 passwd 계정의 홈 디렉터리를 ls -eldnL로 조회"
 
     if [[ -r "$passwd_file" ]]; then
         while IFS=: read -r user _ uid _ _ home shell || [[ -n "$user" ]]; do
@@ -39,27 +40,36 @@ audit_unix_home_permissions() {
             case "$platform:$user:$((10#$uid))" in
                 Solaris:nobody:60001|Solaris:noaccess:60002|Solaris:nobody4:65534) continue ;;
             esac
-            if (( 10#$uid != 0 && 10#$uid < uid_min )); then
-                continue
-            fi
             if [[ "$home" != /* || ! -d "$home" ]] ||
-               ! listing=$(LC_ALL=C ls -ldnL "$home" 2>/dev/null); then
+               ! listing=$(LC_ALL=C ls -eldnL "$home" 2>/dev/null); then
                 unknown=$((unknown + 1))
                 continue
             fi
             read -r permissions _ owner _ <<< "$listing"
-            if [[ ! "$permissions" =~ ^d[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-][+@.]?$ ||
+            if [[ ! "$permissions" =~ ^d[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-][+@.-]?$ ||
                   ! "$owner" =~ ^[0-9]{1,10}$ ]]; then
                 unknown=$((unknown + 1))
                 continue
             fi
             checked=$((checked + 1))
+            # 하한 미만(시스템) 계정은 기타 쓰기만 위반으로 확정하고 소유자 불일치 등은 확인 대상으로 둔다.
+            if (( 10#$uid != 0 && 10#$uid < uid_min )); then
+                if [[ "${permissions:8:1}" == w && "${permissions:9:1}" != [tT] ]]; then
+                    violations=$((violations + 1))
+                elif (( 10#$owner == 0 )) && [[ "$home" =~ ^/(etc|bin|sbin|usr|usr/bin|usr/sbin|var|var/adm)?$ &&
+                        "${permissions:5:1}" != w && "$permissions" != *+ ]]; then
+                    :  # root 소유 시스템 디렉터리를 홈으로 쓰는 시스템 계정(그룹·기타 쓰기 없음)
+                elif (( 10#$owner != 10#$uid )) || [[ "${permissions:5:1}" == w || "${permissions:8:1}" == w || "$permissions" == *+ ]]; then
+                    unknown=$((unknown + 1))
+                fi
+                continue
+            fi
             if (( 10#$owner != 10#$uid )) || [[ "${permissions:8:1}" == w ]]; then
                 violations=$((violations + 1))
             elif [[ "${permissions:5:1}" == w || "$permissions" == *+ ]]; then
                 unknown=$((unknown + 1))
             fi
-        done < "$passwd_file"
+        done < <(ciip_account_list passwd "$passwd_file" homes)
     else
         unknown=$((unknown + 1))
     fi
@@ -100,6 +110,7 @@ diagnose() {
     local status inspection_summary command_result command_executed
     audit_unix_home_permissions /etc/passwd 200
 
+    ciip_account_gate --homes /etc/passwd passwd
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

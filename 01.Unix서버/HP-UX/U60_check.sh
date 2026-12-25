@@ -19,6 +19,13 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
+
+unix_path_blocked() {
+    local path="$1"
+    while [[ ! -e "$path" && "$path" == /?*/* ]]; do path="${path%/*}"; done
+    [[ -d "$path" && ! -x "$path" ]]
+}
 
 audit_unix_snmp_community() {
     local platform="$1" etc="$2" file dialect counts checked weak unresolved
@@ -35,6 +42,10 @@ audit_unix_snmp_community() {
         Solaris) files+=("$etc/sma/snmp/snmpd.conf" "$etc/net-snmp/snmp/snmpd.conf") ;;
     esac
     for file in "${files[@]}"; do
+        if unix_path_blocked "$file"; then
+            pending=$((pending + 1))
+            continue
+        fi
         [[ -e "$file" || -L "$file" ]] || continue
         case "$file" in
             "$etc/snmpd.conf"|"$etc/snmpdv3.conf") dialect=aix ;;
@@ -120,6 +131,9 @@ diagnose() {
 
     local status inspection_summary command_result command_executed
     audit_unix_snmp_community HP-UX /etc
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state HP-UX snmp /etc
+    apply_unix_service_state SNMP
 
     save_dual_result \
         "${ITEM_ID}" \

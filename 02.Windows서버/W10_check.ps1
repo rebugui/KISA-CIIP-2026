@@ -38,7 +38,10 @@ if (-not (Test-RunallMode)) {
 # 1. Check dontdisplaylastusername policy
 try {
     $path = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
-    $value = (Get-ItemProperty -Path $path -ErrorAction SilentlyContinue).dontdisplaylastusername
+    $value = $null
+    try {
+        $value = (Get-ItemProperty -Path $path -ErrorAction Stop).dontdisplaylastusername
+    } catch [System.Management.Automation.ItemNotFoundException] { }
 
     if ($value -eq 1) {
         $finalResult = "GOOD"

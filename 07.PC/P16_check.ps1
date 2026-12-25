@@ -60,8 +60,16 @@ try {
     } else {
         $finalResult = 'VULNERABLE'
         $status = '취약'
+        # 대기시간 값을 해석할 수 없고 다른 조건은 충족하면 확인 필요
+        if (!$validTimeout -and $null -ne $effective['ScreenSaveTimeOut'] -and
+            ![string]::IsNullOrWhiteSpace($effective['SCRNSAVE.EXE']) -and
+            $effective.ScreenSaveActive -eq '1' -and $effective.ScreenSaverIsSecure -eq '1') {
+            $finalResult = 'MANUAL'
+            $status = '수동진단'
+        }
         $summary = '현재 사용자의 화면보호기 실행 설정, 대기시간 또는 해제 암호가 기준을 충족하지 않습니다.'
     }
+    if ($finalResult -eq 'MANUAL') { $summary = '화면보호기 대기시간 값을 해석할 수 없어 확인이 필요합니다.' }
 } catch {
     $finalResult = 'MANUAL'
     $status = '수동진단'

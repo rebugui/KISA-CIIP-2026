@@ -62,13 +62,20 @@ diagnose() {
     fi
 
     # 3) Check /etc/passwd fields
+    local unknown_users=""
     local passwd_file="/etc/passwd"
-    while IFS=: read -r username password uid uid_number gid gecos home shell; do
+    local passwd_readable=true
+    [ -r "$passwd_file" ] || passwd_readable=false
+    [ "$passwd_readable" = false ] || while IFS=: read -r username password uid uid_number gid gecos home shell || [[ -n "$username$password" ]]; do
         # In Trusted Mode, password is '*'
         # In Shadow Mode, password is 'x' (usually)
-        if [ -n "$password" ] && [ "$password" != "*" ] && [ "$password" != "x" ]; then
-             passwd_protected=false
-             non_protected_users="${non_protected_users}${username}, "
+        case "$username" in ''|\#*|+*|-*) continue ;; esac
+        if [ "$password" != "*" ] && [ "$password" != "x" ]; then
+            case "$password" in
+                '$'[0-9a-z]*'$'*|'{'*'}'?*) ;;  # 암호화된 해시
+                ''|x|'!'*) passwd_protected=false; non_protected_users="${non_protected_users}${username}, " ;;
+                *) unknown_users="${unknown_users}${username}, " ;;
+            esac
         fi
     done < "$passwd_file"
 
@@ -107,6 +114,33 @@ diagnose() {
     fi
 
     # 결과 저장 (통합형 인자 사용)
+    if [ "$passwd_readable" = false ] && [ "$diagnosis_result" = "GOOD" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="/etc/passwd 파일을 읽을 수 없어 확인하지 못함"
+        command_result="${command_result}${newline}/etc/passwd 조회 불가"
+    fi
+
+    # 암호화 저장은 그 자체로 양호 조건이다. 해시 형식을 알 수 없거나 조회하지 못하면 확정하지 않는다.
+    if [ "${all_users_shadow:-${passwd_protected:-true}}" = true ] && [ -r "$passwd_file" ]; then
+        if [ -n "$unknown_users" ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="/etc/passwd 비밀번호 필드의 암호화 여부를 구분할 수 없는 계정: ${unknown_users%, }"
+        elif [ "$diagnosis_result" = VULNERABLE ] && grep '^[^:]*:[${]' "$passwd_file" >/dev/null 2>&1 && ! grep '^[^:]*:x:' "$passwd_file" >/dev/null 2>&1; then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="/etc/passwd의 비밀번호가 암호화되어 저장됨"
+        fi
+    fi
+    if [ ! -r "$passwd_file" ]; then
+        if [ "${all_users_shadow:-${passwd_protected:-true}}" = true ] || [ ! -r "$passwd_file" ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="계정 파일 또는 비밀번호 저장소에 접근할 수 없어 확인하지 못함"
+        fi
+    fi
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

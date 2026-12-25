@@ -70,8 +70,27 @@ try {
             if ($destination.Scheme -eq 'https' -and $destination.IdnHost -eq $approved.IdnHost -and
                 $destination.Port -eq $tlsPort -and -not $destination.UserInfo) {
                 $finalResult = 'GOOD'
+            } elseif (-not $env:CIIP_HTTPS_HOST -and $destination.Scheme -eq 'https' -and
+                $destination.IdnHost -ne $approved.IdnHost -and -not $destination.UserInfo) {
+                # 목적지 호스트를 지정하지 않았으면 다른 HTTPS 호스트는 확인 대상이다.
+                $finalResult = 'MANUAL'
+            } elseif (-not $env:CIIP_HTTPS_PORT -and $destination.Scheme -eq 'https' -and -not $destination.UserInfo -and
+                ($destination.IdnHost -eq $approved.IdnHost -or -not $env:CIIP_HTTPS_HOST)) {
+                # 목적지 포트를 지정하지 않았으면 다른 HTTPS 포트는 확인 대상이다.
+                $finalResult = 'MANUAL'
             } else { $finalResult = 'VULNERABLE' }
         }
+    }
+    if ($finalResult -eq 'MANUAL' -and $locations.Count -eq 1) {
+        $summary = '리디렉션 목적지의 호스트 또는 포트가 지정값과 다릅니다. 승인된 값이면 CIIP_HTTPS_HOST와 CIIP_HTTPS_PORT에 지정하세요.'
+    }
+    if ($finalResult -eq 'GOOD' -and (Get-Command Get-Website -ErrorAction SilentlyContinue)) {
+        # Only the selected host was requested; other HTTP sites stay unchecked.
+        try {
+            $httpSites = @(Get-Website -ErrorAction Stop | Where-Object { @($_.bindings.Collection | Where-Object { $_.protocol -eq 'http' }).Count })
+            if ($httpSites.Count -gt 1) { $finalResult = 'MANUAL' }
+        } catch { $finalResult = 'MANUAL' }
+        if ($finalResult -eq 'MANUAL') { $summary = '확인하지 않은 다른 HTTP 사이트가 있을 수 있습니다. 사이트별 리디렉션을 확인하세요.' }
     }
     if ($finalResult -eq 'GOOD') {
         $status = '양호'

@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_orphan_ownership() {
     local exec_end="$1" count=""
@@ -26,30 +27,32 @@ audit_unix_orphan_ownership() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="로컬 파일 시스템 검색이 완료되지 않았습니다."
-    command_executed="find / $* -prune -o ( -type f -o -type d ) ( -nouser -o -nogroup )"
-    command_result="소유자 또는 그룹 미등록 항목 수를 확인할 수 없습니다."
+    command_executed="find / $* -prune -o ( -nouser; ( -type f -o -type d ) -nogroup 은 참고 )"
+    command_result="소유자 미등록 항목 수를 확인할 수 없습니다."
     local total scan_complete=true
 
     # Count records without exposing paths or treating newlines in a name as separators.
     # A failed per-entry -exec predicate must not lose a match found by -nouser/-nogroup.
-    if [[ ! -x /usr/bin/printf || ! -x /bin/sh ]] || ! count="$(find / "$@" -prune -o \( -type f -o -type d \) \
-        \( -nouser -o -nogroup \) \
-        \( -exec /usr/bin/printf 'orphan%.0s\n' {} "$exec_end" \
-           -o -exec /bin/sh -c 'printf "orphan\n"' \; \) 2>/dev/null |
-        awk '/^orphan$/ { count++ } END { print count+0 }')"; then
+    if [[ ! -x /usr/bin/printf || ! -x /bin/sh ]] || ! count="$(find / "$@" -prune -o \
+        \( -nouser \( -exec /usr/bin/printf 'orphan%.0s\n' {} "$exec_end" \
+             -o -exec /bin/sh -c 'printf "orphan\n"' \; \) \
+           -o \( -type f -o -type d \) -nogroup \( -exec /usr/bin/printf 'group%.0s\n' {} "$exec_end" \
+             -o -exec /bin/sh -c 'printf "group\n"' \; \) \) 2>/dev/null |
+        awk '/^orphan$/ { count++ } /^group$/ { group++ } END { print count+0, group+0 }')"; then
         scan_complete=false
     fi
-    if [[ "$count" =~ ^[[:space:]]*([0-9]+)[[:space:]]*$ ]]; then
+    if [[ "$count" =~ ^[[:space:]]*([0-9]+)[[:space:]]+([0-9]+)[[:space:]]*$ ]]; then
         total="${BASH_REMATCH[1]}"
-        command_result="로컬 파일·디렉터리의 소유자 또는 그룹 미등록 ${total}건 / 검색 완료 ${scan_complete}"
+        local group_only="${BASH_REMATCH[2]}"
+        command_result="소유자 미등록 ${total}건, 참고(판정 제외): 그룹만 미등록 ${group_only}건 / 검색 완료 ${scan_complete}"
         if (( 10#$total > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
-            inspection_summary="검색 범위에서 소유자 또는 그룹이 없는 파일이나 디렉터리를 발견했습니다."
+            inspection_summary="검색 범위에서 소유자가 없는 파일이나 디렉터리를 발견했습니다."
         elif [[ "$scan_complete" == true ]]; then
             diagnosis_result="GOOD"
             status="양호"
-            inspection_summary="검색한 로컬 파일 시스템에서 소유자나 그룹이 없는 파일 또는 디렉터리를 발견하지 못했습니다."
+            inspection_summary="검색한 로컬 파일 시스템에서 소유자가 없는 파일 또는 디렉터리를 발견하지 못했습니다."
         fi
     fi
 }
@@ -76,6 +79,7 @@ GUIDELINE_REMEDIATION="소유자가 존재하지 않는 파일 및 디렉터리 
 diagnose() {
     local status inspection_summary command_result command_executed
     audit_unix_orphan_ownership ';' '!' -local
+    unix_network_mount_gate HP-UX
 
     save_dual_result \
         "${ITEM_ID}" \

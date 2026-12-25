@@ -48,11 +48,15 @@ diagnose() {
         status="수동진단"
         diagnosis_result="MANUAL"
         inspection_summary="root의 PATH를 확인할 수 없습니다. 관리자 로그인 환경에서 실행하세요."
-    elif [[ "$current_path" == "." || "$current_path" == :* || "$current_path" == .:* ||
-            "$current_path" == *:.:* || "$current_path" == *::* ]]; then
+    elif [[ "$current_path" =~ ^\.(/+\.?)*$ || "$current_path" == :* ||
+            "$current_path" =~ (^|:)\.(/+\.?)*: || "$current_path" == *::* ]]; then
         status="취약"
         diagnosis_result="VULNERABLE"
         inspection_summary="PATH 환경변수에 '.' 이 맨 앞이나 중간에 포함되어 있습니다."
+    elif [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
+        status="수동진단"
+        diagnosis_result="MANUAL"
+        inspection_summary="sudo로 실행되어 확인한 PATH가 root 로그인 PATH와 다를 수 있습니다. root 로그인 환경의 PATH를 확인하세요. su - 로 root 로그인 셸에서 다시 실행하세요."
     fi
 
     # 3. command_result에 실제 PATH 전체 기록

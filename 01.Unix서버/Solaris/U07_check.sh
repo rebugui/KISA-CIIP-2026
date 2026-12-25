@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-07"
 ITEM_NAME="불필요한 계정 제거"
@@ -102,6 +103,16 @@ diagnose() {
         summary="로컬 계정 파일을 읽을 수 있는지와 계정 행 형식을 확인하세요."
     fi
 
+    if [[ "$result" == GOOD && -n "${CIIP_SOLARIS_PASSWD_FILE:-}" ]]; then
+        result="MANUAL"
+        status="수동진단"
+        summary="환경변수로 지정한 대체 파일을 읽었습니다($account_file). 실제 시스템 설정을 확인하세요."
+    fi
+    if [[ "$result" == GOOD ]] && ciip_external_account_source passwd; then
+        result="MANUAL"
+        status="수동진단"
+        summary="외부 계정 저장소를 사용하거나 확인할 수 없어 전체 계정을 확인했다고 볼 수 없습니다. 외부 계정을 추가로 점검하세요."
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "/etc/passwd, last -n 1000, 기관 승인 목록" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

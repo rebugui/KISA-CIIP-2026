@@ -37,7 +37,6 @@ WITH account_policy AS (
            COALESCE(Password_reuse_time, @@GLOBAL.password_reuse_interval) AS reuse_days
     FROM mysql.user
     WHERE account_locked = 'N'
-      AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
 ), classified AS (
     SELECT CASE
         WHEN plugin NOT IN ('caching_sha2_password','sha256_password','mysql_native_password')

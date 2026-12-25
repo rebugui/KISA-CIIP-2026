@@ -19,8 +19,12 @@ count_apache_directives() {
         [[ "$line" =~ $entry ]] || return 1
         path="${BASH_REMATCH[2]}"
         [[ -f "$path" && -r "$path" ]] || return 1
-        count="$(awk -v directive="$directive" 'tolower($0) ~ directive {n++}
-                     END {print n+0}' "$path")" || return 1
+        # Apache joins a line ending in a single backslash with the next one.
+        count="$(awk -v directive="$directive" '
+                     { line=pending $0; pending="" }
+                     line ~ /(^|[^\\])\\$/ { pending=substr(line,1,length(line)-1); next }
+                     tolower(line) ~ directive {n++}
+                     END { if (pending != "" && tolower(pending) ~ directive) n++; print n+0 }' "$path")" || return 1
         total=$((total + count))
         found=1
     done <<< "$files"
@@ -41,4 +45,161 @@ scan_apache_directives() {
     else
         return 1
     fi
+}
+
+# Existence checks only: what else is served that the inspected configuration does not cover.
+apache_process_args() {
+    LC_ALL=C ps -e -ww -o args= 2>/dev/null && return 0
+    local entry line found=1
+    for entry in /proc/[0-9]*/cmdline; do
+        [[ -r "$entry" ]] || continue
+        line="$(tr '\0' ' ' < "$entry" 2>/dev/null)" || continue
+        found=0
+        [[ -z "$line" ]] || printf '%s\n' "$line"
+    done
+    return "$found"
+}
+
+apache_server_present() {
+    local processes
+    processes="$(apache_process_args)" || return 0
+    grep -Eq '^([^[:blank:]]*/)?(httpd|apache2)(\.(prefork|worker|event))?([[:blank:]:]|$)' <<< "$processes"
+}
+
+apache_config_files() {
+    local executable config="${CIIP_APACHE_CONFIG:-}" files line
+    local -a options=(-t -D DUMP_INCLUDES)
+    local entry='^[[:blank:]]+\(([0-9]+|\*)\)[[:blank:]]+(/[^[:cntrl:]]+)$'
+    [[ -z "$config" ]] || options+=(-f "$config")
+    executable="$(apache_inspection_executable)" || return 1
+    files="$(LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" || return 1
+    [[ "${files%%$'\n'*}" == "Included configuration files:" ]] || return 1
+    while IFS= read -r line; do
+        [[ "$line" =~ $entry ]] || continue
+        [[ -r "${BASH_REMATCH[2]}" ]] || return 1
+        printf '%s\n' "${BASH_REMATCH[2]}"
+    done <<< "$files"
+}
+
+# 0 when the configuration cannot be listed although a server is here.
+apache_config_unknown() {
+    apache_inspection_executable >/dev/null 2>&1 || apache_server_present
+}
+
+# 0 when a running instance uses another binary or configuration, or ps fails.
+apache_other_instance() {
+    [[ -z "${CIIP_APACHE_CONFIG:-}" ]] || return 1
+    local processes executable standard="" main="" name value i
+    local -a argv
+    processes="$(apache_process_args)" || return 0
+    while read -r -a argv; do
+        (( ${#argv[@]} )) || continue
+        name="${argv[0]##*/}"; name="${name%:}"
+        [[ "$name" =~ ^(httpd|apache2)(\.(prefork|worker|event))?$ ]] || continue
+        if [[ "${argv[0]}" == /* ]]; then
+            if [[ -z "$standard" ]]; then
+                executable="$(apache_inspection_executable)" || return 0
+                case "${executable##*/}" in
+                    apache2ctl) standard="${executable%/*}/apache2" ;;
+                    *) standard="${executable%/*}/httpd" ;;
+                esac
+            fi
+            [[ "${argv[0]}" -ef "$standard" ]] || return 0
+        fi
+        for (( i=1; i<${#argv[@]}; i++ )); do
+            case "${argv[i]}" in
+                -d*) return 0 ;;
+                -f*)
+                    value="${argv[i]#-f}"
+                    [[ -n "$value" ]] || value="${argv[i+1]:-}"
+                    if [[ -z "$main" ]]; then
+                        main="$(apache_config_files)" || return 0
+                        main="${main%%$'\n'*}"
+                    fi
+                    [[ "$value" -ef "$main" ]] || return 0 ;;
+            esac
+        done
+    done <<< "$processes"
+    return 1
+}
+
+# 0 when more than one named host is configured ("plain": HTTP hosts only), or unknown.
+apache_other_hosts() {
+    local plain="${1:-}" supplied="${2:-1}" files file count
+    local -a list=()
+    if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
+    while IFS= read -r file; do [[ -z "$file" ]] || list+=("$file"); done <<< "$files"
+    (( ${#list[@]} )) || return 0
+    count="$(awk -v plain="$plain" '
+        { line=tolower($0); sub(/^[[:blank:]]+/,"",line); split(line,word,/[[:blank:]]+/) }
+        line ~ /^<virtualhost/ { inside=1; tls=(line ~ /:443([[:blank:]>]|$)/); name=""; next }
+        line ~ /^<\/virtualhost/ {
+            if (name!="" && name!="localhost" && name!="_default_" && !(plain!="" && tls)) names[name]=1
+            inside=0; next
+        }
+        inside && word[1]=="sslengine" && word[2]=="on" { tls=1 }
+        inside && word[1]=="servername" { name=word[2]; gsub(/"/,"",name); sub(/^[a-z]+:\/\//,"",name); sub(/:[0-9]+$/,"",name) }
+        END { for (n in names) c++; print c+0 }' "${list[@]}")" || return 0
+    (( count > 1 && count > supplied ))
+}
+
+# 0 when the main configuration file is not among the reviewed paths, or unknown.
+web_main_config_missing() {
+    local files main path
+    if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
+    main="${files%%$'\n'*}"
+    for path in "$@"; do [[ "$path" -ef "$main" ]] && return 1; done
+    return 0
+}
+
+# 0 when a configured file log is outside the reviewed directories, or unknown.
+web_log_other_targets() {
+    local files file value root="" executable="" directory main parent known
+    local -a list=()
+    if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
+    main="${files%%$'\n'*}"
+    while IFS= read -r file; do [[ -z "$file" ]] || list+=("$file"); done <<< "$files"
+    (( ${#list[@]} )) || return 0
+    executable="$(apache_inspection_executable)" || return 0
+    root="$(awk 'tolower($1)=="serverroot" { v=$2; gsub(/"/,"",v) } END { print v }' "${list[@]}")" || return 0
+    [[ -n "$root" ]] || root="${main%/*}"
+    while IFS= read -r value; do
+        value="${value#\"}"; value="${value%%\"*}"
+        case "$value" in ''|'|'*|syslog*|/dev/*) continue ;; esac
+        if [[ "${executable##*/}" == apache2ctl ]]; then
+            value="${value/'${APACHE_LOG_DIR}'/\/var\/log\/apache2}"
+        fi
+        [[ "$value" != *'$'* ]] || return 0
+        [[ "$value" == /* ]] || value="$root/$value"
+        directory="$(cd -- "${value%/*}" 2>/dev/null && pwd -P)" || return 0
+        known=0
+        for parent in "$@"; do
+            parent="$(cd -- "$parent" 2>/dev/null && pwd -P)" || continue
+            [[ "$directory" == "$parent" || "$directory" == "$parent/"* ]] && known=1
+        done
+        (( known )) || return 0
+    done < <(awk '{ d=tolower($1) } d=="customlog" || d=="errorlog" || d=="transferlog" {
+        line=$0; sub(/^[[:blank:]]*[^[:blank:]]+[[:blank:]]+/,"",line)
+        if (line !~ /^"/) sub(/[[:blank:]].*/,"",line)
+        print line }' "${list[@]}")
+    return 1
+}
+
+# 0 when the document root has a proxying .htaccess that the include list cannot show.
+apache_htaccess_proxy() {
+    local pattern="$1" files file root
+    local -a list=()
+    if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
+    while IFS= read -r file; do [[ -z "$file" ]] || list+=("$file"); done <<< "$files"
+    (( ${#list[@]} )) || return 0
+    while IFS= read -r root; do
+        root="${root#\"}"; root="${root%%\"*}"
+        [[ "$root" == /* ]] || continue
+        [[ ! -d "$root" || -x "$root" ]] || return 0
+        file="$root/.htaccess"
+        [[ -e "$file" ]] || continue
+        [[ -f "$file" && -r "$file" ]] || return 0
+        awk -v pattern="$pattern" 'tolower($0) ~ pattern { found=1 } END { exit !found }' "$file" && return 0
+    done < <(awk 'tolower($1)=="documentroot" { line=$0; sub(/^[[:blank:]]*[^[:blank:]]+[[:blank:]]+/,"",line); print line }' "${list[@]}")
+    return 1
 }

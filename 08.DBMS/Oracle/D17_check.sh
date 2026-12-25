@@ -35,6 +35,8 @@ WITH audit_objects AS (
     FROM SYS.dba_col_privs p
     JOIN audit_objects a ON a.owner = p.owner AND a.object_name = p.table_name
     UNION
+    SELECT grantee FROM SYS.dba_sys_privs WHERE privilege = 'SELECT ANY DICTIONARY'
+    UNION
     SELECT 'AUDIT_VIEWER' FROM SYS.DUAL
     UNION
     SELECT 'AUDIT_ADMIN' FROM SYS.DUAL
@@ -52,13 +54,17 @@ WITH audit_objects AS (
 ), review_scope AS (
     SELECT principal
     FROM principals p
+    CROSS JOIN (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
     WHERE p.principal IN ('SYS', 'SYSTEM', 'AUDSYS', 'PUBLIC')
-       OR (NOT EXISTS (SELECT 1 FROM SYS.dba_users u WHERE u.username = p.principal AND u.oracle_maintained = 'Y')
-           AND NOT EXISTS (SELECT 1 FROM SYS.dba_roles r WHERE r.role = p.principal AND r.oracle_maintained = 'Y'))
+       OR (NOT EXISTS (SELECT 1 FROM SYS.dba_users WHERE username = p.principal AND ORACLE_MAINTAINED = 'Y')
+           AND NOT EXISTS (SELECT 1 FROM SYS.dba_roles WHERE role = p.principal AND ORACLE_MAINTAINED = 'Y'))
 )
 SELECT 'CIIP:D17:COUNT:' || COUNT(*) || ':END' FROM review_scope
 UNION ALL
-SELECT 'CIIP:D17:ACCOUNT:' || principal || ':END' FROM review_scope;
+SELECT 'CIIP:D17:ACCOUNT:' || principal || ':END' FROM review_scope
+UNION ALL
+SELECT 'CIIP:D17:LEGACY:END' FROM (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
+WHERE EXISTS (SELECT 1 FROM SYS.dba_users WHERE username = 'SYS' AND ORACLE_MAINTAINED = 'N');
 ORACLE_SQL
 }
 

@@ -35,7 +35,10 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check DoS protection registry settings
 try {
-    $tcpipParams = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -ErrorAction SilentlyContinue
+    $tcpipParams = $null
+    try {
+        $tcpipParams = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -ErrorAction Stop
+    } catch [System.Management.Automation.ItemNotFoundException] { }
 
     $synAttackProtect = if ($tcpipParams) { $tcpipParams.SynAttackProtect } else { 0 }
     $enableDeadGWDetect = if ($tcpipParams) { $tcpipParams.EnableDeadGWDetect } else { 1 }
@@ -43,9 +46,19 @@ try {
     $noNameReleaseOnDemand = if ($tcpipParams) { $tcpipParams.NoNameReleaseOnDemand } else { 0 }
 
     # Check if all DoS protection settings are properly configured
-    $allSet = ($synAttackProtect -ge 1) -and ($enableDeadGWDetect -eq 0) -and ($keepAliveTime -eq 300000) -and ($noNameReleaseOnDemand -eq 1)
+    $values = @($synAttackProtect, $enableDeadGWDetect, $keepAliveTime, $noNameReleaseOnDemand)
+    $violation = ($values -contains $null) -or
+        ($synAttackProtect -is [int] -and $synAttackProtect -lt 1) -or
+        ($enableDeadGWDetect -is [int] -and $enableDeadGWDetect -ne 0) -or
+        ($keepAliveTime -is [int] -and $keepAliveTime -ne 300000) -or
+        ($noNameReleaseOnDemand -is [int] -and $noNameReleaseOnDemand -ne 1)
+    $wrongType = @($values | Where-Object { $null -ne $_ -and $_ -isnot [int] }).Count -gt 0
 
-    if ($allSet) {
+    if (-not $violation -and $wrongType) {
+        $finalResult = "MANUAL"
+        $summary = "DoS 방어 레지스트리 값의 형식이 REG_DWORD가 아님: 수동 확인 필요"
+        $status = "수동진단"
+    } elseif (-not $violation) {
         $finalResult = "GOOD"
         $summary = "DoS 방어 레지스트리 4가지 모두 정확히 설정됨"
         $status = "양호"

@@ -48,6 +48,7 @@ diagnose() {
     # Encrypted passwords stored in /etc/security/passwd
     
     local shadow_file="/etc/security/passwd"
+    local unknown_users=""
     local passwd_file="/etc/passwd"
     local shadow_exists=false
     local all_users_shadow=true
@@ -60,13 +61,17 @@ diagnose() {
     fi
 
     # 2) /etc/passwd 파일의 각 사용자 비밀번호 필드(두 번째 필드) 확인
-    while IFS=: read -r username password uid uid_number gid gecos home shell; do
+    [ ! -r "$passwd_file" ] || while IFS=: read -r username password uid uid_number gid gecos home shell || [[ -n "$username$password" ]]; do
         ((total_users++)) || true
         
         # 비밀번호 필드가 '!'가 아닌 경우 확인
-        if [ -n "$password" ] && [ "$password" != "!" ] && [ "$password" != "*" ]; then
-             all_users_shadow=false
-             non_shadow_users="${non_shadow_users}${username}, "
+        case "$username" in ''|\#*|+*|-*) continue ;; esac
+        if [ "$password" != "!" ] && [ "$password" != "*" ]; then
+            case "$password" in
+                '$'[0-9a-z]*'$'*|'{'*'}'?*) ;;  # 암호화된 해시
+                ''|x|'!'*) all_users_shadow=false; non_shadow_users="${non_shadow_users}${username}, " ;;
+                *) unknown_users="${unknown_users}${username}, " ;;
+            esac
         fi
     done < "$passwd_file"
 
@@ -102,6 +107,52 @@ diagnose() {
     fi
 
     # 결과 저장 (통합형 인자 사용)
+    # 암호화 저장은 그 자체로 양호 조건이다. 해시 형식을 알 수 없거나 조회하지 못하면 확정하지 않는다.
+    if [ "${all_users_shadow:-${passwd_protected:-true}}" = true ] && [ -r "$passwd_file" ]; then
+        if [ -n "$unknown_users" ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="/etc/passwd 비밀번호 필드의 암호화 여부를 구분할 수 없는 계정: ${unknown_users%, }"
+        elif [ "$diagnosis_result" = VULNERABLE ] && grep '^[^:]*:[${]' "$passwd_file" >/dev/null 2>&1 && ! grep '^[^:]*:[x!]:' "$passwd_file" >/dev/null 2>&1; then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="/etc/passwd의 비밀번호가 암호화되어 저장됨"
+        fi
+    fi
+    if [ ! -r "$passwd_file" ] || { [ -d /etc/security ] && [ ! -x /etc/security ]; }; then
+        if [ "${all_users_shadow:-${passwd_protected:-true}}" = true ] || [ ! -r "$passwd_file" ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="계정 파일 또는 비밀번호 저장소에 접근할 수 없어 확인하지 못함"
+        fi
+    fi
+
+    # /etc/security/passwd의 저장 값(빈 값·평문) 확인
+    if [ "$diagnosis_result" = GOOD ] && [ -e "$shadow_file" ]; then
+        local stored=""
+        if [ ! -r "$shadow_file" ] || ! stored=$(awk '
+            /^[^[:space:]:*]+:/ { user=$1; sub(/:.*/, "", user); next }
+            $1 == "password" && $2 == "=" {
+                if ($3 == "") empty = empty user " "
+                else if ($3 !~ /^([*!]|[{][A-Za-z0-9]+[}].|[$][0-9a-z]+[$])/ && !(length($3) == 13 && $3 ~ /^[.\/0-9A-Za-z]+$/)) odd = odd user " "
+            }
+            END { printf "%s|%s", empty, odd }
+        ' "$shadow_file" 2>/dev/null); then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="/etc/security/passwd를 읽을 수 없어 저장된 비밀번호의 암호화를 확인하지 못함"
+        elif [ -n "${stored%%|*}" ]; then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="/etc/security/passwd에 비밀번호 값이 비어 있는 계정: ${stored%%|*}"
+        elif [ -n "${stored#*|}" ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="/etc/security/passwd의 저장 값이 암호화 해시 형식이 아닌 계정: ${stored#*|}"
+        fi
+        command_executed+="; awk (password 값 형식) /etc/security/passwd"
+    fi
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

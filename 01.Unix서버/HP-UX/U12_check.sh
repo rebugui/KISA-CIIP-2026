@@ -36,6 +36,30 @@ GUIDELINE_REMEDIATION="600초(10분)동안 입력이 없는 경우 접속된 Ses
 # ============================================================================
 
 # 진단 수행
+# TMOUT 대입 행을 읽는다. 결과: 숫자(마지막 대입), "unknown"(해석 불가), 빈 값(설정 없음)
+read_tmout_setting() {
+    LC_ALL=C awk '
+        /^[ \t]*#/ { next }
+        { sub(/[ \t]#.*/, "") }
+        /(^|[^A-Za-z0-9_])unset[ \t]+TMOUT/ { bad=1; next }
+        !/(^|[^A-Za-z0-9_])TMOUT=/ { next }
+        {
+            line=$0
+            sub(/^[ \t]*/, "", line)
+            sub(/^(export|readonly|typeset([ \t]+-[A-Za-z]+)?)[ \t]+/, "", line)
+            if (line !~ /^TMOUT=/) { bad=1; next }
+            sub(/^TMOUT=/, "", line)
+            if (!match(line, /^([0-9]+|"[0-9]+")/)) { bad=1; next }
+            number=substr(line, 1, RLENGTH)
+            rest=substr(line, RLENGTH+1)
+            if (rest !~ /^[ \t]*(;.*)?$/ || rest ~ /TMOUT=/) { bad=1; next }
+            gsub(/"/, "", number)
+            value=number
+        }
+        END { if (bad) print "unknown"; else print value }
+    ' "$1" 2>/dev/null
+}
+
 diagnose() {
 
 
@@ -56,35 +80,28 @@ diagnose() {
     local tmout_value=""
     local tmout_source=""
 
-    # 1) /etc/profile에서 TMOUT 확인
-    if [ -f /etc/profile ]; then
-        local profile_tmout=$(grep "^TMOUT=" /etc/profile 2>/dev/null | sed 's/TMOUT=//;s/[[:space:]]*//g')
-        if [ -n "$profile_tmout" ]; then
-            tmout_value="$profile_tmout"
-            tmout_source="/etc/profile"
+    # 1) /etc/profile, 2) /etc/bash.bashrc에서 TMOUT 확인
+    local read_failed=false candidate="" candidate_value=""
+    for candidate in /etc/profile /etc/bash.bashrc; do
+        [ -e "$candidate" ] || continue
+        if ! candidate_value=$(read_tmout_setting "$candidate") || [ "$candidate_value" = unknown ]; then
+            read_failed=true
+            break
         fi
-    fi
-
-    # 2) /etc/bash.bashrc에서 TMOUT 확인 (HP-UX에서는 존재하지 않을 수 있음)
-    if [ -z "$tmout_value" ] && [ -f /etc/bash.bashrc ]; then
-        local bashrc_tmout=$(grep "^TMOUT=" /etc/bash.bashrc 2>/dev/null | sed 's/TMOUT=//;s/[[:space:]]*//g')
-        if [ -n "$bashrc_tmout" ]; then
-            tmout_value="$bashrc_tmout"
-            tmout_source="/etc/bash.bashrc"
+        if [ -n "$candidate_value" ]; then
+            tmout_value="$candidate_value"
+            tmout_source="$candidate"
+            break
         fi
-    fi
+    done
 
     # 3) 현재 세션의 TMOUT 환경변수 확인
-    if [ -z "$tmout_value" ] && [ -n "${TMOUT:-}" ]; then
-        tmout_value="$TMOUT"
-        tmout_source="현재 세션 환경변수"
-    fi
 
     # TMOUT 값 판정 (600초 = 10분 이하 양호)
     if [ -n "$tmout_value" ]; then
         # TMOUT 값이 숫자인지 확인
         if [[ "$tmout_value" =~ ^[0-9]+$ ]]; then
-            if [ "$tmout_value" -le 600 ]; then
+            if [ "$tmout_value" -ge 1 ] && [ "$tmout_value" -le 600 ]; then
                 is_secure=true
                 config_details="TMOUT=${tmout_value}초 (${tmout_source}) - 600초(10분) 이하 [양호]"
             else
@@ -103,13 +120,13 @@ diagnose() {
         status="양호"
         inspection_summary="세션 타임아웃 적절히 설정됨 (${config_details})"
         command_result="${config_details}"
-        command_executed="grep '^TMOUT=' /etc/profile /etc/bash.bashrc 2>/dev/null; echo \$TMOUT"
+        command_executed="시스템 프로파일의 TMOUT 대입 행 조회"
     else
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="세션 타임아웃 설정 미흡 (${config_details})"
         command_result="${config_details}"
-        command_executed="grep '^TMOUT=' /etc/profile /etc/bash.bashrc 2>/dev/null; echo \$TMOUT"
+        command_executed="시스템 프로파일의 TMOUT 대입 행 조회"
     fi
 
     # echo ""
@@ -118,8 +135,62 @@ diagnose() {
     # echo "설명: ${inspection_summary}"
     # echo ""
 
+    if [ "$read_failed" = true ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="시스템 프로파일을 읽지 못했거나 TMOUT 설정값을 해석할 수 없습니다. 설정을 직접 확인하세요."
+        command_result="TMOUT 설정 확인 불가"
+    fi
+
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
     # Run-all 모드 확인
+    # csh 계열 로그인 계정은 TMOUT이 아니라 autologout(분)을 사용한다.
+    if [ "$diagnosis_result" = GOOD ]; then
+        local csh_users="" csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
+        if [ -r /etc/passwd ]; then
+            csh_users=$(awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
+        else
+            csh_unknown=true
+        fi
+        if [ -n "$csh_users" ]; then
+            for csh_file in /etc/csh.cshrc /etc/csh.login; do
+                [ -e "$csh_file" ] || continue
+                if ! csh_value=$(awk '
+                    { sub(/#.*/, "") }
+                    /(^|[;)[:space:]])unset[[:space:]]+autologout/ { print "0"; next }
+                    /(^|[;)[:space:]])set[[:space:]]+autologout([[:space:]]*=|[[:space:]]|$)/ {
+                        sub(/.*set[[:space:]]+autologout[[:space:]]*=?[[:space:]]*[(]?[[:space:]]*/, "")
+                        sub(/[[:space:]);].*/, "")
+                        print ($0 == "" ? "unknown" : $0)
+                    }
+                ' "$csh_file" 2>/dev/null); then
+                    csh_unknown=true
+                    continue
+                fi
+                csh_values="${csh_values} ${csh_value}"
+            done
+            for csh_value in $csh_values; do
+                if [[ ! "$csh_value" =~ ^[0-9]+$ ]]; then
+                    csh_unknown=true
+                elif (( 10#$csh_value < 1 || 10#$csh_value > 10 )); then
+                    csh_problem="autologout ${csh_value}"
+                fi
+            done
+            [ -n "${csh_values// /}" ] || csh_problem="autologout 미설정"
+            command_result="${command_result}${newline}[csh 계정] ${csh_users% } / autologout:${csh_values:- 없음}"
+        fi
+        if [ "$csh_unknown" = true ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="csh 사용 계정 또는 autologout 설정을 확인하지 못함"
+        elif [ -n "$csh_problem" ]; then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="csh 로그인 계정(${csh_users% })의 자동 종료 설정이 기준(10분 이하)에 맞지 않음: ${csh_problem}"
+        fi
+        command_executed+="; awk (csh 계정과 /etc/csh.cshrc·csh.login autologout)"
+    fi
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

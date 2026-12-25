@@ -51,7 +51,8 @@ diagnose() {
     if [[ -n "$root_path" ]]; then
         command_result="현재 PATH: [ ${root_path} ]"
         if [[ "$root_path" == "." || "$root_path" == :* || "$root_path" == .:* ||
-              "$root_path" == *:.:* || "$root_path" == *::* ]]; then
+              "$root_path" == *:.:* || "$root_path" == *::* ||
+              "$root_path" == "./" || "$root_path" == ./:* || "$root_path" == *:./:* ]]; then
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="root PATH의 앞이나 중간에 현재 디렉터리 요소가 있습니다."
@@ -72,6 +73,54 @@ diagnose() {
                 command_result+=" | 참고: 기타 사용자 쓰기 가능 ${path_dir} (${metadata%% *})"
             fi
         done
+    fi
+
+    # 세션 PATH 외에 root 로그인 환경설정 파일의 PATH 대입도 확인한다.
+    if [[ "$diagnosis_result" != VULNERABLE ]]; then
+        local root_row="" root_home="/" root_shell="" startup_file found="" bad_files="" unread=""
+        root_row=$(awk -F: '$1 == "root" { print $6 ":" $7; exit }' /etc/passwd 2>/dev/null || true)
+        [[ -z "$root_row" ]] || { root_home="${root_row%%:*}"; root_shell="${root_row#*:}"; }
+        root_home="${root_home%/}"
+        local startup_files=(/etc/profile /etc/environment "${root_home}/.profile" "${root_home}/.kshrc" "${root_home}/.bash_profile" "${root_home}/.bashrc")
+        [[ "$root_shell" != *csh ]] || startup_files+=(/etc/csh.cshrc /etc/csh.login /etc/.login "${root_home}/.cshrc" "${root_home}/.login")
+        for startup_file in "${startup_files[@]}"; do
+            [[ -e "$startup_file" ]] || continue
+            if [[ ! -r "$startup_file" ]] || ! found=$(awk '
+                { sub(/(^|[[:space:]])#.*/, "") }
+                {
+                    count=split($0, part, ";")
+                    for (k=1; k<=count; k++) {
+                        line=part[k]
+                        sub(/^[[:space:]]+/, "", line)
+                        if (line ~ /^(export[[:space:]]+)?PATH=/) sub(/^[^=]*=/, "", line)
+                        else if (line ~ /^setenv[[:space:]]+PATH[[:space:]]/) sub(/^setenv[[:space:]]+PATH[[:space:]]+/, "", line)
+                        else if (line ~ /^set[[:space:]]+path[[:space:]]*=/) {
+                            sub(/^[^=]*=[[:space:]]*[(]?[[:space:]]*/, "", line)
+                            sub(/[[:space:]]*[)].*/, "", line)
+                            gsub(/[[:space:]]+/, ":", line)
+                        } else continue
+                        gsub(/["\047]/, "", line)
+                        if (line !~ /^[(]/) sub(/[[:space:]].*/, "", line)
+                        n=split(line, element, ":")
+                        for (i=1; i<n; i++) if (element[i] == "" || element[i] == "." || element[i] == "./") { print "bad"; exit }
+                    }
+                }
+            ' "$startup_file" 2>/dev/null); then
+                unread+="$startup_file "
+            elif [[ -n "$found" ]]; then
+                bad_files+="$startup_file "
+            fi
+        done
+        if [[ -n "$bad_files" ]]; then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="root 환경설정 파일의 PATH 앞이나 중간에 현재 디렉터리 요소가 있습니다: ${bad_files% }"
+            command_result+=" | 환경설정 파일: ${bad_files% }"
+        elif [[ -n "$unread" && "$diagnosis_result" == GOOD ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="root 환경설정 파일을 읽지 못했습니다: ${unread% }"
+        fi
     fi
 
     save_dual_result \

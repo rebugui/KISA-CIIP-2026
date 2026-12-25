@@ -36,22 +36,46 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check unnecessary services
 try {
-    $unnecessaryServices = @('Alerter', 'Clipbook', 'Messenger', 'Remote Registry', 'Simple TCP/IP Services')
+    $unnecessaryServices = @('Alerter', 'ClipSrv', 'Messenger', 'RemoteRegistry', 'simptcp')
     $runningServices = @()
+    $failedServices = @()
 
     foreach ($svcName in $unnecessaryServices) {
         try {
-            $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+            $svc = Get-Service -Name $svcName -ErrorAction Stop
             if ($svc -and $svc.Status -eq 'Running') {
                 $runningServices += $svcName
             }
         } catch {
-            # Service not found or error, skip
-            continue
+            # 설치되지 않은 서비스만 제외하고, 그 밖의 오류는 조회 실패로 기록
+            if ($_.FullyQualifiedErrorId -notlike 'NoServiceFoundForGivenName*') {
+                $failedServices += "$svcName($($_.Exception.Message))"
+            }
         }
     }
 
-    if ($runningServices.Count -eq 0) {
+    # Print Spooler는 프린터가 있으면 필요한 서비스이므로 구동 중이면 담당자 확인
+    $spoolerRunning = $false
+    try {
+        $spooler = Get-Service -Name 'Spooler' -ErrorAction Stop
+        if ($spooler -and $spooler.Status -eq 'Running') { $spoolerRunning = $true }
+    } catch {
+        if ($_.FullyQualifiedErrorId -notlike 'NoServiceFoundForGivenName*') {
+            $failedServices += "Spooler($($_.Exception.Message))"
+        }
+    }
+
+    if ($runningServices.Count -eq 0 -and $failedServices.Count -gt 0) {
+        $finalResult = "MANUAL"
+        $summary = "서비스 상태를 조회하지 못함: 수동 확인 필요"
+        $status = "수동진단"
+        $commandOutput = "Service query failed: $($failedServices -join ', ')"
+    } elseif ($runningServices.Count -eq 0 -and $spoolerRunning) {
+        $finalResult = "MANUAL"
+        $summary = "Print Spooler 구동 중: 프린터 사용 여부를 확인하십시오"
+        $status = "수동진단"
+        $commandOutput = "Running service to review: Spooler"
+    } elseif ($runningServices.Count -eq 0) {
         $finalResult = "GOOD"
         $summary = "불필요한 서비스가 모두 중지됨"
         $status = "양호"
@@ -64,7 +88,7 @@ try {
         $commandOutput = "Running unnecessary services: $runningList"
     }
 
-    $commandExecuted = "Get-Service -Name 'Alerter','Clipbook','Messenger','Remote Registry','Simple TCP/IP Services'"
+    $commandExecuted = "Get-Service -Name 'Alerter','ClipSrv','Messenger','RemoteRegistry','simptcp','Spooler'"
 
 } catch {
     $finalResult = "MANUAL"

@@ -34,7 +34,7 @@ dbms_apply_input() {
         var=$(dbms_input_var "$field")
         if [[ -s "$2/$field" ]]; then
             if [[ "$field" == PASSWORD_POLICY_MAX_DAYS || "$field" == APPROVED_BUILD ||
-                  "$field" == *_REVIEW || "$field" == PASSWORD_MAX_DAYS || "$field" == PASSWORD_MIN_LENGTH ||
+                  "$field" == *_REVIEW || "$field" == PASSWORD_MAX_DAYS || "$field" == PASSWORD_MIN_* ||
                   "$field" == REQUIRED_LOG_STATEMENT || "$field" == AUDIT_TABLES ]]; then
                 [[ "$(awk 'END {print NR}' "$2/$field")" == 1 ]] || continue
                 IFS= read -r "$var" < "$2/$field" || continue

@@ -50,7 +50,7 @@ diagnose() {
     local command='SELECT platform_name FROM SYS.V_$DATABASE'
     local evidence="대상 DB의 운영체제를 확인하지 못했습니다."
     local summary="대상 DB의 운영체제를 확인하고 Windows이면 ODBC 데이터 원본과 OLE-DB 공급자의 사용 근거를 대조하세요."
-    local row='^CIIP:D13:PLATFORM:([a-zA-Z0-9][a-zA-Z0-9 ()._/-]{0,95}):END$'
+    local row='^CIIP:D13:PLATFORM:([a-zA-Z0-9][][a-zA-Z0-9 ()._/-]{0,95}):END$'
 
     if output="$(run_oracle_sql query_database_platform)"; then
         # SQL*Plus can surround the row with blank lines or a connection notice.
@@ -59,7 +59,7 @@ diagnose() {
             platform=${BASH_REMATCH[1]}
             evidence="대상 DB 플랫폼: $platform"
             case "$platform" in
-                Linux|Linux\ *|Solaris\ *|AIX*|HP-UX*)
+                Linux|Linux\ *|Solaris\ *|Solaris\[tm\]\ *|AIX*|HP-UX*)
                     result="N/A"; status="N/A"
                     summary="조회한 대상 DB 플랫폼은 $platform 입니다. D-13의 적용 대상은 Windows OS입니다."
                     ;;

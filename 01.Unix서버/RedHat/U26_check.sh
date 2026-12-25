@@ -43,8 +43,16 @@ diagnose() {
     local command_result="" counts complete=true
     local command_executed="find /dev -xdev로 장치 노드, 일반 파일, 일반 파일 링크 및 끊어진 링크 집계"
 
+    # /dev 아래의 별도 로컬 마운트(shm·pts·mqueue 제외)도 검색한다.
+    local dev_roots=(/dev) target source filesystem path
+    while read -r target source filesystem; do
+        case "$filesystem" in devpts|mqueue|proc|sysfs|autofs|nfs|nfs[234]|cifs|smbfs|smb3|ncpfs|afs|glusterfs|ceph|lustre|gpfs|9p|davfs|beegfs|virtiofs|vboxsf|fuse|fuse.*) continue ;; esac
+        printf -v path '%b' "$target"
+        case "$path" in /dev/shm|/dev/shm/*) continue ;; /dev/*) dev_roots+=("$path") ;; esac
+    done < <(findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)
+
     if [[ -d /dev ]]; then
-        counts="$(find /dev -xdev \( -path /dev/mqueue -o -path /dev/shm \) -prune -o \
+        counts="$(find "${dev_roots[@]}" -xdev \( -path /dev/mqueue -o -path /dev/shm \) -prune -o \
             \( -type l -xtype f \) -printf 'filelink\n' -o \
             \( -type b -o -type c -o -type f -o -xtype l \) -printf '%y\n' </dev/null 2>/dev/null |
             awk '
@@ -68,6 +76,25 @@ diagnose() {
                     inspection_summary="/dev의 일반 파일, 일반 파일 링크 및 끊어진 링크를 장치 설정과 운영 승인 내역에 대조하세요."
                 fi
             fi
+        fi
+    fi
+
+    # 네트워크 마운트가 있거나 목록을 읽지 못하면 양호로 보지 않는다.
+    local mount_list="" network_paths="" mount_note=""
+    if ! mount_list="$(findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
+        mount_note="마운트 목록을 조회하지 못해 검색 범위를 확정할 수 없습니다."
+    else
+        network_paths="$(awk '$NF ~ /^(nfs[234]?|cifs|smbfs|smb3|ncpfs|afs|glusterfs|fuse\.glusterfs|ceph|fuse\.ceph|fuse\.sshfs|lustre|gpfs|9p|davfs|fuse\.davfs|fuse\.s3fs|beegfs)$/ { printf "%s ", $1 }' <<< "$mount_list")"
+        # 로컬·가상으로 알려진 것 외의 FUSE, 가상머신 공유 폴더도 검색하지 않은 원격 경로로 본다.
+        network_paths+="$(awk '$NF == "virtiofs" || $NF == "vboxsf" || ($NF ~ /^fuse(\.|$)/ && $NF !~ /^fuse\.(lxcfs|gvfsd-fuse|portal|glusterfs|ceph|sshfs|davfs|s3fs)$/ && ($(NF-1) !~ /^\/dev\// || $(NF-1) == "/dev/fuse")) { printf "%s ", $1 }' <<< "$mount_list")"
+        [[ -z "$network_paths" ]] || mount_note="네트워크 마운트는 검색하지 않았습니다: ${network_paths% }"
+    fi
+    if [[ -n "$mount_note" ]]; then
+        command_result+=$'\n'"$mount_note"
+        if [[ "$diagnosis_result" == GOOD ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="$mount_note"
         fi
     fi
 

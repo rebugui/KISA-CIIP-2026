@@ -57,7 +57,7 @@ diagnose() {
     # 1) HP-UX: /etc/default/security 확인 (PASSWORD_* 파라미터)
     if [ -f /etc/default/security ]; then
         # HP-UX에서는 CRYPT_* 또는 PASSWORD_ALGORITHM 파라미터 확인
-        encrypt_method=$(grep "^PASSWORD_ALGORITHM\|^CRYPT_ALGORITHM\|^CRYPT_ALGORITHMS_ALLOW" /etc/default/security 2>/dev/null | head -1)
+        encrypt_method=$(awk '/^(PASSWORD_ALGORITHM|CRYPT_ALGORITHM|CRYPT_ALGORITHMS_ALLOW)[[:space:]]*=/ { print; exit }' /etc/default/security 2>/dev/null || true)
         if [ -n "$encrypt_method" ]; then
             details="/etc/default/security: ${encrypt_method}"
         fi
@@ -74,7 +74,7 @@ diagnose() {
         if [ -f "$pam_file" ]; then
             # HP-UX PAM에서 pam_unix.so 알고리즘 확인
             # SHA512 확인 (우선)
-            if grep -q "pam_unix.so.*sha512" "$pam_file" 2>/dev/null; then
+            if grep -q "^[^#]*pam_unix.so[^#]*sha512" "$pam_file" 2>/dev/null; then
                 pam_algorithm="sha512"
                 is_secure=true
                 if [ -n "$details" ]; then
@@ -84,7 +84,7 @@ diagnose() {
                 fi
                 break
             # SHA256 확인 (최소 허용)
-            elif grep -q "pam_unix.so.*sha256" "$pam_file" 2>/dev/null; then
+            elif grep -q "^[^#]*pam_unix.so[^#]*sha256" "$pam_file" 2>/dev/null; then
                 pam_algorithm="sha256"
                 is_secure=true
                 if [ -n "$details" ]; then
@@ -94,7 +94,7 @@ diagnose() {
                 fi
                 break
             # yescrypt 확인 (더 강력함)
-            elif grep -q "pam_unix.so.*yescrypt" "$pam_file" 2>/dev/null; then
+            elif grep -q "^[^#]*pam_unix.so[^#]*yescrypt" "$pam_file" 2>/dev/null; then
                 pam_algorithm="yescrypt"
                 is_secure=true
                 if [ -n "$details" ]; then
@@ -110,12 +110,25 @@ diagnose() {
     # 3) /etc/default/security의 알고리즘 확인
     if [ "$is_secure" = false ] && [ -n "$encrypt_method" ]; then
         # HP-UX에서 지원하는 안전한 알고리즘 확인
-        if echo "$encrypt_method" | grep -qiE "sha512|sha256|yescrypt|blowfish"; then
+        if echo "$encrypt_method" | grep -qiE "=[[:space:]]*(sha512|sha256|yescrypt)([[:space:],]|$)"; then
             is_secure=true
         fi
     fi
 
     # 최종 판정
+    # CRYPT_DEFAULT가 있으면 새 비밀번호에 쓰는 값이므로 우선한다.
+    local crypt_default=""
+    if [ -f /etc/default/security ]; then
+        crypt_default=$(awk -F= '/^[[:space:]]*CRYPT_DEFAULT[[:space:]]*=/ { v=$2; sub(/#.*/, "", v); gsub(/[[:space:]]/, "", v); last=v } END { print last }' /etc/default/security 2>/dev/null || true)
+    fi
+    if [ -n "$crypt_default" ]; then
+        details="/etc/default/security: CRYPT_DEFAULT=${crypt_default}"
+        case "$crypt_default" in
+            5|6) is_secure=true ;;
+            *) is_secure=false ;;
+        esac
+    fi
+
     if [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"
@@ -142,8 +155,43 @@ diagnose() {
     # echo "설명: ${inspection_summary}"
     # echo ""
 
+    if [ "$is_secure" != true ] && [ -z "${crypt_default:-}" ] && [ -e /etc/default/security ] && [ ! -r /etc/default/security ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="/etc/default/security를 읽을 수 없어 비밀번호 암호화 설정을 확인하지 못함"
+    fi
+
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
     # Run-all 모드 확인
+    # 정책을 바꿔도 재설정하지 않은 계정의 해시는 남으므로 저장 값을 확인한다.
+    if [[ "$diagnosis_result" == GOOD ]]; then
+        local hash_file hash_result="" weak_names="" hash_unknown=""
+        for hash_file in /etc/shadow /etc/passwd; do
+            if [[ ! -e "$hash_file" ]]; then
+                [[ "$hash_file" == /etc/passwd ]] && hash_unknown="$hash_file"
+                continue
+            fi
+            if [[ ! -r "$hash_file" ]] || ! hash_result=$(awk -F: '
+                /^[#+-]/ { next }
+                $2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/) { printf "%s ", $1 }
+            ' "$hash_file" 2>/dev/null); then
+                hash_unknown="$hash_file"
+                continue
+            fi
+            weak_names+="$hash_result"
+        done
+        if [[ -n "$weak_names" ]]; then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="취약한 알고리즘(MD5·crypt 등)으로 저장된 계정: ${weak_names% }"
+            command_result="${command_result} / ${inspection_summary}"
+        elif [[ -n "$hash_unknown" ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="${hash_unknown}의 저장 해시를 확인하지 못함"
+        fi
+    fi
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -28,7 +28,8 @@ result="MANUAL"
 status="수동진단"
 summary="현재 서비스 설정, 설치 루트, 승인된 문서 루트 경로를 확인하세요."
 evidence=""
-if scan="$(web_service_roots JEUS "$@" 2>/dev/null)"; then
+root_list="$(mktemp)" || root_list=""
+if scan="$(CIIP_ROOT_LIST="$root_list" web_service_roots JEUS "$@" 2>/dev/null)"; then
     read -r result checked violations incomplete <<< "$scan"
     evidence="확인한 문서 루트 ${checked}개, 기본·미승인 경로 ${violations}개, 확인 필요 ${incomplete}개"
     case "$result" in
@@ -36,6 +37,22 @@ if scan="$(web_service_roots JEUS "$@" 2>/dev/null)"; then
         VULNERABLE) status="취약"; summary="문서 루트가 기본 경로 또는 승인되지 않은 경로로 지정되어 있습니다." ;;
     esac
 fi
+if [[ -n "$root_list" && -s "$root_list" ]]; then
+    folders="" count=0 unread=0
+    while IFS= read -r root; do
+        [[ -r "$root" && -x "$root" ]] || { unread=1; continue; }
+        for entry in "$root"/*/; do
+            [[ -d "$entry" ]] || continue
+            name="${entry%/}"; name="${name##*/}"; name="${name//[^[:alnum:]._-]/?}"
+            count=$((count+1))
+            (( count > 20 )) || folders="${folders:+$folders, }$name"
+        done
+    done < "$root_list"
+    (( count <= 20 )) || folders+=" 외 $((count-20))개"
+    (( ! unread )) || folders="${folders:+$folders, }일부 경로 확인 불가"
+    evidence+=" 점검 범위: 지정한 설정의 문서 루트·별칭 경로만 승인 목록과 비교했으며 하위 폴더의 필요 여부는 점검하지 않았습니다. 문서 루트 바로 아래 폴더: ${folders:-없음}"
+fi
+[[ -z "$root_list" ]] || rm -f -- "$root_list"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "read-only effective document root inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

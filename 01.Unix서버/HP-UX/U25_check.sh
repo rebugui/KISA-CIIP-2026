@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_world_writable() {
     local exec_end="$1" counts complete=true
@@ -94,6 +95,7 @@ GUIDELINE_REMEDIATION="worldwritable 파일 존재 여부를 확인하고 불필
 diagnose() {
     local status inspection_summary command_result command_executed
     audit_unix_world_writable ';' '!' -local
+    unix_network_mount_gate HP-UX
 
     save_dual_result \
         "${ITEM_ID}" \

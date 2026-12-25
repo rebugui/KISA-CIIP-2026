@@ -23,14 +23,21 @@ query_approved_account_inventory() {
     cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH login_accounts AS (
-    SELECT username
-    FROM sys.dba_users
-    WHERE INSTR(account_status, 'LOCKED') = 0
-      AND NVL(authentication_type, 'NONE') <> 'NONE'
+    -- 11g에는 ORACLE_MAINTAINED가 없어 하위 조회의 이름이 compat 열로 해석된다.
+    SELECT a.username
+    FROM sys.dba_users a
+    CROSS JOIN (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
+    WHERE (a.account_status NOT LIKE '%LOCKED%' OR a.account_status LIKE '%LOCKED(TIMED)%'
+           OR EXISTS (SELECT 1 FROM sys.dba_users
+                      WHERE username = a.username AND ORACLE_MAINTAINED = 'N'))
+      AND NVL(a.authentication_type, 'NONE') <> 'NONE'
 )
 SELECT 'CIIP:D02:COUNT:' || COUNT(*) || ':END' FROM login_accounts
 UNION ALL
-SELECT 'CIIP:D02:ACCOUNT:' || username || ':END' FROM login_accounts;
+SELECT 'CIIP:D02:ACCOUNT:' || username || ':END' FROM login_accounts
+UNION ALL
+SELECT 'CIIP:D02:LEGACY:END' FROM (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
+WHERE EXISTS (SELECT 1 FROM SYS.dba_users WHERE username = 'SYS' AND ORACLE_MAINTAINED = 'N');
 ORACLE_SQL
 }
 

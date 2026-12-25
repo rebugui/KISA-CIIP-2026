@@ -35,8 +35,7 @@ SELECT COUNT(*),
        COUNT(CASE WHEN plugin IN ('caching_sha2_password','sha256_password') THEN 1 END),
        COUNT(CASE WHEN plugin IN ('mysql_native_password','mysql_old_password') THEN 1 END)
 FROM mysql.user
-WHERE account_locked = 'N'
-  AND user NOT IN ('mysql.sys','mysql.session','mysql.infoschema');
+WHERE account_locked = 'N';
 SQL
 }
 

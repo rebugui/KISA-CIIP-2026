@@ -52,7 +52,9 @@ has_uncertain_acl() {
 has_trusted_owner() {
     local owner
     owner="$(stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1" 2>/dev/null)" || return 1
-    [[ "$owner" == 0 || "$owner" == "$EUID" ]]
+    [[ "$owner" == 0 ]] && return 0
+    # The account that runs the server manages its own option files.
+    [[ -n "$server_uids" && " $server_uids " == *" $owner "* ]]
 }
 
 inspect_config_ancestors() {
@@ -111,7 +113,7 @@ inspect_config() {
     seen+=("$path")
     inspect_config_directory "${path%/*}" || true
     checked=$((checked + 1))
-    if (( (8#$mode & 07137) != 0 )); then
+    if (( (8#$mode & 0022) != 0 )); then
         exposed=$((exposed + 1))
     elif ! has_trusted_owner "$path" || has_uncertain_acl "$path"; then
         incomplete=$((incomplete + 1))
@@ -137,8 +139,32 @@ inspect_config() {
     done < "$path"
 }
 
+# Existence only: standard option files and the server account's home directory.
+has_uninspected_option_file() {
+    local -a candidates=(/etc/my.cnf /etc/mysql/my.cnf /usr/local/mysql/etc/my.cnf /usr/local/mysql/my.cnf)
+    local candidate uid entry home visited found
+    [[ -z "${MYSQL_HOME:-}" ]] || candidates+=("${MYSQL_HOME%/}/my.cnf")
+    for uid in $server_uids; do
+        [[ "$uid" != 0 ]] || continue
+        entry=$(getent passwd "$uid" 2>/dev/null) || continue
+        IFS=: read -r _ _ _ _ _ home _ <<< "$entry"
+        [[ -z "$home" || "$home" == / ]] || candidates+=("${home%/}/my.cnf" "${home%/}/.my.cnf")
+    done
+    for candidate in "${candidates[@]}"; do
+        [[ -e "$candidate" ]] || continue
+        found=0
+        for visited in ${seen[@]+"${seen[@]}"}; do
+            [[ ! "$candidate" -ef "$visited" ]] || found=1
+        done
+        (( found )) || return 0
+    done
+    return 1
+}
+
 diagnose() {
-    local path checked=0 exposed=0 incomplete=0
+    local path checked=0 exposed=0 incomplete=0 server_uids=""
+    server_uids=$(LC_ALL=C UNIX95=1 ps -e -o uid= -o comm= 2>/dev/null |
+        awk '{ sub(/.*\//, "", $2) } $2 == "mysqld" || $2 == "mariadbd" { printf "%s ", $1 }') || server_uids=""
     local -a seen=() seen_directories=()
     local result="MANUAL" status="수동진단"
     local summary="실행 중인 MySQL이 읽는 최상위 옵션 파일의 절대 경로를 지정하세요."
@@ -151,7 +177,11 @@ diagnose() {
     if (( exposed )); then
         result="VULNERABLE"
         status="취약"
-        summary="옵션 파일에 640을 초과하는 권한이 있거나 설정 경로에서 기타 사용자가 항목을 변경할 수 있습니다."
+        summary="옵션 파일에 그룹·기타 사용자의 수정 권한이 있거나 설정 경로에서 기타 사용자가 항목을 변경할 수 있습니다."
+    elif (( checked && ! incomplete )) && dbms_process_view_restricted; then
+        summary="다른 계정의 프로세스를 볼 수 없어 서버 계정의 옵션 파일 존재 여부를 확인하지 못했습니다."
+    elif (( checked && ! incomplete )) && has_uninspected_option_file; then
+        summary="지정한 파일 외에 서버가 읽을 수 있는 옵션 파일이 있습니다. 해당 파일도 지정해 확인하세요."
     elif (( checked && ! incomplete )); then
         result="GOOD"
         status="양호"

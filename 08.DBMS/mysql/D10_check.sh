@@ -41,6 +41,8 @@ SELECT CONCAT_WS('|', @@GLOBAL.skip_networking, @@GLOBAL.bind_address,
 SQL
 }
 
+mysql_item_sql57() { mysql_item_sql | sed "s/COALESCE(@@GLOBAL.admin_address, ''),/'',/"; }
+
 if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
 
 local_bind() {
@@ -51,7 +53,7 @@ local_bind() {
     [[ -n "$value" && "$value" != *, && "$value" != ,* && "$value" != *,,* ]] || return 1
     IFS=, read -r -a addresses <<< "$value"
     for address in "${addresses[@]}"; do
-        if [[ "$address" =~ ^127(\.[0-9]{1,3}){3}$ || "$address" =~ $expanded_loopback ]]; then
+        if [[ "$address" == localhost || "$address" =~ ^127(\.[0-9]{1,3}){3}$ || "$address" =~ $expanded_loopback ]]; then
             continue
         fi
         colons="${address//[^:]/}"
@@ -74,7 +76,8 @@ diagnose() {
         wildcard=$((10#${BASH_REMATCH[6]}))
         if [[ "$skip" == 0 ]] && ! local_bind "$bind"; then exposure=1; fi
         if [[ -n "$admin" ]] && ! local_bind "$admin"; then admin_exposure=1; fi
-        if [[ "$x_active" == 1 ]]; then
+        # skip_networking closes the X Plugin TCP port as well.
+        if [[ "$x_active" == 1 && "$skip" == 0 ]]; then
             if [[ -z "$x_bind" ]]; then
                 unresolved=1
             elif ! local_bind "$x_bind"; then

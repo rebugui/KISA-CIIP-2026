@@ -86,6 +86,7 @@ try {
     if ($null -ne $policy) {
         $approved = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $kindPattern = 'ROLE:(?:sysadmin|securityadmin|serveradmin|setupadmin|processadmin|diskadmin|dbcreator|bulkadmin)|SYSTEM:CONTROL SERVER'
+        if (!@($policy.Lines).Count) { throw "Empty SQL Server approval list." }
         foreach ($line in $policy.Lines) {
             if ($line -cnotmatch "\A[^|\x00-\x1f\x7f]+\|(?:$kindPattern)\z") {
                 throw "Invalid SQL Server administrator approval."
@@ -94,7 +95,9 @@ try {
         }
         $grants = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         if (!$rows) { $rows = @(Get-CiipMssqlRows $ITEM_ID master $inventoryQuery) }
+        $folded = [System.Collections.Generic.HashSet[string]]::new($approved, [StringComparer]::OrdinalIgnoreCase)
         $unapproved = 0
+        $review = 0
         foreach ($row in $rows) {
             $key = "$($row.AccountName)|$($row.GrantKind)"
             if ("$($row.TotalGrants)" -cne "$($rows.Count)" -or
@@ -102,7 +105,12 @@ try {
                 -not $grants.Add($key)) {
                 throw "Invalid SQL Server administrator grant inventory."
             }
-            if (-not $approved.Contains($key)) { $unapproved++ }
+            if (-not $approved.Contains($key)) {
+                # The guide names sysadmin; other fixed roles and case-only differences need review.
+                if ($folded.Contains($key) -or
+                    "$($row.GrantKind)" -cmatch '\AROLE:(?:serveradmin|setupadmin|processadmin|diskadmin|dbcreator|bulkadmin)\z') { $review++ }
+                else { $unapproved++ }
+            }
         }
         if ($grants.Count -eq 0) {
             throw "SQL Server administrator grant inventory is incomplete."
@@ -112,6 +120,9 @@ try {
             $diagnosis_result = "VULNERABLE"
             $status = "취약"
             $inspection_summary = "카탈로그에서 승인 목록에 없는 관리자 권한을 확인했습니다."
+        }
+        elseif ($review -gt 0) {
+            $inspection_summary = "승인 목록과 대소문자만 다르거나 sysadmin 이외의 고정 서버 역할 ${review}건을 확인하세요."
         }
         else {
             $diagnosis_result = "GOOD"

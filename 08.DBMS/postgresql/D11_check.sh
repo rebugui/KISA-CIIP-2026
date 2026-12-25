@@ -63,21 +63,34 @@ pg_item_query() {
                OR has_any_column_privilege(candidate.oid, p.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
         )
     )
-    SELECT 'CIIP:D11:' || (SELECT COUNT(*) FROM protected) || ':' ||
-        COUNT(*) FILTER (WHERE EXISTS (
+    , counts AS (
+    SELECT (SELECT COUNT(*) FROM protected) AS protected_count,
+        COUNT(*) FILTER (WHERE NOT r.dba_member AND EXISTS (
             SELECT 1 FROM privileged p WHERE p.oid = r.oid OR pg_has_role(r.oid, p.oid,
                 CASE WHEN current_setting('server_version_num')::integer >= 160000
                      THEN 'SET' ELSE 'MEMBER' END)
-        )) || ':' ||
-        COUNT(*) FILTER (WHERE EXISTS (
+        )) AS direct_count,
+        COUNT(*) FILTER (WHERE NOT r.dba_member AND EXISTS (
             SELECT 1 FROM added_grants a
             WHERE CASE WHEN a.grantee = 0 THEN TRUE ELSE
                 pg_has_role(r.oid, a.grantee, 'USAGE') OR pg_has_role(r.oid, a.grantee,
                     CASE WHEN current_setting('server_version_num')::integer >= 160000
                          THEN 'SET' ELSE 'MEMBER' END)
             END
-        )) || ':END'
-    FROM pg_catalog.pg_roles r WHERE r.rolcanlogin AND NOT r.rolsuper;"
+        )) AS added_count,
+        COUNT(*) FILTER (WHERE r.dba_member) AS dba_members
+    FROM (
+        SELECT l.oid, EXISTS (
+            SELECT 1 FROM pg_catalog.pg_roles s WHERE s.rolsuper AND pg_has_role(l.oid, s.oid, 'MEMBER')
+        ) AS dba_member
+        FROM pg_catalog.pg_roles l WHERE l.rolcanlogin AND NOT l.rolsuper
+    ) AS r
+    )
+    SELECT CASE
+        WHEN direct_count = 0 AND added_count = 0 AND dba_members > 0
+            THEN 'CIIP:D11:REVIEW_SUPERUSER_MEMBERS:END'
+        ELSE 'CIIP:D11:' || protected_count || ':' || direct_count || ':' || added_count || ':END'
+    END FROM counts;"
 }
 
 if [[ "${1:-}" == --print-evidence-sql ]]; then
@@ -100,9 +113,9 @@ diagnose() {
         summary="보호된 인증 카탈로그 또는 추가된 카탈로그 권한에 비관리자 접근이 확인되었습니다."
     elif (( checked && ! incomplete )); then
         result="GOOD" status="양호"
-        summary="접속 가능한 모든 데이터베이스에서 대상 카탈로그에 대한 비관리자 접근이 확인되지 않았습니다."
+        summary="접속 가능한 모든 데이터베이스에서 대상 카탈로그에 대한 비관리자 접근이 확인되지 않았습니다. 설치 때 PUBLIC에 부여되는 기본 조회 권한은 판정에서 제외했습니다."
     else
-        summary="일부 데이터베이스의 카탈로그 권한을 확인할 수 없습니다."
+        summary="일부 데이터베이스의 카탈로그 권한을 확인할 수 없거나 슈퍼유저 역할의 구성원이 있습니다. 해당 계정이 DBA인지 확인하세요."
     fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only PostgreSQL effective catalog privileges and initial ACLs" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

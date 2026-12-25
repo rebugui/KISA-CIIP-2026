@@ -35,9 +35,9 @@ mysql_item_sql() {
 SELECT COUNT(CASE WHEN User = 'root' THEN 1 END),
        COUNT(CASE WHEN User = 'root' AND account_locked = 'N' THEN 1 END),
        COUNT(CASE WHEN account_locked = 'N' AND
-            (User = '' OR (User = 'root'
+            User IN ('', 'root')
               AND plugin IN ('caching_sha2_password','sha256_password','mysql_native_password')
-              AND COALESCE(authentication_string,'') = '')) THEN 1 END)
+              AND COALESCE(authentication_string,'') = '' THEN 1 END)
 FROM mysql.user;
 SQL
 }

@@ -54,11 +54,15 @@ diagnose() {
     local ssh_service_output="" # SSH 서비스 확인 결과
     local telnet_service_output="" # Telnet 서비스 확인 결과
     local newline=$'\n'
+    local unverified=""
+    if ! ps -ef >/dev/null 2>&1 || ! netstat -an >/dev/null 2>&1; then
+        unverified="프로세스 또는 포트 조회 실패; "
+    fi
 
     # -------------------------------------------------------------------------
     # 1. SSH 서비스 실행 확인 (HP-UX: ps -ef | grep sshd)
     # -------------------------------------------------------------------------
-    local ssh_ps_output=$(ps -ef 2>/dev/null | grep -E "sshd.*-D|sshd$" | grep -v grep || echo "")
+    local ssh_ps_output=$(ps -ef 2>/dev/null | grep -E "(^|[[:space:]/])sshd([[:space:]]|$)" | grep -v grep || echo "")
     if [ -n "$ssh_ps_output" ]; then
         ssh_active=true
         ssh_service_output="[SSH Process]${newline}${ssh_ps_output}${newline}${newline}"
@@ -69,8 +73,8 @@ diagnose() {
     # -------------------------------------------------------------------------
     # 2-1. inetd 프로세스 확인 (HP-UX는 inetd가 Telnet을 담당)
     local inetd_ps_output=$(ps -ef 2>/dev/null | grep -E "inetd" | grep -v grep || echo "")
+    # inetd 실행만으로는 Telnet 사용으로 보지 않는다(telnetd·23번 포트로 판단, 조회 실패는 수동진단).
     if [ -n "$inetd_ps_output" ]; then
-        telnet_active=true
         telnet_service_output="[inetd Process]${newline}${inetd_ps_output}${newline}${newline}"
     fi
 
@@ -96,7 +100,7 @@ diagnose() {
         status="양호"
         inspection_summary="SSH/Telnet 서비스 미사용으로 root 원격 접속 불가"
 
-        local ssh_check=$(ps -ef 2>/dev/null | grep -E "sshd.*-D|sshd$" | grep -v grep || echo "No SSH process found")
+        local ssh_check=$(ps -ef 2>/dev/null | grep -E "(^|[[:space:]/])sshd([[:space:]]|$)" | grep -v grep || echo "No SSH process found")
         local telnet_check=$(ps -ef 2>/dev/null | grep -E "inetd" | grep -v grep || echo "No inetd process found")
         command_result="[SSH Service Status]${newline}${ssh_check}${newline}${newline}[Telnet Service Status]${newline}${telnet_check}"
         command_executed="ps -ef | grep sshd; ps -ef | grep inetd; netstat -an | grep \":23 \""
@@ -105,6 +109,7 @@ diagnose() {
         # 서비스 실행 중인 경우 상세 진단
         # ==========================================================================
         local ssh_secure=false
+        local ssh_config_missing=false
         local telnet_secure=false
         local config_details=""
         local ssh_config_output=""
@@ -115,9 +120,19 @@ diagnose() {
     # -------------------------------------------------------------------------
     if [ "$ssh_active" = true ]; then
         local sshd_config_file="/etc/ssh/sshd_config"
+        # HP-UX Secure Shell의 설정 경로
+        if [ -e /opt/ssh/etc/sshd_config ]; then
+            sshd_config_file="/opt/ssh/etc/sshd_config"
+        fi
 
         # SSH 설정 파일 존재 확인
-        if [ ! -f "$sshd_config_file" ]; then
+        if [ -f "$sshd_config_file" ] && [ ! -r "$sshd_config_file" ]; then
+            unverified="${unverified}sshd_config 읽기 불가; "
+            config_details="[SSH] 설정 읽기 불가"
+            ssh_config_output="[READ FAILED]"
+            ssh_secure=true
+        elif [ ! -f "$sshd_config_file" ]; then
+            ssh_config_missing=true
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="SSH 설정 파일 없음 (${sshd_config_file})"
@@ -128,8 +143,8 @@ diagnose() {
         else
             # PermitRootLogin 설정 확인 (주석 포함)
             local ssh_config_commented=$(grep -E "^[\s]*#*[\s]*PermitRootLogin" "$sshd_config_file" 2>/dev/null | head -1 || true)
-            ssh_config_output=$(grep -E "^[\s]*PermitRootLogin" "$sshd_config_file" 2>/dev/null | grep -v "^#" | head -1 || true)
-            local permit_root_setting=$(echo "$ssh_config_output" | awk '{print $2}')
+            ssh_config_output=$(sed '/^[[:space:]]*[Mm][Aa][Tt][Cc][Hh][[:space:]]/,$d' "$sshd_config_file" 2>/dev/null | grep -i "^[[:space:]]*PermitRootLogin[[:space:]=]" | head -1 || true)
+            local permit_root_setting=$(echo "$ssh_config_output" | sed 's/=/ /' | awk '{print $2}' | tr '[:upper:]' '[:lower:]' | tr -d '"')
 
             if [ -z "$permit_root_setting" ]; then
                 config_details="[SSH] PermitRootLogin 설정 없음 (기본값: yes)"
@@ -143,8 +158,12 @@ diagnose() {
             else
                 config_details="[SSH] PermitRootLogin ${permit_root_setting}"
                 case "$permit_root_setting" in
-                    no|prohibit-password|without-password)
+                    no)
                         ssh_secure=true
+                        ;;
+                    prohibit-password|without-password)
+                        # 비밀번호 외 방식의 root 직접 접속은 허용된다.
+                        ssh_secure=false
                         ;;
                     yes)
                         ssh_secure=false
@@ -154,6 +173,10 @@ diagnose() {
                         ssh_secure=false
                         ;;
                 esac
+            fi
+            if [ "$ssh_secure" = true ] && [ -n "$(awk 'tolower($1) == "match" { m=1; next } m && tolower($1) == "permitrootlogin" && tolower($2) != "no" { print }' "$sshd_config_file" 2>/dev/null)" ]; then
+                unverified="${unverified}Match 블록의 조건부 root 접속 허용; "
+                config_details="${config_details} (Match 블록에서 허용)"
             fi
         fi
     else
@@ -173,7 +196,12 @@ diagnose() {
     if [ "$telnet_active" = true ]; then
         # Check /etc/securetty
         local securetty_file="/etc/securetty"
-        if [ -f "$securetty_file" ]; then
+        if [ -f "$securetty_file" ] && [ ! -r "$securetty_file" ]; then
+            unverified="${unverified}securetty 읽기 불가; "
+            telnet_secure=true
+            telnet_details="[Telnet] /etc/securetty 읽기 불가"
+            securetty_output="[READ FAILED]"
+        elif [ -f "$securetty_file" ]; then
             securetty_output=$(grep -E "^[\s]*pts" "$securetty_file" 2>/dev/null || echo "")
             if [ -n "$securetty_output" ]; then
                 telnet_secure=false
@@ -181,6 +209,10 @@ diagnose() {
             else
                 telnet_secure=true
                 telnet_details="[Telnet] /etc/securetty에 pts 설정 없음 (양호)"
+                if [ "$(awk '{ sub(/#.*/, "") } NF { if ($0 ~ /^[[:space:]]*console[[:space:]]*$/) c++; else o++ } END { print (c && !o) ? "ok" : "no" }' "$securetty_file" 2>/dev/null)" != ok ]; then
+                    unverified="${unverified}securetty가 console만 허용하는지 확인 필요; "
+                    telnet_details="[Telnet] /etc/securetty가 console 단독 설정이 아님"
+                fi
             fi
         else
             # HP-UX에서 securetty 파일이 없는 경우
@@ -193,7 +225,10 @@ diagnose() {
 
         # Check /etc/pam.d/login for pam_securetty.so (HP-UX도 PAM 사용)
         local pam_login_file="/etc/pam.d/login"
-        if [ -f "$pam_login_file" ]; then
+        if [ -f "$pam_login_file" ] && [ ! -r "$pam_login_file" ]; then
+            unverified="${unverified}pam.d/login 읽기 불가; "
+            pam_login_output="[READ FAILED]"
+        elif [ -f "$pam_login_file" ]; then
             pam_login_output=$(grep -E "^[\s]*auth.*required.*pam_securetty.so" "$pam_login_file" 2>/dev/null || echo "")
             if [ -n "$pam_login_output" ]; then
                 # pam_securetty.so가 설정되어 있으면 /etc/securetty가 있어야 함
@@ -233,10 +268,10 @@ diagnose() {
     # -------------------------------------------------------------------------
     # SSH 부분
     if [ "$ssh_active" = true ]; then
-        command_result="${ssh_service_output}[/etc/ssh/sshd_config]${newline}${ssh_config_output}${newline}${newline}"
-        command_executed="ps -ef | grep sshd; grep -E '^[\\s]*PermitRootLogin' /etc/ssh/sshd_config"
+        command_result="${ssh_service_output}[${sshd_config_file}]${newline}${ssh_config_output}${newline}${newline}"
+        command_executed="ps -ef | grep sshd; grep -E '^[\\s]*PermitRootLogin' ${sshd_config_file}"
     else
-        local ssh_ps_check=$(ps -ef 2>/dev/null | grep -E "sshd.*-D|sshd$" | grep -v grep || echo "No SSH process found")
+        local ssh_ps_check=$(ps -ef 2>/dev/null | grep -E "(^|[[:space:]/])sshd([[:space:]]|$)" | grep -v grep || echo "No SSH process found")
         command_result="[SSH Service Status]${newline}${ssh_ps_check}${newline}${newline}"
         command_executed="ps -ef | grep sshd"
     fi
@@ -266,6 +301,18 @@ diagnose() {
     fi
 
     # 결과 저장 (전통적 모드)
+    if [ "$diagnosis_result" = "GOOD" ] && [ -n "$unverified" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="원격 접속 설정을 모두 확인하지 못함: ${unverified%; }"
+    fi
+
+    if [ "${ssh_config_missing:-false}" = true ] && [ "${telnet_secure:-false}" = true ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="SSH 설정 파일을 찾지 못해 root 접속 제한을 확인하지 못함"
+    fi
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

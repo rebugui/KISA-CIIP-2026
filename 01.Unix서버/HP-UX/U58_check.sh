@@ -33,7 +33,7 @@ audit_unix_snmp_service() {
     command_executed="SNMP 데몬·운영체제 서비스 상태와 UDP 161/162 로컬 목록 조회"
 
     [[ "$platform" != HP-UX ]] || state_field=state
-    if result=$(LC_ALL=C ps -e -o "$state_field" -o comm 2>/dev/null | awk -v names="$names" '
+    if result=$(LC_ALL=C UNIX95=1 ps -e -o "$state_field" -o comm 2>/dev/null | awk -v names="$names" '
         NR > 1 && $1 ~ /^[A-Za-z]$/ && NF >= 2 {
             seen++
             name=$2
@@ -93,7 +93,7 @@ audit_unix_snmp_service() {
         Solaris)
             if result=$(LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
                 $2 ~ /^svc:\// { seen++ }
-                $2 ~ /^svc:\/(application\/management|network)\/(sma|snmp|snmpd|snmpdx|snmptrapd)(:|$)/ {
+                $2 ~ /^svc:\/(application\/management|network)\/(sma|net-snmp|snmp|snmpd|snmpdx|snmptrapd)(:|$)/ {
                     if ($1 == "online" || $1 == "degraded") active++
                     else if ($1 != "disabled") configured++
                 }

@@ -116,6 +116,30 @@ try {
 } catch { $evidence.Add("조회 또는 검증 실패: $($_.Exception.Message)") }
 $out = $evidence -join "`n"
 
+# TermService 중지 확인 시 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.
+$rdpState = $null
+try {
+    $rdp = @(Get-CimInstance -ClassName Win32_Service -Filter "Name='TermService'" -ErrorAction Stop)
+    if ($rdp.Count -eq 1) {
+        $rdpState = [string]$rdp[0].State
+        $rdpEvidence = "TermService State=$rdpState, StartMode=$($rdp[0].StartMode)"
+    } else {
+        $rdpEvidence = "TermService 조회 결과 $($rdp.Count)건 (상태 미확인)"
+    }
+} catch { $rdpEvidence = "TermService 조회 실패: $($_.Exception.Message)" }
+if ($rdpState -eq 'Stopped') {
+    $finalResult = 'N/A'
+    $status = 'N/A'
+    $summary = '원격 데스크톱 서비스(TermService)가 중지되어 있어 해당 없음입니다.'
+} elseif ($rdpState -ne 'Running') {
+    $rdpEvidence += "`n설정 점검 결과(참고): $status - $summary"
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '원격 데스크톱 서비스(TermService)의 상태를 확정할 수 없습니다. 서비스 상태와 설정 점검 결과를 확인하세요.'
+}
+$out = "$out`n$rdpEvidence"
+$command += '; Get-CimInstance Win32_Service (TermService)'
+
 # Define guideline variables
 $purpose = "조직에서 부득이 원격 터미널 접속을 허용해야할 경우, 원격 터미널 접속 후 일정 시간 동안 이벤트가 발생하지 않은 호스트의 접속을 차단하여 비인가자의 불필요한 접근을 차단하고 정보의 노출을 방지하기 위함"
 $threat = "접속 Timeout 값이 설정되지 않으면 유휴 시간 내 비인가자의 시스템 접근으로 인해 불필요한 내부 정보의 노출 위험이 존재함"

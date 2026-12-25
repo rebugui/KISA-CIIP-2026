@@ -11,7 +11,7 @@ tomcat_standard_context() {
 
 tomcat_scope_matches() (
     local mode="$1" base="${CATALINA_BASE:-${CATALINA_HOME:-}}" facts tag app xml engine host
-    local directory entry file deployed path actual managed=0
+    local directory entry file deployed path actual managed=0 unseen=0
     shift
     [[ "$base" == /* && "$base" != / && $# -gt 0 ]] || return 1
     base=$(cd -P -- "$base" && pwd) || return 1
@@ -39,6 +39,8 @@ tomcat_scope_matches() (
         deployed="$base/$app"
         [[ "$(cd -P -- "$deployed" && pwd)" == "$deployed" && -r "$deployed" && -x "$deployed" ]] || return 1
         directory="$base/conf/$engine/$host"
+        # An unsearchable parent hides Context files from the -e test below.
+        if [[ -d "$base/conf/$engine" && ! -x "$base/conf/$engine" ]]; then unseen=1; fi
         if [[ -e "$directory" || -L "$directory" ]]; then
             [[ "$(cd -P -- "$directory" && pwd)" == "$directory" && -r "$directory" && -x "$directory" ]] || return 1
             for entry in "$directory"/*.xml; do
@@ -66,6 +68,7 @@ tomcat_scope_matches() (
             fi
             if [[ "$mode" == web ]]; then
                 expected+=("$entry/WEB-INF/web.xml")
+                if [[ -e "$entry/WEB-INF/tomcat-web.xml" ]]; then expected+=("$entry/WEB-INF/tomcat-web.xml"); fi
                 for file in "$entry"/WEB-INF/lib/* "$entry"/WEB-INF/classes/*; do return 1; done
             fi
         done
@@ -76,5 +79,7 @@ tomcat_scope_matches() (
         [[ "$file" == /* && -f "$file" && -r "$file" && ! -L "$file" && "$file" != *[[:cntrl:]]* &&
             "$(cd -P -- "${file%/*}" && pwd)" == "${file%/*}" ]] || return 1
     done
-    cmp -s <(printf '%s\n' "$@" | LC_ALL=C sort -u) <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort -u)
+    cmp -s <(printf '%s\n' "$@" | LC_ALL=C sort -u) <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort -u) || return 1
+    # 2: the supplied files match, but the Context directory could not be seen.
+    (( ! unseen )) || return 2
 )

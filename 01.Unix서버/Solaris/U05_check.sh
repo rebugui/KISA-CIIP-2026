@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-05"
 ITEM_NAME="root 이외의 UID가 '0' 금지"
@@ -48,9 +49,10 @@ diagnose() {
     
     local uid_zero_accounts=""
     local non_root_uid_zero=false
+    local malformed=""
     
     # /etc/passwd에서 UID 0인 계정 찾기
-    local raw_output=$(awk -F: '$3 == "0" {print $1 ":" $3}' /etc/passwd 2>/dev/null)
+    local raw_output=$(awk -F: '$3 ~ /^0+$/ {print $1 ":" $3}' <(ciip_account_list passwd /etc/passwd) 2>/dev/null)
     
     command_result="${raw_output}"
     command_executed="awk -F: '\$3 == \"0\" {print \$1 \":\" \$3}' /etc/passwd"
@@ -79,6 +81,12 @@ diagnose() {
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="root 외 UID 0인 계정 존재: ${non_root_list%, }"
+        elif ! malformed=$(awk -F: '/^[[:space:]]*([#+-]|$)/ {next} $3 !~ /^-?[0-9]+$/ {print $1}' /etc/passwd 2>/dev/null) ||
+             [ -n "$malformed" ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="UID를 확인할 수 없는 /etc/passwd 행이 있음: ${malformed}"
+            command_result="${command_result}${newline}[UID 형식 오류]${newline}${malformed}"
         else
             diagnosis_result="GOOD"
             status="양호"
@@ -90,6 +98,7 @@ diagnose() {
     # ※ Solaris: /etc/passwd (동일)
 
     # 결과 저장
+    ciip_account_gate passwd
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

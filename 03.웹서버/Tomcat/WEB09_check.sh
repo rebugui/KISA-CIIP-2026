@@ -22,6 +22,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 
 diagnose_vendor_web_worker_account() {
     local product="$1" approved_uid="$2" processes counts observed root_workers other
+    local root_jsvc=0 unresolved=0 tree controllers
     local -a columns=(-o args=)
     local result="MANUAL" status="수동진단" evidence=""
     local summary="서비스가 구동 중인 호스트에서 실행 계정과 승인된 전용 UID를 확인하세요."
@@ -53,7 +54,7 @@ diagnose_vendor_web_worker_account() {
                     }
                     if (!home || !bootstrap) next
                 } else if (product == "Tomcat") {
-                    if (executable != "java") next
+                    if (executable != "java" && executable !~ /^jsvc/) next
                     home=bootstrap=0
                     for (i=3; i<=NF; i++) {
                         if ($i ~ /^-Dcatalina[.]base=.+/) home=1
@@ -64,19 +65,38 @@ diagnose_vendor_web_worker_account() {
                     next
                 }
                 observed++
-                if ($1 ~ /^0+$/) root_workers++
+                if ($1 ~ /^0+$/) { root_workers++; if (executable ~ /^jsvc/) root_jsvc++ }
                 else if ($1 !~ /^[0-9]+$/ || approved !~ /^[1-9][0-9]*$/ || $1 != approved)
                     other++
             }
-            END { print observed+0, root_workers+0, other+0 }
+            END { print observed+0, root_workers+0, other+0, root_jsvc+0 }
         ' <<< "$processes")"
-        read -r observed root_workers other <<< "$counts"
+        read -r observed root_workers other root_jsvc <<< "$counts"
+        # A root jsvc whose own child is also jsvc is the controller, not a request worker.
+        if [[ "$product" == Tomcat ]] && (( root_jsvc && observed > root_jsvc )); then
+            if tree="$(LC_ALL=C ps -e -ww -o pid= -o ppid= -o uid= -o args= 2>/dev/null)"; then
+                controllers="$(awk '
+                    $4 ~ /(^|\/)jsvc[^\/]*$/ && $0 ~ / -Dcatalina[.]base=./ &&
+                    $0 ~ /org[.]apache[.]catalina[.]startup[.]Bootstrap/ {
+                        parent[$1]=$2; uid[$1]=$3
+                    }
+                    END {
+                        for (pid in parent) if (parent[pid] in parent) master[parent[pid]]=1
+                        for (pid in master) if (uid[pid] ~ /^0+$/) n++
+                        print n+0
+                    }
+                ' <<< "$tree")"
+                observed=$((observed - controllers)) root_workers=$((root_workers - controllers))
+            elif (( root_workers == root_jsvc )); then
+                unresolved=1
+            fi
+        fi
         evidence="요청 처리 프로세스 ${observed}개, 유효 UID 0 ${root_workers}개, 전용 UID 확인 필요 ${other}개"
-        if (( root_workers )); then
+        if (( root_workers && !unresolved )); then
             result="VULNERABLE"
             status="취약"
             summary="${product} 요청 처리 프로세스가 유효 UID 0으로 실행 중입니다."
-        elif (( observed && ! other )); then
+        elif (( observed && ! other && !unresolved )); then
             result="GOOD"
             status="양호"
             summary="확인한 ${product} 요청 처리 프로세스가 승인된 전용 UID로 실행 중입니다."

@@ -19,4 +19,5 @@ GUIDELINE_CRITERIA_GOOD="로그 디렉터리 및 파일에 일반 사용자의 �
 GUIDELINE_CRITERIA_BAD="로그 디렉터리 및 파일에 일반 사용자의 접근 권한이 있는 경우"
 GUIDELINE_REMEDIATION="로그 디렉터리 및 파일에 일반 사용자 접근 권한 제거 설정"
 
+source "$SCRIPT_DIR/lib/jeus.sh" || exit 1
 diagnose_web_log_permissions CIIP_JEUS_LOG_DIR "" "$@"

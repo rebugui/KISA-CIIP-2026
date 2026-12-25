@@ -39,7 +39,7 @@ diagnose() {
     local policy="${CIIP_TOMCAT_APPROVED_ROOTS:-}" path resolved allowed match
     local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" inventory valid_policy=0 checked=0 violations=0 unresolved=0
     local -a roots=() approved=()
-    if inventory=$(inspect_tomcat_app_bases "$base" "${CATALINA_HOME:-}" 2>/dev/null); then
+    if inventory=$(inspect_tomcat_app_bases "$base" "${CATALINA_HOME:-}" external 2>/dev/null); then
         while IFS= read -r path; do roots+=("$path"); done <<< "$inventory"
     fi
     local result="MANUAL" status="수동진단"
@@ -48,6 +48,7 @@ diagnose() {
     if [[ -f "$policy" && -r "$policy" ]]; then
         valid_policy=1
         while IFS= read -r path || [[ -n "$path" ]]; do
+            path="${path%$'\r'}"
             if resolved="$(resolve_root "$path")"; then
                 approved+=("$resolved")
             else
@@ -84,8 +85,12 @@ diagnose() {
         result="GOOD" status="양호"
         summary="Tomcat Host에서 확인한 배포 경로가 기관 승인 목록과 일치합니다."
     fi
+    local evidence="Host에서 확인한 배포 경로 ${checked}개, 기준 위반 ${violations}개, 확인 필요 ${unresolved}개"
+    if (( checked )); then
+        evidence+=" 점검 범위: server.xml 등에서 확인한 배포 경로가 승인 목록에 있는지만 점검했으며 경로 안의 애플리케이션 필요 여부는 점검하지 않았습니다. 배포 경로에서 확인한 애플리케이션: $(tomcat_app_names ${roots[@]+"${roots[@]}"})"
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-        "Host에서 확인한 배포 경로 ${checked}개, 기준 위반 ${violations}개, 확인 필요 ${unresolved}개" \
+        "$evidence" \
         "Tomcat Host appBase and approved deployment paths" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

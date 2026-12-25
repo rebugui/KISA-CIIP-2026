@@ -33,7 +33,9 @@ if (-not $HeaderPath -and $env:CIIP_IIS_RESPONSE_HEADERS) {
     $configuredPaths = $env:CIIP_IIS_RESPONSE_HEADERS
     if ($configuredPaths.TrimStart().StartsWith("[")) {
         try {
-            $paths = @(ConvertFrom-Json -InputObject $configuredPaths -ErrorAction Stop)
+            # PowerShell 5.1은 배열을 객체 하나로 내보내므로 변수에 받은 뒤 감싼다.
+            $decoded = ConvertFrom-Json -InputObject $configuredPaths -ErrorAction Stop
+            $paths = @($decoded)
             if ($paths.Count -gt 0 -and @($paths | Where-Object {
                 $_ -isnot [string] -or [string]::IsNullOrWhiteSpace($_)
             }).Count -eq 0) {
@@ -108,6 +110,9 @@ if ($exposed -gt 0) {
     $finalResult = "VULNERABLE"
     $status = "취약"
     $summary = "응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다."
+} elseif ($checked -gt 0 -and $incomplete -eq 0 -and (Get-Command Get-Website -ErrorAction SilentlyContinue) -and
+    $(try { @(Get-Website -ErrorAction Stop).Count -gt [Math]::Max(1, $checked) } catch { $true })) {
+    $summary = "여러 IIS 사이트가 있거나 사이트 목록을 확인할 수 없습니다. 사이트별 응답 헤더를 확인하세요."
 } elseif ($checked -gt 0 -and $incomplete -eq 0) {
     $finalResult = "GOOD"
     $status = "양호"

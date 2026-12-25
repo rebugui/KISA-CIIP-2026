@@ -111,9 +111,43 @@ diagnose() {
         esac
     fi
 
+    if [[ "$result" == GOOD && -n "${CIIP_SOLARIS_CRYPT_POLICY_FILE:-}" ]]; then
+        result="MANUAL"
+        status="수동진단"
+        summary="환경변수로 지정한 대체 파일을 읽었습니다($policy). 실제 시스템 설정을 확인하세요."
+    fi
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         evidence="$source 조회에서 기본 암호화 알고리즘·허용 목록의 유효값을 확보하지 못했습니다."
     fi
+    # 정책을 바꿔도 재설정하지 않은 계정의 해시는 남으므로 저장 값을 확인한다.
+    if [[ "$result" == GOOD ]]; then
+        local hash_file hash_result="" weak_names="" hash_unknown=""
+        for hash_file in /etc/shadow /etc/passwd; do
+            if [[ ! -e "$hash_file" ]]; then
+                [[ "$hash_file" == /etc/passwd ]] && hash_unknown="$hash_file"
+                continue
+            fi
+            if [[ ! -r "$hash_file" ]] || ! hash_result=$(awk -F: '
+                /^[#+-]/ { next }
+                $2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/) { printf "%s ", $1 }
+            ' "$hash_file" 2>/dev/null); then
+                hash_unknown="$hash_file"
+                continue
+            fi
+            weak_names+="$hash_result"
+        done
+        if [[ -n "$weak_names" ]]; then
+            result="VULNERABLE"
+            status="취약"
+            summary="취약한 알고리즘(MD5·crypt 등)으로 저장된 계정: ${weak_names% }"
+            evidence="${evidence} / ${summary}"
+        elif [[ -n "$hash_unknown" ]]; then
+            result="MANUAL"
+            status="수동진단"
+            summary="${hash_unknown}의 저장 해시를 확인하지 못함"
+        fi
+    fi
+
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "$source" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

@@ -168,9 +168,9 @@ diagnose() {
 
     command_result+="${newline}승인 목록 사용 ${approval_available}, 불일치 ${missing}개"
     if (( missing > 0 )); then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="기관 승인 목록과 일치하지 않는 메일 서버 RPM 버전이 있습니다."
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="기관 승인 목록과 일치하지 않는 메일 서버 버전이 있습니다. 승인 목록 갱신 여부, 실제 사용 여부, 최신 보안 패치 적용을 확인하세요."
     elif [[ "$mail_installed" == true ]] && (( ${#installed[@]} == 0 )); then
         inspection_summary="메일 관련 명령 또는 실행 중인 서비스만 확인했습니다. postfix·sendmail·exim RPM은 확인되지 않아 설치된 제품과 버전을 알 수 없습니다. 실제 사용 제품과 패치 적용 여부를 확인하세요."
     fi

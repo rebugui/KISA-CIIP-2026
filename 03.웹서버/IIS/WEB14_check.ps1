@@ -31,6 +31,7 @@ function Get-BroadWriteResult([string]$path) {
     try {
         $allow = $false
         $deny = $false
+        $inheritOnly = $false
         $writeMask = [int64](
             [Security.AccessControl.FileSystemRights]::WriteData -bor
             [Security.AccessControl.FileSystemRights]::AppendData -bor
@@ -45,11 +46,17 @@ function Get-BroadWriteResult([string]$path) {
             catch { return 'MANUAL: ACL 주체 SID 확인 실패' }
             if ($sid -notin 'S-1-1-0','S-1-5-11','S-1-5-32-545') { continue }
             if (([int64]$ace.FileSystemRights -band $writeMask) -eq 0) { continue }
+            if (([int]$ace.PropagationFlags -band [int][Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0) {
+                # 이 개체에는 적용되지 않는다. 상속받은 하위 개체는 각자의 ACL에서 판정한다.
+                if ($ace.AccessControlType -eq 'Allow') { $inheritOnly = $true }
+                continue
+            }
             if ($ace.AccessControlType -eq 'Deny') { $deny = $true }
             elseif ($ace.AccessControlType -eq 'Allow') { $allow = $true }
         }
         if ($deny) { return 'MANUAL: 일반 사용자 허용·거부 ACL의 실효 권한 확인 필요' }
         if ($allow) { return 'VULNERABLE: Everyone·Authenticated Users·Users 쓰기/삭제 권한 확인' }
+        if ($inheritOnly) { return 'MANUAL: 하위 전용 상속 쓰기 ACL의 적용 대상 확인 필요' }
         return ''
     } catch { return "MANUAL: ACL 조회 실패 ($($_.Exception.GetType().Name))" }
 }

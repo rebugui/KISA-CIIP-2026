@@ -53,6 +53,9 @@ if scan="$(inspect_tomcat_web_descriptors ldap "$scope" "$@" 2>/dev/null)"; then
     if [[ "$result" == GOOD ]]; then
         status="양호"
         summary="제공된 전체 배포 서술자에서 Tomcat JNDIRealm이 확인되지 않았습니다."
+    elif [[ "$result" == VULNERABLE ]]; then
+        status="취약"
+        summary="JNDIRealm의 비밀번호 비교 다이제스트가 SHA-256 미만(MD5 또는 SHA-1)입니다."
     elif (( realms )); then
         summary="LDAP Realm이 구성되어 있습니다. 실제 인증 방식과 LDAP 서버의 기본 다이제스트 정책, 기존 계정에 적용된 알고리즘을 확인하세요."
     fi

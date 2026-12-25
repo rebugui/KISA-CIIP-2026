@@ -19,6 +19,8 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
+source "${SCRIPT_DIR}/lib/r_service_probe.sh"
 
 ITEM_ID="U-27"
 ITEM_NAME='$HOME/.rhosts, hosts.equiv 사용 금지'
@@ -53,12 +55,21 @@ diagnose() {
     local inspection_summary="로컬 홈의 r 서비스 신뢰 파일을 모두 확인할 수 없습니다."
     local command_result="" command_executed="hosts.equiv와 로컬 계정 홈의 .rhosts 소유권, 권한, 와일드카드 조회"
     local files=(/etc/hosts.equiv) expected_owners=(0)
-    local uid home file metadata owner mode rules index
+    local account uid home file metadata owner mode rules index
     local service_state="${CIIP_R_COMMAND_SERVICE_STATE:-UNKNOWN}"
     local checked=0 violations=0 unknown=0
+    # 담당자 값(INACTIVE)보다 점검기가 확인한 사실을 우선한다.
+    r_observed=""
+    if [[ "$service_state" == INACTIVE ]]; then
+        r_observed="$(ciip_r_service_probe /etc/inetd.conf /etc/xinetd.conf /etc/xinetd.d)"
+        case "$r_observed" in
+            active) service_state=ACTIVE ;;
+            trace) service_state=UNKNOWN ;;
+        esac
+    fi
 
     if [[ -r /etc/passwd ]]; then
-        while IFS=: read -r _ _ uid _ _ home _; do
+        while IFS=: read -r account _ uid _ _ home _ || [[ -n "$account$uid$home" ]]; do
             if [[ ! "$uid" =~ ^[0-9]+$ || "$home" != /* ]]; then
                 unknown=$((unknown + 1))
                 continue
@@ -69,7 +80,7 @@ diagnose() {
             fi
             files+=("$home/.rhosts")
             expected_owners+=("$uid")
-        done </etc/passwd
+        done < <(ciip_account_list passwd /etc/passwd homes)
         for index in "${!files[@]}"; do
             file="${files[index]}"
             [[ -e "$file" || -L "$file" ]] || continue
@@ -108,7 +119,16 @@ diagnose() {
             inspection_summary="확인한 기본 경로의 r 서비스 신뢰 파일이 없거나 소유권·권한·전체 허용 규칙 기준을 충족합니다."
         fi
     fi
+    if [[ -n "$r_observed" ]]; then
+        command_result+=$'\n'"[담당자 값 불일치] CIIP_R_COMMAND_SERVICE_STATE=INACTIVE, 점검 결과: $([[ "$r_observed" == active ]] && echo 'r 서비스 사용 중' || echo 'r 서비스 사용 흔적 있음(설정 항목 또는 TCP 512~514 수신)')"
+        if [[ "$diagnosis_result" != VULNERABLE ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="서비스 미사용으로 지정했지만 r 서비스가 사용 중이거나 사용 흔적이 있습니다. 서비스 상태와 신뢰 파일을 확인하세요."
+        fi
+    fi
 
+    [[ "$service_state" == INACTIVE && -z "$r_observed" ]] || ciip_account_gate --homes /etc/passwd passwd
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -29,7 +29,107 @@ GUIDELINE_CRITERIA_GOOD="AuditTable 접근 권한이 관리자 계정으로 설�
 GUIDELINE_CRITERIA_BAD="AuditTable 접근 권한이 일반 계정으로 설정한 경우"
 GUIDELINE_REMEDIATION="AuditTable 접근 권한을 관리자 계정으로 제한"
 
-mysql_item_sql() { mysql_audit_sql; }
+# 6번째 열: 감사 로그 테이블(mysql.general_log, slow_log)에 일반 계정의 접근 권한이
+# 있으면 1, 필수 역할을 해석하지 못하면 2, 없으면 0. SUPER 계정(역할 상속 포함)과
+# 내장 계정은 관리자로 본다.
+mysql_item_sql() {
+    cat <<'SQL'
+-- MySQL 8.x. Run with complete grant catalog visibility.
+WITH RECURSIVE m (s) AS (
+    SELECT REPLACE(REPLACE(REPLACE(REPLACE(@@GLOBAL.mandatory_roles, '`', ''), '''', ''), '"', ''), ' ', '')
+), mroles (User, Host) AS (
+    SELECT u.User, u.Host FROM mysql.user u CROSS JOIN m
+    WHERE FIND_IN_SET(BINARY CONCAT(u.User, '@', u.Host), BINARY m.s)
+       OR (u.Host = '%' AND FIND_IN_SET(BINARY u.User, BINARY m.s))
+), admins (User, Host) AS (
+    SELECT User, Host FROM mysql.user
+    WHERE Super_priv = 'Y'
+       OR (Host = 'localhost' AND User IN ('root','mysql.sys','mysql.session','mysql.infoschema'))
+    UNION DISTINCT
+    SELECT e.TO_USER, e.TO_HOST FROM mysql.role_edges e JOIN admins a
+      ON BINARY e.FROM_USER = BINARY a.User AND e.FROM_HOST = a.Host
+), acl (User, Host) AS (
+    SELECT u.User, u.Host FROM mysql.user u
+    -- 부분 회수는 mysql 스키마에서 회수한 권한만 제외한다.
+    WHERE (u.Select_priv = 'Y' AND COALESCE(JSON_CONTAINS(u.User_attributes, '{"Database":"mysql","Privileges":["SELECT"]}', '$.Restrictions'), 0) = 0)
+       OR (u.Insert_priv = 'Y' AND COALESCE(JSON_CONTAINS(u.User_attributes, '{"Database":"mysql","Privileges":["INSERT"]}', '$.Restrictions'), 0) = 0)
+       OR (u.Update_priv = 'Y' AND COALESCE(JSON_CONTAINS(u.User_attributes, '{"Database":"mysql","Privileges":["UPDATE"]}', '$.Restrictions'), 0) = 0)
+       OR (u.Delete_priv = 'Y' AND COALESCE(JSON_CONTAINS(u.User_attributes, '{"Database":"mysql","Privileges":["DELETE"]}', '$.Restrictions'), 0) = 0)
+       OR (u.Alter_priv = 'Y' AND COALESCE(JSON_CONTAINS(u.User_attributes, '{"Database":"mysql","Privileges":["ALTER"]}', '$.Restrictions'), 0) = 0)
+       OR (u.Drop_priv = 'Y' AND COALESCE(JSON_CONTAINS(u.User_attributes, '{"Database":"mysql","Privileges":["DROP"]}', '$.Restrictions'), 0) = 0)
+    UNION DISTINCT
+    SELECT User, Host FROM mysql.db
+    WHERE (Db = 'mysql' OR (@@GLOBAL.partial_revokes = 0 AND 'mysql' LIKE Db))
+      AND (Select_priv = 'Y' OR Insert_priv = 'Y' OR Update_priv = 'Y'
+           OR Delete_priv = 'Y' OR Alter_priv = 'Y' OR Drop_priv = 'Y')
+    UNION DISTINCT
+    SELECT User, Host FROM mysql.tables_priv
+    WHERE Db = 'mysql' AND Table_name IN ('general_log','slow_log')
+      AND (FIND_IN_SET('Select', Table_priv) OR FIND_IN_SET('Insert', Table_priv)
+           OR FIND_IN_SET('Update', Table_priv) OR FIND_IN_SET('Delete', Table_priv)
+           OR FIND_IN_SET('Alter', Table_priv) OR FIND_IN_SET('Drop', Table_priv) OR Column_priv <> '')
+    UNION DISTINCT
+    SELECT e.TO_USER, e.TO_HOST FROM mysql.role_edges e JOIN acl
+      ON BINARY e.FROM_USER = BINARY acl.User AND e.FROM_HOST = acl.Host
+), audit_access (flag) AS (
+    SELECT CASE
+        WHEN NOT FIND_IN_SET('TABLE', @@GLOBAL.log_output) THEN 0
+        WHEN EXISTS (SELECT 1 FROM mroles r JOIN acl a ON BINARY a.User = BINARY r.User AND a.Host = r.Host)
+          OR EXISTS (SELECT 1 FROM mysql.user u JOIN acl a ON BINARY a.User = BINARY u.User AND a.Host = u.Host
+                     WHERE u.account_locked = 'N' AND NOT EXISTS (
+                         SELECT 1 FROM admins x WHERE BINARY x.User = BINARY u.User AND x.Host = u.Host)) THEN 1
+        WHEN (SELECT LENGTH(s) > 0 AND (SELECT COUNT(*) FROM mroles) < LENGTH(s) - LENGTH(REPLACE(s, ',', '')) + 1 FROM m) THEN 2
+        ELSE 0 END
+)
+SELECT IF(@@GLOBAL.general_log AND NOT FIND_IN_SET('NONE', @@GLOBAL.log_output), 1, 0),
+       IF(@@GLOBAL.slow_query_log AND NOT FIND_IN_SET('NONE', @@GLOBAL.log_output), 1, 0),
+       EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.PLUGINS
+               WHERE PLUGIN_NAME IN ('audit_log','server_audit') AND PLUGIN_STATUS = 'ACTIVE'),
+       @@GLOBAL.log_output,
+       IF(@@GLOBAL.sql_log_off, 1, 0),
+       (SELECT flag FROM audit_access);
+SQL
+}
+
+# 5.7 has no roles or partial revokes.
+mysql_item_sql57() {
+    cat <<'SQL'
+SELECT IF(@@GLOBAL.general_log AND NOT FIND_IN_SET('NONE', @@GLOBAL.log_output), 1, 0),
+       IF(@@GLOBAL.slow_query_log AND NOT FIND_IN_SET('NONE', @@GLOBAL.log_output), 1, 0),
+       EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.PLUGINS
+               WHERE PLUGIN_NAME IN ('audit_log','server_audit') AND PLUGIN_STATUS = 'ACTIVE'),
+       @@GLOBAL.log_output,
+       IF(@@GLOBAL.sql_log_off, 1, 0),
+       IF(FIND_IN_SET('TABLE', @@GLOBAL.log_output) AND EXISTS (
+           SELECT 1 FROM mysql.user u
+           WHERE u.account_locked = 'N' AND u.Super_priv = 'N'
+             AND NOT (u.Host = 'localhost' AND u.User IN ('root','mysql.sys','mysql.session'))
+             AND (u.Select_priv = 'Y' OR u.Insert_priv = 'Y' OR u.Update_priv = 'Y'
+                  OR u.Delete_priv = 'Y' OR u.Alter_priv = 'Y' OR u.Drop_priv = 'Y'
+                  OR EXISTS (SELECT 1 FROM mysql.db d WHERE d.User = u.User AND d.Host = u.Host AND 'mysql' LIKE d.Db
+                             AND (d.Select_priv = 'Y' OR d.Insert_priv = 'Y' OR d.Update_priv = 'Y'
+                                  OR d.Delete_priv = 'Y' OR d.Alter_priv = 'Y' OR d.Drop_priv = 'Y'))
+                  OR EXISTS (SELECT 1 FROM mysql.tables_priv t WHERE t.User = u.User AND t.Host = u.Host
+                             AND t.Db = 'mysql' AND t.Table_name IN ('general_log','slow_log')
+                             AND (FIND_IN_SET('Select', t.Table_priv) OR FIND_IN_SET('Insert', t.Table_priv)
+                                  OR FIND_IN_SET('Update', t.Table_priv) OR FIND_IN_SET('Delete', t.Table_priv)
+                                  OR FIND_IN_SET('Alter', t.Table_priv) OR FIND_IN_SET('Drop', t.Table_priv)
+                                  OR t.Column_priv <> '')))), 1, 0);
+SQL
+}
+
+# 위 조회가 실패하는 서버(8.0.16 미만, MariaDB 등)는 접근 권한을 '미확인(2)'으로 둔다.
+mysql_item_sql_basic() {
+    cat <<'SQL'
+SELECT IF(@@GLOBAL.general_log AND NOT FIND_IN_SET('NONE', @@GLOBAL.log_output), 1, 0),
+       IF(@@GLOBAL.slow_query_log AND NOT FIND_IN_SET('NONE', @@GLOBAL.log_output), 1, 0),
+       EXISTS (SELECT 1 FROM INFORMATION_SCHEMA.PLUGINS
+               WHERE PLUGIN_NAME IN ('audit_log','server_audit') AND PLUGIN_STATUS = 'ACTIVE'),
+       @@GLOBAL.log_output,
+       IF(@@GLOBAL.sql_log_off, 1, 0),
+       2;
+SQL
+}
 
 if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
 
@@ -40,10 +140,19 @@ diagnose() {
     local summary="감사 기록의 실제 저장 위치와 유효 접근 권한을 확인하세요."
 
     if stats="$(mysql_item_rows)" &&
-        [[ "$stats" =~ ^([01])$'\t'([01])$'\t'([01])$'\t'([A-Z,]+)$'\t'([01])$ ]]; then
-        mysql_rows_ready=1
+        [[ "$stats" =~ ^([01])$'\t'([01])$'\t'([01])$'\t'([A-Z,]+)$'\t'([01])$'\t'([012])$ ]]; then
         evidence="일반 로그 ${BASH_REMATCH[1]}, 감사 플러그인 활성 ${BASH_REMATCH[3]}, 일반·느린 로그 출력 ${BASH_REMATCH[4]}, 전역 sql_log_off ${BASH_REMATCH[5]}"
-        case "${CIIP_MYSQL_AUDIT_ACCESS_REVIEW:-}" in
+        local access="${BASH_REMATCH[6]}" review="${CIIP_MYSQL_AUDIT_ACCESS_REVIEW:-}"
+        # 접근 권한이 미확인이면 DBA 조회 결과를 추가로 받을 수 있게 둔다.
+        [[ "$access" == 2 ]] || mysql_rows_ready=1
+        if [[ "$access" == 1 ]]; then
+            review=EXPOSED
+            evidence+=", 일반 계정의 감사 로그 테이블 접근 권한 있음"
+        elif [[ "$access" == 2 && "$review" != EXPOSED ]]; then
+            review=""
+            summary="조회로 감사 테이블 접근 권한(mandatory_roles 역할 포함)을 모두 확인하지 못해 판정할 수 없습니다."
+        fi
+        case "$review" in
             RESTRICTED)
                 result="GOOD"
                 status="양호"

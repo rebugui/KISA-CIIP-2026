@@ -19,6 +19,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
+source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 
 ITEM_ID="WEB-16"
 ITEM_NAME="웹 서비스 헤더 정보 노출 제한"
@@ -41,6 +42,10 @@ if scan="$(web_headers "$@" 2>/dev/null)"; then
         GOOD) status="양호"; summary="제공된 정상 및 오류 헤더에서 버전이나 운영체제 정보가 보이지 않습니다." ;;
         VULNERABLE) status="취약"; summary="응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다." ;;
     esac
+fi
+if [[ "$result" == GOOD ]] && tomcat_other_targets listeners "$#"; then
+    result="MANUAL" status="수동진단"
+    summary="확인하지 않은 다른 리스너·호스트·애플리케이션이 있을 수 있습니다. 대상별 응답을 확인하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "saved HTTP response header review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

@@ -7,6 +7,41 @@ tomcat_facts() {
     web_xml_facts "$SCRIPT_DIR/lib/tomcat_facts.xsl" "$@"
 }
 
+# 1 only for a file of the local instance whose installed version reads as Tomcat 7.
+tomcat_is_version7_file() {
+    local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" home="${CATALINA_HOME:-${CATALINA_BASE:-}}" dir info=""
+    if [[ "$base" == /* && "$base" != / && "$home" == /* ]] &&
+        base="$(cd -P -- "$base" 2>/dev/null && pwd)" &&
+        dir="$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd)" && [[ "$dir/" == "$base/"* ]]; then
+        if [[ -r "$home/lib/catalina.jar" ]] && command -v unzip >/dev/null 2>&1; then
+            info="$(unzip -p "$home/lib/catalina.jar" org/apache/catalina/util/ServerInfo.properties 2>/dev/null |
+                grep -E '^server\.info=')" || info=""
+        fi
+        if [[ -z "$info" && -f "$home/RELEASE-NOTES" && -r "$home/RELEASE-NOTES" ]]; then
+            info="$(grep -m1 -E 'Apache Tomcat Version [0-9]+' "$home/RELEASE-NOTES" 2>/dev/null)" || info=""
+        fi
+    fi
+    if [[ "$info" =~ (Tomcat/|Version\ )7\. ]]; then echo 1; else echo 0; fi
+}
+
+# Names of the applications directly under the given deployment directories.
+tomcat_app_names() {
+    local root entry name names="" count=0 unread=0
+    for root in "$@"; do
+        [[ -d "$root" && -r "$root" && -x "$root" ]] || { unread=1; continue; }
+        for entry in "$root"/*; do
+            [[ -d "$entry" || ( -f "$entry" && "$entry" == *.war ) ]] || continue
+            name="${entry##*/}"; name="${name%.war}"; name="${name//[^[:alnum:]._#-]/?}"
+            [[ ", $names, " != *", $name, "* ]] || continue
+            count=$((count+1))
+            (( count > 20 )) || names="${names:+$names, }$name"
+        done
+    done
+    (( count <= 20 )) || names+=" 외 $((count-20))개"
+    (( ! unread )) || names="${names:+$names, }일부 경로 확인 불가"
+    printf '%s' "${names:-없음}"
+}
+
 inspect_tomcat_web_descriptors() (
     local mode="$1" scope="$2" file tmp facts permissions failed=0 checked=0
     shift 2
@@ -23,35 +58,57 @@ inspect_tomcat_web_descriptors() (
             *) [[ "${facts%%$'\n'*}" =~ ^ROOT$'\t'(web-app|web-fragment)($|$'\t') ]] || { failed=$((failed+1)); continue; } ;;
         esac
         checked=$((checked+1))
+        printf 'FILE\n' >> "$tmp"
+        if [[ "$mode" == links ]]; then printf 'V7\t%d\n' "$(tomcat_is_version7_file "$file")" >> "$tmp"; fi
         printf '%s\n' "$facts" >> "$tmp"
     done
     LC_ALL=C awk -F '\t' -v mode="$mode" -v complete="$scope" -v checked="$checked" -v partial="$failed" '
         BEGIN { defaults["default"]=1; cgi["cgi"]=1; complete=(complete=="complete") }
+        $1=="FILE" { file++ }
         $1=="LINK" { observed+=$2; partial+=$3 }
+        $1=="V7" { seven=$2 }
+        $1=="CTX" { if (seven) { observed+=$2; partial+=$3 } else partial+=$4 }
         $1=="OBS" { observed+=$2 }
+        $1=="DIGEST" { weak+=$2 }
         $1=="PERM" { access=$2 }
         $1=="JDBC" && $2=="true" && access { observed++ }
         $1=="COMP" && $2=="servlet" {
             if ($3!="" && $4=="org.apache.catalina.servlets.DefaultServlet") defaults[$3]=1
             else if ($3=="default" && $4!="") custom=1
             if ($3!="" && $4=="org.apache.catalina.servlets.CGIServlet") cgi[$3]=1
+            if ($3!="" && $4=="org.apache.catalina.servlets.WebdavServlet") webdav[$3]=1
         }
-        $1=="COMP" && $4==("org.apache.catalina.ssi." ($2=="servlet"?"SSIServlet":"SSIFilter")) { ssi[$2 SUBSEP $3]=1 }
-        $1=="MAP" && $3!="" { mapped[$2 SUBSEP $3]=1; if ($2=="servlet") servlet_maps[$3]=1 }
+        $1=="COMP" && $4==("org.apache.catalina.ssi." ($2=="servlet"?"SSIServlet":"SSIFilter")) { ssi[file SUBSEP $2 SUBSEP $3]=1 }
+        $1=="COMP" { declared[file SUBSEP $2 SUBSEP $3]=1 }
+        $1=="MAP" && $3!="" { mapped[$2 SUBSEP $3]=1; mapped_in[file SUBSEP $2 SUBSEP $3]=1; if ($2=="servlet") servlet_maps[$3]=1 }
         $1=="LIST" { settings[$2 SUBSEP tolower($3)]++ }
         END {
             if (mode=="cgi" || mode=="mappings") for (name in servlet_maps) if (mode=="mappings" || name in cgi) observed++
-            if (mode=="ssi") for (name in ssi) { if (name in mapped) observed++; else partial++ }
+            # A mapping in another file applies only when that file does not declare its own component.
+            if (mode=="ssi") for (key in ssi) {
+                split(key, bits, SUBSEP); used=(key in mapped_in)
+                for (other in mapped_in) {
+                    split(other, parts, SUBSEP)
+                    if (parts[2]==bits[2] && parts[3]==bits[3] && !(other in declared)) used=1
+                }
+                if (used) observed++; else partial++
+            }
             if (mode=="listings") for (key in settings) {
                 split(key, bits, SUBSEP); name=bits[1]
-                if (!(name in defaults)) continue
+                if (!(name in defaults)) {
+                    # WebdavServlet extends DefaultServlet and lists directories the same way.
+                    if (name in webdav && bits[2]!="false") {
+                        if (bits[2]=="true" && ("servlet" SUBSEP name) in mapped) { observed+=settings[key]; dav++ } else unsure++
+                    }
+                    continue
+                }
                 if (bits[2]=="true") observed+=settings[key]; else if (bits[2]=="false") disabled+=settings[key]; else partial++
                 if (name=="default" && custom) partial++
             }
             result="MANUAL"
-            if ((mode=="links" || mode=="datasources" || mode=="ssi") && observed) result="VULNERABLE"
-            else if (mode=="listings" && complete && observed && !disabled && !partial) result="VULNERABLE"
-            else if (complete && checked && !observed && !partial) result="GOOD"
+            if (((mode=="links" || mode=="datasources" || mode=="ssi") && observed) || weak) result="VULNERABLE"
+            else if (mode=="listings" && complete && (dav || (observed && !disabled && !partial))) result="VULNERABLE"
+            else if (complete && checked && !observed && !partial && !unsure) result="GOOD"
             print result, checked, observed+0, partial
         }
     ' "$tmp"
@@ -125,11 +182,15 @@ tomcat_context_path() {
     if [[ -d "$value" ]]; then dest=$(cd -P -- "$value" && pwd) || { echo UNRESOLVED; return; }
     else dest=$(cd -P -- "$(dirname "$value")" && pwd)/${value##*/}; fi
     [[ -d "$deployment" ]] && deployment=$(cd -P -- "$deployment" && pwd) || { echo UNRESOLVED; return; }
-    if [[ -L "$value" || ( "$dest" != "$deployment" && "$dest" != "$deployment/"* ) ]]; then echo UNRESOLVED; fi
+    if [[ -L "$value" ]]; then echo UNRESOLVED
+    elif [[ "$dest" != "$deployment" && "$dest" != "$deployment/"* ]]; then
+        # WEB-11 compares an external docBase with the approved roots.
+        if [[ "${external:-}" == external && -d "$dest" ]]; then printf '%s\n' "$dest"; else echo UNRESOLVED; fi
+    fi
 }
 
 inspect_tomcat_app_bases() {
-    local base="$1" reference="$2/webapps.dist" facts tag app xml engine host deployment="" dir file nested value
+    local base="$1" reference="$2/webapps.dist" external="${3:-}" facts tag app xml engine host deployment="" dir file nested value
     [[ "$base" == /* && "$base" != / ]] || return 1
     facts=$(tomcat_facts hosts "$base/conf/server.xml") && [[ "$facts" == *$'\nHOST\t'* ]] || return 1
     while IFS=$'\t' read -r tag app xml engine host; do
@@ -147,6 +208,7 @@ inspect_tomcat_app_bases() {
                     [[ -d "$dir" ]] || { echo UNRESOLVED; continue; }
                 elif [[ -n "$engine" && -n "$host" ]]; then dir="$base/conf/$engine/$host"
                 else continue; fi
+                if [[ -d "${dir%/*}" && ! -x "${dir%/*}" ]]; then echo UNRESOLVED; continue; fi
                 if [[ -d "$dir" && ( ! -r "$dir" || ! -x "$dir" ) ]]; then echo UNRESOLVED; continue; fi
                 for file in "$dir"/*.xml; do
                     [[ -e "$file" || -L "$file" ]] || continue
@@ -177,4 +239,115 @@ tomcat_save_xml_result() {
         summary+=" XML 판독 도구가 없어 자동 확인을 생략했습니다. 대상 인스턴스의 설정을 확인하고 비밀번호를 제외한 항목별 근거를 기록하세요."
     fi
     save_dual_result "$id" "$title" "$status" "$verdict" "$summary" "$evidence" "$@"
+}
+
+# Existence checks only: what else is served that the reviewed evidence does not cover.
+tomcat_running_present() {
+    local processes
+    processes="$(LC_ALL=C ps -e -ww -o args= 2>/dev/null)" || return 0
+    grep -q 'org\.apache\.catalina\.startup\.Bootstrap' <<< "$processes"
+}
+
+tomcat_endpoints() {
+    local facts
+    facts="$(tomcat_facts endpoints "$1/conf/server.xml")" &&
+        [[ "$facts" == *$'\nCOUNT\t'* ]] && printf '%s\n' "$facts"
+}
+
+# $1: listeners (WEB-16) or apps (WEB-22). 0 when another target exists or cannot be checked.
+tomcat_other_targets() {
+    local kind="$1" supplied="${2:-1}" base="${CATALINA_BASE:-${CATALINA_HOME:-}}" facts tag connectors hosts entry name apps=" " count=0
+    if [[ "$base" != /* ]]; then tomcat_running_present; return; fi
+    facts="$(tomcat_endpoints "$base")" || return 0
+    while IFS=$'\t' read -r tag connectors hosts; do
+        [[ "$tag" == COUNT ]] || continue
+        if [[ "$kind" == listeners ]]; then (( (connectors > 1 && connectors > supplied) || (hosts > 1 && hosts > supplied) )); return; fi
+        (( hosts <= 1 )) || return 0
+    done <<< "$facts"
+    [[ -d "$base/webapps" && -r "$base/webapps" && -x "$base/webapps" ]] || return 0
+    for entry in "$base"/webapps/*; do
+        [[ -d "$entry" || "$entry" == *.war ]] || continue
+        name="${entry##*/}"; name="${name%.war}"
+        [[ "$apps" == *" $name "* ]] || { apps+="$name "; count=$((count+1)); }
+    done
+    (( count > 1 ))
+}
+
+# Names of every deployed application, one per line. Fails when the list may be
+# incomplete: several hosts, contexts declared in server.xml, or unreadable paths.
+# Context descriptor file names are application names too.
+tomcat_deployed_apps() (
+    local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" facts tag app xml engine host root="" directory entry name
+    local -a described=()
+    [[ "$base" == /* && "$base" != / ]] || return 1
+    facts="$(tomcat_facts hosts "$base/conf/server.xml")" || return 1
+    while IFS=$'\t' read -r tag app xml engine host; do
+        case "$tag" in
+            ROOT) continue ;;
+            HOST) ;;
+            *) return 1 ;;
+        esac
+        app=${app#v}; xml=${xml#v}; engine=${engine#v}; host=${host#v}
+        [[ -z "$root" && -z "$xml" && "$engine" =~ ^[[:alnum:]_-]+$ &&
+           "$host" =~ ^[[:alnum:]_-][[:alnum:]._-]*$ ]] || return 1
+        app=${app:-webapps}
+        [[ "$app" != *'$'* ]] || return 1
+        [[ "$app" == /* ]] && root="$app" || root="$base/$app"
+        directory="$base/conf/$engine"
+        [[ ! -d "$directory" || -x "$directory" ]] || return 1
+        directory+="/$host"
+        if [[ -e "$directory" || -L "$directory" ]]; then
+            [[ -d "$directory" && -r "$directory" && -x "$directory" ]] || return 1
+            for entry in "$directory"/*.xml "$directory"/.*.xml; do
+                [[ -e "$entry" || -L "$entry" ]] || continue
+                name="${entry##*/}"; name="${name%.xml}"
+                [[ -f "$entry" && -n "$name" && "$name" != *[[:cntrl:]]* ]] || return 1
+                described+=("$name")
+            done
+        fi
+    done <<< "$facts"
+    [[ -n "$root" && -d "$root" && -r "$root" && -x "$root" ]] || return 1
+    shopt -s nullglob dotglob
+    {
+        for entry in "$root"/*; do
+            [[ -d "$entry" || "$entry" == *.war ]] || continue
+            name="${entry##*/}"; name="${name%.war}"
+            [[ "$name" != *[[:cntrl:]]* ]] || exit 1
+            printf '%s\n' "$name"
+        done
+        for name in ${described[@]+"${described[@]}"}; do printf '%s\n' "$name"; done
+    } | LC_ALL=C sort -u
+)
+
+web_main_config_missing() {
+    local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" name path found
+    if [[ "$base" != /* ]]; then tomcat_running_present; return; fi
+    for name in server.xml web.xml context.xml tomcat-users.xml; do
+        [[ -e "$base/conf/$name" ]] || continue
+        found=0
+        for path in "$@"; do [[ "$path" -ef "$base/conf/$name" ]] && found=1; done
+        (( found )) || return 0
+    done
+    return 1
+}
+
+web_log_other_targets() {
+    local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" facts tag value parent known
+    if [[ "$base" != /* ]]; then tomcat_running_present; return; fi
+    facts="$(tomcat_endpoints "$base")" || return 0
+    while IFS=$'\t' read -r tag value; do
+        [[ "$tag" == LOGDIR ]] || continue
+        value="${value#v}"; value="${value:-logs}"
+        value="${value/'${catalina.base}'/$base}"
+        [[ "$value" != *'$'* ]] || return 0
+        [[ "$value" == /* ]] || value="$base/$value"
+        value="$(cd -- "$value" 2>/dev/null && pwd -P)" || return 0
+        known=0
+        for parent in "$@"; do
+            parent="$(cd -- "$parent" 2>/dev/null && pwd -P)" || continue
+            [[ "$value" == "$parent" || "$value" == "$parent/"* ]] && known=1
+        done
+        (( known )) || return 0
+    done <<< "$facts"
+    return 1
 }

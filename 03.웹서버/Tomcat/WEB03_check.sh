@@ -41,10 +41,11 @@ diagnose() {
         candidates=(/etc/tomcat*/tomcat-users.xml /var/lib/tomcat*/conf/tomcat-users.xml
                     /usr/share/tomcat*/conf/tomcat-users.xml /usr/local/tomcat/conf/tomcat-users.xml)
     fi
+    local others=0
     for candidate in "${candidates[@]}"; do
-        if [[ -f "$candidate" ]]; then
-            file="$candidate"
-            break
+        [[ -f "$candidate" ]] || continue
+        if [[ -z "$file" ]]; then file="$candidate"
+        elif [[ ! "$candidate" -ef "$file" ]]; then others=1
         fi
     done
     if [[ -n "$file" ]] &&
@@ -60,6 +61,10 @@ diagnose() {
             status="양호"
             summary="선택한 tomcat-users.xml의 권한은 소유자 읽기·쓰기 이내입니다."
         fi
+    fi
+    if [[ "$result" == GOOD ]] && (( others )); then
+        result="MANUAL" status="수동진단"
+        summary="tomcat-users.xml이 여러 인스턴스에 있습니다. CATALINA_BASE를 지정해 인스턴스별로 점검하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "stat (selected tomcat-users.xml)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

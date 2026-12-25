@@ -203,6 +203,7 @@ diagnose() {
         # ==========================================================================
         local ssh_secure=false
         local telnet_secure=false
+        local telnet_manual=false
         local config_details=""
         local ssh_config_output=""
         local telnet_config_output=""
@@ -249,7 +250,11 @@ diagnose() {
     if [ "$telnet_active" = true ]; then
         # Check /etc/securetty
         local securetty_file="/etc/securetty"
-        if [ -f "$securetty_file" ]; then
+        if [ -f "$securetty_file" ] && [ ! -r "$securetty_file" ]; then
+            telnet_secure=true
+            telnet_manual=true
+            telnet_details="[Telnet] /etc/securetty 읽기 불가 (확인 필요)"
+        elif [ -f "$securetty_file" ]; then
             securetty_output=$(grep -E "^[\s]*pts" "$securetty_file" 2>/dev/null || echo "")
             if [ -n "$securetty_output" ]; then
                 telnet_secure=false
@@ -269,8 +274,11 @@ diagnose() {
 
         # Check /etc/pam.d/login for pam_securetty.so
         local pam_login_file="/etc/pam.d/login"
-        if [ -f "$pam_login_file" ]; then
-            pam_login_output=$(grep -E "^[\s]*auth.*required.*pam_securetty.so" "$pam_login_file" 2>/dev/null || echo "")
+        if [ -f "$pam_login_file" ] && [ ! -r "$pam_login_file" ]; then
+            telnet_manual=true
+            telnet_details="${telnet_details}, [PAM] /etc/pam.d/login 읽기 불가"
+        elif [ -f "$pam_login_file" ]; then
+            pam_login_output=$(grep -E "^[[:space:]]*auth[[:space:]]+(required|requisite)[[:space:]].*pam_securetty.so" "$pam_login_file" 2>/dev/null || echo "")
             if [ -n "$pam_login_output" ]; then
                 # pam_securetty.so가 설정되어 있으면 /etc/securetty가 있어야 함
                 telnet_details="${telnet_details}, [PAM] pam_securetty.so 설정됨"
@@ -280,6 +288,7 @@ diagnose() {
                 telnet_details="${telnet_details}, [PAM] pam_securetty.so 설정 없음 (취약)"
             fi
         else
+            telnet_manual=true
             telnet_details="${telnet_details}, [PAM] /etc/pam.d/login 파일 없음"
             pam_login_output="파일 없음"
         fi
@@ -331,6 +340,10 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="root 계정 원격 접속 제한 추가 확인 필요 (${config_details})"
+    elif [[ "$is_secure" == true && "${telnet_manual:-false}" == true ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="Telnet의 root 접속 제한 추가 확인 필요 (${config_details})"
     elif [[ "$is_secure" == true && "$uncertain" == true ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"

@@ -111,6 +111,7 @@ inspect_listener_policy() (
                 external_lines[++external_count] = line
                 next
             }
+            assignments++
             equal = index(line, "=")
             if (!equal) invalid()
             key = toupper(trim(substr(line, 1, equal-1)))
@@ -159,10 +160,14 @@ inspect_listener_policy() (
             } else if (invited != "") {
                 if (!parse_line(invited)) { print "MANUAL", 0; return }
             } else {
-                print (setting["LSNR_DENIED_IP"] != "" || setting["LSNR_DENIED_IP_FILE"] != "" ? "MANUAL" : "VULNERABLE"), 0; return
+                # A deny list still admits every other address. A file or a /0 entry needs review.
+                if (!assignments || setting["LSNR_DENIED_IP_FILE"] != "" || setting["LSNR_DENIED_IP"] ~ /\/0([^0-9]|$)/)
+                    print "MANUAL", 0
+                else print "VULNERABLE", 0
+                return
             }
             if (!total) { print "MANUAL", 0; return }
-            print ((scope != "ipv6" && ("4:" in networks)) || (scope != "ipv4" && ("6:" in networks)) ? "VULNERABLE" : "GOOD"), total
+            print ((scope != "ipv6" && ("4:" in networks)) || (scope != "ipv4" && ("6:" in networks)) ? "VULNERABLE" : (("4:" in networks) || ("6:" in networks) ? "MANUAL" : "GOOD")), total
         }
     ' "${copies[@]}"
 )

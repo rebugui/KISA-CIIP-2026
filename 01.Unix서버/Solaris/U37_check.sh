@@ -52,6 +52,11 @@ audit_unix_schedule_permissions() {
     diagnosis_result="MANUAL"
 
     for directory in "$@"; do
+        if unix_path_blocked "$directory"; then
+            unknown=$((unknown + 1))
+            evidence+="$directory: 접근 거부로 조회 불가"$'\n'
+            continue
+        fi
         [[ -e "$directory" || -L "$directory" ]] || continue
         if [[ -d "$directory" ]]; then
             collect_schedule_files "$directory"

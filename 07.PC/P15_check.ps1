@@ -36,18 +36,18 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 try {
     # Windows 방화벽 확인
-    $profiles = Get-NetFirewallProfile -ErrorAction SilentlyContinue
+    $profiles = Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction SilentlyContinue -ErrorVariable profileError
 
     $windowsFirewallEnabled = $false
+    $profileOff = $false
+    $profileUnknown = ($null -eq $profiles)
     if ($null -ne $profiles) {
-        $allEnabled = $true
         foreach ($profile in $profiles) {
-            if ($profile.Enabled -eq $false) {
-                $allEnabled = $false
-                break
-            }
+            $enabled = [string]$profile.Enabled
+            if ($enabled -eq 'False') { $profileOff = $true }
+            elseif ($enabled -ne 'True') { $profileUnknown = $true }
         }
-        if ($allEnabled) {
+        if (-not $profileOff -and -not $profileUnknown -and -not $profileError) {
             $windowsFirewallEnabled = $true
         }
     }
@@ -56,18 +56,20 @@ try {
     $thirdPartyFirewall = Get-WmiObject -Namespace "root\SecurityCenter2" -Class "FirewallProduct" -ErrorAction SilentlyContinue
     $thirdPartyFirewallActive = $false
     $thirdPartyDetails = ""
+    $unconfirmedFirewalls = @()
 
     if ($null -ne $thirdPartyFirewall) {
         foreach ($fw in $thirdPartyFirewall) {
             $fwName = $fw.displayName
             $stateVal = $fw.productState
-            if ($null -ne $stateVal -and ($stateVal -band 0x10) -ne 0) {
+            # productState의 상태 니블(0xF000): 0x1000 = 켜짐, 0x0000 = 꺼짐
+            $stateNibble = if ($stateVal -is [int] -or $stateVal -is [uint32] -or $stateVal -is [long]) { $stateVal -band 0xF000 } else { $null }
+            if ($stateNibble -eq 0x1000) {
                 $thirdPartyFirewallActive = $true
                 $thirdPartyDetails = "$fwName 활성화"
-            } elseif ($null -ne $fwName) {
-                # productState 체크가 불확실하면 설치 여부만 확인
-                $thirdPartyFirewallActive = $true
-                $thirdPartyDetails = "$fwName 설치됨"
+            } elseif ($null -ne $fwName -and $stateNibble -ne 0) {
+                # 설치만 확인되고 활성 여부는 확인되지 않음
+                $unconfirmedFirewalls += "$fwName (productState=$stateVal)"
             }
         }
     }
@@ -80,6 +82,14 @@ try {
         $finalResult = "GOOD"
         $summary = "제3자 방화벽 활성화됨: $thirdPartyDetails"
         $status = "양호"
+    } elseif ($unconfirmedFirewalls.Count -gt 0) {
+        $finalResult = "MANUAL"
+        $summary = "제3자 방화벽의 활성 여부를 확인할 수 없음: $($unconfirmedFirewalls -join ', ')"
+        $status = "수동진단"
+    } elseif (($profileError -or $profileUnknown) -and -not $profileOff) {
+        $finalResult = "MANUAL"
+        $summary = "Windows 방화벽 프로필을 조회할 수 없어 활성 여부 확인 필요"
+        $status = "수동진단"
     } else {
         $finalResult = "VULNERABLE"
         if ($null -ne $thirdPartyFirewall) {
@@ -93,6 +103,9 @@ try {
     $commandOutput = $profiles | ConvertTo-Json -Compress -ErrorAction SilentlyContinue
     if ($null -eq $commandOutput) {
         $commandOutput = "진단 실패"
+    }
+    if ($unconfirmedFirewalls.Count -gt 0) {
+        $commandOutput += "`n활성 미확인 방화벽: $($unconfirmedFirewalls -join ', ')"
     }
 } catch {
     $finalResult = "MANUAL"
@@ -115,7 +128,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $commandOutput `
-    -CommandExecuted 'Get-NetFirewallProfile' `
+    -CommandExecuted 'Get-NetFirewallProfile -PolicyStore ActiveStore; Get-WmiObject root\SecurityCenter2 FirewallProduct' `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `

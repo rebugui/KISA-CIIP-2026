@@ -35,7 +35,7 @@ diagnose() {
     local count
     local result="MANUAL" status="수동진단" evidence=""
     local summary="실제 Apache 주 설정과 포함 파일을 확인하세요."
-    local proxy_pattern='^[[:blank:]]*(proxypass(match|reverse)?|proxyremote(match)?|balancermember)[[:blank:]]|^[[:blank:]]*proxyrequests[[:blank:]]+"?on([[:blank:]"]|$)|^[[:blank:]]*sethandler[[:blank:]]+"?proxy:|^[[:blank:]]*rewriterule[[:blank:]].*[[][[:blank:]]*([^]]*,[[:blank:]]*)?(p|proxy)[[:blank:]]*(,|[]])'
+    local proxy_pattern='^[[:blank:]]*(proxypass(match|reverse)?|proxyremote(match)?|balancermember)[[:blank:]]|^[[:blank:]]*proxyrequests[[:blank:]]+"?on([[:blank:]"]|$)|^[[:blank:]]*proxyexpressenable[[:blank:]]+"?on([[:blank:]"]|$)|^[[:blank:]]*sethandler[[:blank:]]+"?proxy:|^[[:blank:]]*rewriterule[[:blank:]].*[[][[:blank:]]*([^]]*,[[:blank:]]*)?(p|proxy)[[:blank:]]*(,|[]])'
     if count="$(scan_apache_directives "$proxy_pattern")"; then
         evidence="프록시 지시자 ${count}건"
         if (( count )); then
@@ -45,6 +45,14 @@ diagnose() {
             status="양호"
             summary="Apache 주 설정과 포함 파일에서 프록시 지시자를 찾지 못했습니다."
         fi
+    fi
+    if [[ "$result" == GOOD ]] && apache_other_instance; then
+        result="MANUAL" status="수동진단"
+        summary="실행 중이거나 구성된 다른 Apache 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_APACHE_CONFIG로 지정해 점검하세요."
+    fi
+    if [[ "$result" == GOOD ]] && apache_htaccess_proxy "$proxy_pattern"; then
+        result="MANUAL" status="수동진단"
+        summary="문서 루트 .htaccess의 프록시 규칙과 AllowOverride 적용 여부를 확인하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "Apache DUMP_INCLUDES and proxy directive inventory" "$GUIDELINE_PURPOSE" \

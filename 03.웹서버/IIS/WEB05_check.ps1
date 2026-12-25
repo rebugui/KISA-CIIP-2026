@@ -146,6 +146,11 @@ try {
                     $evidence.Add("[$location] 풀=$($app.ApplicationPool), 파이프라인=$pipeline")
                     if (!$classic -or !$classicDenied) { $review = $true }
                     $handlers = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/handlers' -ErrorAction Stop
+                    # The site root web.config can override the handler access policy.
+                    $folder = [Environment]::ExpandEnvironmentVariables([string]$(if ($app.Path -eq '/') { $site.PhysicalPath } else { $app.PhysicalPath }))
+                    if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'web.config') -ErrorAction SilentlyContinue)) {
+                        $handlers = Get-WebConfiguration -PSPath "MACHINE/WEBROOT/APPHOST/$location" -Filter 'system.webServer/handlers' -ErrorAction Stop
+                    }
                     $effective = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/modules' -ErrorAction Stop
                     if ($null -eq $handlers.Collection -or $null -eq $effective.Collection) { throw 'Missing effective configuration' }
                     $evidence.Add("[$location] 유효 처리기 $($handlers.Collection.Count)개, 모듈 $($effective.Collection.Count)개")

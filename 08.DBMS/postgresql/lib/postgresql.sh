@@ -1,6 +1,62 @@
 #!/bin/bash
 DBMS_PRODUCT=POSTGRES
 source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
+CIIP_PG_GIVEN_TARGET="${DB_HOST:-}${DB_PORT:-}${PGHOST:-}${PGPORT:-}"
+
+pg_scope_read() {
+    local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
+    if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
+    PGDATABASE=postgres PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w \
+        -v ON_ERROR_STOP=1 "${connection[@]}" -c "$1" </dev/null 2>/dev/null
+}
+
+dbms_unchecked_targets() {
+    local rows line database="" extra=0
+    # D-07 scans every server process.
+    case "$1" in D-07) return 0 ;; esac
+    if [[ -z "$CIIP_PG_GIVEN_TARGET" && "${DB_HOST:-localhost}" == localhost && "${DB_PORT:-5432}" == 5432 ]]; then
+        rows=$(dbms_other_processes 'PostgreSQL 인스턴스' '^(postgres|postmaster)$') || return 1
+        if [[ -n "$rows" ]]; then printf '%s' "$rows"; return 0; fi
+    fi
+    case "$1" in
+        D-02|D-04|D-06|D-10|D-11|D-17|D-18|D-20|D-21) ;;
+        *) return 0 ;;
+    esac
+    # Without a live client the submitted rows are the only source.
+    if pg_has_submission; then
+        case "$1" in D-17|D-20) printf 'DBA 제출 자료만으로는 다른 데이터베이스를 확인할 수 없습니다.' ;; esac
+        return 0
+    fi
+    command -v psql >/dev/null 2>&1 || return 0
+    case "$1" in
+        D-17) [[ -n "${CIIP_POSTGRESQL_AUDIT_DB:-}" ]] || database=1 ;;
+        D-20) [[ -n "${CIIP_POSTGRES_DATABASE:-}" ]] || database=1 ;;
+        D-04)
+            rows=$(pg_scope_read "SELECT 'CIIP:ADMIN:' || r.rolname FROM pg_catalog.pg_roles r
+                WHERE NOT r.rolsuper AND r.rolname !~ '^pg_' AND (r.rolcreaterole
+                    OR COALESCE((row_to_json(r)->>'rolbypassrls')::boolean, false) OR EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_roles s WHERE s.rolsuper AND pg_has_role(r.oid, s.oid, 'MEMBER')))
+                UNION ALL SELECT 'CIIP:ADMIN_DONE';") || return 1
+            [[ $'\n'"$rows"$'\n' == *$'\nCIIP:ADMIN_DONE\n'* ]] || return 1
+            while IFS= read -r line; do
+                [[ "$line" == CIIP:ADMIN:* ]] || continue
+                LC_ALL=C awk -v name="${line#CIIP:ADMIN:}" 'NR == 1 { sub(/^\357\273\277/, "") }
+                    { sub(/\r$/, "") } $0 == name { found=1 } END { exit !found }' \
+                    "${CIIP_POSTGRES_APPROVED_SUPERUSERS:-/dev/null}" 2>/dev/null || extra=$((extra + 1))
+            done <<< "$rows"
+            if (( extra )); then
+                printf '승인 목록에 없는 CREATEROLE·BYPASSRLS 역할 또는 슈퍼유저 역할 구성원이 %s개 있습니다.' "$extra"
+            fi ;;
+    esac
+    if [[ -n "$database" ]]; then
+        rows=$(pg_scope_read "SELECT 'CIIP:OTHER_DB:' || COUNT(*) FROM pg_catalog.pg_database
+            WHERE datallowconn AND NOT datistemplate AND datname <> 'postgres';") || return 1
+        [[ "$rows" =~ ^CIIP:OTHER_DB:([0-9]+)$ ]] || return 1
+        if (( BASH_REMATCH[1] > 0 )); then
+            printf '점검하지 않은 다른 데이터베이스가 %s개 있습니다.' "${BASH_REMATCH[1]}"
+        fi
+    fi
+}
 
 catalog_endpoint() {
     local host="${DB_HOST:-${PGHOST:-localhost}}" database="${CIIP_POSTGRES_DATABASE:-postgres}"
@@ -295,7 +351,7 @@ diagnose_postgresql_role_policy() {
     command_executed="psql (read-only role inventory)"
     inspection_summary="${role_label} 목록을 조회할 수 없습니다."
     if [[ ! "$database" =~ [[:cntrl:]] ]] &&
-        roles=$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS}" pg_catalog_read "$database" -XAt -v ON_ERROR_STOP=1 \
+        roles=$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" -XAt -v ON_ERROR_STOP=1 \
             -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" \
             -c "$roles_query" 2>/dev/null); then
         if [[ "$roles" == 1:* || ( -z "$roles" && "$allow_empty" == 1 ) ]]; then

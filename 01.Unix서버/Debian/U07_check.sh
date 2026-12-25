@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-07"
 ITEM_NAME="불필요한 계정 제거"
@@ -100,6 +101,7 @@ diagnose() {
     fi
 
     # 결과 저장
+    ciip_account_gate passwd
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

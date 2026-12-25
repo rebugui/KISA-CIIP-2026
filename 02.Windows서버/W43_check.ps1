@@ -34,58 +34,47 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check event log directory access control
-try {
-    $logPath = 'C:\Windows\System32\winevt\Logs'
-
-    if (Test-Path $logPath) {
-        $acl = Get-Acl $logPath -ErrorAction SilentlyContinue
-
-        if ($acl) {
-            $hasEveryone = $false
-            $accessList = @()
-
-            foreach ($access in $acl.Access) {
-                $identity = $access.IdentityReference.Value
-                $accessList += "$identity : $($access.FileSystemRights)"
-
-                if ($identity -like '*Everyone*') {
-                    $hasEveryone = $true
-                }
-            }
-
-            if ($hasEveryone) {
-                $finalResult = "VULNERABLE"
-                $summary = "로그 디렉터리의 접근 권한에 Everyone 권한이 있음"
-                $status = "취약"
-            } else {
-                $finalResult = "GOOD"
-                $summary = "로그 디렉터리의 접근 권한에 Everyone 권한이 없음"
-                $status = "양호"
-            }
-
-            $commandOutput = $accessList -join "`n"
-        } else {
-            $finalResult = "MANUAL"
-            $summary = "진단 실패: 수동으로 로그 디렉터리 권한 확인 필요"
-            $status = "수동진단"
-            $commandOutput = "ACL을 가져올 수 없음"
+$logPaths = @('C:\Windows\System32\winevt\Logs', 'C:\Windows\System32\LogFiles')
+$commandExecuted = "Get-Acl '$($logPaths -join "', '")'"
+$accessList = @()
+$hasEveryone = $false
+$unknown = $false
+foreach ($logPath in $logPaths) {
+    try {
+        if (-not (Test-Path -LiteralPath $logPath -ErrorAction Stop)) {
+            $accessList += "$logPath : 디렉터리 없음"
+            # 이벤트 로그 디렉터리가 없으면 점검 실패, LogFiles는 없으면 대상 없음
+            if ($logPath -like '*winevt*') { $unknown = $true }
+            continue
         }
-    } else {
-        $finalResult = "MANUAL"
-        $summary = "진단 실패: 수동으로 로그 디렉터리 권한 확인 필요"
-        $status = "수동진단"
-        $commandOutput = "로그 디렉터리가 존재하지 않음: $logPath"
+        $acl = Get-Acl -LiteralPath $logPath -ErrorAction Stop
+        if (-not $acl) { throw 'ACL을 가져올 수 없음' }
+        foreach ($access in $acl.Access) {
+            $identity = $access.IdentityReference.Value
+            $accessList += "$logPath | $identity : $($access.FileSystemRights) ($($access.AccessControlType))"
+            if ($identity -like '*Everyone*' -and $access.AccessControlType -ne 'Deny') {
+                $hasEveryone = $true
+            }
+        }
+    } catch {
+        $unknown = $true
+        $accessList += "$logPath : 조회 실패: $_"
     }
-
-    $commandExecuted = "Get-Acl 'C:\Windows\System32\winevt\Logs'"
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "Get-Acl 'C:\Windows\System32\winevt\Logs'"
-    $commandOutput = "진단 실패: $_"
 }
+if ($hasEveryone) {
+    $finalResult = "VULNERABLE"
+    $summary = "로그 디렉터리의 접근 권한에 Everyone 권한이 있음"
+    $status = "취약"
+} elseif ($unknown) {
+    $finalResult = "MANUAL"
+    $summary = "진단 실패: 수동으로 로그 디렉터리 권한 확인 필요"
+    $status = "수동진단"
+} else {
+    $finalResult = "GOOD"
+    $summary = "로그 디렉터리의 접근 권한에 Everyone 권한이 없음"
+    $status = "양호"
+}
+$commandOutput = $accessList -join "`n"
 
 # Define guideline variables
 $purpose = "원격에서 로그 파일에 접근하는 것을 차단하여 로그 파일의 훼손 및 변조를 차단하기 위함"

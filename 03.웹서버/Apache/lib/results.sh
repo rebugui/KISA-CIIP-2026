@@ -209,7 +209,7 @@ generate_json_content() {
   "final_result": "${final_result}",
   "command": "${command_executed}",
   "command_result": "${command_result}",
-  "operator_statement": "$(escape_json_string "${CIIP_STATEMENT:-}")",${statement_status_json:-}
+  "operator_statement": "$(escape_json_string "${CIIP_STATEMENT:-}")",${statement_status_json:-}${service_state_json:-}
   "guideline": {
     "purpose": "${guideline_purpose}",
     "security_threat": "${guideline_threat}",
@@ -336,7 +336,7 @@ ${command_result}
 
 점검 ID: ${inspection_id}${CIIP_REPORT_INSTANCE:+ (인스턴스 ${CIIP_REPORT_INSTANCE})}
 직전 점검 ID: ${previous_id:-없음}
-${statement_status_text:-}담당자 진술: ${CIIP_STATEMENT:-}
+${service_state_text:-}${statement_status_text:-}담당자 진술: ${CIIP_STATEMENT:-}
 
 [${item_id}-END]
 
@@ -442,6 +442,15 @@ save_dual_result() {
         previous_json="\"$(escape_json_string "$previous_id")\""
     fi
     LAST_INSPECTION_ID="$inspection_id"
+    # Only web platform libraries ship the service state note.
+    local service_state="" service_state_json="" service_state_text=""
+    if [[ -f "${SCRIPT_DIR:-.}/lib/web_service_state.sh" ]] && source "${SCRIPT_DIR:-.}/lib/web_service_state.sh"; then
+        service_state=$(ciip_web_state) || service_state=""
+    fi
+    if [[ -n "$service_state" ]]; then
+        printf -v service_state_json '\n  "service_state": "%s",' "$(escape_json_string "$service_state")"
+        printf -v service_state_text '서비스 상태: %s\n' "$service_state"
+    fi
     if ! is_runall_mode && [[ "$4" == MANUAL || -n "$CIIP_STATEMENT" ]]; then
         local CIIP_INPUT_ENDED=0
         if [[ -z "$CIIP_STATEMENT" ]]; then
@@ -600,6 +609,7 @@ append_runall_text_result() (
             print "\n[현황]\n1) 진단 확인"
             print "command: " fields["command"]
             print "command_result:\n" fields["command_result"]
+            if (fields["service_state"] != "") print "서비스 상태: " fields["service_state"]
             print "\n[" id "-END]"
             print "\n[" id "]Result : " fields["final_result"]
             print "\n[참고]"

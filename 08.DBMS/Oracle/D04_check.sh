@@ -29,6 +29,12 @@ WITH grants AS (
     SELECT grantee || '|SYSTEM:' || privilege
     FROM sys.dba_sys_privs
     WHERE admin_option = 'YES'
+      AND grantee NOT IN ('SYS', 'SYSTEM', 'DBA')
+      AND grantee NOT IN (
+          SELECT grantee FROM sys.dba_role_privs
+          START WITH granted_role = 'DBA'
+          CONNECT BY NOCYCLE PRIOR grantee = granted_role
+      )
     UNION
     SELECT grantee || '|ROLE:DBA'
     FROM sys.dba_role_privs
@@ -69,7 +75,13 @@ diagnose() (
     local approval="${CIIP_ORACLE_APPROVED_ADMIN_GRANTS:-}" snapshot format
     local evidence='SYS.V_$PWFILE_USERS, SYS.DBA_SYS_PRIVS, SYS.DBA_ROLE_PRIVS 조회 결과를 확인할 수 없습니다.'
     local summary="대상 서비스에서 SYS 소유 뷰 세 개를 조회할 수 있는 계정 또는 해당 DBA의 새 수집 결과와 승인 목록이 필요합니다."
-    snapshot="$(mktemp)" || return 1
+    if ! snapshot="$(mktemp)"; then
+        oracle_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" MANUAL "$summary" "임시 파일을 만들 수 없어 조회하지 못했습니다." \
+            "read-only Oracle SYS administrator grant inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+            "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+        verify_result_saved "$ITEM_ID"
+        return 0
+    fi
     trap 'rm -f -- "$snapshot"' EXIT
     if run_oracle_sql query_admin_grant_inventory > "$snapshot"; then
         format="$(awk '

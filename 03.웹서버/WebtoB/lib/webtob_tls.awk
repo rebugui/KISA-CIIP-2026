@@ -50,6 +50,12 @@ function emit(flag,    h,p,has_host) {
 function textnode(key,   flag,listen,raw,n,a,i,h) {
     reset(); flag=((key SUBSEP "SSLFLAG") in tprop) ? toupper(tprop[key,"SSLFLAG"]) : "N"
     if (flag!="N" && flag!="Y") return 0
+    split(key,part,SUBSEP)
+    if (flag=="N" && part[1]=="VHOST") {
+        raw=tprop[key,"HOSTNAME"] " " tprop[key,"HOSTALIAS"]; gsub(/^[ ,]+|[ ,]+$/,"",raw)
+        n=split(raw,a,/[ ,]+/); if (!n) print "plainhost","?"
+        for (i=1;i<=n;i++) { h=hostname(a[i]); print "plainhost",(h?h:"?") }
+    }
     listen=((key SUBSEP "LISTEN") in tprop)
     raw=listen?tprop[key,"LISTEN"]:(((key SUBSEP "PORT") in tprop)?tprop[key,"PORT"]:(flag=="Y"?443:80))
     n=split(raw,a,","); if (!n) return 0
@@ -65,7 +71,14 @@ function value(p,k) { return typ[p,k]=="s" ? val[p,k] : "" }
 function structured(p,   f,a,listen,j,v,k,ref,h,raw,server,vhosts,hp,hosts_seen,vnames) {
     reset()
     f=p SUBSEP "enable_ssl"; if (f in typ && typ[f]!="b") return 0
-    f=val[f]=="true"; listen=((p SUBSEP "listen_address") in typ); a=p SUBSEP (listen?"listen_address":"port")
+    f=val[f]=="true"
+    a=p SUBSEP "vhosts"
+    if (!f && typ[a]=="[") for (j=1;j<=count[a];j++) {
+        hp=a SUBSEP j SUBSEP "host_name"
+        if (typ[hp]!="[" || !count[hp]) print "plainhost","?"
+        for (k=1;k<=count[hp];k++) { h=hostname(val[hp,k]); print "plainhost",(h?h:"?") }
+    }
+    listen=((p SUBSEP "listen_address") in typ); a=p SUBSEP (listen?"listen_address":"port")
     if (!(a in typ)) ports[f?443:80]=1
     else {
         if (typ[a]!="[" || !count[a]) return 0

@@ -20,11 +20,12 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
+source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 diagnose_http_redirect() {
     local host="${CIIP_HTTP_HOST:-}" port="${CIIP_HTTP_PORT:-80}"
-    local path="${CIIP_HTTP_PATH:-/}" expected_host="${CIIP_HTTPS_HOST:-$host}"
-    local expected_port="${CIIP_HTTPS_PORT:-443}" loopback="${CIIP_HTTP_LOOPBACK:-127.0.0.1}"
+    local path="${CIIP_HTTP_PATH:-/}" expected_host="${CIIP_HTTPS_HOST:-?$host}"
+    local expected_port="${CIIP_HTTPS_PORT:-?443}" loopback="${CIIP_HTTP_LOOPBACK:-127.0.0.1}"
     local result="MANUAL" status="수동진단" response_code scan evidence=""
     local summary="대상 가상 호스트와 루프백 리스너의 주소 및 포트를 확인하세요."
 
@@ -33,7 +34,7 @@ diagnose_http_redirect() {
             "$path" "$expected_host" "$expected_port" "$loopback" 2>/dev/null)"; then
         read -r result response_code <<< "$scan"
         if [[ "$response_code" != 0 ]]; then
-            evidence="HTTP 응답 코드 ${response_code}"
+            evidence="HTTP 응답 코드 ${response_code} 점검 범위: 지정한 호스트의 한 경로 응답만 점검했습니다. 다른 경로와 가상 호스트는 점검하지 않았습니다."
         fi
         case "$result" in
             GOOD)
@@ -50,6 +51,10 @@ diagnose_http_redirect() {
         esac
     fi
 
+    if [[ "$result" == GOOD ]] && apache_other_hosts plain; then
+        result="MANUAL" status="수동진단"
+        summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "local HTTP response and Location inspection" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

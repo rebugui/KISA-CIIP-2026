@@ -93,7 +93,7 @@ audit_unix_snmp_service() {
         Solaris)
             if result=$(LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
                 $2 ~ /^svc:\// { seen++ }
-                $2 ~ /^svc:\/(application\/management|network)\/(sma|snmp|snmpd|snmpdx|snmptrapd)(:|$)/ {
+                $2 ~ /^svc:\/(application\/management|network)\/(sma|net-snmp|snmp|snmpd|snmpdx|snmptrapd)(:|$)/ {
                     if ($1 == "online" || $1 == "degraded") active++
                     else if ($1 != "disabled") configured++
                 }

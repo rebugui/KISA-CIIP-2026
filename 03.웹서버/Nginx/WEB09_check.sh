@@ -63,7 +63,12 @@ diagnose_web_worker_account() {
             uid[$1]=$3
         }
         END {
+            # A process with its own same-named children is a master (e.g. after USR2).
             for (pid in command) {
+                if ((parent[pid] in command) && command[parent[pid]] == command[pid]) master[parent[pid]]=1
+            }
+            for (pid in command) {
+                if (pid in master) continue
                 parent_pid=parent[pid]
                 if (!(parent_pid in command) || command[parent_pid] != command[pid]) continue
                 workers++

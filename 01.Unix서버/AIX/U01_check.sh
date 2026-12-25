@@ -51,6 +51,10 @@ diagnose() {
     local ssh_service_output=""
     local telnet_service_output=""
     local newline=$'\n'
+    local unverified=""
+    if ! ps -ef >/dev/null 2>&1 || ! netstat -an >/dev/null 2>&1; then
+        unverified="프로세스 또는 포트 조회 실패; "
+    fi
 
     # -------------------------------------------------------------------------
     # SSH 서비스 실행 확인 (lssrc -s sshd)
@@ -65,7 +69,7 @@ diagnose() {
 
     # 프로세스 확인 (최후의 수단)
     if [ "$ssh_active" = false ]; then
-        local ssh_ps=$(ps -ef 2>/dev/null | grep -E "sshd.*-D|sshd$" | grep -v grep | head -1 || echo "")
+        local ssh_ps=$(ps -ef 2>/dev/null | grep -E "(^|[[:space:]/])sshd([[:space:]]|$)" | grep -v grep | head -1 || echo "")
         if [ -n "$ssh_ps" ]; then
             ssh_active=true
             ssh_service_output="[SSH Process]${newline}${ssh_ps}${newline}${newline}"
@@ -110,6 +114,7 @@ diagnose() {
         # 서비스 실행 중인 경우 상세 진단
         # ==========================================================================
         local ssh_secure=false
+        local ssh_config_missing=false
         local telnet_secure=false
         local config_details=""
         local ssh_config_output=""
@@ -120,7 +125,13 @@ diagnose() {
     if [ "$ssh_active" = true ]; then
         local sshd_config_file="/etc/ssh/sshd_config"
 
-        if [ ! -f "$sshd_config_file" ]; then
+        if [ -f "$sshd_config_file" ] && [ ! -r "$sshd_config_file" ]; then
+            unverified="${unverified}sshd_config 읽기 불가; "
+            config_details="[SSH] 설정 읽기 불가"
+            ssh_config_output="[READ FAILED]"
+            ssh_secure=true
+        elif [ ! -f "$sshd_config_file" ]; then
+            ssh_config_missing=true
             diagnosis_result="MANUAL"
             status="수동 진단"
             inspection_summary="SSH 설정 파일이 존재하지 않음 (${sshd_config_file})"
@@ -129,8 +140,8 @@ diagnose() {
         else
             # PermitRootLogin 설정 확인
             local ssh_config_commented=$(grep -E "^\s*#\s*PermitRootLogin" "$sshd_config_file" 2>/dev/null | head -1 || true)
-            ssh_config_output=$(grep -E "^\s*PermitRootLogin" "$sshd_config_file" 2>/dev/null | grep -v "^\s*#" | head -1 || true)
-            local permit_root_setting=$(echo "$ssh_config_output" | awk '{print $2}')
+            ssh_config_output=$(sed '/^[[:space:]]*[Mm][Aa][Tt][Cc][Hh][[:space:]]/,$d' "$sshd_config_file" 2>/dev/null | grep -i "^[[:space:]]*PermitRootLogin[[:space:]=]" | head -1 || true)
+            local permit_root_setting=$(echo "$ssh_config_output" | sed 's/=/ /' | awk '{print $2}' | tr '[:upper:]' '[:lower:]' | tr -d '"')
 
             if [ -z "$permit_root_setting" ]; then
                 config_details="[SSH] PermitRootLogin 설정 없음 (기본값: yes)"
@@ -143,8 +154,12 @@ diagnose() {
             else
                 config_details="[SSH] PermitRootLogin ${permit_root_setting}"
                 case "$permit_root_setting" in
-                    no|prohibit-password|without-password)
+                    no)
                         ssh_secure=true
+                        ;;
+                    prohibit-password|without-password)
+                        # 비밀번호 외 방식의 root 직접 접속은 허용된다.
+                        ssh_secure=false
                         ;;
                     yes)
                         ssh_secure=false
@@ -154,6 +169,10 @@ diagnose() {
                         ssh_secure=false
                         ;;
                 esac
+            fi
+            if [ "$ssh_secure" = true ] && [ -n "$(awk 'tolower($1) == "match" { m=1; next } m && tolower($1) == "permitrootlogin" && tolower($2) != "no" { print }' "$sshd_config_file" 2>/dev/null)" ]; then
+                unverified="${unverified}Match 블록의 조건부 root 접속 허용; "
+                config_details="${config_details} (Match 블록에서 허용)"
             fi
         fi
     else
@@ -169,22 +188,26 @@ diagnose() {
     local login_cfg_output=""
 
     if [ "$telnet_active" = true ]; then
-        # AIX는 /etc/security/login.cfg에서 체크
-        local login_cfg_file="/etc/security/login.cfg"
-        if [ -f "$login_cfg_file" ]; then
-            # ftp, tty, rlogin 등의 pts 설정 확인
-            login_cfg_output=$(grep -E "^[^#].*pts" "$login_cfg_file" 2>/dev/null || echo "")
-            if [ -n "$login_cfg_output" ]; then
-                telnet_secure=false
-                telnet_details="[Telnet] login.cfg에 pts 설정 발견 (취약)"
-            else
-                telnet_secure=true
-                telnet_details="[Telnet] login.cfg에 pts 설정 없음 (양호)"
-            fi
+        # AIX는 /etc/security/user의 root(없으면 default) 구획 rlogin 값으로 원격 root 로그인을 제한한다.
+        local user_cfg="/etc/security/user" rlogin_value=""
+        if [ ! -r "$user_cfg" ]; then
+            unverified="${unverified}/etc/security/user 읽기 불가; "
+            telnet_secure=true
+            telnet_details="[Telnet] /etc/security/user 읽기 불가"
+            login_cfg_output="[READ FAILED]"
         else
-            telnet_secure=false
-            telnet_details="[Telnet] login.cfg 파일 없음 (취약)"
-            login_cfg_output="[FILE NOT FOUND]"
+            rlogin_value=$(awk '
+                /^[^ \t:*]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
+                $1 == "rlogin" && $2 == "=" { if (stanza == "root") root=tolower($3); if (stanza == "default") def=tolower($3) }
+                END { print (root != "" ? root : def) }
+            ' "$user_cfg" 2>/dev/null || true)
+            login_cfg_output="root rlogin = ${rlogin_value:-미설정(기본값 true)}"
+            case "$rlogin_value" in
+                false) telnet_secure=true ;;
+                ""|true) telnet_secure=false ;;
+                *) telnet_secure=true; unverified="${unverified}root rlogin 값을 해석할 수 없음; " ;;
+            esac
+            telnet_details="[Telnet] ${login_cfg_output}"
         fi
     else
         telnet_secure=true
@@ -219,8 +242,8 @@ diagnose() {
 
     # Telnet 부분 추가
     if [ "$telnet_active" = true ]; then
-        command_result="${command_result}${telnet_service_output}[/etc/security/login.cfg]${newline}${login_cfg_output}"
-        command_executed="${command_executed}; lssrc -s telnet; grep -E '^[^#].*pts' /etc/security/login.cfg"
+        command_result="${command_result}${telnet_service_output}[/etc/security/user]${newline}${login_cfg_output}"
+        command_executed="${command_executed}; lssrc -s telnet; awk (root/default rlogin) /etc/security/user"
     else
         local telnet_status_raw=$(lssrc -s telnet 2>/dev/null || echo "Service not found")
         command_result="${command_result}[Command: lssrc -s telnet]${newline}${telnet_status_raw}"
@@ -242,6 +265,18 @@ diagnose() {
     fi
 
     # 결과 저장 (전통적 모드)
+    if [ "$diagnosis_result" = "GOOD" ] && [ -n "$unverified" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="원격 접속 설정을 모두 확인하지 못함: ${unverified%; }"
+    fi
+
+    if [ "${ssh_config_missing:-false}" = true ] && [ "${telnet_secure:-false}" = true ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="SSH 설정 파일을 찾지 못해 root 접속 제한을 확인하지 못함"
+    fi
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

@@ -47,11 +47,30 @@ WITH RECURSIVE acl (User, Host) AS (
     UNION DISTINCT
     SELECT e.TO_USER, e.TO_HOST FROM mysql.role_edges e JOIN acl
       ON BINARY e.FROM_USER = BINARY acl.User AND e.FROM_HOST = acl.Host
+), review_acl (User, Host) AS (
+    SELECT User, Host FROM mysql.db
+    WHERE (LOWER(Db) IN ('performance_schema','sys')
+           OR (@@GLOBAL.partial_revokes = 0 AND ('performance_schema' LIKE Db OR 'sys' LIKE Db)))
+      AND (Select_priv = 'Y' OR Insert_priv = 'Y' OR Update_priv = 'Y'
+           OR Delete_priv = 'Y' OR Alter_priv = 'Y' OR Drop_priv = 'Y')
+    UNION DISTINCT
+    SELECT User, Host FROM mysql.tables_priv
+    WHERE Db IN ('performance_schema','sys') AND (Table_priv <> '' OR Column_priv <> '')
+    UNION DISTINCT
+    SELECT e.TO_USER, e.TO_HOST FROM mysql.role_edges e JOIN review_acl
+      ON BINARY e.FROM_USER = BINARY review_acl.User AND e.FROM_HOST = review_acl.Host
 ), accounts AS (
-    SELECT CONCAT(u.User, '@', u.Host) AS account
-    FROM acl JOIN mysql.user u ON BINARY acl.User = BINARY u.User AND acl.Host = u.Host
-    WHERE u.account_locked = 'N'
-      AND u.User NOT IN ('mysql.sys','mysql.session','mysql.infoschema')
+    SELECT CONCAT(u.User, '@', u.Host) AS account,
+           IF(u.account_locked = 'N' AND EXISTS (
+                  SELECT 1 FROM acl a WHERE BINARY a.User = BINARY u.User AND a.Host = u.Host),
+              'ACCOUNT', 'REVIEW') AS kind
+    FROM (SELECT User, Host FROM acl UNION DISTINCT SELECT User, Host FROM review_acl) AS holder
+    JOIN mysql.user u ON BINARY holder.User = BINARY u.User AND holder.Host = u.Host
+    WHERE NOT (u.User IN ('mysql.sys','mysql.session','mysql.infoschema') AND u.Host = 'localhost' AND u.account_locked = 'Y')
+      -- Granted roles are stored as locked accounts; their members are judged instead.
+      AND NOT (u.account_locked = 'Y' AND EXISTS (
+          SELECT 1 FROM mysql.role_edges r
+          WHERE BINARY r.FROM_USER = BINARY u.User AND r.FROM_HOST = u.Host))
       AND LENGTH(TRIM(@@GLOBAL.mandatory_roles)) = 0
       -- Restrictions on other schemas do not change access to mysql.
       AND NOT EXISTS (
@@ -64,10 +83,33 @@ WITH RECURSIVE acl (User, Host) AS (
           WHERE LOWER(restriction.schema_name) = 'mysql'
       )
 )
-SELECT CONCAT('CIIP:D11:COUNT:', COUNT(*), ':END') FROM accounts
+SELECT CONCAT('CIIP:D11:COUNT:', COUNT(*), ':END') FROM accounts WHERE kind = 'ACCOUNT'
 UNION ALL
-SELECT CONCAT('CIIP:D11:ACCOUNT:', account, ':END') FROM accounts;
+SELECT CONCAT('CIIP:D11:', kind, ':', account, ':END') FROM accounts;
 SQL
+}
+
+mysql_item_sql57() {
+    local accounts="SELECT u.User, u.Host, u.account_locked,
+        u.account_locked = 'N' AND (u.Select_priv = 'Y' OR u.Insert_priv = 'Y' OR u.Update_priv = 'Y'
+          OR u.Delete_priv = 'Y' OR u.Alter_priv = 'Y' OR u.Drop_priv = 'Y'
+          OR EXISTS (SELECT 1 FROM mysql.db d WHERE d.User = u.User AND d.Host = u.Host AND 'mysql' LIKE d.Db
+                     AND (d.Select_priv = 'Y' OR d.Insert_priv = 'Y' OR d.Update_priv = 'Y'
+                          OR d.Delete_priv = 'Y' OR d.Alter_priv = 'Y' OR d.Drop_priv = 'Y'))
+          OR EXISTS (SELECT 1 FROM mysql.tables_priv t WHERE t.User = u.User AND t.Host = u.Host
+                     AND t.Db = 'mysql' AND (t.Table_priv <> '' OR t.Column_priv <> ''))) AS direct,
+        (EXISTS (SELECT 1 FROM mysql.db d WHERE d.User = u.User AND d.Host = u.Host
+                 AND ('mysql' LIKE d.Db OR 'performance_schema' LIKE d.Db OR 'sys' LIKE d.Db)
+                 AND (d.Select_priv = 'Y' OR d.Insert_priv = 'Y' OR d.Update_priv = 'Y'
+                      OR d.Delete_priv = 'Y' OR d.Alter_priv = 'Y' OR d.Drop_priv = 'Y'))
+         OR EXISTS (SELECT 1 FROM mysql.tables_priv t WHERE t.User = u.User AND t.Host = u.Host
+                    AND t.Db IN ('mysql','performance_schema','sys') AND (t.Table_priv <> '' OR t.Column_priv <> ''))
+         OR u.Select_priv = 'Y' OR u.Insert_priv = 'Y' OR u.Update_priv = 'Y'
+         OR u.Delete_priv = 'Y' OR u.Alter_priv = 'Y' OR u.Drop_priv = 'Y') AS any_access
+        FROM mysql.user u
+        WHERE NOT (u.User IN ('mysql.sys','mysql.session','mysql.infoschema') AND u.Host = 'localhost' AND u.account_locked = 'Y')"
+    printf "SELECT CONCAT('CIIP:D11:COUNT:', COUNT(*), ':END') FROM (%s) a WHERE a.direct\n" "$accounts"
+    printf "UNION ALL SELECT CONCAT('CIIP:D11:', IF(a.direct, 'ACCOUNT', 'REVIEW'), ':', a.User, '@', a.Host, ':END') FROM (%s) a WHERE a.any_access;\n" "$accounts"
 }
 
 if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi

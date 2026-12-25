@@ -27,6 +27,30 @@ web_log_group_is_approved() {
         [[ "$group" =~ ^[0-9]+$ && ( "$group" == 0 || "$group" == "$approved_gid" ) ]]
 }
 
+# 0: 그룹 구성원이 root·승인 UID뿐, 1: 다른 구성원 있음, 2: 확인 불가.
+web_log_group_member_state() {
+    local gid="$1" passwd=/etc/passwd group=/etc/group
+    [[ -f "$passwd" && -r "$passwd" && -f "$group" && -r "$group" ]] || return 2
+    declare -F ciip_external_account_source >/dev/null || return 2
+    ! ciip_external_account_source passwd || return 2
+    ! ciip_external_account_source group || return 2
+    awk -F: -v gid="$gid" -v approved="$approved_uid" '
+        FILENAME == ARGV[1] {
+            uid[$1]=$3
+            if ($4 == gid && $3 != 0 && $3 != approved) other=1
+            next
+        }
+        $3 == gid {
+            found=1; n=split($4, list, ",")
+            for (i=1; i<=n; i++) {
+                if (!(list[i] in uid)) unknown=1
+                else if (uid[list[i]] != 0 && uid[list[i]] != approved) other=1
+            }
+        }
+        END { exit other ? 1 : (unknown || !found) ? 2 : 0 }
+    ' "$passwd" "$group"
+}
+
 web_log_path_needs_acl_review() {
     local listing permissions
     [[ -n "$ls_flags" ]] || return 0
@@ -44,6 +68,7 @@ inspect_web_log_ancestors() {
             incomplete=1
         elif (( (8#$mode & 01003) == 0003 )); then
             parent_unsafe=$((parent_unsafe + 1))
+            [[ "$parent_paths" == *" [$parent]"* ]] || parent_paths+=" [$parent]"
         else
             web_log_owner_is_approved "$parent" || owner_unknown=$((owner_unknown+1))
             if web_log_path_needs_acl_review "$parent"; then acl_unknown=$((acl_unknown+1)); fi
@@ -71,10 +96,12 @@ diagnose_web_log_permissions() {
     local approved_uid="${!owner_variable:-}" approved_gid="${!group_variable:-}"
     local owner_unknown=0 group_unknown=0 acl_unknown=0 metadata_errors=0
     local files=0 directories=0 unsafe=0 parent_unsafe=0 incomplete=0
+    local group_write_unknown=0 members gid
+    local parent_paths=""
     case "$variable" in
         CIIP_JEUS_LOG_DIR|CIIP_WEBTOB_LOG_DIR)
-            directory_mask=07027
-            file_mask=07137
+            directory_mask=05027
+            file_mask=05037
             requirement="디렉터리 750 또는 파일 640의 허용 권한"
             ;;
     esac
@@ -129,6 +156,17 @@ diagnose_web_log_permissions() {
                 metadata_errors=$((metadata_errors+1))
                 continue
             fi
+            # WebtoB 파일의 초과가 그룹 쓰기뿐이면 그룹에 다른 구성원이 없을 때만 허용한다.
+            if [[ "$variable" == CIIP_WEBTOB_LOG_DIR && -f "$entry" ]] &&
+                (( (8#$mode & disallowed) == 8#020 )) && web_log_group_is_approved "$entry"; then
+                members=0
+                gid=$(stat -c '%g' "$entry" 2>/dev/null || stat -f '%g' "$entry" 2>/dev/null) &&
+                    { web_log_group_member_state "$gid" || members=$?; } || members=2
+                case "$members" in
+                    0) disallowed=0 ;;
+                    2) disallowed=0; group_write_unknown=$((group_write_unknown+1)) ;;
+                esac
+            fi
             if (( (8#$mode & disallowed) != 0 )); then unsafe=$((unsafe+1)); fi
             web_log_owner_is_approved "$entry" || owner_unknown=$((owner_unknown+1))
             if (( (8#$mode & 0070) != 0 )) && ! web_log_group_is_approved "$entry"; then
@@ -141,20 +179,28 @@ diagnose_web_log_permissions() {
         fi
     done
 
+    # Items define this existence check for log targets outside the reviewed directories.
+    if (( scanned && ! unsafe )) && declare -F web_log_other_targets >/dev/null &&
+        web_log_other_targets "$@"; then
+        incomplete=1
+    fi
+
     evidence="디렉터리 ${directories}개, 파일 ${files}개, 권고 권한 초과 ${unsafe}개, 기타 사용자 변경 가능 상위 경로 ${parent_unsafe}개. 소유 UID 확인 필요 ${owner_unknown}건, 그룹 GID 확인 필요 ${group_unknown}건, ACL 확인 필요 ${acl_unknown}건, 권한 조회 실패 ${metadata_errors}건, 경로 전체 확인 실패 여부 ${incomplete} (0=아니오, 1=예)."
+    (( ! group_write_unknown )) || evidence+=" 그룹 쓰기 파일의 그룹 구성원 확인 불가 ${group_write_unknown}건."
+    [[ -z "$parent_paths" ]] || evidence+=" 해당 상위 경로:${parent_paths}"
     if (( scanned )); then
         if [[ -n "$pid_file" ]] && (( ! files )); then
             summary="지정한 경로에 검사할 파일 로그가 없습니다. 표준 출력이나 외부 수집기를 사용한다면 저장소 접근 권한을 확인하세요."
-        elif (( parent_unsafe )); then
-            result="VULNERABLE"
-            status="취약"
-            summary="로그 디렉터리의 상위 경로에서 기타 사용자가 하위 경로 항목을 변경할 수 있습니다."
         elif (( unsafe )); then
             result="VULNERABLE"
             status="취약"
             summary="지정한 로그 범위에 ${requirement} 기준을 초과한 항목이 있습니다."
+        elif (( parent_unsafe )); then
+            summary="기타 사용자가 변경할 수 있는 상위 디렉터리가 있습니다. 근거의 상위 경로 권한을 확인하세요."
         elif (( incomplete || owner_unknown || group_unknown || acl_unknown || metadata_errors )); then
             summary="지정한 모든 경로의 파일 로그, 소유자, 확장 ACL, 링크 또는 조회 실패를 확인하세요. 승인된 서비스 UID와 GID는 ${owner_variable}, ${group_variable}에 지정하세요."
+        elif (( group_write_unknown )); then
+            summary="그룹 쓰기 권한이 있는 로그의 그룹 구성원을 확인할 수 없습니다. 다른 사용자가 속해 있는지 확인하세요."
         else
             result="GOOD"
             status="양호"

@@ -43,7 +43,7 @@ diagnose_cubrid_accounts() {
                 FILENAME == ARGV[1] {
                     if ($0 !~ /[^[:space:]]/ || NF != 1 || $0 ~ /[[:cntrl:]]/) invalid=1
                     policy_rows++
-                    approved["account:" $0]=1
+                    approved["account:" toupper($0)]=1
                     next
                 }
                 $1 == item {
@@ -56,11 +56,12 @@ diagnose_cubrid_accounts() {
                         invalid=1
                         next
                     }
-                    key="account:" $2
+                    key="account:" toupper($2)
                     if (key in seen) invalid=1
                     seen[key]=1
                     observed++
-                    if (!(key in approved)) excess++
+                    # DBA is the built-in administrator and the group itself.
+                    if (!(key in approved) && key != "account:DBA") excess++
                 }
                 END {
                     if (!policy_rows || invalid || (count_rows && observed != expected) || !("account:DBA" in seen) ||

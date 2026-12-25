@@ -32,6 +32,13 @@ WITH enabled AS (
           SELECT 1 FROM SYS.AUDIT_UNIFIED_ENABLED_POLICIES x
           WHERE x.policy_name = e.policy_name AND x.enabled_option = 'EXCEPT USER'
       )
+), scoped AS (
+    SELECT DISTINCT p.policy_name, p.audit_option, e.success, e.failure
+    FROM SYS.AUDIT_UNIFIED_POLICIES p
+    JOIN SYS.AUDIT_UNIFIED_ENABLED_POLICIES e ON e.policy_name = p.policy_name
+    WHERE e.enabled_option <> 'EXCEPT USER'
+      AND NVL(p.audit_condition, 'NONE') = 'NONE'
+      AND (e.entity_name <> 'ALL USERS' OR NVL(p.object_name, 'NONE') <> 'NONE')
 )
 SELECT 'CIIP:D26:MODE:' || COUNT(*) || ':END'
 FROM SYS.V_$OPTION WHERE parameter = 'Unified Auditing' AND value = 'TRUE'
@@ -39,7 +46,27 @@ UNION ALL
 SELECT 'CIIP:D26:COUNT:' || COUNT(*) || ':END' FROM enabled
 UNION ALL
 SELECT 'CIIP:D26:RULE:' || policy_name || '|' || audit_option || '|' || success || '|' || failure || ':END'
-FROM enabled;
+FROM enabled
+UNION ALL
+SELECT 'CIIP:D26:SCOPED:' || policy_name || '|' || audit_option || '|' || success || '|' || failure || ':END'
+FROM scoped;
+ORACLE_SQL
+}
+
+# 12.1 names the enablement columns ENABLED_OPT and USER_NAME.
+query_audit_policy_inventory_121() {
+    query_audit_policy_inventory | sed -e "s/enabled_option = 'BY USER'/enabled_opt = 'BY'/" \
+        -e "s/enabled_option = 'EXCEPT USER'/enabled_opt = 'EXCEPT'/" \
+        -e "s/enabled_option <> 'EXCEPT USER'/enabled_opt <> 'EXCEPT'/" \
+        -e 's/entity_name/user_name/g'
+}
+
+# Kept apart from the rule rows: submitted evidence and its parser stay unchanged.
+query_audit_trail() {
+    cat <<'ORACLE_SQL'
+SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 200
+SELECT 'CIIP:D26TRAIL:' || i.version || '|' || UPPER(p.value) || ':END'
+FROM SYS.V_$INSTANCE i, SYS.V_$PARAMETER p WHERE p.name = 'audit_trail';
 ORACLE_SQL
 }
 
@@ -68,7 +95,7 @@ diagnose() {
     local summary="기관의 감사 규칙 목록과 접근·변경·삭제 감사 정책을 확인하세요."
 
     if [[ -f "$baseline" && -r "$baseline" ]] &&
-       output="$(run_oracle_sql query_audit_policy_inventory)"; then
+       output="$(run_oracle_sql query_audit_policy_inventory || run_oracle_sql query_audit_policy_inventory_121)"; then
         if counts="$(awk -v prefix="CIIP:D26:" -v bom=$'\xef\xbb\xbf' '
             FILENAME == ARGV[1] {
                 if (FNR == 1 && index($0, bom) == 1) $0=substr($0, length(bom)+1)
@@ -95,18 +122,26 @@ diagnose() {
                     if (fields[3] == "YES") success[key]=1
                     if (fields[4] == "YES") failure[key]=1
                     observed++
+                } else if (row ~ /^SCOPED:.*:END$/) {
+                    if (split(substr(row,8,length(row)-11), fields, "[|]") != 4) { invalid=1; next }
+                    narrow[fields[1] SUBSEP fields[2]]=1
                 } else invalid=1
             }
             END {
-                if (invalid || count != 1 || mode_count != 1 || mode != 1 || observed+0 != expected) exit 1
+                if (invalid || count != 1 || mode_count != 1 || observed+0 != expected) exit 1
                 for (rule in needed) {
                     required++
                     split(rule, fields, "[|]")
                     key=fields[1] SUBSEP fields[2]
                     if ((fields[3] == "YES" && !(key in success)) ||
-                        (fields[4] == "YES" && !(key in failure))) missing++
+                        (fields[4] == "YES" && !(key in failure))) {
+                        missing++
+                        if (key in narrow) review++
+                    }
                 }
                 if (!required) exit 1
+                # Mixed mode (MODE 0) may satisfy a rule through traditional auditing.
+                if (missing && (mode != 1 || review == missing)) exit 1
                 print required, missing+0
             }
         ' /dev/fd/3 /dev/fd/4 3< "$baseline" 4<<< "$output")"; then
@@ -120,8 +155,18 @@ diagnose() {
                 summary="기관이 지정한 통합 감사 규칙이 전체 사용자에게 적용됩니다. 실제 기록과 보관 정책은 별도로 확인하세요."
             fi
         else
-            summary="통합 감사 모드, 필수 규칙 목록 형식과 전체 카탈로그 조회 결과를 확인하세요."
+            summary="통합 감사 모드(혼합 모드면 전통 감사 설정), 객체·특정 사용자 단위 정책, 필수 규칙 목록 형식과 전체 카탈로그 조회 결과를 확인하세요."
         fi
+    fi
+    # Before 12c there is no unified auditing, so audit_trail=NONE means no audit records
+    # are stored. From 12c unified policies record regardless of audit_trail.
+    local trail
+    if [[ "$result" == MANUAL ]] && trail="$(run_oracle_live_sql query_audit_trail)" &&
+       trail="$(tr -d ' \t\r' <<< "$trail" | grep '^CIIP:D26TRAIL:')" &&
+       [[ "$trail" =~ ^CIIP:D26TRAIL:(9|10|11)\.[0-9.]+\|(NONE|FALSE):END$ ]]; then
+        result="VULNERABLE" status="취약"
+        evidence="Oracle ${BASH_REMATCH[1]} 버전, audit_trail=${BASH_REMATCH[2]}"
+        summary="audit_trail 설정으로 데이터베이스 감사 기록 저장이 꺼져 있습니다."
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "read-only Oracle unified audit rule settings" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

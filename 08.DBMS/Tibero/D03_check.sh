@@ -28,7 +28,7 @@ WITH profile_settings AS (
            COALESCE(CASE WHEN p.verify_function = 'DEFAULT' THEN d.verify_function ELSE p.verify_function END,
                     'UNKNOWN') AS verify_function
     FROM DBA_USERS u
-    LEFT JOIN profile_settings p ON p.PROFILE = u.PROFILE
+    LEFT JOIN profile_settings p ON p.PROFILE = COALESCE(u.PROFILE, 'DEFAULT')
     LEFT JOIN profile_settings d ON d.PROFILE = 'DEFAULT'
     WHERE u.AUTHENTICATION_TYPE = 'PASSWORD'
 )

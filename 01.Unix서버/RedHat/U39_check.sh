@@ -45,8 +45,14 @@ diagnose() {
     local command_result="" command_executed="NFS 서버 상태·프로세스·커널 스레드 및 공유 설정 확인"
     local svc process_file process_name threads="" active=0 configured=0 unknown=0 file count
     for svc in nfs-kernel-server nfs-server nfs-ganesha; do
-        if systemctl is-active --quiet "$svc" 2>/dev/null ||
-           { [[ -x "/etc/init.d/$svc" ]] && service "$svc" status >/dev/null 2>&1; }; then
+        local state_rc=0
+        systemctl is-active --quiet "$svc" 2>/dev/null || state_rc=$?
+        case "$state_rc" in
+            0) active=1 ;;
+            3|4|127) ;;
+            *) if [[ ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then unknown=$((unknown + 1)); fi ;;
+        esac
+        if [[ -x "/etc/init.d/$svc" ]] && service "$svc" status >/dev/null 2>&1; then
             active=1
         fi
     done
@@ -83,12 +89,27 @@ diagnose() {
         fi
     done
     command_result="NFS 서버 실행 근거 ${active}, 공유 설정 행 ${configured}개, 조회 실패 ${unknown}건${directory_evidence}"
-    if (( active == 0 && configured == 0 && unknown == 0 )); then
+    if (( active == 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="확인한 호스트 범위에서 NFS 서버 실행 또는 공유 설정을 찾지 못했습니다."
-    elif (( active == 0 && configured > 0 )); then
-        inspection_summary="NFS 공유 설정은 있으나 서버 실행을 확인하지 못했습니다. 기동 정책과 승인 내역을 대조하세요."
+        inspection_summary="확인한 호스트 범위에서 NFS 서버 실행을 찾지 못했습니다."
+    fi
+
+    if [[ "$diagnosis_result" == GOOD ]]; then
+        local helpers="" helper
+        for helper in nfs-blkmap nfs-idmapd rpc-statd; do
+            systemctl is-active --quiet "$helper.service" 2>/dev/null && helpers+="$helper "
+        done
+        for process_file in /proc/[0-9]*/comm; do
+            { read -r process_name <"$process_file"; } 2>/dev/null || continue
+            case "$process_name" in blkmapd|rpc.idmapd|rpc.statd) helpers+="$process_name " ;; esac
+        done
+        if [[ -n "$helpers" ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="NFS 관련 데몬이 실행 중입니다. 업무상 필요한지 확인하세요: ${helpers% }"
+            command_result+=" / NFS 관련 데몬: ${helpers% }"
+        fi
     fi
 
     save_dual_result \

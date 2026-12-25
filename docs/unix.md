@@ -16,9 +16,9 @@
 
 로컬 Docker에서 Debian 12, Ubuntu 22.04, Rocky Linux 9.9, Red Hat UBI 9의 Unix 진단을 환경별 67개씩 실행했습니다. JSON 결과에서 항목 누락, 중복, 실행 오류가 없음을 확인했습니다.
 
-Solaris `U-07`의 자동 판정에는 `CIIP_UNIX_APPROVED_LOCAL_ACCOUNTS`에 지정한 기관 승인 파일이 필요합니다. 시스템 서비스 계정을 포함한 업무상 필요한 로컬 계정을 한 줄에 하나씩 기록합니다. `last`에서 확인한 계정 수는 검토 증적이며 디렉터리 서비스 계정의 필요 여부는 해당 서비스에서 확인합니다.
+AIX·HP-UX·Solaris `U-07`의 자동 판정에는 `CIIP_UNIX_APPROVED_LOCAL_ACCOUNTS`에 지정한 기관 승인 파일이 필요합니다. AIX·HP-UX는 외부 계정 저장소를 사용하거나 확인할 수 없으면 승인 목록이 일치해도 수동진단입니다. 시스템 서비스 계정을 포함한 업무상 필요한 로컬 계정을 한 줄에 하나씩 기록합니다. `last`에서 확인한 계정 수는 검토 증적이며 디렉터리 서비스 계정의 필요 여부는 해당 서비스에서 확인합니다.
 
-AIX·Debian·HP-UX·RedHat·Solaris의 `U-27`은 `/etc/hosts.equiv`와 로컬 계정의 `.rhosts`를 확인합니다. rlogin·rsh·rexec 서비스 사용 여부를 확인한 경우 `CIIP_R_COMMAND_SERVICE_STATE`에 `ACTIVE` 또는 `INACTIVE`를 지정합니다. 신뢰 파일의 위반 사항이 있고 서비스 상태를 확인하지 못했으면 수동진단으로 보고합니다.
+AIX·Debian·HP-UX·RedHat·Solaris의 `U-27`은 `/etc/hosts.equiv`와 로컬 계정의 `.rhosts`를 확인합니다. rlogin·rsh·rexec 서비스 사용 여부를 확인한 경우 `CIIP_R_COMMAND_SERVICE_STATE`에 `ACTIVE` 또는 `INACTIVE`를 지정합니다. 신뢰 파일의 위반 사항이 있고 서비스 상태를 확인하지 못했으면 수동진단으로 보고합니다. `INACTIVE`로 지정해도 점검기가 r 서비스 실행(데몬, systemd·SMF·SRC 상태, inetd·xinetd 항목과 상위 데몬)을 확인하면 `ACTIVE`로 판정하되 양호를 내지 않고, 상위 데몬 없는 설정 항목이나 TCP 512~514 수신만 확인되면 수동진단으로 보고합니다.
 
 Debian과 RedHat의 `U-25`는 기본적으로 루트 파일 시스템에서 기타 사용자 쓰기가 가능한 파일과 디렉터리를 집계합니다. 일괄 진단에서 별도 마운트도 확인하려면 `bash ./01.Unix서버_Debian_run_all.sh --u25-roots /home /var`처럼 마운트의 절대 경로를 전달합니다. 루트 파일 시스템은 자동으로 포함됩니다. 개별 진단에서는 `bash U25_check.sh / /home /var`처럼 모든 검색 루트를 직접 지정합니다.
 
@@ -28,7 +28,7 @@ Red Hat 계열의 `U-45`는 `CIIP_REDHAT_APPROVED_MTA_VERSIONS`로 기관 승인
 
 AIX·HP-UX·Solaris의 `U-45`는 선택적으로 `CIIP_UNIX_APPROVED_MTA_VERSIONS`에 기관 승인 파일의 경로를 받습니다. 빈 줄 외에는 `플랫폼:패키지=버전` 형식으로 작성합니다. 예를 들어 AIX의 시험용 형식은 `AIX:bos.net.tcp.sendmail=7.3.2.1`입니다. 패키지에 허용 버전이 여러 개면 한 줄씩 지정합니다. 해당 패키지의 승인 버전과 설치 버전이 다를 때 취약으로 보고합니다. 실행 파일과 공급사 패치 수준은 수동으로 대조합니다.
 
-Debian과 RedHat의 `U-06`에서 가이드의 root 전용 예외를 적용하려면 운영자가 외부 계정을 포함해 일반 사용자가 없는지 확인한 뒤 `CIIP_UNIX_SU_ROOT_ONLY=1`을 지정합니다. 로컬에 root 외 대화형 계정이 확인되면 이 예외를 적용하지 않습니다.
+Debian과 RedHat의 `U-06`에서 가이드의 root 전용 예외를 적용하려면 운영자가 외부 계정을 포함해 일반 사용자가 없는지 확인한 뒤 `CIIP_UNIX_SU_ROOT_ONLY=1`을 지정합니다. 로컬에 root 외 대화형 계정이 확인되면 이 예외를 적용하지 않습니다. `getent`로 외부 저장소의 대화형 계정이 확인되면 지정값보다 우선해 취약으로 보고하고, 외부 저장소를 쓰지만 일반 사용자가 확인되지 않으면(조회 실패·미열거 포함) 수동진단으로 보고합니다.
 
 AIX·Debian·HP-UX·RedHat·Solaris의 BIND `U-50/51`은 기본 설정 경로 또는 `CIIP_BIND_CONFIG`로 지정한 절대 경로를 `named-checkconf`로 읽습니다. `U-50`은 영역, view, 전역 순으로 전송 정책을 대조하며 보조 서버 ACL, 포트·전송 방식 조건, 선택 조건이 있는 뷰는 수동진단으로 남깁니다. AIX·HP-UX·Solaris의 `U-51`은 주 영역 업데이트와 보조 영역 전달 설정을 별도로 보고합니다. 이들 플랫폼의 두 항목에서 `named-checkconf -c -p -x`가 지원되지 않는 경우 설정 조회는 수동진단입니다.
 

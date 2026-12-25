@@ -19,6 +19,8 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
+source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 audit_unix_ftp_accounts() {
     local etc="$1" file result configured="" checked violations uncertain
@@ -163,6 +165,10 @@ diagnose() {
 
     local status inspection_summary command_result command_executed
     audit_unix_ftp_accounts /etc
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state HP-UX ftp /etc
+    apply_unix_service_state FTP
+    ciip_account_gate passwd
 
     save_dual_result \
         "${ITEM_ID}" \

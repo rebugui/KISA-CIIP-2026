@@ -75,8 +75,9 @@ audit_linux_startup_permissions() {
                 (NF != 5 && NF != 6) || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-7]+$/ ||
                     $3 !~ /^(directory|regular( empty)? file)$/ { invalid++; next }
                 {
-                    if ($3 == "directory") directories++
-                    else checked++
+                    # 판단기준 대상은 시작 스크립트 파일이다.
+                    if ($3 == "directory") { directories++; next }
+                    checked++
                     if ($1 != 0) violations++
                     else if ($6 == "linked-parent" && $2 ~ /^[1357][0-7][0-7][2367]$/) parent_review++
                     else if ($2 ~ /[2367]$/) violations++
@@ -91,11 +92,11 @@ audit_linux_startup_permissions() {
             if (( violations > 0 )); then
                 diagnosis_result="VULNERABLE"
                 status="취약"
-                inspection_summary="root 소유가 아니거나 기타 사용자 쓰기가 허용된 시작 파일 또는 상위 경로가 있습니다."
+                inspection_summary="root 소유가 아니거나 기타 사용자 쓰기가 허용된 시작 파일이 있습니다."
             elif [[ "$scan_ok" == true ]] && (( checked > 0 && invalid == 0 && group_writable == 0 && parent_review == 0 )); then
                 diagnosis_result="GOOD"
                 status="양호"
-                inspection_summary="확인한 SysV 및 systemd 시작 파일 및 디렉터리의 소유자와 그룹 및 기타 사용자 쓰기 권한이 기준을 충족합니다."
+                inspection_summary="확인한 SysV 및 systemd 시작 파일의 소유자와 그룹 및 기타 사용자 쓰기 권한이 기준을 충족합니다."
             elif (( group_writable > 0 )); then
                 inspection_summary="쓰기 권한을 가진 그룹의 구성원과 관리 권한을 확인하세요."
             elif (( parent_review > 0 )); then

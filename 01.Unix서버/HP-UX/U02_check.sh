@@ -106,10 +106,10 @@ diagnose() {
         # Raw output 저장
         security_output=$(grep -E "^[\s]*(MIN_PASSWORD_LENGTH|PASSWORD_HISTORY_DEPTH|PASSWORD_MAX_WEEKS|PASSWORD_MIN_WEEKS)" "$security_file" 2>/dev/null || echo "")
 
-        min_password_length=$(echo "$security_output" | grep "MIN_PASSWORD_LENGTH" | awk -F= '{print $2}' | tr -d ' ')
-        password_history_depth=$(echo "$security_output" | grep "PASSWORD_HISTORY_DEPTH" | awk -F= '{print $2}' | tr -d ' ')
-        password_max_weeks=$(echo "$security_output" | grep "PASSWORD_MAX_WEEKS" | awk -F= '{print $2}' | tr -d ' ')
-        password_min_weeks=$(echo "$security_output" | grep "PASSWORD_MIN_WEEKS" | awk -F= '{print $2}' | tr -d ' ')
+        min_password_length=$(echo "$security_output" | grep "MIN_PASSWORD_LENGTH" | awk -F= '{print $2}' | tr -d ' ' || true)
+        password_history_depth=$(echo "$security_output" | grep "PASSWORD_HISTORY_DEPTH" | awk -F= '{print $2}' | tr -d ' ' || true)
+        password_max_weeks=$(echo "$security_output" | grep "PASSWORD_MAX_WEEKS" | awk -F= '{print $2}' | tr -d ' ' || true)
+        password_min_weeks=$(echo "$security_output" | grep "PASSWORD_MIN_WEEKS" | awk -F= '{print $2}' | tr -d ' ' || true)
 
         config_details="${config_details} | [복잡성] MIN_PASSWORD_LENGTH=${min_password_length:-미설정}, "
         config_details="${config_details}PASSWORD_HISTORY_DEPTH=${password_history_depth:-미설정}"
@@ -118,26 +118,37 @@ diagnose() {
 
         # 판정: MIN_PASSWORD_LENGTH >= 8
         # 주: HP-UX는 주(week) 단위로 사용 기간을 관리
-        local minlen_ok=false
-        local max_weeks_ok=false
-        local min_weeks_ok=false
-
-        if [ -n "$min_password_length" ] && [ "$min_password_length" -ge 8 ]; then
-            minlen_ok=true
+        local policy=""
+        if ! policy=$(LC_ALL=C awk '
+                /^[[:space:]]*#/ { next }
+                index($0, "=") {
+                    key=substr($0, 1, index($0, "=") - 1); value=substr($0, index($0, "=") + 1)
+                    sub(/#.*/, "", value); gsub(/[[:space:]]/, "", key); gsub(/[[:space:]]/, "", value); v[key]=value
+                }
+                function check(key, low, high, required) {
+                    if (!(key in v)) { if (required) bad=1; return }
+                    if (v[key] !~ /^-?[0-9]+$/) unknown=1
+                    else if (v[key]+0 < low || v[key]+0 > high) bad=1
+                }
+                END {
+                    check("MIN_PASSWORD_LENGTH", 8, 99999, 1)
+                    check("PASSWORD_MIN_DIGIT_CHARS", 1, 99999, 1)
+                    check("PASSWORD_MIN_SPECIAL_CHARS", 1, 99999, 1)
+                    upper="PASSWORD_MIN_UPPER_CASE_CHARS"; lower="PASSWORD_MIN_LOWER_CASE_CHARS"
+                    if ((upper in v && v[upper] !~ /^[0-9]+$/) || (lower in v && v[lower] !~ /^[0-9]+$/)) unknown=1
+                    else if (v[upper] + v[lower] < 1) bad=1
+                    check("PASSWORD_HISTORY_DEPTH", 4, 99999, 0)
+                    check("HISTORY", 4, 99999, 0)
+                    check("PASSWORD_MAXDAYS", 1, 90, !("PASSWORD_MAX_WEEKS" in v))
+                    check("PASSWORD_MAX_WEEKS", 1, 13, 0)
+                    check("PASSWORD_MINDAYS", 1, 99999, !("PASSWORD_MIN_WEEKS" in v))
+                    check("PASSWORD_MIN_WEEKS", 1, 99999, 0)
+                    print (bad ? "bad" : (unknown ? "unknown" : "ok"))
+                }
+            ' "$security_file" 2>/dev/null); then
+            policy=unknown
         fi
-
-        # 90일 = 약 12.86주, 1일 = 약 0.14주
-        # HP-UX에서는 주 단위이므로 13주 이하, 1주 이상으로 판정
-        if [ -n "$password_max_weeks" ] && [ "$password_max_weeks" -le 13 ]; then
-            max_weeks_ok=true
-        fi
-
-        if [ -n "$password_min_weeks" ] && [ "$password_min_weeks" -ge 1 ]; then
-            min_weeks_ok=true
-        fi
-
-        # 모든 조건 충족 시 양호
-        if [ "$minlen_ok" = true ] && [ "$max_weeks_ok" = true ] && [ "$min_weeks_ok" = true ]; then
+        if [ "$policy" = ok ]; then
             complexity_ok=true
             age_ok=true
         fi
@@ -155,7 +166,8 @@ diagnose() {
         is_secure=true
     fi
 
-    if [ "$found_pam_module" = false ]; then
+    # PAM 설정 파일이 없으면 /etc/default/security 값으로 판정한다.
+    if [ "$found_pam_module" = false ] && { [ -e "$pam_file" ] || [ ! -f "$security_file" ]; }; then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="비밀번호 복잡성 정책 미설정 (PAM 모듈 없음)"
@@ -170,6 +182,12 @@ diagnose() {
     fi
 
     # 명령어 실행 결과 결합 (raw output)
+    if [ "${policy:-}" = unknown ] && [ "$diagnosis_result" = "VULNERABLE" ] && { [ "$found_pam_module" = true ] || [ ! -e "$pam_file" ]; }; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="/etc/default/security를 읽지 못했거나 값을 정수로 해석할 수 없습니다. 설정을 직접 확인하세요."
+    fi
+
     command_result="[HP-UX PAM File: ${active_pam_file:-[not found]}]${newline}${pam_output}${newline}${newline}"
     command_result="${command_result}[/etc/default/security]${newline}${security_output}"
 

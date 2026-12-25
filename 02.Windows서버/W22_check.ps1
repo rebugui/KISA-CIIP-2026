@@ -36,7 +36,7 @@ if (-not (Test-RunallMode)) {
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "IIS FTP 홈 디렉터리의 설정과 접근 권한을 확인할 수 없습니다."
-$commandExecuted = "Get-Website; Get-Acl -LiteralPath (local IIS FTP roots)"
+$commandExecuted = "Get-Website; Get-Acl -LiteralPath (local IIS FTP roots); ApplicationHost.config system.ftpServer/security/authorization"
 $commandOutput = ""
 
 try {
@@ -74,9 +74,42 @@ try {
         $status = "취약"
         $summary = "FTP 홈 디렉터리 ACL에 Everyone 허용 권한이 있습니다."
     } elseif ($checked -gt 0 -and $unreadable -eq 0) {
+        # FTP 권한 부여 규칙의 모든 사용자/익명 허용은 담당자 확인
+        $broad = @()
+        $manager = $null
+        try {
+            Add-Type -Path (Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll') -ErrorAction Stop
+            $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
+            $config = $manager.GetApplicationHostConfiguration()
+            $names = @($ftpSites | ForEach-Object { [string]$_.Name })
+            $scopes = @($names)
+            foreach ($path in $config.GetLocationPaths()) {
+                if ($path -and $path.Contains('/') -and ($path.Split('/')[0] -in $names)) { $scopes += $path }
+            }
+            foreach ($scope in ($scopes | Sort-Object -Unique)) {
+                $section = $config.GetSection('system.ftpServer/security/authorization', $scope)
+                foreach ($rule in $section.GetCollection()) {
+                    if ([string]$rule['accessType'] -in @('1', 'Deny')) { continue }
+                    $users = @(([string]$rule['users']).Split(',') | ForEach-Object { $_.Trim() })
+                    $roles = @(([string]$rule['roles']).Split(',') | ForEach-Object { $_.Trim() })
+                    if ($users -contains '*' -or $users -contains '?' -or $roles -contains 'Everyone') {
+                        $broad += "$scope(users=$($rule['users']), roles=$($rule['roles']), permissions=$($rule['permissions']))"
+                    }
+                }
+            }
+        } catch {
+            $broad += "권한 부여 규칙 조회 실패: $_"
+        } finally {
+            if ($null -ne $manager) { $manager.Dispose() }
+        }
+        if ($broad.Count) {
+            $commandOutput += "; 확인 필요한 FTP 권한 부여: $($broad -join ', ')"
+            $summary = "FTP 권한 부여 규칙의 모든 사용자·익명 허용 여부를 확인하십시오."
+        } else {
         $finalResult = "GOOD"
         $status = "양호"
         $summary = "확인한 IIS FTP 홈 디렉터리 ACL에 Everyone 허용 권한이 없습니다."
+        }
     }
 } catch {
     $commandOutput = "IIS 사이트 구성을 조회할 수 없습니다."

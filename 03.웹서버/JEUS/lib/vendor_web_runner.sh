@@ -90,6 +90,12 @@ for id in "${items[@]}"; do
             fi
             printf '%s %s ' "$id" "$verdict" >> "$workspace/summary"
             cat "$workspace/detail" >> "$workspace/summary"
+            # The text summary omits evidence; keep its scope and service state notes.
+            awk -v id="$id" '
+                /"command_result"/ && match($0, /점검 범위:[^"\\]*/) { print id " " substr($0, RSTART, RLENGTH) }
+                /^[[:space:]]*"service_state": "/ {
+                    sub(/^[[:space:]]*"service_state": "/, ""); sub(/",?$/, ""); print id " 서비스 상태: " $0
+                }' "$workspace/output" >> "$workspace/summary"
         else
             case "$?" in
                 2) reason="wrong or missing item_id" ;;

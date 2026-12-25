@@ -49,61 +49,72 @@ diagnose() {
     local raw_output=""
     
     # GID Threshold (Solaris standard user often starts at 100)
-    local GID_MIN=100
 
     # 1. Collect Used GIDs from passwd
     local used_gids
-    used_gids=$(cut -d: -f4 /etc/passwd | sort -u)
+    local read_failed=false
+    if [ ! -r /etc/passwd ] || [ ! -r /etc/group ]; then
+        read_failed=true
+    fi
+    used_gids=$(cut -d: -f4 /etc/passwd 2>/dev/null | sort -u || true)
+    local account_names
+    account_names=$(cut -d: -f1 /etc/passwd 2>/dev/null || true)
 
     # 2. Check each group in /etc/group
-    if [ -f "/etc/group" ]; then
-        while IFS=: read -r group_name group_pass group_gid group_members; do
-            # Skip system groups usually
-            if [[ "$group_gid" -lt "$GID_MIN" ]]; then
-                continue
-            fi
-            
-            # Check if GID is in used_gids
-            local is_primary=false
-            if echo "$used_gids" | grep -q "^${group_gid}$"; then
-                is_primary=true
+    if [ "$read_failed" = false ]; then
+        while IFS=: read -r group_name group_pass group_gid group_members || [[ -n "$group_name" ]]; do
+            case "$group_name" in ''|\#*|+*|-*) continue ;; esac
+
+            local note=""
+            if [[ ! "$group_gid" =~ ^[0-9]+$ ]]; then
+                note="GID 형식 오류"
+            elif ! echo "$used_gids" | grep -q "^${group_gid}$"; then
+                note="기본 그룹으로 쓰는 계정 없음"
+                if [ -n "$group_members" ]; then
+                    local member missing=""
+                    local -a member_list=()
+                    IFS=',' read -r -a member_list <<< "$group_members"
+                    for member in ${member_list[@]+"${member_list[@]}"}; do
+                        echo "$account_names" | grep -qxF -- "$member" || missing="${missing}${member} "
+                    done
+                    [ -z "$missing" ] || note="${note}, /etc/passwd에 없는 구성원: ${missing% }"
+                else
+                    note="${note}, 구성원 없음"
+                fi
             fi
 
-            # Check if group has members in /etc/group (4th field not empty)
-            local has_members=false
-            if [ -n "$group_members" ]; then
-                has_members=true
-            fi
-
-            # Only report if NOT primary AND NO members
-            if [ "$is_primary" = false ] && [ "$has_members" = false ]; then
+            if [ -n "$note" ]; then
                 orphan_groups="${orphan_groups}${group_name}(${group_gid}), "
-                raw_output="${raw_output}${group_name}:${group_pass}:${group_gid}:${group_members}${newline}"
+                raw_output="${raw_output}${group_name}:${group_pass}:${group_gid}:${group_members} (${note})${newline}"
                 ((orphan_count++)) || true
             fi
         done < /etc/group
     fi
 
-    if [ -n "$raw_output" ]; then
-        command_result="[Orphan Groups (GID >= $GID_MIN, No Members, Not Primary)]${newline}${raw_output}"
+    if [ "$read_failed" = true ]; then
+        command_result="/etc/passwd 또는 /etc/group 조회 불가"
+    elif [ -n "$raw_output" ]; then
+        command_result="[확인 대상 그룹]${newline}${raw_output}"
     else
-        command_result="[Orphan Groups]${newline}No orphan groups found (GID >= $GID_MIN)."
+        command_result="모든 그룹이 /etc/passwd 계정의 기본 그룹으로 사용됨"
     fi
-    
-    command_executed="awk -F: '\$3 >= $GID_MIN {print}' /etc/group"
 
-    # 최종 판정
-    if [ "$orphan_count" -gt 0 ]; then
-        diagnosis_result="VULNERABLE"
-        status="취약"
-        inspection_summary="계정이 존재하지 않는 GID(불필요한 그룹)가 ${orphan_count}개 존재합니다: ${orphan_groups%, }"
+    command_executed="/etc/group의 각 GID를 /etc/passwd 기본 GID·계정명과 비교"
+
+    if [ "$read_failed" = true ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="/etc/passwd 또는 /etc/group을 읽을 수 없어 확인하지 못함"
+    elif [ "$orphan_count" -gt 0 ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="관리자 검토가 필요한 그룹 ${orphan_count}개: ${orphan_groups%, }"
     else
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="계정이 존재하지 않는 GID(불필요한 그룹)가 존재하지 않음"
     fi
 
-    # 결과 저장
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

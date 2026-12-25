@@ -43,22 +43,29 @@ diagnose() {
     local command_result="" command_executed="NIS 데몬과 systemd 상태, NSS 및 yp.conf 조회"
     local active=0 enabled=0 nisplus=0 nss="" yp_config=0 process_file process_name svc
 
+    local state_rc=0 state_unknown=0
     for svc in ypbind.service ypserv.service yppasswdd.service ypxfrd.service; do
-        if systemctl is-active --quiet "$svc" 2>/dev/null; then active=1; fi
+        state_rc=0
+        systemctl is-active --quiet "$svc" 2>/dev/null || state_rc=$?
+        case "$state_rc" in
+            0) active=1 ;;
+            3|4|127) ;;
+            *) if [[ ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then state_unknown=1; fi ;;
+        esac
         if systemctl is-enabled --quiet "$svc" 2>/dev/null; then enabled=1; fi
     done
     if [[ -r /proc/self/comm ]]; then
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null; then
                 case "$process_name" in
-                    ypbind|ypserv|rpc.yppasswdd|rpc.ypxfrd|ypxfrd) active=1 ;;
+                    ypbind|ypserv|rpc.yppasswdd|rpc.ypxfrd|ypxfrd|rpc.ypupdated|ypupdated) active=1 ;;
                     rpc.nisd|nisd) nisplus=1 ;;
                 esac
             fi
         done
     fi
     nss="$(awk '
-        { sub(/#.*/, ""); sub(/^[^:]*:/, "") }
+        { sub(/#.*/, ""); if ($1 == "netgroup:") next; sub(/^[^:]*:/, "") }
         { for (i=1; i<=NF; i++) if ($i == "nis") sources++ }
         END { print sources+0 }
     ' /etc/nsswitch.conf 2>/dev/null)" || nss=""
@@ -74,7 +81,7 @@ diagnose() {
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="NIS 데몬이 실행 중입니다."
-    elif [[ -r /proc/self/comm && "$nss" == 0 && "$yp_config" == 0 && "$enabled" == 0 ]]; then
+    elif [[ "$state_unknown" == 0 && -r /proc/self/comm && "$nss" == 0 && "$yp_config" == 0 && "$enabled" == 0 ]]; then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="확인한 범위에서 NIS 실행 또는 활성 설정을 찾지 못했습니다."
