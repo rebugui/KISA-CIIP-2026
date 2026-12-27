@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-04
@@ -151,6 +151,53 @@ diagnose() {
             inspection_summary="/etc/security/passwd의 저장 값이 암호화 해시 형식이 아닌 계정: ${stored#*|}"
         fi
         command_executed+="; awk (password 값 형식) /etc/security/passwd"
+    fi
+
+    # !는 보호 저장소 참조 표식이다. 동일 이름이 없으면 다른 인증명/외부 인증일 수도
+    # 있으므로 평문 또는 로그인 허용으로 단정하지 않고 수집 범위를 남긴다.
+    if [[ "$diagnosis_result" == GOOD && -e "$shadow_file" ]]; then
+        local storage_scope="" protected_count=0 unresolved_count=0
+        if [[ -r "$passwd_file" && -r "$shadow_file" ]] &&
+           storage_scope=$(LC_ALL=C awk '
+               FILENAME == ARGV[1] {
+                   count=split($0, fields, ":")
+                   if (count == 7 && fields[1] !~ /^[#+-]/ && fields[1] != "" && fields[2] == "!")
+                       required["account:" fields[1]]=1
+                   next
+               }
+               /^[[:space:]]*([#*]|$)/ { next }
+               {
+                   line=$0
+                   sub(/^[[:space:]]*/, "", line)
+                   sub(/[[:space:]]*$/, "", line)
+                   if (line ~ /^[^[:space:]:]+:$/) {
+                       sub(/:$/, "", line)
+                       stanzas["account:" line]=1
+                   }
+               }
+               END {
+                   for (name in required) {
+                       total++
+                       if (!(name in stanzas)) missing++
+                   }
+                   printf "%d:%d", total, missing
+               }
+           ' "$passwd_file" "$shadow_file" 2>/dev/null) &&
+           [[ "$storage_scope" =~ ^([0-9]+):([0-9]+)$ ]]; then
+            protected_count="${BASH_REMATCH[1]}" unresolved_count="${BASH_REMATCH[2]}"
+            command_result+="${newline}보호 표식(!) 계정 ${protected_count}개, 같은 이름의 저장소 stanza 미확인 ${unresolved_count}개"
+            if (( unresolved_count > 0 )); then
+                diagnosis_result="MANUAL"
+                status="수동진단"
+                inspection_summary="일부 보호 표식 계정의 저장소 범위를 확인하지 못했습니다. 다른 인증명 매핑·외부 인증 여부와 실제 보호 저장값을 확인하세요."
+            fi
+        elif [[ -e "$shadow_file" ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="계정 보호 표식과 비밀번호 저장소의 대응 범위를 조회하지 못했습니다."
+            command_result+="${newline}계정·저장소 대응 범위 조회 실패"
+        fi
+        command_executed+="; awk (보호 표식 계정과 저장소 stanza 범위 대조)"
     fi
 
     save_dual_result \
