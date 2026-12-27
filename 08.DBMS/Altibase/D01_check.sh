@@ -1,12 +1,12 @@
 #!/bin/bash
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # @Severity: 상
 # KISA CIIP 2026 | Altibase | D-01 | 기본 계정의 비밀번호, 정책 등을 변경하여 사용
 # D01_check.sh --print-sql과 설치 기본 계정 목록 및 비밀번호 변경 기록을 대조합니다.
 # CIIP:D01:COUNT:<행 수>:END 뒤에 CIIP:D01:<상태>:<계정명>:END를 기록합니다.
-# 영구 잠금은 LOCKED, 초기 비밀번호 변경 확인은 CHANGED, 잠기지 않은 초기
-# 비밀번호 사용 확인은 UNCHANGED, 증적 부족 또는 일시 잠금은 UNKNOWN입니다.
-# 계정별 한 행을 사용하고 모든 설치 기본 계정과 SYS를 포함합니다.
+# LOCKED/CHANGED/UNCHANGED/UNKNOWN은 제출자가 분류한 담당자 진술입니다.
+# 아래 원본 조회 SQL은 이 상태 토큰을 생성하지 않으므로 자동 판정 근거로 쓰지 않습니다.
+# 계정별 한 행을 사용하고 모든 설치 기본 계정과 SYSTEM_를 포함합니다.
 
 set -euo pipefail
 
@@ -28,7 +28,7 @@ fi
 source "$SCRIPT_DIR/lib/altibase.sh" || exit 1
 
 
-# Evaluate reviewed lock and password-rotation evidence for installed default accounts.
+# Record account statements separately from unverified native catalog facts.
 
 diagnose_dbms_default_accounts() {
     local snapshot="$1" required_account="${2:-SYS}" counts total unchanged unknown missing
@@ -63,22 +63,36 @@ diagnose_dbms_default_accounts() {
             }
         ' < "$snapshot")"; then
             read -r total unchanged unknown missing <<< "$counts"
-            evidence="기본 계정 ${total}개, 초기 비밀번호 유지 ${unchanged}개, 확인 필요 ${unknown}개"
-            if (( unchanged )); then
-                result="VULNERABLE"
-                status="취약"
-                summary="잠기지 않은 기본 계정이 초기 비밀번호를 계속 사용합니다."
-            elif (( missing )); then
-                summary="기본 관리자 계정 ${required_account}의 상태와 초기 비밀번호 변경 이력을 추가 확인하세요."
-            elif (( ! unknown )); then
-                result="GOOD"
-                status="양호"
-                summary="확인한 모든 기본 계정이 잠겨 있거나 초기 비밀번호가 변경되었습니다."
+            evidence="담당자 진술 형식 확인: 계정 ${total}개, UNCHANGED ${unchanged}개, UNKNOWN ${unknown}개. 행 수 일치는 원본 카탈로그 검증을 의미하지 않습니다."
+            if (( missing )); then
+                summary="기본 관리자 계정 ${required_account}에 대한 진술과 원본 조회 자료를 추가 확인하세요."
             fi
         else
-            summary="전체 기본 계정의 행 수와 SYS 포함 여부 및 증적 형식을 확인하세요."
+            summary="전체 기본 계정의 행 수와 ${required_account} 포함 여부 및 증적 형식을 확인하세요."
         fi
     fi
+
+    if [[ -f "$snapshot" && -r "$snapshot" ]]; then
+        local statements
+        if statements=$(LC_ALL=C awk -F ':' -v bom=$'\xef\xbb\xbf' '
+            FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
+            { sub(/\r$/, ""); sub(/^[[:blank:]]+/, ""); sub(/[[:blank:]]+$/, "") }
+            $1 == "CIIP" && $2 == "D01" && NF == 5 && $5 == "END" &&
+            $3 ~ /^(LOCKED|CHANGED|UNCHANGED|UNKNOWN)$/ &&
+            $4 ~ /[^[:space:]]/ && $4 !~ /[[:cntrl:]]/ {
+                print "담당자 진술: 계정=" $4 ", 상태=" $3
+            }
+        ' < "$snapshot"); then
+            if [[ -n "$statements" ]]; then
+                [[ -n "$evidence" ]] || evidence="담당자 진술의 전체 형식·건수 검증 미완료."
+                evidence+=$'\n'"$statements"
+            fi
+        else
+            evidence+="${evidence:+$'\n'}담당자 진술 파일 읽기 실패; 일부 출력은 완전한 진술로 사용하지 않았습니다. 파일 접근과 원본 자료를 다시 확인하세요."
+        fi
+    fi
+    evidence+="${evidence:+$'\n'}원본 카탈로그 검증 미완료: LOCKED를 포함한 제출 상태는 담당자 진술입니다. 후속 확인: 대상 인스턴스의 계정별 ACCOUNT_STATUS 원본과 영구·일시 잠금 구분, 설치 기본 계정 목록, 비밀번호 변경 작업·승인 기록을 대조하세요. 실제 비밀번호는 기록하지 마세요."
+    summary+=" 제출된 상태는 담당자 진술이며 원본 카탈로그·변경 기록을 후속 대조해야 합니다."
 
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "default account status and rotation evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
