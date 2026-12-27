@@ -10,7 +10,7 @@
 # @Platform    : AIX
 # @Severity    : 하
 # @Title       : 불필요한 계정 제거
-# @Description : 불필요한 기본 계정 및 장기 미사용 계정(90일 이상) 존재 여부 점검
+# @Description : 로컬 계정 승인 목록 및 보존된 로그인 기록 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
 
@@ -19,6 +19,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 source "${SCRIPT_DIR}/lib/account_sources.sh"
+source "${SCRIPT_DIR}/lib/bounded_check.sh"
 
 ITEM_ID="U-07"
 ITEM_NAME="불필요한 계정 제거"
@@ -46,23 +47,49 @@ diagnose() {
         checkable_accounts=$(awk -F: '$3 >= 1000 && $7 !~ /nologin|false/ {print $1}' /etc/passwd 2>/dev/null || echo "")
     fi
     
-    local recent_login_accounts=""
-    local inactive_threshold_days=90
-    
+    # AIX last는 GNU -s 상대일자를 지원하지 않는다. 보존된 기록의 한정 범위를 수집한다.
+    local recent_login_accounts="" last_output="" last_state=missing last_counts="" last_records=0
     if command -v last >/dev/null 2>&1; then
-        recent_login_accounts=$(last -s "-${inactive_threshold_days}d" 2>/dev/null | awk 'NR>1 && $1 !~ /^(reboot|shutdown|wtmp)$/ {print $1}' | sort -u || echo "")
+        if last_output=$(LC_ALL=C ciip_bounded_check 10 last -X -n 1000 2>/dev/null); then
+            last_counts=$(awk '
+                NF == 0 || $1 ~ /^(reboot|shutdown|wtmp|date)$/ || $1 ~ /\/wtmp$/ { next }
+                $1 == "USER" && $2 ~ /^(TTY|LINE)$/ { next }
+                {
+                    valid=0
+                    for (i=2; i<NF; i++)
+                        if ($i ~ /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)$/ && $(i+1) ~ /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/) valid=1
+                    if (valid && NF >= 5) records++
+                    else unknown++
+                }
+                END { print records+0, unknown+0 }
+            ' <<< "$last_output")
+            local last_unknown=0
+            read -r last_records last_unknown <<< "$last_counts"
+            if (( last_unknown > 0 )); then
+                last_state=unparsed
+            else
+                last_state=complete
+                recent_login_accounts=$(awk '
+                    NF == 0 || $1 ~ /^(reboot|shutdown|wtmp|date)$/ || $1 ~ /\/wtmp$/ { next }
+                    $1 == "USER" && $2 ~ /^(TTY|LINE)$/ { next }
+                    { print $1 }
+                ' <<< "$last_output" | sort -u)
+            fi
+        else
+            last_state=failed
+        fi
     fi
-    
-    if [ -n "$checkable_accounts" ]; then
+
+    if [[ "$last_state" == complete && -n "$checkable_accounts" ]]; then
         while IFS= read -r account; do
             [ -z "$account" ] && continue
-            if [ -z "$recent_login_accounts" ] || ! echo "$recent_login_accounts" | grep -qw "^${account}$"; then
+            if ! grep -Fx -- "$account" <<< "$recent_login_accounts" >/dev/null 2>&1; then
                 unused_accounts="${unused_accounts}${account} "
                 is_vulnerable=true
             fi
         done <<< "$checkable_accounts"
     fi
-    
+
     local passwd_check_output=""
     local last_check_output=""
     
@@ -73,28 +100,28 @@ diagnose() {
         passwd_check_output="${passwd_check_output}${newline}없음"
     fi
     
-    if command -v last >/dev/null 2>&1; then
-        last_check_output="최근 90일 내 로그인 계정:"
-        if [ -n "$recent_login_accounts" ]; then
-            last_check_output="${last_check_output}${newline}$(echo "$recent_login_accounts" | tr '\n' ' ')"
-        else
-            last_check_output="${last_check_output}${newline}없음"
-        fi
-    else
-        last_check_output="last 명령어 없음"
-    fi
-    
-    command_result="[Check 1: /etc/passwd 필터링]${newline}${passwd_check_output}${newline}${newline}[Check 2: last -s -90d (AIX)]${newline}${last_check_output}"
-    command_executed="awk -F: '\$3 >= 1000 && \$7 !~ /nologin|false/ {print \$1}' /etc/passwd; last -s -90d"
+    case "$last_state" in
+        complete)
+            last_check_output="수집 범위의 로그인 기록 ${last_records}건; 계정: ${recent_login_accounts:-없음}"
+            ;;
+        failed) last_check_output="last 조회 실패 또는 제한 시간 초과; 로그인 기록 건수 미확인" ;;
+        unparsed) last_check_output="last 출력 해석 불가; 로그인 기록 건수 미확인" ;;
+        *) last_check_output="last 명령어 없음; 로그인 기록 건수 미확인" ;;
+    esac
+    last_check_output+="${newline}보존된 wtmp의 최대 1000행 범위이며 보존 기간·전체 로그인 이력은 확인하지 않음"
+    command_result="[Check 1: /etc/passwd 필터링]${newline}${passwd_check_output}${newline}${newline}[Check 2: last -X -n 1000 (AIX)]${newline}${last_check_output}"
+    command_executed="awk (/etc/passwd 로그인 가능 계정); last -X -n 1000 (10초 제한)"
 
     # 로그인 기록만으로는 업무상 필요 여부를 확정할 수 없다.
     diagnosis_result="MANUAL"
     status="수동진단"
     if [ ! -r /etc/passwd ]; then
         inspection_summary="/etc/passwd를 읽을 수 없어 계정 목록을 확인하지 못함"
+    elif [[ "$last_state" != complete ]]; then
+        inspection_summary="로그인 기록을 확인하지 못했습니다. 로컬 계정의 업무상 필요 여부와 기록 수집 상태를 확인하세요."
     elif [ "$is_vulnerable" = true ]; then
         unused_accounts=$(echo "$unused_accounts" | tr -s ' ' | sed 's/^ *//;s/ *$//')
-        inspection_summary="최근 로그인 기록이 없는 계정의 업무상 필요 여부 확인 필요: ${unused_accounts}"
+        inspection_summary="수집 범위에서 로그인 기록이 확인되지 않은 계정의 업무상 필요 여부 확인 필요: ${unused_accounts}"
     else
         inspection_summary="로컬 계정의 업무상 필요 여부를 확인 필요. 점검 대상 필터(UID 1000 이상) 밖의 계정과 외부 저장소 계정은 확인하지 않음"
     fi
