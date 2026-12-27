@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : D-04
@@ -20,7 +20,7 @@ source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 
 
 diagnose_dbms_account_inventory() {
-    local evidence_file="$1" policy_file="$2" counts observed excess public_grants
+    local evidence_file="$1" policy_file="$2" counts observed excess public_grants casing review_roles
     local evidence_id="${5:-${ITEM_ID//-/}}"
     local policy_input="$policy_file" policy_available=1
     local field="ACCOUNT" anchor="SYS" label="계정" allow_empty=0
@@ -102,6 +102,9 @@ diagnose_dbms_account_inventory() {
                     if (policy_available && !(key in approved)) excess++
                 } else if (policy_available && !(key in approved) && (tolower(key) in folded)) {
                     casing++
+                } else if (policy_available && !(key in approved) &&
+                           $0 ~ /[|]ROLE:(serveradmin|setupadmin|processadmin|diskadmin|dbcreator|bulkadmin)$/) {
+                    review_roles++
                 } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
                     excess++
                 }
@@ -115,10 +118,10 @@ diagnose_dbms_account_inventory() {
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0, casing+0
+                print observed+0, excess+0, public_grants+0, casing+0, review_roles+0
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
-            read -r observed excess public_grants casing <<< "$counts"
+            read -r observed excess public_grants casing review_roles <<< "$counts"
             evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
             if (( ! policy_available )); then
                 evidence="확인한 ${label} ${observed}건, 기관 승인 목록 미제공"
@@ -135,9 +138,9 @@ diagnose_dbms_account_inventory() {
                 result="VULNERABLE"
                 status="취약"
                 summary="카탈로그 조회 결과에 승인 목록에 없는 ${label} 기록이 있습니다."
-            elif (( casing )); then
-                evidence+=", 대소문자만 다른 항목 ${casing}건"
-                summary="승인 목록과 대소문자만 다른 이름이 있습니다. 서버 데이터 정렬을 확인해 같은 계정인지 대조하세요."
+            elif (( casing || review_roles )); then
+                evidence+=", 대소문자만 다른 항목 ${casing}건, 추가 검토 고정 서버 역할 ${review_roles}건"
+                summary="승인 목록과 대소문자만 다른 이름 또는 sysadmin 이외의 고정 서버 역할을 확인하세요. 서버 데이터 정렬과 실제 권한 범위를 기관 정책에 대조하세요."
             else
                 result="GOOD"
                 status="양호"
@@ -173,12 +176,14 @@ mssql_item_sql() {
     cat <<'SQL'
 IF IS_SRVROLEMEMBER('sysadmin') = 1 BEGIN
         WITH seeds AS (
-            SELECT m.member_principal_id AS id, CAST('ROLE:sysadmin' AS varchar(32)) AS kind
+            SELECT m.member_principal_id AS id, CAST(CONCAT('ROLE:', r.name) AS nvarchar(160)) AS kind
             FROM sys.server_role_members m
             JOIN sys.server_principals r ON r.principal_id = m.role_principal_id
-            WHERE r.name = 'sysadmin' AND r.type = 'R'
+            WHERE r.type = 'R' AND r.is_fixed_role = 1
+              AND r.name IN ('sysadmin','securityadmin','serveradmin','setupadmin',
+                             'processadmin','diskadmin','dbcreator','bulkadmin')
             UNION
-            SELECT grantee_principal_id, CAST('SYSTEM:CONTROL SERVER' AS varchar(32))
+            SELECT grantee_principal_id, CAST('SYSTEM:CONTROL SERVER' AS nvarchar(160))
             FROM sys.server_permissions
             WHERE class = 100 AND permission_name = 'CONTROL SERVER' AND state IN ('G', 'W')
         ), members AS (

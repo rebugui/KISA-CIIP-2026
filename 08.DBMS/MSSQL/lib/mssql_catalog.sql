@@ -39,12 +39,14 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 -- BEGIN D04
 IF IS_SRVROLEMEMBER('sysadmin') = 1 BEGIN
         WITH seeds AS (
-            SELECT m.member_principal_id AS id, CAST('ROLE:sysadmin' AS varchar(32)) AS kind
+            SELECT m.member_principal_id AS id, CAST(CONCAT('ROLE:', r.name) AS nvarchar(160)) AS kind
             FROM sys.server_role_members m
             JOIN sys.server_principals r ON r.principal_id = m.role_principal_id
-            WHERE r.name = 'sysadmin' AND r.type = 'R'
+            WHERE r.type = 'R' AND r.is_fixed_role = 1
+              AND r.name IN ('sysadmin','securityadmin','serveradmin','setupadmin',
+                             'processadmin','diskadmin','dbcreator','bulkadmin')
             UNION
-            SELECT grantee_principal_id, CAST('SYSTEM:CONTROL SERVER' AS varchar(32))
+            SELECT grantee_principal_id, CAST('SYSTEM:CONTROL SERVER' AS nvarchar(160))
             FROM sys.server_permissions
             WHERE class = 100 AND permission_name = 'CONTROL SERVER' AND state IN ('G', 'W')
         ), members AS (
