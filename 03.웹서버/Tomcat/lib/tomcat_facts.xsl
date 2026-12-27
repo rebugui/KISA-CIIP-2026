@@ -13,7 +13,7 @@
     <xsl:value-of select="namespace-uri(/*)" />
     <xsl:text>&#10;</xsl:text>
     <xsl:choose>
-      <xsl:when test="$mode='users' or $mode='passwords'">
+      <xsl:when test="$mode='users' or $mode='passwords' or $mode='user-candidates'">
         <xsl:for-each select="/*/*[local-name()='group' and namespace-uri()=namespace-uri(/*)]">
           <xsl:text>GROUP</xsl:text>
           <xsl:text>&#9;</xsl:text>
@@ -26,7 +26,10 @@
           <xsl:text>USER</xsl:text>
           <xsl:text>&#9;</xsl:text>
           <xsl:variable name="login" select="translate(string((@username[string(.)] | @name[not(string(../@username))])[1]),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')" />
-          <xsl:value-of select="$login='admin' or $login='tomcat' or $login='root'" />
+          <xsl:choose>
+            <xsl:when test="$mode='user-candidates'"><xsl:value-of select="$login" /></xsl:when>
+            <xsl:otherwise><xsl:value-of select="$login='admin' or $login='tomcat' or $login='root'" /></xsl:otherwise>
+          </xsl:choose>
           <xsl:text>&#9;</xsl:text>
           <xsl:value-of select="boolean(string(@password))" />
           <xsl:text>&#9;</xsl:text>

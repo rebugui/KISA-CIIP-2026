@@ -118,6 +118,7 @@ inspect_tomcat_manager_accounts() {
     local mode=users facts file handler_summary="" arg
     case "${1:-}" in
         --password-inventory) mode=passwords; shift ;;
+        --candidate-inventory) mode=user-candidates; shift ;;
         --handler-inventory) mode=handlers; shift ;;
     esac
     for file in "$@"; do
@@ -131,7 +132,7 @@ inspect_tomcat_manager_accounts() {
     LC_ALL=C awk -F '\t' -v mode="$mode" '
         function is_manager(roles) { return ("," roles ",") ~ /,[ ]*(manager|manager-gui|manager-script|manager-jmx|manager-status|admin|admin-gui|admin-script)[ ]*,/ }
         $1=="GROUP" { groups[$2]=is_manager($3) }
-        $1=="USER" { idx++; roles[idx]=$4; memberships[idx]=$5; default_name[idx]=($2=="true"); absent[idx]=($3!="true") }
+        $1=="USER" { idx++; roles[idx]=$4; memberships[idx]=$5; names[idx]=$2; default_name[idx]=(mode=="user-candidates" ? $2 ~ /^(admin|tomcat|root)$/ : $2=="true"); absent[idx]=($3!="true") }
         $1=="HANDLER" {
             if ($2!="org.apache.catalina.realm.MessageDigestCredentialHandler") unknown++
             else if ($3 ~ /^SHA-(256|384|512)$/) modern++
@@ -143,9 +144,13 @@ inspect_tomcat_manager_accounts() {
             for (i=1;i<=idx;i++) {
                 manager=is_manager(roles[i]); n=split(memberships[i],items,",")
                 for (j=1;j<=n;j++) { name=items[j]; gsub(/^ +| +$/,"",name); if (groups[name]) manager=1 }
-                if (manager) { accounts++; missing+=absent[i]; defaults+=default_name[i] }
+                if (manager) {
+                    accounts++; missing+=absent[i]; defaults+=default_name[i]
+                    if (mode=="user-candidates" && default_name[i])
+                        printf "Candidate name=%s roles=%s groups=%s\n", names[i], roles[i], memberships[i]
+                }
             }
-            if (mode=="users") print defaults+0; else print accounts+0,missing+0
+            if (mode=="users") print defaults+0; else if (mode!="user-candidates") print accounts+0,missing+0
         }
     ' <<< "$handler_summary"
 }

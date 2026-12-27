@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-01
@@ -43,11 +43,12 @@ summary="실제 관리 애플리케이션의 Realm과 계정 파일을 확인하
 evidence=""
 if (( $# <= 1 )) && [[ -n "$account_file" ]] &&
     findings="$(inspect_tomcat_manager_accounts "$account_file" 2>/dev/null)"; then
-    evidence="기본 이름을 사용하는 관리 계정 ${findings}건"
+    evidence="계정 파일: $account_file; 기본 이름을 사용하는 XML 관리 역할 선언 후보 ${findings}건"
     if (( findings )); then
-        result="VULNERABLE"
-        status="취약"
-        summary="Tomcat 관리 역할에 기본 계정명이 지정되어 있습니다."
+        if candidates="$(inspect_tomcat_manager_accounts --candidate-inventory "$account_file" 2>/dev/null)"; then
+            evidence+=$'\n'"$candidates"
+        fi
+        summary="선택한 XML에 기본 이름의 관리 역할 선언 후보가 있습니다. 이 파일과 활성 Realm·실제 관리 앱의 연결은 수집하지 않았습니다. 명시한 파일 경로도 활성 인증 증거는 아니므로 사용 여부를 대조하세요."
     else
         summary="제공된 계정 파일 밖의 관리 Realm과 배포된 관리자 앱을 확인하세요. 현재 XML에서는 기본 관리 계정명을 찾지 못했습니다."
     fi
