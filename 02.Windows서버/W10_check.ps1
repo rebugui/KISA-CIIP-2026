@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-10
@@ -42,6 +42,10 @@ try {
     try {
         $value = (Get-ItemProperty -Path $path -ErrorAction Stop).dontdisplaylastusername
     } catch [System.Management.Automation.ItemNotFoundException] { }
+
+    if ($null -ne $value -and ($value -isnot [int] -or $value -notin @(0, 1))) {
+        throw "정책값이 DWORD 0 또는 1이 아닙니다: 값=[$value], 자료형=$($value.GetType().Name)"
+    }
 
     if ($value -eq 1) {
         $finalResult = "GOOD"
