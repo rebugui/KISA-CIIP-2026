@@ -13,7 +13,8 @@ scan_nginx_config() {
 }
 
 diagnose_nginx_feature() {
-    local directive="$1" review="${2:-}"
+    local directive="$1" review="${2:-}" review_label="$1"
+    [[ "$directive" != proxy_pass ]] || review_label="proxy_pass/grpc_pass"
     local counts enabled disabled partial response command_executed="nginx -T"
     local config_path="${CIIP_NGINX_CONFIG:-}"
     local result="MANUAL" status="수동진단" evidence=""
@@ -63,12 +64,12 @@ diagnose_nginx_feature() {
                 summary="읽어들인 Nginx 구성에 CGI 계열 게이트웨이 전달 설정이 없습니다."
             fi
         elif [[ "$review" == review ]]; then
-            evidence="$directive 지시자 ${enabled}건"
+            evidence="$review_label 지시자 ${enabled}건"
             if (( enabled )); then
-                summary="$directive 지시자가 확인되었습니다. 각 설정이 업무에 필요한지 승인 내역과 대조하세요."
+                summary="$review_label 지시자가 확인되었습니다. 각 설정이 업무에 필요한지 승인 내역과 대조하세요."
             else
                 result="GOOD" status="양호"
-                summary="읽어들인 Nginx 구성에서 $directive 지시자가 발견되지 않았습니다."
+                summary="읽어들인 Nginx 구성에서 $review_label 지시자가 발견되지 않았습니다."
             fi
         elif (( enabled )); then
             result="VULNERABLE" status="취약"

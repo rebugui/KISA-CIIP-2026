@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-45
@@ -35,54 +35,43 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check antivirus software installation
 try {
-    $avProducts = Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct' -ErrorAction SilentlyContinue -ErrorVariable avQueryError
+    $avQueryError = @()
+    $avProducts = @(Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct' -ErrorAction SilentlyContinue -ErrorVariable avQueryError)
     $detectionDetails = @()
-
-    if ($avProducts) {
-        foreach ($av in $avProducts) {
-            $detectionDetails += "WMI AntiVirusProduct: $($av.displayName)"
-        }
-
+    $registrations = @($avProducts | Where-Object {
+        $null -ne $_ -and $_.displayName -is [string] -and ![string]::IsNullOrWhiteSpace($_.displayName)
+    })
+    foreach ($av in $registrations) {
+        $detectionDetails += "WMI AntiVirusProduct 등록: $($av.displayName)"
+    }
+    if ($registrations.Count -gt 0 -and $registrations.Count -eq $avProducts.Count -and !$avQueryError) {
         $finalResult = "GOOD"
-        $summary = "바이러스 백신 프로그램이 설치됨"
+        $summary = "SecurityCenter2에 바이러스 백신 제품 등록이 확인됨 (실행·최신 상태는 별도 확인)"
         $status = "양호"
-        $commandOutput = $detectionDetails -join "`n"
     } else {
-        # Check for antivirus-related services
-        $avServices = Get-Service | Where-Object {
+        if ($avQueryError) {
+            $detectionDetails += "SecurityCenter2 조회 실패: $($avQueryError[0])"
+        } elseif ($avProducts.Count -eq 0) {
+            $detectionDetails += "SecurityCenter2 백신 등록 0개; 전체 제품의 설치 부재로 확정하지 않음"
+        }
+        if ($registrations.Count -ne $avProducts.Count) {
+            $detectionDetails += "백신 등록 행의 제품명 또는 반환 형식 미확정"
+        }
+        # Service names are inventory candidates, not proof of product installation.
+        $avServices = @(Get-Service -ErrorAction Stop | Where-Object {
             $_.Name -like '*anti*' -or
             $_.Name -like '*virus*' -or
             $_.DisplayName -like '*anti*' -or
             $_.DisplayName -like '*virus*'
-        } -ErrorAction SilentlyContinue
-
-        if ($avServices) {
-            foreach ($svc in $avServices) {
-                $detectionDetails += "Service: $($svc.Name) - $($svc.DisplayName)"
-            }
-
-            if ($avServices | Where-Object { "$($_.Name) $($_.DisplayName)" -match 'anti[- ]?virus|anti[- ]?malware|virusscan|antivir' }) {
-                $finalResult = "GOOD"
-                $summary = "바이러스 백신 프로그램이 설치됨 (서비스 감지)"
-                $status = "양호"
-            } else {
-                $finalResult = "MANUAL"
-                $summary = "이름 일부만 일치하는 서비스가 있어 백신인지 확인 필요"
-                $status = "수동진단"
-            }
-            $commandOutput = $detectionDetails -join "`n"
-        } elseif ($avQueryError) {
-            $finalResult = "MANUAL"
-            $summary = "백신 등록 정보를 조회할 수 없어 설치 여부 확인 필요"
-            $status = "수동진단"
-            $commandOutput = "SecurityCenter2 조회 실패: $($avQueryError[0])"
-        } else {
-            $finalResult = "VULNERABLE"
-            $summary = "바이러스 백신 프로그램이 설치되어 있지 않음"
-            $status = "취약"
-            $commandOutput = "백신 프로그램을 찾을 수 없음 (WMI 및 서비스 검색)"
+        })
+        foreach ($svc in $avServices) {
+            $detectionDetails += "백신 후보 서비스: $($svc.Name) - $($svc.DisplayName) (상태=$($svc.Status))"
         }
+        $finalResult = "MANUAL"
+        $summary = "백신 설치를 확정할 수 없어 제품 공급자의 설치·등록 증적을 대조해야 합니다. 서비스 이름이나 중지 상태만으로 설치·미설치를 확정하지 않습니다."
+        $status = "수동진단"
     }
+    $commandOutput = $detectionDetails -join "`n"
 
     $commandExecuted = "Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct'; Get-Service | Where-Object { `$_.Name -like '*anti*' -or `$_.Name -like '*virus*' }"
 

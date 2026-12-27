@@ -122,7 +122,7 @@ function statement(boundary,    name,value,i,key,active) {
         } else if (scope=="auth_basic") {
             if (name=="auth_basic") { if (n==2 && words[2]=="off") disabled++; else enabled++ }
             if (name=="auth_basic_user_file") partial++
-        } else if (name==scope || (scope=="cgi_gateway" && name ~ /^(fastcgi_pass|scgi_pass|uwsgi_pass|cgi_pass)$/)) {
+        } else if (name==scope || (scope=="proxy_pass" && name=="grpc_pass") || (scope=="cgi_gateway" && name ~ /^(fastcgi_pass|scgi_pass|uwsgi_pass|cgi_pass)$/)) {
             if (scope=="disable_symlinks") {
                 if ((n==2 && words[2]=="off") || words[2]=="if_not_owner") enabled++
                 else if (n==2 && words[2]=="on") { disabled++; if (depth==1 && block[1]=="http") global_on=1 }
