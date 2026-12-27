@@ -185,21 +185,46 @@ web_log_other_targets() {
     return 1
 }
 
-# 0 when the document root has a proxying .htaccess that the include list cannot show.
-apache_htaccess_proxy() {
-    local pattern="$1" files file root
+# 0 when per-directory proxy rules exist, or their tree cannot be inspected safely.
+# Detection is a review request: AllowOverride and business need remain separate.
+apache_htaccess_proxy() (
+    local pattern="$1" files file root snapshot bytes count=0 started=$SECONDS result
     local -a list=()
     if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
     while IFS= read -r file; do [[ -z "$file" ]] || list+=("$file"); done <<< "$files"
     (( ${#list[@]} )) || return 0
+    source "$SCRIPT_DIR/lib/bounded_check.sh" || return 0
+    snapshot=$(mktemp) || return 0
+    trap 'rm -f -- "$snapshot"' EXIT
     while IFS= read -r root; do
-        root="${root#\"}"; root="${root%%\"*}"
-        [[ "$root" == /* ]] || continue
-        [[ ! -d "$root" || -x "$root" ]] || return 0
-        file="$root/.htaccess"
-        [[ -e "$file" ]] || continue
-        [[ -f "$file" && -r "$file" ]] || return 0
-        awk -v pattern="$pattern" 'tolower($0) ~ pattern { found=1 } END { exit !found }' "$file" && return 0
+        if [[ "$root" == \"* ]]; then
+            root="${root#\"}"; root="${root%%\"*}"
+        else
+            root="${root%%[[:blank:]]*}"
+        fi
+        [[ "$root" == /* && ! -L "$root" && -d "$root" && -r "$root" && -x "$root" ]] || return 0
+        # Never follow links outside the selected tree. A link or failed traversal needs review.
+        ciip_bounded_check 5 find "$root" \( -type l -o -name .htaccess \) -print0 > "$snapshot" 2>/dev/null || return 0
+        bytes=$(wc -c < "$snapshot") || return 0
+        (( bytes <= 1048576 )) || return 0
+        while IFS= read -r -d '' file; do
+            count=$((count+1))
+            (( count <= 256 && SECONDS - started <= 10 )) || return 0
+            [[ ! -L "$file" && -f "$file" && -r "$file" ]] || return 0
+            bytes=$(wc -c < "$file") || return 0
+            (( bytes <= 1048576 )) || return 0
+            # The same line-continuation rule used for main Apache configuration.
+            if awk -v pattern="$pattern" '
+                { line=pending $0; pending="" }
+                line ~ /(^|[^\\])\\$/ { pending=substr(line,1,length(line)-1); next }
+                tolower(line) ~ pattern { found=1 }
+                END { if (pending != "" && tolower(pending) ~ pattern) found=1; exit !found }
+            ' "$file"; then return 0
+            else
+                result=$?
+                (( result == 1 )) || return 0
+            fi
+        done < "$snapshot"
     done < <(awk 'tolower($1)=="documentroot" { line=$0; sub(/^[[:blank:]]*[^[:blank:]]+[[:blank:]]+/,"",line); print line }' "${list[@]}")
     return 1
-}
+)

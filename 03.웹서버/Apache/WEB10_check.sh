@@ -52,7 +52,7 @@ diagnose() {
     fi
     if [[ "$result" == GOOD ]] && apache_htaccess_proxy "$proxy_pattern"; then
         result="MANUAL" status="수동진단"
-        summary="문서 루트 .htaccess의 프록시 규칙과 AllowOverride 적용 여부를 확인하세요."
+        summary="문서 루트와 하위 경로의 .htaccess 프록시 규칙, 읽지 못한 경로 및 AllowOverride 적용 여부를 확인하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "Apache DUMP_INCLUDES and proxy directive inventory" "$GUIDELINE_PURPOSE" \
