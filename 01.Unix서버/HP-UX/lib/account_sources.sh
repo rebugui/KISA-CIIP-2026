@@ -88,7 +88,10 @@ ciip_getent() {
     if command -v timeout >/dev/null 2>&1; then
         LC_ALL=C timeout 30 getent "$1" 2>/dev/null
     else
-        LC_ALL=C getent "$1" 2>/dev/null
+        # Native Unix installations may not provide GNU timeout. Bound NSS
+        # lookup there too; keep partial rows and a nonzero status on failure.
+        source "${BASH_SOURCE[0]%/*}/bounded_check.sh" || return 1
+        LC_ALL=C ciip_bounded_check 30 getent "$1" 2>/dev/null
     fi
 }
 
