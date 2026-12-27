@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-20
@@ -27,8 +27,8 @@ GUIDELINE_CRITERIA_GOOD="SSL/TLS 설정이 활성화되어 있는 경우"
 GUIDELINE_CRITERIA_BAD="SSL/TLS 설정이 비활성화되어 있는 경우"
 GUIDELINE_REMEDIATION="웹 서비스 내 SSL/TLS 활성화 설정"
 
-summary="KISA 가이드의 점검 대상은 Apache, Nginx, IIS, WebtoB입니다. Tomcat는 해당 항목의 적용 대상이 아닙니다."
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" "$summary" "" "KISA 가이드 적용 대상" \
+summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 실제 서비스 경로의 TLS 연결과 인증서 검증, Connector 및 프록시 구성을 확인하세요. 앞단 프록시에서 TLS를 종료하는 구성과 Tomcat 직접 TLS 구성을 구분해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "" "자동 수집 미수행: 기능·설정 확인 필요" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

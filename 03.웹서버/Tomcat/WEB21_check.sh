@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-21
@@ -27,8 +27,8 @@ GUIDELINE_CRITERIA_GOOD="HTTP 접근 시 HTTPSRedirection이 활성화된 경우
 GUIDELINE_CRITERIA_BAD="HTTP 접근 시 HTTPSRedirection이 비활성화된 경우"
 GUIDELINE_REMEDIATION="HTTP Redirection 활성화 설정"
 
-summary="KISA 가이드의 점검 대상은 Apache, Nginx, IIS, WebtoB입니다. Tomcat는 해당 항목의 적용 대상이 아닙니다."
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" "$summary" "" "KISA 가이드 적용 대상" \
+summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. HTTP 요청이 실제로 HTTPS로 전환되는지 경로별로 확인하세요. redirectPort 값만으로 전환을 보장할 수 없으며 보안 제약과 앞단 프록시 설정을 함께 확인해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "" "자동 수집 미수행: 기능·설정 확인 필요" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

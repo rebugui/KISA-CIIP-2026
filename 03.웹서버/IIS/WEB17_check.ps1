@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-17
@@ -24,10 +24,10 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 $ITEM_ID = "WEB-17"
 $ITEM_NAME = "웹 서비스 가상 디렉터리 삭제"
 
-$finalResult = "N/A"
-$status = "N/A"
-$summary = "KISA 가이드의 점검 대상은 Apache, Tomcat, Nginx, WebtoB입니다. IIS는 해당 항목의 적용 대상이 아닙니다."
-$commandExecuted = "KISA 가이드 적용 대상"
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 사이트와 애플리케이션별 가상 디렉터리·물리 경로·사용 목적을 확인하세요. 업무상 필요한 디렉터리와 불필요한 디렉터리를 구분해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
+$commandExecuted = "자동 수집 미수행: 기능·설정 확인 필요"
 $commandOutput = ""
 
 $purpose = '불필요한 가상 디렉터리를 삭제하여 공격이 가능한 영역을 최소화하고 정보 노출 방지 및 권한 상승 공격 등의 위험을 제거하기 위함'

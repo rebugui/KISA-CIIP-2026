@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-01
@@ -27,21 +27,11 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-try {
-    # IIS는 이 항목이 해당하지 않음 (Tomcat, JEUS 대상)
-    $finalResult = "N/A"
-    $summary = "WEB-01의 점검 대상은 Tomcat과 JEUS입니다. IIS의 Administrator는 참고란의 기본 계정 예시입니다. Windows 서버 관리자 계정 정책은 W-01에서 별도로 확인하세요."
-    $status = "N/A"
-    $commandExecuted = "N/A"
-    $commandOutput = "N/A"
-
-} catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
-    $commandExecuted = "N/A"
-    $commandOutput = "진단 실패: $_"
-}
+$finalResult = "MANUAL"
+$status = "수동진단"
+$summary = "가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. IIS 관리 기능과 추가 관리 애플리케이션의 사용 여부·인증 경로·기본 관리 계정을 확인하세요. Windows 관리자 계정 정책은 W-01 증적과 대조해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
+$commandExecuted = "자동 수집 미수행: 기능·설정 확인 필요"
+$commandOutput = ""
 
 # 2. lib를 통한 결과 저장
 $purpose = '기본 관리자 계정 명과 같은 알려진 계정 명을 유추하기 어려운 계정 명으로 변경 후 사용하여 공격자에 의한 추측 공격 및 무단 접근 등을 방지하고 보안을 강화하기 위함'

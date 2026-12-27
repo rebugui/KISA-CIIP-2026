@@ -31,43 +31,8 @@ GUIDELINE_CRITERIA_GOOD="일반 사용자의 DB 연결 파일에 대한 접근�
 GUIDELINE_CRITERIA_BAD="일반 사용자의 DB 연결 파일에 대한 접근을 제한하지 않거나, 불필요한 스크립트 매핑이 제거되지 않은 경우"
 GUIDELINE_REMEDIATION="DB 연결 파일에 대한 접근 권한 제한 또는 불필요한 스크립트 매핑 제거 등을 통한 웹 서비스 내 DB 연결 취약점 제거 설정"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}"
-
-    local diagnosis_result="N/A"
-    local status="N/A"
-    local inspection_summary="가이드에서 WEB-13의 점검 대상을 Tomcat, IIS, JEUS로 지정합니다. 해당 제품이 함께 배포된 경우 그 플랫폼에서 DB 연결 파일 접근 제한과 스크립트 매핑을 확인하세요."
-    local command_result="N/A - Apache not in scope for WEB-13"
-    local command_executed="N/A"
-
-    # Run-all 모드 확인
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "${command_executed}" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    # 결과 저장 확인
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
-fi
+summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 웹 루트·별칭·프록시 경로별 DB 연결 설정 파일과 접근 제한·스크립트 처리 설정을 확인하세요. 파일 내용의 비밀번호를 보고서에 기록하지 마세요. 자동 수집 증적이 없어 수동 확인이 필요합니다."
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "" "자동 수집 미수행: 기능·설정 확인 필요" \
+    "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+    "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+verify_result_saved "$ITEM_ID"

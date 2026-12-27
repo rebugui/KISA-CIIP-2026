@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-23
@@ -30,8 +30,8 @@ GUIDELINE_CRITERIA_GOOD="LDAP 연결 인증 시 안전한 비밀번호 다이제
 GUIDELINE_CRITERIA_BAD="LDAP 연결 인증 시 안전한 비밀번호 다이제스트 알고리즘을 사용하지 않는 경우"
 GUIDELINE_REMEDIATION="LDAP 연결 인증 시 SHA-256 이상의 알고리즘을 사용하도록 설정"
 
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
-    "이 항목의 가이드 대상은 Tomcat LDAP 다이제스트 설정입니다. 이 결과는 Apache HTTP Server에 한합니다." \
-    "" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. LDAP 또는 외부 인증 연계 사용 여부와 인증 제공자의 비밀번호 검증·저장 알고리즘을 확인하세요. TLS 전송 암호화와 비밀번호 해시 알고리즘은 별도 증적이 필요합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "" "자동 수집 미수행: 기능·설정 확인 필요" \
+    "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"
