@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-12
@@ -42,6 +42,7 @@ diagnose() {
     local inspection_summary="전역 Bash 시작 파일의 TMOUT 설정을 확인할 수 없습니다."
     local command_result="전역 Bash 시작 파일 목록 또는 내용 조회 미완료" counts
     local command_executed="/etc/profile, /etc/bash.bashrc, /etc/bashrc, /etc/profile.d/*.sh의 TMOUT 설정 확인"
+    local global_bash_compliant=false
     local files=() file
     local -a unreadable=()
     if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
@@ -101,9 +102,11 @@ diagnose() {
         if (( complex > 0 || (compliant > 0 && out_of_range > 0) )); then
             inspection_summary="세션별 시작 파일의 실행 순서와 실제 TMOUT 적용값을 확인하세요."
         elif (( compliant > 0 )); then
-            diagnosis_result="GOOD"
-            status="양호"
-            inspection_summary="확인한 전역 Bash 시작 파일에서 TMOUT이 1~600초로 설정되어 있습니다."
+            global_bash_compliant=true
+            # Global literals do not establish effective policy for each user shell.
+            # readonly is not a guideline requirement or proof of complete scope.
+            inspection_summary="전역 Bash 파일에는 1~600초 설정이 있으나 사용자별 실제 적용 범위와 승인 예외는 확인이 필요합니다."
+            command_result+=$'\n'"[미확인 범위] 사용자 시작 파일의 재정의·실제 셸 적용값, 외부 계정과 기관 대상 계정·셸, 승인된 모니터링 예외. 담당자 진술만으로 양호를 확정하지 않습니다."
         else
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -113,9 +116,21 @@ diagnose() {
 
     # 결과 생성
     # csh 계열 로그인 계정은 TMOUT이 아니라 autologout(분)을 사용한다.
-    if [ "$diagnosis_result" = GOOD ]; then
+    if [ "$global_bash_compliant" = true ]; then
         local csh_users="" csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
         if [ -r /etc/passwd ]; then
+            local shell_inventory=""
+            if shell_inventory=$(awk -F: '
+                $7 ~ /\/bash$/ { bash_count++; next }
+                $7 ~ /\/t?csh$/ { csh_count++; next }
+                { other_count++ }
+                END { printf "bash %d, csh계열 %d, 그 외 %d(잠금 셸 포함)", bash_count, csh_count, other_count }
+            ' /etc/passwd 2>/dev/null); then
+                command_result+=$'\n'"[로컬 passwd 셸 참고] ${shell_inventory}; 전체 NSS 또는 기관 적용 대상 목록을 확정한 자료가 아닙니다."
+            else
+                command_result+=$'\n'"[로컬 passwd 셸 참고] 조회 실패; 계정·셸 범위 미확인"
+                csh_unknown=true
+            fi
             csh_users=$(awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
         else
             csh_unknown=true
