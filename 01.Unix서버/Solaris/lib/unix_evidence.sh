@@ -535,40 +535,46 @@ audit_unix_bind_policy() {
         command_executed="named-checkconf -c -p -x로 영역별 업데이트 및 전달 정책 조회"
     fi
 
-    local named_state="" named_args=""
-    if [[ -z "$config" ]]; then
-        command_executed+="; ps -e -o args= (named 실행 인자 조회)"
-        if named_args=$(LC_ALL=C UNIX95=1 ps -e -o args= 2>/dev/null) && [[ -n "$named_args" ]]; then
-            # 결과: stopped, default(-c 없음), unknown(-t·상대 경로·복수 설정), 또는 설정 경로
-            named_state=$(awk '
-                { name=$1; sub(/^.*\//, "", name) }
-                name != "named" { next }
-                {
-                    running++; path="default"
-                    for (i=2; i<=NF; i++) {
-                        if ($i ~ /^-t/) path="unknown"
-                        else if ($i == "-c") { if (path != "unknown") path=$(i+1); i++ }
-                        else if ($i ~ /^-c./) { if (path != "unknown") path=substr($i, 3) }
-                    }
-                    if (path != "default" && path !~ /^\//) path="unknown"
-                    if (running > 1 && path != result) path="unknown"
-                    result=path
+    local named_state="" named_args="" process_scope="" other_dns=""
+    command_executed+="; ps -e -o args= (DNS 실행 파일 이름과 named 실행 인자 조회)"
+    if named_args=$(LC_ALL=C UNIX95=1 ps -e -o args= 2>/dev/null) && [[ -n "$named_args" ]]; then
+        process_scope=$(awk '
+            { name=$1; sub(/^.*\//, "", name) }
+            name ~ /^named-(checkconf|checkzone|compilezone|rrchecker|journalprint)$/ { next }
+            name != "named" {
+                if (name ~ /^(named[-_][[:alnum:]_.-]+|named[0-9]+|pdns_server(-[[:alnum:]_.-]+)?|knotd|nsd|unbound|dnsmasq)$/ && !seen[name]++)
+                    other=other (other == "" ? "" : ", ") name
+                next
+            }
+            {
+                running++; path="default"
+                for (i=2; i<=NF; i++) {
+                    if ($i ~ /^-t/) path="unknown"
+                    else if ($i == "-c") { if (path != "unknown") path=$(i+1); i++ }
+                    else if ($i ~ /^-c./) { if (path != "unknown") path=substr($i, 3) }
                 }
-                END { print (running ? result : "stopped") }
-            ' <<< "$named_args")
-            # 다른 사용자 프로세스가 숨겨질 수 있으므로 미실행 확인은 root에서만 인정한다.
-            if [[ "$named_state" == stopped ]] && (( EUID != 0 )); then named_state=unseen; fi
-        else
-            named_state=unknown
-        fi
-        case "$named_state" in
-            /*) config="$named_state" ;;
-            unknown)
-                command_result="실행 중인 named의 설정 경로를 확정할 수 없습니다. CIIP_BIND_CONFIG로 실제 설정 경로를 지정하세요."
-                return 0
-                ;;
-        esac
+                if (path != "default" && path !~ /^\//) path="unknown"
+                if (running > 1 && path != result) path="unknown"
+                result=path
+            }
+            END { printf "%s\n%s", (running ? result : "stopped"), other }
+        ' <<< "$named_args")
+        named_state="${process_scope%%$'\n'*}"
+        if [[ "$process_scope" == *$'\n'* ]]; then other_dns="${process_scope#*$'\n'}"; fi
+        # 이름은 다른 DNS 제품 또는 미확인 named 변형의 조사 근거일 뿐 포트 활성 증명이 아니다.
+        if [[ "$named_state" == stopped ]] && (( EUID != 0 )); then named_state=unseen; fi
+    else
+        named_state=unknown
     fi
+    if [[ -n "$other_dns" && ( "$named_state" == stopped || "$named_state" == unseen ) ]]; then
+        command_result="별도 DNS 설정 확인이 필요한 실행 파일: ${other_dns}. BIND 설정만으로 서비스 전체를 판정할 수 없습니다."
+        return 0
+    fi
+    if [[ "$named_state" == unknown && -z "$config" ]]; then
+        command_result="실행 중인 named의 설정 경로를 확정할 수 없습니다. CIIP_BIND_CONFIG로 실제 설정 경로를 지정하세요."
+        return 0
+    fi
+    if [[ -z "$config" && "$named_state" == /* ]]; then config="$named_state"; fi
     if [[ -z "$config" ]]; then
         for candidate in /etc/named.conf /etc/bind/named.conf; do
             if unix_path_blocked "$candidate"; then
@@ -629,16 +635,21 @@ audit_unix_bind_policy() {
     read -r broad blocked review <<< "$counts"
     command_result="전체 허용 영역 ${broad}개, 전면 차단 영역 ${blocked}개, 추가 확인 ${review}건"
     command_result+=$'\n'"읽은 설정: ${config}"
-    if [[ "$named_state" == stopped ]]; then
+    if [[ -n "$other_dns" ]]; then
+        command_result+=$'\n'"별도 DNS 설정 확인이 필요한 실행 파일: ${other_dns}"
+    fi
+    if [[ "$named_state" == unknown || ( "$named_state" == unseen && -z "${CIIP_BIND_CONFIG:-}" ) ]]; then
+        inspection_summary="named 실행 범위를 확인하지 못했습니다. 수집한 BIND 설정은 참고이며 다른 DNS 서비스와 실제 적용 범위를 확인하세요."
+    elif [[ "$named_state" == stopped && -z "${CIIP_BIND_CONFIG:-}" ]]; then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="프로세스 목록에서 실행 중인 DNS(named) 서비스가 확인되지 않습니다(남은 설정은 참고)."
-    elif [[ "$named_state" == unseen ]] && (( broad > 0 )); then
-        inspection_summary="설정은 전체 전송을 허용하지만 named 실행 여부를 확인할 수 없습니다(root 권한 필요)."
+        inspection_summary="프로세스 목록에서 식별 대상 DNS 실행 파일이 확인되지 않습니다(남은 설정은 참고)."
     elif (( broad > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="확인한 설정에서 모든 클라이언트에 전송을 허용하는 영역이 있습니다."
+    elif [[ -n "$other_dns" ]]; then
+        inspection_summary="확인한 BIND 정책 외에 다른 DNS 제품 또는 named 변형의 실제 설정을 확인하세요."
     elif [[ -n "$unreadable_candidate" ]]; then
         inspection_summary="접근 거부로 확인하지 못한 BIND 설정 후보가 있습니다: ${unreadable_candidate}"
     elif (( blocked > 0 && review == 0 )); then
