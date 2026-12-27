@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-62
@@ -322,7 +322,8 @@ bind_banner_evidence() {
         fi
         count=$((count + 1))
         args=()
-        config=/etc/bind/named.conf
+        # RedHat BIND package default; explicit -c below always takes precedence.
+        config=/etc/named.conf
         if ! { mapfile -d '' -t args < "${comm%/comm}/cmdline"; } 2>/dev/null || (( ${#args[@]} == 0 )); then
             unresolved=$((unresolved + 1))
             continue
