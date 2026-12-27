@@ -1,5 +1,5 @@
 #!/bin/bash
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # @Severity: 상
 # KISA CIIP 2026 | CUBRID | D-02 | 데이터베이스의 불필요 계정을 제거하거나, 잠금 설정 후 사용
 
@@ -34,7 +34,7 @@ diagnose_cubrid_accounts() {
         if [[ ! "$target" =~ $target_pattern ]]; then
             summary="CIIP_CUBRID_EVIDENCE_TARGET에 수집할 때 사용한 database[@host]를 지정하세요."
         elif ! cubrid_valid_account_rows "$evidence_file" "$target"; then
-            summary="대상 DB 표기, 잘린 TSV 행 또는 CSQL 출력 오류를 확인하고 다시 수집하세요."
+            summary="필수 도구 및 파일 읽기 상태, 대상 DB 표기와 TSV 형식, CSQL 조회 결과를 확인하고 다시 수집하세요."
         elif [[ -f "$policy_file" && -r "$policy_file" ]]; then
             if counts="$(awk -F '\t' -v item="$ITEM_ID" -v label="$expected_label" -v bom="$bom" '
                 FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }

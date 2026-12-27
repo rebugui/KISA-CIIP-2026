@@ -5,9 +5,30 @@ DBMS_TARGET_PATTERN='^[A-Za-z0-9_][A-Za-z0-9_.-]*(@[A-Za-z0-9_.-]+)?$'
 source "$SCRIPT_DIR/lib/dbms_review.sh" || return 1
 source "$SCRIPT_DIR/lib/bounded_check.sh" || return 1
 
+# Only callers' fixed command names are reported, never client stderr or SQL data.
+cubrid_require_tools() {
+    local tool
+    for tool in "$@"; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            printf 'Required CUBRID evidence tool unavailable: %s\n' "$tool" >&2
+            return 1
+        fi
+    done
+}
+
 # Check the original bytes before shell or awk can discard an embedded NUL.
+# A failed comparison also includes tool/read failures, not just differing bytes.
 cubrid_has_no_nul() {
-    LC_ALL=C tr -d '\000' < "$1" | cmp -s - "$1"
+    cubrid_require_tools tr cmp || return 1
+    local -a byte_status
+    if LC_ALL=C tr -d '\000' < "$1" | cmp -s - "$1"; then
+        byte_status=("${PIPESTATUS[@]}")
+    else
+        byte_status=("${PIPESTATUS[@]}")
+    fi
+    if (( byte_status[0] == 0 && byte_status[1] == 0 )); then return 0; fi
+    echo "CUBRID byte validation could not confirm NUL-free input; check input bytes, file readability and tr/cmp execution." >&2
+    return 1
 }
 
 cubrid_valid_account_rows() {
@@ -89,12 +110,15 @@ if [[ $# -lt 1 || $# -gt 2 || ! "$database" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*(@[A-
     exit 2
 fi
 
+cubrid_require_tools csql mktemp rm tr cmp awk grep cat || return 1
+
 client=(csql -C -r -u "$account" -t -N)
 work_dir=$(mktemp -d) || return 1
 trap 'rm -rf -- "$work_dir"' EXIT
 catalog="$work_dir/catalog"
 "${client[@]}" -c "SELECT attr_name FROM db_attribute WHERE class_name = 'db_auth';" "$database" > "$catalog" || return 1
-if ! cubrid_has_no_nul "$catalog" || ! LC_ALL=C awk '
+cubrid_has_no_nul "$catalog" || return 1
+if ! LC_ALL=C awk '
     /^[[:space:]]*$/ { next }
     !/^[A-Za-z_][A-Za-z0-9_]*$/ || seen[$0]++ { exit 1 }
 ' < "$catalog"; then
@@ -272,7 +296,7 @@ else
     "${client[@]}" -i "$work_dir/$query" "$database" > "$snapshot"
 fi
 if ! cubrid_valid_account_rows "$snapshot" ""; then
-    echo "Incomplete CUBRID account evidence. Review the client output and catalog privileges." >&2
+    echo "CUBRID account evidence validation failed. Review required tools, file readability, client output and catalog privileges." >&2
     exit 1
 fi
 printf 'CIIP-CUBRID\tTARGET\t%s\n' "$database"

@@ -1,5 +1,5 @@
 #!/bin/bash
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # @Severity: 상
 # KISA CIIP 2026 | CUBRID | D-18 | 응용 프로그램 또는 DBA 계정의 Role이 Public으로 설정되지 않도록 조정
 
@@ -34,7 +34,7 @@ diagnose_cubrid_accounts() {
         if [[ ! "$target" =~ $target_pattern ]]; then
             summary="CIIP_CUBRID_EVIDENCE_TARGET에 수집할 때 사용한 database[@host]를 지정하세요."
         elif ! cubrid_valid_account_rows "$evidence_file" "$target"; then
-            summary="대상 DB 표기, 잘린 TSV 행 또는 CSQL 출력 오류를 확인하고 다시 수집하세요."
+            summary="필수 도구 및 파일 읽기 상태, 대상 DB 표기와 TSV 형식, CSQL 조회 결과를 확인하고 다시 수집하세요."
         else
             if counts="$(awk -F '\t' -v bom="$bom" '
                 FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
