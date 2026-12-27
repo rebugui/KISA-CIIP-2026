@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-01
@@ -19,6 +19,8 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/bounded_check.sh"
+source "${SCRIPT_DIR}/lib/linux_sshd_scope.sh"
 
 ITEM_ID="U-01"
 ITEM_NAME="root 계정 원격 접속 제한"
@@ -36,7 +38,7 @@ diagnose() {
     diagnosis_result="GOOD"
     local inspection_summary="root 계정 원격 접속 제한 설정이 적절합니다."
     local command_result=""
-    local command_executed="systemctl 및 /proc에서 SSH 서비스·소켓 확인; sshd -T -f /etc/ssh/sshd_config; Telnet 서비스·프로세스 및 현재 네임스페이스 TCP 22·23 수신 상태 확인"
+    local command_executed="systemctl 및 /proc에서 SSH 서비스·소켓 확인; 식별된 sshd 실행 -f/-o 범위의 sshd -T (10초 제한); Telnet 서비스·프로세스 및 현재 네임스페이스 TCP 22·23 수신 상태 확인"
 
     local newline=$'\n'
 
@@ -65,6 +67,7 @@ diagnose() {
         systemctl is-active --quiet telnet.socket telnetd.socket 2>/dev/null; then
         dispatcher=true
     fi
+    local -a ssh_processes=()
     for process_file in /proc/[0-9]*/comm; do
         if ! { IFS= read -r process_name < "$process_file"; } 2>/dev/null; then
             [[ ! -d "${process_file%/comm}" ]] || process_unknown=true
@@ -83,7 +86,7 @@ diagnose() {
         fi
         [[ "$process_state" != Z && "$process_state" != X ]] || continue
         case "$process_name" in
-            sshd) ssh_active=true ;;
+            sshd) ssh_processes+=("${process_file%/comm}"); ssh_active=true ;;
             in.telnetd|telnetd) telnet_active=true ;;
             *inetd|dropbear*) dispatcher=true ;;
         esac
@@ -158,32 +161,12 @@ diagnose() {
 
     # --- SSH 진단 ---
     if [ "$ssh_active" = true ]; then
-        local sshd_config="/etc/ssh/sshd_config" ssh_effective ssh_val ssh_scoped_config
-        if ! ssh_effective=$(sshd -T -f "$sshd_config" 2>/dev/null); then
-            ssh_review=true
-            details="[SSH] 유효 설정 조회 불가. "
-        elif ! ssh_scoped_config=$(awk '
-            tolower($0) ~ /^[[:space:]]*(include|match)([[:space:]=]|$)/ { scoped=1 }
-            END { print scoped+0 }
-        ' "$sshd_config" 2>/dev/null) || [[ "$ssh_scoped_config" != 0 ]]; then
-            ssh_review=true
-            details="[SSH] Include·Match 적용 범위 및 접속 조건별 root 접속 정책 확인 필요. "
-        else
-            ssh_val=$(awk '$1 == "permitrootlogin" { print $2; exit }' <<< "$ssh_effective")
-            case "$ssh_val" in
-                no)
-                    details="[SSH] PermitRootLogin=no (양호). "
-                    ;;
-                yes|prohibit-password|without-password|forced-commands-only)
-                    ssh_secure=false
-                    details="[SSH] PermitRootLogin=${ssh_val} (취약). "
-                    ;;
-                *)
-                    ssh_review=true
-                    details="[SSH] 유효 PermitRootLogin 값 확인 필요. "
-                    ;;
-            esac
-        fi
+        ciip_linux_sshd_policy /etc/ssh/sshd_config ${ssh_processes[@]+"${ssh_processes[@]}"}
+        details="$ciip_ssh_evidence"
+        case "$ciip_ssh_verdict" in
+            VULNERABLE) ssh_secure=false ;;
+            MANUAL) ssh_review=true ;;
+        esac
     fi
 
     # --- Telnet 진단 ---

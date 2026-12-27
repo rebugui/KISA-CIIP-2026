@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-01
@@ -19,6 +19,8 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/bounded_check.sh"
+source "${SCRIPT_DIR}/lib/linux_sshd_scope.sh"
 
 ITEM_ID="U-01"
 ITEM_NAME="root 계정 원격 접속 제한"
@@ -119,6 +121,7 @@ diagnose() {
         systemctl is-active --quiet telnet.socket telnetd.socket 2>/dev/null; then
         dispatcher=true
     fi
+    local -a ssh_processes=()
     for process_file in /proc/[0-9]*/comm; do
         if ! { IFS= read -r process_name < "$process_file"; } 2>/dev/null; then
             [[ ! -d "${process_file%/comm}" ]] || process_unknown=true
@@ -137,7 +140,7 @@ diagnose() {
         fi
         [[ "$process_state" != Z && "$process_state" != X ]] || continue
         case "$process_name" in
-            sshd) ssh_active=true; ssh_service_output="[SSH] /proc에서 sshd 확인${newline}" ;;
+            sshd) ssh_processes+=("${process_file%/comm}"); ssh_active=true; ssh_service_output="[SSH] /proc에서 sshd 확인${newline}" ;;
             in.telnetd|telnetd) telnet_active=true; telnet_service_output="[Telnet] /proc에서 Telnet 데몬 확인${newline}" ;;
             *inetd|dropbear*) dispatcher=true ;;
         esac
@@ -212,27 +215,14 @@ diagnose() {
     # 1. SSH 진단 (SSH 서비스 실행 중인 경우에만 검사)
     # -------------------------------------------------------------------------
     if [ "$ssh_active" = true ]; then
-        local sshd_config_file="/etc/ssh/sshd_config"
-
-        local ssh_effective=""
         local ssh_manual=false
-        if ssh_effective="$(sshd -T -f "$sshd_config_file" 2>/dev/null)"; then
-            ssh_config_output="$(awk '$1 == "permitrootlogin" {print}' <<< "$ssh_effective")"
-            config_details="[SSH] ${ssh_config_output:-PermitRootLogin 조회 불가}"
-            if grep -iqE '^[[:space:]]*(Include|Match)([[:space:]]|=)' "$sshd_config_file"; then
-                ssh_manual=true
-                config_details+=" (Include 또는 Match의 적용 범위 확인 필요)"
-            else
-                case "$ssh_config_output" in
-                    'permitrootlogin no') ssh_secure=true ;;
-                    'permitrootlogin yes'|'permitrootlogin prohibit-password'|'permitrootlogin without-password'|'permitrootlogin forced-commands-only') ;;
-                    *) ssh_manual=true ;;
-                esac
-            fi
-        else
-            ssh_manual=true
-            config_details="[SSH] 유효 설정 조회 실패"
-        fi
+        ciip_linux_sshd_policy /etc/ssh/sshd_config ${ssh_processes[@]+"${ssh_processes[@]}"}
+        ssh_config_output="$ciip_ssh_evidence"
+        config_details="$ciip_ssh_evidence"
+        case "$ciip_ssh_verdict" in
+            GOOD) ssh_secure=true ;;
+            MANUAL) ssh_manual=true ;;
+        esac
     else
         # SSH 서비스 미실행: 양호로 처리
         ssh_secure=true
@@ -317,8 +307,8 @@ diagnose() {
     # -------------------------------------------------------------------------
     # SSH 부분
     if [ "$ssh_active" = true ]; then
-        command_result="${ssh_service_output}[/etc/ssh/sshd_config]${newline}${ssh_config_output}${newline}${newline}"
-        command_executed="systemctl·service·/proc에서 SSH 서비스·소켓 확인; sshd -T -f /etc/ssh/sshd_config"
+        command_result="${ssh_service_output}[식별된 SSH 실행 설정 범위]${newline}${ssh_config_output}${newline}${newline}"
+        command_executed="systemctl·service·/proc에서 SSH 서비스·소켓 확인; 식별된 sshd 실행 -f/-o 범위의 sshd -T (10초 제한)"
     else
         command_result="[SSH] 원격 SSH 서비스 식별 근거 없음${newline}"
         command_executed="SSH 서비스·소켓·프로세스 확인"
