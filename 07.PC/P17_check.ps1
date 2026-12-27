@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : PC-17
@@ -47,21 +47,16 @@ try {
     $commandOutput = "NoDriveTypeAutoRun 조회 실패: $_"
 }
 
-# 기관 관리 절차의 수립·이행을 확인한 후 IMPLEMENTED, 미수립 확인 시 ABSENT를 지정한다.
-$review = $env:CIIP_PC_MEDIA_PROCEDURE_REVIEW
-if ($review -eq 'ABSENT') {
-    $finalResult = 'VULNERABLE'
-    $status = '취약'
-    $summary = '점검자가 이동식 미디어 관리 절차 미수립을 확인했습니다.'
-} elseif ($allDrivesDisabled -and $review -eq 'IMPLEMENTED') {
-    $finalResult = 'GOOD'
-    $status = '양호'
-    $summary = '모든 드라이브의 자동 실행 금지 정책과 관리 절차 이행을 확인했습니다.'
-} elseif ($allDrivesDisabled) {
-    $summary = '모든 드라이브의 자동 실행 금지 정책을 확인했습니다. 기관 절차를 검토하고 CIIP_PC_MEDIA_PROCEDURE_REVIEW를 지정하세요.'
+$summary = if ($allDrivesDisabled) {
+    '모든 드라이브의 자동 실행 금지 정책을 확인했습니다. 기관 관리 절차 문서와 이행 기록을 별도로 대조하세요.'
 } else {
-    $summary = '이동식 미디어의 유효 자동 실행 설정과 기관 관리 절차 이행 여부를 확인하세요.'
+    '이동식 미디어의 유효 자동 실행 설정과 기관 관리 절차 이행 여부를 확인하세요.'
 }
+$review = $env:CIIP_PC_MEDIA_PROCEDURE_REVIEW
+if ($review -in 'ABSENT','IMPLEMENTED') {
+    $commandOutput += "`n담당자 진술(CIIP_PC_MEDIA_PROCEDURE_REVIEW): $review (절차·이행 증적 대조 필요)"
+}
+
 
 # 2. Define guideline variables
 $purpose = 'CD/DVD,USB 메모리 등과 같은 이동식 미디어를 USBport에 연결 시 자동 실행을 차단하기 위함'

@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-14
@@ -58,20 +58,15 @@ try {
         $finalResult = 'VULNERABLE'
         $status = '취약'
         $summary = '원격 로그온 허용 정책에서 별도 비관리자 계정에 대한 권한 부여 경로가 없습니다.'
-    } elseif ($env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW -eq 'UNNECESSARY') {
-        $finalResult = 'VULNERABLE'
-        $status = '취약'
-        $summary = '기관 검토에서 불필요한 원격 접속 권한을 확인했습니다.'
-    } elseif ($env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW -eq 'APPROVED') {
-        # Operator verified effective allow/deny rights, non-admin access, and business need.
-        $finalResult = 'GOOD'
-        $status = '양호'
-        $summary = '기관 검토에서 별도 비관리자 계정의 유효 원격 권한과 모든 원격 계정의 업무 필요성을 확인했습니다.'
     }
 } catch {
     $commandOutput = "진단 실패: $_"
 } finally {
     Remove-Item -LiteralPath $policy,"$policy.log" -Force -ErrorAction SilentlyContinue
+}
+
+if ($env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW -in 'APPROVED','UNNECESSARY') {
+    $commandOutput += "`n담당자 진술(CIIP_WINDOWS_REMOTE_ACCESS_REVIEW): $env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW (유효 권한·업무 승인 증적 대조 필요)"
 }
 
 # TermService 중지 확인 시 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.

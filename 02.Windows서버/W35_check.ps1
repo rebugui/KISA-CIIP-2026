@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-35
@@ -49,17 +49,18 @@ try {
         "$platform 시스템 DSN $($sources.Count)개: $($sources.Name -join ', ') / 등록 드라이버 $($drivers.Count)개"
     }
     $commandOutput = $details -join [Environment]::NewLine
-    if ($count -eq 0 -or $env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -eq 'ALL_IN_USE') {
+    if ($count -eq 0) {
         $finalResult = 'GOOD'
         $status = '양호'
-        $summary = if ($count -eq 0) { '등록된 시스템 DSN이 없습니다.' } else { '기관 검토에서 등록된 모든 시스템 DSN의 사용을 확인했습니다.' }
-    } elseif ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -eq 'UNUSED_FOUND') {
-        $finalResult = 'VULNERABLE'
-        $status = '취약'
-        $summary = '기관 검토에서 사용하지 않는 시스템 DSN이 확인됐습니다.'
+        $summary = '등록된 시스템 DSN이 없습니다.'
     }
+
 } catch {
     $commandOutput = "ODBC 시스템 목록 조회 실패: $_"
+}
+
+if ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -in 'ALL_IN_USE','UNUSED_FOUND') {
+    $commandOutput += "`n담당자 진술(CIIP_WINDOWS_SYSTEM_DSN_REVIEW): $env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW (DSN별 업무 사용 증적 대조 필요)"
 }
 
 # Define guideline variables

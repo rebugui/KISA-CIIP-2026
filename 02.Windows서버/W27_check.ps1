@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-27
@@ -60,15 +60,15 @@ try {
 } catch {
     $commandOutput = "설치 빌드 또는 비교 기준 확인 실패"
 }
-if ($procedure -eq 'ABSENT' -or $stale) {
+if ($procedure -in 'ABSENT','ESTABLISHED') {
+    $commandOutput += "`n담당자 진술(CIIP_WINDOWS_UPDATE_PROCEDURE): $procedure (절차 문서·이행 기록 대조 필요)"
+}
+if ($stale) {
     $finalResult = "VULNERABLE"
     $status = "취약"
-    $summary = "적용 절차가 없거나 설치된 빌드가 확인된 최신 기준보다 낮습니다."
-} elseif ($current -and $procedure -eq 'ESTABLISHED') {
-    $finalResult = "GOOD"
-    $status = "양호"
-    $summary = "설치 빌드가 최신 기준과 일치하고 기관 적용 절차가 확인됐습니다."
+    $summary = "설치된 빌드가 입력된 동일 제품 계열의 최신 기준보다 낮습니다. 기준 출처와 적용 범위도 대조하세요."
 }
+
 
 # 2. lib를 통한 결과 저장
 $purpose = "시스템을 최신 버전으로 유지하여 새로운 위협 및 진행 중인 위협으로부터 중요 정보와 시스템을 보호하기 위함"

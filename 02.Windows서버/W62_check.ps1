@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-62
@@ -41,22 +41,14 @@ try {
     $entries = @(Get-CimInstance Win32_StartupCommand -ErrorAction Stop)
     $details = @("시작 명령 수: $($entries.Count)")
     $details += $entries | ForEach-Object { "$($_.Location) - $($_.Name)" }
-    $periodic = $env:CIIP_WINDOWS_STARTUP_PERIODIC_REVIEW
-    $unnecessary = $env:CIIP_WINDOWS_UNNECESSARY_STARTUP
-    $details += "정기 점검 여부: $periodic / 불필요 항목 실행 여부: $unnecessary"
     $commandOutput = $details -join [Environment]::NewLine
-    if ($periodic -eq 'YES' -and $unnecessary -eq 'NO') {
-        $finalResult = 'GOOD'
-        $status = '양호'
-        $summary = '기관 검토에서 정기 점검 및 불필요한 시작 항목의 비활성 상태를 확인했습니다.'
-    } elseif ($periodic -eq 'NO' -and $unnecessary -eq 'YES') {
-        $finalResult = 'VULNERABLE'
-        $status = '취약'
-        $summary = '기관 검토에서 정기 점검 미실시 및 불필요한 시작 항목 실행을 확인했습니다.'
-    }
+
 } catch {
     $commandOutput = "시작 프로그램 목록 조회 실패: $_"
 }
+$periodic = $env:CIIP_WINDOWS_STARTUP_PERIODIC_REVIEW
+$unnecessary = $env:CIIP_WINDOWS_UNNECESSARY_STARTUP
+$commandOutput += [Environment]::NewLine + "담당자 진술: 정기 점검 여부=$periodic / 불필요 항목 실행 여부=$unnecessary (검토 기록·실행 상태 대조 필요)"
 
 # 2. lib를 통한 결과 저장
 $purpose = "불필요한 시작 프로그램을 삭제하거나 비활성화하여 악의적인 공격을 차단하기 위함"
