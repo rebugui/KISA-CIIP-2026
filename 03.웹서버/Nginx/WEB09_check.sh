@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-09
@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_account_admin.sh" || exit 1
 
 collect_web_processes() {
     local entry
@@ -43,13 +44,13 @@ diagnose_web_worker_account() {
     local product="$1" approved_uid="$2"
     shift 2
     local processes counts workers root_workers unknown unapproved
-    local source_label="ps (PID, parent PID, effective UID and command)"
+    local source_label="ps (PID, parent PID, effective UID and command); read-only account/group/sudo policy"
     local result="MANUAL" status="수동진단" evidence=""
     local summary="현재 프로세스 범위에서 ${product} 요청 처리 프로세스의 권한을 확인할 수 없습니다."
 
     if ! processes="$(LC_ALL=C ps -e -o pid= -o ppid= -o uid= -o comm= 2>/dev/null)"; then
         processes="$(collect_web_processes "$@")"
-        source_label="Linux /proc process status (PID, parent PID, effective UID and name)"
+        source_label="Linux /proc process status (PID, parent PID, effective UID and name); read-only account/group/sudo policy"
     fi
 
     counts="$(awk -v names=" $* " -v approved="$approved_uid" '
@@ -91,6 +92,25 @@ diagnose_web_worker_account() {
         summary="확인한 ${product} 요청 처리 프로세스가 승인된 전용 UID로 실행 중입니다."
     elif (( workers && unapproved )); then
         summary="${product} 요청 처리 프로세스에 적용되는 승인된 전용 UID와 실행 계정의 권한을 확인하세요."
+    fi
+
+    if [[ "$result" == GOOD ]]; then
+        local admin=0
+        web_account_admin_state "$approved_uid" || admin=$?
+        evidence+=" 점검 범위: 로컬 계정·그룹·sudo 설정. doas·polkit·capabilities 등 다른 권한 경로는 확인하지 않았습니다."
+        case "$admin" in
+            0) evidence+=", sudo 규칙 해당 없음" ;;
+            1)
+                result="VULNERABLE" status="취약"
+                summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
+                evidence+=", sudo 전체 명령 허용"
+                ;;
+            *)
+                result="MANUAL" status="수동진단"
+                summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
+                evidence+=", 관리자 권한 확인 불완전"
+                ;;
+        esac
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \

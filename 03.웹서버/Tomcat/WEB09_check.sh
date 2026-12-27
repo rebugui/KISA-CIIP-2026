@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-09
@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_account_admin.sh" || exit 1
 
 diagnose_vendor_web_worker_account() {
     local product="$1" approved_uid="$2" processes counts observed root_workers other
@@ -103,8 +104,27 @@ diagnose_vendor_web_worker_account() {
         fi
     fi
 
+    if [[ "$result" == GOOD ]]; then
+        local admin=0
+        web_account_admin_state "$approved_uid" || admin=$?
+        evidence+=" 점검 범위: 로컬 계정·그룹·sudo 설정. doas·polkit·capabilities 등 다른 권한 경로는 확인하지 않았습니다."
+        case "$admin" in
+            0) evidence+=", sudo 규칙 해당 없음" ;;
+            1)
+                result="VULNERABLE" status="취약"
+                summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
+                evidence+=", sudo 전체 명령 허용"
+                ;;
+            *)
+                result="MANUAL" status="수동진단"
+                summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
+                evidence+=", 관리자 권한 확인 불완전"
+                ;;
+        esac
+    fi
+
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "ps (effective UID and process identity)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "ps (effective UID and process identity); read-only account/group/sudo policy" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

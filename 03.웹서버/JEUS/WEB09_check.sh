@@ -1,5 +1,5 @@
 #!/bin/bash
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # @Severity: 상
 # KISA CIIP 2026 | JEUS | WEB-09 | 웹 서비스 프로세스 권한 제한
 # 대상 서비스가 실행 중인 호스트 또는 컨테이너에서 실행합니다.
@@ -8,6 +8,7 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_account_admin.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 # Read-only worker and parent process identity inspection.
@@ -95,8 +96,27 @@ diagnose_vendor_web_worker_account() {
         fi
     fi
 
+    if [[ "$result" == GOOD ]]; then
+        local admin=0
+        web_account_admin_state "$approved_uid" || admin=$?
+        evidence+=" 점검 범위: 로컬 계정·그룹·sudo 설정. doas·polkit·capabilities 등 다른 권한 경로는 확인하지 않았습니다."
+        case "$admin" in
+            0) evidence+=", sudo 규칙 해당 없음" ;;
+            1)
+                result="VULNERABLE" status="취약"
+                summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
+                evidence+=", sudo 전체 명령 허용"
+                ;;
+            *)
+                result="MANUAL" status="수동진단"
+                summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
+                evidence+=", 관리자 권한 확인 불완전"
+                ;;
+        esac
+    fi
+
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "ps (effective UID and process identity)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "ps (effective UID and process identity); read-only account/group/sudo policy" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
