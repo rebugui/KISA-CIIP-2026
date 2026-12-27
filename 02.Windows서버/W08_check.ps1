@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-08
@@ -40,22 +40,26 @@ try {
     $output = net accounts 2>&1 | Out-String
     $durationRows = [regex]::Matches($output, '(?im)^[ \t]*(?:Lockout[ \t]*duration|잠금 기간)(?:[ \t]*\([^\r\n:]*\))?[ \t]*:[ \t]*(\d+)[ \t]*\r?$')
     $resetRows = [regex]::Matches($output, '(?im)^[ \t]*(?:Lockout observation window|ResetTime|잠금 카운터 재설정(?: 시간)?)(?:[ \t]*\([^\r\n:]*\))?[ \t]*:[ \t]*(\d+)[ \t]*\r?$')
-    if ($LASTEXITCODE -ne 0 -or $durationRows.Count -ne 1 -or $resetRows.Count -ne 1) {
-        throw '계정 잠금 기간과 잠금 카운터 재설정 시간을 확인할 수 없습니다.'
-    }
-    $duration = [int]$durationRows[0].Groups[1].Value
-    $reset = [int]$resetRows[0].Groups[1].Value
+    if ($LASTEXITCODE -ne 0) { throw '계정 잠금 정책 조회 명령이 실패했습니다.' }
+    $parsed = 0
+    $duration = if ($durationRows.Count -eq 1 -and [int]::TryParse($durationRows[0].Groups[1].Value, [ref]$parsed)) { $parsed } else { $null }
+    $reset = if ($resetRows.Count -eq 1 -and [int]::TryParse($resetRows[0].Groups[1].Value, [ref]$parsed)) { $parsed } else { $null }
+    $durationShown = if ($null -ne $duration) { "$duration minutes" } else { '확인 불가' }
+    $resetShown = if ($null -ne $reset) { "$reset minutes" } else { '확인 불가' }
+    $commandOutput = "Lockout Duration: $durationShown, Reset Time: $resetShown"
 
-    if ($duration -ge 60 -and $reset -ge 60) {
+    if (($null -ne $duration -and $duration -lt 60) -or ($null -ne $reset -and $reset -lt 60)) {
+        $finalResult = "VULNERABLE"
+        $summary = "확인된 계정 잠금 기간 또는 잠금 카운터 재설정 시간이 60분 미만입니다. 확인하지 못한 값은 별도로 대조하세요."
+        $status = "취약"
+    } elseif ($null -eq $duration -or $null -eq $reset) {
+        $finalResult = "MANUAL"
+        $summary = "계정 잠금 기간 또는 잠금 카운터 재설정 시간을 확인하지 못했습니다. 확인한 값과 미확인 값을 구분해 정책을 대조하세요."
+        $status = "수동진단"
+    } else {
         $finalResult = "GOOD"
         $summary = "계정 잠금 기간 및 잠금 카운터 재설정 시간이 60분 이상으로 적절히 설정됨"
         $status = "양호"
-        $commandOutput = "Lockout Duration: $duration minutes, Reset Time: $reset minutes"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "계정 잠금 기간 및/또는 잠금 카운터 재설정 시간이 60분 미만이거나 설정되지 않음 (보안 취약)"
-        $status = "취약"
-        $commandOutput = "Lockout Duration: $duration minutes, Reset Time: $reset minutes (both should be >= 60)"
     }
 
     $commandExecuted = "net accounts"
