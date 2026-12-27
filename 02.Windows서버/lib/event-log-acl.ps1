@@ -43,6 +43,11 @@ function ConvertTo-CiipEventLogLocalPath([string]$Path, [string]$WindowsDirector
     $expanded
 }
 
+function Get-CiipEventLogDriveType([string]$Root) {
+    # Drive letters may refer to network mappings; do not traverse them.
+    [string]([IO.DriveInfo]::new($Root).DriveType)
+}
+
 function Get-CiipEventLogSecurityDescriptor([string]$Path) {
     $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
     if ($null -eq $acl) { throw 'ACL 조회 결과 없음' }
@@ -98,6 +103,12 @@ function Get-CiipEventLogAclEvidence {
         }
         foreach ($path in $paths.Keys) {
             try {
+                $driveType = Get-CiipEventLogDriveType $path.Substring(0, 3)
+                if ($driveType -notin @('Fixed', 'Removable', 'Ram', 'CDRom')) {
+                    $unknown = $true
+                    $evidence.Add("${path}: 로컬 드라이브 종류 미확정 ($driveType); 경로 접근 생략.")
+                    continue
+                }
                 # Inspect each component before descending, including optional paths.
                 $components = @($path.Substring(0, 3))
                 $cursor = $path.Substring(0, 2)
