@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : D-01
@@ -44,8 +44,8 @@ SQL
 
 if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
 
-# 기본 관리자 계정의 안전한 초기 설정 또는 변경 이력을 모두 검증한 뒤
-# CIIP_MYSQL_DEFAULT_CREDENTIAL_REVIEW에 CHANGED 또는 UNCHANGED를 지정합니다.
+# CHANGED/UNCHANGED는 담당자 진술이며 변경 이력의 자동 검증 결과가 아닙니다.
+# 실제 카탈로그의 빈 비밀번호/전체 잠금 외에는 후속 증적 대조가 필요합니다.
 diagnose() {
     local stats roots active risks
     local result="MANUAL" status="수동진단" evidence=""
@@ -56,15 +56,15 @@ diagnose() {
         roots=$((10#${BASH_REMATCH[1]}))
         active=$((10#${BASH_REMATCH[2]}))
         risks=$((10#${BASH_REMATCH[3]}))
-        evidence="기본 관리자 ${roots}개, 활성 ${active}개, 활성 익명 또는 비밀번호 미설정 ${risks}개"
-        if (( risks )) || { (( active )) && [[ "$review" == UNCHANGED ]]; }; then
+        evidence="기본 관리자 ${roots}개, 활성 ${active}개, 기본 비밀번호 인증의 활성 root/익명 계정 중 비밀번호 미설정 ${risks}개"
+        if (( risks )); then
             result="VULNERABLE"
             status="취약"
-            summary="활성 익명 계정 또는 초기 비밀번호가 안전하게 설정되지 않은 기본 관리자 계정이 있습니다."
-        elif (( roots && ! active )) || { (( roots )) && [[ "$review" == CHANGED ]]; }; then
+            summary="비밀번호가 설정되지 않은 활성 기본 관리자 또는 익명 계정이 있습니다."
+        elif (( roots && ! active )); then
             result="GOOD"
             status="양호"
-            summary="기본 관리자 계정이 잠겨 있거나 초기 비밀번호를 안전하게 설정한 이력을 확인했습니다."
+            summary="조회한 모든 기본 관리자 계정이 잠겨 있습니다."
         fi
     fi
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
@@ -73,6 +73,14 @@ diagnose() {
         else
             evidence="기본 관리자 계정 수·잠금 상태 판정에 필요한 조회 결과를 확보하지 못했습니다."
         fi
+    fi
+
+    if [[ -n "$review" ]]; then
+        evidence+=$'\n'"담당자 진술 (초기 비밀번호 변경): ${review}. 진술만으로 변경 여부를 확정하지 않습니다."
+    fi
+    if [[ "$result" == MANUAL ]]; then
+        evidence+=$'\n'"후속 확인: 설치 기록과 계정별 비밀번호 변경 작업·승인 기록을 대조하여 초기 비밀번호 변경 여부를 확인하세요. 실제 비밀번호는 보고서에 기록하지 마세요."
+        summary="초기 비밀번호 변경 이력은 담당자 진술과 별도의 작업·승인 기록을 대조하여 확인하세요."
     fi
 
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
