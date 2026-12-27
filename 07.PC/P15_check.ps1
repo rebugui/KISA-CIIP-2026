@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : PC-15
@@ -36,12 +36,15 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 try {
     # Windows 방화벽 확인
-    $profiles = Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction SilentlyContinue -ErrorVariable profileError
+    $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction SilentlyContinue -ErrorVariable profileError)
 
     $windowsFirewallEnabled = $false
     $profileOff = $false
-    $profileUnknown = ($null -eq $profiles)
-    if ($null -ne $profiles) {
+    $profileUnknown = ($profiles.Count -ne 3)
+    foreach ($name in 'Domain','Private','Public') {
+        if (@($profiles | Where-Object { $_.Name -eq $name }).Count -ne 1) { $profileUnknown = $true }
+    }
+    if ($profiles.Count -gt 0) {
         foreach ($profile in $profiles) {
             $enabled = [string]$profile.Enabled
             if ($enabled -eq 'False') { $profileOff = $true }
@@ -53,7 +56,7 @@ try {
     }
 
     # 제3자 방화벽 확인
-    $thirdPartyFirewall = Get-WmiObject -Namespace "root\SecurityCenter2" -Class "FirewallProduct" -ErrorAction SilentlyContinue
+    $thirdPartyFirewall = Get-WmiObject -Namespace "root\SecurityCenter2" -Class "FirewallProduct" -ErrorAction SilentlyContinue -ErrorVariable thirdPartyError
     $thirdPartyFirewallActive = $false
     $thirdPartyDetails = ""
     $unconfirmedFirewalls = @()
@@ -86,6 +89,10 @@ try {
         $finalResult = "MANUAL"
         $summary = "제3자 방화벽의 활성 여부를 확인할 수 없음: $($unconfirmedFirewalls -join ', ')"
         $status = "수동진단"
+    } elseif ($thirdPartyError) {
+        $finalResult = "MANUAL"
+        $summary = "제3자 방화벽 등록 정보를 조회하지 못했습니다. Windows 설정과 별도로 실제 제품 상태를 확인하세요."
+        $status = "수동진단"
     } elseif (($profileError -or $profileUnknown) -and -not $profileOff) {
         $finalResult = "MANUAL"
         $summary = "Windows 방화벽 프로필을 조회할 수 없어 활성 여부 확인 필요"
@@ -107,6 +114,9 @@ try {
     if ($unconfirmedFirewalls.Count -gt 0) {
         $commandOutput += "`n활성 미확인 방화벽: $($unconfirmedFirewalls -join ', ')"
     }
+    if ($profileUnknown) { $commandOutput += "`nDomain/Private/Public 프로필 목록 또는 활성 상태를 모두 확인하지 못함" }
+    if ($thirdPartyError) { $commandOutput += "`n제3자 방화벽 등록 조회 실패" }
+    if ($thirdPartyFirewallActive) { $commandOutput += "`n제3자 방화벽 등록 상태: $thirdPartyDetails" }
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
