@@ -284,8 +284,12 @@ function Save-CiipMssqlResult {
                 $target = Get-CiipMssqlTarget
                 if ($env:DB_HOST -or $env:DB_PORT) { $server = "tcp:$($target.Name),$($target.Port)" }
                 else { $server = Get-CiipMssqlLocalInstance }
-                $row = Invoke-Sqlcmd -ServerInstance $server -Database master -Query 'SELECT COUNT(*) AS n FROM sys.databases WHERE containment <> 0' -ConnectionTimeout 5 -QueryTimeout 15 -ErrorAction Stop
-                if ([int]$row.n -gt 0) { $gap = "자체 인증 사용자를 둘 수 있는 포함 데이터베이스가 $($row.n)개 있습니다." }
+                $rows = @(Invoke-Sqlcmd -ServerInstance $server -Database master -Query 'SELECT COUNT(*) AS n FROM sys.databases WHERE containment <> 0' -ConnectionTimeout 5 -QueryTimeout 15 -ErrorAction Stop)
+                $count = 0
+                if ($rows.Count -ne 1 -or [string]$rows[0].n -cnotmatch '^[0-9]+$' -or
+                    ![int]::TryParse([string]$rows[0].n, [ref]$count)) {
+                    $gap = '포함 데이터베이스 조회 결과가 없거나 유효한 단일 건수가 아닙니다.'
+                } elseif ($count -gt 0) { $gap = "자체 인증 사용자를 둘 수 있는 포함 데이터베이스가 $count 개 있습니다." }
             }
         } catch { $gap = "$gap 점검하지 않은 다른 대상의 존재 여부를 확인하지 못했습니다.".Trim() }
         if ($gap) {
