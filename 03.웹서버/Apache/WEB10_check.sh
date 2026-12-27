@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-10
@@ -49,6 +49,10 @@ diagnose() {
     if [[ "$result" == GOOD ]] && apache_other_instance; then
         result="MANUAL" status="수동진단"
         summary="실행 중이거나 구성된 다른 Apache 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_APACHE_CONFIG로 지정해 점검하세요."
+    fi
+    if [[ "$result" == GOOD ]] && apache_access_scope_unknown; then
+        result="MANUAL" status="수동진단"
+        summary="기본 .htaccess 외 AccessFileName 또는 Alias 계열 매핑 선언의 접근 파일을 모두 수집하지 못했습니다. 매핑 대상은 문서 루트 내부일 수도 있으며, 프록시 존재·AllowOverride 적용·업무 필요성은 별도 확인하세요."
     fi
     if [[ "$result" == GOOD ]] && apache_htaccess_proxy "$proxy_pattern"; then
         result="MANUAL" status="수동진단"

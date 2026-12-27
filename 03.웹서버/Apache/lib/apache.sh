@@ -228,3 +228,35 @@ apache_htaccess_proxy() (
     done < <(awk 'tolower($1)=="documentroot" { line=$0; sub(/^[[:blank:]]*[^[:blank:]]+[[:blank:]]+/,"",line); print line }' "${list[@]}")
     return 1
 )
+
+# 0 when declarations introduce access-file names or URL mappings we do not collect.
+# Mapping targets may be inside or outside DocumentRoot; this does not establish proxy use.
+apache_access_scope_unknown() (
+    local files file result
+    if ! files="$(apache_config_files)"; then return 0; fi
+    [[ -n "$files" ]] || return 0
+    while IFS= read -r file; do
+        if awk '
+            function inspect(line, directive, value) {
+                sub(/^[[:blank:]]*/, "", line)
+                directive=line; sub(/[[:blank:]].*/, "", directive)
+                directive=tolower(directive)
+                if (directive ~ /^(alias|aliasmatch|scriptalias|scriptaliasmatch)$/) found=1
+                if (directive == "accessfilename") {
+                    value=line; sub(/^[^[:blank:]]+[[:blank:]]*/, "", value)
+                    sub(/[[:blank:]]*$/, "", value)
+                    if (value != ".htaccess" && value != "\".htaccess\"") found=1
+                }
+            }
+            { line=pending $0; pending="" }
+            line ~ /(^|[^\\])\\$/ { pending=substr(line,1,length(line)-1); next }
+            { inspect(line) }
+            END { if (pending != "") inspect(pending); exit !found }
+        ' "$file"; then return 0
+        else
+            result=$?
+            (( result == 1 )) || return 0
+        fi
+    done <<< "$files"
+    return 1
+)
