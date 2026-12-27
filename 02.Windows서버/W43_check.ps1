@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-43
@@ -33,48 +33,17 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# 1. Check event log directory access control
-$logPaths = @('C:\Windows\System32\winevt\Logs', 'C:\Windows\System32\LogFiles')
-$commandExecuted = "Get-Acl '$($logPaths -join "', '")'"
-$accessList = @()
-$hasEveryone = $false
-$unknown = $false
-foreach ($logPath in $logPaths) {
-    try {
-        if (-not (Test-Path -LiteralPath $logPath -ErrorAction Stop)) {
-            $accessList += "$logPath : 디렉터리 없음"
-            # 이벤트 로그 디렉터리가 없으면 점검 실패, LogFiles는 없으면 대상 없음
-            if ($logPath -like '*winevt*') { $unknown = $true }
-            continue
-        }
-        $acl = Get-Acl -LiteralPath $logPath -ErrorAction Stop
-        if (-not $acl) { throw 'ACL을 가져올 수 없음' }
-        foreach ($access in $acl.Access) {
-            $identity = $access.IdentityReference.Value
-            $accessList += "$logPath | $identity : $($access.FileSystemRights) ($($access.AccessControlType))"
-            if ($identity -like '*Everyone*' -and $access.AccessControlType -ne 'Deny') {
-                $hasEveryone = $true
-            }
-        }
-    } catch {
-        $unknown = $true
-        $accessList += "$logPath : 조회 실패: $_"
-    }
+. (Join-Path $PSScriptRoot "lib/event-log-acl.ps1")
+$inspection = Get-CiipEventLogAclEvidence
+$finalResult = $inspection.Result
+$summary = $inspection.Summary
+$commandOutput = $inspection.Output
+$commandExecuted = $inspection.Command
+$status = switch ($finalResult) {
+    'GOOD' { '양호' }
+    'VULNERABLE' { '취약' }
+    default { '수동진단' }
 }
-if ($hasEveryone) {
-    $finalResult = "VULNERABLE"
-    $summary = "로그 디렉터리의 접근 권한에 Everyone 권한이 있음"
-    $status = "취약"
-} elseif ($unknown) {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동으로 로그 디렉터리 권한 확인 필요"
-    $status = "수동진단"
-} else {
-    $finalResult = "GOOD"
-    $summary = "로그 디렉터리의 접근 권한에 Everyone 권한이 없음"
-    $status = "양호"
-}
-$commandOutput = $accessList -join "`n"
 
 # Define guideline variables
 $purpose = "원격에서 로그 파일에 접근하는 것을 차단하여 로그 파일의 훼손 및 변조를 차단하기 위함"

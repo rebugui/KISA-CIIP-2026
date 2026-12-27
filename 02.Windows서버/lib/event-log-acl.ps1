@@ -1,0 +1,151 @@
+﻿function Get-CiipEventLogPermissionResult([bool]$NullDacl, $Rules) {
+    if ($NullDacl) { return 'VULNERABLE' }
+    $everyoneAllow = $false
+    $deny = $false
+    $unknown = $false
+    foreach ($rule in $Rules) {
+        if ($null -eq $rule.Mask -or "$($rule.Mask)" -notmatch '\A-?[0-9]+\z') { $unknown = $true; continue }
+        if ([long]$rule.Mask -eq 0) { continue }
+        if (!$rule.Sid -or "$($rule.Sid)" -cnotmatch '\AS-[0-9]+(?:-[0-9]+)+\z') { $unknown = $true; continue }
+        if ($rule.Kind -notin @('AccessAllowed', 'AccessDenied')) { $unknown = $true; continue }
+        if ($rule.InheritOnly) {
+            # A directory ACE can still grant access to child log files.
+            if ($rule.Sid -eq 'S-1-1-0' -and $rule.Kind -eq 'AccessAllowed') { $unknown = $true }
+            continue
+        }
+        if ($rule.Kind -eq 'AccessDenied') { $deny = $true }
+        elseif ($rule.Sid -eq 'S-1-1-0') { $everyoneAllow = $true }
+    }
+    if ($everyoneAllow -and !$deny -and !$unknown) { return 'VULNERABLE' }
+    if ($unknown -or ($everyoneAllow -and $deny)) { return 'MANUAL' }
+    return 'GOOD'
+}
+
+function Get-CiipEventLogSystemDirectory {
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
+        ([Environment]::Is64BitOperatingSystem -and ![Environment]::Is64BitProcess)) {
+        throw 'Windows 네이티브 시스템 디렉터리 확인 필요'
+    }
+    [Environment]::SystemDirectory
+}
+
+function ConvertTo-CiipEventLogLocalPath([string]$Path, [string]$WindowsDirectory) {
+    $expanded = [regex]::Replace($Path, '(?i)%(?:SystemRoot|windir)%',
+        [Text.RegularExpressions.MatchEvaluator]{ param($match) $WindowsDirectory })
+    $expanded = [Environment]::ExpandEnvironmentVariables($expanded).Replace('/', '\')
+    if ($expanded -cnotmatch '\A[A-Za-z]:\\' -or $expanded -match '[\x00-\x1f\x7f*?"<>|]' -or $expanded -match '%[^%\\]+%' -or
+        $expanded.Substring(2).Contains(':')) { throw '로컬 로그 경로 미확정' }
+    $expanded = $expanded.TrimEnd('\')
+    if ($expanded.Length -lt 3) { throw '로그 경로 미확정' }
+    foreach ($part in $expanded.Substring(3).Split('\')) {
+        if (!$part -or $part -in @('.', '..') -or $part -match '[. ]$') { throw '로그 경로 미확정' }
+    }
+    $expanded
+}
+
+function Get-CiipEventLogSecurityDescriptor([string]$Path) {
+    $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+    if ($null -eq $acl) { throw 'ACL 조회 결과 없음' }
+    $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
+    $rules = @(
+        foreach ($ace in $raw.DiscretionaryAcl) {
+            [pscustomobject]@{
+                Sid = $ace.SecurityIdentifier.Value
+                Kind = [string]$ace.AceType
+                Mask = $ace.AccessMask
+                InheritOnly = (([int]$ace.AceFlags -band [int][Security.AccessControl.AceFlags]::InheritOnly) -ne 0)
+                IsInherited = (([int]$ace.AceFlags -band [int][Security.AccessControl.AceFlags]::Inherited) -ne 0)
+            }
+        }
+    )
+    [pscustomobject]@{ NullDacl = ($null -eq $raw.DiscretionaryAcl); Rules = $rules }
+}
+
+function Get-CiipEventLogAclEvidence {
+    $evidence = [Collections.Generic.List[string]]::new()
+    $paths = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::OrdinalIgnoreCase)
+    $unknown = $false
+    $violation = $false
+    $checked = 0
+    $configurationCount = 0
+    try {
+        $system = Get-CiipEventLogSystemDirectory
+        if (!$system -or $system -cnotmatch '\A[A-Za-z]:\\.+\\[^\\]+\z') { throw '시스템 경로 미확정' }
+        $windows = $system.Substring(0, $system.LastIndexOf('\'))
+        $system = ConvertTo-CiipEventLogLocalPath $system $windows
+        $paths[$system + '\winevt\Logs'] = $false
+        $paths[$system + '\LogFiles'] = $false
+        try {
+            Get-WinEvent -ListLog '*' -Force -ErrorAction Stop | ForEach-Object {
+                $configurationCount++
+                try {
+                    $file = ConvertTo-CiipEventLogLocalPath $_.LogFilePath $windows
+                    $directory = $file.Substring(0, $file.LastIndexOf('\'))
+                    if ($directory.Length -le 2) { throw '로그 디렉터리 미확정' }
+                    $paths[$directory] = $true
+                } catch {
+                    $unknown = $true
+                    $evidence.Add('구성된 이벤트 로그 경로 미확정; 해당 경로 접근 생략.')
+                }
+            }
+        } catch {
+            $unknown = $true
+            $evidence.Add('이벤트 로그 구성 전체 조회 미완료.')
+        }
+        if (!$configurationCount) {
+            $unknown = $true
+            $evidence.Add('이벤트 로그 구성 조회 결과 없음; 정상 대상 0개로 확정하지 않음.')
+        }
+        foreach ($path in $paths.Keys) {
+            try {
+                # Inspect each component before descending, including optional paths.
+                $components = @($path.Substring(0, 3))
+                $cursor = $path.Substring(0, 2)
+                foreach ($part in $path.Substring(3).Split('\')) {
+                    $cursor += '\' + $part
+                    $components += $cursor
+                }
+                $missing = $false
+                foreach ($component in $components) {
+                    if (!(Test-Path -LiteralPath $component -ErrorAction Stop)) { $missing = $true; break }
+                    $info = Get-Item -LiteralPath $component -Force -ErrorAction Stop
+                    if (!$info.PSIsContainer -or
+                        (([int]$info.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0)) {
+                        throw '디렉터리 실경로 또는 재분석 지점 확인 필요'
+                    }
+                }
+                if ($missing) {
+                    $evidence.Add("${path}: 디렉터리 없음.")
+                    if ($paths[$path]) { $unknown = $true }
+                    continue
+                }
+                $descriptor = Get-CiipEventLogSecurityDescriptor $path
+                if ($null -eq $descriptor -or $null -eq $descriptor.NullDacl -or
+                    $descriptor.NullDacl -isnot [bool] -or
+                    ($null -eq $descriptor.Rules -and !$descriptor.NullDacl)) { throw 'ACL 구조 미확정' }
+                $verdict = Get-CiipEventLogPermissionResult $descriptor.NullDacl $descriptor.Rules
+                $checked++
+                $evidence.Add("${path}: NULL DACL=$($descriptor.NullDacl), ACE=$(@($descriptor.Rules).Count), 판정=$verdict.")
+                foreach ($rule in $descriptor.Rules) {
+                    $evidence.Add("  SID=$($rule.Sid), 종류=$($rule.Kind), 마스크=$($rule.Mask), 상속전용=$($rule.InheritOnly), 상속됨=$($rule.IsInherited)")
+                }
+                if ($verdict -eq 'VULNERABLE') { $violation = $true }
+                elseif ($verdict -eq 'MANUAL') { $unknown = $true }
+            } catch {
+                $unknown = $true
+                $evidence.Add("${path}: ACL/실경로 조회 미완료 ($($_.Exception.GetType().Name)).")
+            }
+        }
+    } catch {
+        $unknown = $true
+        $evidence.Add("Windows 로그 경로 수집 미완료 ($($_.Exception.GetType().Name)).")
+    }
+    $result = if ($violation) { 'VULNERABLE' } elseif ($unknown -or !$checked) { 'MANUAL' } else { 'GOOD' }
+    $summary = switch ($result) {
+        'VULNERABLE' { '확인한 로그 디렉터리에 Everyone의 접근 허용 또는 NULL DACL이 있습니다.' }
+        'MANUAL' { '로그 경로 수집 범위와 SID, 허용·거부 및 자식 로그 파일의 상속 권한을 확인하세요.' }
+        'GOOD' { '조회한 로그 디렉터리의 접근 권한에 Everyone 허용이 없습니다.' }
+    }
+    [pscustomobject]@{ Result = $result; Summary = $summary; Output = ($evidence -join "`n")
+        Command = 'Windows SystemDirectory, Get-WinEvent -ListLog * -Force, local directory components, Get-Acl security descriptors' }
+}
