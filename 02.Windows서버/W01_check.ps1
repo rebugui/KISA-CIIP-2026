@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-01
@@ -44,24 +44,9 @@ try {
     $admin = $admins[0]
 
     if ($admin.Name -eq "Administrator") {
-        # RID 500 계정의 비밀번호 강화 여부를 별도 확인한 결과만 입력한다.
-        switch ($env:CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW) {
-            'STRONG' {
-                $finalResult = 'GOOD'
-                $summary = '기본 계정의 강화된 비밀번호 적용을 별도 확인했습니다.'
-                $status = '양호'
-            }
-            'WEAK' {
-                $finalResult = 'VULNERABLE'
-                $summary = '기본 계정 이름을 사용하고 비밀번호 강화 기준도 충족하지 않습니다.'
-                $status = '취약'
-            }
-            default {
-                $finalResult = 'MANUAL'
-                $summary = '기본 계정 이름을 사용합니다. RID 500 계정의 강화된 비밀번호 적용 여부를 확인하십시오.'
-                $status = '수동진단'
-            }
-        }
+        $finalResult = 'MANUAL'
+        $summary = '기본 계정 이름을 사용합니다. RID 500 계정의 강화된 비밀번호 적용 여부를 확인하십시오. 담당자 진술만으로 비밀번호 강도를 확정하지 않습니다.'
+        $status = '수동진단'
     } else {
         $finalResult = "GOOD"
         $summary = "Administrator 계정 이름이 변경됨"
@@ -70,6 +55,9 @@ try {
 
     $commandExecuted = "Get-LocalUser | Where-Object { `$_.SID.Value -like '*-500' }"
     $commandOutput = "Admin Name: $($admin.Name)"
+    if ($admin.Name -eq 'Administrator' -and $env:CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW -in @('STRONG', 'WEAK')) {
+        $commandOutput += "`n담당자 진술(CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW): $env:CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW (별도 증적 대조 필요)"
+    }
 
 } catch {
     $finalResult = "MANUAL"
