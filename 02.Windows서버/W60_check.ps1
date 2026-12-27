@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-60
@@ -47,10 +47,19 @@ try {
     $verified = @()
     $evidence = foreach ($name in $policyNames) {
         $property = $netlogon.PSObject.Properties[$name]
-        $value = if ($property -and $property.Value -in @(0, 1)) { $property.Value } else { '확인 불가' }
-        if ($value -eq 0) { $disabled += $name }
-        if ($value -eq 1) { $verified += $name }
-        "${name}: $value"
+        $known = $property -and $property.Value -is [int] -and $property.Value -in @(0, 1)
+        $value = if ($known) { $property.Value } else { '확인 불가' }
+        if ($known -and $value -eq 0) { $disabled += $name }
+        if ($known -and $value -eq 1) { $verified += $name }
+        if ($known) {
+            "${name}: $value"
+        } elseif ($property) {
+            $raw = $property.Value
+            $type = if ($null -eq $raw) { 'null' } else { $raw.GetType().Name }
+            "${name}: 확인 불가 (원값: $raw, 자료형: $type)"
+        } else {
+            "${name}: 확인 불가 (값 없음)"
+        }
     }
     $commandOutput = $evidence -join "`n"
     if ($disabled.Count -gt 0) {
