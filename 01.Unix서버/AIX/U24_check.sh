@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-24
@@ -54,6 +54,12 @@ audit_unix_environment_permissions() {
     local checked=0 violations=0 unknown=0
     ls_flags="$(unix_access_ls_flags)"
     command_executed="시스템 및 로컬 계정 홈 환경 파일의 대상 UID·쓰기 권한 및 ls $ls_flags 확장 권한 표시 조회"
+    # An unexpanded glob cannot distinguish an empty directory from denied listing.
+    if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
+          ( ! -d /etc/profile.d || ! -r /etc/profile.d || ! -x /etc/profile.d ) ]]; then
+        unknown=$((unknown + 1))
+        evidence+="/etc/profile.d: 디렉터리 열람 불가 또는 디렉터리가 아님"$'\n'
+    fi
     for file in "$@"; do
         inspect_unix_environment_file "$file" 0
     done
