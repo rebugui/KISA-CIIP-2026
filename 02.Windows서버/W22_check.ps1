@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-22
@@ -47,6 +47,7 @@ try {
     $checked = 0
     $unreadable = 0
     $everyoneAllowed = 0
+    $aclReview = 0
     foreach ($site in $ftpSites) {
         $ftpRoot = [Environment]::ExpandEnvironmentVariables([string]$site.PhysicalPath)
         if ($ftpRoot -notmatch '^[A-Za-z]:\\' -or $ftpRoot.Contains('%')) {
@@ -58,21 +59,33 @@ try {
             $acl = Get-Acl -LiteralPath $ftpRoot -ErrorAction Stop
             $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
             $checked++
-            if ($rules | Where-Object {
-                $_.IdentityReference.Value -eq 'S-1-1-0' -and $_.AccessControlType -eq 'Allow'
-            } | Select-Object -First 1) {
+            $everyone = @($rules | Where-Object { $_.IdentityReference.Value -eq 'S-1-1-0' })
+            $allows = @($everyone | Where-Object { $_.AccessControlType -eq 'Allow' })
+            $denies = @($everyone | Where-Object { $_.AccessControlType -eq 'Deny' })
+            $directAllows = @($allows | Where-Object {
+                ([int]$_.PropagationFlags -band [int][System.Security.AccessControl.PropagationFlags]::InheritOnly) -eq 0
+            })
+            if ($allows.Count -gt 0 -and $denies.Count -gt 0) {
+                # The same Everyone SID has conflicting ACEs; inspect effective rights.
+                $aclReview++
+            } elseif ($directAllows.Count -gt 0) {
                 $everyoneAllowed++
+            } elseif ($allows.Count -gt 0) {
+                # InheritOnly can affect FTP children even though it does not apply to this root.
+                $aclReview++
             }
         } catch {
             $unreadable++
         }
     }
 
-    $commandOutput = "FTP 사이트 $($ftpSites.Count)개, ACL 확인 ${checked}개, 확인 불가 ${unreadable}개, Everyone 허용 ${everyoneAllowed}개"
+    $commandOutput = "FTP 사이트 $($ftpSites.Count)개, ACL 확인 ${checked}개, 확인 불가 ${unreadable}개, Everyone 허용 ${everyoneAllowed}개, ACL 적용 범위 확인 필요 ${aclReview}개"
     if ($everyoneAllowed -gt 0) {
         $finalResult = "VULNERABLE"
         $status = "취약"
         $summary = "FTP 홈 디렉터리 ACL에 Everyone 허용 권한이 있습니다."
+    } elseif ($aclReview -gt 0) {
+        $summary = "Everyone 허용·거부 혼합 또는 상속 전용 ACL의 실효 권한과 FTP 자식 디렉터리·파일 적용 범위를 확인하십시오."
     } elseif ($checked -gt 0 -and $unreadable -eq 0) {
         # FTP 권한 부여 규칙의 모든 사용자/익명 허용은 담당자 확인
         $broad = @()
