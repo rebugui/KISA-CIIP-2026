@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : PC-10
@@ -39,30 +39,41 @@ try {
     $command = 'Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update -Name AUOptions; Get-Service wuauserv; Get-HotFix'
     $commandDetails = @()
 
-    $auOptions = Get-ItemProperty -Path $regPath -Name AUOptions -ErrorAction SilentlyContinue
-    $auOptionsText = if ($null -ne $auOptions) { "AUOptions: $($auOptions.AUOptions)" } else { "AUOptions: Not set" }
+    $auErrors = @()
+    $auOptions = Get-ItemProperty -Path $regPath -Name AUOptions -ErrorAction SilentlyContinue -ErrorVariable auErrors
+    $auOptionsText = if ($auErrors.Count -gt 0) {
+        "AUOptions: Unavailable (query failed: $($auErrors[0].Exception.Message))"
+    } elseif ($null -ne $auOptions -and $null -ne $auOptions.AUOptions) {
+        "AUOptions: $($auOptions.AUOptions)"
+    } else { "AUOptions: Not set (successful query returned no value)" }
     $commandDetails += $auOptionsText
 
-    $wuService = Get-Service -Name wuauserv -ErrorAction SilentlyContinue
-    if ($null -ne $wuService) {
+    $serviceErrors = @()
+    $wuService = Get-Service -Name wuauserv -ErrorAction SilentlyContinue -ErrorVariable serviceErrors
+    if ($serviceErrors.Count -gt 0) {
+        $commandDetails += "Windows Update service: Unavailable (query failed: $($serviceErrors[0].Exception.Message))"
+    } elseif ($null -ne $wuService) {
         $commandDetails += "Windows Update service: Status=$($wuService.Status), StartType=$($wuService.StartType)"
     } else {
         $commandDetails += "Windows Update service: Not found"
     }
 
-    $hotfixes = @(Get-HotFix -ErrorAction SilentlyContinue | Sort-Object InstalledOn -Descending | Select-Object -First 10)
-    if ($hotfixes.Count -gt 0) {
+    $hotfixErrors = @()
+    $hotfixes = @(Get-HotFix -ErrorAction SilentlyContinue -ErrorVariable hotfixErrors | Sort-Object InstalledOn -Descending | Select-Object -First 10)
+    if ($hotfixErrors.Count -gt 0) {
+        $commandDetails += "Recent hotfixes: Unavailable (query failed: $($hotfixErrors[0].Exception.Message))"
+    } elseif ($hotfixes.Count -gt 0) {
         $commandDetails += "Recent hotfixes:"
         foreach ($hotfix in $hotfixes) {
             $installedOn = if ($hotfix.InstalledOn) { $hotfix.InstalledOn.ToString("yyyy-MM-dd") } else { "Unknown" }
             $commandDetails += "- $($hotfix.HotFixID) | InstalledOn=$installedOn | Description=$($hotfix.Description)"
         }
     } else {
-        $commandDetails += "Recent hotfixes: Not available"
+        $commandDetails += "Recent hotfixes: 0 records (successful query)"
     }
 
     $finalResult = "MANUAL"
-    $summary = "로컬 Windows Update 설정 및 패치 이력만 확인됨: 최신 패치 적용 여부 수동 확인 필요"
+    $summary = "로컬 Windows Update 설정 및 패치 이력의 수집 결과와 조회 실패를 참고하여: 최신 패치 적용 여부 수동 확인 필요"
     $status = "수동진단"
     $commandResult = $commandDetails -join "`r`n"
 } catch {

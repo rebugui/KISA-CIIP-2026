@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : PC-11
@@ -36,27 +36,49 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 try {
     $command = 'Get-CimInstance Win32_OperatingSystem; Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
-    $os = Get-CimInstance Win32_OperatingSystem
-    $caption = $os.Caption
-    $build = [int]$os.BuildNumber
+    $osRows = @(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop)
+    $caption = "Unknown"
+    $build = "Unknown"
+    $buildKnown = $false
+    if ($osRows.Count -eq 1 -and $null -ne $osRows[0]) {
+        $os = $osRows[0]
+        $caption = $os.Caption
+        $rawBuild = $os.BuildNumber
+        # Win32_OperatingSystem.BuildNumber is a decimal string; do not coerce null/bool.
+        $numericBuild = $rawBuild -is [byte] -or $rawBuild -is [uint16] -or $rawBuild -is [uint32] -or $rawBuild -is [uint64] -or $rawBuild -is [sbyte] -or $rawBuild -is [int16] -or $rawBuild -is [int32] -or $rawBuild -is [int64]
+        if (($rawBuild -is [string] -or $numericBuild) -and [string]$rawBuild -cmatch '^[0-9]+$') {
+            $build = [string]$rawBuild
+            $buildKnown = $true
+        }
+    }
 
-    $currentVersion = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+    $versionErrors = @()
+    $currentVersion = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue -ErrorVariable versionErrors
     $displayVersion = $currentVersion.DisplayVersion
     $releaseId = $currentVersion.ReleaseId
     $ubr = $currentVersion.UBR
 
-    $localBuild = if ($null -ne $ubr) { "$build.$ubr" } else { "$build.0" }
+    $numericRevision = $ubr -is [byte] -or $ubr -is [uint16] -or $ubr -is [uint32] -or $ubr -is [uint64] -or $ubr -is [sbyte] -or $ubr -is [int16] -or $ubr -is [int32] -or $ubr -is [int64]
+    $revisionKnown = $versionErrors.Count -eq 0 -and $numericRevision -and $ubr -ge 0
+    $localBuild = if ($buildKnown -and $revisionKnown) { "$build.$ubr" } else { "Unknown (base build: $build)" }
 
     $commandDetails = @()
     $commandDetails += "OS: $caption | Build: $localBuild"
     if ($displayVersion) { $commandDetails += "DisplayVersion: $displayVersion" }
     if ($releaseId) { $commandDetails += "ReleaseId: $releaseId" }
     if ($currentVersion.CurrentBuild) { $commandDetails += "CurrentBuild: $($currentVersion.CurrentBuild)" }
-    if ($null -ne $ubr) { $commandDetails += "UBR: $ubr" }
-    $commandDetails += "FullBuild: $localBuild"
+    if ($revisionKnown) {
+        $commandDetails += "UBR: $ubr"
+        if ($buildKnown) { $commandDetails += "FullBuild: $localBuild" }
+        else { $commandDetails += "FullBuild: Unknown (base build: Unknown)" }
+    } else {
+        $reason = if ($versionErrors.Count -gt 0) { "query failed: $($versionErrors[0].Exception.Message)" } else { "successful query returned no valid nonnegative integer UBR" }
+        $commandDetails += "UBR: Unknown ($reason)"
+        $commandDetails += "FullBuild: Unknown (base build: $build)"
+    }
 
     $finalResult = "MANUAL"
-    $summary = "현재 OS 버전/빌드 확인 완료: 최신 보안 패치 적용 여부 수동 확인 필요 (현재 빌드: $localBuild)"
+    $summary = "현재 OS 버전/빌드 수집 결과(미확인 UBR은 Unknown): 최신 보안 패치 적용 여부 수동 확인 필요 (현재 빌드: $localBuild)"
     $status = "수동진단"
     $commandResult = $commandDetails -join "`r`n"
 } catch {
