@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-18
@@ -42,9 +42,13 @@ try {
 
     foreach ($svcName in $unnecessaryServices) {
         try {
-            $svc = Get-Service -Name $svcName -ErrorAction Stop
-            if ($svc -and $svc.Status -eq 'Running') {
+            $svc = @(Get-Service -Name $svcName -ErrorAction Stop)
+            if ($svc.Count -ne 1) {
+                $failedServices += "$svcName(조회 결과 $($svc.Count)건; 상태 미확인)"
+            } elseif ($svc[0].Status -eq 'Running') {
                 $runningServices += $svcName
+            } elseif ($svc[0].Status -ne 'Stopped') {
+                $failedServices += "$svcName(상태=$($svc[0].Status); 중지 여부 미확정)"
             }
         } catch {
             # 설치되지 않은 서비스만 제외하고, 그 밖의 오류는 조회 실패로 기록
@@ -57,8 +61,14 @@ try {
     # Print Spooler는 프린터가 있으면 필요한 서비스이므로 구동 중이면 담당자 확인
     $spoolerRunning = $false
     try {
-        $spooler = Get-Service -Name 'Spooler' -ErrorAction Stop
-        if ($spooler -and $spooler.Status -eq 'Running') { $spoolerRunning = $true }
+        $spooler = @(Get-Service -Name 'Spooler' -ErrorAction Stop)
+        if ($spooler.Count -ne 1) {
+            $failedServices += "Spooler(조회 결과 $($spooler.Count)건; 상태 미확인)"
+        } elseif ($spooler[0].Status -eq 'Running') {
+            $spoolerRunning = $true
+        } elseif ($spooler[0].Status -ne 'Stopped') {
+            $failedServices += "Spooler(상태=$($spooler[0].Status); 중지 여부 미확정)"
+        }
     } catch {
         if ($_.FullyQualifiedErrorId -notlike 'NoServiceFoundForGivenName*') {
             $failedServices += "Spooler($($_.Exception.Message))"
@@ -88,6 +98,12 @@ try {
         $commandOutput = "Running unnecessary services: $runningList"
     }
 
+    if ($failedServices.Count -gt 0 -and $runningServices.Count -gt 0) {
+        $commandOutput += "`n상태 미확인: $($failedServices -join ', ')"
+    }
+    if ($spoolerRunning -and ($runningServices.Count -gt 0 -or $failedServices.Count -gt 0)) {
+        $commandOutput += "`nRunning service to review: Spooler"
+    }
     $commandExecuted = "Get-Service -Name 'Alerter','ClipSrv','Messenger','RemoteRegistry','simptcp','Spooler'"
 
 } catch {
