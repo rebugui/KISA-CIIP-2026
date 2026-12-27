@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-50
@@ -44,10 +44,15 @@ diagnose() {
     local file counts broad blocked review
     local -a candidates=()
     local named_state="" proc_file proc_name argument previous named_path other_dns=""
+    local named_observed=0 proc_scope_available=false
+    [[ ! -r /proc/self/comm && ! -r /proc/1/comm ]] || proc_scope_available=true
     for proc_file in /proc/[0-9]*/comm; do
         { read -r proc_name <"$proc_file"; } 2>/dev/null || continue
         case "$proc_name" in
-            pdns_server*|nsd|"nsd: "*|knotd) [[ " $other_dns " == *" $proc_name "* ]] || other_dns+="${other_dns:+ }$proc_name" ;;
+            named|named-pkcs11|named-sdb) named_observed=$((named_observed + 1)) ;;
+            named-checkconf|named-checkzone|named-compilezone|named-rrchecker|named-journalprint) ;;
+            named[-_]*|named[0-9]*|pdns_server|pdns_server-*|nsd|"nsd: "*|knotd|unbound|dnsmasq)
+                [[ " $other_dns " == *" $proc_name "* ]] || other_dns+="${other_dns:+ }$proc_name" ;;
         esac
     done
     command_executed+="; /proc의 BIND 외 DNS 프로세스 확인"
@@ -92,7 +97,9 @@ diagnose() {
         done
     fi
     command_result="BIND 설정 후보 ${#candidates[@]}개, 유효한 allow-transfer 영역 목록 미확보"
-    if (( ${#candidates[@]} == 1 )) &&
+    if [[ "$proc_scope_available" == true ]] &&
+        { [[ -z "$other_dns" ]] || (( named_observed > 0 )); } &&
+        (( ${#candidates[@]} == 1 )) &&
         counts="$(timeout 10 named-checkconf -p -x "${candidates[0]}" 2>/dev/null |
             awk '# Read canonical named-checkconf output. Treat complex ACLs as needing review.
 function effective_policy(zone, policy_name,    result) {
@@ -207,21 +214,27 @@ END {
         fi
     fi
 
-    (( ${#candidates[@]} != 1 )) || command_result+=$'\n'"읽은 설정: ${candidates[0]}"
+    (( ${#candidates[@]} != 1 )) || command_result+=$'\n'"선택한 설정 후보: ${candidates[0]}"
     if [[ "$named_state" == unknown ]]; then
         inspection_summary="실행 중인 named의 설정 경로를 확정할 수 없습니다. CIIP_BIND_CONFIG로 지정하세요."
-    elif [[ "$named_state" == unseen && "$diagnosis_result" == VULNERABLE ]]; then
+    elif [[ "$named_state" == unseen ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
-        inspection_summary="설정은 전체 전송을 허용하지만 named 실행 여부를 확인할 수 없습니다(root 권한 필요)."
+        inspection_summary="현재 계정에서 named 실행 여부와 실제 적용 설정 범위를 확인할 수 없습니다(root 권한 또는 명시한 CIIP_BIND_CONFIG 필요)."
     elif [[ "$named_state" == stopped ]]; then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="실행 중인 DNS(named) 서비스가 확인되지 않습니다(남은 설정이 있으면 참고)."
     fi
+    if [[ "$proc_scope_available" != true ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="프로세스 조회 범위를 확보하지 못했습니다. 실행 중인 DNS 종류와 실제 설정 경로를 확인하세요."
+        command_result+=$'\n'"/proc 프로세스 조회 범위 미확보"
+    fi
     if [[ -n "$other_dns" ]]; then
-        command_result+=$'\n'"BIND 외 DNS 서버 프로세스: ${other_dns}"
-        local other_note="BIND가 아닌 DNS 서버(${other_dns})가 실행 중입니다. 해당 서버의 Zone Transfer 허용 대상을 확인하세요."
+        command_result+=$'\n'"다른 DNS 또는 미확인 named 변형 프로세스: ${other_dns}"
+        local other_note="다른 DNS 또는 미확인 named 변형(${other_dns})을 관찰했습니다. 해당 프로세스의 DNS 역할과 실제 Zone Transfer 정책을 확인하세요."
         if [[ "$diagnosis_result" == GOOD ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"
