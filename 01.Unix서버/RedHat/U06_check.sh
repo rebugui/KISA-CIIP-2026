@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-06
@@ -53,6 +53,17 @@ diagnose() {
     local su_perm_output=""
     local details=""
 
+    local group_query_output="" group_query_status=0 group_lookup_unknown=false group_query_errors=""
+    lookup_su_group() {
+        group_query_status=0
+        group_query_output="$(ciip_getent group "$1")" || group_query_status=$?
+        if (( group_query_status != 0 && group_query_status != 2 )); then
+            group_query_errors+="그룹 조회 실패(키: $1, 종료: $group_query_status)${newline}"
+            [[ "${2:-decision}" != decision ]] || group_lookup_unknown=true
+        fi
+        return "$group_query_status"
+    }
+
     # Separate enforcing rules from comments and permissive control flags.
     if [ -r "$pam_file" ]; then
         pam_output="$(sed 's/#.*//' "$pam_file" |
@@ -67,8 +78,8 @@ diagnose() {
             if [[ "$rule" =~ (^|[[:space:]])group=([^[:space:]]+) ]]; then
                 group="${BASH_REMATCH[2]}"
             fi
-            if getent group "$group" >/dev/null 2>&1 ||
-               { [[ ! "$rule" =~ (^|[[:space:]])group= ]] && getent group 0 >/dev/null 2>&1; }; then
+            if lookup_su_group "$group" ||
+               { [[ ! "$rule" =~ (^|[[:space:]])group= ]] && lookup_su_group 0; }; then
                 is_secure=true
                 check_type="PAM"
                 break
@@ -90,7 +101,7 @@ diagnose() {
         if [[ "$su_owner_group" == 0:* ]] &&
             { (( (8#$su_perm & 0010) == 0 )) ||
               { [[ "$su_owner_group" == 0:0 ]] &&
-                root_group="$(getent group 0)" && [[ "$root_group" == *:0: ]] &&
+                lookup_su_group 0 && root_group="$group_query_output" && [[ "$root_group" == *:0: ]] &&
                 awk -F: '$4 == 0 && $3 != 0 { found=1 } END { exit found }' /etc/passwd; }; }; then
             is_secure=true
             check_type="File Permission"
@@ -98,14 +109,17 @@ diagnose() {
     fi
 
     # 3. Wheel Group Check
-    if getent group wheel >/dev/null 2>&1; then
-        wheel_group_output="[Group: wheel]${newline}$(getent group wheel)"
-    else
+    if lookup_su_group wheel information; then
+        wheel_group_output="[Group: wheel]${newline}${group_query_output}"
+    elif (( group_query_status == 2 )); then
         wheel_group_output="[Group: wheel]${newline}Group not found"
+    else
+        wheel_group_output="[Group: wheel]${newline}조회 실패 (종료: ${group_query_status})"
     fi
 
     # Construct Raw Output
     command_result="[File: $pam_file]${newline}$(grep "pam_wheel.so" "$pam_file" 2>/dev/null || echo "[pam_wheel.so not configured]")${newline}${newline}${su_perm_output}${newline}${newline}${wheel_group_output}"
+    [[ -z "$group_query_errors" ]] || command_result+="${newline}${group_query_errors}"
     command_executed="grep pam_wheel.so $pam_file; ls -l $su_bin; getent group wheel"
 
     local interactive_accounts external_accounts=""
@@ -156,6 +170,10 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="로컬 및 외부 계정을 검토해 일반 사용자가 없는 root 전용 환경 예외의 적용 여부를 확인하세요."
+    elif [[ "$group_lookup_unknown" == true ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="su 제한에 필요한 그룹 조회가 실패하거나 시간 제한을 초과했습니다. PAM 적용 그룹을 직접 확인하세요."
     else
         diagnosis_result="VULNERABLE"
         status="취약"
