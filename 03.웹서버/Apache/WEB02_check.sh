@@ -32,8 +32,12 @@ GUIDELINE_CRITERIA_GOOD="관리자 비밀번호가 암호화되어 있거나, �
 GUIDELINE_CRITERIA_BAD="관리자 비밀번호가 암호화되어 있지 않거나, 유추하기 쉬운 비밀번호로 설정된 경우"
 GUIDELINE_REMEDIATION="복잡 도 기준에 맞는 추측하기 어려운 비밀번호 설정"
 
+show_diagnosis_start "$ITEM_ID" "$ITEM_NAME"
+check_disk_space
+
 summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 관리자 인증 경로와 비밀번호 저장 방식·정책을 확인하세요. 파일 인증, OS 계정, 외부 인증을 구분하고 비밀번호 원문은 보고서에 기록하지 마세요. 자동 수집 증적이 없어 수동 확인이 필요합니다."
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "" "자동 수집 미수행: 기능·설정 확인 필요" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"
+show_diagnosis_complete "$ITEM_ID" "MANUAL"

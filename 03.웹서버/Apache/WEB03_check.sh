@@ -32,8 +32,12 @@ GUIDELINE_CRITERIA_GOOD="비밀번호 파일에 권한이 600 이하로 설정�
 GUIDELINE_CRITERIA_BAD="비밀번호 파일에 권한이 600 초과로 설정된 경우"
 GUIDELINE_REMEDIATION="비밀번호 파일 권한 600 이하로 설정"
 
+show_diagnosis_start "$ITEM_ID" "$ITEM_NAME"
+check_disk_space
+
 summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 실제 인증 설정에서 참조하는 비밀번호 파일을 식별하고 소유자·접근 권한을 확인하세요. 파일 인증 미사용 여부도 설정 근거로 확인해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "" "자동 수집 미수행: 기능·설정 확인 필요" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"
+show_diagnosis_complete "$ITEM_ID" "MANUAL"
