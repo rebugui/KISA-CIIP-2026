@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-40
@@ -41,8 +41,33 @@ try {
     $exitCode = $LASTEXITCODE
     $out = $auditOutput | Out-String
 
-    # Parse the CSV output
-    $auditPolicy = @($auditOutput | ConvertFrom-Csv -Delimiter ',' -Header 'MachineName','PolicyTarget','Subcategory','Guid','Setting','ExclusionSetting')
+    # Validate CSV records while allowing additional columns and OS-specific GUIDs.
+    $auditPolicy = @()
+    $malformedRows = 0
+    $firstRecord = $true
+    $fieldPattern = '(?:"(?:[^"]|"")*"|[^",\r\n]*)'
+    $recordPattern = '\A' + $fieldPattern + '(?:,' + $fieldPattern + '){5,}\z'
+    $guidBody = '[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}'
+    foreach ($rawLine in $auditOutput) {
+        $line = [string]$rawLine
+        if ($firstRecord) { $line = $line.TrimStart([char]0xFEFF) }
+        if ([string]::IsNullOrWhiteSpace($line)) { continue }
+        $isFirst = $firstRecord
+        $firstRecord = $false
+        if ($line -notmatch $recordPattern) { $malformedRows++; continue }
+        $fieldCount = ([regex]::Replace($line, '"(?:[^"]|"")*"', '')).Split(',').Count
+        $headers = @('MachineName','PolicyTarget','Subcategory','Guid','Setting','ExclusionSetting')
+        for ($i = 6; $i -lt $fieldCount; $i++) { $headers += "Extra$i" }
+        $row = $line | ConvertFrom-Csv -Delimiter ',' -Header $headers
+        # The first CSV header is localized; its fourth field retains the GUID label.
+        if ($isFirst -and $row.Guid -match '(?i)(?<![A-Za-z0-9])GUID(?![A-Za-z0-9])' -and
+            $row.MachineName -and $row.PolicyTarget -and $row.Subcategory -and
+            $row.Setting -and $row.ExclusionSetting) { continue }
+        if ($row.Guid -notmatch ('\A(?:' + $guidBody + '|\{' + $guidBody + '\})\z')) {
+            $malformedRows++; continue
+        }
+        $auditPolicy += $row
+    }
 
     # 가이드 권고 기준. 하위 범주는 표시 언어와 무관한 GUID(0CCE92xx)로 대응한다.
     $criteria = @(
@@ -84,6 +109,7 @@ try {
         elseif ($partial) { $review += $item.Name }
     }
 
+    $out += [Environment]::NewLine + "CSV 파손·오류 의심 행=$malformedRows; OS별 전체 하위 범주 목록 대조는 미수행." + [Environment]::NewLine
     if ($exitCode -or -not $matched) {
         $finalResult = "MANUAL"
         $summary = "진단 실패: 수동으로 감사 정책 확인 필요"
@@ -92,13 +118,17 @@ try {
         $finalResult = "VULNERABLE"
         $summary = "감사 정책 권고 기준에 따라 감사 설정이 되어 있지 않음 (미충족 항목: $($unmet -join ', '))"
         $status = "취약"
+    } elseif ($malformedRows) {
+        $finalResult = "MANUAL"
+        $summary = "CSV 파손 또는 오류 혼입으로 감사 정책 조회의 완전성을 확인할 수 없습니다."
+        $status = "수동진단"
     } elseif ($review.Count) {
         $finalResult = "MANUAL"
         $summary = "일부 하위 범주의 감사 설정을 권고 기준과 대조하세요. ($($review -join ', '))"
         $status = "수동진단"
     } else {
         $finalResult = "GOOD"
-        $summary = "감사 정책 권고 기준에 따라 감사 설정이 됨"
+        $summary = "조회된 6개 권고 범주의 하위 범주 행이 기준을 충족합니다. OS별 전체 하위 범주 누락 여부는 별도 확인이 필요합니다."
         $status = "양호"
     }
 } catch {
@@ -122,7 +152,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $out `
-    -CommandExecuted 'auditpol /get /category:*' `
+    -CommandExecuted 'auditpol /get /category:* /r' `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `

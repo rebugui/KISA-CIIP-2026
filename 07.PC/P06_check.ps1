@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : PC-06
@@ -36,14 +36,26 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 $commandExecuted = 'Get-Process; Get-Service; Get-ItemProperty (Messenger policy and uninstall entries); Get-ChildItem HKEY_USERS; Get-AppxPackage'
 $lines = @()
-$clientRunning = $false
+$clientCandidate = $false
 $knownNames = 'KakaoTalk|카카오톡|LINE|Telegram|WhatsApp|Slack|Discord|Skype|Teams|Zoom|NateOn|네이트온|WeChat|微信'
 try {
     $processes = @(Get-Process -ErrorAction Stop)
-    $clientRunning = 'msmsgs' -in $processes.ProcessName
+    $clientCandidate = 'msmsgs' -in $processes.ProcessName
+    $lines += "Process 조회 완료: $($processes.Count)개; msmsgs 이름 후보=$clientCandidate"
     foreach ($process in $processes) {
         if ($process.ProcessName -match "^(?:msmsgs|ms-teams|msteams|SkypeApp|NateOnMain|WeChatAppEx|$knownNames)$") {
             $lines += "Process: $($process.ProcessName)"
+            if ($process.ProcessName -eq 'msmsgs') {
+                $lines += 'msmsgs 이름 후보: 프로세스 이름만으로 Windows Messenger 제품 신원을 확정하지 않음'
+                try {
+                    $candidatePath = $process.Path
+                    if ([string]::IsNullOrWhiteSpace($candidatePath)) {
+                        $lines += 'msmsgs 후보 실행 경로 미확인'
+                    } else {
+                        $lines += "msmsgs 후보 실행 경로: $candidatePath"
+                    }
+                } catch { $lines += 'msmsgs 후보 실행 경로 조회 실패' }
+            }
         }
     }
 } catch { $lines += "Process query: $($_.Exception.Message)" }
@@ -88,10 +100,10 @@ foreach ($package in $packages) {
     if ($package.Name -match $knownNames) { $lines += "Appx candidate: $($package.Name)" }
 }
 
-if ($clientRunning) {
-    $finalResult = 'VULNERABLE'
-    $status = '취약'
-    $summary = 'Windows Messenger 클라이언트(msmsgs) 실행이 확인됨'
+if ($clientCandidate) {
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = 'msmsgs 이름의 실행 프로세스가 있어 실제 제품 신원과 기관 승인 증적을 대조하세요. 이름이나 자체 제조사 정보만으로 Windows Messenger 실행을 확정하지 않습니다.'
 } else {
     $finalResult = 'MANUAL'
     $status = '수동진단'
