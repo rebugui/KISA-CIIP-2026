@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-27
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : W-28
@@ -44,8 +44,8 @@ try {
         $policy = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction Stop
     } catch [System.Management.Automation.ItemNotFoundException] { }
     if ($null -ne $policy.fDenyTSConnections) { $tsEnabled = $policy.fDenyTSConnections }
-    if ($tsEnabled -ne 0 -and $tsEnabled -ne 1) {
-        throw "fDenyTSConnections 값을 확인할 수 없음: '$tsEnabled'"
+    if ($tsEnabled -isnot [int] -or $tsEnabled -notin @(0, 1)) {
+        throw "fDenyTSConnections 값을 확인할 수 없음: '$tsEnabled' (자료형: $(if ($null -eq $tsEnabled) { 'null' } else { $tsEnabled.GetType().Name }))"
     }
     if ($tsEnabled -eq 0) {
         $rdpEnabled = $true
@@ -66,18 +66,24 @@ try {
         } catch [System.Management.Automation.ItemNotFoundException] { }
         if ($null -ne $policy.MinEncryptionLevel) { $encryptionLevel = $policy.MinEncryptionLevel }
 
-        if ($encryptionLevel) {
-            $commandOutput = "MinEncryptionLevel: $encryptionLevel"
-
-            # 암호화 수준: 1=Low(56bit), 2=Medium(128bit), 3=High(256bit), 4=FIPS 140-1
-            if ($encryptionLevel -ge 2) {
+        if ($null -ne $encryptionLevel) {
+            if ($encryptionLevel -isnot [int] -or $encryptionLevel -notin @(1, 2, 3, 4)) {
+                throw "MinEncryptionLevel 값 미확정: '$encryptionLevel' (자료형: $($encryptionLevel.GetType().Name)); 문서화된 DWORD 1~4 필요"
+            }
+            $levelName = switch ($encryptionLevel) {
+                1 { '낮음' }
+                2 { '클라이언트와 호환 가능(중간)' }
+                3 { '높음' }
+                4 { 'FIPS 호환' }
+            }
+            $commandOutput = "MinEncryptionLevel: $encryptionLevel ($levelName); 설정값 확인이며 실제 세션 협상 결과는 미확인"
+            if ($encryptionLevel -in @(2, 3, 4)) {
                 $finalResult = "GOOD"
-                $summary = "RDP 암호화 수준이 Medium(Level 2) 이상으로 설정됨"
+                $summary = "RDP 설정 수준이 $levelName 으로 가이드의 중간 이상 기준에 해당함"
                 $status = "양호"
             } else {
                 $finalResult = "VULNERABLE"
-                $encryptionLevelText = if ($encryptionLevel -eq 1) { "Low (56비트)" } elseif ($encryptionLevel -eq 2) { "Medium (128비트)" } else { "Level $encryptionLevel" }
-                $summary = "RDP 암호화 수준이 $encryptionLevelText 으로 설정되어 보안 취약"
+                $summary = "RDP 설정 수준이 낮음(Level 1)으로 설정됨"
                 $status = "취약"
             }
         } else {
