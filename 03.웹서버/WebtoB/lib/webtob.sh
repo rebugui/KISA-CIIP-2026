@@ -179,6 +179,7 @@ webtob_methods() (
 # Existence checks only: what else is served that the reviewed evidence does not cover.
 webtob_running_present() {
     local processes
+    ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -ww -o args="
     processes="$(LC_ALL=C ps -e -ww -o args= 2>/dev/null)" || return 0
     grep -Eq '^(([^[:blank:]]*/)?(wsm|htl|hth[0-9]*|webtob)([[:blank:]]|$)|WebtoB[[:blank:]]+Engine-[0-9]+)' <<< "$processes"
 }
@@ -190,6 +191,7 @@ webtob_other_hosts() {
     [[ -z "${CIIP_WEB_INSTANCE:-}" ]] || return 1
     if [[ -z "$config" ]]; then webtob_running_present; return; fi
     local format
+    ! type command_ran >/dev/null 2>&1 || command_ran "awk (가상호스트 조회) $config"
     format="$(webtob_format "$config" "$config" 2>/dev/null)" || return 0
     if [[ "$format" != text ]]; then
         count="$(webtob_policy_query hosts "$format" "$config" 2>/dev/null)" && [[ "$count" =~ ^[0-9]+$ ]] || return 0
@@ -206,6 +208,7 @@ web_main_config_missing() {
     for path in "$@"; do
         other="$config"
         [[ -n "$other" ]] || other="${path%/*}/http.m"
+        ! type command_ran >/dev/null 2>&1 || command_ran "test -e $other"
         [[ -e "$other" ]] || continue
         found=0
         for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
@@ -218,6 +221,7 @@ web_log_other_targets() {
     local config="${CIIP_WEBTOB_CONFIG:-}" rows value parent known
     if [[ -z "$config" ]]; then webtob_running_present; return; fi
     local format
+    ! type command_ran >/dev/null 2>&1 || command_ran "awk (로그 경로 조회) $config"
     format="$(webtob_format "$config" "$config" 2>/dev/null)" || return 0
     if [[ "$format" != text ]]; then
         ! webtob_policy_query logs "$format" "$config" >/dev/null 2>&1

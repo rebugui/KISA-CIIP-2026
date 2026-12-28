@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
@@ -27,6 +28,7 @@ diagnose_web_upload_directory() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="적용 중인 업로드 경로와 웹 문서 루트의 절대 경로를 지정하세요."
 
+    [[ "$upload" != /* || "$document_root" != /* ]] || command_ran "cd $upload && pwd -P; cd $document_root && pwd -P"
     if [[ "$upload" == /* && "$document_root" == /* ]] &&
         upload="$(cd -- "$upload" 2>/dev/null && pwd -P)" &&
         document_root="$(cd -- "$document_root" 2>/dev/null && pwd -P)"; then
@@ -37,7 +39,7 @@ diagnose_web_upload_directory() {
             status="취약"
             evidence="업로드 경로와 문서 루트가 겹침"
             summary="업로드 디렉터리가 웹 문서 루트와 분리되어 있지 않습니다."
-        elif mode="$(stat -c '%a' "$upload" 2>/dev/null || stat -f '%OLp' "$upload" 2>/dev/null)" &&
+        elif command_ran "stat -c '%a' $upload"; mode="$(stat -c '%a' "$upload" 2>/dev/null || stat -f '%OLp' "$upload" 2>/dev/null)" &&
             [[ "$mode" =~ ^[0-7]{1,4}$ ]]; then
             evidence="문서 루트와 분리됨, 업로드 디렉터리 모드 ${mode}"
             if (( (8#$mode & 0007) != 0 )); then
@@ -51,7 +53,7 @@ diagnose_web_upload_directory() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "local upload directory and document root inspection" "$GUIDELINE_PURPOSE" \
+        "$(command_report '업로드·문서 경로 미지정 또는 확인 불가')" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
         "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

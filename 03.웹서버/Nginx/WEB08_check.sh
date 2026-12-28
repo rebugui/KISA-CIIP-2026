@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
 ITEM_ID="WEB-08"
@@ -58,7 +59,7 @@ diagnose() {
     summary="각 업로드 경로에 실제 적용된 client_max_body_size와 다운로드 경로의 용량 제한 설정·전송 기록을 확인하세요."
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "nginx -T and reviewed effective transfer limit evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report 'Nginx 설정 조회 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

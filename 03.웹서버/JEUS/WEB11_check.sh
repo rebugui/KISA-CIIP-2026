@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 source "$SCRIPT_DIR/lib/webtob_native.sh" || exit 1
@@ -54,6 +55,6 @@ if [[ -n "$root_list" && -s "$root_list" ]]; then
 fi
 [[ -z "$root_list" ]] || rm -f -- "$root_list"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "read-only effective document root inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

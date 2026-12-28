@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_account_admin.sh" || exit 1
 
 collect_web_processes() {
@@ -48,7 +49,9 @@ diagnose_web_worker_account() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="현재 프로세스 범위에서 ${product} 요청 처리 프로세스의 권한을 확인할 수 없습니다."
 
+    ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -o pid= -o ppid= -o uid= -o comm="
     if ! processes="$(LC_ALL=C ps -e -o pid= -o ppid= -o uid= -o comm= 2>/dev/null)"; then
+        ! type command_ran >/dev/null 2>&1 || command_ran "awk (PID, PPID, UID, Name) /proc/*/status"
         processes="$(collect_web_processes "$@")"
         source_label="Linux /proc process status (PID, parent PID, effective UID and name); read-only account/group/sudo policy"
     fi
@@ -114,7 +117,7 @@ diagnose_web_worker_account() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$source_label" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "$(command_report '프로세스 조회 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

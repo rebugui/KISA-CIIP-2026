@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
@@ -31,6 +32,7 @@ diagnose() {
     else
         for filename in accounts.xml policies.xml; do
             path="${security_dir}/${filename}"
+            command_ran "stat -c '%a' $path"
             if [[ -L "$path" || ! -f "$path" ]] ||
                 ! mode="$(stat -c '%a' "$path" 2>/dev/null || stat -f '%OLp' "$path" 2>/dev/null)" ||
                 [[ ! "$mode" =~ ^[0-7]{1,4}$ ]]; then
@@ -62,7 +64,7 @@ diagnose() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "stat (accounts.xml, policies.xml)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report 'CIIP_JEUS_SECURITY_DIR 미지정 또는 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

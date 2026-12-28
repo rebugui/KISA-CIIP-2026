@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 
 
@@ -58,6 +59,6 @@ if [[ -n "$evidence" && ( " $* " == *" --case "* || " $* " == *" --default "* ) 
     evidence+=" 점검 범위: 필수 코드(${codes:-404, 500})에 대해 지정한 응답만 점검했습니다. 그 밖의 오류 코드와 다른 가상 호스트·경로는 점검하지 않았습니다."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "saved HTTP error response review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$(command_report '저장 응답 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

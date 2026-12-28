@@ -20,6 +20,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 ITEM_ID="WEB-05"
@@ -42,6 +43,7 @@ diagnose() {
     fi
     if (( ${#options[@]} )); then
         executable="$(apache_inspection_executable)" || executable=""
+        [[ -z "$executable" ]] || command_ran "$executable ${options[*]}"
         if [[ -n "$executable" ]] &&
             modules="$(LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" &&
             grep -Eq '^Loaded Modules:[[:blank:]]*$' <<< "$modules" &&
@@ -65,7 +67,7 @@ diagnose() {
         summary="실행 중이거나 구성된 다른 Apache 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_APACHE_CONFIG로 지정해 점검하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "Apache module inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report 'Apache 실행 파일 또는 설정 조회 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

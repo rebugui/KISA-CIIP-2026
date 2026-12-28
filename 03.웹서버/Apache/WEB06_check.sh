@@ -20,6 +20,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 
 
 ITEM_ID="WEB-06"
@@ -44,12 +45,12 @@ diagnose() {
 
     # Apache process check
     if command -v pgrep >/dev/null; then
+        command_ran "pgrep -x httpd; pgrep -x apache2"
         if ! pgrep -x "httpd" > /dev/null && ! pgrep -x "apache2" > /dev/null; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="현재 프로세스 목록에서 Apache를 확인하지 못했습니다. 대상 인스턴스와 설정 파일 및 프로세스 조회 권한을 확인하세요."
             command_result="Apache process not found"
-            command_executed="pgrep -x httpd; pgrep -x apache2"
             # Run-all 모드 확인
 
             # Run-all 모드 확인
@@ -60,7 +61,7 @@ diagnose() {
                 "${diagnosis_result}" \
                 "${inspection_summary}" \
                 "${command_result}" \
-                "${command_executed}" \
+                "$(command_report 'Apache 설정 파일 없음')" \
                 "${GUIDELINE_PURPOSE}" \
                 "${GUIDELINE_THREAT}" \
                 "${GUIDELINE_CRITERIA_GOOD}" \
@@ -83,7 +84,9 @@ diagnose() {
         "/usr/local/apache2/conf/httpd.conf"
     )
 
+    
     for conf_file in "${apache_conf_locations[@]}"; do
+        command_ran "[ -f ${conf_file} ]"
         if [ -f "${conf_file}" ]; then
             apache_conf="${conf_file}"
             break
@@ -95,7 +98,6 @@ diagnose() {
         status="수동진단"
         inspection_summary="Apache 설정 파일을 찾을 수 없습니다. 상위 디렉터리 접근 제한 설정을 수동으로 확인하세요."
         command_result="Apache configuration file not found"
-        command_executed="[ -f /etc/apache2/apache2.conf ]; [ -f /etc/httpd/conf/httpd.conf ]; [ -f /usr/local/apache2/conf/httpd.conf ]"
         # Run-all 모드 확인
     save_dual_result \
         "${ITEM_ID}" \
@@ -104,7 +106,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "$(command_report 'Apache 설정 파일 없음')" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \
@@ -119,13 +121,14 @@ diagnose() {
 
     # Check for AllowOverride settings (affects .htaccess override)
     local allowoverride_settings=""
+    command_ran "grep -h 'AllowOverride' ${apache_conf} /etc/apache2/sites-available/*.conf /etc/apache2/conf-available/*.conf 2>/dev/null | grep -v '^\\s*#' | head -5"
     allowoverride_settings=$(grep -h "AllowOverride" "${apache_conf}" /etc/apache2/sites-available/*.conf /etc/apache2/conf-available/*.conf 2>/dev/null | grep -v "^\s*#" | head -5 || true)
 
     # Check for Directory protections
     local directory_protections=""
+    command_ran "grep -h -A2 '<Directory' ${apache_conf} /etc/apache2/sites-available/*.conf 2>/dev/null | grep -E 'Require|Allow|Deny' | head -5"
     directory_protections=$(grep -h -A2 "<Directory" "${apache_conf}" /etc/apache2/sites-available/*.conf 2>/dev/null | grep -E "Require|Allow|Deny" | head -5 || true)
 
-    command_executed="grep -h 'AllowOverride' ${apache_conf} /etc/apache2/sites-available/*.conf /etc/apache2/conf-available/*.conf 2>/dev/null | grep -v '^\\s*#' | head -5; grep -h -A2 '<Directory' ${apache_conf} /etc/apache2/sites-available/*.conf 2>/dev/null | grep -E 'Require|Allow|Deny' | head -5"
 
     inspection_summary="Apache는 기본적으로 상위 디렉터리 접근(../, ..\\)을 차단하지만, 정확한 진단을 위해서는 수동 확인이 필요합니다."
 
@@ -149,7 +152,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "$(command_report 'Apache 설정 파일 없음')" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

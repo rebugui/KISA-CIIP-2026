@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
 ITEM_ID="WEB-07"
@@ -58,6 +59,7 @@ diagnose() {
         while IFS=$'\t' read -r kind root; do
             [[ -n "$root" ]] || continue
             if [[ "$kind" == unresolved ]]; then review=$((review + 1)); continue; fi
+            ! type command_ran >/dev/null 2>&1 || command_ran "nginx -V"
             if [[ "$root" != /* && "$root" != *'$'* ]] && prefix="$(nginx -V 2>&1)" &&
                 [[ "$prefix" =~ --prefix=([^[:space:]]+) ]]; then
                 root="${BASH_REMATCH[1]%/}/$root"
@@ -69,6 +71,7 @@ diagnose() {
             fi
             if [[ "$kind" == alias && -f "$root" ]]; then
                 checked=$((checked + 1))
+                ! type command_ran >/dev/null 2>&1 || command_ran "파일 내용 확인(기본 환영 페이지): $root"
                 if is_nginx_welcome_page "$root"; then
                     default_pages=$((default_pages + 1))
                 else
@@ -87,12 +90,14 @@ diagnose() {
         checked=$((checked + 1))
         for filename in index.html index.nginx-debian.html; do
             index="$root/$filename"
+            ! type command_ran >/dev/null 2>&1 || command_ran "파일 내용 확인(기본 환영 페이지): $index"
             if [[ ! -L "$index" ]] && is_nginx_welcome_page "$index"; then
                 default_pages=$((default_pages + 1))
             elif [[ -L "$index" || ( -e "$index" && ! -r "$index" ) ]]; then
                 review=$((review + 1))
             fi
         done
+        ! type command_ran >/dev/null 2>&1 || command_ran "find $root (링크·백업 파일 검색)"
         if ! candidates="$(find "$root" \( -type l -o -name '*.bak' -o -name '*.old' -o -name '*.orig' -o -name '*.swp' -o -name '*.backup' \) -print -quit 2>/dev/null)" ||
            [[ -n "$candidates" ]]; then
             review=$((review + 1))
@@ -107,7 +112,7 @@ diagnose() {
         summary="서비스 경로의 백업 파일과 링크 후보를 검토하세요. 링크 대상은 Nginx 작업자의 권한, disable_symlinks 설정 및 실제 응답으로 확인하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "local nginx configuration and document root files" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report 'Nginx 설정 조회 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

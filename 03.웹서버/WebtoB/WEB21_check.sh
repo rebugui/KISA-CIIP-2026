@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 web_instance_scope || exit 1
@@ -49,7 +50,7 @@ diagnose_http_redirect() {
         [[ -n "${CIIP_WEBTOB_CONFIG:-}" ]] || summary="실행 중인 WebtoB의 가상 호스트 구성을 확인하지 않았습니다. CIIP_WEBTOB_CONFIG에 운영 설정을 지정하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "local HTTP response and Location inspection" "$GUIDELINE_PURPOSE" \
+        "$(command_report 'HTTP 확인 입력 없음 또는 형식 오류')" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
         "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

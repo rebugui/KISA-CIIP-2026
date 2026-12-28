@@ -8,6 +8,7 @@ scan_nginx_config() {
         [[ "$config_path" == /* && -f "$config_path" && -r "$config_path" ]] || return 1
         dump_args+=(-c "$config_path")
     fi
+    ! type command_ran >/dev/null 2>&1 || command_ran "nginx ${dump_args[*]}"
     LC_ALL=C nginx "${dump_args[@]}" 2>/dev/null |
         LC_ALL=C awk -v scope="$directive" -f "$SCRIPT_DIR/lib/nginx_config.awk" 2>/dev/null
 }
@@ -15,7 +16,8 @@ scan_nginx_config() {
 diagnose_nginx_feature() {
     local directive="$1" review="${2:-}" review_label="$1"
     [[ "$directive" != proxy_pass ]] || review_label="proxy_pass/grpc_pass"
-    local counts enabled disabled partial response command_executed="nginx -T"
+    local counts enabled disabled partial response
+    ! type command_log_start >/dev/null 2>&1 || command_log_start
     local config_path="${CIIP_NGINX_CONFIG:-}"
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 Nginx의 전체 구성과 include 파일을 확인할 수 없습니다. nginx -T를 실행할 수 있는 권한과 설정 경로를 확인하세요."
@@ -94,7 +96,6 @@ diagnose_nginx_feature() {
 
 
     if [[ "$directive" == autoindex ]] && (( $# >= 4 )); then
-        command_executed+="; 저장된 HTTP 디렉터리 응답 검토"
         if response="$(web_index "${@:3}" 2>/dev/null)" &&
             [[ "$response" == VULNERABLE ]]; then
             result="VULNERABLE" status="취약"
@@ -104,7 +105,6 @@ diagnose_nginx_feature() {
     fi
 
     if [[ "$directive" == dav_methods && -n "${CIIP_NGINX_DAV_HOST:-}" && -n "${CIIP_NGINX_DAV_PATH:-}" ]]; then
-        command_executed+="; 지정 루프백 경로의 HTTP OPTIONS"
         if response="$(web_dav "$CIIP_NGINX_DAV_HOST" \
             "${CIIP_NGINX_DAV_PORT:-80}" "$CIIP_NGINX_DAV_PATH" "${CIIP_HTTP_LOOPBACK:-127.0.0.1}" 2>/dev/null)" &&
             [[ "$response" == DAV ]]; then
@@ -119,7 +119,7 @@ diagnose_nginx_feature() {
         summary="실행 중이거나 구성된 다른 Nginx 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_NGINX_CONFIG로 지정해 점검하세요."
     fi
 
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "$command_executed" \
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "$(command_report 'CIIP_NGINX_CONFIG 경로 오류 또는 설정 조회 불가')" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
@@ -127,10 +127,12 @@ diagnose_nginx_feature() {
 
 # Existence checks only: what else is served that the inspected configuration does not cover.
 nginx_process_args() {
+    ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -ww -o args="
     LC_ALL=C ps -e -ww -o args= 2>/dev/null && return 0
     local entry line found=1
     for entry in /proc/[0-9]*/cmdline; do
         [[ -r "$entry" ]] || continue
+        ! type command_ran >/dev/null 2>&1 || command_ran "tr (프로세스 인수) /proc/*/cmdline"
         line="$(tr '\0' ' ' < "$entry" 2>/dev/null)" || continue
         found=0
         [[ -z "$line" ]] || printf '%s\n' "$line"
@@ -141,6 +143,7 @@ nginx_process_args() {
 nginx_dump() {
     local -a arguments=(-T)
     [[ -z "${CIIP_NGINX_CONFIG:-}" ]] || arguments+=(-c "$CIIP_NGINX_CONFIG")
+    ! type command_ran >/dev/null 2>&1 || command_ran "nginx ${arguments[*]}"
     LC_ALL=C nginx "${arguments[@]}" 2>/dev/null
 }
 
@@ -222,6 +225,7 @@ web_log_other_targets() {
     fi
     while IFS= read -r value; do
         case "$value" in ''|off|stderr|syslog:*|memory:*|/dev/*) continue ;; esac
+        ! type command_ran >/dev/null 2>&1 || command_ran "nginx -V"
         if [[ "$value" != /* && "$value" != *'$'* ]] && prefix="$(nginx -V 2>&1)" &&
             [[ "$prefix" =~ --prefix=([^[:space:]]+) ]]; then
             value="${BASH_REMATCH[1]%/}/$value"

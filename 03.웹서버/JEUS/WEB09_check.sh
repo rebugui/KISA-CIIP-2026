@@ -8,6 +8,7 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_account_admin.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
@@ -15,6 +16,7 @@ web_instance_scope || exit 1
 
 collect_web_processes() {
     local entry
+    command_ran "awk (PID, PPID, UID, Name) /proc/*/status"
     for entry in /proc/[0-9]*/status; do
         [[ -r "$entry" ]] || continue
         awk -v names=" $* " '
@@ -41,6 +43,7 @@ diagnose_vendor_web_worker_account() {
     if [[ "$product" == WebtoB ]]; then
         columns=(-o stat= -o comm=)
     fi
+    command_ran "ps -e -ww -o uid= ${columns[*]}"
     if processes="$(LC_ALL=C ps -e -ww -o uid= "${columns[@]}" 2>/dev/null)"; then
         counts="$(awk -v product="$product" -v approved="$approved_uid" '
             {
@@ -116,7 +119,7 @@ diagnose_vendor_web_worker_account() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "ps (effective UID and process identity); read-only account/group/sudo policy" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report '프로세스 조회 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

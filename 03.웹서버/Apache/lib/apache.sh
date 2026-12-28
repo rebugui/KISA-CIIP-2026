@@ -19,6 +19,7 @@ count_apache_directives() {
         [[ "$line" =~ $entry ]] || return 1
         path="${BASH_REMATCH[2]}"
         [[ -f "$path" && -r "$path" ]] || return 1
+        ! type command_ran >/dev/null 2>&1 || command_ran "awk (${directive}) $path"
         # Apache joins a line ending in a single backslash with the next one.
         count="$(awk -v directive="$directive" '
                      { line=pending $0; pending="" }
@@ -40,6 +41,7 @@ scan_apache_directives() {
     fi
     if (( ${#options[@]} )); then
         executable="$(apache_inspection_executable)" &&
+            { ! type command_ran >/dev/null 2>&1 || command_ran "$executable ${options[*]}"; } &&
             files="$(LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" || return 1
         count_apache_directives "$files" "$directive"
     else
@@ -49,10 +51,12 @@ scan_apache_directives() {
 
 # Existence checks only: what else is served that the inspected configuration does not cover.
 apache_process_args() {
+    ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -ww -o args="
     LC_ALL=C ps -e -ww -o args= 2>/dev/null && return 0
     local entry line found=1
     for entry in /proc/[0-9]*/cmdline; do
         [[ -r "$entry" ]] || continue
+        ! type command_ran >/dev/null 2>&1 || command_ran "tr (프로세스 인수) /proc/*/cmdline"
         line="$(tr '\0' ' ' < "$entry" 2>/dev/null)" || continue
         found=0
         [[ -z "$line" ]] || printf '%s\n' "$line"
@@ -72,6 +76,7 @@ apache_config_files() {
     local entry='^[[:blank:]]+\(([0-9]+|\*)\)[[:blank:]]+(/[^[:cntrl:]]+)$'
     [[ -z "$config" ]] || options+=(-f "$config")
     executable="$(apache_inspection_executable)" || return 1
+    ! type command_ran >/dev/null 2>&1 || command_ran "$executable ${options[*]}"
     files="$(LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" || return 1
     [[ "${files%%$'\n'*}" == "Included configuration files:" ]] || return 1
     while IFS= read -r line; do
@@ -213,6 +218,7 @@ apache_htaccess_proxy() (
         fi
         [[ "$root" == /* && ! -L "$root" && -d "$root" && -r "$root" && -x "$root" ]] || return 0
         # Never follow links outside the selected tree. A link or failed traversal needs review.
+        ! type command_ran >/dev/null 2>&1 || command_ran "find $root ( -type l -o -name .htaccess )"
         ciip_bounded_check 5 find "$root" \( -type l -o -name .htaccess \) -print0 > "$snapshot" 2>/dev/null || return 0
         bytes=$(wc -c < "$snapshot") || return 0
         (( bytes <= 1048576 )) || return 0

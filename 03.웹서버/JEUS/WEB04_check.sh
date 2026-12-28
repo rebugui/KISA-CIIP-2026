@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 source "$SCRIPT_DIR/lib/jeus.sh" || exit 1
@@ -54,6 +55,6 @@ if [[ -n "${checked:-}" && "${checked:-0}" != 0 ]]; then
     evidence+=" 점검 범위: 지정한 배포 서술자만 점검했습니다. 지정하지 않은 애플리케이션의 설정은 점검하지 않았습니다."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "read-only XML descriptor inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

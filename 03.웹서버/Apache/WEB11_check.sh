@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 
@@ -37,6 +38,7 @@ summary="주 서버와 가상 호스트의 실제 문서 루트·별칭을 업�
 evidence="대상 Apache에서 DocumentRoot를 확인하지 못했습니다."
 options=(-t -D DUMP_RUN_CFG)
 if [[ -n "${CIIP_APACHE_CONFIG:-}" ]]; then options+=(-f "$CIIP_APACHE_CONFIG"); fi
+! executable=$(apache_inspection_executable) || command_ran "$executable ${options[*]}"
 if executable=$(apache_inspection_executable) &&
     dump=$(LC_ALL=C "$executable" "${options[@]}" 2>/dev/null) &&
     root=$(printf '%s\n' "$dump" | sed -n 's/^Main DocumentRoot: "\(\/[^"[:cntrl:]]*\)"$/\1/p') &&
@@ -47,6 +49,6 @@ if count=$(scan_apache_directives '^[[:blank:]]*documentroot[[:blank:]]+'); then
     evidence+=" 포함 설정에서 DocumentRoot 선언 ${count}건."
 fi
 
-save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL "$summary" "$evidence" "$command" \
+save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL "$summary" "$evidence" "$(command_report 'Apache 설정 조회 불가')" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

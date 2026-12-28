@@ -19,22 +19,26 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 web_command_package() {
     local executable="$1" record owner
     local package='[[:alnum:]][[:alnum:].+_~-]*(:[[:alnum:]-]+)?'
     local version='[[:digit:]][[:alnum:].+_~:-]*'
+    ! command -v rpm >/dev/null 2>&1 || command_ran "rpm -qf -- $executable"
     if command -v rpm >/dev/null 2>&1 &&
         record="$(LC_ALL=C rpm -qf --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' -- "$executable" 2>/dev/null)" &&
         [[ "$record" =~ ^$package[[:blank:]]$version$ ]]; then
         printf '%s\n' "$record"
         return 0
     fi
+    ! command -v dpkg-query >/dev/null 2>&1 || command_ran "dpkg-query -S -- $executable"
     if command -v dpkg-query >/dev/null 2>&1 &&
         record="$(LC_ALL=C dpkg-query -S -- "$executable" 2>/dev/null)"; then
         owner="${record%%: *}"
         if [[ "$owner" =~ ^$package$ && "$record" == "$owner: $executable" ]] &&
+            command_ran "dpkg-query -W -- $owner" &&
             record="$(LC_ALL=C dpkg-query -W -f='${binary:Package} ${Version} ${db:Status-Status}\n' -- "$owner" 2>/dev/null)" &&
             [[ "$record" =~ ^($package[[:blank:]]$version)[[:blank:]]installed$ ]]; then
             printf '%s\n' "${BASH_REMATCH[1]}"
@@ -55,6 +59,7 @@ GUIDELINE_REMEDIATION="패치 적용에 따른 서비스 영향 정도를 정확
 
 apache_runtime_file_status() {
     local executable="$1" pid="$2" running running_id installed_id
+    [[ ! "$pid" =~ ^[1-9][0-9]*$ || ! -f "/proc/$pid/exe" ]] || command_ran "readlink /proc/$pid/exe; stat -Lc %d:%i /proc/$pid/exe $executable"
     if [[ "$pid" =~ ^[1-9][0-9]*$ && -f "/proc/$pid/exe" ]] &&
         running="$(readlink "/proc/$pid/exe" 2>/dev/null)"; then
         running="${running% (deleted)}"
@@ -82,6 +87,7 @@ diagnose() {
     if [[ "${executable##*/}" == apache2ctl && -f "${executable%/*}/apache2" && -x "${executable%/*}/apache2" ]]; then
         executable="${executable%/*}/apache2"
     fi
+    [[ -z "$executable" ]] || command_ran "$executable -v"
     if [[ -n "$executable" ]] && banner="$(LC_ALL=C "$executable" -v 2>/dev/null)"; then
         while IFS= read -r line; do
             if [[ "$line" =~ $pattern ]]; then
@@ -99,7 +105,7 @@ diagnose() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "Apache version (-v) and process executable metadata" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "$(command_report 'Apache 실행 파일을 찾지 못함')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

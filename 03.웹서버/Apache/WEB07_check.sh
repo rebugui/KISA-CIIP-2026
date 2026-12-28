@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 
@@ -65,9 +66,11 @@ inspect_roots() {
         [[ "$config" == /* && -r "$config" && -f "$config" ]] || return 1
         options+=(-f "$config")
     fi
+    command_ran "$executable ${options[*]} -D DUMP_VHOSTS"
     inventory="$(LC_ALL=C "$executable" "${options[@]}" -D DUMP_VHOSTS 2>/dev/null)" || return 1
     [[ "${inventory%%$'\n'*}" == 'VirtualHost configuration:' ]] || return 1
     if [[ "$inventory" == 'VirtualHost configuration:' ]]; then
+        command_ran "$executable ${options[*]} -D DUMP_RUN_CFG"
         main_config="$(LC_ALL=C "$executable" "${options[@]}" -D DUMP_RUN_CFG 2>/dev/null)" || return 1
         sed -n 's/^Main DocumentRoot: "\(\/[^"]*\)"$/\1/p' <<< "$main_config"
         return
@@ -85,9 +88,11 @@ inspect_roots() {
 apache_is_running() {
     local comm name
     if command -v pgrep >/dev/null; then
+        command_ran "pgrep -x apache2; pgrep -x httpd"
         pgrep -x apache2 >/dev/null || pgrep -x httpd >/dev/null
         return
     fi
+    command_ran "read /proc/*/comm"
     for comm in /proc/[0-9]*/comm; do
         [[ -r "$comm" ]] || continue
         IFS= read -r name < "$comm" || continue
@@ -107,6 +112,7 @@ diagnose() {
         [[ "$root" == /* && "$root" != / && -d "$root" && -r "$root" && -x "$root" ]] || continue
         count=$((count+1))
         index="$root/index.html"
+        command_ran "cmp, grep, tr (기본 페이지 대조) $index"
         if [[ -f "$index" && ! -L "$index" && -r "$index" ]]; then
             if { [[ -r "$template" ]] && grep -Fq '<title>Apache2 Debian Default Page: It works</title>' "$template" &&
                 cmp -s "$index" "$template"; } ||
@@ -115,6 +121,7 @@ diagnose() {
                 default_pages=$((default_pages+1))
             fi
         fi
+        command_ran "find -H $root (링크·백업·샘플 파일 검색)"
         if ! candidates="$(find -H "$root" \( -type l -o \( -type f \( \
             -name '*.bak' -o -name '*.backup' -o -name '*.old' -o -name '*.orig' -o \
             -name '*.save' -o -name '*~' -o -name '*.swp' -o -name '*.tmp' -o \
@@ -131,7 +138,7 @@ diagnose() {
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "조회한 경로 ${count}개, 기본 시작 페이지 ${default_pages}개, 추가 확인 경로 ${review}개" \
-        "Apache DUMP_VHOSTS, DUMP_RUN_CFG and document root inspection" "$GUIDELINE_PURPOSE" \
+        "$(command_report 'Apache 프로세스 미확인 또는 설정 조회 불가')" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

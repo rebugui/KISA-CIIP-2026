@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 web_instance_scope || exit 1
@@ -37,6 +38,6 @@ if [[ "${checked:-0}" != 0 ]]; then
     evidence+=" 점검 범위: 지정한 헤더 증적만 점검했습니다. 증적이 없는 리스너·가상 호스트의 응답은 점검하지 않았습니다."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "saved HTTP response header review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$(command_report '저장 응답 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

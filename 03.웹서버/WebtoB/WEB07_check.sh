@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
@@ -17,6 +18,7 @@ default_content_exists() (
     local path="$1" relative="$2" component
     local -a components entries
     IFS=/ read -r -a components <<< "$relative"
+    command_ran "test -e/-d $1/$relative"
     for component in "${components[@]}"; do
         [[ -x "$path" ]] || return 2
         path="$path/$component"
@@ -43,6 +45,7 @@ diagnose_web_default_content() {
     local path code found=0 incomplete=0
     local result="MANUAL" status="수동진단" evidence=""
     local summary="웹서버 설치 경로와 가이드의 샘플 및 매뉴얼 경로를 확인하세요."
+    [[ "$home" != /* ]] || command_ran "cd $home && pwd -P; test $home/bin/$marker $home/$installation_file"
     if [[ "$home" == /* ]] &&
         home="$(cd -- "$home" 2>/dev/null && pwd -P)" &&
         [[ "$home" != / && -f "$home/bin/$marker" && -x "$home/bin/$marker" &&
@@ -73,7 +76,7 @@ diagnose_web_default_content() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "local vendor default-content paths" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report '설치 경로 미지정 또는 확인 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

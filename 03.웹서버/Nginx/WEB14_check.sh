@@ -18,6 +18,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 
 source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
@@ -33,6 +34,7 @@ diagnose_web_config_permissions() {
     fi
 
     for path in "$@"; do
+        [[ "$path" != /* || ! -e "$path" ]] || command_ran "stat -c '%a %u %g' $path"
         if [[ "$path" != /* || -L "${path%/}" || ( ! -f "$path" && ! -d "$path" ) ]] ||
             ! metadata="$(stat -c '%a %u %g' "$path" 2>/dev/null ||
                           stat -f '%OLp %u %g' "$path" 2>/dev/null)"; then
@@ -47,7 +49,7 @@ diagnose_web_config_permissions() {
         checked=$((checked + 1))
         if (( (8#$mode & 0007) != 0 )); then
             exposed=$((exposed + 1))
-        elif ! listing="$(LC_ALL=C ls "$ls_flags" "$path" 2>/dev/null)"; then
+        elif command_ran "ls $ls_flags $path"; ! listing="$(LC_ALL=C ls "$ls_flags" "$path" 2>/dev/null)"; then
             unresolved=$((unresolved + 1))
         else
             read -r permissions _ <<< "$listing"
@@ -77,7 +79,7 @@ diagnose_web_config_permissions() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "stat and ACL marker inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report '점검할 설정 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

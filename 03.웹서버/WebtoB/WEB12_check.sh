@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
@@ -26,7 +27,7 @@ inspect_evidence() (
             file="$2"; shift 2
             if [[ -L "$file" ]]; then links=$((links+1)); unavailable=$((unavailable+1))
             elif [[ "$file" != /* || ! -d "$file" || "$file" == / ]] ||
-                 ! find "$file" -type l -print0 > "$tmp/links" 2>/dev/null; then unavailable=$((unavailable+1))
+                 ! { command_ran "find $file -type l -print0"; find "$file" -type l -print0 > "$tmp/links" 2>/dev/null; }; then unavailable=$((unavailable+1))
             else
                 roots=$((roots+1))
                 scanned_roots+=("${file%/}")
@@ -111,6 +112,6 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     summary+=" 적용된 설정 사본과 점검 범위를 대조하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "read-only web alias configuration review" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

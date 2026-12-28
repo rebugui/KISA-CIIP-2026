@@ -97,7 +97,7 @@ jeus_aliases() (
             file="$2"; shift 2
             if [[ -L "$file" ]]; then links=$((links+1)); unavailable=$((unavailable+1))
             elif [[ "$file" != /* || ! -d "$file" || "$file" == / ]] ||
-                 ! find "$file" -type l -print0 > "$tmp" 2>/dev/null; then unavailable=$((unavailable+1))
+                 ! { ! type command_ran >/dev/null 2>&1 || command_ran "find $file -type l -print0"; find "$file" -type l -print0 > "$tmp" 2>/dev/null; }; then unavailable=$((unavailable+1))
             else
                 roots=$((roots+1))
                 while IFS= read -r -d '' value; do links=$((links+1)); done < "$tmp"
@@ -117,6 +117,7 @@ jeus_aliases() (
 # Fallback without a parser: a readable regular file holding a data source outside XML comments.
 jeus_holds_data_source() {
     [[ -f "$1" && ! -L "$1" && -r "$1" ]] || return 1
+    ! type command_ran >/dev/null 2>&1 || command_ran "awk (data-source 선언 확인) $1"
     LC_ALL=C awk '
         {
             line=$0
@@ -143,6 +144,7 @@ jeus_datasources() (
         approved=0; incomplete=1; : > "$tmp/policy"
     fi
     for file in "$@"; do
+        ! type command_ran >/dev/null 2>&1 || command_ran "stat -c %a -- $file"
         perms=$(stat -c %a -- "$file" 2>/dev/null || stat -f %Lp "$file" 2>/dev/null) || perms=""
         root=$(jeus_facts root "$file") || root=""
         if [[ "$root" != "$expected" ]]; then
@@ -200,6 +202,7 @@ web_main_config_missing() {
         esac
         # security may sit under config or beside it.
         for other in "$dir/domain.xml" "$dir/config/domain.xml"; do
+            ! type command_ran >/dev/null 2>&1 || command_ran "test -e $other"
             [[ -e "$other" ]] || continue
             found=0
             for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
@@ -213,6 +216,7 @@ web_main_config_missing() {
         [[ "$dir" != */config ]] || dir="${dir%/config}"
         for other in "$accounts/accounts.xml" "$accounts"/*/accounts.xml \
                      "$dir/security/accounts.xml" "$dir/security"/*/accounts.xml; do
+            ! type command_ran >/dev/null 2>&1 || command_ran "test -e $other"
             [[ -e "$other" ]] || continue
             found=0
             for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
@@ -227,6 +231,7 @@ web_log_other_targets() {
     for directory in "$@"; do
         directory="${directory%/}"
         [[ "$directory" == */servers/*/logs ]] || continue
+        ! type command_ran >/dev/null 2>&1 || command_ran "ls ${directory%/*/logs}/*/logs"
         for other in "${directory%/*/logs}"/*/logs; do
             [[ -d "$other" ]] || continue
             known=0

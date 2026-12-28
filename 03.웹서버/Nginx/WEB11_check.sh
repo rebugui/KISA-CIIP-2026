@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
 ITEM_ID="WEB-11"
@@ -49,6 +50,7 @@ diagnose() {
         done <<< "$config"
     fi
     if [[ -f "$policy" && -r "$policy" ]]; then
+        ! type command_ran >/dev/null 2>&1 || command_ran "승인 목록 읽기: $policy"
         valid_policy=1
         while IFS= read -r path || [[ -n "$path" ]]; do
             path="${path%$'\r'}"
@@ -94,7 +96,7 @@ diagnose() {
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "nginx -T에서 확인한 운영 경로 ${checked}개, 기준 위반 ${violations}개, 확인 필요 ${unresolved}개, 제출한 경로 $#개" \
-        "nginx -T and reviewed document roots" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report 'Nginx 설정 조회 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
