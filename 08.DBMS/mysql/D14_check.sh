@@ -31,6 +31,7 @@ GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 �
 
 read_mode() {
     local mode
+    command_ran "stat -c '%a' $1"
     if ! mode="$(stat -c '%a' "$1" 2>/dev/null)"; then
         mode="$(stat -f '%Op' "$1" 2>/dev/null)" || return 1
         [[ "$mode" =~ ^[0-7]{5,6}$ ]] || return 1
@@ -44,6 +45,7 @@ has_uncertain_acl() {
     local listing permissions
     local flags=-ld
     if [[ "$(uname -s)" == Darwin ]]; then flags=-lde; fi
+    command_ran "ls $flags $1"
     listing="$(LC_ALL=C ls "$flags" "$1" 2>/dev/null)" || return 0
     read -r permissions _ <<< "$listing"
     [[ "$permissions" == *+ || "$listing" == *$'\n'* ]]
@@ -51,6 +53,7 @@ has_uncertain_acl() {
 
 has_trusted_owner() {
     local owner
+    command_ran "stat -c '%u' $1"
     owner="$(stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1" 2>/dev/null)" || return 1
     [[ "$owner" == 0 ]] && return 0
     # The account that runs the server manages its own option files.
@@ -163,6 +166,7 @@ has_uninspected_option_file() {
 
 diagnose() {
     local path checked=0 exposed=0 incomplete=0 server_uids=""
+    command_ran "ps -e -o uid= -o comm="
     server_uids=$(LC_ALL=C UNIX95=1 ps -e -o uid= -o comm= 2>/dev/null |
         awk '{ sub(/.*\//, "", $2) } $2 == "mysqld" || $2 == "mariadbd" { printf "%s ", $1 }') || server_uids=""
     local -a seen=() seen_directories=()

@@ -835,7 +835,8 @@ command_log_start() {
 # Record one command immediately before running it. Never changes the outcome.
 command_ran() {
     [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
-    printf '%s\n' "${1//[[:cntrl:]]/?}" >> "$CIIP_COMMAND_LOG" 2>/dev/null || true
+    local entry="${1//$'\n'/ }"
+    printf '%s\n' "${entry//[[:cntrl:]]/?}" >> "$CIIP_COMMAND_LOG" 2>/dev/null || true
 }
 
 # Print the recorded commands once each, or why nothing ran. Call once, when saving.

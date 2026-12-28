@@ -114,6 +114,9 @@ catalog_save_result() {
     if [[ "$4" != MANUAL || -n "${gap:-}" ]]; then
         set -- "${@:1:5}" "${6}${6:+$'\n'}접속 대상: $DBMS_TARGET" "${@:7}"
     fi
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
+        set -- "${@:1:6}" "$(command_report 'DB 조회 명령을 실행하지 않음')" "${@:8}"
+    fi
     if [[ -n "${CIIP_CATALOG_APPROVAL_FIELDS:-}" ]]; then
         local -a record=("$@")
         record[5]+="${record[5]:+$'\n'}승인 문서 대조 대상: $DBMS_TARGET / 자료: $CIIP_CATALOG_APPROVAL_FIELDS"

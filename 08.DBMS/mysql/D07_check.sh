@@ -22,6 +22,7 @@ source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 collect_dbms_processes() {
     local platform="$1" status_file
     shift
+    command_ran "awk (Name, State, UID) /proc/*/status"
     for status_file in /proc/[0-9]*/status; do
         [[ -r "$status_file" ]] || continue
         awk -v names=" $* " -v platform="$platform" '
@@ -56,6 +57,7 @@ diagnose_dbms_service_account() {
     local result="MANUAL" status="수동진단"
     local summary="현재 프로세스 범위에서 ${platform} 데몬의 실행 계정을 확인할 수 없습니다. 서비스가 실행 중인 호스트 또는 컨테이너에서 다시 확인하세요."
 
+    command_ran "ps -e -o uid= -o stat= -o comm="
     if ! processes="$(LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
         evidence_source="Linux /proc process status (Name, State, effective UID)"
         processes="$(collect_dbms_processes "$platform" "$@")"
@@ -147,14 +149,17 @@ mysql_instance_owner() {
     elif [[ -n "$socket" ]]; then
         [[ "$socket" -ef "$server_socket" ]] || return 1
     fi
+    command_ran "cat $pid_file"
     [[ -f "$pid_file" && ! -L "$pid_file" && "$(cat "$pid_file" 2>/dev/null)" == "$pid" ]] || return 1
     [[ -f "$data_dir/auto.cnf" && ! -L "$data_dir/auto.cnf" ]] || return 1
+    command_ran "awk (server-uuid) $data_dir/auto.cnf"
     local_uuid=$(LC_ALL=C awk -F= '
         /^\[/ { auto=($0=="[auto]"); next }
         $1=="server-uuid" { if (!auto || NF!=2) bad=1; count++; uuid=tolower($2) }
         END { if (bad || count!=1) exit 1; print uuid }
     ' "$data_dir/auto.cnf" 2>/dev/null) || return 1
     [[ "$uuid" == "$local_uuid" ]] || return 1
+    command_ran "awk (Tgid, Name, State, Uid) /proc/$pid/status"
     owner=$(LC_ALL=C awk -v pid="$pid" '
         $1=="Tgid:" { tgid=$2 } $1=="Name:" { name=$2 }
         $1=="State:" { state=$2 } $1=="Uid:" { uid=$3 }

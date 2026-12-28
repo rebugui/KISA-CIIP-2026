@@ -183,8 +183,12 @@ dbms_extract() {
 pg_catalog_read() {
     local database="$1" variable query
     shift
-    if ! pg_has_submission; then command psql "$@"; return; fi
+    if ! pg_has_submission; then
+        ! type command_ran >/dev/null 2>&1 || command_ran "psql $*"
+        command psql "$@"; return
+    fi
     variable=$(pg_submission_var "$ITEM_ID")
+    ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $variable (DB $database)"
     query="${!#}"
     pg_validate_frames "$ITEM_ID" "${!variable}" "$database" "$(pg_query_key "$query")" read
 }
@@ -192,6 +196,7 @@ pg_catalog_read() {
 pg_save_catalog_result() {
     if pg_has_submission; then
         local -a record=("$@")
+        [[ -z "${CIIP_COMMAND_LOG:-}" || ! -f "${CIIP_COMMAND_LOG:-}" ]] || record[6]=$(command_report 'DB 조회 명령을 실행하지 않음')
         record[6]+=" (별도 DBA 세션의 PostgreSQL 제출본 대조)"
         catalog_save_result "${record[@]}"
     else

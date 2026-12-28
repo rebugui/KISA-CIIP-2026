@@ -1,6 +1,7 @@
 #!/bin/bash
 DBMS_PRODUCT=POSTGRES
 source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
+[[ "${1:-}" == --print-evidence-sql ]] || ! type command_log_start >/dev/null 2>&1 || command_log_start
 CIIP_PG_GIVEN_TARGET="${DB_HOST:-}${DB_PORT:-}${PGHOST:-}${PGPORT:-}"
 
 pg_scope_read() {
@@ -141,6 +142,7 @@ handle_missing_tools() {
     local inspection_summary="로컬 psql을 찾지 못했습니다. bash ${item_id//-/}_check.sh --print-evidence-sql로 조회문을 출력하고, 같은 대상의 DBA 조회 결과를 증적 요청에 입력하세요."
     local command_result="PATH에서 psql 실행 파일을 찾을 수 없습니다."
     local command_executed="command -v psql"
+    ! type command_ran >/dev/null 2>&1 || command_ran "$command_executed"
 
     # Pass through guideline variables
     pg_save_catalog_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
@@ -162,6 +164,7 @@ prompt_postgresql_connection() {
     if pg_has_submission; then return 0; fi
 
     if [[ -n "${CIIP_POSTGRESQL_SYSTEM_IDENTIFIER:-}" || ! -t 0 ]]; then
+        ! type command_ran >/dev/null 2>&1 || command_ran "psql -XAtw -h $DB_HOST -p $DB_PORT -U $DB_ADMIN_USER -d postgres -c 'SELECT 1;'"
         PGCONNECT_TIMEOUT=3 PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" command psql -XAtw \
             -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres -c "SELECT 1;" </dev/null >/dev/null 2>&1
         return
@@ -188,6 +191,7 @@ prompt_postgresql_connection() {
 
     while [ $retry_count -lt $max_retries ]; do
         # PostgreSQL 연결 테스트
+        ! type command_ran >/dev/null 2>&1 || command_ran "psql -h $DB_HOST -p $DB_PORT -U $DB_ADMIN_USER -d postgres -c 'SELECT 1;'"
         if PGPASSWORD="${DB_ADMIN_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -c "SELECT 1;" &>/dev/null; then
             echo "[INFO] PostgreSQL 연결 성공" >&2
             export DB_ADMIN_USER DB_ADMIN_PASS DB_HOST DB_PORT
@@ -242,6 +246,7 @@ check_postgresql_service() {
         return 0  # Continue, but warn
     fi
 
+    ! type command_ran >/dev/null 2>&1 || command_ran "pg_isready -h $DB_HOST -p $DB_PORT -U ${DB_ADMIN_USER:-postgres} -d postgres"
     if ! PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_isready -h "${DB_HOST}" -p "${DB_PORT}" \
         -U "${DB_ADMIN_USER:-postgres}" -d postgres &>/dev/null; then
         return 1  # Service not running

@@ -1,6 +1,7 @@
 #!/bin/bash
 DBMS_PRODUCT=MYSQL
 source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
+[[ "${1:-}" == --print-evidence-sql ]] || ! type command_log_start >/dev/null 2>&1 || command_log_start
 
 if [[ $# == 1 && "$1" == --print-evidence-sql ]]; then
     case "${BASH_SOURCE[1]##*/}" in
@@ -91,6 +92,7 @@ run_mysql_catalog() {
     if [[ -n "$password" ]]; then
         local -x MYSQL_PWD="$password"
     fi
+    ! type command_ran >/dev/null 2>&1 || command_ran "mysql ${options[*]} $*"
     mysql "${options[@]}" "$@"
 }
 
@@ -123,6 +125,7 @@ mysql_valid_uuid() {
 mysql_read_account_export() {
     local file="$1" uuid="${CIIP_MYSQL_SERVER_UUID:-}" target
     [[ -f "$file" && -r "$file" && ! -L "$file" ]] || return 1
+    ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $file"
     [[ $(wc -c < "$file") -le 8388608 ]] || return 1
     if [[ -z "$uuid" ]]; then
         uuid=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT @@GLOBAL.server_uuid' </dev/null 2>/dev/null) || return 1
@@ -188,6 +191,7 @@ dbms_record_approval() {
 dbms_auto_catalog() {
     export mysql_catalog_workspace="$1"
     # Both checks use the same server-wide login list. A live list needs no DBA prompt.
+    ! type command_ran >/dev/null 2>&1 || command_ran "mysql 표준입력 SQL: $(mysql_account_rows_sql)"
     if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$1/mysql-accounts" 2>/dev/null &&
        mysql_parse_account_rows "$1/mysql-accounts" >/dev/null; then
         : > "$1/asked-CATALOG_ACCOUNTS"
@@ -199,6 +203,7 @@ with_mysql_login_inventory() (
     shift 2
     snapshot=$(mktemp) || return 1
     trap 'rm -f -- "$snapshot"' EXIT
+    ! type command_ran >/dev/null 2>&1 || command_ran "mysql 표준입력 SQL: $(mysql_account_rows_sql)"
     if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$snapshot" 2>/dev/null &&
        mysql_parse_account_rows "$snapshot" >/dev/null; then
         local mysql_account_catalog_available=1
@@ -479,6 +484,7 @@ mysql_parse_item_rows() {
 mysql_read_item_export() {
     local file="$1" code="$2" target uuid="${CIIP_MYSQL_SERVER_UUID:-}"
     [[ -n "$DBMS_TARGET" && -f "$file" && ! -L "$file" && -r "$file" ]] || return 1
+    ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $file"
     [[ $(wc -c < "$file") -le 8388608 ]] || return 1
     if [[ -z "$uuid" ]]; then
         uuid=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT @@GLOBAL.server_uuid' </dev/null 2>/dev/null) || return 1

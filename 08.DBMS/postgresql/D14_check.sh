@@ -56,6 +56,7 @@ fi
 
 read_mode() {
     local mode
+    command_ran "stat -c '%a' $1"
     if ! mode=$(stat -c '%a' "$1" 2>/dev/null); then
         mode=$(stat -f '%Op' "$1" 2>/dev/null) || return 1
         mode=${mode: -4}
