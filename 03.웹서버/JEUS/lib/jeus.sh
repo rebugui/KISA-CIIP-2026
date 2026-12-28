@@ -189,7 +189,21 @@ jeus_datasources() (
 
 # Existence checks only, beside the reviewed domain files and log directories.
 web_main_config_missing() {
-    local path accounts other found
+    local path accounts other found dir
+    # accounts.xml alone does not cover the main configuration beside it.
+    for path in "$@"; do
+        [[ "${path##*/}" == accounts.xml ]] || continue
+        dir="${path%/*}"
+        case "$dir" in
+            */security) dir="${dir%/security}" ;;
+            */security/*) dir="${dir%/security/*}" ;;
+        esac
+        other="$dir/domain.xml"
+        [[ -e "$other" ]] || continue
+        found=0
+        for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
+        (( found )) || return 0
+    done
     for path in "$@"; do
         [[ "${path##*/}" == domain.xml ]] || continue
         accounts="${path%/*}/security"
