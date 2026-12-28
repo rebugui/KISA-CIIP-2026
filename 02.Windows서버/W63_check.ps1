@@ -37,13 +37,15 @@ if (-not (Test-RunallMode)) {
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "도메인에 적용된 Kerberos 정책에서 컴퓨터 시계 동기화 최대 허용 오차를 확인하십시오."
-$commandExecuted = 'secedit /export /areas SECURITYPOLICY /mergedpolicy ([Kerberos Policy] MaxClockSkew)'
+$commandExecuted = '실행 없음: 정책 내보내기 전 중단'
 $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("ciip-w63-" + [guid]::NewGuid() + ".inf")
 try {
+    $commandExecuted = "secedit /export /cfg '$tempFile' /areas SECURITYPOLICY /mergedpolicy /quiet"
     $null = & secedit /export /cfg $tempFile /areas SECURITYPOLICY /mergedpolicy /quiet
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
     $values = @()
     $inKerberos = $false
+    $commandExecuted += "; Get-Content -LiteralPath '$tempFile' ([Kerberos Policy] MaxClockSkew)"
     foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
         if ($line -match '^\s*\[([^\]]+)\]\s*$') {
             $inKerberos = $Matches[1] -eq 'Kerberos Policy'

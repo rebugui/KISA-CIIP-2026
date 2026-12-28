@@ -37,7 +37,7 @@ Write-Host ""
 # Windows reports effective listener limits in milliseconds. Computer policy takes precedence over user policy.
 $namespace = 'root\cimv2\TerminalServices'
 $policyPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
-$command = 'Get-CimInstance Win32_TerminalServiceSetting, Win32_TSGeneralSetting, Win32_TSSessionSetting; Get-Item HKLM MaxIdleTime (DWORD)'
+$command = "Get-CimInstance -Namespace '$namespace' -ClassName Win32_TerminalServiceSetting"
 $evidence = [System.Collections.Generic.List[string]]::new()
 $finalResult = 'MANUAL'
 $status = '수동진단'
@@ -50,7 +50,7 @@ try {
     $evidence.Add("AllowTSConnections=$allow")
     if ($null -eq $allow -or $allow -notin 0,1) { throw '원격 접속 허용 여부 미확인' }
     if ($allow -eq 0) {
-        $command += '; Get-CimInstance Win32_LogonSession (LogonType 10,12)'
+        $command += '; Get-CimInstance -ClassName Win32_LogonSession -Filter ''LogonType=10 OR LogonType=12'''
         $active = @(Get-CimInstance -ClassName Win32_LogonSession -Filter 'LogonType=10 OR LogonType=12' -ErrorAction Stop)
         $evidence.Add("원격 대화형 로그온 수=$($active.Count)")
         if (!$active.Count) {
@@ -61,6 +61,7 @@ try {
     } else {
         $policy = $null
         try {
+            $command += "; Get-Item -LiteralPath '$policyPath' (MaxIdleTime)"
             $key = Get-Item -LiteralPath $policyPath -ErrorAction Stop
             if ('MaxIdleTime' -in $key.GetValueNames()) {
                 $kind = $key.GetValueKind('MaxIdleTime')
@@ -71,7 +72,9 @@ try {
         } catch [System.Management.Automation.ItemNotFoundException] {
             $evidence.Add('HKLM MaxIdleTime 정책 키 없음')
         }
+        $command += "; Get-CimInstance -Namespace '$namespace' -ClassName Win32_TSGeneralSetting"
         $inventory = @(Get-CimInstance -Namespace $namespace -ClassName Win32_TSGeneralSetting -ErrorAction Stop)
+        $command += "; Get-CimInstance -Namespace '$namespace' -ClassName Win32_TSSessionSetting"
         $settings = @(Get-CimInstance -Namespace $namespace -ClassName Win32_TSSessionSetting -ErrorAction Stop)
         $listeners = @($inventory | Where-Object { $_.TerminalName -ne 'Console' -and $_.TerminalProtocol -match '\bRDP\b' })
         $unidentified = @($inventory | Where-Object { $_.TerminalName -ne 'Console' -and !$_.TerminalProtocol })
@@ -119,6 +122,7 @@ $out = $evidence -join "`n"
 # TermService 중지 확인 시 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.
 $rdpState = $null
 try {
+    $command += "; Get-CimInstance -ClassName Win32_Service -Filter `"Name='TermService'`""
     $rdp = @(Get-CimInstance -ClassName Win32_Service -Filter "Name='TermService'" -ErrorAction Stop)
     if ($rdp.Count -eq 1) {
         $rdpState = [string]$rdp[0].State
@@ -138,7 +142,6 @@ if ($rdpState -eq 'Stopped') {
     $summary = '원격 데스크톱 서비스(TermService)의 상태를 확정할 수 없습니다. 서비스 상태와 설정 점검 결과를 확인하세요.'
 }
 $out = "$out`n$rdpEvidence"
-$command += '; Get-CimInstance Win32_Service (TermService)'
 
 # Define guideline variables
 $purpose = "조직에서 부득이 원격 터미널 접속을 허용해야할 경우, 원격 터미널 접속 후 일정 시간 동안 이벤트가 발생하지 않은 호스트의 접속을 차단하여 비인가자의 불필요한 접근을 차단하고 정보의 노출을 방지하기 위함"

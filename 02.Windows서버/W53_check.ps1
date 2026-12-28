@@ -34,7 +34,7 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check removable media formatting and eject policy (AllocateDASD)
-$commandExecuted = 'Winlogon 레지스트리 키에서 AllocateDASD 조회'
+$commandExecuted = 'Get-Item -LiteralPath ''HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'' (AllocateDASD)'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '이동식 미디어 정책의 문자열 값과 접근 권한을 확인하십시오.'

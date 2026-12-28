@@ -59,7 +59,7 @@ try {
     }
 } catch {
     $out = "Defender 상태 확인 불가: $($_.Exception.Message)"
-    $commandExecuted += '; root/SecurityCenter2 AntiVirusProduct'
+    $commandExecuted += '; Get-CimInstance -Namespace ''root/SecurityCenter2'' -ClassName AntiVirusProduct'
     try {
         $products = @(Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop)
         $out += "; 등록 제품: " + (($products | ForEach-Object { $_.displayName }) -join ', ')

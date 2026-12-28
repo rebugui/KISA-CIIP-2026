@@ -34,7 +34,8 @@ if (-not (Test-RunallMode)) {
 }
 Write-Host ""
 
-$commandExecuted = 'Get-OdbcDsn -DsnType System 및 Get-OdbcDriver (운영체제가 지원하는 각 비트수)'
+$commandExecuted = '실행 없음: ODBC 조회 전 중단'
+$queried = @()
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '시스템 DSN의 실제 사용 여부를 확인하십시오.'
@@ -43,7 +44,9 @@ try {
     if ([Environment]::Is64BitOperatingSystem) { $platforms += '64-bit' }
     $count = 0
     $details = foreach ($platform in $platforms) {
+        $queried += "Get-OdbcDsn -DsnType System -Platform '$platform'"; $commandExecuted = $queried -join '; '
         $sources = @(Get-OdbcDsn -DsnType System -Platform $platform -ErrorAction Stop)
+        $queried += "Get-OdbcDriver -Platform '$platform'"; $commandExecuted = $queried -join '; '
         $drivers = @(Get-OdbcDriver -Platform $platform -ErrorAction Stop)
         $count += $sources.Count
         "$platform 시스템 DSN $($sources.Count)개: $($sources.Name -join ', ') / 등록 드라이버 $($drivers.Count)개"

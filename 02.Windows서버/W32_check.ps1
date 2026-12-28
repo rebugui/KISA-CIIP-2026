@@ -36,7 +36,7 @@ Write-Host ""
 
 $finalResult = 'MANUAL'
 $details = @()
-$commandExecuted = 'Get-Service DNS'
+$commandExecuted = 'Get-Service -Name ''DN[S]'''
 try {
     $service = @(Get-Service -Name 'DN[S]' -ErrorAction Stop)
     if ($service.Count -eq 0 -or ($service.Count -eq 1 -and $service[0].Status -eq 'Stopped')) {
@@ -52,7 +52,7 @@ try {
         $primaryCount = 0
         $instances = @('.')
         $legacy = $version -lt [version]'6.2'
-        if ($legacy) { $commandExecuted += '; Get-CimInstance root/MicrosoftDNS MicrosoftDNS_Zone' }
+        if ($legacy) { $commandExecuted += '; Get-CimInstance -Namespace root/MicrosoftDNS -ClassName MicrosoftDNS_Zone' }
         else { $commandExecuted += '; Get-DnsServerZone' }
         if ($version.Major -ge 10) {
             $commandExecuted += '; Get-DnsServerVirtualizationInstance'
@@ -72,6 +72,7 @@ try {
                 } elseif ($instance -eq '.') {
                     $zones = @(Get-DnsServerZone -ErrorAction Stop)
                 } else {
+                    $commandExecuted += "; Get-DnsServerZone -VirtualizationInstance '$instance'"
                     $zones = @(Get-DnsServerZone -VirtualizationInstance $instance -ErrorAction Stop)
                 }
                 foreach ($zone in $zones) {

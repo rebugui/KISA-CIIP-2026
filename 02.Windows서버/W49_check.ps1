@@ -33,22 +33,25 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Win32_ComputerSystem.PartOfDomain; secedit /export /areas USER_RIGHTS'
+$commandExecuted = '실행 없음: 도메인 가입 여부 조회 전 중단'
 $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("ciip-w49-" + [guid]::NewGuid() + ".inf")
 try {
     $computer = if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
+        $commandExecuted = 'Get-CimInstance Win32_ComputerSystem'
         Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
     } else {
+        $commandExecuted = 'Get-WmiObject Win32_ComputerSystem'
         Get-WmiObject Win32_ComputerSystem -ErrorAction Stop
     }
     if ($computer.PartOfDomain -isnot [bool]) { throw '도메인 가입 여부 확인 필요' }
     $exportArgs = @('/export', '/cfg', $tempFile, '/areas', 'USER_RIGHTS', '/quiet')
     if ($computer.PartOfDomain) {
         $exportArgs += '/mergedpolicy'
-        $commandExecuted += ' /mergedpolicy'
     }
+    $commandExecuted += "; secedit $($exportArgs -join ' ')"
     $null = & secedit @exportArgs
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
+    $commandExecuted += "; Select-String -LiteralPath '$tempFile' (SeRemoteShutdownPrivilege)"
     $rows = @(Select-String -LiteralPath $tempFile -Pattern '^\s*SeRemoteShutdownPrivilege\s*=\s*(.*?)\s*$')
     if ($rows.Count -ne 1) { throw '권한 할당 정책 행을 확인할 수 없습니다.' }
     $assignment = $rows[0].Matches[0].Groups[1].Value

@@ -33,7 +33,7 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Win32_UserProfile, 로컬 계정 HomeDirectory 및 Get-Acl, Win32_ComputerSystem.PartOfDomain'
+$commandExecuted = 'Get-CimInstance Win32_UserProfile'
 $paths = @()
 $unknown = @()
 $exposed = @()
@@ -46,9 +46,11 @@ try {
 } catch { $unknown += '프로필 목록 조회 실패' }
 
 try {
+    $commandExecuted += '; Get-CimInstance Win32_UserAccount -Filter ''LocalAccount=True'''
     $accounts = @(Get-CimInstance Win32_UserAccount -Filter 'LocalAccount=True' -ErrorAction Stop)
     foreach ($account in $accounts) {
         try {
+            $commandExecuted += "; [ADSI]'WinNT://$env:COMPUTERNAME/$($account.Name),user' (HomeDirectory)"
             $user = [ADSI]("WinNT://$env:COMPUTERNAME/$($account.Name),user")
             $user.RefreshCache(@('HomeDirectory'))
             $directory = $user.HomeDirectory.Value
@@ -60,6 +62,7 @@ try {
 foreach ($path in @($paths | Sort-Object -Unique)) {
     if ($path -notmatch '^[A-Za-z]:\\') { $unknown += $path; continue }
     try {
+        $commandExecuted += "; Get-Acl -LiteralPath '$path'"
         $acl = Get-Acl -LiteralPath $path -ErrorAction Stop
         $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
         $everyone = @($rules | Where-Object { $_.IdentityReference.Value -eq 'S-1-1-0' })
@@ -73,6 +76,7 @@ foreach ($path in @($paths | Sort-Object -Unique)) {
 # AD 조회 없이 로컬에서 도메인 가입 여부만 확인한다.
 $domainState = '확인 실패'
 try {
+    $commandExecuted += '; Get-CimInstance Win32_ComputerSystem'
     $partOfDomain = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).PartOfDomain
     if ($partOfDomain -is [bool]) {
         if ($partOfDomain) { $domainState = '가입' } else { $domainState = '미가입' }

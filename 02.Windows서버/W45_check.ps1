@@ -36,6 +36,7 @@ if (-not (Test-RunallMode)) {
 # 1. Check antivirus software installation
 try {
     $avQueryError = @()
+    $commandExecuted = "Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct'"
     $avProducts = @(Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct' -ErrorAction SilentlyContinue -ErrorVariable avQueryError)
     $detectionDetails = @()
     $registrations = @($avProducts | Where-Object {
@@ -58,6 +59,7 @@ try {
             $detectionDetails += "백신 등록 행의 제품명 또는 반환 형식 미확정"
         }
         # Service names are inventory candidates, not proof of product installation.
+        $commandExecuted += '; Get-Service | Where-Object { $_.Name -like ''*anti*'' -or $_.Name -like ''*virus*'' -or $_.DisplayName -like ''*anti*'' -or $_.DisplayName -like ''*virus*'' }'
         $avServices = @(Get-Service -ErrorAction Stop | Where-Object {
             $_.Name -like '*anti*' -or
             $_.Name -like '*virus*' -or
@@ -73,13 +75,11 @@ try {
     }
     $commandOutput = $detectionDetails -join "`n"
 
-    $commandExecuted = "Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct'; Get-Service | Where-Object { `$_.Name -like '*anti*' -or `$_.Name -like '*virus*' }"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct'; Get-Service | Where-Object { `$_.Name -like '*anti*' -or `$_.Name -like '*virus*' }"
     $commandOutput = "진단 실패: $_"
 }
 

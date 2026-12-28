@@ -34,12 +34,13 @@ if (-not (Test-RunallMode)) {
 }
 
 # Inspect mounted fixed volumes, including volumes mounted in an NTFS directory.
-$commandExecuted = "Get-CimInstance Win32_Volume (DriveType=3); Get-CimInstance Win32_MountPoint"
+$commandExecuted = 'Get-CimInstance Win32_Volume -Filter ''DriveType=3'''
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "고정 볼륨의 파일 시스템을 확인하십시오."
 try {
     $volumes = @(Get-CimInstance Win32_Volume -Filter 'DriveType=3' -ErrorAction Stop)
+    $commandExecuted += '; Get-CimInstance Win32_MountPoint'
     $mountedIds = @(Get-CimInstance Win32_MountPoint -ErrorAction Stop | ForEach-Object { $_.Volume.DeviceID })
     $checked = @($volumes | Where-Object { $_.DriveLetter -or $_.DeviceID -in $mountedIds })
     $commandOutput = ($checked | ForEach-Object { "$($_.Name) $($_.FileSystem)" }) -join [Environment]::NewLine

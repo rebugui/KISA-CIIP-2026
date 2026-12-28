@@ -37,9 +37,11 @@ if (-not (Test-RunallMode)) {
 # One local response can establish exposure. It cannot establish coverage of other bindings.
 function Get-W33BannerObservation([string]$Protocol, [string]$Path, $ListenerPorts) {
     if ($Path -match '^[/\\]{2}') { throw '로컬 증적 파일 필요' }
+    $script:commandExecuted += "; Get-Item -LiteralPath '$Path'"
     $file = Get-Item -LiteralPath $Path -ErrorAction Stop
     if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $file.Length -gt 128KB) { throw '증적 파일 형식 확인 필요' }
+    $script:commandExecuted += "; [IO.File]::ReadAllText('$($file.FullName)')"
     $capture = [IO.File]::ReadAllText($file.FullName, [Text.UTF8Encoding]::new($false,$true)) | ConvertFrom-Json -ErrorAction Stop
     if (!$env:COMPUTERNAME -or $capture.computer_name -isnot [string] -or
         $capture.computer_name -ne $env:COMPUTERNAME -or $capture.protocol -isnot [string] -or
@@ -79,6 +81,7 @@ $exposed = $false
 $submitted = $false
 $ports = @()
 $inventoryAvailable = $false
+$commandExecuted = 'Get-NetTCPConnection -State Listen'
 try {
     $listeners = @(Get-NetTCPConnection -State Listen -ErrorAction Stop)
     foreach ($listener in $listeners) {
@@ -90,6 +93,7 @@ try {
 foreach ($protocol in $roles.Keys) {
     $state = '조회 불가'
     try {
+        $commandExecuted += "; Get-WindowsFeature -Name '$($roles[$protocol])'"
         $role = Get-WindowsFeature -Name $roles[$protocol] -ErrorAction Stop
         if ($role.Name -eq $roles[$protocol] -and $role.InstallState -in 'Installed','Available','Removed') { $state = [string]$role.InstallState }
     } catch { }
@@ -99,17 +103,20 @@ foreach ($protocol in $roles.Keys) {
         try {
             switch ($protocol) {
                 'HTTP' {
+                    $commandExecuted += '; Get-WebConfigurationProperty -PSPath ''MACHINE/WEBROOT/APPHOST'' -Filter ''system.webServer/httpProtocol'' -Name ''customHeaders'''
                     $headers = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/httpProtocol' -Name 'customHeaders' -ErrorAction Stop
                     if ($null -eq $headers.Collection) { throw '헤더 조회 불완전' }
                     $names = @($headers.Collection | Where-Object { $_.Name -in 'Server','X-Powered-By' -and ![string]::IsNullOrWhiteSpace($_.Value) } | ForEach-Object Name)
                     $details += "HTTP 서버 기본 사용자 지정 배너 헤더 $($names.Count)개 ($($names -join ', ')). 사이트별 실응답 확인 필요."
                 }
                 'FTP' {
+                    $commandExecuted += '; Get-WebConfigurationProperty -PSPath ''MACHINE/WEBROOT/APPHOST'' -Filter ''system.applicationHost/sites/siteDefaults/ftpServer/messages'' -Name ''suppressDefaultBanner'''
                     $flag = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.applicationHost/sites/siteDefaults/ftpServer/messages' -Name 'suppressDefaultBanner' -ErrorAction Stop
                     if ($flag.Value -isnot [bool]) { throw '기본값 조회 불완전' }
                     $details += "FTP 서버 기본 suppressDefaultBanner=$($flag.Value). 사이트별 메시지와 접속 인사 확인 필요."
                 }
                 'SMTP' {
+                    $commandExecuted += '; Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsSmtpServerSetting -Property ConnectResponse'
                     $servers = @(Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsSmtpServerSetting -Property ConnectResponse -ErrorAction Stop)
                     $configured = @($servers | Where-Object {![string]::IsNullOrWhiteSpace($_.ConnectResponse)})
                     $details += "SMTP 가상 서버 $($servers.Count)개, ConnectResponse 설정 $($configured.Count)개. 서버별 접속 인사 확인 필요."
@@ -140,7 +147,6 @@ if ($exposed) {
     $summary = '세 Windows 역할이 설치되지 않았고 로컬 TCP 수신 포트가 없습니다.'
 }
 if ($inventoryAvailable) { $details += "로컬 TCP 수신 포트 항목 $($ports.Count)개. 사용자 지정 포트를 포함해 역할 외 서비스도 확인하세요." }
-$commandExecuted = 'Get-WindowsFeature, Get-NetTCPConnection, IIS/SMTP 로컬 설정, 대상별 접속 응답 증적'
 $commandOutput = $details -join "`n"
 
 # Define guideline variables

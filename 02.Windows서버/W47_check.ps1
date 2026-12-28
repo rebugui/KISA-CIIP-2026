@@ -34,11 +34,13 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check screen saver settings
-$commandExecuted = 'Get-ItemProperty (HKCU Desktop 및 사용자 화면 보호기 정책); Get-ChildItem HKLM ProfileList'
+$commandExecuted = '실행 없음: 설정 조회 전 중단'
+$queried = @()
 try {
     $effective = @{}
     foreach ($path in 'HKCU:\Control Panel\Desktop','HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop') {
         try {
+            $queried += "Get-ItemProperty -LiteralPath '$path' (SCRNSAVE.EXE, ScreenSaveActive, ScreenSaveTimeOut, ScreenSaverIsSecure)"; $commandExecuted = $queried -join '; '
             $settings = Get-ItemProperty -LiteralPath $path -ErrorAction Stop
         } catch [System.Management.Automation.ItemNotFoundException] {
             continue
@@ -60,6 +62,7 @@ try {
         # 다른 사용자 프로필은 존재만 확인하고 설정은 읽지 않는다.
         try {
             $currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+            $commandExecuted += '; Get-ChildItem -LiteralPath ''HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'''
             $others = @(Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction Stop |
                 Where-Object { $_.PSChildName -match '^S-1-(5-21|12-1)-[0-9-]+$' -and $_.PSChildName -ne $currentSid })
             if ($others.Count) {

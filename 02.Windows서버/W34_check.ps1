@@ -36,12 +36,13 @@ if (-not (Test-RunallMode)) {
 
 $finalResult = 'MANUAL'
 $summary = 'Telnet 서비스 상태와 현재 허용하는 인증 방식을 확인하세요.'
-$commandExecuted = 'Get-CimInstance Win32_OperatingSystem; Get-Service TlntSvr; tlntadmn.exe (로컬 설정 조회)'
+$commandExecuted = 'Get-CimInstance -ClassName Win32_OperatingSystem'
 $commandOutput = 'Telnet 서비스 및 인증 설정을 확인할 수 없습니다.'
 try {
     $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
     if ($os.ProductType -notin 2,3 -or -not $os.Version) { throw '서버 버전 확인 필요' }
     $version = [version]$os.Version
+    $commandExecuted += '; Get-Service -Name ''TlntSv[r]'''
     $service = @(Get-Service -Name 'TlntSv[r]' -ErrorAction Stop)
     if ($service.Count -eq 0) {
         $commandOutput = "Windows $version, 로컬 TlntSvr 서비스 없음."
@@ -60,6 +61,7 @@ try {
         } elseif ($service[0].Status -eq 'Running') {
             $path = [IO.Path]::Combine([Environment]::SystemDirectory, 'tlntadmn.exe')
             $tool = Get-Command -Name $path -CommandType Application -ErrorAction Stop
+            $commandExecuted += "; & '$($tool.Source)'"
             $settings = @(& $tool.Source 2>$null)
             if ($LASTEXITCODE -ne 0) { throw 'tlntadmn 설정 조회 실패' }
             $auth = @(foreach ($line in $settings) {
