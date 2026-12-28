@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_linux_inet_services() {
     local names="$1" port_pattern="$2" daemon_pattern="$3"
@@ -32,7 +33,7 @@ audit_linux_inet_services() {
     local inetd_enabled=0 inetd_numeric=0 xinetd_scope=0
 
     if [[ -e /etc/inetd.conf || -L /etc/inetd.conf ]]; then
-        if [[ -f /etc/inetd.conf ]] && config="$(awk -v names="$names" -v ports="$port_pattern" -v daemons="$daemon_pattern" '
+        if [[ -f /etc/inetd.conf ]] && config="$(command_ran "awk (대상 서비스 행) /etc/inetd.conf"; awk -v names="$names" -v ports="$port_pattern" -v daemons="$daemon_pattern" '
             /^[[:space:]]*#/ { next }
             {
                 service = $1
@@ -57,7 +58,7 @@ audit_linux_inet_services() {
         fi
     fi
     if [[ -e /etc/xinetd.conf || -L /etc/xinetd.conf ]]; then
-        if [[ ! -f /etc/xinetd.conf ]] || ! xinetd_scope="$(awk -v names="$names" -v standard="/etc/xinetd.d" '
+        if [[ ! -f /etc/xinetd.conf ]] || ! xinetd_scope="$(command_ran "awk (include·service 행) /etc/xinetd.conf"; awk -v names="$names" -v standard="/etc/xinetd.d" '
             { sub(/#.*/, "") }
             $1 == "include" { n++ }
             $1 == "includedir" {
@@ -76,7 +77,7 @@ audit_linux_inet_services() {
     fi
     local xinetd_disabled=" " xinetd_no=0 xinetd_running=0 tcp_only=0
     if [[ -f /etc/xinetd.conf ]]; then
-        xinetd_disabled=" $(awk '
+        xinetd_disabled=" $(command_ran "awk (defaults disabled) /etc/xinetd.conf"; awk '
             { sub(/#.*/, "") }
             $1 == "defaults" { defaults=1 }
             defaults && $1 == "disabled" && ($2 == "=" || $2 == "+=") { for (i=3; i<=NF; i++) printf "%s ", $i }
@@ -97,7 +98,7 @@ audit_linux_inet_services() {
         for file in /etc/xinetd.d/*; do
             [[ -e "$file" || -L "$file" ]] || continue
             case "${file##*/}" in *.*|*~) continue ;; esac
-            if [[ -f "$file" ]] && config="$(awk -v names="$names" -v base="${file##*/}" -v services="${services[*]}" '
+            if [[ -f "$file" ]] && config="$(command_ran "awk $file"; awk -v names="$names" -v base="${file##*/}" -v services="${services[*]}" '
                 BEGIN { n=split(services, list, " "); for (i=1; i<=n; i++) listed[list[i]]=1 }
                 function wanted(name) { return name ~ ("^(" names ")$") || (name in listed) }
                 function close_block() {
@@ -141,6 +142,7 @@ audit_linux_inet_services() {
     fi
     for service in "${services[@]}"; do
         local state_rc=0
+        command_ran "systemctl is-active $service.service $service.socket"
         systemctl is-active --quiet "$service.service" "$service.socket" 2>/dev/null || state_rc=$?
         case "$state_rc" in
             0) enabled=$((enabled + 1)) ;;
@@ -151,6 +153,7 @@ audit_linux_inet_services() {
 
     local process_file process_name
     if [[ -n "$daemon_pattern" && -r /proc/self/comm ]]; then
+        command_ran "/proc/[0-9]*/comm 읽기"
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null && [[ "$process_name" =~ $daemon_pattern ]]; then
                 enabled=$((enabled + 1))
@@ -159,6 +162,7 @@ audit_linux_inet_services() {
     fi
 
     if (( xinetd_no > 0 )) && [[ -r /proc/self/comm ]]; then
+        command_ran "/proc/[0-9]*/comm 읽기"
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null && [[ "$process_name" == xinetd ]]; then
                 xinetd_running=1
@@ -167,14 +171,15 @@ audit_linux_inet_services() {
     fi
 
     local ports=0
-    if listeners="$(ss -H -tuln 2>/dev/null)"; then
+    if listeners="$(command_ran "ss -H -tuln"; ss -H -tuln 2>/dev/null)"; then
         ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '!(tcp_only && $1 ~ /^udp/) && $5 ~ (":(" ports ")$") { n++ } END { print n+0 }' <<< "$listeners")"
     elif [[ -r /proc/net/tcp && -r /proc/net/udp ]]; then
         local -a tables=(/proc/net/tcp /proc/net/udp)
+        command_ran "/proc/net/tcp6 /proc/net/udp6 읽기"
         for file in /proc/net/tcp6 /proc/net/udp6; do
             [[ ! -r "$file" ]] || tables+=("$file")
         done
-        if ! ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '
+        if ! ports="$(command_ran "awk ${tables[*]}"; awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '
             function hex_to_dec(value,    i, digit, sum) {
                 value=toupper(value)
                 for (i=1; i<=length(value); i++) {
@@ -249,6 +254,7 @@ banner_file_status() {
     elif [[ ! -f "$file" ]]; then
         printf '%s' '일반 파일 아님'
     else
+        command_ran "grep -qiE (경고 문구) $file"
         grep -qiE "$BANNER_WARNING_PATTERN" "$file" 2>/dev/null
         result=$?
         case "$result" in
@@ -273,8 +279,8 @@ audit_banner_service() {
 telnet_banner_evidence() {
     local config=/etc/inetd.conf package modes mode
     [[ -e "$config" ]] || return 0
-    package=$(dpkg-query -W -f='${db:Status-Status}' inetutils-telnetd 2>/dev/null)
-    if [[ ! -f "$config" ]] || ! modes=$(awk -v gnu="$package" '
+    package=$(command_ran "dpkg-query -W -f=\${db:Status-Status} inetutils-telnetd"; dpkg-query -W -f='${db:Status-Status}' inetutils-telnetd 2>/dev/null)
+    if [[ ! -f "$config" ]] || ! modes=$(command_ran "awk $config"; awk -v gnu="$package" '
         /^[[:space:]]*#/ { next }
         {
             service = $1
@@ -316,6 +322,7 @@ bind_banner_evidence() {
     local comm name config versions arg
     local -a args=()
     local count=0 warnings=0 missing=0 other=0 unresolved=0 index
+    command_ran "/proc/[0-9]*/comm 읽기"
     for comm in /proc/[0-9]*/comm; do
         if ! { IFS= read -r name < "$comm"; } 2>/dev/null || [[ "$name" != named ]]; then
             continue
@@ -337,7 +344,7 @@ bind_banner_evidence() {
             esac
         done
         if [[ "$config" != /* || ! -f "$config" ]] ||
-           ! versions=$(set -o pipefail; timeout 10 named-checkconf -p -x "$config" 2>/dev/null |
+           ! versions=$(set -o pipefail; command_ran "timeout 10 named-checkconf -p -x $config"; timeout 10 named-checkconf -p -x "$config" 2>/dev/null |
                awk '$1 == "version" { print }' 2>/dev/null); then
             unresolved=$((unresolved + 1))
         elif [[ -z "$versions" ]]; then
@@ -357,7 +364,7 @@ bind_banner_evidence() {
 vsftpd_banner_status() {
     local config="$1" settings banner_file banner
     if [[ "$config" != /* || ! -f "$config" ]] ||
-       ! settings=$(awk '
+       ! settings=$(command_ran "awk $config"; awk '
            /^banner_file=/ { file=substr($0, index($0, "=")+1) }
            /^ftpd_banner=/ { banner=substr($0, index($0, "=")+1) }
            END { print file; printf "%s", banner }
@@ -391,6 +398,7 @@ vsftpd_banner_status() {
 vsftpd_banner_evidence() {
     local comm name result
     local -a args=()
+    command_ran "/proc/[0-9]*/comm 읽기"
     for comm in /proc/[0-9]*/comm; do
         if ! { IFS= read -r name < "$comm"; } 2>/dev/null || [[ "$name" != vsftpd ]]; then
             continue
@@ -415,7 +423,7 @@ proftpd_banner_evidence() {
     local includes=0 configured=0
     for config in /etc/proftpd/proftpd.conf /etc/proftpd.conf; do
         [[ -e "$config" ]] || continue
-        if [[ ! -f "$config" ]] || ! directives=$(awk '
+        if [[ ! -f "$config" ]] || ! directives=$(command_ran "awk $config"; awk '
             tolower($1) == "include" { print "include"; next }
             tolower($1) == "displaylogin" {
                 sub(/^[[:space:]]*[^[:space:]]+/, "")
@@ -456,7 +464,7 @@ sendmail_banner_evidence() {
     local config="/etc/mail/sendmail.cf" banner result
     local debian_default='=$j Sendmail $v/$Z; $b; (No UCE/UBE) $?{client_addr}logging access from: ${client_name}(${client_resolve})-$_$.'
     [[ -e "$config" ]] || return 0
-    if [[ ! -f "$config" ]] || ! banner=$(awk '
+    if [[ ! -f "$config" ]] || ! banner=$(command_ran "awk $config"; awk '
         /^O[[:space:]]+SmtpGreetingMessage[[:space:]]*=/ {
             sub(/^[^=]*=[[:space:]]*/, "")
             count++
@@ -488,9 +496,9 @@ smtp_banner_evidence() {
     case "$label" in
         Postfix)
             command -v postconf >/dev/null 2>&1 || return 0
-            if banner=$(timeout 10 postconf -h smtpd_banner 2>/dev/null) &&
-               defaults=$(timeout 10 postconf -d -h smtpd_banner 2>/dev/null) &&
-               overrides=$(timeout 10 postconf -P 2>/dev/null); then
+            if banner=$(command_ran "timeout 10 postconf -h smtpd_banner"; timeout 10 postconf -h smtpd_banner 2>/dev/null) &&
+               defaults=$(command_ran "timeout 10 postconf -d -h smtpd_banner"; timeout 10 postconf -d -h smtpd_banner 2>/dev/null) &&
+               overrides=$(command_ran "timeout 10 postconf -P"; timeout 10 postconf -P 2>/dev/null); then
                 if grep -qE '/smtpd_banner[[:space:]]*=' <<< "$overrides"; then
                     printf '%s' 'Postfix 서비스별 smtpd_banner 재정의 검토 필요'
                     return 0
@@ -501,7 +509,7 @@ smtp_banner_evidence() {
         Exim)
             command -v exim4 >/dev/null 2>&1 || return 0
             defaults='$smtp_active_hostname ESMTP Exim $version_number $tod_full'
-            if banner=$(timeout 10 exim4 -bP smtp_banner 2>/dev/null) && [[ "$banner" == 'smtp_banner = '* ]]; then
+            if banner=$(command_ran "timeout 10 exim4 -bP smtp_banner"; timeout 10 exim4 -bP smtp_banner 2>/dev/null) && [[ "$banner" == 'smtp_banner = '* ]]; then
                 banner=${banner#smtp_banner = }
                 result="문구 검토 필요"
             fi
@@ -526,7 +534,7 @@ diagnose() {
     motd=$(banner_file_status /etc/motd)
     issue_net=$(banner_file_status /etc/issue.net)
     ssh="설정 조회 불가 또는 미설치"
-    if command -v sshd >/dev/null 2>&1 && ssh_config=$(sshd -T 2>/dev/null); then
+    if command -v sshd >/dev/null 2>&1 && ssh_config=$(command_ran "sshd -T"; sshd -T 2>/dev/null); then
         ssh_banner=$(awk '$1 == "banner" { sub(/^[^[:space:]]+[[:space:]]+/, ""); print; exit }' <<< "$ssh_config")
         ssh="배너 미설정"
         if [[ -n "$ssh_banner" && "$ssh_banner" != none ]]; then
@@ -556,7 +564,7 @@ diagnose() {
     if [[ -e /etc/ssh/sshd_config ]] || command -v sshd >/dev/null 2>&1; then
         if [[ "$ssh" != '경고 문구 확인' ]]; then
             ssh_requires_review=1
-        elif ! ssh_scoped_config=$(awk '
+        elif ! ssh_scoped_config=$(command_ran "awk (Include·Match 행) /etc/ssh/sshd_config"; awk '
             tolower($0) ~ /^[[:space:]]*(include|match)([[:space:]=]|$)/ { scoped=1 }
             END { print scoped+0 }
         ' /etc/ssh/sshd_config 2>/dev/null) || [[ "$ssh_scoped_config" != 0 ]]; then

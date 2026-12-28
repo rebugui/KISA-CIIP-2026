@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-56"
 ITEM_NAME="FTP 서비스 접근 제어 설정"
@@ -46,7 +47,7 @@ diagnose() {
     local file count rules
     for file in /etc/hosts.allow /etc/hosts.deny; do
         [[ -f "$file" ]] || continue
-        if count="$(awk -F: '
+        if count="$(command_ran "awk $file"; awk -F: '
             /^[[:space:]]*#/ { next }
             $1 ~ /(^|[[:space:],])(vsftpd|proftpd|pure-ftpd|ftpd|in[.]ftpd|ALL)([[:space:],]|$)/ { n++ }
             END { print n+0 }
@@ -55,7 +56,7 @@ diagnose() {
         fi
     done
     if [[ -f /etc/proftpd/proftpd.conf ]] &&
-       count="$(awk '
+       count="$(command_ran "awk (Limit 접근 제어) /etc/proftpd/proftpd.conf"; awk '
            /^[[:space:]]*#/ { next }
            {
                line=tolower($0)
@@ -77,7 +78,7 @@ diagnose() {
        [[ "$count" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         command_result+="ProFTPD 기본 설정의 접근 제어 지시자 ${BASH_REMATCH[1]}건, LOGIN 허용 ${BASH_REMATCH[2]}건, LOGIN 거부 ${BASH_REMATCH[3]}건"$'\n'
     fi
-    if rules="$(nft list ruleset 2>/dev/null)"; then
+    if rules="$(command_ran "nft list ruleset"; nft list ruleset 2>/dev/null)"; then
         count="$(awk '/^[[:space:]]*type[[:space:]].*hook[[:space:]]+input([[:space:];]|$)/ { n++ } END { print n+0 }' <<< "$rules")"
         command_result+="nftables input 훅 선언 ${count}개"
     else

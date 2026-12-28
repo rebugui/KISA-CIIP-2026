@@ -19,8 +19,10 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 query_snmp_access_counts() {
+    command_ran "awk (SNMP 접근 설정) ${1:-/etc/snmp/snmpd.conf}"
     LC_ALL=C awk -v scope="${2:-versions}" '
         /^[[:space:]]*#/ { next }
         {

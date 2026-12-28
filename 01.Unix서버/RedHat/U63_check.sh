@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 unix_access_ls_flags() {
     if [[ "$(uname -s)" == AIX ]]; then
@@ -29,14 +30,14 @@ unix_access_ls_flags() {
 
 unix_file_has_standard_access() {
     local file="$1" ls_flags="$2" listing permissions
-    listing="$(LC_ALL=C ls "$ls_flags" "$file" 2>/dev/null)" || return 1
+    listing="$(command_ran "ls $ls_flags $file"; LC_ALL=C ls "$ls_flags" "$file" 2>/dev/null)" || return 1
     read -r permissions _ <<< "$listing"
     [[ "$permissions" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-][.-]?$ ]]
 }
 
 read_unix_file_metadata() {
     local file="$1" metadata mask uid links rest index flags=0
-    [[ -f "$file" ]] && metadata=$(LC_ALL=C ls -ldnL "$file" 2>/dev/null) || return 1
+    [[ -f "$file" ]] && metadata=$(command_ran "ls -ldnL $file"; LC_ALL=C ls -ldnL "$file" 2>/dev/null) || return 1
     read -r mask links uid rest <<< "$metadata"
     [[ "$mask" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-] && "$uid" =~ ^[0-9]+$ ]] || return 1
     for ((index=1; index<=9; index++)); do

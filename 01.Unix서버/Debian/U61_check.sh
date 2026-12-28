@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_unix_snmp_acl() {
     local platform="$1" etc="$2" file counts dialect
@@ -55,7 +56,7 @@ audit_unix_snmp_acl() {
             "$etc/snmpdv3.conf") dialect=aixv3 ;;
             *) dialect=hpux ;;
         esac
-        if [[ -f "$file" ]] && counts=$(LC_ALL=C awk -v dialect="$dialect" '# Count source and access declarations without disclosing their contents.
+        if [[ -f "$file" ]] && counts=$(command_ran "awk $file"; LC_ALL=C awk -v dialect="$dialect" '# Count source and access declarations without disclosing their contents.
 /^[[:space:]]*#/ { next }
 {
     directive=tolower($1)
@@ -115,6 +116,7 @@ END { print broad+0, explicit+0, unknown+0, views+0, access+0 }' "$file" 2>/dev/
 }
 
 query_snmp_access_counts() {
+    command_ran "awk (SNMP 접근 설정) ${1:-/etc/snmp/snmpd.conf}"
     LC_ALL=C awk -v scope="${2:-versions}" '
         /^[[:space:]]*#/ { next }
         {
@@ -167,6 +169,7 @@ query_snmp_access_counts() {
 record_unix_filter_output() {
     local label="$1" lines
     shift
+    command_ran "$*"
     if lines=$(LC_ALL=C "$@" 2>/dev/null | awk '/[^[:space:]]/ { n++ } END { print n+0 }'); then
         command_result+="$label: 출력 ${lines}줄"$'\n'
     else

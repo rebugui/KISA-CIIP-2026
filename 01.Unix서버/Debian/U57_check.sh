@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-57"
 ITEM_NAME="Ftpusers 파일 설정"
@@ -47,7 +48,7 @@ diagnose() {
     for file in /etc/ftpusers /etc/vsftpd/ftpusers /etc/pure-ftpd/ftpusers /etc/proftpd/ftpusers; do
         [[ -e "$file" || -L "$file" ]] || continue
         observed=$((observed + 1))
-        if [[ -f "$file" ]] && count="$(awk '
+        if [[ -f "$file" ]] && count="$(command_ran "awk $file"; awk '
             { sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
             $0 == "root" { n++ }
             END { print n+0 }
@@ -60,7 +61,7 @@ diagnose() {
     if (( observed == 0 )); then
         command_result+="기본 경로의 ftpusers를 찾지 못했습니다."$'\n'
     fi
-    if [[ -f /etc/pam.d/vsftpd ]] && count="$(awk '
+    if [[ -f /etc/pam.d/vsftpd ]] && count="$(command_ran "awk (pam_listfile) /etc/pam.d/vsftpd"; awk '
         { sub(/#.*/, "") }
         $1 == "auth" && $2 ~ /^(required|requisite)$/ && $3 ~ /(^|\/)pam_listfile[.]so$/ {
             user=deny=file=0
@@ -78,14 +79,14 @@ diagnose() {
     local config userlist
     for config in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$config" ]] || continue
-        userlist="$(awk -F= '
+        userlist="$(command_ran "awk $config"; awk -F= '
             $1 == "userlist_enable" { enable=$2 }
             $1 == "userlist_deny" { deny=$2 }
             $1 == "userlist_file" { file=$2 }
             END { if (enable == "YES" && (deny == "" || deny == "YES") && file ~ /^\//) print file }
         ' "$config" 2>/dev/null)" || continue
         if [[ -n "$userlist" && -f "$userlist" ]] &&
-           count="$(awk '$0 == "root" { n++ } END { print n+0 }' "$userlist" 2>/dev/null)"; then
+           count="$(command_ran "awk $userlist"; awk '$0 == "root" { n++ } END { print n+0 }' "$userlist" 2>/dev/null)"; then
             command_result+="vsftpd 사용자 거부 목록의 root 항목 ${count}건"$'\n'
         fi
     done

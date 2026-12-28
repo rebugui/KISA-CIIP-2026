@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_unix_log_permissions() {
     local path totals files=0 violations=0 links=0 pending=0 traversal_ok=false
@@ -51,13 +52,13 @@ audit_unix_log_permissions() {
     if [[ -n "${roots[0]:-}" ]]; then
         # Test each forbidden bit individually for native find implementations.
         # Fixed output tokens keep newlines in filenames out of the counts.
-        if totals=$(set -o pipefail
+        if totals=$(command_ran "find ${find_options[*]-} ${roots[*]} (일반 파일·링크; 파일별 ls $ls_flags, 위반 권한 검사)"; set -o pipefail
             find "${find_options[@]}" "${roots[@]}" \( -type f -exec "$BASH" -c '
                 flags=$1
                 shift
                 for entry do
                     printf "file\n"
-                    if listing=$(LC_ALL=C ls "$flags" "$entry"); then
+                    if listing=$(command_ran "ls $flags $entry"; LC_ALL=C ls "$flags" "$entry"); then
                         read -r mode _ <<< "$listing"
                         case "$mode" in
                             -????????? | -?????????- | -?????????.) ;;
@@ -77,7 +78,7 @@ audit_unix_log_permissions() {
                     for entry do
                         printf "link\n"
                         [[ "$platform" == Linux ]] || continue
-                        metadata=$(LC_ALL=C stat -Lc "%u:%f" -- "$entry" 2>/dev/null) || continue
+                        metadata=$(command_ran "stat -Lc %u:%f -- $entry"; LC_ALL=C stat -Lc "%u:%f" -- "$entry" 2>/dev/null) || continue
                         [[ "$metadata" =~ ^([0-9]+):([[:xdigit:]]{4})$ ]] || continue
                         owner=${BASH_REMATCH[1]}
                         mode=$((16#${BASH_REMATCH[2]}))
