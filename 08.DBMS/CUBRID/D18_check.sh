@@ -22,6 +22,9 @@ fi
 
 diagnose_cubrid_accounts() {
     local evidence_file="${CIIP_CUBRID_ACCOUNT_EVIDENCE:-}"
+    if [[ -f "$evidence_file" && ! -f "${evidence_file%/*}/source-ACCOUNT_EVIDENCE" ]]; then
+        command_ran "제출 증적 읽기: $evidence_file"
+    fi
     local target="${CIIP_CUBRID_EVIDENCE_TARGET:-}"
     local policy_file="$1" expected_label="$2"
     local counts observed excess count_rows

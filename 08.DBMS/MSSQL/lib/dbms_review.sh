@@ -28,10 +28,17 @@ dbms_input_var() {
     printf 'CIIP_%s_%s' "$DBMS_PRODUCT" "$1"
 }
 
+# What the collecting process ran or read for a field; item processes replay it.
+dbms_note_source() { printf '%s' "$2" | tr '\r\n\t' '   ' > "$1"; }
+
 dbms_apply_input() {
     local field var
     for field in $(dbms_fields "$1"); do
         var=$(dbms_input_var "$field")
+        if [[ -f "$2/source-$field" ]]; then
+            CIIP_RUNNER_SOURCE="${CIIP_RUNNER_SOURCE:+$CIIP_RUNNER_SOURCE$'\n'}$(cat "$2/source-$field")"
+            export CIIP_RUNNER_SOURCE
+        fi
         if [[ -s "$2/$field" ]]; then
             if [[ "$field" == PASSWORD_POLICY_MAX_DAYS || "$field" == APPROVED_BUILD ||
                   "$field" == *_REVIEW || "$field" == PASSWORD_MAX_DAYS || "$field" == PASSWORD_MIN_* ||
@@ -97,6 +104,7 @@ dbms_collect() {
         if [[ "$line" == /* ]]; then
             [[ -f "$line" && ! -L "$line" && -r "$line" ]] || continue
             ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $line"
+            ! type dbms_note_source >/dev/null 2>&1 || dbms_note_source "$directory/source-$field" "DBA 제출 자료 읽기: $line"
             (ulimit -f 16384; cp -P -- "$line" "$directory/input") 2>/dev/null || {
                 rm -f -- "$directory/input"; continue
             }
@@ -105,6 +113,7 @@ dbms_collect() {
             }
         else
             ! type command_ran >/dev/null 2>&1 || command_ran "DBA 조회 결과 붙여넣기 입력 읽기"
+            ! type dbms_note_source >/dev/null 2>&1 || dbms_note_source "$directory/source-$field" "DBA 조회 결과 붙여넣기 입력 읽기"
             : > "$directory/input"
             complete=1; bytes=0
             while [[ "$line" != "." ]]; do
@@ -152,6 +161,10 @@ dbms_run() (
     # Only a named DB can share a history with an earlier inspection on this host.
     if [[ -z "$DBMS_TARGET" ]]; then previous_inspection() { return 0; }; fi
     if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
+        local line
+        while IFS= read -r line; do
+            [[ -z "$line" ]] || command_ran "$line"
+        done <<< "${CIIP_RUNNER_SOURCE:-}"
         # A comparison label stays; the files it read are added after it.
         if [[ "${dbms_record[6]}" == 대조* ]]; then
             local reads

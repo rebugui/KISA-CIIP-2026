@@ -16,6 +16,7 @@ dbms_other_processes() {
         printf '다른 계정의 프로세스를 볼 수 없어 다른 %s의 존재 여부를 확인하지 못했습니다.' "$label"
         return 0
     fi
+    ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -o pid= -o ppid= -o comm="
     list=$(LC_ALL=C UNIX95=1 ps -e -o pid= -o ppid= -o comm= 2>/dev/null) || return 1
     count=$(LC_ALL=C awk -v pattern="$pattern" '
         { name=$3; sub(/.*\//, "", name); if (name ~ pattern) parent[$1]=$2 }

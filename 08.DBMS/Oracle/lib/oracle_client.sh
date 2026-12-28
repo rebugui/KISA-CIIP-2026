@@ -36,6 +36,8 @@ run_oracle_sql() {
             printf '%s\n' "$live"
             return 0
         fi
+    else
+        ! type command_ran >/dev/null 2>&1 || command_ran "일괄 실행기의 sqlplus -L -s /nolog 표준입력: CONNECT ${DBMS_USER:-${ORACLE_USER:-system}}@//${DBMS_HOST:-${ORACLE_HOST:-localhost}}:${DBMS_PORT:-${ORACLE_PORT:-1521}}/${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}; $("$query")"
     fi
     [[ -n "$input" && -f "$input" && ! -L "$input" && -r "$input" ]] || return 1
     records=$(oracle_read_evidence "$field" "$input" rows) || return 1

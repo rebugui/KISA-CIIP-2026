@@ -87,7 +87,11 @@ altibase_import() {
             path="${!var:-}"
             [[ -n "$path" ]] || continue
             unset "$var"
-            ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $path"
+            # A forwarded copy already carries where the collector got it.
+            if [[ ! -f "${path%/*}/source-$field" ]]; then
+                ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $path"
+                dbms_note_source "$directory/source-$field" "DBA 제출 자료 읽기: $path"
+            fi
             if [[ -f "$path" && ! -L "$path" && -r "$path" ]] &&
                (ulimit -f 16384; cp -P -- "$path" "$directory/source") 2>/dev/null &&
                [[ -f "$directory/source" && ! -L "$directory/source" ]] &&
@@ -101,6 +105,9 @@ altibase_import() {
     done
 }
 
+# What the collecting process ran or read for a field; item processes replay it.
+dbms_note_source() { printf '%s' "$2" | tr '\r\n\t' '   ' > "$1"; }
+
 altibase_apply_input() {
     local field var
     # 도구가 직접 조회한 D-21 자료만 0건 양호를 낼 수 있다.
@@ -110,6 +117,10 @@ altibase_apply_input() {
     fi
     for field in $(altibase_fields "$1"); do
         var="CIIP_ALTIBASE_$field"
+        if [[ -f "$2/source-$field" ]]; then
+            CIIP_RUNNER_SOURCE="${CIIP_RUNNER_SOURCE:+$CIIP_RUNNER_SOURCE$'\n'}$(cat "$2/source-$field")"
+            export CIIP_RUNNER_SOURCE
+        fi
         if [[ -f "$2/$field" ]]; then
             if [[ "${3:-}" == forward ]]; then
                 { altibase_scope_marker; printf '\n'; cat "$2/$field"; } > "$2/forward-$field"
@@ -164,6 +175,7 @@ altibase_collect() {
             /*)
                 if [[ ! -f "$line" || -L "$line" || ! -r "$line" ]]; then continue; fi
                 # cp -P preserves a raced symlink, which is rejected before parsing.
+                dbms_note_source "$directory/source-$field" "DBA 제출 자료 읽기: $line"
                 (ulimit -f 16384; cp -P -- "$line" "$directory/input") 2>/dev/null || {
                     rm -f -- "$directory/input"; continue
                 }
@@ -185,6 +197,7 @@ altibase_collect() {
                     printf '%s\n' '입력한 설명은 담당자 진술로 기록합니다. 승인 여부는 원본 자료로 확인해야 합니다.' >&2
                     continue
                 fi
+                dbms_note_source "$directory/source-$field" "DBA 조회 결과 붙여넣기 입력 읽기"
                 : > "$directory/input"
                 valid=1
                 local bytes=0
@@ -265,6 +278,10 @@ altibase_auto_catalog() (
     done
     printf 'EXIT;\n' >> "$sql"
     # Pass the login and SQL on a private descriptor, including when the worker runs in the background.
+    for (( i=0; i<${#ids[@]}; i++ )); do
+        dbms_note_source "$directory/source-${fields[i]}" \
+            "isql -s 127.0.0.1 -port $port -silent /nolog 표준입력: CONNECT $user; $(bash "$SCRIPT_DIR/${ids[i]//-/}_check.sh" --print-sql)"
+    done
     altibase_private_query "$sql" "$output" || return 0
     # Keep separately delimited query results when the account lacks one catalog grant.
     awk -v target="$(altibase_scope_marker)" '
@@ -352,6 +369,10 @@ altibase_run() (
     fi
     if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then previous_inspection() { return 0; }; fi
     if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
+        local line
+        while IFS= read -r line; do
+            [[ -z "$line" ]] || command_ran "$line"
+        done <<< "${CIIP_RUNNER_SOURCE:-}"
         # A comparison label stays; the files it read are added after it.
         if [[ "${altibase_record[6]}" == 대조* ]]; then
             local reads

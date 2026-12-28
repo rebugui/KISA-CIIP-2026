@@ -66,9 +66,8 @@ diagnose() {
         set -- "$CIIP_MSSQL_CONFIG"
     fi
     for path in "$@"; do
-        command_ran "realpath -e -- $path"
         if [[ "$path" != /* || "$path" =~ [[:cntrl:]] || ! ( -f "$path" || -d "$path" ) ]] ||
-           ! resolved="$(realpath -e -- "$path" 2>/dev/null)" || [[ "$resolved" =~ [[:cntrl:]] ]]; then
+           ! resolved="$(command_ran "realpath -e -- $path"; realpath -e -- "$path" 2>/dev/null)" || [[ "$resolved" =~ [[:cntrl:]] ]]; then
             unavailable=$((unavailable + 1))
             continue
         fi

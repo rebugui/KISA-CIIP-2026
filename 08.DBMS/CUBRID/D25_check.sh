@@ -25,6 +25,7 @@ cubrid_library_build() (
     local library=$1 pid=${2:-} ranges='' rows line offset value release='' numeric='' full='' release_offset=''
     local start end candidate='' magic full_offset='' scan_bytes=0
     [[ -f "$library" ]] && exec 3< "$library" || return 1
+    command_ran "od -An -N 4 -tx1 $library"
     magic=$(od -An -N 4 -tx1 /proc/self/fd/3 2>/dev/null | tr -d '[:space:]')
     [[ "$magic" == 7f454c46 ]] || return 1
     if [[ -n "$pid" ]]; then
@@ -44,6 +45,7 @@ cubrid_library_build() (
         scan_bytes=$(stat -Lc '%s' /proc/self/fd/3 2>/dev/null) || return 1
     fi
     [[ "$scan_bytes" =~ ^[1-9][0-9]*$ ]] || return 1
+    command_ran "head -c $scan_bytes $library | grep -azboE (CUBRID 버전·빌드 문자열)"
     rows=$(head -c "$scan_bytes" <&3 | LC_ALL=C grep -azboE '^CUBRID [0-9]+(\.[0-9]+){1,2}$|^([0-9]+\.){3}[0-9]+(-[[:xdigit:]]+)?$' | tr '\000' '\n') || return 1
     local mapped='' readable
     while IFS= read -r line; do
@@ -112,6 +114,7 @@ cubrid_running_build() {
     [[ "$boot" =~ ^[0-9]+$ && "$hz" =~ ^[1-9][0-9]*$ ]] || return 1
     while IFS= read -r pid; do
         ticks=$(cubrid_process_start "$pid"); [[ "$ticks" =~ ^[0-9]+$ ]] || return 1
+        command_ran "stat -Lc '%d:%i:%z:%y' -- $home/bin/cub_server $library"
         stamp=$(stat -Lc '%d:%i:%z:%y' -- "$home/bin/cub_server" "$library") || return 1
         started=$((boot + ticks / hz))
         for path in "$home/bin/cub_server" "$library"; do
@@ -120,6 +123,7 @@ cubrid_running_build() {
                 (( changed < started && modified < started )) || return 1
         done
         # A second engine library (also a deleted or replaced one) is ambiguous.
+        command_ran "awk /proc/$pid/maps (libcubrid 매핑)"
         path=$(LC_ALL=C awk '
             {for(i=1;i<=5;i++) sub(/^[^[:space:]]+[[:space:]]+/,"")}
             /\/libcubrid\.so([.][0-9]+)*([[:space:]]+\(deleted\))?$/ {seen[$0]=1}
@@ -146,8 +150,7 @@ diagnose() {
     local library evidence='' result=MANUAL status=수동진단
     local summary="실행 중인 대상 서버와 설치 경로의 실행 파일·엔진 라이브러리, 조회 권한 및 교체 이력을 확인하세요."
     if [[ "$home" == /* && "$home" != / ]] &&
-        { command_ran "realpath $home/lib/libcubrid.so; stat, od, /proc/<pid>/maps (엔진 라이브러리 빌드·변경 시각)"; :; } &&
-            library=$(realpath "$home/lib/libcubrid.so" 2>/dev/null) &&
+            library=$(command_ran "realpath $home/lib/libcubrid.so"; realpath "$home/lib/libcubrid.so" 2>/dev/null) &&
         [[ "${library%/*}" == "${home%/}/lib" && -f "$library" ]]; then
         if evidence=$(cubrid_running_build "${home%/}" "$target" "$library"); then
             if [[ -z "$target" ]] && [[ "$OSTYPE" == linux* ]] && (( EUID != 0 )) && [[ -e /proc/self/status && ! -r /proc/1/status ]]; then

@@ -88,8 +88,8 @@ inspect_roots() {
 apache_is_running() {
     local comm name
     if command -v pgrep >/dev/null; then
-        command_ran "pgrep -x apache2; pgrep -x httpd"
-        pgrep -x apache2 >/dev/null || pgrep -x httpd >/dev/null
+        command_ran "pgrep -x apache2"
+        pgrep -x apache2 >/dev/null || { command_ran "pgrep -x httpd"; pgrep -x httpd >/dev/null; }
         return
     fi
     command_ran "read /proc/*/comm"

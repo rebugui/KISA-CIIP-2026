@@ -45,8 +45,8 @@ diagnose() {
 
     # Apache process check
     if command -v pgrep >/dev/null; then
-        command_ran "pgrep -x httpd; pgrep -x apache2"
-        if ! pgrep -x "httpd" > /dev/null && ! pgrep -x "apache2" > /dev/null; then
+        command_ran "pgrep -x httpd"
+        if ! pgrep -x "httpd" > /dev/null && ! { command_ran "pgrep -x apache2"; pgrep -x "apache2" > /dev/null; }; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="현재 프로세스 목록에서 Apache를 확인하지 못했습니다. 대상 인스턴스와 설정 파일 및 프로세스 조회 권한을 확인하세요."

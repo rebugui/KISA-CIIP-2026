@@ -355,6 +355,7 @@ dbms_auto_catalog() (
     : > "$directory/tried-csql"
     ulimit -f 16384 || return 1
     ! type command_ran >/dev/null 2>&1 || command_ran "csql -C -r -u $account -t -N $DBMS_TARGET (계정 증적 조회 SQL)"
+    dbms_note_source "$directory/source-ACCOUNT_EVIDENCE" "csql -C -r -u $account -t -N $DBMS_TARGET (계정 증적 조회 SQL)"
     if ciip_bounded_check 30 bash "$SCRIPT_DIR/D01_check.sh" --collect-account-evidence \
         "$DBMS_TARGET" "$account" </dev/null > "$directory/csql-output" 2>/dev/null; then
         mv "$directory/csql-output" "$directory/ACCOUNT_EVIDENCE"
@@ -402,11 +403,12 @@ cubrid_installation_pid() {
     [[ "$home" == /* && "$home" != / ]] || return 1
     [[ -z "$target" || ( -n "$DBMS_TARGET" && "$target" == "$DBMS_TARGET" ) ]] || return 1
     if [[ "$target" == *@* && "$host" != localhost && "$host" != 127.0.0.1 && "$host" != "$(uname -n)" ]]; then return 1; fi
-    ! type command_ran >/dev/null 2>&1 || command_ran "realpath $home/bin/cub_server; /proc/*/comm, stat, cmdline, environ, exe (cub_server)"
-    binary="$(realpath "$home/bin/cub_server" 2>/dev/null)" && [[ -f "$binary" ]] || return 1
+    binary="$(! type command_ran >/dev/null 2>&1 || command_ran "realpath $home/bin/cub_server"; realpath "$home/bin/cub_server" 2>/dev/null)" && [[ -f "$binary" ]] || return 1
+    ! type command_ran >/dev/null 2>&1 || command_ran "/proc/*/comm 읽기 (cub_server 프로세스 탐색)"
     for directory in /proc/[0-9]*; do
         { IFS= read -r name < "$directory/comm"; } 2>/dev/null || continue
         [[ "$name" == cub_server ]] || continue
+        ! type command_ran >/dev/null 2>&1 || command_ran "$directory/stat, $directory/cmdline 읽기"
         before=$(awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ {print $22}' "$directory/stat" 2>/dev/null)
         [[ "$before" =~ ^[0-9]+$ ]] || continue
         previous='' last='' image='' index=0
@@ -421,6 +423,7 @@ cubrid_installation_pid() {
         fi
         [[ "$names" != *"|$last|"* ]] || return 1
         names+="$last|"
+        ! type command_ran >/dev/null 2>&1 || command_ran "$directory/environ 읽기"
         process_home=''
         while IFS= read -r -d '' argument; do
             if [[ "$argument" == CUBRID=* ]]; then
@@ -430,6 +433,7 @@ cubrid_installation_pid() {
         done 2>/dev/null < "$directory/environ" || return 1
         [[ "$process_home" == /* && "$directory/root$process_home" -ef "$home" ]] || return 1
         if [[ ! "$directory/exe" -ef "$binary" ]]; then
+            ! type command_ran >/dev/null 2>&1 || command_ran "readlink $directory/exe"
             interpreter=$(readlink "$directory/exe" 2>/dev/null) || return 1
             [[ "$image" == /* && "$directory/root$image" -ef "$binary" ]] || return 1
             cubrid_mapped_binary "$directory" "$binary" "$interpreter" || return 1

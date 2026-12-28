@@ -165,6 +165,9 @@ function Get-CiipMssqlRows([string]$ItemId, [string]$Database, [string]$Query) {
     $nativeSucceeded = $false
     $recorded = $script:CiipMssqlCommands.Count
     $alreadyAttempted = $CiipMssqlReviewState -and $CiipMssqlReviewState.Attempted.ContainsKey($key)
+    if ($alreadyAttempted -and $CiipMssqlReviewState.Commands) {
+        foreach ($line in @($CiipMssqlReviewState.Commands[$key])) { if ($line) { Add-CiipMssqlCommand $line } }
+    }
     try {
         if ($CiipMssqlReviewState) {
             if ($alreadyAttempted) { throw '직전 자동 조회 결과가 없습니다.' }
@@ -174,6 +177,10 @@ function Get-CiipMssqlRows([string]$ItemId, [string]$Database, [string]$Query) {
         else { $server = Get-CiipMssqlLocalInstance }
         Import-Module SqlServer -ErrorAction SilentlyContinue
         Add-CiipMssqlCommand "Invoke-Sqlcmd -ServerInstance $server -Database $Database -Query `"$Query`" -ConnectionTimeout 5 -QueryTimeout 15"
+        if ($CiipMssqlReviewState) {
+            if (!$CiipMssqlReviewState.Commands) { $CiipMssqlReviewState.Commands = @{} }
+            $CiipMssqlReviewState.Commands[$key] = @($script:CiipMssqlCommands | Select-Object -Skip $recorded)
+        }
         $rows = @(Invoke-Sqlcmd -ServerInstance $server -Database $Database -Query $Query -ConnectionTimeout 5 -QueryTimeout 15 -ErrorAction Stop)
         $nativeSucceeded = $true
     } catch {

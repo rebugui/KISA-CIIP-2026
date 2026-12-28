@@ -136,11 +136,13 @@ mssql_endpoint_owner() (
     (( ${#tables[@]} )) || return 1
 
     # Leave the connection open without sending a login or any application data.
-    command_ran "exec 9<>/dev/tcp/$host/$port; readlink /proc/self/fd/9; /proc/net/tcp, /proc/net/tcp6"
+    command_ran "exec 9<>/dev/tcp/$host/$port"
     exec 9<>"/dev/tcp/$host/$port" || return 1
+    command_ran "readlink /proc/self/fd/9"
     client="$(readlink /proc/self/fd/9)" || return 1
     [[ "$client" =~ ^socket:\[([0-9]+)\]$ ]] || return 1
     client="${BASH_REMATCH[1]}"
+    command_ran "awk ${tables[*]} (접속 상대 소켓)"
     for attempt in 1 2 3 4 5; do
         if peer="$(mssql_peer_inode "$client" "${tables[@]}")"; then break; fi
         sleep 0.1
