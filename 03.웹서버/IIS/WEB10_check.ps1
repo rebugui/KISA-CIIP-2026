@@ -27,12 +27,13 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$commandExecuted = 'Get-WebGlobalModule; Get-WebConfigurationProperty system.webServer/proxy enabled'
+$commandExecuted = '실행 없음: IIS 조회 전 중단'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'IIS 프록시 구성과 대상 사이트의 전달 규칙 및 업무상 필요 여부를 확인하세요.'
 try {
     Import-Module WebAdministration -ErrorAction Stop
+    $commandExecuted = 'Get-WebGlobalModule'
     $modules = @(Get-WebGlobalModule -ErrorAction Stop)
     $names = @($modules | ForEach-Object { [string]$_.Name })
     $arr = @($modules | Where-Object {
@@ -42,12 +43,14 @@ try {
     $commandOutput = "전역 모듈 $($modules.Count)개, ARR 모듈 $($arr.Count)개"
     $disabled = $false
     if ($arr.Count) {
+        $commandExecuted += '; Get-WebConfigurationProperty -PSPath ''MACHINE/WEBROOT/APPHOST'' -Filter ''system.webServer/proxy'' -Name enabled'
         $property = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/proxy' -Name enabled -ErrorAction Stop
         $commandOutput += "`nARR proxy enabled=$($property.Value)"
         $disabled = $property.Value -is [bool] -and !$property.Value
         if ($property.Value -is [bool] -and $property.Value) {
-            $commandExecuted += '; Get-Website; Get-WebConfiguration system.webServer/rewrite/rules'
+            $commandExecuted += '; Get-Website'
             foreach ($site in @(Get-Website -ErrorAction Stop)) {
+                $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location '$($site.Name)' -Filter 'system.webServer/rewrite/rules'"
                 $rules = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $site.Name -Filter 'system.webServer/rewrite/rules' -ErrorAction Stop
                 foreach ($rule in $rules.Collection) {
                     if ($rule.action.type -eq 'Rewrite' -and $rule.action.url -match '^https?://') {

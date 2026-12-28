@@ -29,7 +29,7 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'CIIP_HTTP_HOST에 점검할 가상 호스트를 지정하고 리스너 및 대상 경로를 확인하세요.'
-$commandExecuted = 'Loopback HTTP GET and Location inspection'
+$commandExecuted = '실행 없음: CIIP_HTTP_HOST 미설정 또는 입력 형식 오류'
 $commandOutput = ''
 $response = $null
 try {
@@ -52,6 +52,7 @@ try {
     $request.Timeout = 5000
     $authority = [UriBuilder]::new('http', $name, $port).Uri.Authority
     $request.Host = $authority
+    $commandExecuted = "GET $($request.RequestUri) (Host: $authority, 리디렉션 미추적)"
     try { $response = $request.GetResponse() } catch [Net.WebException] {
         $response = $_.Exception.Response
         if (-not $response) { throw }
@@ -87,6 +88,7 @@ try {
     if ($finalResult -eq 'GOOD') {
         # Only the selected host was requested; other HTTP bindings stay unchecked.
         try {
+            $commandExecuted += '; Get-Website'
             $httpBindings = @(Get-Website -ErrorAction Stop | ForEach-Object { $_.bindings.Collection } | Where-Object { $_.protocol -eq 'http' })
             if ($httpBindings.Count -gt 1) { $finalResult = 'MANUAL' }
         } catch { $finalResult = 'MANUAL' }

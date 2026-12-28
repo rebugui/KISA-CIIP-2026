@@ -29,9 +29,11 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "IIS 버전과 Windows 빌드를 공급사 보안 업데이트 및 기관의 정기 패치 적용 기록과 대조하세요."
-$commandExecuted = "Get-ItemProperty (InetStp, Windows NT CurrentVersion)"
+$commandExecuted = '실행 없음: 레지스트리 조회 전 중단'
 try {
+    $commandExecuted = 'Get-ItemProperty -LiteralPath ''HKLM:\SOFTWARE\Microsoft\InetStp'' (MajorVersion, MinorVersion)'
     $iis = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\InetStp' -ErrorAction Stop
+    $commandExecuted += '; Get-ItemProperty -LiteralPath ''HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'' (CurrentBuildNumber, UBR)'
     $os = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
     if ($null -eq $iis.MajorVersion -or $null -eq $iis.MinorVersion -or
         -not $os.CurrentBuildNumber -or $null -eq $os.UBR) {

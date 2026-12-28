@@ -26,7 +26,7 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$commandExecuted = 'ServerManager.GetWebConfiguration: system.webServer/directoryBrowse'
+$commandExecuted = '실행 없음: IIS 조회 전 중단'
 $enabled = $false
 $unverified = $false
 $checked = 0
@@ -35,6 +35,7 @@ $manager = $null
 try {
     Add-Type -Path "$env:windir\System32\inetsrv\Microsoft.Web.Administration.dll"
     $manager = New-Object Microsoft.Web.Administration.ServerManager
+    $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).Sites'
     foreach ($site in $manager.Sites) {
         $roots = @{}
         foreach ($app in $site.Applications) {
@@ -53,6 +54,7 @@ try {
             if (-not $url) { $url = '/' }
             $scope = "$($site.Name)$url"
             try {
+                if ($roots.ContainsKey($entry.Url)) { $commandExecuted += "; GetWebConfiguration('$($site.Name)', '$url' 및 하위) system.webServer/directoryBrowse@enabled" }
                 $config = $manager.GetWebConfiguration($site.Name, $url)
                 $value = $config.GetSection('system.webServer/directoryBrowse').GetAttributeValue('enabled')
                 if ($value -isnot [bool]) { throw 'enabled 속성 확인 필요' }
@@ -62,6 +64,7 @@ try {
                     $evidence.Add("$scope directoryBrowse.enabled=True")
                 }
                 if ($entry.Physical -notmatch '^[a-zA-Z]:\\') { throw '로컬 실제 경로 확인 필요' }
+                if ($roots.ContainsKey($entry.Url)) { $commandExecuted += "; Get-Item, Get-ChildItem -Directory -LiteralPath '$($entry.Physical)' (하위 디렉터리 포함)" }
                 $physical = Get-Item -LiteralPath $entry.Physical -Force -ErrorAction Stop
                 if (-not $physical.PSIsContainer -or ($physical.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
                     throw '디렉터리 또는 재분석 지점 확인 필요'

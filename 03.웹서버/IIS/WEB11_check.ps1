@@ -27,7 +27,7 @@ $SEVERITY = "중"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$commandExecuted = 'Get-Website; Microsoft.Web.Administration.ServerManager.Sites.Applications.VirtualDirectories'
+$commandExecuted = '실행 없음: IIS 조회 전 중단'
 $evidence = New-Object 'System.Collections.Generic.List[string]'
 $finalResult = 'MANUAL'
 $status = '수동진단'
@@ -39,10 +39,12 @@ try {
     $defaultRoot = [IO.Path]::GetFullPath((Join-Path $env:SystemDrive 'inetpub\wwwroot')).TrimEnd('\')
     Add-Type -Path (Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll') -ErrorAction Stop
     $manager = New-Object Microsoft.Web.Administration.ServerManager
+    $commandExecuted = 'Get-Website'
     $sites = @(Get-Website -ErrorAction Stop)
     if (!$sites.Count) { $evidence.Add('IIS 사이트가 없거나 조회 범위를 확인할 수 없습니다.') }
     foreach ($site in $sites) {
         $name = [string]$site.Name
+        $commandExecuted += "; (New-Object Microsoft.Web.Administration.ServerManager).Sites['$name'] (VirtualDirectories)"
         $configured = $manager.Sites[$name]
         if (!$name -or $null -eq $configured) {
             $evidence.Add("사이트 [$name] 구성 조회 실패"); continue
@@ -57,6 +59,7 @@ try {
                         throw '물리 경로 확인 필요'
                     }
                     $normalized = [IO.Path]::GetFullPath($expanded).TrimEnd('\')
+                    $commandExecuted += "; Get-Item -LiteralPath '$normalized'"
                     $item = Get-Item -LiteralPath $normalized -ErrorAction Stop
                     if ($item -isnot [IO.DirectoryInfo]) { throw '물리 경로가 디렉터리가 아님' }
                     if (([int]$item.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {

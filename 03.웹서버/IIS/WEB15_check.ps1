@@ -27,18 +27,20 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$commandExecuted = "Get-Website; Get-WebConfiguration -Filter '/system.webServer/handlers' -Location <site>"
+$commandExecuted = '실행 없음: 사이트 조회 전 중단'
 $evidence = New-Object 'System.Collections.Generic.List[string]'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '사이트·애플리케이션별 처리기 매핑과 업무 승인 목록을 대조하세요. 확장자만으로 불필요 여부를 확정할 수 없습니다.'
 try {
+    $commandExecuted = 'Get-Website'
     $sites = @(Get-Website -ErrorAction Stop)
     if (!$sites.Count) { $evidence.Add('IIS 사이트 없음 또는 조회 범위 확인 필요') }
     foreach ($site in $sites) {
         $siteName = [string]$site.Name
         if (!$siteName) { $evidence.Add('이름 없는 사이트가 있어 매핑 조회 범위 확인 필요'); continue }
         try {
+            $commandExecuted += "; Get-WebConfiguration -Filter '/system.webServer/handlers' -Location '$siteName'"
             $config = Get-WebConfiguration -Filter '/system.webServer/handlers' -Location $siteName -ErrorAction Stop
             if ($null -eq $config) { throw '처리기 구성 없음 또는 조회 실패' }
             $handlers = @($config.Collection)

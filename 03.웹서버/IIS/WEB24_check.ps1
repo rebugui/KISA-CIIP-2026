@@ -30,11 +30,13 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "적용 중인 경로를 CIIP_IIS_UPLOAD_DIR 및 CIIP_IIS_DOCUMENT_ROOT에 지정하세요."
-$commandExecuted = "Get-Item and Get-Acl on the confirmed upload directory and document root"
+$commandExecuted = '실행 없음: CIIP_IIS_UPLOAD_DIR, CIIP_IIS_DOCUMENT_ROOT 미지정'
+$queried = @()
 $commandOutput = ""
 try {
     $paths = foreach ($value in @($env:CIIP_IIS_UPLOAD_DIR, $env:CIIP_IIS_DOCUMENT_ROOT)) {
         if ($value -notmatch '^[A-Za-z]:[\\/]') { throw '로컬 절대 경로 두 개가 필요합니다.' }
+        $queried += "Get-Item -LiteralPath '$value' -Force"; $commandExecuted = $queried -join '; '
         $dir = Get-Item -LiteralPath $value -Force -ErrorAction Stop
         if ($dir -isnot [System.IO.DirectoryInfo]) { throw '디렉터리를 확인할 수 없습니다.' }
         for ($parent = $dir; $parent; $parent = $parent.Parent) {
@@ -52,6 +54,7 @@ try {
         $summary = "업로드 경로와 문서 루트가 겹칩니다."
         $commandOutput = "경로 분리 여부: 미분리"
     } else {
+        $commandExecuted += "; Get-Acl -LiteralPath '$upload'"
         $acl = Get-Acl -LiteralPath $upload -ErrorAction Stop
         $rules = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])
         $broad = @($rules | Where-Object {

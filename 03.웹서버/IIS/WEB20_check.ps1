@@ -56,6 +56,7 @@ function Get-IisBindingEvidence($Binding) {
         $request.Host = [UriBuilder]::new('http',$serverName,$endpoint.Port).Uri.Authority
         $response = $null
         try {
+            $script:iisProbes += ,"HTTP HEAD $uri (Host: $($request.Host))"
             $response = $request.GetResponse()
             if ([int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 300) { return 'PLAINTEXT' }
         } finally { if ($response) { $response.Close() } }
@@ -70,6 +71,7 @@ function Get-IisBindingEvidence($Binding) {
     $pin = [BitConverter]::ToString($hash).Replace('-','')
     $store = [Security.Cryptography.X509Certificates.X509Store]::new($storeName,'LocalMachine')
     try {
+        $script:iisProbes += ,"X509Store LocalMachine\$storeName Find(FindByThumbprint, $pin)"
         $store.Open([Security.Cryptography.X509Certificates.OpenFlags]'ReadOnly, OpenExistingOnly')
         $certs = $store.Certificates.Find('FindByThumbprint',$pin,$false)
         if ($certs.Count -ne 1 -or -not $certs[0].HasPrivateKey) { return 'UNKNOWN' }
@@ -90,6 +92,7 @@ function Get-IisTlsPeerEvidence([ipaddress]$Address,[int]$Port,[string]$ServerNa
         return ($null -ne $certificate -and $certificate.GetCertHashString() -eq $Pin)
     }.GetNewClosure()
     try {
+        $script:iisProbes += ,"TLS handshake ${Address}:$Port SNI=$ServerName"
         $connect = $client.BeginConnect($Address,$Port,$null,$null)
         if (-not $connect.AsyncWaitHandle.WaitOne(4000)) { return 'UNKNOWN' }
         $client.EndConnect($connect)
@@ -161,11 +164,15 @@ $script:CiipReportTarget = if ($SiteName) { 'iis:site:' + $SiteName.ToLowerInvar
 $manager = $null
 try {
     Add-Type -Path (Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll') -ErrorAction Stop
+    $script:iisProbes = @()
+    $script:iisProbes += ,'(New-Object Microsoft.Web.Administration.ServerManager).Sites (Bindings)'
     $manager = New-Object Microsoft.Web.Administration.ServerManager
     $check = Measure-IisTransport $manager.Sites $SiteName
 } catch {
     $check = @{Sites=0; Verified=0; CertReview=0; Plain=0; Unknown=1; Result='MANUAL'}
 } finally { if ($manager) { $manager.Dispose() } }
+$commandExecuted = @($script:iisProbes | Select-Object -Unique) -join '; '
+if (-not $commandExecuted) { $commandExecuted = '실행 없음: IIS 바인딩 조회 전 중단' }
 $finalResult = $check.Result
 $status = @{GOOD='양호'; VULNERABLE='취약'; MANUAL='수동진단'}[$finalResult]
 $summary = switch ($finalResult) {
@@ -175,7 +182,6 @@ $summary = switch ($finalResult) {
 }
 $scope = if ($SiteName) { $SiteName } else { '전체 서버' }
 $commandOutput = "범위 $scope, 사이트 $($check.Sites)개, 등록 인증서와 TLS 일치 $($check.Verified)건, 인증서 이름·신뢰 정책 별도 확인 $($check.CertReview)건, HTTPS 없이 HTTP 정상 응답 $($check.Plain)개 사이트, 추가 확인 $($check.Unknown)건."
-$commandExecuted = 'IIS bindings, local certificate metadata, local TLS handshake or HTTP HEAD'
 
 # 2. lib를 통한 결과 저장
 $purpose = '서버와 클라이언트 간 통신 시 데이터의 평문 전송을 사용하지 않고 데이터가 암호화되는 SSL/TLS 인증 암호화 접속을 통해 스니핑을 통한 정보 유출의 위험을 방지하기 위함'

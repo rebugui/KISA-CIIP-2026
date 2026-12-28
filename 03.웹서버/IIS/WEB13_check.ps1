@@ -27,7 +27,7 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$commandExecuted = "ServerManager.GetWebConfiguration: requestFiltering/fileExtensions, handlers"
+$commandExecuted = '실행 없음: IIS 조회 전 중단'
 $evidence = New-Object 'System.Collections.Generic.List[string]'
 $checked = 0
 $allowedCount = @{ '.asa' = 0; '.asax' = 0 }
@@ -43,6 +43,7 @@ $manager = $null
 try {
     Add-Type -Path "$env:windir\System32\inetsrv\Microsoft.Web.Administration.dll"
     $manager = New-Object Microsoft.Web.Administration.ServerManager
+    $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).Sites'
     :sites foreach ($site in $manager.Sites) {
         $roots = @{}
         $handlersSeen = @{}
@@ -83,6 +84,7 @@ try {
                         }
                     }
                 }
+                if ($current.IsRoot) { $commandExecuted += "; Get-Item -LiteralPath '$($current.Physical)' (하위 디렉터리 포함 열람)" }
                 $physical = Get-Item -LiteralPath $current.Physical -Force -ErrorAction Stop
                 if (-not ($physical -is [IO.DirectoryInfo]) -or
                     (([int]$physical.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0)) {
@@ -95,6 +97,7 @@ try {
             }
             try {
                 $policy = $null
+                if ($current.IsRoot) { $commandExecuted += "; GetWebConfiguration('$($site.Name)', '$path' 및 하위) system.webServer/security/requestFiltering/fileExtensions, system.webServer/handlers" }
                 $config = $manager.GetWebConfiguration($site.Name, $path)
                 $filters = $config.GetSection('system.webServer/security/requestFiltering').GetChildElement('fileExtensions')
                 $entries = $filters.GetCollection()

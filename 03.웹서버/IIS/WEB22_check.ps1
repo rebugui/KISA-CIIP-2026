@@ -41,6 +41,7 @@ function Test-IisErrorFile($mode, [string]$path, [string]$prefix) {
     }
     $stream = $null
     try {
+        $script:commandExecuted += "; Get-Item -LiteralPath '$path'"
         $file = Get-Item -LiteralPath $path -ErrorAction Stop
         if ($file -isnot [IO.FileInfo] -or $file.Length -le 0 -or $file.Length -gt 65536) {
             return 'MANUAL: 정적 파일 형식 또는 전체 본문 검토 필요'
@@ -53,6 +54,7 @@ function Test-IisErrorFile($mode, [string]$path, [string]$prefix) {
             if (([int]$node.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { return 'MANUAL: 재분석 지점의 실제 대상 확인 필요' }
             if ($node -is [IO.FileInfo]) { $node = $node.Directory } else { $node = $node.Parent }
         }
+        $script:commandExecuted += "; [IO.File]::OpenRead('$($file.FullName)')"
         $stream = [IO.File]::OpenRead($file.FullName)
         $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false,$true), $true)
         $buffer = New-Object 'char[]' 65537
@@ -83,6 +85,7 @@ function Test-IisChildErrorScope([string]$physicalPath) {
             return 'MANUAL: 사이트 물리 경로 또는 재분석 지점 확인 필요'
         }
         $pending = New-Object 'System.Collections.Generic.Stack[string]'
+        $script:commandExecuted += "; [IO.Directory]::EnumerateFileSystemEntries('$($root.FullName)') (하위 web.config 검색, 최대 5000개·3초)"
         $pending.Push($root.FullName)
         $visited = 0
         $deadline = [DateTime]::UtcNow.AddSeconds(3)
@@ -111,8 +114,9 @@ $observations = New-Object 'System.Collections.Generic.List[string]'
 function Add-Observation([string]$location, [string]$outcome) {
     $observations.Add("$outcome [$location]")
 }
-$commandExecuted = "Get-Website, Get-WebApplication, Get-WebConfiguration system.webServer/httpErrors, 로컬 정적 오류 파일 읽기"
+$commandExecuted = '실행 없음: 사이트 조회 전 중단'
 try {
+    $commandExecuted = 'Get-Website'
     $sites = @(Get-Website -ErrorAction Stop)
     if (!$sites.Count) { Add-Observation 'IIS' 'MANUAL: 사이트 없음' }
     foreach ($site in $sites) {
@@ -121,6 +125,7 @@ try {
         $childScope = Test-IisChildErrorScope ([string]$site.PhysicalPath)
         if ($childScope) { Add-Observation $name $childScope }
         try {
+            $commandExecuted += "; Get-WebVirtualDirectory -Site '$name'"
             if (@(Get-WebVirtualDirectory -Site $name -ErrorAction Stop).Count -gt 0) {
                 Add-Observation $name 'MANUAL: 가상 디렉터리의 유효 오류 응답 확인 필요'
             }
@@ -128,6 +133,7 @@ try {
         $locations = @($name)
         $physical = @{ $name = [string]$site.PhysicalPath }
         try {
+            $commandExecuted += "; Get-WebApplication -Site '$name'"
             foreach ($application in @(Get-WebApplication -Site $name -ErrorAction Stop)) {
                 if (!$application.Path) { Add-Observation $name 'MANUAL: 애플리케이션 경로 누락' }
                 elseif ($application.Path -ne '/') {
@@ -141,6 +147,7 @@ try {
         } catch { Add-Observation $name "MANUAL: 애플리케이션 조회 실패 ($($_.Exception.GetType().Name))" }
         foreach ($location in $locations) {
             try {
+                $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location '$location' -Filter 'system.webServer/httpErrors'"
                 $section = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/httpErrors' -ErrorAction Stop
                 # A web.config of the site or application overrides applicationHost.config.
                 # An application without its own file still inherits from a parent application or the site root.
@@ -152,6 +159,7 @@ try {
                     $scope = if ($scope.Length -gt $name.Length) { $scope.Substring(0, $scope.LastIndexOf('/')) } else { '' }
                 }
                 if ($inherited) {
+                    $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST/$location' -Filter 'system.webServer/httpErrors'"
                     $section = Get-WebConfiguration -PSPath "MACHINE/WEBROOT/APPHOST/$location" -Filter 'system.webServer/httpErrors' -ErrorAction Stop
                 }
                 if (!$section) { Add-Observation $location 'MANUAL: httpErrors 설정 누락'; continue }

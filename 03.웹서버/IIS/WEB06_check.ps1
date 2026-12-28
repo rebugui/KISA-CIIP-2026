@@ -30,13 +30,15 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '사이트와 응용 프로그램의 Classic ASP 상위 경로 설정을 확인하고, 하위 경로별 재정의 및 다른 처리기의 접근 제한을 담당자와 대조하세요.'
-$commandExecuted = 'Get-Website; Get-WebApplication; Get-WebConfigurationProperty system.webServer/asp enableParentPaths'
+$commandExecuted = '실행 없음: IIS 조회 전 중단'
 $evidence = [System.Collections.Generic.List[string]]::new()
 try {
     Import-Module WebAdministration -ErrorAction Stop
+    $commandExecuted = 'Get-Website'
     foreach ($site in @(Get-Website -ErrorAction Stop)) {
         $locations = @([string]$site.Name)
         try {
+            $commandExecuted += "; Get-WebApplication -Site '$($site.Name)'"
             foreach ($app in @(Get-WebApplication -Site $site.Name -ErrorAction Stop)) {
                 $locations += "$($site.Name)$($app.Path)"
             }
@@ -44,6 +46,7 @@ try {
         foreach ($location in $locations) {
             $value = 'UNKNOWN'
             try {
+                $commandExecuted += "; Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location '$location' -Filter 'system.webServer/asp' -Name enableParentPaths"
                 $property = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/asp' -Name enableParentPaths -ErrorAction Stop
                 if ($property.Value -is [bool]) { $value = [string]$property.Value }
             } catch { }

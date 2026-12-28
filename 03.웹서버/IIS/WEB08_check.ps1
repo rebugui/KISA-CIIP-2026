@@ -37,7 +37,7 @@ if ($download -notin $states) { $download = 'UNKNOWN' }
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '사이트 설정과 실제 업로드·다운로드 경로의 제한값 및 기관 허용 한도를 대조하세요.'
-$commandExecuted = 'Microsoft.Web.Administration.ServerManager.GetWebConfiguration'
+$commandExecuted = '실행 없음: IIS 조회 전 중단'
 $evidence = @("Upload=$upload Download=$download")
 $manager = $null
 $complete = $false
@@ -45,8 +45,10 @@ try {
     Add-Type -Path "$env:SystemRoot\System32\inetsrv\Microsoft.Web.Administration.dll" -ErrorAction Stop
     $manager = New-Object Microsoft.Web.Administration.ServerManager
     $count = 0
+    $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).Sites'
     foreach ($site in $manager.Sites) {
         foreach ($app in $site.Applications) {
+            $commandExecuted += "; GetWebConfiguration('$($site.Name)', '$($app.Path)') system.webServer/security/requestFiltering/requestLimits, system.webServer/asp/limits"
             $config = $manager.GetWebConfiguration($site.Name, $app.Path)
             $request = $config.GetSection('system.webServer/security/requestFiltering').GetChildElement('requestLimits')
             $asp = $config.GetSection('system.webServer/asp').GetChildElement('limits')

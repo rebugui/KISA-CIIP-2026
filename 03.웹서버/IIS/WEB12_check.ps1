@@ -32,7 +32,7 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "IIS 사이트 및 가상 디렉터리의 실제 경로를 확인하고, 웹 루트 아래 링크와 별칭의 접근 범위를 검토하세요."
-$commandExecuted = "IIS virtual directory and NTFS reparse-point review"
+$commandExecuted = '실행 없음: 점검할 물리 경로 없음'
 $commandOutput = ""
 
 if (-not $PhysicalRoot -and $env:OS -eq "Windows_NT" -and $env:windir) {
@@ -41,6 +41,7 @@ if (-not $PhysicalRoot -and $env:OS -eq "Windows_NT" -and $env:windir) {
         $assembly = Join-Path $env:windir "System32\inetsrv\Microsoft.Web.Administration.dll"
         Add-Type -Path $assembly
         $manager = New-Object Microsoft.Web.Administration.ServerManager
+        $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).Sites (VirtualDirectories.PhysicalPath)'
         $discovered = foreach ($site in $manager.Sites) {
             foreach ($application in $site.Applications) {
                 foreach ($directory in $application.VirtualDirectories) {
@@ -83,6 +84,8 @@ if ($PhysicalRoot) {
                 continue
             }
         }
+        $queried = "Get-Item / Get-ChildItem -LiteralPath '$path' (하위 디렉터리 포함)"
+        $commandExecuted = if ($commandExecuted -like '실행 없음*') { $queried } else { "$commandExecuted; $queried" }
         $pending = [System.Collections.Generic.Stack[string]]::new()
         $pending.Push($path)
         while ($pending.Count -gt 0) {
@@ -111,7 +114,6 @@ if ($PhysicalRoot) {
             }
         }
     }
-    $commandExecuted = "Get-Item; Get-ChildItem (literal IIS physical roots)"
     $commandOutput = "지정 경로 $($PhysicalRoot.Count)개, 바로가기 확장자 파일 ${shortcuts}개, 재분석 지점 ${links}개, 조회 실패 ${unreadable}개, 별도 확인 경로 ${nonLocal}개"
 }
 

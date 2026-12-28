@@ -95,9 +95,11 @@ $active = 0
 $unknown = 0
 $manager = $null
 try {
+    $commandExecuted = '실행 없음: IIS 구성 조회 전 중단'
     $dll = Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll'
     Add-Type -Path $dll -ErrorAction Stop
     $manager = New-Object Microsoft.Web.Administration.ServerManager
+    $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).GetApplicationHostConfiguration() system.webServer/globalModules, GetLocationPaths()'
     $hostConfig = $manager.GetApplicationHostConfiguration()
     $global = $hostConfig.GetSection('system.webServer/globalModules').GetCollection()
     if ($null -eq $global) { throw '네이티브 모듈 등록 조회 실패' }
@@ -135,12 +137,14 @@ try {
             $url = $entry.Url.TrimEnd('/')
             if (-not $url) { $url='/' }
             try {
+                if ($paths.ContainsKey($entry.Url)) { $commandExecuted += "; GetWebConfiguration('$($site.Name)', '$url' 및 하위) system.webServer/handlers, system.webServer/modules" }
                 $config = $manager.GetWebConfiguration($site.Name,$url)
                 $state = Get-IisSsiMappingState ($config.GetSection('system.webServer/handlers')) ($config.GetSection('system.webServer/modules')) $ssiModules
                 $checked++
                 $inspected[$url] = $true
                 if ($state -eq 'VULNERABLE') { $active++ } elseif ($state -ne 'GOOD') { $unknown++ }
                 if ($entry.Physical -notmatch '^[a-zA-Z]:[\\/]') { throw '로컬 실제 경로 확인 필요' }
+                if ($paths.ContainsKey($entry.Url)) { $commandExecuted += "; Get-Item, Test-Path web.config, Get-ChildItem -Directory -LiteralPath '$($entry.Physical)' (하위 디렉터리 포함)" }
                 $physical = Get-Item -LiteralPath $entry.Physical -Force -ErrorAction Stop
                 if ($physical -isnot [IO.DirectoryInfo]) { throw '디렉터리 확인 필요' }
                 for ($part=$physical; $null -ne $part; $part=$part.Parent) {
@@ -164,6 +168,7 @@ try {
             $url = $loc.TrimEnd('/')
             if (-not $url -or $inspected.ContainsKey($url)) { continue }
             try {
+                $commandExecuted += "; GetWebConfiguration('$($site.Name)', '$url') system.webServer/handlers, system.webServer/modules"
                 $config = $manager.GetWebConfiguration($site.Name,$url)
                 $state = Get-IisSsiMappingState ($config.GetSection('system.webServer/handlers')) ($config.GetSection('system.webServer/modules')) $ssiModules
                 $checked++
@@ -181,7 +186,6 @@ if ($active) {
     $finalResult='MANUAL'; $status='수동진단'; $summary='사이트·응용 프로그램의 처리기 매핑 순서, 유효 모듈 및 조회하지 못한 설정을 확인하세요.'
 }
 $commandOutput="IIS 구성 경로 $checked 개, 활성 SSI 매핑 경로 $active 개, 추가 확인 $unknown 건."
-$commandExecuted='Microsoft.Web.Administration effective handlers, modules, globalModules and IIS content paths'
 
 # 2. lib를 통한 결과 저장
 $purpose = '웹 서비스 내 SSI 사용을 제한하여 불법적인 데이터 접근을 차단하여 웹 서버의 보안을 강화하기 위함'

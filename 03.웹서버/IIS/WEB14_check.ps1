@@ -61,13 +61,14 @@ function Get-BroadWriteResult([string]$path) {
     } catch { return "MANUAL: ACL 조회 실패 ($($_.Exception.GetType().Name))" }
 }
 
-$commandExecuted = 'Get-Website; 사이트 물리 경로의 전체 하위 파일·디렉터리 Get-Acl'
+$commandExecuted = '실행 없음: IIS 조회 전 중단'
 $observations = New-Object 'System.Collections.Generic.List[string]'
 $vulnerable = 0
 $unknown = 0
 $visited = 0
 $candidate = 0
 try {
+    $commandExecuted = 'Get-Website'
     $sites = @(Get-Website -ErrorAction Stop)
     if (!$sites.Count) { $unknown++; $observations.Add('MANUAL: IIS 사이트 없음') }
     foreach ($site in $sites) {
@@ -77,10 +78,12 @@ try {
             $unknown++; $observations.Add("MANUAL: 사이트 [$name] 물리 경로 확인 필요"); continue
         }
         try {
+            $commandExecuted += "; Get-Item -LiteralPath '$path'"
             $root = Get-Item -LiteralPath $path -ErrorAction Stop
             if ($root -isnot [IO.DirectoryInfo]) { throw '사이트 물리 경로가 디렉터리가 아님' }
             $pending = New-Object 'System.Collections.Generic.Stack[System.IO.FileSystemInfo]'
             $pending.Push($root)
+            $commandExecuted += "; Get-Acl, Get-ChildItem -LiteralPath '$path' (하위 포함, 최대 5000개·사이트당 5초)"
             $deadline = [DateTime]::UtcNow.AddSeconds(5)
             while ($pending.Count) {
                 if ($visited -ge 5000 -or [DateTime]::UtcNow -gt $deadline) {

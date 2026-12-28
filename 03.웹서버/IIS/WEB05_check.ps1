@@ -58,12 +58,13 @@ function Test-IisRootMapping($handlers, $modules, $openNames) {
     return $false
 }
 
-$commandExecuted = 'Get-WebGlobalModule, Get-Website, Get-WebApplication, Get-WebAppPoolState, Get-WebConfiguration (제한·FastCGI·풀·modules·handlers)'
+$commandExecuted = '실행 없음: IIS 조회 전 중단'
 $evidence = New-Object 'System.Collections.Generic.List[string]'
 $review = $false
 $violation = $false
 $stage = '서버 전역 모듈 조회'
 try {
+    $commandExecuted = 'Get-WebGlobalModule'
     $modules = @(Get-WebGlobalModule -ErrorAction Stop)
     if (!$modules.Count) { throw 'Empty module inventory' }
     $known = @{}
@@ -87,6 +88,7 @@ try {
     $evidence.Add("서버 전역 모듈 $($modules.Count)개: CGI=$cgi, ISAPI=$isapi, FastCGI=$fast")
     if ($cgi -or $isapi) {
         $stage = '서버 ISAPI/CGI 제한 조회'
+        $commandExecuted += '; Get-WebConfiguration -PSPath ''MACHINE/WEBROOT/APPHOST'' -Filter ''system.webServer/security/isapiCgiRestriction'''
         $section = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/security/isapiCgiRestriction' -ErrorAction Stop
         if (!$section) { throw 'Missing restriction section' }
         $flags = @{notListedCgisAllowed=$cgi;notListedIsapisAllowed=$isapi}
@@ -116,6 +118,7 @@ try {
     }
     if ($fast) {
         $stage = '서버 FastCGI 애플리케이션 조회'
+        $commandExecuted += '; Get-WebConfiguration -PSPath ''MACHINE/WEBROOT/APPHOST'' -Filter ''system.webServer/fastCgi'''
         $section = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/fastCgi' -ErrorAction Stop
         if (!$section -or $null -eq $section.Collection) { throw 'Missing FastCGI collection' }
         $count = $section.Collection.Count
@@ -126,13 +129,16 @@ try {
     }
     if ($cgi -or $isapi -or $fast) {
         $stage = 'IIS 사이트 및 애플리케이션 풀 조회'
+        $commandExecuted += '; Get-Website'
         $sites = @(Get-Website -ErrorAction Stop)
+        $commandExecuted += '; Get-WebConfiguration -PSPath ''MACHINE/WEBROOT/APPHOST'' -Filter ''system.applicationHost/applicationPools'''
         $pools = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.applicationHost/applicationPools' -ErrorAction Stop
         if (!$sites.Count -or $null -eq $pools.Collection) { throw 'Missing sites or pools' }
         foreach ($site in $sites) {
             $name = [string]$site.Name
             if (!$name) { $review = $true; continue }
             $apps = @([pscustomobject]@{Path='/';ApplicationPool=$site.applicationPool})
+            $commandExecuted += "; Get-WebApplication -Site '$name'"
             try { $apps += @(Get-WebApplication -Site $name -ErrorAction Stop) }
             catch { $review = $true; $evidence.Add("[$name] 하위 애플리케이션 조회 실패") }
             foreach ($app in $apps) {
@@ -145,17 +151,21 @@ try {
                     $classic = $pipeline -in 'Classic','1'
                     $evidence.Add("[$location] 풀=$($app.ApplicationPool), 파이프라인=$pipeline")
                     if (!$classic -or !$classicDenied) { $review = $true }
+                    $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location '$location' -Filter 'system.webServer/handlers'"
                     $handlers = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/handlers' -ErrorAction Stop
                     # The site root web.config can override the handler access policy.
                     $folder = [Environment]::ExpandEnvironmentVariables([string]$(if ($app.Path -eq '/') { $site.PhysicalPath } else { $app.PhysicalPath }))
                     if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'web.config') -ErrorAction SilentlyContinue)) {
+                        $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST/$location' -Filter 'system.webServer/handlers'"
                         $handlers = Get-WebConfiguration -PSPath "MACHINE/WEBROOT/APPHOST/$location" -Filter 'system.webServer/handlers' -ErrorAction Stop
                     }
+                    $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location '$location' -Filter 'system.webServer/modules'"
                     $effective = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/modules' -ErrorAction Stop
                     if ($null -eq $handlers.Collection -or $null -eq $effective.Collection) { throw 'Missing effective configuration' }
                     $evidence.Add("[$location] 유효 처리기 $($handlers.Collection.Count)개, 모듈 $($effective.Collection.Count)개")
                     if ($classic -and $openNames.Count -and $app.Path -eq '/' -and [string]$site.State -eq 'Started') {
                         $wildcard = Test-IisRootMapping $handlers $effective $openNames
+                        if ($wildcard) { $commandExecuted += "; Get-WebAppPoolState -Name '$($app.ApplicationPool)'" }
                         if ($wildcard -and [string](Get-WebAppPoolState -Name $app.ApplicationPool -ErrorAction Stop).Value -eq 'Started') {
                             $violation = $true
                             $evidence.Add("[$location] 활성 Classic 풀, 사이트 루트 매핑 $wildcard, Execute 허용, 처리 프로그램 미지정")

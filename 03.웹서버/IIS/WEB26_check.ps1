@@ -42,7 +42,8 @@ $summary = switch ($finalResult) {
 }
 $scopeLabel = if ($SiteName) { $SiteName } else { '전체 서버' }
 $commandOutput = "범위 $scopeLabel, 저장 경로 $($state.Roots)개, 디렉터리 $($state.Directories)개, 파일 $($state.Files)개, 일반 사용자 허용 $($state.Exposed)개, 확인 필요 $($state.Unknown)건."
-$commandExecuted = 'ServerManager logging configuration, Get-ChildItem and Get-Acl (metadata only)'
+$commandExecuted = @(@($scope.Commands) + @($state.Commands) | Where-Object { $_ }) -join '; '
+if (-not $commandExecuted) { $commandExecuted = '실행 없음: 로그 저장 위치 조회 전 중단' }
 
 # lib를 통한 결과 저장
 $purpose = '로그 파일에 공격자에게 유용한 정보가 들어 있을 수 있으므로 권한 관리를 통해 비인가자에 의한 정보 유출, 로그 파일의 훼손 및 변조를 방지하기 위함'

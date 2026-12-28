@@ -44,11 +44,12 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "IIS 관리에 사용되는 Windows·도메인 계정과 IIS Manager 사용자에 실제 적용되는 비밀번호 정책을 확인하세요."
-$commandExecuted = "net accounts"
+$commandExecuted = '실행 없음: net.exe를 찾지 못함'
 $commandOutput = "Windows 로컬 계정 정책을 조회할 수 없습니다."
 $net = Get-Command net.exe -CommandType Application -ErrorAction SilentlyContinue
 if ($net) {
     try {
+        $commandExecuted = "& '$($net.Source)' accounts"
         $policy = & $net.Source accounts 2>$null
         if ($LASTEXITCODE -eq 0 -and $policy) {
             $commandOutput = ($policy -join "`n")

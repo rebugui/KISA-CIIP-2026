@@ -51,7 +51,7 @@ function Get-IisWelcomeHash([string]$WindowsDirectory) {
     }
 }
 
-$commandExecuted = 'IIS ServerManager 사이트/애플리케이션/가상 디렉터리 물리 경로, Get-ChildItem -LiteralPath, IIS 구성요소 시작 페이지 SHA-256 대조'
+$commandExecuted = '실행 없음: IIS 조회 전 중단'
 $roots = @{}
 $entries = 0
 $candidates = 0
@@ -65,6 +65,7 @@ $manager = $null
 try {
     Add-Type -Path (Join-Path ([Environment]::SystemDirectory) 'inetsrv/Microsoft.Web.Administration.dll') -ErrorAction Stop
     $manager = New-Object Microsoft.Web.Administration.ServerManager
+    $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).Sites (물리 경로)'
     foreach ($site in $manager.Sites) {
         if (-not $site.Applications.Count) { $gaps++; Add-IisFileEvidence '사이트의 애플리케이션 조회 불가' }
         foreach ($app in $site.Applications) {
@@ -94,6 +95,7 @@ $visited = @{}
 $pending = [Collections.Generic.Stack[string]]::new()
 foreach ($path in $roots.Keys) {
     try {
+        $commandExecuted += "; Get-Item -LiteralPath '$path'"
         $root = Get-Item -LiteralPath $path -Force -ErrorAction Stop
         if (-not $root.PSIsContainer -or -not (Test-IisOrdinaryPath $root)) { throw '디렉터리 또는 연결 경로 확인 필요' }
         $pending.Push($root.FullName)
@@ -102,6 +104,7 @@ foreach ($path in $roots.Keys) {
         }
     } catch { $gaps++; Add-IisFileEvidence "경로 조회 불가: $path" }
 }
+$commandExecuted += '; Get-ChildItem -LiteralPath <위 경로와 그 하위 디렉터리>'
 while ($pending.Count) {
     $path = $pending.Pop()
     if ($visited.ContainsKey($path)) { continue }
@@ -117,6 +120,7 @@ while ($pending.Count) {
                 if ($entry.Name -notmatch '^(iissamples|iishelp|iisadmpwd|sample|samples|examples|manual|test)$') { continue }
             } elseif ($entry.Name -eq 'iisstart.htm') {
                 if ($null -eq $stockHashes) {
+                    $commandExecuted += '; Get-FileHash -Algorithm SHA256 (WinSxS 구성요소 iisstart.htm 및 서비스 경로 iisstart.htm)'
                     try { $stockHashes = @(Get-IisWelcomeHash ([Environment]::GetFolderPath('Windows'))) }
                     catch { $stockHashes = @(); Add-IisFileEvidence 'Windows 구성요소 시작 페이지 대조 불가' }
                 }
@@ -133,6 +137,7 @@ while ($pending.Count) {
 if ($env:SystemDrive) {
     $sample = "$($env:SystemDrive)\inetpub\iissamples"
     try {
+        $commandExecuted += "; Get-Item -LiteralPath '$sample'"
         $null = Get-Item -LiteralPath $sample -Force -ErrorAction Stop
         if (-not $visited.ContainsKey($sample)) { $candidates++; Add-IisFileEvidence "IIS 샘플 폴더 존재: $sample" }
     } catch [System.Management.Automation.ItemNotFoundException] {

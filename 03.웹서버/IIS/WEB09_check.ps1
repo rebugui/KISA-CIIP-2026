@@ -27,17 +27,20 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$commandExecuted = 'Get-Website; Get-WebApplication; Get-ChildItem IIS:\AppPools; Get-LocalGroupMember (Administrators SID)'
+$commandExecuted = '실행 없음: IIS 조회 전 중단'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '응용 프로그램 풀 ID와 실제 계정의 실효 권한을 확인하세요.'
 try {
     Import-Module WebAdministration -ErrorAction Stop
+    $commandExecuted = 'Get-ChildItem -LiteralPath ''IIS:\AppPools'''
     $inventory = @(Get-ChildItem -LiteralPath 'IIS:\AppPools' -ErrorAction Stop)
     $systemPool = $false
     $assigned = @(
+        $commandExecuted += '; Get-Website'
         foreach ($site in @(Get-Website -ErrorAction Stop)) {
             [string]$site.applicationPool
+            $commandExecuted += "; Get-WebApplication -Site '$($site.Name)'"
             foreach ($app in @(Get-WebApplication -Site $site.Name -ErrorAction Stop)) {
                 [string]$app.applicationPool
             }
@@ -55,6 +58,7 @@ try {
     }
     $commandOutput = "사이트 또는 응용프로그램에 할당된 풀 수: $($pools.Count)`n" + ($details -join "`n")
     if (!$systemPool -and $pools.Count) {
+        $commandExecuted += '; Get-LocalGroupMember -SID ''S-1-5-32-544'''
         $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop)
         foreach ($pool in $pools) {
             $identity = [string]$pool.processModel.identityType

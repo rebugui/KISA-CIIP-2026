@@ -53,15 +53,17 @@ function Resolve-IisConfiguredLogPath([string]$Value) {
 }
 
 function Get-IisConfiguredLogScope([string]$SiteName) {
-    $scope = @{Roots=@(); Parents=@(); Unknown=0}
+    $scope = @{Roots=@(); Parents=@(); Unknown=0; Commands=@()}
     $manager = $null
     try {
         $dll = Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll'
         Add-Type -Path $dll -ErrorAction Stop
         $manager = New-Object Microsoft.Web.Administration.ServerManager
+        $scope.Commands += '(New-Object Microsoft.Web.Administration.ServerManager).GetApplicationHostConfiguration() system.applicationHost/log'
         $log = $manager.GetApplicationHostConfiguration().GetSection('system.applicationHost/log')
         $mode = [string]$log.GetAttributeValue('centralLogFileMode')
         if ($mode -in @('Site','0')) {
+            $scope.Commands += '(New-Object Microsoft.Web.Administration.ServerManager).Sites (LogFile)'
             foreach ($site in $manager.Sites) {
                 if ($SiteName -and $site.Name -ne $SiteName) { continue }
                 try {
@@ -89,10 +91,12 @@ function Get-IisConfiguredLogScope([string]$SiteName) {
     # HTTP.sys writes its own error log outside the site log directories.
     if (-not $SiteName -and $env:SystemRoot) {
         try {
+            $scope.Commands += 'Get-ItemProperty -LiteralPath ''HKLM:\SYSTEM\CurrentControlSet\Services\HTTP\Parameters'' (ErrorLoggingDir)'
             $parameters = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\HTTP\Parameters' -ErrorAction Stop
             $base = [string]$parameters.ErrorLoggingDir
             if (-not $base) { $base = Join-Path $env:SystemRoot 'System32\LogFiles' }
             $httpErr = Join-Path ([Environment]::ExpandEnvironmentVariables($base)) 'HTTPERR'
+            $scope.Commands += "Test-Path, Get-ChildItem -LiteralPath '$httpErr' -File"
             if ((Test-Path -LiteralPath $httpErr) -and @(Get-ChildItem -LiteralPath $httpErr -File -Force -ErrorAction Stop).Count) {
                 $scope.Roots += $httpErr
             }
@@ -102,12 +106,13 @@ function Get-IisConfiguredLogScope([string]$SiteName) {
 }
 
 function Measure-IisLogPermissions($Scope) {
-    $state = [ordered]@{Roots=0; Directories=0; Files=0; Unknown=[int]$Scope.Unknown; Exposed=0; Verdict='MANUAL'}
+    $state = [ordered]@{Roots=0; Directories=0; Files=0; Unknown=[int]$Scope.Unknown; Exposed=0; Verdict='MANUAL'; Commands=@()}
     $parents = @($Scope.Parents | Sort-Object -Unique)
     $roots = @($Scope.Roots | Sort-Object -Unique)
     $checked = @{}
     foreach ($root in @($parents + $roots)) {
         try {
+            $state.Commands += "Get-Item, Get-Acl -LiteralPath '$root'"
             $info = Get-Item -LiteralPath $root -Force -ErrorAction Stop
             if ($info -isnot [IO.DirectoryInfo]) { throw '로그 디렉터리를 확인할 수 없습니다.' }
             for ($ancestor = $info; $null -ne $ancestor; $ancestor = $ancestor.Parent) {
@@ -117,6 +122,7 @@ function Measure-IisLogPermissions($Scope) {
             }
             $tree = $root -in $roots
             if ($tree) { $state.Roots++ }
+            if ($tree) { $state.Commands += "Get-ChildItem, Get-Acl -LiteralPath '$root' 하위 전체" }
             $pending = New-Object 'System.Collections.Generic.Stack[System.IO.FileSystemInfo]'
             $pending.Push($info)
             $foundFile = $false
