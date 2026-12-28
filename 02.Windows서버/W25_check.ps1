@@ -33,7 +33,7 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Get-Service; Get-DnsServerZone; Get-DnsServerZoneTransferPolicy; Get-DnsServerVirtualizationInstance'
+$commandExecuted = 'Get-Service -Name ''DN[S]'''
 $evidence = @()
 $openTransfer = $false
 $unknown = $false
@@ -43,12 +43,14 @@ try {
         $evidence += 'DNS 서비스 미설치 또는 중지'
     } elseif ($service.Status -eq 'Running') {
         Import-Module DnsServer -ErrorAction Stop
+        $commandExecuted += '; Get-DnsServerZone'
         $zones = @(Get-DnsServerZone -ErrorAction Stop)
         # 전송 정책 cmdlet이 없는 버전에서도 영역의 SecureSecondaries는 판정한다.
         $serverPolicies = @()
         $hasPolicy = [bool](Get-Command Get-DnsServerZoneTransferPolicy -ErrorAction SilentlyContinue)
         if ($hasPolicy) {
             try {
+                $commandExecuted += '; Get-DnsServerZoneTransferPolicy'
                 $serverPolicies = @(Get-DnsServerZoneTransferPolicy -ErrorAction Stop)
             } catch {
                 $unknown = $true
@@ -61,10 +63,12 @@ try {
                 if (-not $zone.ZoneName -or $zone.ZoneType -notin @('Primary', 'Secondary')) {
                     throw '영역 종류 확인 필요'
                 }
+                $commandExecuted += "; Get-DnsServerZone -Name '$($zone.ZoneName)'"
                 $detail = Get-DnsServerZone -Name $zone.ZoneName -ErrorAction Stop
                 $policies = @()
                 if ($hasPolicy) {
                     try {
+                        $commandExecuted += "; Get-DnsServerZoneTransferPolicy -ZoneName '$($zone.ZoneName)'"
                         $policies = @(Get-DnsServerZoneTransferPolicy -ZoneName $zone.ZoneName -ErrorAction Stop)
                     } catch {
                         $unknown = $true
@@ -90,6 +94,7 @@ try {
         # 가상 인스턴스는 존재만 확인한다. cmdlet이 없는 버전은 기능 자체가 없다.
         if (Get-Command Get-DnsServerVirtualizationInstance -ErrorAction SilentlyContinue) {
             try {
+                $commandExecuted += '; Get-DnsServerVirtualizationInstance'
                 $instances = @(Get-DnsServerVirtualizationInstance -ErrorAction Stop | Where-Object {
                     $_ -and $_.VirtualizationInstance -notin '.','default' -and $_.Name -notin '.','default'
                 })

@@ -34,13 +34,16 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
+$commandExecuted = '실행 없음: 레지스트리 조회 전 중단'
 try {
     # First check if RDP is actually in use
     $rdpEnabled = $false
+    $commandExecuted = "Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' (fDenyTSConnections)"
     $tsEnabled = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop).fDenyTSConnections
     # 그룹 정책 값이 있으면 로컬 값보다 우선한다. 읽기 거부는 수동진단
     $policy = $null
     try {
+        $commandExecuted += '; Get-ItemProperty -Path ''HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'' (fDenyTSConnections, MinEncryptionLevel)'
         $policy = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction Stop
     } catch [System.Management.Automation.ItemNotFoundException] { }
     if ($null -ne $policy.fDenyTSConnections) { $tsEnabled = $policy.fDenyTSConnections }
@@ -56,12 +59,12 @@ try {
         $summary = "원격 데스크톱 서비스를 사용하지 않아 양호"
         $status = "양호"
         $commandOutput = "RDP disabled (fDenyTSConnections != 0)"
-        $commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'"
     } else {
         $regPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
         # 읽기 거부는 아래 catch에서 수동진단, 키 없음은 값 없음과 동일
         $encryptionLevel = $null
         try {
+            $commandExecuted += "; Get-ItemProperty -Path '$regPath' (MinEncryptionLevel)"
             $encryptionLevel = (Get-ItemProperty -Path $regPath -ErrorAction Stop).MinEncryptionLevel
         } catch [System.Management.Automation.ItemNotFoundException] { }
         if ($null -ne $policy.MinEncryptionLevel) { $encryptionLevel = $policy.MinEncryptionLevel }
@@ -100,11 +103,11 @@ try {
     $commandOutput = $_.Exception.Message
 }
 
-$commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' (fDenyTSConnections); Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' (MinEncryptionLevel); Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'; Get-CimInstance Win32_Service (TermService)"
 
 # TermService 중지 확인 시 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.
 $rdpState = $null
 try {
+    $commandExecuted += "; Get-CimInstance -ClassName Win32_Service -Filter `"Name='TermService'`""
     $rdp = @(Get-CimInstance -ClassName Win32_Service -Filter "Name='TermService'" -ErrorAction Stop)
     if ($rdp.Count -eq 1) {
         $rdpState = [string]$rdp[0].State

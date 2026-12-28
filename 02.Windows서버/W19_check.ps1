@@ -37,7 +37,7 @@ if (-not (Test-RunallMode)) {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'IIS 역할 사용 목적, 담당자와 승인 근거를 확인하세요.'
-$commandExecuted = 'Get-Service W3SVC,IISADMIN,FTPSVC,MSFTPSVC'
+$commandExecuted = 'Get-Service -Name ''W3SV[C]'',''IISADMI[N]'',''FTPSV[C]'',''MSFTPSV[C]'''
 try {
     $services = @(Get-Service -Name 'W3SV[C]','IISADMI[N]','FTPSV[C]','MSFTPSV[C]' -ErrorAction Stop)
     $commandOutput = @($services | ForEach-Object { "$($_.Name): $($_.Status), 시작 유형: $($_.StartType)" }) -join "`n"

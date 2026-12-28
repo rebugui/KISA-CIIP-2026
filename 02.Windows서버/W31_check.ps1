@@ -37,7 +37,7 @@ Write-Host ""
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'SNMP 에이전트 상태와 유효한 허용 관리자 목록을 확인하세요.'
-$commandExecuted = 'Get-Service SNMP; PermittedManagers 그룹 정책 및 로컬 레지스트리 조회'
+$commandExecuted = 'Get-Service -Name ''SNM[P]'''
 try {
     $agent = Get-Service -Name 'SNM[P]' -ErrorAction Stop
     if (!$agent -or $agent.Status -eq 'Stopped') {
@@ -49,10 +49,12 @@ try {
         $key = $null
         $source = '그룹 정책'
         try {
+            $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SOFTWARE\Policies\SNMP\Parameters\PermittedManagers'''
             $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\PermittedManagers' -ErrorAction Stop
         } catch [System.Management.Automation.ItemNotFoundException] {
             $source = '로컬'
             try {
+                $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\PermittedManagers'''
                 $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\PermittedManagers' -ErrorAction Stop
             } catch [System.Management.Automation.ItemNotFoundException] {
                 # No policy or local manager list is configured.

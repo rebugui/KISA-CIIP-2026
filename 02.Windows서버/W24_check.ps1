@@ -62,12 +62,14 @@ function Get-FtpRestrictionResult {
 # Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
 function Get-OtherFtpEvidence {
     try {
+        $script:commandExecuted += '; Get-Service'
         $running = @(Get-Service -ErrorAction Stop | Where-Object { $_.Status -eq 'Running' })
         $found = @($running | Where-Object {
             ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
             $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
         } | ForEach-Object { "서비스 $($_.Name)" })
         if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
+            $script:commandExecuted += '; [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() (TCP 21)'
             $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
             if (@($network.GetActiveTcpListeners() | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
         }
@@ -80,7 +82,7 @@ function Get-OtherFtpEvidence {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'IIS FTP의 마스터, 사이트, 하위 경로별 실효 IP 제한을 확인하십시오.'
-$commandExecuted = 'Microsoft.Web.Administration: FTP bindings, ApplicationHost.config locations, system.ftpServer/security/ipSecurity; Get-Service MSFTPSVC'
+$commandExecuted = '실행 없음: IIS 구성 조회 전 중단'
 $details = @()
 $exposed = @()
 $incomplete = $false
@@ -89,7 +91,9 @@ try {
     $dll = Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll'
     Add-Type -Path $dll -ErrorAction Stop
     $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
+    $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).GetApplicationHostConfiguration()'
     $config = $manager.GetApplicationHostConfiguration()
+    $commandExecuted += '; (New-Object Microsoft.Web.Administration.ServerManager).Sites (Bindings)'
     $sites = $manager.Sites
     if ($null -eq $sites) { throw '사이트 목록 조회 실패' }
     $ftpSites = @()
@@ -103,10 +107,12 @@ try {
         $sectionName = 'system.ftpServer/security/ipSecurity'
         $scopes = @($ftpSites)
         try {
+            $commandExecuted += '; ApplicationHost.config GetLocationPaths()'
             $locations = $config.GetLocationPaths()
             foreach ($path in $locations) {
                 if ($path -and $path.Contains('/') -and ($path.Split('/')[0] -in $ftpSites)) { $scopes += $path }
             }
+            $commandExecuted += "; ApplicationHost.config GetSection('$sectionName')"
             $master = $config.GetSection($sectionName)
             $masterVerdict = Get-FtpRestrictionResult $master
             $details += "master: $masterVerdict, allowUnlisted=$($master['allowUnlisted'])"
@@ -117,6 +123,7 @@ try {
         }
         foreach ($scope in ($scopes | Sort-Object -Unique)) {
             try {
+                $commandExecuted += "; ApplicationHost.config GetSection('$sectionName', '$scope')"
                 $section = $config.GetSection($sectionName, $scope)
                 $verdict = Get-FtpRestrictionResult $section
                 $details += "${scope}: $verdict, allowUnlisted=$($section['allowUnlisted']), rules=$($section.GetCollection().Count), override=$($section.OverrideModeEffective)"
@@ -132,6 +139,7 @@ try {
     }
     # IIS 6 방식 FTP 서비스(MSFTPSVC)는 ApplicationHost.config에 나타나지 않는다.
     try {
+        $commandExecuted += '; Get-Service -Name ''MSFTPSVC'''
         $legacy = Get-Service -Name 'MSFTPSVC' -ErrorAction Stop
         if (!$legacy -or $legacy.Status -ne 'Stopped') {
             $details += 'MSFTPSVC 서비스가 중지 상태가 아닙니다. IIS 6 관리자의 FTP 접근 제한을 확인하십시오.'

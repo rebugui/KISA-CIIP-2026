@@ -37,6 +37,7 @@ if (-not (Test-RunallMode)) {
 # 1. Check default administrative shares (C$, D$, ADMIN$)
 try {
     $path = "HKLM:\SYSTEM\CurrentControlSet\Services\lanmanserver\parameters"
+    $commandExecuted = "Get-ItemProperty -Path '$path' (AutoShareServer)"
     $errors = @()
     $autoShare = $null
     try {
@@ -47,6 +48,7 @@ try {
 
     $defaultShares = @()
     try {
+        $commandExecuted += '; Get-WmiObject -Class Win32_Share'
         $defaultShares = @(Get-WmiObject -Class Win32_Share -ErrorAction Stop | Where-Object {
             $_.Name -match '^([A-Za-z]|ADMIN)\$$'
         })
@@ -74,13 +76,10 @@ try {
     }
     if ($errors.Count -gt 0) { $commandOutput += "`n" + ($errors -join "`n") }
 
-    $commandExecuted = "reg query '$path' /v AutoShareServer; Get-WmiObject -Class Win32_Share"
-
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "reg query '$path' /v AutoShareServer"
     $commandOutput = "진단 실패: $_"
 }
 

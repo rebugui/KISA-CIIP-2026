@@ -40,7 +40,7 @@ $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "해당 제품·서비스 채널의 최신 빌드와 기관 업데이트 적용 절차를 확인하십시오."
 $procedure = $env:CIIP_WINDOWS_UPDATE_PROCEDURE
-$commandExecuted = "Get-ItemProperty CurrentVersion (CurrentBuildNumber, UBR)"
+$commandExecuted = "Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' (CurrentBuildNumber, UBR)"
 try {
     $info = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
     $installed = "$($info.CurrentBuildNumber).$($info.UBR)"

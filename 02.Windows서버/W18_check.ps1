@@ -40,8 +40,11 @@ try {
     $runningServices = @()
     $failedServices = @()
 
+    $queried = @()
     foreach ($svcName in $unnecessaryServices) {
         try {
+            $queried += "Get-Service -Name '$svcName'"
+            $commandExecuted = $queried -join '; '
             $svc = @(Get-Service -Name $svcName -ErrorAction Stop)
             if ($svc.Count -ne 1) {
                 $failedServices += "$svcName(조회 결과 $($svc.Count)건; 상태 미확인)"
@@ -61,6 +64,8 @@ try {
     # Print Spooler는 프린터가 있으면 필요한 서비스이므로 구동 중이면 담당자 확인
     $spoolerRunning = $false
     try {
+        $queried += "Get-Service -Name 'Spooler'"
+        $commandExecuted = $queried -join '; '
         $spooler = @(Get-Service -Name 'Spooler' -ErrorAction Stop)
         if ($spooler.Count -ne 1) {
             $failedServices += "Spooler(조회 결과 $($spooler.Count)건; 상태 미확인)"
@@ -104,13 +109,11 @@ try {
     if ($spoolerRunning -and ($runningServices.Count -gt 0 -or $failedServices.Count -gt 0)) {
         $commandOutput += "`nRunning service to review: Spooler"
     }
-    $commandExecuted = "Get-Service -Name 'Alerter','ClipSrv','Messenger','RemoteRegistry','simptcp','Spooler'"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-Service -Name '...'"
     $commandOutput = "진단 실패: $_"
 }
 

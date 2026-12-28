@@ -36,7 +36,7 @@ if (-not (Test-RunallMode)) {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'SNMP 에이전트의 사용 목적과 설정된 커뮤니티를 확인하세요.'
-$commandExecuted = 'Get-Service SNMP; ValidCommunities 그룹 정책 및 로컬 설정의 개수 조회'
+$commandExecuted = 'Get-Service -Name ''SNM[P]'''
 try {
     $agent = Get-Service -Name 'SNM[P]' -ErrorAction Stop
     if (!$agent -or $agent.Status -eq 'Stopped') {
@@ -47,9 +47,11 @@ try {
     } elseif ($agent.Status -eq 'Running') {
         $source = '그룹 정책'
         try {
+            $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities'''
             $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities' -ErrorAction Stop
         } catch [System.Management.Automation.ItemNotFoundException] {
             $source = '로컬'
+            $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities'''
             $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities' -ErrorAction Stop
         }
         $names = @($key.GetValueNames() | Where-Object { $_ })

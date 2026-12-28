@@ -33,7 +33,7 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Get-Service; Get-SmbShare; LanmanServer 익명 세션 정책; 로컬 수신 포트 TCP 21/2049, UDP 69'
+$commandExecuted = 'Get-Service'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '공유 서비스의 익명 인증 설정을 확인하십시오.'
@@ -42,9 +42,11 @@ try {
     $other = @($services | Where-Object { $_.Name -match 'ftp|filezilla|^NfsService$|^NfsServer$|^WDSServer$' -or $_.DisplayName -match 'ftp|filezilla' } | ForEach-Object { $_.Name })
     try {
         $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+        $commandExecuted += '; [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() (TCP 21, 2049)'
         foreach ($listener in $network.GetActiveTcpListeners()) {
             if ($listener.Port -in @(21, 2049)) { $other += "TCP $($listener.Port) 수신" }
         }
+        $commandExecuted += '; [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveUdpListeners() (UDP 69)'
         foreach ($listener in $network.GetActiveUdpListeners()) {
             if ($listener.Port -eq 69) { $other += 'UDP 69 수신' }
         }
@@ -55,8 +57,10 @@ try {
     $exceptions = @()
     $restricted = $null
     if ('LanmanServer' -in $services.Name) {
+        $commandExecuted += '; Get-SmbShare'
         $shares = @(Get-SmbShare -ErrorAction Stop | Where-Object { $_.ShareType -eq 'FileSystemDirectory' })
         if ($shares.Count) {
+            $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'' (RestrictNullSessAccess, NullSessionShares)'
             $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' -ErrorAction Stop
             $restricted = $key.GetValue('RestrictNullSessAccess')
             $names = $key.GetValue('NullSessionShares')

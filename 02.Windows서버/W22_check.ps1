@@ -35,12 +35,14 @@ if (-not (Test-RunallMode)) {
 # Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
 function Get-OtherFtpEvidence {
     try {
+        $script:commandExecuted += '; Get-Service'
         $running = @(Get-Service -ErrorAction Stop | Where-Object { $_.Status -eq 'Running' })
         $found = @($running | Where-Object {
             ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
             $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
         } | ForEach-Object { "서비스 $($_.Name)" })
         if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
+            $script:commandExecuted += '; [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() (TCP 21)'
             $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
             if (@($network.GetActiveTcpListeners() | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
         }
@@ -54,11 +56,12 @@ function Get-OtherFtpEvidence {
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "IIS FTP 홈 디렉터리의 설정과 접근 권한을 확인할 수 없습니다."
-$commandExecuted = "Get-Website; Get-Acl -LiteralPath (local IIS FTP roots); ApplicationHost.config system.ftpServer/security/authorization"
+$commandExecuted = '실행 없음: FTP 사이트 조회 전 중단'
 $commandOutput = ""
 
 try {
     Import-Module WebAdministration -ErrorAction Stop
+    $commandExecuted = 'Get-Website (FTP 바인딩)'
     $ftpSites = @(Get-Website -ErrorAction Stop | Where-Object {
         $_.Bindings.Collection.Protocol -contains 'ftp'
     })
@@ -74,6 +77,7 @@ try {
         }
 
         try {
+            $commandExecuted += "; Get-Acl -LiteralPath '$ftpRoot'"
             $acl = Get-Acl -LiteralPath $ftpRoot -ErrorAction Stop
             $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
             $checked++
@@ -111,13 +115,16 @@ try {
         try {
             Add-Type -Path (Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll') -ErrorAction Stop
             $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
+            $commandExecuted += '; (New-Object Microsoft.Web.Administration.ServerManager).GetApplicationHostConfiguration()'
             $config = $manager.GetApplicationHostConfiguration()
             $names = @($ftpSites | ForEach-Object { [string]$_.Name })
             $scopes = @($names)
+            $commandExecuted += '; ApplicationHost.config GetLocationPaths()'
             foreach ($path in $config.GetLocationPaths()) {
                 if ($path -and $path.Contains('/') -and ($path.Split('/')[0] -in $names)) { $scopes += $path }
             }
             foreach ($scope in ($scopes | Sort-Object -Unique)) {
+                $commandExecuted += "; ApplicationHost.config GetSection('system.ftpServer/security/authorization', '$scope')"
                 $section = $config.GetSection('system.ftpServer/security/authorization', $scope)
                 foreach ($rule in $section.GetCollection()) {
                     if ([string]$rule['accessType'] -in @('1', 'Deny')) { continue }

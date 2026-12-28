@@ -36,12 +36,14 @@ if (-not (Test-RunallMode)) {
 # Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
 function Get-OtherFtpEvidence {
     try {
+        $script:commandExecuted += '; Get-Service'
         $running = @(Get-Service -ErrorAction Stop | Where-Object { $_.Status -eq 'Running' })
         $found = @($running | Where-Object {
             ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
             $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
         } | ForEach-Object { "서비스 $($_.Name)" })
         if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
+            $script:commandExecuted += '; [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() (TCP 21)'
             $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
             if (@($network.GetActiveTcpListeners() | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
         }
@@ -63,7 +65,7 @@ function Get-FtpSslValue($Ssl, $Manager, $Name) {
 
 $finalResult = 'MANUAL'
 $details = @()
-$commandExecuted = 'Get-Service FTPSVC,MSFTPSVC; Microsoft.Web.Administration: FTP bindings, state, ssl'
+$commandExecuted = 'Get-Service -Name ''FTPSV[C]'',''MSFTPSV[C]'''
 $manager = $null
 try {
     $services = @(Get-Service -Name 'FTPSV[C]','MSFTPSV[C]' -ErrorAction Stop)
@@ -80,6 +82,7 @@ try {
     if ($inspect) {
         Add-Type -Path (Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll') -ErrorAction Stop
         $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
+        $commandExecuted += '; (New-Object Microsoft.Web.Administration.ServerManager).Sites (Bindings)'
         $sites = $manager.Sites
         if ($null -eq $sites) { throw '사이트 목록 조회 실패' }
         foreach ($site in $sites) {
@@ -97,11 +100,13 @@ try {
                     } else { $uncertain = $true }
                 }
                 if (!$ftpBinding) { continue }
+                $commandExecuted += "; Sites['$($site.Name)'] ftpServer (state)"
                 $ftp = $site.GetChildElement('ftpServer')
                 $state = [string]$ftp['state']
                 $details += "$($site.Name) FTP: $state"
                 if ($state -in 'Stopped','3') { continue }
                 if ($state -notin 'Started','1') { $uncertain = $true; continue }
+                $commandExecuted += "; Sites['$($site.Name)'] ftpServer/security/ssl (controlChannelPolicy, dataChannelPolicy, serverCertHash)"
                 $ssl = $ftp.GetChildElement('security').GetChildElement('ssl')
                 $control = [string](Get-FtpSslValue $ssl $manager 'controlChannelPolicy')
                 $data = [string](Get-FtpSslValue $ssl $manager 'dataChannelPolicy')

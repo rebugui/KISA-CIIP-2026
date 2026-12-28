@@ -34,13 +34,15 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Win32_Share 및 Win32_LogicalShareSecuritySetting.GetSecurityDescriptor'
+$commandExecuted = '실행 없음: 공유 조회 전 중단'
 try {
+    $commandExecuted = 'Get-WmiObject Win32_Share'
     $shares = @(Get-WmiObject Win32_Share -ErrorAction Stop | Where-Object {
         ($_.Type -band 0xff) -eq 0 -and
         -not ($_.Name -eq 'ADMIN$' -and $_.Path -eq $env:SystemRoot) -and
         -not ($_.Name -match '^[a-z]\$$' -and $_.Path.TrimEnd('\') -eq ($_.Name.Substring(0,1) + ':'))
     })
+    $commandExecuted += '; Get-WmiObject Win32_LogicalShareSecuritySetting'
     $settings = @(Get-WmiObject Win32_LogicalShareSecuritySetting -ErrorAction Stop)
     $exposed = @()
     $unknown = @()
@@ -48,6 +50,7 @@ try {
         try {
             $entry = @($settings | Where-Object { $_.Name -eq $share.Name })
             if ($entry.Count -ne 1) { throw '공유 보안 정보 확인 필요' }
+            $commandExecuted += "; (Win32_LogicalShareSecuritySetting Name='$($share.Name)').GetSecurityDescriptor()"
             $result = $entry[0].GetSecurityDescriptor()
             if ($result.ReturnValue -ne 0 -or $null -eq $result.Descriptor.DACL) { throw 'DACL 확인 필요' }
             $allow = $false

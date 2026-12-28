@@ -35,7 +35,7 @@ if (-not (Test-RunallMode)) {
 
 $finalResult = 'MANUAL'
 $summary = '운영체제, IIS 사용 여부, 기본 사이트 MSADC 가상 디렉터리와 ADCLaunch 등록을 확인하세요.'
-$commandExecuted = 'Get-CimInstance Win32_OperatingSystem'
+$commandExecuted = 'Get-CimInstance -ClassName Win32_OperatingSystem'
 $evidence = @()
 try {
     $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
@@ -51,9 +51,9 @@ try {
         $finalResult = 'GOOD'
         $summary = '설치된 서비스 팩이 가이드의 양호 조건을 충족합니다.'
     } else {
-        $commandExecuted += '; Get-Service W3SVC; root/MicrosoftIISv2 사이트·가상 디렉터리 및 ADCLaunch 등록 조회'
         $running = $null
         try {
+            $commandExecuted += '; Get-Service -Name ''W3SV[C]'''
             $service = @(Get-Service -Name 'W3SV[C]' -ErrorAction Stop)
             if ($service.Count -eq 0) { $running = $false }
             elseif ($service.Count -eq 1 -and $service[0].Name -eq 'W3SVC') {
@@ -65,9 +65,11 @@ try {
         $registration = $null
         if ($running -ne $false) {
             try {
+                $commandExecuted += '; Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebServerSetting'
                 $sites = @(Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebServerSetting -ErrorAction Stop)
                 $default = @($sites | Where-Object { $_.Name -eq 'W3SVC/1' -and $_.ServerComment -in 'Default Web Site','기본 웹 사이트' })
                 if ($default.Count -eq 1) {
+                    $commandExecuted += '; Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebVirtualDirSetting'
                     $dirs = @(Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebVirtualDirSetting -ErrorAction Stop)
                     $names = @($dirs | ForEach-Object { $_.Name })
                     if ($names -contains 'W3SVC/1/ROOT/MSADC') { $mapping = $true }
@@ -75,6 +77,7 @@ try {
                 }
             } catch { $evidence += 'IIS 기본 사이트 가상 디렉터리 조회 미완료' }
             try {
+                $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SYSTEM\CurrentControlSet\Services\W3SVC\Parameters\ADCLaunch'''
                 $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\W3SVC\Parameters\ADCLaunch' -ErrorAction Stop
                 $matchesFound = @($key.GetSubKeyNames() | Where-Object { $_ -in 'RDSServer.DataFactory','AdvancedDataFactory','VbBusObj.VbBusObjCls' })
                 $registration = ($matchesFound.Count -gt 0)
