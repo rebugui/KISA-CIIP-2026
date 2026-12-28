@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-08"
@@ -38,8 +39,8 @@ diagnose() {
     local command_executed="grep -E '^root:|^wheel:' /etc/group"
 
     # 1. 데이터 추출
-    local root_members=$(grep "^root:" /etc/group | cut -d: -f4)
-    local wheel_members=$(grep "^wheel:" /etc/group | cut -d: -f4)
+    local root_members=$(command_ran "grep '^root:' /etc/group"; grep "^root:" /etc/group | cut -d: -f4)
+    local wheel_members=$(command_ran "grep '^wheel:' /etc/group"; grep "^wheel:" /etc/group | cut -d: -f4)
 
     # 2. 판정 로직: root 그룹에 root 외 계정이 있거나, wheel 그룹에 계정이 있는 경우
     # 현업 가이드에서는 관리자 외 계정 존재 시 '취약'으로 간주하고 소명을 받습니다.
@@ -61,11 +62,11 @@ diagnose() {
         status="수동진단"
         diagnosis_result="MANUAL"
         inspection_summary="관리자 그룹에 등록된 계정이 식별되었습니다. 인가된 사용자인지 수동 점검이 필요합니다. (발견: ${root_members:-root}, ${wheel_members:-wheel없음})"
-    elif [[ ! -r /etc/passwd ]] || [[ -n "$(ciip_account_list passwd /etc/passwd | awk -F: '$4 ~ /^0+$/ && $1 != "root" && !($1 ":" $3 ~ /^(sync:5|shutdown:6|halt:7|operator:11)$/) { print $1 }')" ]]; then
+    elif [[ ! -r /etc/passwd ]] || [[ -n "$(command_ran "awk -F: (GID 0 계정, 계정 목록)"; ciip_account_list passwd /etc/passwd | awk -F: '$4 ~ /^0+$/ && $1 != "root" && !($1 ":" $3 ~ /^(sync:5|shutdown:6|halt:7|operator:11)$/) { print $1 }')" ]]; then
         status="수동진단"
         diagnosis_result="MANUAL"
         inspection_summary="기본 GID가 0인 root 외 계정이 있거나 계정 목록을 확인할 수 없습니다. 인가된 사용자인지 확인하세요."
-    elif ! grep -q "^root:" /etc/group 2>/dev/null; then
+    elif ! { command_ran "grep -q '^root:' /etc/group"; grep -q "^root:" /etc/group 2>/dev/null; }; then
         status="수동진단"
         diagnosis_result="MANUAL"
         inspection_summary="/etc/group을 읽을 수 없거나 root 그룹 정보가 없습니다. 관리자 그룹 구성원을 확인하세요."

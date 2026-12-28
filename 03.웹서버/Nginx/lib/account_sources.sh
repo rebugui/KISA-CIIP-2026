@@ -9,7 +9,6 @@ declare -F command_ran >/dev/null || command_ran() { :; }
 ciip_external_account_source() {
     local db="$1" conf=/etc/nsswitch.conf file line sources="" source os found=0
     file="/etc/$db"
-    command_ran "파일 읽기: $file, $conf (AIX는 /etc/security/user, /etc/security/ldap/ldap.cfg)"
     # NIS의 +/- 항목
     if [[ -f "$file" && -r "$file" ]]; then
         while IFS= read -r line || [[ -n "$line" ]]; do
@@ -19,6 +18,7 @@ ciip_external_account_source() {
 
     os="$(uname -s)"
     if [[ "$os" == AIX ]]; then
+        command_ran "파일 읽기: $file, /etc/security/user, /etc/security/ldap/ldap.cfg"
         local user_conf=/etc/security/user ldap_conf=/etc/security/ldap/ldap.cfg
         local ldap_re='^[[:space:]]*ldapservers[[:space:]]*:'
         local attr_re='^[[:space:]]*(SYSTEM|registry)[[:space:]]*=(.*)$'
@@ -41,6 +41,8 @@ ciip_external_account_source() {
         done < "$user_conf"
         return 1
     fi
+
+    command_ran "파일 읽기: $file, $conf"
 
     # 설정이 없는 HP-UX는 로컬(compat)이 기본이나 NIS 클라이언트가 실행 중이면 외부로 본다.
     if [[ ! -e "$conf" ]]; then

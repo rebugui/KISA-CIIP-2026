@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_system_account_shells() {
     diagnosis_result="MANUAL"
@@ -26,12 +27,12 @@ audit_system_account_shells() {
     local counts uid_min
     command_executed="/etc/passwd의 시스템 계정(UID가 UID_MIN 미만 및 가이드 목록) 로그인 셸 분류"
 
-    uid_min="$(awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
+    uid_min="$(command_ran "awk (UID_MIN) /etc/login.defs"; awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
 
     # 가이드가 지정한 계정에 로그인 셸이 있으면 취약이다. 그 밖의 시스템·서비스 계정은 서버만으로
     # 로그인 필요 여부를 알 수 없으므로 수동진단한다. 기본 설치의 sync·shutdown·halt 전용 셸은 예외다.
-    if counts="$(awk -F: -v uid_min="$uid_min" '
+    if counts="$(command_ran "awk -F: (시스템 계정 셸 분류) /etc/passwd"; awk -F: -v uid_min="$uid_min" '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid++; next }
         { records++ }
         $1 == "root" { next }

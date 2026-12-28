@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-08"
@@ -49,14 +50,14 @@ diagnose() {
     # 가이드라인은 'root' 그룹을 명시 ($U-08 Guide: # chgrpmem -m - <user> root)
     
     local root_group_row=""
-    root_group_row=$(grep "^system:" /etc/group 2>/dev/null || echo "")
+    root_group_row=$(command_ran "grep '^system:' /etc/group"; grep "^system:" /etc/group 2>/dev/null || echo "")
     # AIX's 'root' often maps to 'system' group for admin dominance, but 'root' group also exists.
     # Checking both 'root' and 'system' might be safer, but let's stick to 'system' + 'root' or just 'root'?
     # KISA Guide Example: "Step 1) /etc/group 파일에 root 그룹에 포함된 계정 확인"
     # AIX Note in Guide: "AIX uses chgrpmem ... root" -> Implies checking 'root' group.
     
-    local root_group_check=$(grep "^root:" /etc/group 2>/dev/null || echo "")
-    local system_group_check=$(grep "^system:" /etc/group 2>/dev/null || echo "")
+    local root_group_check=$(command_ran "grep '^root:' /etc/group"; grep "^root:" /etc/group 2>/dev/null || echo "")
+    local system_group_check=$(command_ran "grep '^system:' /etc/group"; grep "^system:" /etc/group 2>/dev/null || echo "")
     
     local is_vulnerable=false
     local vuln_details=""
@@ -106,7 +107,7 @@ diagnose() {
     # 기본 GID가 관리자 그룹(0)인 계정은 /etc/group의 구성원 목록에 나타나지 않는다.
     if [ "$diagnosis_result" = GOOD ]; then
         local primary_members=""
-        if ! primary_members=$(awk -F: '!/^[#+-]/ && $4 == "0" && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
+        if ! primary_members=$(command_ran "awk -F: (기본 GID 0 계정) /etc/passwd"; awk -F: '!/^[#+-]/ && $4 == "0" && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
            [ ! -r /etc/passwd ]; then
             diagnosis_result="MANUAL"
             status="수동진단"

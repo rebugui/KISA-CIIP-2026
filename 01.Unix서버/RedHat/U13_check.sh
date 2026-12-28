@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 source "${SCRIPT_DIR}/lib/linux_password_algorithms.sh"
 
@@ -40,7 +41,7 @@ diagnose() {
 
     if [[ "$diagnosis_result" == GOOD ]]; then
         local inline_weak=""
-        if ! inline_weak="$(awk -F: '
+        if ! inline_weak="$(command_ran "awk -F: (약한 해시 계정) /etc/passwd"; awk -F: '
             !/^[#+-]/ && ($2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/)) { printf "%s ", $1 }
         ' /etc/passwd 2>/dev/null)"; then
             diagnosis_result="MANUAL"

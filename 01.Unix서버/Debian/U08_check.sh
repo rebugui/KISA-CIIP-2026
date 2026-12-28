@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-08"
@@ -43,7 +44,7 @@ diagnose() {
     local command_result="" counts
     local command_executed="/etc/group의 GID 0 그룹과 /etc/passwd의 기본 GID 0 계정 대조"
 
-    if [[ -r /etc/passwd && -r /etc/group ]] && counts="$(awk -F: '
+    if [[ -r /etc/passwd && -r /etc/group ]] && counts="$(command_ran "awk -F: (GID 0 그룹·계정 대조, 그룹·계정 목록)"; awk -F: '
         FILENAME == ARGV[1] {
             if (NF != 4 || $3 !~ /^[0-9]+$/) { invalid++; next }
             if ($3 !~ /^0+$/) next

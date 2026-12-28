@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_duplicate_local_uids() {
     diagnosis_result="MANUAL"
@@ -26,7 +27,7 @@ audit_duplicate_local_uids() {
     local counts
     command_executed="/etc/passwd 전체에서 숫자 UID 중복 집계"
 
-    if counts="$(awk -F: '
+    if counts="$(command_ran "awk -F: (UID 중복 집계) /etc/passwd"; awk -F: '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid++; next }
         {
             uid=$3

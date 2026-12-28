@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_system_account_shells() {
     diagnosis_result="MANUAL"
@@ -27,7 +28,7 @@ audit_system_account_shells() {
     local counts
     command_executed="/etc/passwd의 가이드 지정 시스템 계정 셸 분류"
 
-    if counts="$(awk -F: '
+    if counts="$(command_ran "awk -F: (시스템 계정 셸 분류) /etc/passwd"; awk -F: '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid++; next }
         { records++ }
         $1 ~ /^(daemon|bin|sys|adm|listen|nobody|nobody4|noaccess|diag|operator|games|gopher)$/ {

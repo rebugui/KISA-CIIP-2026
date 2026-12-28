@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-04"
 ITEM_NAME="비밀번호 파일 보호"
@@ -43,7 +44,7 @@ diagnose() {
     local command_executed="/etc/passwd 비밀번호 필드 분류 및 /etc/shadow 존재 확인"
     local counts
 
-    if counts="$(awk -F: '
+    if counts="$(command_ran "awk -F: (비밀번호 필드 분류) /etc/passwd"; awk -F: '
         NF != 7 || !$1 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ { malformed++; next }
         { total++ }
         $2 == "" { empty++; next }
@@ -54,6 +55,7 @@ diagnose() {
         local total="${BASH_REMATCH[1]}" empty="${BASH_REMATCH[2]}"
         local exposed="${BASH_REMATCH[3]}" malformed="${BASH_REMATCH[4]}"
         command_result="계정 레코드 ${total}개, 빈 비밀번호 필드 ${empty}개, 보호 표식·해시 외 값 ${exposed}개, 형식 오류 ${malformed}개"
+        command_ran "파일 존재 확인: /etc/shadow"
         if (( empty || exposed )) || [[ ! -f /etc/shadow ]]; then
             diagnosis_result="VULNERABLE"
             status="취약"

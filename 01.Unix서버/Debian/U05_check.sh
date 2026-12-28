@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-05"
@@ -43,7 +44,7 @@ diagnose() {
     local command_result="" counts
     local command_executed="/etc/passwd 전체에서 숫자 UID 0 계정 분류"
 
-    if counts="$(awk -F: '
+    if counts="$(command_ran "awk -F: (숫자 UID 0 분류, 계정 목록)"; awk -F: '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { malformed++; next }
         $3 ~ /^0+$/ && $1 == "root" { root++; next }
         $3 ~ /^0+$/ { other++ }
