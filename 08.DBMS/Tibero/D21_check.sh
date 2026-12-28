@@ -95,13 +95,8 @@ diagnose_dbms_account_inventory() {
                 status="취약"
                 summary="카탈로그 조회 결과에 승인 목록에 없는 ${label} 기록이 있습니다."
             else
-                result="GOOD"
-                status="양호"
-                if (( observed )); then
-                    summary="조회한 ${label} 기록이 모두 승인 목록에 포함됩니다."
-                else
-                    summary="전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다."
-                fi
+                # DBA 제출 자료만으로는 양호로 판정하지 않습니다.
+                summary="제출한 전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다. DBA 제출 자료만으로는 양호로 판정하지 않으므로 대상 DB에서 직접 확인하세요."
             fi
         else
             summary="증적의 전체 건수, 조회 행과 승인 목록 형식을 확인하세요."

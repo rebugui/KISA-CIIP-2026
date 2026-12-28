@@ -273,6 +273,9 @@ function Save-CiipMssqlResult {
     $gap = $null
     if ($FinalResult -eq 'GOOD' -and $ItemId -ne 'D-07') {
         if ($script:CiipMssqlSubmitted -and $ItemId -in @('D-02','D-06')) { $gap = 'DBA 제출 자료만으로는 다른 데이터베이스를 확인할 수 없습니다.' }
+        if ($script:CiipMssqlSubmitted -and $ItemId -in @('D-01','D-08','D-16','D-23','D-25')) {
+            $gap = 'DBA 제출 자료만으로는 양호로 판정하지 않습니다. 점검기가 DB에서 직접 조회한 결과가 필요합니다.'
+        }
         try {
             if (!$env:DB_HOST -and !$env:DB_PORT) {
                 $services = @(Get-Service -ErrorAction Stop | Where-Object {

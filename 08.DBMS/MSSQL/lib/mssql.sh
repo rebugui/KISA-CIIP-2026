@@ -68,7 +68,19 @@ dbms_unchecked_targets() {
         rows=$(dbms_other_processes 'SQL Server 인스턴스' '^sqlservr$') || return 1
         if [[ -n "$rows" ]]; then printf '%s' "$rows"; return 0; fi
     fi
-    case "$1" in D-02|D-06) ;; *) return 0 ;; esac
+    case "$1" in
+        D-01|D-08|D-16|D-23|D-25)
+            local field
+            field="CIIP_MSSQL_CATALOG_$(mssql_catalog_code "$1")"
+            [[ -n "${!field:-}" ]] || return 0
+            # query_mssql_catalog prefers non-blank live rows over the submitted file.
+            rows=$(mssql_live_query "$(mssql_item_sql)") && [[ -n "${rows//[[:space:]]/}" ]] && return 0
+            printf '%s' 'DBA 제출 자료만으로는 양호로 판정하지 않습니다. 점검기가 DB에서 직접 조회한 결과가 필요합니다.'
+            return 0
+            ;;
+        D-02|D-06) ;;
+        *) return 0 ;;
+    esac
     # Submitted rows alone cannot show whether other databases exist.
     local submitted_only='DBA 제출 자료만으로는 다른 데이터베이스를 확인할 수 없습니다.'
     if ! command -v sqlcmd >/dev/null 2>&1; then
