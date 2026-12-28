@@ -156,11 +156,12 @@ try {
                 }
                 if (!$section) { Add-Observation $location 'MANUAL: httpErrors 설정 누락'; continue }
                 $mode = [string]$section.errorMode
-                if ($mode -in 'Detailed','DetailedLocalOnly','0','2') {
+                if ($mode -in 'Detailed','2') {
                     Add-Observation $location "VULNERABLE: IIS 사용자 지정 오류 모드 미설정 ($mode). 실제 외부 정보 노출 여부는 별도 확인"
                     continue
                 }
-                if ($mode -notin 'Custom','1' -or [string]$section.existingResponse -notin 'Replace','1') {
+                # DetailedLocalOnly sends the custom pages to remote clients, so inspect them like Custom.
+                if ($mode -notin 'Custom','1','DetailedLocalOnly','0' -or [string]$section.existingResponse -notin 'Replace','1') {
                     Add-Observation $location "MANUAL: 실제 오류 응답 교체 확인 필요 (errorMode=$mode, existingResponse=$($section.existingResponse))"
                     continue
                 }
