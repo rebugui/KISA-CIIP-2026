@@ -34,6 +34,7 @@ diagnose_dbms_patch_evidence() {
     fi
     local summary="${product} 설치 경로와 버전 조회 명령의 실행 가능 여부를 확인하세요."
 
+    [[ "$home" != /* || "$home" == / || ! -x "${home%/}/bin/$command" ]] || command_ran "${home%/}/bin/$command -v"
     if [[ "$home" == /* && "$home" != / && -x "${home%/}/bin/$command" ]] &&
         output="$(LC_ALL=C ${launcher[@]+"${launcher[@]}"} "${home%/}/bin/$command" -v </dev/null 2>/dev/null)"; then
         while IFS= read -r line; do

@@ -20,6 +20,7 @@ GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 �
 
 read_mode() {
     local mode
+    command_ran "stat -c '%a' $1"
     if ! mode="$(stat -c '%a' "$1" 2>/dev/null)"; then
         mode="$(stat -f '%Op' "$1" 2>/dev/null)" || return 1
         [[ "$mode" =~ ^[0-7]{5,6}$ ]] || return 1
@@ -31,6 +32,7 @@ read_mode() {
 
 read_owner() {
     local owner
+    command_ran "stat -c '%u' $1"
     owner="$(stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1" 2>/dev/null)" || return 1
     [[ "$owner" =~ ^[0-9]+$ ]] || return 1
     printf '%s' "$owner"
@@ -52,6 +54,7 @@ other_installations() {
         printf '다른 계정의 프로세스를 볼 수 없어 다른 CUBRID 설치의 실행 여부를 확인하지 못했습니다.'
         return 0
     fi
+    command_ran "ps -e -o pid= -o comm="
     list=$(LC_ALL=C UNIX95=1 ps -e -o pid= -o comm= 2>/dev/null) || return 1
     list=$(LC_ALL=C awk '{ sub(/.*\//, "", $2) } $2 == "cub_master" { print $1 }' <<< "$list") || return 1
     count=$(LC_ALL=C awk 'NF { found++ } END { print found+0 }' <<< "$list") || return 1

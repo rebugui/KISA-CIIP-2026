@@ -4,6 +4,7 @@ DBMS_TARGET_VAR=CIIP_CUBRID_EVIDENCE_TARGET
 DBMS_TARGET_PATTERN='^[A-Za-z0-9_][A-Za-z0-9_.-]*(@[A-Za-z0-9_.-]+)?$'
 source "$SCRIPT_DIR/lib/dbms_review.sh" || return 1
 source "$SCRIPT_DIR/lib/bounded_check.sh" || return 1
+[[ "${1:-}" == --* ]] || ! type command_log_start >/dev/null 2>&1 || command_log_start
 
 # Only callers' fixed command names are reported, never client stderr or SQL data.
 cubrid_require_tools() {
@@ -324,9 +325,11 @@ dbms_input_guide() {
 
 dbms_extract() {
     if [[ "$1" == ACCOUNT_EVIDENCE ]]; then
+        ! type command_ran >/dev/null 2>&1 || command_ran "제출 증적 읽기: $2"
         cubrid_valid_account_rows "$2" "$DBMS_TARGET" && cat "$2"
         return
     fi
+    ! type command_ran >/dev/null 2>&1 || command_ran "제출 증적 읽기: $2"
     LC_ALL=C awk -F '\t' -v target="$DBMS_TARGET" -v field="$1" '
         { sub(/\r$/, "") }
         /^[[:blank:]]*ERROR:/ { bad=1 }
@@ -351,6 +354,7 @@ dbms_auto_catalog() (
     command -v csql >/dev/null || return 0
     : > "$directory/tried-csql"
     ulimit -f 16384 || return 1
+    ! type command_ran >/dev/null 2>&1 || command_ran "csql -C -r -u $account -t -N $DBMS_TARGET (계정 증적 조회 SQL)"
     if ciip_bounded_check 30 bash "$SCRIPT_DIR/D01_check.sh" --collect-account-evidence \
         "$DBMS_TARGET" "$account" </dev/null > "$directory/csql-output" 2>/dev/null; then
         mv "$directory/csql-output" "$directory/ACCOUNT_EVIDENCE"
@@ -369,6 +373,7 @@ cubrid_mapped_binary() {
     esac
     # Docker may register the host interpreter without installing it in the guest.
     local interpreter_owner interpreter_mode
+    ! type command_ran >/dev/null 2>&1 || command_ran "stat -Lc '%u %a' $directory/exe"
     read -r interpreter_owner interpreter_mode < <(stat -Lc '%u %a' "$directory/exe" 2>/dev/null) || return 1
     [[ "$interpreter_owner" == 0 && "$interpreter_mode" =~ ^[0-7]{3,4}$ ]] &&
         (( (8#$interpreter_mode & 0022) == 0 )) || return 1
@@ -397,6 +402,7 @@ cubrid_installation_pid() {
     [[ "$home" == /* && "$home" != / ]] || return 1
     [[ -z "$target" || ( -n "$DBMS_TARGET" && "$target" == "$DBMS_TARGET" ) ]] || return 1
     if [[ "$target" == *@* && "$host" != localhost && "$host" != 127.0.0.1 && "$host" != "$(uname -n)" ]]; then return 1; fi
+    ! type command_ran >/dev/null 2>&1 || command_ran "realpath $home/bin/cub_server; /proc/*/comm, stat, cmdline, environ, exe (cub_server)"
     binary="$(realpath "$home/bin/cub_server" 2>/dev/null)" && [[ -f "$binary" ]] || return 1
     for directory in /proc/[0-9]*; do
         { IFS= read -r name < "$directory/comm"; } 2>/dev/null || continue

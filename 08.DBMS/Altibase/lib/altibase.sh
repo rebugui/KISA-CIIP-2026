@@ -87,6 +87,7 @@ altibase_import() {
             path="${!var:-}"
             [[ -n "$path" ]] || continue
             unset "$var"
+            ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $path"
             if [[ -f "$path" && ! -L "$path" && -r "$path" ]] &&
                (ulimit -f 16384; cp -P -- "$path" "$directory/source") 2>/dev/null &&
                [[ -f "$directory/source" && ! -L "$directory/source" ]] &&
@@ -224,6 +225,7 @@ altibase_auto_catalog() (
     { IFS= read -r user && IFS= read -r password && ! IFS= read -r extra; } < "$login" || return 0
     [[ "$user" =~ ^[A-Za-z][A-Za-z0-9_]*$ && "$password" =~ ^[A-Za-z0-9_@%+.#!-]+$ ]] || return 0
     altibase_private_query() {
+        ! type command_ran >/dev/null 2>&1 || command_ran "isql -s 127.0.0.1 -port $port -silent /nolog 표준입력: CONNECT $user; $(cat "$1")"
         ciip_bounded_check 20 bash -c 'ulimit -f 16384 || exit 1; exec "$@" <&3 3<&-' _ \
             env ISQL_CONNECTION=TCP "$client" -s 127.0.0.1 -port "$port" -silent /nolog \
             3< <(printf 'CONNECT %s/"%s";\n' "$user" "$password"; cat "$1") > "$2" 2>/dev/null
@@ -306,6 +308,7 @@ altibase_run() (
     local scratch adopted_target statement="" interrupted=0
     umask 077
     altibase_target || return 1
+    ! type command_log_start >/dev/null 2>&1 || command_log_start
     scratch=$(mktemp -d) || return 1
     trap 'rm -rf -- "$scratch"' EXIT
     # 상위 일괄 실행이 넘긴 직접 조회 표시는 유지한다.
@@ -348,6 +351,16 @@ altibase_run() (
         altibase_record[4]+=" 후속 인터뷰에서 대상 인스턴스의 원본 조회 결과와 기관 기준을 대조하세요."
     fi
     if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then previous_inspection() { return 0; }; fi
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
+        # A comparison label stays; the files it read are added after it.
+        if [[ "${altibase_record[6]}" == 대조* ]]; then
+            local reads
+            reads=$(command_report '')
+            [[ "$reads" == '실행 없음:'* ]] || altibase_record[6]+="; $reads"
+        else
+            altibase_record[6]=$(command_report 'DB 조회나 수집 명령을 실행하지 않음')
+        fi
+    fi
     save_dual_result "${altibase_record[@]}" "$statement" "$interrupted"
     verify_result_saved "$ITEM_ID"
 )

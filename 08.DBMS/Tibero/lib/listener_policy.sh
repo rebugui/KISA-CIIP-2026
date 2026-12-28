@@ -12,6 +12,7 @@ inspect_listener_policy() (
         [[ -f "$input" && ! -L "$input" && -r "$input" ]] || { echo "MANUAL 0"; return; }
         dest="$scratch/input-${#copies[@]}"
         # Never follow a copied symlink. Cap the temporary file even if the source grows.
+        ! type command_ran >/dev/null 2>&1 || command_ran "설정 사본 읽기: $input"
         bytes=$(stat -c %s -- "$input" 2>/dev/null || stat -f %z "$input" 2>/dev/null) || return 1
         [[ "$bytes" =~ ^[0-9]+$ ]] || return 1
         if (( bytes > 8388608 )); then echo "MANUAL 0"; return; fi

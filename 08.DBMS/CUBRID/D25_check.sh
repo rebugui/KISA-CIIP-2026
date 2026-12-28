@@ -146,7 +146,8 @@ diagnose() {
     local library evidence='' result=MANUAL status=수동진단
     local summary="실행 중인 대상 서버와 설치 경로의 실행 파일·엔진 라이브러리, 조회 권한 및 교체 이력을 확인하세요."
     if [[ "$home" == /* && "$home" != / ]] &&
-        library=$(realpath "$home/lib/libcubrid.so" 2>/dev/null) &&
+        { command_ran "realpath $home/lib/libcubrid.so; stat, od, /proc/<pid>/maps (엔진 라이브러리 빌드·변경 시각)"; :; } &&
+            library=$(realpath "$home/lib/libcubrid.so" 2>/dev/null) &&
         [[ "${library%/*}" == "${home%/}/lib" && -f "$library" ]]; then
         if evidence=$(cubrid_running_build "${home%/}" "$target" "$library"); then
             if [[ -z "$target" ]] && [[ "$OSTYPE" == linux* ]] && (( EUID != 0 )) && [[ -e /proc/self/status && ! -r /proc/1/status ]]; then

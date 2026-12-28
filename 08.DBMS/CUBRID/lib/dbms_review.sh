@@ -96,6 +96,7 @@ dbms_collect() {
         fi
         if [[ "$line" == /* ]]; then
             [[ -f "$line" && ! -L "$line" && -r "$line" ]] || continue
+            ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $line"
             (ulimit -f 16384; cp -P -- "$line" "$directory/input") 2>/dev/null || {
                 rm -f -- "$directory/input"; continue
             }
@@ -103,6 +104,7 @@ dbms_collect() {
                 rm -f -- "$directory/input"; continue
             }
         else
+            ! type command_ran >/dev/null 2>&1 || command_ran "DBA 조회 결과 붙여넣기 입력 읽기"
             : > "$directory/input"
             complete=1; bytes=0
             while [[ "$line" != "." ]]; do
@@ -149,6 +151,16 @@ dbms_run() (
     fi
     # Only a named DB can share a history with an earlier inspection on this host.
     if [[ -z "$DBMS_TARGET" ]]; then previous_inspection() { return 0; }; fi
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
+        # A comparison label stays; the files it read are added after it.
+        if [[ "${dbms_record[6]}" == 대조* ]]; then
+            local reads
+            reads=$(command_report '')
+            [[ "$reads" == '실행 없음:'* ]] || dbms_record[6]+="; $reads"
+        else
+            dbms_record[6]=$(command_report 'DB 조회나 수집 명령을 실행하지 않음')
+        fi
+    fi
     save_dual_result "${dbms_record[@]}" "$statement" "$interrupted"
     verify_result_saved "$ITEM_ID"
 )

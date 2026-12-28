@@ -15,6 +15,7 @@ source "$SCRIPT_DIR/lib/cubrid.sh" || exit 1
 collect_dbms_processes() {
     local platform="$1" status_file
     shift
+    command_ran "awk (Name, State, UID) /proc/*/status"
     for status_file in /proc/[0-9]*/status; do
         [[ -r "$status_file" ]] || continue
         awk -v names=" $* " -v platform="$platform" '
@@ -49,6 +50,7 @@ diagnose_dbms_service_account() {
     local result="MANUAL" status="수동진단"
     local summary="현재 프로세스 범위에서 ${platform} 데몬의 실행 계정을 확인할 수 없습니다. 서비스가 실행 중인 호스트 또는 컨테이너에서 다시 확인하세요."
 
+    command_ran "ps -e -o uid= -o stat= -o comm="
     if ! processes="$(LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
         evidence_source="Linux /proc process status (Name, State, effective UID)"
         processes="$(collect_dbms_processes "$platform" "$@")"
@@ -101,6 +103,7 @@ diagnose_dbms_service_account() {
 cubrid_target_pid() {
     local database=$1 home=${CUBRID:-} servers
     [[ "$home" == /* && "$home" != / && -x "$home/bin/cubrid" ]] || return 1
+    command_ran "$home/bin/cubrid server status"
     servers=$(LC_ALL=C ciip_bounded_check 10 "$home/bin/cubrid" server status 2>/dev/null) || return 1
     LC_ALL=C awk -v target="$database" '
         /^[[:space:]]*$/ { next }
@@ -128,6 +131,7 @@ cubrid_server_argv_matches() {
 
 cubrid_scope_processes() {
     local directory key name
+    command_ran "/proc/*/cmdline, stat (cub_server)"
     for directory in /proc/[0-9]*; do
         if ! { read -r key name < "$directory/status"; } 2>/dev/null; then
             [[ ! -d "$directory" ]] || printf '%s\n' '? ? ? ? unreadable'
@@ -160,6 +164,7 @@ diagnose_named_cubrid_account() {
     elif ! pid=$(cubrid_target_pid "$database"); then
         evidence="대상 DB $requested: 로컬 서버 상태 목록에서 유일한 대상 PID를 확인할 수 없습니다."
     else
+        command_ran "awk /proc/$pid/status, /proc/self/mountinfo"
         directory="/proc/$pid"
         evidence="대상 DB $requested, 서버 상태 PID $pid"
         local snapshot state comm process_id parent uid

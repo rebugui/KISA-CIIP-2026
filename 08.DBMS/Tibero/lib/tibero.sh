@@ -215,6 +215,7 @@ tibero_inventory_counts() {
 # A source marker is meaningful only when compared with a named inspection.
 tibero_run() (
     local field var path scratch=""
+    ! type command_log_start >/dev/null 2>&1 || command_log_start
     dbms_target
     for field in $(dbms_fields "$ITEM_ID"); do
         var="CIIP_TIBERO_$field"
@@ -235,6 +236,7 @@ tibero_run() (
             scratch=$(mktemp -d) || return 1
             trap 'rm -rf -- "$scratch"' EXIT
         fi
+        ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $path"
         if (ulimit -f 16384; dbms_extract "$field" "$path" > "$scratch/$field") 2>/dev/null; then
             if [[ "$field" == PASSWORD_POLICY_MAX_DAYS ]]; then
                 if [[ "$(awk 'END {print NR}' "$scratch/$field")" != 1 ]] ||

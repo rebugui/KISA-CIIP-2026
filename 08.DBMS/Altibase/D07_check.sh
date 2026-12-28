@@ -15,6 +15,7 @@ source "$SCRIPT_DIR/lib/altibase.sh" || exit 1
 collect_dbms_processes() {
     local platform="$1" status_file
     shift
+    command_ran "awk (Name, State, UID) /proc/*/status"
     for status_file in /proc/[0-9]*/status; do
         [[ -r "$status_file" ]] || continue
         awk -v names=" $* " -v platform="$platform" '
@@ -49,6 +50,7 @@ diagnose_dbms_service_account() {
     local result="MANUAL" status="수동진단"
     local summary="현재 프로세스 범위에서 ${platform} 데몬의 실행 계정을 확인할 수 없습니다. 서비스가 실행 중인 호스트 또는 컨테이너에서 다시 확인하세요."
 
+    command_ran "ps -e -o uid= -o stat= -o comm="
     if ! processes="$(LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
         evidence_source="Linux /proc process status (Name, State, effective UID)"
         processes="$(collect_dbms_processes "$platform" "$@")"
@@ -101,6 +103,7 @@ diagnose_dbms_service_account() {
 altibase_listener_inode() {
     local ipv4="$1" ipv6="$2" hex
     printf -v hex '%04X' "${CIIP_ALTIBASE_PORT:-20300}"
+    command_ran "awk (LISTEN port ${CIIP_ALTIBASE_PORT:-20300}) $ipv4 $ipv6"
     LC_ALL=C awk -v port="$hex" '
         FNR == 1 { next }
         $4 == "0A" {
@@ -132,6 +135,7 @@ altibase_server_executable() {
 
 altibase_listener_process() {
     local inode="$1" comm name dir descriptor target attributes found=""
+    command_ran "/proc/*/comm, exe, cmdline, maps, fd, status (altibase)"
     for comm in /proc/[0-9]*/comm; do
         IFS= read -r name < "$comm" 2>/dev/null || continue
         [[ "$name" == altibase ]] || continue
