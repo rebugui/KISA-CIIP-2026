@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 
 default_content_exists() (
@@ -83,6 +84,7 @@ inspect_app_bases() {
                 fi
             done
             deployed_root="$app_base/ROOT/index.jsp"
+            ! type command_ran >/dev/null 2>&1 || command_ran "test -e $app_base/docs, examples, ROOT; cmp -s $shipped_root $deployed_root"
             if [[ -f "$shipped_root" && -f "$deployed_root" && ! -L "$shipped_root" && ! -L "$deployed_root" ]] &&
                 cmp -s -- "$shipped_root" "$deployed_root"; then
                 found=$((found + 1))
@@ -105,7 +107,7 @@ inspect_app_bases() {
         fi
     fi
     tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "Tomcat Host appBase and vendor default-content paths" "$GUIDELINE_PURPOSE" \
+        "$(command_report 'CATALINA_BASE 확인 불가 또는 server.xml 판독 불가')" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

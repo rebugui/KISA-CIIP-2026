@@ -8,6 +8,7 @@ scan_sudoers() {
     local include='^[[:space:]]*[#@]include(dir)?[[:space:]]+([^[:space:]]+)[[:space:]]*$'
     local full='^ALL[[:space:]]*=[[:space:]]*(\([[:space:]]*(ALL|root)([[:space:]]*:[[:space:]]*ALL)?[[:space:]]*\))?[[:space:]]*((NOPASSWD|PASSWD|SETENV):[[:space:]]*)*ALL[[:space:]]*$'
     (( depth < 10 )) && [[ -f "$file" && -r "$file" ]] || return 2
+    ! type command_ran >/dev/null 2>&1 || command_ran "sudoers 읽기: $file"
     while IFS= read -r line || [[ -n "$line" ]]; do
         if [[ "$line" == *\\ ]]; then logical+="${line%\\} "; continue; fi
         line="$logical$line"; logical=""
@@ -70,14 +71,17 @@ web_account_admin_state() {
     for candidate in /etc/sudoers /usr/local/etc/sudoers; do
         [[ ! -e "$candidate" ]] || { file="$candidate"; break; }
     done
+    ! type command_ran >/dev/null 2>&1 || command_ran "awk -F: (UID ${uid}의 계정·소속 그룹) $passwd $group"
     names="$(awk -F: -v uid="$uid" '$3 == uid { print $1 }' "$passwd")" && [[ -n "$names" ]] || return 2
     if [[ -e "$nss" ]]; then
         [[ -r "$nss" ]] || return 2
+        ! type command_ran >/dev/null 2>&1 || command_ran "awk (sudoers 출처) $nss"
         awk '{ sub(/#.*/, "") } /^[ \t]*sudoers[ \t]*:/ { sub(/^[^:]*:/, ""); for (i=1; i<=NF; i++) if ($i != "files") exit 1 }' "$nss" || return 2
     fi
     if [[ -e "$conf" ]]; then
         [[ -r "$conf" ]] || return 2
         # 기본 sudoers 플러그인 외의 플러그인은 해석하지 않는다.
+        ! type command_ran >/dev/null 2>&1 || command_ran "awk (sudoers 플러그인) $conf"
         awk '$1 == "Plugin" && !(NF == 3 && $2 ~ /^sudoers_(policy|io|audit)$/ && $3 ~ /(^|\/)sudoers\.so$/) { exit 1 }' "$conf" || return 2
     fi
     for name in $names; do

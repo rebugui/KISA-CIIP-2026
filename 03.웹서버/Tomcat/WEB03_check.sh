@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 
 ITEM_ID="WEB-03"
 ITEM_NAME="비밀번호 파일 권한 관리"
@@ -48,6 +49,7 @@ diagnose() {
         elif [[ ! "$candidate" -ef "$file" ]]; then others=1
         fi
     done
+    [[ -z "$file" ]] || command_ran "stat -L -c '%a' $file"
     if [[ -n "$file" ]] &&
         mode="$(stat -L -c '%a' "$file" 2>/dev/null || stat -L -f '%OLp' "$file" 2>/dev/null)" &&
         [[ "$mode" =~ ^[0-7]{1,4}$ ]]; then
@@ -67,7 +69,7 @@ diagnose() {
         summary="tomcat-users.xml이 여러 인스턴스에 있습니다. CATALINA_BASE를 지정해 인스턴스별로 점검하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "stat (selected tomcat-users.xml)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report 'tomcat-users.xml 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

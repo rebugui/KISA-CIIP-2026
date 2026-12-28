@@ -18,6 +18,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 
 ITEM_ID="WEB-02"
@@ -54,7 +55,7 @@ if (( $# > 1 )); then
     fi
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-    "read-only Tomcat management account inventory" "$GUIDELINE_PURPOSE" \
+    "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
     "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

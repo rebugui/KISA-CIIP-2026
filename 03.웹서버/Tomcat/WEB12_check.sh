@@ -18,6 +18,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 source "$SCRIPT_DIR/lib/deployment_scope.sh" || exit 1
 
@@ -44,6 +45,6 @@ if scan="$(inspect_tomcat_web_descriptors links "$scope" "$@" 2>/dev/null)"; the
     esac
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "read-only Tomcat descriptor inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

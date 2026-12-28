@@ -29,6 +29,7 @@ web_xml_facts() (
             exit 0
         }
     ' "$tmp" || exit 1
+    if type command_ran >/dev/null 2>&1; then command_ran "xsltproc --stringparam mode $mode $stylesheet $file"; fi
     xsltproc --nonet --novalid --nowrite --nomkdir --stringparam mode "$mode" \
         "$stylesheet" "$tmp" 2>/dev/null
 )

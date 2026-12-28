@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 source "$SCRIPT_DIR/lib/deployment_scope.sh" || exit 1
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
@@ -50,7 +51,7 @@ diagnose() {
             summary="제출한 응답에서 테스트 파일 목록을 확인하지 못했습니다."
         fi
         save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" "$summary" "" \
-            "Tomcat saved HTTP directory response" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+            "$(command_report '저장 응답 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
             "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
         verify_result_saved "$ITEM_ID"
         return
@@ -84,7 +85,7 @@ diagnose() {
             ;;
     esac
 
-    tomcat_save_xml_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}"         "${summary}" "범위=${scope}; 확인=${checked}; 활성=${enabled}; 추가 확인=${incomplete}"         "Tomcat 배포 서술자 XML 검사" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}"         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    tomcat_save_xml_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}"         "${summary}" "범위=${scope}; 확인=${checked}; 활성=${enabled}; 추가 확인=${incomplete}"         "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}"         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     verify_result_saved "${ITEM_ID}"
     show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
 }

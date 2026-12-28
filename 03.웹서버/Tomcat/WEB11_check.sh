@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 
 ITEM_ID="WEB-11"
@@ -46,6 +47,7 @@ diagnose() {
     local summary="가상 호스트별 실제 문서 루트와 기관의 승인 경로 목록을 확인하세요."
 
     if [[ -f "$policy" && -r "$policy" ]]; then
+        ! type command_ran >/dev/null 2>&1 || command_ran "승인 목록 읽기: $policy"
         valid_policy=1
         while IFS= read -r path || [[ -n "$path" ]]; do
             path="${path%$'\r'}"
@@ -91,7 +93,7 @@ diagnose() {
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "$evidence" \
-        "Tomcat Host appBase and approved deployment paths" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report 'CATALINA_BASE 확인 불가 또는 server.xml 판독 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

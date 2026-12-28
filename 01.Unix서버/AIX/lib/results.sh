@@ -824,3 +824,30 @@ EOF
     REPORT_PATH="$json_file"
     echo "📊 통합 JSON 결과 저장: ${json_file}"
 }
+
+CIIP_COMMAND_LOG=""
+# Report `command` field: what actually ran. Collectors often run inside $(...),
+# so a private temporary file carries the record back to the caller.
+command_log_start() {
+    CIIP_COMMAND_LOG="$(mktemp 2>/dev/null)" || CIIP_COMMAND_LOG=""
+}
+
+# Record one command immediately before running it. Never changes the outcome.
+command_ran() {
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    printf '%s\n' "${1//[[:cntrl:]]/?}" >> "$CIIP_COMMAND_LOG" 2>/dev/null || true
+}
+
+# Print the recorded commands once each, or why nothing ran. Call once, when saving.
+command_report() {
+    local line all=""
+    if [[ -z "${CIIP_COMMAND_LOG:-}" || ! -r "${CIIP_COMMAND_LOG:-}" ]]; then
+        printf '실행 명령 기록 불가'
+        return 0
+    fi
+    while IFS= read -r line; do
+        [[ "; $all; " == *"; $line; "* ]] || all="${all:+$all; }$line"
+    done < "$CIIP_COMMAND_LOG"
+    rm -f -- "$CIIP_COMMAND_LOG"
+    printf '%s' "${all:-실행 없음: ${1:-수집 명령을 실행하지 않음}}"
+}

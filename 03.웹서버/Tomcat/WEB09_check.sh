@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_account_admin.sh" || exit 1
 
 diagnose_vendor_web_worker_account() {
@@ -31,6 +32,7 @@ diagnose_vendor_web_worker_account() {
     if [[ "$product" == WebtoB ]]; then
         columns=(-o stat= -o comm=)
     fi
+    ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -ww -o uid= ${columns[*]}"
     if processes="$(LC_ALL=C ps -e -ww -o uid= "${columns[@]}" 2>/dev/null)"; then
         counts="$(awk -v product="$product" -v approved="$approved_uid" '
             {
@@ -75,6 +77,7 @@ diagnose_vendor_web_worker_account() {
         read -r observed root_workers other root_jsvc <<< "$counts"
         # A root jsvc whose own child is also jsvc is the controller, not a request worker.
         if [[ "$product" == Tomcat ]] && (( root_jsvc && observed > root_jsvc )); then
+            ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -ww -o pid= -o ppid= -o uid= -o args="
             if tree="$(LC_ALL=C ps -e -ww -o pid= -o ppid= -o uid= -o args= 2>/dev/null)"; then
                 controllers="$(awk '
                     $4 ~ /(^|\/)jsvc[^\/]*$/ && $0 ~ / -Dcatalina[.]base=./ &&
@@ -124,7 +127,7 @@ diagnose_vendor_web_worker_account() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "ps (effective UID and process identity); read-only account/group/sudo policy" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report '프로세스 조회 전 중단')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

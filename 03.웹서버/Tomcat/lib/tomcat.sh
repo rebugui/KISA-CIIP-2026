@@ -14,10 +14,12 @@ tomcat_is_version7_file() {
         base="$(cd -P -- "$base" 2>/dev/null && pwd)" &&
         dir="$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd)" && [[ "$dir/" == "$base/"* ]]; then
         if [[ -r "$home/lib/catalina.jar" ]] && command -v unzip >/dev/null 2>&1; then
+            if type command_ran >/dev/null 2>&1; then command_ran "unzip -p $home/lib/catalina.jar org/apache/catalina/util/ServerInfo.properties"; fi
             info="$(unzip -p "$home/lib/catalina.jar" org/apache/catalina/util/ServerInfo.properties 2>/dev/null |
                 grep -E '^server\.info=')" || info=""
         fi
         if [[ -z "$info" && -f "$home/RELEASE-NOTES" && -r "$home/RELEASE-NOTES" ]]; then
+            if type command_ran >/dev/null 2>&1; then command_ran "grep -m1 -E 'Apache Tomcat Version [0-9]+' $home/RELEASE-NOTES"; fi
             info="$(grep -m1 -E 'Apache Tomcat Version [0-9]+' "$home/RELEASE-NOTES" 2>/dev/null)" || info=""
         fi
     fi
@@ -29,6 +31,7 @@ tomcat_app_names() {
     local root entry name names="" count=0 unread=0
     for root in "$@"; do
         [[ -d "$root" && -r "$root" && -x "$root" ]] || { unread=1; continue; }
+        ! type command_ran >/dev/null 2>&1 || command_ran "디렉터리 목록: $root"
         for entry in "$root"/*; do
             [[ -d "$entry" || ( -f "$entry" && "$entry" == *.war ) ]] || continue
             name="${entry##*/}"; name="${name%.war}"; name="${name//[^[:alnum:]._#-]/?}"
@@ -52,6 +55,7 @@ inspect_tomcat_web_descriptors() (
         case "$mode" in
             links|contexts|ldap) [[ "${facts%%$'\n'*}" =~ ^ROOT$'\t'(Server|Context)$'\t'$ ]] || { failed=$((failed+1)); continue; } ;;
             datasources) [[ "${facts%%$'\n'*}" =~ ^ROOT$'\t'(Server|Context|web-app|web-fragment)($|$'\t') ]] || { failed=$((failed+1)); continue; }
+                if type command_ran >/dev/null 2>&1; then command_ran "stat -c %a $file"; fi
                 permissions=$(stat -c %a -- "$file" 2>/dev/null || stat -f %Lp "$file" 2>/dev/null) || { failed=$((failed+1)); continue; }
                 [[ "$permissions" =~ ^[0-7]{3,4}$ ]] || { failed=$((failed+1)); continue; }
                 printf 'PERM\t%d\n' "$((8#$permissions & 077))" >> "$tmp" ;;
@@ -249,6 +253,7 @@ tomcat_save_xml_result() {
 # Existence checks only: what else is served that the reviewed evidence does not cover.
 tomcat_running_present() {
     local processes
+    if type command_ran >/dev/null 2>&1; then command_ran "ps -e -ww -o args="; fi
     processes="$(LC_ALL=C ps -e -ww -o args= 2>/dev/null)" || return 0
     grep -q 'org\.apache\.catalina\.startup\.Bootstrap' <<< "$processes"
 }
@@ -314,6 +319,7 @@ tomcat_deployed_apps() (
     [[ -n "$root" && -d "$root" && -r "$root" && -x "$root" ]] || return 1
     shopt -s nullglob dotglob
     {
+        ! type command_ran >/dev/null 2>&1 || command_ran "디렉터리 목록: $root"
         for entry in "$root"/*; do
             [[ -d "$entry" || "$entry" == *.war ]] || continue
             name="${entry##*/}"; name="${name%.war}"
@@ -344,6 +350,7 @@ tomcat_juli_directories() {
         return
     fi
     [[ -f "$file" && -r "$file" ]] || return 1
+    if type command_ran >/dev/null 2>&1; then command_ran "awk (FileHandler.directory) $file"; fi
     awk '
         { line=pending $0; pending="" }
         line ~ /^[[:space:]]*[#!]/ { next }

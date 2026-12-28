@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 
 ITEM_ID="WEB-25"
 ITEM_NAME="주기적 보안 패치 및 벤더 권고 사항 적용"
@@ -34,6 +35,7 @@ home="${CATALINA_HOME:-}"
 evidence=""
 summary="Tomcat 설치 위치와 실제 실행 버전 및 정기 패치 이력을 확인하세요."
 if [[ "$home" == /* && -f "${home%/}/bin/catalina.sh" && -x "${home%/}/bin/catalina.sh" ]] &&
+    command_ran "${home%/}/bin/catalina.sh version" &&
     output="$("${home%/}/bin/catalina.sh" version 2>/dev/null)" &&
     [[ "$output" =~ Server[[:blank:]]+number:[[:blank:]]+([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?) ]]; then
     evidence="설치본 버전 ${BASH_REMATCH[1]}"
@@ -41,7 +43,7 @@ if [[ "$home" == /* && -f "${home%/}/bin/catalina.sh" && -x "${home%/}/bin/catal
 fi
 
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-    "CATALINA_HOME/bin/catalina.sh version" "$GUIDELINE_PURPOSE" \
+    "$(command_report 'CATALINA_HOME 확인 불가')" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
     "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

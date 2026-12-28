@@ -5,6 +5,7 @@ tomcat_standard_context() {
     local file="$1" status=0
     [[ -f "$file" && -r "$file" && ! -L "$file" ]] || return 1
     # A reference even inside a comment leaves this static inventory conservative.
+    ! type command_ran >/dev/null 2>&1 || command_ran "grep -Eiq (정적 배포 범위를 벗어나는 선언) $file"
     LC_ALL=C grep -Eiq 'altDDName|docBase|legacyAppBase|PreResources|JarResources|PostResources|VirtualWebappLoader|externalRepositories|<!DOCTYPE|<!ENTITY' "$file" || status=$?
     [[ "$status" == 1 ]]
 }

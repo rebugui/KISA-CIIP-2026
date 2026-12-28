@@ -25,6 +25,7 @@ web_local_request() {
     if [[ "$method" == HEAD ]]; then flags+=(--head); else flags+=(-X "$method"); fi
     # Connection metadata only. Certificate authenticity is assessed separately.
     if [[ "$scheme" == https ]]; then flags+=(--insecure); fi
+    ! type command_ran >/dev/null 2>&1 || command_ran "curl -q --silent --globoff --noproxy '*' --max-time 5 --max-filesize 8388608 --http1.1 --connect-to ${host}:${port}:${loopback}:${port} ${flags[*]} --dump-header - --output /dev/null -- ${scheme}://${host}:${port}${path}"
     curl -q --silent --globoff --noproxy '*' --max-time 5 --max-filesize 8388608 \
         --http1.1 --connect-to "${host}:${port}:${loopback}:${port}" \
         "${flags[@]}" --dump-header - --output /dev/null -- "${scheme}://${host}:${port}${path}"
@@ -178,6 +179,7 @@ web_limits() {
 
 web_snapshot() {
     [[ -f "$1" && ! -L "$1" && -r "$1" ]] || return 1
+    ! type command_ran >/dev/null 2>&1 || command_ran "파일 증적 읽기(HTTP 요청 미실행): head -c 8388609 < $1"
     head -c 8388609 < "$1" > "$2" && (( $(wc -c < "$2") <= 8388608 ))
 }
 

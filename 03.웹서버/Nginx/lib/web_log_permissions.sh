@@ -97,6 +97,7 @@ diagnose_web_log_permissions() {
     local owner_unknown=0 group_unknown=0 acl_unknown=0 metadata_errors=0
     local files=0 directories=0 unsafe=0 parent_unsafe=0 incomplete=0
     local group_write_unknown=0 members gid
+    ! type command_log_start >/dev/null 2>&1 || command_log_start
     local parent_paths=""
     case "$variable" in
         CIIP_JEUS_LOG_DIR|CIIP_WEBTOB_LOG_DIR)
@@ -130,7 +131,9 @@ diagnose_web_log_permissions() {
         initial_files=$files
         scan_status=1
         if [[ "$requested" != "$directory" ]]; then incomplete=1; fi
+        ! type command_ran >/dev/null 2>&1 || command_ran "ls -ld, stat (상위 디렉터리) $directory"
         inspect_web_log_ancestors "$directory"
+        ! type command_ran >/dev/null 2>&1 || command_ran "find $directory -print0; stat, ls -ld (하위 항목의 권한·소유자·ACL)"
         while IFS= read -r -d '' entry; do
             if [[ -z "$entry" ]]; then
                 IFS= read -r -d '' scan_status || scan_status=1
@@ -209,7 +212,7 @@ diagnose_web_log_permissions() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "find and stat (configured log directories)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$(command_report '점검할 로그 디렉터리 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
