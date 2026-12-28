@@ -37,6 +37,7 @@ unix_file_has_standard_access() {
 
 read_unix_file_metadata() {
     local file="$1" metadata mask uid links rest index flags=0
+    command_ran "파일 존재 확인: $file"
     [[ -f "$file" ]] && metadata=$(command_ran "ls -ldnL $file"; LC_ALL=C ls -ldnL "$file" 2>/dev/null) || return 1
     read -r mask links uid rest <<< "$metadata"
     [[ "$mask" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-] && "$uid" =~ ^[0-9]+$ ]] || return 1

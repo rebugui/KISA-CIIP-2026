@@ -62,7 +62,7 @@ diagnose() {
     # 2) Check /etc/passwd fields (Solaris: field 2 should be 'x')
     local passwd_readable=true
     [ -r "$passwd_file" ] || passwd_readable=false
-    command_ran "파일 읽기: $passwd_file"
+    [ "$passwd_readable" = false ] || command_ran "파일 읽기: $passwd_file"
     [ "$passwd_readable" = false ] || while IFS=: read -r username password uid uid_number gid gecos home shell || [[ -n "$username$password" ]]; do
         case "$username" in ''|\#*|+*|-*) continue ;; esac
         if [ "$password" != "x" ]; then

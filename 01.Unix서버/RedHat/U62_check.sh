@@ -175,7 +175,6 @@ audit_linux_inet_services() {
         ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '!(tcp_only && $1 ~ /^udp/) && $5 ~ (":(" ports ")$") { n++ } END { print n+0 }' <<< "$listeners")"
     elif [[ -r /proc/net/tcp && -r /proc/net/udp ]]; then
         local -a tables=(/proc/net/tcp /proc/net/udp)
-        command_ran "/proc/net/tcp6 /proc/net/udp6 읽기"
         for file in /proc/net/tcp6 /proc/net/udp6; do
             [[ ! -r "$file" ]] || tables+=("$file")
         done

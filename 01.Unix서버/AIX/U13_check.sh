@@ -57,6 +57,7 @@ diagnose() {
     local pwd_attribute=""
 
     # 1) /etc/security/user 확인 (AIX 사용자 보안 설정)
+    command_ran "파일 존재 확인: /etc/security/user /etc/security/passwd"
     if [ -f /etc/security/user ]; then
         # password_algorithm 확인 (AIX 6.1+)
         pwd_algorithm=$(command_ran "grep ^password_algorithm /etc/security/user"; grep "^password_algorithm" /etc/security/user 2>/dev/null | grep -v "^#" | head -1 | awk '{print $3}' || true)

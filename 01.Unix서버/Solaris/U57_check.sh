@@ -89,6 +89,7 @@ audit_unix_ftp_root() {
     command_executed="ftpusers, vsftpd 사용자 목록·PAM, ProFTPD RootLogin 설정 읽기 전용 조회"
     command_result=""
 
+    command_ran "파일 존재 확인: $etc 아래 ftpusers·vsftpd·proftpd 설정"
     for file in "$etc/ftpusers" "$etc/ftpd/ftpusers" "$etc/inet/ftpusers"                 "$etc/ftpdusers" "$etc/vsftpd.ftpusers" "$etc/vsftpd/ftpusers"                 "$etc/pure-ftpd/ftpusers" "$etc/proftpd/ftpusers"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if count=$(read_unix_ftp_root_count "$file" ftpusers); then

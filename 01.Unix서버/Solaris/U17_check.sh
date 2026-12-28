@@ -33,6 +33,7 @@ audit_unix_startup_permissions() {
     command_executed="시작 경로 find -xdev 및 대상의 ls $ls_flags"
     command_result=""
 
+    command_ran "시작 경로 존재 확인: $*"
     for path in "$@"; do
         if [[ -d "$path" ]]; then
             roots+=("${path%/}/.")

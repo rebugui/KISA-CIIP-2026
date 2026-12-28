@@ -63,7 +63,7 @@ diagnose() {
     local process_file process_name process_state process_seen=false process_unknown=false dispatcher=false
     local proc_scope="현재 PID 네임스페이스" socket_note="" uncertain=false
     if [[ $EUID != 0 ]] && { [[ ! -r /proc/mounts ]] ||
-        { command_ran "awk (hidepid) /proc/mounts"; true; } && awk '$2=="/proc" && $4 ~ /(^|,)hidepid=([12]|4|noaccess|invisible|ptraceable)(,|$)/ {hidden=1} END {exit !hidden}' /proc/mounts; }; then
+        { command_ran "awk (hidepid) /proc/mounts"; awk '$2=="/proc" && $4 ~ /(^|,)hidepid=([12]|4|noaccess|invisible|ptraceable)(,|$)/ {hidden=1} END {exit !hidden}' /proc/mounts; }; }; then
         process_unknown=true
     fi
     if command -v systemctl >/dev/null &&

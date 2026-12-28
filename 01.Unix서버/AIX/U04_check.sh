@@ -75,7 +75,7 @@ diagnose() {
             esac
         fi
     done < "$passwd_file"
-    command_ran "파일 읽기: $passwd_file"
+    [ ! -r "$passwd_file" ] || command_ran "파일 읽기: $passwd_file"
 
     # --- 명령어 실행 및 원본 출력 캡처 ---
     # 실제 ls -l 명령 실행 결과 캡처

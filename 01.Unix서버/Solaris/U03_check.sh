@@ -92,6 +92,7 @@ diagnose() {
             usable=false
         fi
     elif [[ "$usable" == true ]]; then
+        command_ran "파일 존재 확인: $login $policy"
         if [[ ! -f "$login" || ! -r "$login" ]] || ! retries=$(read_login_setting "$login" RETRIES); then
             usable=false
         else

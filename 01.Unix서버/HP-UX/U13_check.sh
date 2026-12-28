@@ -76,7 +76,6 @@ diagnose() {
             # HP-UX PAM에서 pam_unix.so 알고리즘 확인
             # SHA512 확인 (우선)
             command_ran "grep -q ^[^#]*pam_unix.so[^#]*sha512 $pam_file"
-            command_ran "grep -q pam_unix.so (sha512·sha256·yescrypt) $pam_file"
             if grep -q "^[^#]*pam_unix.so[^#]*sha512" "$pam_file" 2>/dev/null; then
                 pam_algorithm="sha512"
                 is_secure=true
@@ -87,7 +86,7 @@ diagnose() {
                 fi
                 break
             # SHA256 확인 (최소 허용)
-            elif grep -q "^[^#]*pam_unix.so[^#]*sha256" "$pam_file" 2>/dev/null; then
+            elif { command_ran "grep -q ^[^#]*pam_unix.so[^#]*sha256 $pam_file"; grep -q "^[^#]*pam_unix.so[^#]*sha256" "$pam_file" 2>/dev/null; }; then
                 pam_algorithm="sha256"
                 is_secure=true
                 if [ -n "$details" ]; then
@@ -97,7 +96,7 @@ diagnose() {
                 fi
                 break
             # yescrypt 확인 (더 강력함)
-            elif grep -q "^[^#]*pam_unix.so[^#]*yescrypt" "$pam_file" 2>/dev/null; then
+            elif { command_ran "grep -q ^[^#]*pam_unix.so[^#]*yescrypt $pam_file"; grep -q "^[^#]*pam_unix.so[^#]*yescrypt" "$pam_file" 2>/dev/null; }; then
                 pam_algorithm="yescrypt"
                 is_secure=true
                 if [ -n "$details" ]; then

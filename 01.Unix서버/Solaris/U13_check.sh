@@ -44,6 +44,7 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="기본 비밀번호 암호화 알고리즘 및 허용 목록을 확인하세요."
 
+    command_ran "명령 존재 확인: svcs"
     if [[ -z "${CIIP_SOLARIS_CRYPT_POLICY_FILE:-}" ]] && command -v svcs >/dev/null 2>&1; then
         state=$(command_ran "svcs -H -o state $service"; svcs -H -o state "$service" 2>/dev/null || true)
     fi
@@ -63,7 +64,7 @@ diagnose() {
             default=$(command_ran "svcprop -p password/crypt/default $service"; svcprop -p password/crypt/default "$service" 2>/dev/null || true)
             allowed=$(command_ran "svcprop -p password/crypt/algorithms_allow $service"; svcprop -p password/crypt/algorithms_allow "$service" 2>/dev/null || true)
         fi
-    elif [[ -f "$policy" && -r "$policy" ]] &&
+    elif { command_ran "파일 존재 확인: $policy"; true; } && [[ -f "$policy" && -r "$policy" ]] &&
         settings=$(command_ran "awk $policy"; LC_ALL=C awk '
             /^[[:blank:]]*CRYPT_(DEFAULT|ALGORITHMS_ALLOW)[[:blank:]]*=/ {
                 key=$0

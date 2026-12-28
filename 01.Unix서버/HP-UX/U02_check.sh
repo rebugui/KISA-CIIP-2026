@@ -70,12 +70,11 @@ diagnose() {
     if [ -f "$pam_file" ]; then
         # HP-UX는 pam_unix.so 또는 pam_hpsec.so 확인
         command_ran "grep -q pam_unix.so $pam_file"
-        command_ran "grep -q pam_unix.so|pam_hpsec.so $pam_file"
         if grep -q "pam_unix.so" "$pam_file"; then
             pam_module="pam_unix.so"
             found_pam_module=true
             active_pam_file="$pam_file"
-        elif grep -q "pam_hpsec.so" "$pam_file"; then
+        elif { command_ran "grep -q pam_hpsec.so $pam_file"; grep -q "pam_hpsec.so" "$pam_file"; }; then
             pam_module="pam_hpsec.so"
             found_pam_module=true
             active_pam_file="$pam_file"

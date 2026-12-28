@@ -67,7 +67,7 @@ diagnose() {
     local passwd_file="/etc/passwd"
     local passwd_readable=true
     [ -r "$passwd_file" ] || passwd_readable=false
-    command_ran "파일 읽기: $passwd_file"
+    [ "$passwd_readable" = false ] || command_ran "파일 읽기: $passwd_file"
     [ "$passwd_readable" = false ] || while IFS=: read -r username password uid uid_number gid gecos home shell || [[ -n "$username$password" ]]; do
         # In Trusted Mode, password is '*'
         # In Shadow Mode, password is 'x' (usually)

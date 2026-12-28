@@ -31,6 +31,7 @@ audit_unix_mail_relay() {
     command_executed="Postfix 기본 설정과 서비스별 재정의, Exim 수신자 ACL, Sendmail 접근 맵 선언 조회"
     command_result=""
 
+    command_ran "명령 존재 확인: postconf exim4 exim"
     if command -v postconf >/dev/null 2>&1; then
         for setting in smtpd_relay_restrictions smtpd_recipient_restrictions; do
             if result=$(command_ran "postconf -h $setting"; LC_ALL=C postconf -h "$setting" 2>/dev/null | awk '
@@ -65,6 +66,7 @@ audit_unix_mail_relay() {
         command_result+="Exim SMTP 수신자 ACL ${result}"$'\n'
     fi
 
+    command_ran "파일 존재 확인: $etc/mail/sendmail.cf $etc/sendmail.cf"
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '

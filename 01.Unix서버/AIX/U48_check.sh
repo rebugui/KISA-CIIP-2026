@@ -29,6 +29,7 @@ audit_unix_smtp_commands() {
     command_executed="Postfix VRFY 기본값과 서비스별 재정의, Exim 명령 ACL, Sendmail PrivacyOptions 조회"
     command_result=""
 
+    command_ran "명령 존재 확인: postconf exim4 exim"
     if command -v postconf >/dev/null 2>&1; then
         if result=$(command_ran "postconf -h disable_vrfy_command"; LC_ALL=C postconf -h disable_vrfy_command 2>/dev/null) &&
            [[ "$result" == yes || "$result" == no ]]; then
@@ -59,6 +60,7 @@ audit_unix_smtp_commands() {
         done
     fi
 
+    command_ran "파일 존재 확인: $etc/mail/sendmail.cf $etc/sendmail.cf"
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && result=$(read_sendmail_privacy_policy "$file" smtp) && [[ "$result" != unknown ]]; then

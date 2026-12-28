@@ -35,6 +35,7 @@ audit_unix_snmp_versions() {
     if [[ "$platform" == Solaris ]]; then
         net_configs+=("$etc/sma/snmp/snmpd.conf" "$etc/net-snmp/snmp/snmpd.conf")
     fi
+    command_ran "파일 존재 확인: ${net_configs[*]}"
     for file in "${net_configs[@]}"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && counts=$(query_snmp_access_counts "$file") && [[ "$counts" =~ $count_pattern ]]; then

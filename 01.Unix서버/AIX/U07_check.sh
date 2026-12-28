@@ -51,7 +51,7 @@ diagnose() {
     # AIX last는 GNU -s 상대일자를 지원하지 않는다. 보존된 기록의 한정 범위를 수집한다.
     local recent_login_accounts="" last_output="" last_state=missing last_counts="" last_records=0
     if command -v last >/dev/null 2>&1; then
-        if last_output=$(command_ran "ciip_bounded_check 10 last -X -n 1000"; LC_ALL=C ciip_bounded_check 10 last -X -n 1000 2>/dev/null); then
+        if last_output=$(command_ran "last -X -n 1000"; LC_ALL=C ciip_bounded_check 10 last -X -n 1000 2>/dev/null); then
             last_counts=$(awk '
                 NF == 0 || $1 ~ /^(reboot|shutdown|wtmp|date)$/ || $1 ~ /\/wtmp$/ { next }
                 $1 == "USER" && $2 ~ /^(TTY|LINE)$/ { next }

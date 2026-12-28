@@ -45,6 +45,7 @@ diagnose() {
     local inspection_summary="실행 중인 FTP 서비스의 접속 배너에서 제품명·버전·시스템 정보가 노출되는지 확인하세요."
     local command_result="" command_executed="FTP 기본 설정의 배너 관련 지시자 조회"
     local file counts
+    command_ran "파일 존재 확인: /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd/proftpd.conf"
     for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$file" ]] || continue
         if counts="$(command_ran "awk $file"; awk -F= '

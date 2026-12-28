@@ -19,8 +19,6 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
-command_log_start
-command_log_start
 
 ITEM_ID="U-12"
 ITEM_NAME="세션 종료 시간 설정"
@@ -46,7 +44,7 @@ diagnose() {
     local status="수동진단"
     local inspection_summary="세션 종료 시간 설정을 자동으로 확인하지 못했습니다. 자동 종료가 활성화되어 있고 실제 세션에 적용되는지 확인하세요. sh·ksh·bash는 /etc/profile의 TMOUT이 1초 이상 600초 이하이고 export되었는지, csh는 /etc/csh.cshrc 또는 /etc/csh.login의 autologout이 1분 이상 10분 이하인지 확인하세요. 값이 0이거나 설정되지 않으면 자동 종료가 비활성화된 상태입니다. 사용자별 설정이 값을 바꾸거나 해제하는지도 확인하세요."
     local command_result="자동으로 확인한 세션 종료 시간 설정 없음"
-    local command_executed="자동 조회 없음"
+    local command_executed="실행 없음: 이 점검은 자동 조회를 하지 않음 (세션 종료 시간 설정은 담당자 확인)"
 
     # echo ""
     # echo "진단 결과: ${status}"

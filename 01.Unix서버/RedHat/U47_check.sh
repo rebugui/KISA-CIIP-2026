@@ -38,6 +38,7 @@ diagnose() {
     local inspection_summary="실제 SMTP 데몬에서 허용된 발신 네트워크·인증·수신자 정책과 릴레이 거부 동작을 확인하세요."
     local command_result="" command_executed="Postfix 릴레이 제한, Exim 수신자 ACL과 Sendmail 접근 맵 참조 조회"
     local settings setting count file
+    command_ran "명령 존재 확인: postconf exim4 exim"
     if command -v postconf >/dev/null 2>&1; then
         if settings="$(command_ran "postconf -h smtpd_relay_restrictions smtpd_recipient_restrictions"; postconf -h smtpd_relay_restrictions smtpd_recipient_restrictions 2>/dev/null)"; then
             count="$(awk '{ gsub(/,/, " "); for(i=1;i<=NF;i++) if ($i ~ /^(reject|defer)_unauth_destination$/) n++ } END {print n+0}' <<< "$settings")"
@@ -59,6 +60,7 @@ diagnose() {
             command_result+="Exim SMTP 수신자 ACL 조회 불가"$'\n'
         fi
     fi
+    command_ran "파일 존재 확인: /etc/mail/sendmail.cf /etc/sendmail.cf"
     for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
         [[ -f "$file" ]] || continue
         if count="$(command_ran "awk $file"; awk '/^[[:space:]]*Kaccess[[:space:]]/ {n++} END {print n+0}' "$file" 2>/dev/null)"; then

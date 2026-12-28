@@ -44,6 +44,7 @@ diagnose() {
     local result="MANUAL" status="수동진단"
     local summary="비밀번호 정책의 값과 현재 적용되는 설정을 확인하세요."
 
+    command_ran "명령 존재 확인: svcs"
     if [[ -z "${CIIP_SOLARIS_PASSWORD_DEFAULTS_FILE:-}" ]] && command -v svcs >/dev/null 2>&1; then
         state=$(command_ran "svcs -H -o state $service"; svcs -H -o state "$service" 2>/dev/null || true)
         if [[ "$state" == online ]]; then
@@ -71,6 +72,7 @@ diagnose() {
             settings+="$key=$value"$'\n'
         done
     elif [[ "$usable" == true ]]; then
+        command_ran "파일 존재 확인: $policy"
         if [[ ! -f "$policy" || ! -r "$policy" ]] || ! settings=$(command_ran "cat $policy"; cat "$policy"); then
             usable=false
         fi

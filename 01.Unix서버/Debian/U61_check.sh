@@ -37,6 +37,7 @@ audit_unix_snmp_acl() {
         Solaris) net_files+=("$etc/sma/snmp/snmpd.conf" "$etc/net-snmp/snmp/snmpd.conf") ;;
     esac
 
+    command_ran "파일 존재 확인: ${net_files[*]}"
     for file in "${net_files[@]}"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && counts=$(query_snmp_access_counts "$file" acl) &&

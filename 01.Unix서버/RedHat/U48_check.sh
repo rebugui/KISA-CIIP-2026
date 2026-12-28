@@ -36,6 +36,7 @@ diagnose() {
     local inspection_summary="실행 중인 SMTP 데몬에서 EXPN과 VRFY가 제한되는지 확인하세요."
     local command_result="" command_executed="Postfix VRFY 옵션, Exim SMTP 명령 ACL, Sendmail PrivacyOptions 조회"
     local setting option file
+    command_ran "명령 존재 확인: postconf exim4 exim"
     if command -v postconf >/dev/null 2>&1; then
         if setting="$(command_ran "postconf -h disable_vrfy_command"; postconf -h disable_vrfy_command 2>/dev/null)" &&
            [[ "$setting" == yes || "$setting" == no ]]; then
@@ -59,6 +60,7 @@ diagnose() {
             fi
         done
     fi
+    command_ran "파일 존재 확인: /etc/mail/sendmail.cf /etc/sendmail.cf"
     for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
         [[ -f "$file" ]] || continue
         if setting="$(command_ran "awk $file"; awk '

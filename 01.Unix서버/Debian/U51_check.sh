@@ -54,6 +54,7 @@ diagnose() {
             command_result="CIIP_BIND_CONFIG에 읽을 수 있는 절대 파일 경로를 지정하세요."
         fi
     fi
+    command_ran "파일 존재 확인: ${candidates[*]}"
     for file in "${candidates[@]}"; do
         [[ -f "$file" ]] || continue
         if config="$(command_ran "timeout 10 named-checkconf -p -x $file"; timeout 10 named-checkconf -p -x "$file" 2>/dev/null)"; then

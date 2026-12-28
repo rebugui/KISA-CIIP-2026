@@ -36,6 +36,7 @@ diagnose() {
     local inspection_summary="실행 중인 FTP 데몬이 root 차단 목록을 실제로 사용하는지 확인하세요."
     local command_result="" command_executed="기본 ftpusers 파일의 활성 root 항목, vsftpd PAM 차단 규칙과 사용자 거부 목록 조회"
     local file count observed=0
+    command_ran "파일 존재 확인: /etc 아래 ftpusers·vsftpd·proftpd 설정"
     for file in /etc/ftpusers /etc/vsftpd/ftpusers /etc/pure-ftpd/ftpusers /etc/proftpd/ftpusers; do
         [[ -e "$file" || -L "$file" ]] || continue
         observed=$((observed + 1))

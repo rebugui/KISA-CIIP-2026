@@ -51,7 +51,7 @@ diagnose() {
     # HP-UX last의 행 제한은 -number 형식이다. 보존된 기록의 한정 범위만 수집한다.
     local recent_login_accounts="" last_output="" last_state=missing last_counts="" last_records=0
     if command -v last >/dev/null 2>&1; then
-        if last_output=$(command_ran "ciip_bounded_check 10 last -1000"; LC_ALL=C ciip_bounded_check 10 last -1000 2>/dev/null); then
+        if last_output=$(command_ran "last -1000"; LC_ALL=C ciip_bounded_check 10 last -1000 2>/dev/null); then
             last_counts=$(awk '
                 NF == 0 || $1 ~ /^(reboot|shutdown|wtmp|wtmps|date)$/ || $1 ~ /\/wtmps?$/ { next }
                 $1 == "USER" && $2 ~ /^(TTY|LINE)$/ { next }

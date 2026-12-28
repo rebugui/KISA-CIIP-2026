@@ -77,6 +77,7 @@ diagnose() {
     local review_needed=""
 
     # 1) /etc/security/user 파일 확인 및 원본 출력 캡처
+    command_ran "파일 존재 확인: $user_file"
     if [ -f "$user_file" ]; then
         # loginretries 설정 추출 (default 및 사용자별 설정)
         # AIX에서 loginretries는 기본값과 사용자별 설정으로 구분됨
