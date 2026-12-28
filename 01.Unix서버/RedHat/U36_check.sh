@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_linux_inet_services() {
     local names="$1" port_pattern="$2" daemon_pattern="$3"
@@ -31,8 +32,9 @@ audit_linux_inet_services() {
     local enabled=0 unresolved=0
     local inetd_enabled=0 inetd_numeric=0 xinetd_scope=0
 
+    command_ran "파일 존재 확인: /etc/inetd.conf /etc/xinetd.conf /etc/xinetd.d"
     if [[ -e /etc/inetd.conf || -L /etc/inetd.conf ]]; then
-        if [[ -f /etc/inetd.conf ]] && config="$(awk -v names="$names" -v ports="$port_pattern" -v daemons="$daemon_pattern" '
+        if [[ -f /etc/inetd.conf ]] && config="$(command_ran "awk (대상 서비스 행) /etc/inetd.conf"; awk -v names="$names" -v ports="$port_pattern" -v daemons="$daemon_pattern" '
             /^[[:space:]]*#/ { next }
             {
                 service = $1
@@ -57,7 +59,7 @@ audit_linux_inet_services() {
         fi
     fi
     if [[ -e /etc/xinetd.conf || -L /etc/xinetd.conf ]]; then
-        if [[ ! -f /etc/xinetd.conf ]] || ! xinetd_scope="$(awk -v names="$names" -v standard="/etc/xinetd.d" '
+        if [[ ! -f /etc/xinetd.conf ]] || ! xinetd_scope="$(command_ran "awk (include·service 행) /etc/xinetd.conf"; awk -v names="$names" -v standard="/etc/xinetd.d" '
             { sub(/#.*/, "") }
             $1 == "include" { n++ }
             $1 == "includedir" {
@@ -76,7 +78,7 @@ audit_linux_inet_services() {
     fi
     local xinetd_disabled=" " xinetd_no=0 xinetd_running=0 tcp_only=0
     if [[ -f /etc/xinetd.conf ]]; then
-        xinetd_disabled=" $(awk '
+        xinetd_disabled=" $(command_ran "awk (defaults disabled) /etc/xinetd.conf"; awk '
             { sub(/#.*/, "") }
             $1 == "defaults" { defaults=1 }
             defaults && $1 == "disabled" && ($2 == "=" || $2 == "+=") { for (i=3; i<=NF; i++) printf "%s ", $i }
@@ -97,7 +99,7 @@ audit_linux_inet_services() {
         for file in /etc/xinetd.d/*; do
             [[ -e "$file" || -L "$file" ]] || continue
             case "${file##*/}" in *.*|*~) continue ;; esac
-            if [[ -f "$file" ]] && config="$(awk -v names="$names" -v base="${file##*/}" -v services="${services[*]}" '
+            if [[ -f "$file" ]] && config="$(command_ran "awk (service·disable 행) /etc/xinetd.d/*"; awk -v names="$names" -v base="${file##*/}" -v services="${services[*]}" '
                 BEGIN { n=split(services, list, " "); for (i=1; i<=n; i++) listed[list[i]]=1 }
                 function wanted(name) { return name ~ ("^(" names ")$") || (name in listed) }
                 function close_block() {
@@ -141,6 +143,7 @@ audit_linux_inet_services() {
     fi
     for service in "${services[@]}"; do
         local state_rc=0
+        command_ran "systemctl is-active $service.service $service.socket"
         systemctl is-active --quiet "$service.service" "$service.socket" 2>/dev/null || state_rc=$?
         case "$state_rc" in
             0) enabled=$((enabled + 1)) ;;
@@ -151,6 +154,7 @@ audit_linux_inet_services() {
 
     local process_file process_name
     if [[ -n "$daemon_pattern" && -r /proc/self/comm ]]; then
+        command_ran "/proc/*/comm 읽기"
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null && [[ "$process_name" =~ $daemon_pattern ]]; then
                 enabled=$((enabled + 1))
@@ -159,6 +163,7 @@ audit_linux_inet_services() {
     fi
 
     if (( xinetd_no > 0 )) && [[ -r /proc/self/comm ]]; then
+        command_ran "/proc/*/comm 읽기"
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null && [[ "$process_name" == xinetd ]]; then
                 xinetd_running=1
@@ -167,14 +172,14 @@ audit_linux_inet_services() {
     fi
 
     local ports=0
-    if listeners="$(ss -H -tuln 2>/dev/null)"; then
+    if listeners="$(command_ran "ss -H -tuln"; ss -H -tuln 2>/dev/null)"; then
         ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '!(tcp_only && $1 ~ /^udp/) && $5 ~ (":(" ports ")$") { n++ } END { print n+0 }' <<< "$listeners")"
     elif [[ -r /proc/net/tcp && -r /proc/net/udp ]]; then
         local -a tables=(/proc/net/tcp /proc/net/udp)
         for file in /proc/net/tcp6 /proc/net/udp6; do
             [[ ! -r "$file" ]] || tables+=("$file")
         done
-        if ! ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '
+        if ! ports="$(command_ran "awk (수신 포트) ${tables[*]}"; awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '
             function hex_to_dec(value,    i, digit, sum) {
                 value=toupper(value)
                 for (i=1; i<=length(value); i++) {
@@ -251,9 +256,11 @@ diagnose() {
     # 가이드 참고의 r-command에는 rsync가 포함된다.
     if [[ "$diagnosis_result" == GOOD ]]; then
         local rsync_active=0 rsync_file
+        command_ran "systemctl is-active rsync.service rsyncd.service rsyncd.socket"
         systemctl is-active --quiet rsync.service rsyncd.service rsyncd.socket 2>/dev/null && rsync_active=1
         for rsync_file in /etc/xinetd.d/* /etc/inetd.conf; do
             [[ -f "$rsync_file" && -r "$rsync_file" ]] || continue
+            command_ran "awk (rsync 설정) $rsync_file"
             if awk '
                 { sub(/#.*/, "") }
                 $1 == "service" { current=$2; next }
