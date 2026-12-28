@@ -37,15 +37,17 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check effective LSAAnonymousNameLookup policy
 $tempFile = $null
-$commandExecuted = "secedit /export (LSAAnonymousNameLookup 확인)"
+$commandExecuted = '실행 없음: 정책 내보내기 전 중단'
 try {
     $tempFile = Join-Path $env:TEMP ("ciip-w12-" + [guid]::NewGuid() + ".inf")
+    $commandExecuted = "secedit /export /cfg '$tempFile'"
     secedit /export /cfg $tempFile 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "보안 정책 내보내기에 실패했습니다 (종료 코드 $LASTEXITCODE)." }
     if (-not (Test-Path -LiteralPath $tempFile -PathType Leaf)) { throw '내보낸 정책 파일이 없습니다.' }
 
     $section = ''
     $values = @()
+    $commandExecuted += "; Get-Content -LiteralPath '$tempFile' ([System Access] LSAAnonymousNameLookup)"
     foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
         if ($line -match '^\s*\[([^\]]+)\]\s*$') {
             $section = $Matches[1]

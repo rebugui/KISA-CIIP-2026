@@ -37,17 +37,22 @@ if (-not (Test-RunallMode)) {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '실제 원격 로그온 권한, 관리자 분리 및 계정별 업무 필요성을 확인하십시오.'
-$commandExecuted = 'Get-LocalGroupMember (S-1-5-32-555); secedit /export /areas USER_RIGHTS'
+$commandExecuted = '실행 없음: 그룹 조회 전 중단'
 $policy = Join-Path ([IO.Path]::GetTempPath()) (([guid]::NewGuid().ToString('N')) + '.inf')
 try {
+    $commandExecuted = "Get-LocalGroup -SID 'S-1-5-32-555'"
     $group = Get-LocalGroup -SID 'S-1-5-32-555' -ErrorAction Stop
+    $commandExecuted += "; Get-LocalGroupMember -Group '$($group.Name)'"
     $members = @(Get-LocalGroupMember -Group $group -ErrorAction Stop)
+    $commandExecuted += '; Get-CimInstance Win32_ComputerSystem'
     $computer = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
     if ($null -eq $computer.PartOfDomain) { throw 'Cannot determine policy scope' }
     $scope = @()
     if ($computer.PartOfDomain) { $scope = @('/mergedpolicy') }
+    $commandExecuted += "; secedit.exe $((@('/export') + $scope) -join ' ') /cfg '$policy' /areas USER_RIGHTS /log '$policy.log' /quiet"
     & secedit.exe /export @scope /cfg $policy /areas USER_RIGHTS /log "$policy.log" /quiet | Out-Null
     if ($LASTEXITCODE -ne 0) { throw '원격 로그온 권한 정책 내보내기 실패' }
+    $commandExecuted += "; Get-Content -LiteralPath '$policy' (SeRemoteInteractiveLogonRight)"
     $line = @(Get-Content -LiteralPath $policy -ErrorAction Stop | Where-Object { $_ -match '^\s*SeRemoteInteractiveLogonRight\s*=' })
     if ($line.Count -ne 1) { throw '원격 로그온 허용 정책을 확인할 수 없습니다.' }
     $rights = @(($line[0] -split '=',2)[1] -split ',' | ForEach-Object { $_.Trim().TrimStart('*') } | Where-Object { $_ })
@@ -91,7 +96,7 @@ if ($rdpState -eq 'Stopped') {
     $summary = '원격 데스크톱 서비스(TermService)의 상태를 확정할 수 없습니다. 서비스 상태와 설정 점검 결과를 확인하세요.'
 }
 $commandOutput = "$commandOutput`n$rdpEvidence"
-$commandExecuted += '; Get-CimInstance Win32_Service (TermService)'
+$commandExecuted += '; Get-CimInstance -ClassName Win32_Service -Filter "Name=''TermService''"'
 
 # 2. lib를 통한 결과 저장
 $purpose = "비인가자의 원격 터미널 접속을 제한하기 위함"

@@ -35,7 +35,7 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Get-LocalUser (RID 501)'
+$commandExecuted = 'Get-LocalUser | Where-Object { [string]$_.SID -match ''^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-501$'' }'
 try {
     $accounts = @(Get-LocalUser -ErrorAction Stop | Where-Object {
         [string]$_.SID -match '^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-501$'

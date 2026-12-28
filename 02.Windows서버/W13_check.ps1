@@ -38,6 +38,7 @@ if (-not (Test-RunallMode)) {
 # 1. Check LimitBlankPasswordUse policy
 try {
     $path = "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa"
+    $commandExecuted = "Get-ItemProperty -Path '$path' (LimitBlankPasswordUse)"
     $value = $null
     try {
         $value = (Get-ItemProperty -Path $path -ErrorAction Stop).LimitBlankPasswordUse
@@ -64,13 +65,11 @@ try {
         $commandOutput = "LimitBlankPasswordUse = $value (Disabled)"
     }
 
-    $commandExecuted = "Get-ItemProperty -Path '$path'"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-ItemProperty -Path '$path'"
     $commandOutput = "진단 실패: $_"
 }
 

@@ -36,14 +36,17 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check local logon allowed users
 $tempFile = $null
+$commandExecuted = '실행 없음: 정책 내보내기 전 중단'
 try {
     $tempFile = Join-Path $env:TEMP ("ciip-w11-" + [guid]::NewGuid() + ".inf")
+    $commandExecuted = "secedit /export /cfg '$tempFile'"
     secedit /export /cfg $tempFile 2>&1 | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "보안 정책 내보내기에 실패했습니다 (종료 코드 $LASTEXITCODE)." }
     if (-not (Test-Path -LiteralPath $tempFile -PathType Leaf)) { throw '내보낸 정책 파일이 없습니다.' }
 
     $section = ''
     $values = @()
+    $commandExecuted += "; Get-Content -LiteralPath '$tempFile' ([Privilege Rights] SeInteractiveLogonRight)"
     foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
         if ($line -match '^\s*\[([^\]]+)\]\s*$') {
             $section = $Matches[1]
@@ -86,13 +89,11 @@ try {
         $commandOutput = "SeInteractiveLogonRight: $($allowedSIDs -join ', ')"
     }
 
-    $commandExecuted = "secedit /export (SeInteractiveLogonRight 확인)"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "로컬 로그온 허용 정책을 확인하지 못했습니다. 로컬 보안 정책의 사용자 권한 할당에서 설정을 직접 확인하세요. 사유: $($_.Exception.Message)"
     $status = "수동진단"
-    $commandExecuted = "secedit /export"
     $commandOutput = "진단 실패: $_"
 } finally {
     # 이번 실행에서 만든 임시 파일만 삭제한다.

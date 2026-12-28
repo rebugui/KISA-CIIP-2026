@@ -35,13 +35,15 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'secedit /export /areas SECURITYPOLICY'
+$commandExecuted = '실행 없음: 정책 내보내기 전 중단'
 $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("ciip-w09-" + [guid]::NewGuid() + ".inf")
 try {
+    $commandExecuted = "secedit /export /cfg '$tempFile' /areas SECURITYPOLICY /quiet"
     $null = & secedit /export /cfg $tempFile /areas SECURITYPOLICY /quiet
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
     $settings = @{}
     $inSystemAccess = $false
+    $commandExecuted += "; Get-Content -LiteralPath '$tempFile' ([System Access] PasswordComplexity, MinimumPasswordLength, MinimumPasswordAge, MaximumPasswordAge, PasswordHistorySize)"
     foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
         if ($line -match '^\s*\[([^\]]+)\]\s*$') {
             $inSystemAccess = $Matches[1] -eq 'System Access'

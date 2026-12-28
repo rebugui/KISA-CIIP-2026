@@ -38,6 +38,7 @@ if (-not (Test-RunallMode)) {
 # 1. Check EveryoneIncludesAnonymous policy
 try {
     $path = "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa"
+    $commandExecuted = "Get-ItemProperty -Path '$path' (EveryoneIncludesAnonymous)"
     $value = (Get-ItemProperty -Path $path -ErrorAction Stop).EveryoneIncludesAnonymous
 
     if ($null -ne $value -and ($value -isnot [int] -or $value -notin @(0, 1))) {
@@ -56,13 +57,11 @@ try {
         $commandOutput = "EveryoneIncludesAnonymous = $value (Enabled)"
     }
 
-    $commandExecuted = "Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'"
     $commandOutput = "진단 실패: $_"
 }
 

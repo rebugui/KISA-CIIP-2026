@@ -38,6 +38,7 @@ if (-not (Test-RunallMode)) {
 # 1. Check dontdisplaylastusername policy
 try {
     $path = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"
+    $commandExecuted = "Get-ItemProperty -Path '$path' (dontdisplaylastusername)"
     $value = $null
     try {
         $value = (Get-ItemProperty -Path $path -ErrorAction Stop).dontdisplaylastusername
@@ -59,13 +60,11 @@ try {
         $commandOutput = "dontdisplaylastusername = $value (Disabled or not set)"
     }
 
-    $commandExecuted = "Get-ItemProperty -Path '$path'"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-ItemProperty -Path '$path'"
     $commandOutput = "진단 실패: $_"
 }
 
