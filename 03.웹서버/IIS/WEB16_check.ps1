@@ -66,7 +66,7 @@ foreach ($path in $HeaderPath) {
             ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or
             $file.Length -gt 8MB) { throw '지원하지 않는 증적 파일' }
         $encoding = [System.Text.UTF8Encoding]::new($false, $true)
-        $commandExecuted += "; [IO.File]::ReadAllBytes('$($file.FullName)')"
+        $queried += "[IO.File]::ReadAllBytes('$($file.FullName)')"; $commandExecuted = $queried -join '; '
         $text = $encoding.GetString([System.IO.File]::ReadAllBytes($file.FullName)).TrimStart([char]0xfeff)
         $text = $text.Replace("`r`n", "`n")
         if ($text.EndsWith("`n`n")) { $text = $text.TrimEnd([char]10) + "`n`n" }
@@ -114,7 +114,7 @@ if ($exposed -gt 0) {
     $status = "취약"
     $summary = "응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다."
 } elseif ($checked -gt 0 -and $incomplete -eq 0 -and
-    $($commandExecuted += '; Get-Website'; try { @(Get-Website -ErrorAction Stop).Count -gt 1 } catch { $true })) {
+    $($queried += 'Get-Website'; $commandExecuted = $queried -join '; '; try { @(Get-Website -ErrorAction Stop).Count -gt 1 } catch { $true })) {
     $summary = "여러 IIS 사이트가 있거나 사이트 목록을 확인할 수 없습니다. 사이트별 응답 헤더를 확인하세요."
 } elseif ($checked -gt 0 -and $incomplete -eq 0) {
     $finalResult = "GOOD"
