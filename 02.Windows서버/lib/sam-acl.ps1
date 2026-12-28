@@ -32,7 +32,8 @@ function Get-CiipSamAclEvidence([switch]$RequireFullControl) {
     $finalResult = 'MANUAL'
     $summary = '실제 SAM 파일의 소유자와 액세스 제어 목록을 확인하세요.'
     $commandOutput = 'SAM 파일 접근 권한을 확인할 수 없습니다.'
-    $commandExecuted = 'Get-Acl on Windows System32\config\SAM (security descriptor only)'
+    $commandExecuted = '실행 없음: SAM 경로 확인 전 중단'
+    $commands = [Collections.Generic.List[string]]::new()
     try {
         if ([Environment]::OSVersion.Platform -ne [PlatformID]::Win32NT -or
             ([Environment]::Is64BitOperatingSystem -and -not [Environment]::Is64BitProcess)) {
@@ -42,10 +43,13 @@ function Get-CiipSamAclEvidence([switch]$RequireFullControl) {
         $config = Join-Path $system 'config'
         $path = Join-Path $config 'SAM'
         foreach ($entry in @((Split-Path $system -Parent), $system, $config, $path)) {
+            $commands.Add("Get-Item -LiteralPath '$entry' -Force")
+            $commandExecuted = $commands -join '; '
             $info = Get-Item -LiteralPath $entry -Force -ErrorAction Stop
             if ((([int]$info.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) -or
                 ($entry -eq $path -and $info -isnot [IO.FileInfo])) { throw '로컬 SAM 실경로 확인 필요' }
         }
+        $commandExecuted += "; Get-Acl -LiteralPath '$path'"
         $acl = Get-Acl -LiteralPath $path -ErrorAction Stop
         $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
         $rules = @(

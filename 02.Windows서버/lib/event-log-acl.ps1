@@ -73,6 +73,7 @@ function Get-CiipEventLogAclEvidence {
     $violation = $false
     $checked = 0
     $configurationCount = 0
+    $commands = [Collections.Generic.List[string]]::new()
     try {
         $system = Get-CiipEventLogSystemDirectory
         if (!$system -or $system -cnotmatch '\A[A-Za-z]:\\.+\\[^\\]+\z') { throw '시스템 경로 미확정' }
@@ -81,6 +82,7 @@ function Get-CiipEventLogAclEvidence {
         $paths[$system + '\winevt\Logs'] = $false
         $paths[$system + '\LogFiles'] = $false
         try {
+            $commands.Add("Get-WinEvent -ListLog '*' -Force")
             Get-WinEvent -ListLog '*' -Force -ErrorAction Stop | ForEach-Object {
                 $configurationCount++
                 try {
@@ -118,7 +120,9 @@ function Get-CiipEventLogAclEvidence {
                 }
                 $missing = $false
                 foreach ($component in $components) {
+                    $commands.Add("Test-Path -LiteralPath '$component'")
                     if (!(Test-Path -LiteralPath $component -ErrorAction Stop)) { $missing = $true; break }
+                    $commands.Add("Get-Item -LiteralPath '$component' -Force")
                     $info = Get-Item -LiteralPath $component -Force -ErrorAction Stop
                     if (!$info.PSIsContainer -or
                         (([int]$info.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0)) {
@@ -130,6 +134,7 @@ function Get-CiipEventLogAclEvidence {
                     if ($paths[$path]) { $unknown = $true }
                     continue
                 }
+                $commands.Add("Get-Acl -LiteralPath '$path'")
                 $descriptor = Get-CiipEventLogSecurityDescriptor $path
                 if ($null -eq $descriptor -or $null -eq $descriptor.NullDacl -or
                     $descriptor.NullDacl -isnot [bool] -or
@@ -158,5 +163,5 @@ function Get-CiipEventLogAclEvidence {
         'GOOD' { '조회한 로그 디렉터리의 접근 권한에 Everyone 허용이 없습니다.' }
     }
     [pscustomobject]@{ Result = $result; Summary = $summary; Output = ($evidence -join "`n")
-        Command = 'Windows SystemDirectory, Get-WinEvent -ListLog * -Force, local directory components, Get-Acl security descriptors' }
+        Command = $(if ($commands.Count) { @($commands | Select-Object -Unique) -join '; ' } else { '실행 없음: 로그 경로 수집 전 중단' }) }
 }

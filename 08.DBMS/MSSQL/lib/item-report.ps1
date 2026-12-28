@@ -273,6 +273,7 @@ function Save-DualResult {
 
     # Report-only note for a stopped IIS web service; the verdict is unchanged.
     if ($ItemId -like 'WEB-*' -and $env:OS -eq 'Windows_NT') {
+        $CommandExecuted = "$CommandExecuted; Get-Service -Name W3SVC"
         try {
             $webService = Get-Service -Name W3SVC -ErrorAction Stop
             if ([string]$webService.Status -ne 'Running') {

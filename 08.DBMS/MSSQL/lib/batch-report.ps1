@@ -246,6 +246,7 @@ function Get-RunallCheckResult {
         item_id = $ItemId
         item_name = $ItemId
         final_result = "ERROR"
+        command = "실행 명령 미확인: 점검 결과를 받지 못함"
         inspection = @{ summary = $reason }
     }
 }
