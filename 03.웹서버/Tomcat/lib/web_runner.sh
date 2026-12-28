@@ -51,11 +51,13 @@ run_single_check() {
 
     if [ -n "$json_output" ]; then
         # JSON 필드 추출
-        item_name=$(printf '%s\n' "$json_output" 2>/dev/null | sed -nE 's/^[[:space:]]*"item_name":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
         final_result=$(printf '%s\n' "$json_output" 2>/dev/null | sed -nE 's/^[[:space:]]*"final_result":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
-
-        # inspection.summary 추출
-        summary=$(printf '%s\n' "$json_output" 2>/dev/null | sed -nE 's/^[[:space:]]*"summary":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "진단 실패")
+        # Decode with the same JSON parser; render controls visibly to retain
+        # the existing one-line name/summary layout without terminal escapes.
+        {
+            IFS= read -r item_name || :
+            IFS= read -r summary || :
+        } < <(process_item_json console_fields "$tmp_output" "" "$item_id")
 
         reported_id=$(sed -nE 's/^[[:space:]]*"item_id":[[:space:]]*"([^"]+)".*/\1/p' <<< "$json_output" | head -1 || :)
     fi
@@ -77,8 +79,8 @@ run_single_check() {
     echo "==================================================================="
     echo "진단 항목: ${item_id} (${current}/${TOTAL_ITEMS})"
     echo "==================================================================="
-    echo "진단 항목: ${item_id} - ${item_name}"
-    echo "${summary}"
+    printf '진단 항목: %s - %s\n' "$item_id" "$item_name"
+    printf '%s\n' "$summary"
     echo "  > 진단 완료: ${final_result}"
     echo ""
 
@@ -155,6 +157,13 @@ process_item_json() {
             }
             fail()
         }
+        function console_text(value,    i, c, out) {
+            for (i = 1; i <= length(value); i++) {
+                c = substr(value, i, 1)
+                out = out ((c in visible_controls) ? visible_controls[c] : c)
+            }
+            return out
+        }
         function spaces(depth,    text) { while (depth-- > 0) text = text "  "; return text }
         # Emit a validated object with field boundaries usable by the report writer.
         function json_value(depth, field,    ch, key, token, start, scalar, group, closing, k, keys, value_start) {
@@ -179,7 +188,7 @@ process_item_json() {
                             formatted = formatted spaces(depth+1) token ": "
                         }
                         if (depth == 0 && group) k = key
-                        else if (depth == 1 && group && field == "inspection" && key == "status") k = "inspection.status"
+                        else if (depth == 1 && group && field == "inspection" && (key == "status" || key == "summary")) k = "inspection." key
                         else k = ""
                         value_start = length(formatted) + 1
                         json_value(depth+1, k)
@@ -196,6 +205,8 @@ process_item_json() {
             start = pos
             if (ch == "\"") {
                 scalar = string()
+                if (depth == 1 && field == "item_name") console_name = scalar
+                if (depth == 2 && field == "inspection.summary") console_summary = scalar
                 if (depth == 1 && field == "item_id") actual_id = scalar
                 if (depth == 1 && field == "final_result") verdict = scalar
                 if (depth == 2 && field == "inspection.status") status = scalar
@@ -207,6 +218,10 @@ process_item_json() {
             formatted = formatted substr(input, start, pos-start)
         }
         BEGIN {
+            for (i = 1; i < 32; i++) visible_controls[sprintf("%c", i)] = sprintf("\\u%04x", i)
+            visible_controls[sprintf("%c", 127)] = "\\u007f"
+            visible_controls["\n"] = "\\n"; visible_controls["\r"] = "\\r"
+            visible_controls["\t"] = "\\t"; visible_controls["\b"] = "\\b"; visible_controls["\f"] = "\\f"
             split(ENVIRON["CIIP_ITEM_IDS"], items, " ")
             for (i in items) allowed[items[i]] = 1
             escapes["\""] = "\""; escapes["\\"] = "\\"; escapes["/"] = "/"
@@ -217,7 +232,7 @@ process_item_json() {
         END {
             pos = 1
             if (operation == "config") { json_value(0,""); space(); if (pos<=length(input)) fail(); exit }
-            if (operation == "record" || operation == "legacy_record") {
+            if (operation == "record" || operation == "legacy_record" || operation == "console_fields") {
                 count = split(input, lines, "\n")
                 for (i = 1; i <= count; i++) {
                     if (lines[i] ~ /^[ \t\r]*[{]/) {
@@ -237,6 +252,10 @@ process_item_json() {
                     pos = line_start + 1
                 }
                 if (found != 1) fail()
+                if (operation == "console_fields") {
+                    printf "%s\n%s\n", console_text(console_name), console_text(console_summary)
+                    exit
+                }
                 # Put validated root fields first for the line-oriented TXT renderer.
                 printf "{\n  \"item_id\": \"%s\",\n  \"final_result\": \"%s\"%s\n}\n", actual_id, verdict, extra
                 exit
