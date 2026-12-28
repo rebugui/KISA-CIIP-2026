@@ -431,6 +431,10 @@ save_dual_result() {
     local statement_status="" statement_status_json="" statement_status_text=""
     local CIIP_STATEMENT="${13:-}" inspection_id inspection_sequence=1 previous_id="" previous_json=null previous
     LAST_SAVED_ITEM_ID=""
+    # A script that records its commands reports them instead of a fixed label.
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
+        set -- "${@:1:6}" "$(command_report)" "${@:8}"
+    fi
     inspection_id=$(new_inspection_id) || return 1
     previous=""
     if [[ "${CIIP_HISTORY_UNSCOPED:-0}" != 1 ]]; then
@@ -829,7 +833,11 @@ CIIP_COMMAND_LOG=""
 # Report `command` field: what actually ran. Collectors often run inside $(...),
 # so a private temporary file carries the record back to the caller.
 command_log_start() {
-    CIIP_COMMAND_LOG="$(mktemp 2>/dev/null)" || CIIP_COMMAND_LOG=""
+    CIIP_COMMAND_LOG="$(mktemp 2>/dev/null)" && [[ -f "$CIIP_COMMAND_LOG" ]] && return 0
+    # AIX may lack mktemp and HP-UX's may only print a name.
+    local candidate="${TMPDIR:-/tmp}/ciip-command.$$.$RANDOM$RANDOM"
+    CIIP_COMMAND_LOG=""
+    if (umask 077; set -C; : > "$candidate") 2>/dev/null; then CIIP_COMMAND_LOG=$candidate; fi
 }
 
 # Record one command immediately before running it. Never changes the outcome.

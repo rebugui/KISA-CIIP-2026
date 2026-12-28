@@ -1,6 +1,9 @@
 #!/bin/bash
 # AIX, HP-UX 및 Solaris의 파일·서비스 설정 증적 수집 함수
 
+# results.sh가 없으면 기록하지 않는다.
+declare -F command_ran >/dev/null || command_ran() { :; }
+
 # 존재하지 않는 것으로 보이는 경로가 상위 디렉터리 접근 거부 때문인지 구분한다.
 unix_path_blocked() {
     local path="$1"
@@ -18,14 +21,14 @@ unix_access_ls_flags() {
 
 unix_file_has_standard_access() {
     local file="$1" ls_flags="$2" listing permissions
-    listing="$(LC_ALL=C ls "$ls_flags" "$file" 2>/dev/null)" || return 1
+    listing="$(command_ran "ls $ls_flags $file"; LC_ALL=C ls "$ls_flags" "$file" 2>/dev/null)" || return 1
     read -r permissions _ <<< "$listing"
     [[ "$permissions" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-][.-]?$ ]]
 }
 
 read_unix_file_metadata() {
     local file="$1" metadata mask uid links rest index flags=0
-    [[ -f "$file" ]] && metadata=$(LC_ALL=C ls -ldnL "$file" 2>/dev/null) || return 1
+    [[ -f "$file" ]] && metadata=$(command_ran "ls -ldnL $file"; LC_ALL=C ls -ldnL "$file" 2>/dev/null) || return 1
     read -r mask links uid rest <<< "$metadata"
     [[ "$mask" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-] && "$uid" =~ ^[0-9]+$ ]] || return 1
     for ((index=1; index<=9; index++)); do
@@ -55,7 +58,7 @@ audit_unix_root_file() {
     command_result="$file: 권한 $mode, UID $uid"
     if [[ "$uid" == 0 ]] ||
        { [[ "$allow_service_owners" == true ]] &&
-         [[ "$uid" == "$(id -u bin 2>/dev/null)" || "$uid" == "$(id -u sys 2>/dev/null)" ]]; }; then
+         [[ "$uid" == "$(command_ran "id -u bin"; id -u bin 2>/dev/null)" || "$uid" == "$(command_ran "id -u sys"; id -u sys 2>/dev/null)" ]]; }; then
         owner_allowed=true
     fi
     if [[ "$owner_allowed" == false && "$allow_service_owners" == true ]] && (( (8#$mode & ~8#$allowed) == 0 )) &&
@@ -113,6 +116,7 @@ audit_unix_config_files() {
 record_unix_filter_output() {
     local label="$1" lines
     shift
+    command_ran "$*"
     if lines=$(LC_ALL=C "$@" 2>/dev/null | awk '/[^[:space:]]/ { n++ } END { print n+0 }'); then
         command_result+="$label: 출력 ${lines}줄"$'\n'
     else
@@ -186,6 +190,7 @@ audit_unix_inet_services() {
 
     if [[ "$platform" == Solaris ]] && command -v inetadm >/dev/null 2>&1; then
         command_executed="inetadm으로 SMF 서비스 활성화 설정 조회"
+        command_ran "inetadm"
         if result=$(LC_ALL=C inetadm 2>/dev/null | awk -v names="$smf_names" -v profile="$profile" '
             $1 == "ENABLED" && $2 == "STATE" && $3 == "FMRI" { header=1; next }
             NF == 0 { next }
@@ -202,7 +207,7 @@ audit_unix_inet_services() {
         else
             unknown=$((unknown + 1))
         fi
-    elif result=$(awk -v names="$names" -v profile="$profile" '
+    elif result=$(command_ran "awk (${description} 행) $config"; awk -v names="$names" -v profile="$profile" '
         (profile == "finger" || profile == "tftp-talk" || profile == "telnet" || profile == "ftp") { sub(/[[:space:]]+#.*/, "") }
         tolower($1) ~ ("^(" names ")(/(tcp|udp)6?)?$") {
             if (NF < 6 || ((profile == "telnet" || profile == "ftp") && ($2 != "stream" || $3 !~ /^tcp[46]?$/))) unknown++
@@ -213,7 +218,7 @@ audit_unix_inet_services() {
         enabled="${BASH_REMATCH[1]}"
         unknown="${BASH_REMATCH[2]}"
         if [[ "$platform" == Solaris ]]; then
-            case "$(uname -s 2>/dev/null):$(uname -r 2>/dev/null)" in
+            case "$(command_ran "uname -s; uname -r"; uname -s 2>/dev/null):$(uname -r 2>/dev/null)" in
                 SunOS:5.[0-9]) ;;
                 *) unknown=$((unknown + 1)) ;;
             esac
@@ -235,6 +240,7 @@ audit_unix_inet_services() {
     if [[ -n "${src_services[0]-}" ]]; then
         command_executed+=" 및 lssrc -t 서비스 상태 조회"
         for service in "${src_services[@]}"; do
+            command_ran "lssrc -t $service"
             if result=$(LC_ALL=C lssrc -t "$service" 2>/dev/null | awk -v name="$service" '
                 $1 == name && $NF == "active" { active=1 }
                 $1 == name && $NF == "inoperative" { inactive=1 }
@@ -259,11 +265,12 @@ audit_unix_inet_services() {
             # Telnet: xinetd 프로세스가 없음을 확인하면 남은 설정은 활성 근거로 세지 않는다.
             local xinetd_stopped=false processes=""
             if [[ "$profile" == telnet ]] &&
-               processes=$(LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null) && [[ -n "$processes" ]] &&
+               processes=$(command_ran "ps -e -o comm="; LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null) && [[ -n "$processes" ]] &&
                ! grep '\(^\|/\)xinetd[[:space:]]*$' <<< "$processes" >/dev/null 2>&1; then
                 xinetd_stopped=true
             fi
             local file names_list="${xinetd_services[*]}"
+            command_ran "awk (service·disable 행) $xinetd_directory/*"
             for file in "$xinetd_directory"/*; do
                 [[ "$xinetd_stopped" == false ]] || break
                 [[ -e "$file" || -L "$file" ]] || continue
@@ -308,6 +315,7 @@ audit_unix_inet_services() {
 
     if [[ -n "$daemon_names" ]]; then
         command_executed+=" 및 ps -e -o comm= 실행 파일 조회"
+        command_ran "ps -e -o comm="
         if result=$(LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null | awk -v names="$daemon_names" '
             {
                 sub(/^[[:space:]]+/, "")
@@ -328,6 +336,7 @@ audit_unix_inet_services() {
 
     if [[ "$platform" == Solaris && "$profile" == ftp ]]; then
         command_executed+=" 및 svcs로 FTP 서비스 상태 조회"
+        command_ran "svcs -a -H -o state,fmri"
         if result=$(LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk -v names="$smf_names" '
             $2 ~ /^svc:\// { seen++ }
             $2 ~ ("^svc:/network/(" names ")(:|$)") {
@@ -346,6 +355,7 @@ audit_unix_inet_services() {
     local ports=0 port_evidence="조회 불가"
     if [[ -n "$socket_protocol" ]]; then
         command_executed+=" 및 netstat -an ${socket_protocol} 로컬 포트 조회"
+        command_ran "netstat -an"
         if result=$(count_unix_service_ports "$socket_protocol" "$socket_ports"); then
             ports="$result"
             port_evidence="${ports}건"
@@ -357,10 +367,11 @@ audit_unix_inet_services() {
     local review=0 review_note="" processes_list=""
     if [[ "$profile" == r-command ]]; then
         if [[ "$platform" == Solaris ]] && command -v inetadm >/dev/null 2>&1; then
+            command_ran "inetadm"
             if result=$(LC_ALL=C inetadm 2>/dev/null | awk '
                 $1 == "enabled" && $3 ~ /^svc:\/network\/rsync([\/:]|$)/ { count++ } END { print count+0 }
             '); then review="$result"; else unknown=$((unknown + 1)); fi
-        elif [[ -f "$config" ]] && result=$(awk '
+        elif [[ -f "$config" ]] && result=$(command_ran "awk (rsync 행) $config"; awk '
             { sub(/#.*/, "") } tolower($1) == "rsync" { count++ } END { print count+0 }
         ' "$config" 2>/dev/null); then
             review="$result"
@@ -368,7 +379,7 @@ audit_unix_inet_services() {
         (( review == 0 )) || review_note="rsync 서비스가 활성 상태입니다. 업무상 필요 여부와 접근 통제를 확인하세요."
     elif [[ "$profile" == legacy ]]; then
         command_executed+=" 및 ps -e -o comm= 실행 파일 조회(SNMP·DNS·NTP)"
-        if processes_list=$(LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null) && [[ -n "$processes_list" ]]; then
+        if processes_list=$(command_ran "ps -e -o comm="; LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null) && [[ -n "$processes_list" ]]; then
             processes_list=$(awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); sub(/^.*\//, ""); print }' <<< "$processes_list")
             review=$(awk '/^(snmpd|snmpdx|snmpdm|snmpdv3(e|ne)?|named)$/ { count++ } END { print count+0 }' <<< "$processes_list")
             (( review == 0 )) || review_note="SNMP·DNS 서비스가 실행 중입니다. 업무상 필요한 서비스인지 확인하세요."
@@ -424,6 +435,7 @@ count_unix_service_ports() {
 }
 
 count_unix_daemons() {
+    command_ran "ps -e -o comm"
     LC_ALL=C UNIX95=1 ps -e -o comm 2>/dev/null | awk -v names="$1" '
         NR > 1 && NF {
             seen++
@@ -437,6 +449,7 @@ count_unix_daemons() {
 }
 
 read_unix_startup_switch() {
+    command_ran "awk ($2= 행) $1"
     LC_ALL=C awk -v name="$2" '
         { sub(/#.*/, "") }
         $0 ~ ("^[[:space:]]*(export[[:space:]]+)?" name "=") {
@@ -455,6 +468,7 @@ read_unix_startup_switch() {
 }
 
 read_sendmail_privacy_policy() {
+    command_ran "awk (PrivacyOptions 행) $1"
     LC_ALL=C awk -v purpose="$2" '
         function inspect(    value, options, count, i, qrun, expn, vrfy, current) {
             if (!collect) return
@@ -508,7 +522,7 @@ read_unix_exim_acl() {
     elif command -v gtimeout >/dev/null 2>&1; then
         query=(gtimeout 5 "${query[@]}")
     fi
-    if result=$(LC_ALL=C "${query[@]}" 2>/dev/null) && [[ "$result" =~ $pattern ]]; then
+    if result=$(command_ran "${query[*]}"; LC_ALL=C "${query[@]}" 2>/dev/null) && [[ "$result" =~ $pattern ]]; then
         if [[ -n "${BASH_REMATCH[1]-}" ]]; then
             printf '%s\n' '설정됨'
         else
@@ -538,7 +552,7 @@ audit_unix_bind_policy() {
 
     local named_state="" named_args="" process_scope="" other_dns=""
     command_executed+="; ps -e -o args= (DNS 실행 파일 이름과 named 실행 인자 조회)"
-    if named_args=$(LC_ALL=C UNIX95=1 ps -e -o args= 2>/dev/null) && [[ -n "$named_args" ]]; then
+    if named_args=$(command_ran "ps -e -o args="; LC_ALL=C UNIX95=1 ps -e -o args= 2>/dev/null) && [[ -n "$named_args" ]]; then
         process_scope=$(awk '
             { name=$1; sub(/^.*\//, "", name) }
             name ~ /^named-(checkconf|checkzone|compilezone|rrchecker|journalprint)$/ { next }
@@ -577,6 +591,7 @@ audit_unix_bind_policy() {
     fi
     if [[ -z "$config" && "$named_state" == /* ]]; then config="$named_state"; fi
     if [[ -z "$config" ]]; then
+        command_ran "파일 존재 확인: /etc/named.conf /etc/bind/named.conf"
         for candidate in /etc/named.conf /etc/bind/named.conf; do
             if unix_path_blocked "$candidate"; then
                 unreadable_candidate="$candidate"
@@ -619,6 +634,7 @@ audit_unix_bind_policy() {
     elif command -v gtimeout >/dev/null 2>&1; then
         query=(gtimeout 10 "${query[@]}")
     fi
+    command_ran "${query[*]}"
     if ! counts=$(set -o pipefail
         LC_ALL=C "${query[@]}" 2>/dev/null | LC_ALL=C awk -v mode="$mode" -f "${BASH_SOURCE[0]%/*}/bind_zone_policy.awk" 2>/dev/null
     ) || [[ ! "$counts" =~ $format ]]; then
@@ -671,9 +687,10 @@ audit_unix_ftp_banner() {
     command_executed="FTP 기본 설정과 배너 참조 파일 메타데이터 조회"
     command_result=""
 
+    command_ran "파일 존재 확인: $etc/vsftpd.conf $etc/vsftpd/vsftpd.conf $etc/proftpd.conf $etc/proftpd/proftpd.conf"
     for file in "$etc/vsftpd.conf" "$etc/vsftpd/vsftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_ran "awk (ftpd_banner·banner_file 행) $file"; LC_ALL=C awk '
             /^[[:space:]]*#/ { next }
             /^[[:space:]]*ftpd_banner[[:space:]]*=[[:space:]]*[^[:space:]]/ { print "inline" }
             /^[[:space:]]*banner_file[[:space:]]*=[[:space:]]*[^[:space:]]/ {
@@ -702,7 +719,7 @@ audit_unix_ftp_banner() {
 
     for file in "$etc/proftpd.conf" "$etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_ran "awk (ServerIdent 행) $file"; LC_ALL=C awk '
             tolower($1) == "serverident" {
                 mode=tolower($2)
                 if (mode == "off") disabled++
@@ -722,13 +739,13 @@ audit_unix_ftp_banner() {
     case "$platform" in
         AIX)
             file="$etc/ftpaccess.ctl"
-            if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+            if [[ -f "$file" ]] && result=$(command_ran "awk (herald 행) $file"; LC_ALL=C awk '
                 tolower($0) ~ /^[[:space:]]*herald[[:space:]]*:/ { count++ }
                 END { print count+0 }
             ' "$file" 2>/dev/null); then
                 command_result+="AIX herald 선언 ${result}건"$'\n'
             fi
-            if [[ -f "$catalog" ]] && result=$(LC_ALL=C dspcat -g "$catalog" 2>/dev/null | awk '
+            if [[ -f "$catalog" ]] && result=$(command_ran "dspcat -g $catalog"; LC_ALL=C dspcat -g "$catalog" 2>/dev/null | awk '
                 index($0, "FTP server (%s) ready.") { count++ }
                 END { print count+0 }
             '); then
@@ -740,7 +757,7 @@ audit_unix_ftp_banner() {
         HP-UX|Solaris)
             for file in "$etc/ftpd/ftpaccess" "$etc/ftpaccess"; do
                 [[ -e "$file" || -L "$file" ]] || continue
-                if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+                if [[ -f "$file" ]] && result=$(command_ran "awk (greeting·banner 행) $file"; LC_ALL=C awk '
                     tolower($1) == "greeting" && tolower($2) == "terse" { terse++ }
                     tolower($1) == "suppresshostname" && tolower($2) == "yes" { host++ }
                     tolower($1) == "suppressversion" && tolower($2) == "yes" { version++ }
@@ -754,7 +771,7 @@ audit_unix_ftp_banner() {
                 fi
             done
             if [[ "$platform" == Solaris && -f "$etc/default/ftpd" ]] &&
-               result=$(LC_ALL=C awk '
+               result=$(command_ran "awk (BANNER 행) $etc/default/ftpd"; LC_ALL=C awk '
                    /^[[:space:]]*BANNER[[:space:]]*=/ { count++ }
                    END { print count+0 }
                ' "$etc/default/ftpd" 2>/dev/null); then
@@ -768,6 +785,7 @@ audit_unix_ftp_banner() {
 }
 
 read_unix_vsftpd_userlist() {
+    command_ran "awk (userlist_* 행) $1"
     LC_ALL=C awk -v default_file="$2" '
         /^[[:space:]]*userlist_(enable|deny|file)[[:space:]]*=/ {
             key=$0
@@ -794,6 +812,7 @@ read_unix_vsftpd_userlist() {
 }
 
 query_snmp_access_counts() {
+    command_ran "awk (SNMP 접근 설정 행) ${1:-/etc/snmp/snmpd.conf}"
     LC_ALL=C awk -v scope="${2:-versions}" '
         /^[[:space:]]*#/ { next }
         {
@@ -873,7 +892,7 @@ read_unix_service_state() {
     esac
     service_query="ps -e -o comm=, inetd 설정"
 
-    if processes=$(LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null) &&
+    if processes=$(command_ran "ps -e -o comm="; LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null) &&
        result=$(awk -v daemons="$daemons" '
            {
                sub(/^[[:space:]]+/, "")
@@ -900,7 +919,7 @@ read_unix_service_state() {
     case "$platform" in
         AIX)
             service_query+=", lssrc -a"
-            if result=$(LC_ALL=C lssrc -a 2>/dev/null | awk -v daemons="$daemons" '
+            if result=$(command_ran "lssrc -a"; LC_ALL=C lssrc -a 2>/dev/null | awk -v daemons="$daemons" '
                 $1 == "Subsystem" && $NF == "Status" { seen=1 }
                 $1 ~ ("^(" daemons ")$") {
                     if ($NF == "active") active++
@@ -917,7 +936,7 @@ read_unix_service_state() {
         Solaris)
             if command -v svcs >/dev/null 2>&1; then
                 service_query+=", svcs -a"
-                if result=$(LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk -v fmri="$fmri" '
+                if result=$(command_ran "svcs -a -H -o state,fmri"; LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk -v fmri="$fmri" '
                     $2 ~ /^svc:\// { seen++ }
                     $2 ~ ("^svc:/(" fmri ")(/(tcp|udp)6?)?(:|$)") {
                         if ($1 == "online" || $1 == "degraded") active++
@@ -932,7 +951,7 @@ read_unix_service_state() {
                     unknown=$((unknown + 1))
                 fi
             else
-                case "$(uname -s 2>/dev/null):$(uname -r 2>/dev/null)" in
+                case "$(command_ran "uname -s; uname -r"; uname -s 2>/dev/null):$(uname -r 2>/dev/null)" in
                     SunOS:5.[0-9]) ;;
                     *) unknown=$((unknown + 1)) ;;
                 esac
@@ -946,7 +965,7 @@ read_unix_service_state() {
     file="$etc/inetd.conf"
     if (( inetd == 0 )) || [[ "$smf" == true ]]; then
         :
-    elif [[ -f "$file" ]] && result=$(LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
+    elif [[ -f "$file" ]] && result=$(command_ran "awk (서비스 행) $file"; LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
         { sub(/#.*/, "") }
         NF == 0 { next }
         {
@@ -998,10 +1017,10 @@ unix_read_mounts() {
     UNIX_NETWORK_TYPES=()
     UNIX_SUBMOUNTS=()
     if [[ "$platform" == AIX ]]; then
-        listing=$(LC_ALL=C mount 2>/dev/null) || return 1
+        listing=$(command_ran "mount"; LC_ALL=C mount 2>/dev/null) || return 1
     else
         [[ -r /etc/mnttab ]] || return 1
-        listing=$(cat /etc/mnttab 2>/dev/null) || return 1
+        listing=$(command_ran "cat /etc/mnttab"; cat /etc/mnttab 2>/dev/null) || return 1
     fi
     # 출력: N|S <유형> <마운트 경로>
     rows=$(awk -v platform="$platform" -v under="$under" '
