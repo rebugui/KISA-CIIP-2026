@@ -212,14 +212,24 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실제 FTP 서비스 계정과 해당 계정의 로그인 셸을 확인하세요."
-    local command_result="" command_executed="로컬 FTP 계정과 vsftpd ftp_username의 로그인 셸 조회"
-    local config configured username entry matched blocked_missing checked=0 violations=0 unresolved=0
+    local command_result="" command_executed="로컬 FTP 계정과 vsftpd·ProFTPD 서비스 계정의 로그인 셸 조회"
+    local config file result configured username entry matched blocked_missing checked=0 violations=0 unresolved=0
     local -A accounts=([ftp]=1 [anonymous]=1)
     for config in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$config" ]] || continue
-        if configured="$(awk -F= '$1 ~ /^[[:space:]]*ftp_username[[:space:]]*$/ {
-            gsub(/^[[:space:]]+|[[:space:]]+$/, "", $2); print $2
-        }' "$config" 2>/dev/null)"; then
+        if configured="$(awk '
+            /^[[:space:]]*(ftp_username|guest_username|guest_enable)[[:space:]]*=/ {
+                key=$0; sub(/=.*/, "", key); gsub(/[[:space:]]/, "", key)
+                value=$0; sub(/^[^=]*=[[:space:]]*/, "", value); sub(/[[:space:]]+$/, "", value)
+                settings[key]=value
+            }
+            END {
+                if (settings["ftp_username"] != "") print settings["ftp_username"]
+                guest=settings["guest_enable"]
+                if (guest == "YES") print ("guest_username" in settings ? settings["guest_username"] : "ftp")
+                else if (guest != "" && guest != "NO") print "?"
+            }
+        ' "$config" 2>/dev/null)"; then
             while IFS= read -r username; do
                 [[ -n "$username" ]] || continue
                 if [[ "$username" =~ ^[A-Za-z0-9_.-]+$ ]]; then
@@ -232,6 +242,52 @@ diagnose() {
             unresolved=$((unresolved + 1))
         fi
     done
+    for file in "/etc/proftpd.conf" "/etc/proftpd/proftpd.conf"; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+            tolower($1) == "include" { print "?" }
+            $1 ~ /^<\// {
+                if (!depth) { print "?"; next }
+                if (anonymous_depth == depth) {
+                    if (tolower($1) == "</anonymous>" && account != "") print account
+                    else print "?"
+                    anonymous_depth=0
+                }
+                if (conditional[depth]) active_conditions--
+                delete conditional[depth]
+                depth--
+                next
+            }
+            $1 ~ /^</ {
+                depth++
+                if (tolower($1) ~ /^<if/) {
+                    conditional[depth]=1
+                    active_conditions++
+                }
+                if (tolower($1) == "<anonymous") {
+                    anonymous_depth=depth
+                    account=(active_conditions ? "?" : "")
+                }
+                next
+            }
+            anonymous_depth && tolower($1) == "user" {
+                value=$2
+                if (value ~ /^"[^"]+"$/) value=substr(value, 2, length(value)-2)
+                if (depth != anonymous_depth || value !~ /^[A-Za-z0-9_][A-Za-z0-9_.-]*$/ ||
+                    (account != "" && account != value)) account="?"
+                else account=value
+            }
+            END { if (depth) print "?" }
+        ' "$file" 2>/dev/null); then
+            while IFS= read -r username; do
+                [[ -n "$username" ]] || continue
+                if [[ "$username" == "?" ]]; then unresolved=$((unresolved + 1)); else accounts["$username"]=2; fi
+            done <<< "$result"
+        else
+            unresolved=$((unresolved + 1))
+        fi
+    done
+
     if [[ -r /etc/passwd ]]; then
         for username in "${!accounts[@]}"; do
             if ! entry="$(awk -F: -v name="$username" '

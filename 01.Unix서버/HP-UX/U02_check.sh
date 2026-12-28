@@ -143,7 +143,8 @@ diagnose() {
                     check("PASSWORD_MAX_WEEKS", 1, 13, 0)
                     check("PASSWORD_MINDAYS", 1, 99999, !("PASSWORD_MIN_WEEKS" in v))
                     check("PASSWORD_MIN_WEEKS", 1, 99999, 0)
-                    print (bad ? "bad" : (unknown ? "unknown" : "ok"))
+                    history_set = ("PASSWORD_HISTORY_DEPTH" in v) || ("HISTORY" in v)
+                    print (bad ? "bad" : (unknown ? "unknown" : (history_set ? "ok" : "nohistory")))
                 }
             ' "$security_file" 2>/dev/null); then
             policy=unknown
@@ -186,6 +187,12 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="/etc/default/security를 읽지 못했거나 값을 정수로 해석할 수 없습니다. 설정을 직접 확인하세요."
+    fi
+
+    if [ "${policy:-}" = nohistory ] && { [ "$found_pam_module" = true ] || [ ! -e "$pam_file" ]; }; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="비밀번호 기억 횟수(PASSWORD_HISTORY_DEPTH 또는 HISTORY 4 이상) 설정을 확인할 수 없습니다."
     fi
 
     command_result="[HP-UX PAM File: ${active_pam_file:-[not found]}]${newline}${pam_output}${newline}${newline}"

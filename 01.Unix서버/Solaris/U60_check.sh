@@ -30,7 +30,7 @@ unix_path_blocked() {
 audit_unix_snmp_community() {
     local platform="$1" etc="$2" file dialect counts checked weak unresolved
     local total=0 violations=0 pending=0
-    local files=("$etc/snmp/snmpd.conf")
+    local files=("$etc/snmp/snmpd.conf" "$etc/snmp/snmpd.local.conf")
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 설정의 범위와 SNMPv3 인증 정책을 확인하세요."
@@ -39,7 +39,7 @@ audit_unix_snmp_community() {
     case "$platform" in
         AIX) files+=("$etc/snmpd.conf" "$etc/snmpdv3.conf") ;;
         HP-UX) files+=("$etc/SnmpAgent.d/snmpd.conf") ;;
-        Solaris) files+=("$etc/snmp/conf/snmpd.conf" "$etc/sma/snmp/snmpd.conf" "$etc/net-snmp/snmp/snmpd.conf") ;;
+        Solaris) files+=("$etc/sma/snmp/snmpd.local.conf" "$etc/net-snmp/snmp/snmpd.local.conf" "$etc/snmp/conf/snmpd.conf" "$etc/sma/snmp/snmpd.conf" "$etc/net-snmp/snmp/snmpd.conf") ;;
     esac
     for file in "${files[@]}"; do
         if unix_path_blocked "$file"; then

@@ -111,7 +111,7 @@ if ($exposed -gt 0) {
     $status = "취약"
     $summary = "응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다."
 } elseif ($checked -gt 0 -and $incomplete -eq 0 -and (Get-Command Get-Website -ErrorAction SilentlyContinue) -and
-    $(try { @(Get-Website -ErrorAction Stop).Count -gt [Math]::Max(1, $checked) } catch { $true })) {
+    $(try { @(Get-Website -ErrorAction Stop).Count -gt 1 } catch { $true })) {
     $summary = "여러 IIS 사이트가 있거나 사이트 목록을 확인할 수 없습니다. 사이트별 응답 헤더를 확인하세요."
 } elseif ($checked -gt 0 -and $incomplete -eq 0) {
     $finalResult = "GOOD"

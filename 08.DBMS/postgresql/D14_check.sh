@@ -100,7 +100,7 @@ diagnose() {
     if [[ "${CIIP_POSTGRES_LOCAL_FILESYSTEM:-0}" == 1 ]]; then
         inspection_summary="서버의 활성 설정 파일 목록을 조회할 수 없습니다."
         if check_postgresql_tools && prompt_postgresql_connection && require_target_filesystem &&
-            rows="$(PGPASSWORD="$DB_ADMIN_PASS" pg_catalog_read postgres -XAt -v ON_ERROR_STOP=1 \
+            rows="$(PGPASSWORD="$DB_ADMIN_PASS" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
                 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres \
                 -c "$inventory" 2>/dev/null)" && [[ -n "$rows" ]]; then
             if ! version="$(PGPASSWORD="$DB_ADMIN_PASS" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \

@@ -40,7 +40,7 @@ GUIDELINE_REMEDIATION="불필요한 r 계열 서비스 중지 및 비활성화 �
 
 diagnose() {
     local status="" inspection_summary="" command_result="" command_executed=""
-    audit_unix_inet_services Solaris r-command /etc/inetd.conf
+    audit_unix_inet_services Solaris r-command /etc/inetd.conf /etc/xinetd.d
 
     save_dual_result \
         "${ITEM_ID}" \

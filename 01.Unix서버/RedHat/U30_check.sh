@@ -126,6 +126,14 @@ diagnose() {
         fi
     fi
 
+    # 사용자 파일만으로는 다른 계정의 적용값을 알 수 없으므로 전역 설정이 있어야 양호다.
+    if [[ "$diagnosis_result" == GOOD ]] &&
+       ! grep -Eq '^[[:space:]]*umask[[:space:]]' /etc/profile /etc/profile.d/*.sh 2>/dev/null &&
+       ! grep -Eq '^[[:space:]]*UMASK[[:space:]]' /etc/login.defs 2>/dev/null; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="전역 UMASK 설정이 확인되지 않아 계정별 로그인 세션의 적용값을 확인해야 합니다."
+    fi
     ciip_account_gate --homes /etc/passwd passwd
     save_dual_result \
         "${ITEM_ID}" \

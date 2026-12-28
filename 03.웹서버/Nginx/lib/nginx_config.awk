@@ -10,7 +10,12 @@ function listing(boundary,    name,i,tls) {
     if (boundary=="}") {
         if (n || depth<=0) fail()
         if (depth==host_depth) {
-            if (host!="" && host!="_" && host!="localhost" && (scope=="hosts" || !listens || plain)) found[host]=1
+            # Unnamed, "_" and "localhost" servers are separate targets too.
+            if (scope=="hosts" || !listens || plain) {
+                # Each unnamed HTTP server is its own target; "hosts" merges an HTTP and TLS pair.
+                if (host=="" || host=="_") host=(scope=="plain_hosts" ? "_" (++unnamed) : "_")
+                found[host]=1
+            }
             host_depth=0
         }
         delete block[depth--]
@@ -47,7 +52,16 @@ function statement(boundary,    name,value,i,key,active) {
             if (block[depth]=="http") http_include=1
             server_include=1
         }
-        if (boundary=="{" && name=="server") { server_root=server_files=server_include=0 }
+        # A server-level return or a "location /" handler leaves no path to the default root.
+        if (boundary=="{" && name=="location" && n==2 && words[2]=="/" && block[depth]=="server") slash=depth+1
+        if (boundary=="}" && slash && depth==slash) slash=0
+        if (boundary==";" && ((name=="return" && block[depth]=="server") ||
+            (slash && depth==slash && name ~ /^(return|root|alias|proxy_pass|fastcgi_pass|scgi_pass|uwsgi_pass|grpc_pass)$/))) server_closed=1
+        # Only a root directly in the server covers "/"; "implicit html" handles the other case.
+        if (boundary==";" && name=="root" && block[depth]=="server") own_root=1
+        if (boundary=="}" && block[depth]=="server" && block[1]!="stream" && block[1]!="mail" &&
+            !own_root && !server_closed && !(server_files && !server_root)) bare_server=1
+        if (boundary=="{" && name=="server") { server_root=server_files=server_include=server_closed=own_root=0 }
         else if (boundary=="}" && block[depth]=="server" && server_files && !server_root) {
             if (server_include) included_implicit=1; else plain_implicit=1
         }
@@ -196,6 +210,7 @@ END {
     else if (scope=="hosts" || scope=="plain_hosts" || scope=="logs") { for (key in found) print key }
     else if (scope=="document_paths" || scope=="document_roots") {
         for (key in paths) print key
+        if (scope=="document_paths" && bare_server && !http_root) print "unresolved\tserver"
         # A server that serves files without any root uses the compiled default.
         if ((plain_implicit || included_implicit) && !http_root) {
             # A root in an included file may belong to a server that includes files.

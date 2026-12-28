@@ -56,6 +56,7 @@ diagnose() {
     local config_details=""
     local newline=$'\n'
     local matched_pam_file=""
+    local lock_disabled=false
     local raw_pam_output=""
     local raw_security_output=""
 
@@ -77,7 +78,8 @@ diagnose() {
                     local deny=$(echo "$raw_pam_output" | grep "pam_tally.so" | grep -oE 'deny=[0-9]+' | cut -d= -f2 | head -1)
                     local unlock_time=$(echo "$raw_pam_output" | grep "pam_tally.so" | grep -oE 'unlock_time=[0-9]+' | cut -d= -f2 | head -1)
 
-                    if [ -n "$deny" ] && [ "$deny" -le 10 ]; then
+                    [[ ! "$deny" =~ ^0+$ ]] || lock_disabled=true
+                    if [ -n "$deny" ] && [ "$deny" -ge 1 ] && [ "$deny" -le 10 ]; then
                         is_secure=true
                         config_details="pam_tally.so deny=${deny}"
                     else
@@ -86,7 +88,8 @@ diagnose() {
                 elif echo "$raw_pam_output" | grep -q "max_retries"; then
                     local max_retries=$(echo "$raw_pam_output" | grep "max_retries" | grep -oE 'max_retries=[0-9]+' | cut -d= -f2 | head -1)
 
-                    if [ -n "$max_retries" ] && [ "$max_retries" -le 10 ]; then
+                    [[ ! "$max_retries" =~ ^0+$ ]] || lock_disabled=true
+                    if [ -n "$max_retries" ] && [ "$max_retries" -ge 1 ] && [ "$max_retries" -le 10 ]; then
                         is_secure=true
                         config_details="max_retries=${max_retries}"
                     else
@@ -104,11 +107,12 @@ diagnose() {
         local password_retries=$(echo "$raw_security_output" | grep -oE '[0-9]+' | head -1)
 
         if [ -n "$password_retries" ]; then
-            if [ "$password_retries" -le 10 ]; then
+            [[ ! "$password_retries" =~ ^0+$ ]] || lock_disabled=true
+            if [ "$password_retries" -ge 1 ] && [ "$password_retries" -le 10 ]; then
                 is_secure=true
                 config_details="${config_details:+${config_details}, }PASSWORD_RETRIES=${password_retries}"
             else
-                config_details="${config_details:+${config_details}, }PASSWORD_RETRIES=${password_retries} (초과)"
+                config_details="${config_details:+${config_details}, }PASSWORD_RETRIES=${password_retries} (기준 밖)"
             fi
         fi
     fi
@@ -149,6 +153,11 @@ diagnose() {
         # 다른 잠금 설정이 없으면 11.v3의 AUTH_MAXTRIES 값으로 판정한다.
         is_secure=true
         config_details="AUTH_MAXTRIES=${auth_maxtries}"
+    fi
+
+    if [ "$lock_disabled" = true ]; then
+        is_secure=false
+        config_details="${config_details:+${config_details}, }잠금 값 0(비활성)"
     fi
 
     if [ "$is_secure" = true ]; then

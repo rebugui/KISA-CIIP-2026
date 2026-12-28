@@ -97,8 +97,8 @@ diagnose() {
 
     # 1. 실제 데이터 추출 (RedHat 기준)
     local pw_file="/etc/security/pwquality.conf"
-    local minlen=$(grep "^minlen" $pw_file | awk -F'=' '{print $2}' | tr -d ' ' || echo "미설정")
-    local lcredit=$(grep "^lcredit" $pw_file | awk -F'=' '{print $2}' | tr -d ' ' || echo "미설정")
+    local minlen=$(awk -F= '{ sub(/#.*/, "") } $1 ~ /^[[:space:]]*minlen[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$pw_file" 2>/dev/null || echo "미설정")
+    local lcredit=$(awk -F= '{ sub(/#.*/, "") } $1 ~ /^[[:space:]]*lcredit[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$pw_file" 2>/dev/null || echo "미설정")
 
     # 2. 판정 로직 (예시: 최소 8자 미달 시 취약)
     local credit_count

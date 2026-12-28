@@ -107,6 +107,7 @@ diagnose() {
     )
 
     # 로그인 계정의 시작 파일이 UMASK를 다시 바꿀 수 있다.
+    local global_files=${#umask_files[@]} global_safe=0 position=0 is_global
     local account_home
     if [ -r /etc/passwd ]; then
         while IFS= read -r account_home; do
@@ -118,6 +119,10 @@ diagnose() {
     local safe=0 weak=0 invalid=0 candidates value actual_file login_defaults
 
     for umask_file in "${umask_files[@]}"; do
+        is_global=0
+        (( position >= global_files )) || is_global=1
+        position=$((position + 1))
+        case "$umask_file" in /root/*) is_global=0 ;; esac
         for actual_file in $umask_file; do
             if unix_path_blocked "$actual_file"; then
                 blocked=$((blocked + 1))
@@ -138,6 +143,7 @@ diagnose() {
                     invalid=$((invalid + 1))
                 elif (( (8#$value & 0022) == 0022 )); then
                     safe=$((safe + 1))
+                    (( ! is_global )) || global_safe=$((global_safe + 1))
                 else
                     weak=$((weak + 1))
                 fi
@@ -159,6 +165,12 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="설정 누락, 상충 또는 해석 불가로 실제 로그인 세션의 UMASK를 확인해야 합니다."
+    fi
+    # 사용자 파일만으로는 다른 계정의 적용값을 알 수 없으므로 전역 설정이 있어야 양호다.
+    if [[ "$diagnosis_result" == GOOD ]] && (( global_safe == 0 )); then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="전역 UMASK 설정이 확인되지 않아 계정별 로그인 세션의 적용값을 확인해야 합니다."
     fi
     ciip_account_gate --homes /etc/passwd passwd
 

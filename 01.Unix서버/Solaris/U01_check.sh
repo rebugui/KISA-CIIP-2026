@@ -214,6 +214,11 @@ diagnose() {
                 unverified="${unverified}Match 블록의 조건부 root 접속 허용; "
                 config_details="${config_details} (Match 블록에서 허용)"
             fi
+            # 포함 파일은 먼저 적용되거나 Match로 허용할 수 있으므로 양호를 확정하지 않는다.
+            if [ "$ssh_secure" = true ] && grep -Eiq '^[[:space:]]*include([[:space:]=]|$)' "$sshd_config_file" 2>/dev/null; then
+                unverified="${unverified}sshd_config의 Include 대상 미확인; "
+                config_details="${config_details} (Include 확인 필요)"
+            fi
         fi
     else
         # SSH 서비스 미실행: 양호로 처리

@@ -134,7 +134,10 @@ apache_other_hosts() {
         { line=tolower($0); sub(/^[[:blank:]]+/,"",line); split(line,word,/[[:blank:]]+/) }
         line ~ /^<virtualhost/ { inside=1; tls=(line ~ /:443([[:blank:]>]|$)/); name=""; next }
         line ~ /^<\/virtualhost/ {
-            if (name!="" && name!="localhost" && name!="_default_" && !(plain!="" && tls)) names[name]=1
+            if (!(plain!="" && tls)) {
+                if (name=="" || name=="_default_") name="_default_" (plain!="" ? ++unnamed : "")
+                names[name]=1
+            }
             inside=0; next
         }
         inside && word[1]=="sslengine" && word[2]=="on" { tls=1 }
@@ -143,13 +146,17 @@ apache_other_hosts() {
     (( count > 1 && count > supplied ))
 }
 
-# 0 when the main configuration file is not among the reviewed paths, or unknown.
+# 0 when a loaded configuration file is not among the reviewed paths, or unknown.
 web_main_config_missing() {
-    local files main path
+    local files file path found seen=0
     if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
-    main="${files%%$'\n'*}"
-    for path in "$@"; do [[ "$path" -ef "$main" ]] && return 1; done
-    return 0
+    while IFS= read -r file; do
+        [[ -n "$file" ]] || continue
+        seen=1 found=0
+        for path in "$@"; do [[ "$path" -ef "$file" ]] && found=1; done
+        (( found )) || return 0
+    done <<< "$files"
+    (( ! seen ))
 }
 
 # 0 when a configured file log is outside the reviewed directories, or unknown.
@@ -165,7 +172,9 @@ web_log_other_targets() {
     [[ -n "$root" ]] || root="${main%/*}"
     while IFS= read -r value; do
         value="${value#\"}"; value="${value%%\"*}"
-        case "$value" in ''|'|'*|syslog*|/dev/*) continue ;; esac
+        # A piped log's storage cannot be read from the configuration.
+        [[ "$value" != '|'* ]] || return 0
+        case "$value" in ''|syslog*|/dev/*) continue ;; esac
         if [[ "${executable##*/}" == apache2ctl ]]; then
             value="${value/'${APACHE_LOG_DIR}'/\/var\/log\/apache2}"
         fi

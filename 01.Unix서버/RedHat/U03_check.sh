@@ -66,12 +66,17 @@ diagnose() {
             value="$conf_deny"
         fi
         evidence+="[$name] deny=${value} "
-        if [[ -z "$module_lines" ]]; then
+        # 실패를 세고 잠그는 것은 auth 행이다(pam_faillock은 authfail이 기록).
+        if ! grep -Eq '^[[:space:]]*-?auth[[:space:]].*(pam_faillock[.]so.*[[:space:]]authfail([[:space:]]|$)|pam_tally2?[.]so)' <<< "$module_lines"; then
             weak=true
         elif [[ ! "$value" =~ ^[0-9]+$ ]]; then
             unsure=true
         elif (( 10#$value == 0 || 10#$value > 10 )); then
             weak=true
+        elif [[ "$module_lines" == *pam_faillock.so* ]] &&
+            ! grep -Eq '^[[:space:]]*-?auth[[:space:]].*pam_faillock[.]so.*[[:space:]](preauth|authsucc)([[:space:]]|$)' <<< "$module_lines"; then
+            # authfail은 실패를 기록할 뿐이며 차단은 preauth·authsucc가 한다.
+            unsure=true
         fi
     done
     if [[ "$weak" == true ]]; then

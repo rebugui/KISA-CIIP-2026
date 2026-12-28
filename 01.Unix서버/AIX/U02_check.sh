@@ -160,12 +160,14 @@ diagnose() {
         awk '
             /^[[:space:]]*([*#]|$)/ { next }
             /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
-            $2 == "=" && $1 ~ /^(minlen|minalpha|minother|maxage)$/ {
+            $2 == "=" && $1 == "histexpire" && $3+0 > 0 { expire=1 }
+            $2 == "=" && $1 ~ /^(minlen|minalpha|minother|maxage|minage|histsize)$/ {
                 if ($3 !~ /^[0-9]+$/) unknown=1
-                else if (($1 == "minlen" && $3+0 < 8) || ($1 ~ /^min(alpha|other)$/ && $3+0 < 1) || ($1 == "maxage" && ($3+0 < 1 || $3+0 > 12))) failed=1
+                else if (($1 == "minlen" && $3+0 < 8) || ($1 ~ /^min(alpha|other)$/ && $3+0 < 1) || ($1 == "maxage" && ($3+0 < 1 || $3+0 > 12)) || ($1 == "minage" && $3+0 < 1)) failed=1
+                else if ($1 == "histsize" && $3+0 < 4) low_history=1
                 if (stanza == "default") seen[$1]=1
             }
-            END { if (failed) exit 1; if (unknown) exit 3; if (!(seen["minlen"] && seen["minalpha"] && seen["minother"] && seen["maxage"])) exit 2 }
+            END { if (low_history && !expire) failed=1; if (failed) exit 1; if (unknown || low_history) exit 3; if (!(seen["minlen"] && seen["minalpha"] && seen["minother"] && seen["maxage"] && seen["minage"] && seen["histsize"])) exit 2 }
         ' "$security_user_file" 2>/dev/null || stanza_state=$?
     fi
 
@@ -180,7 +182,7 @@ diagnose() {
     elif [ "$is_secure" = true ] && [ "$stanza_state" != 0 ]; then
         diagnosis_result="MANUAL"
         status="수동진단"
-        inspection_summary="root 구획은 기준을 충족하나 default 구획의 값이 없어 다른 계정의 유효값 확인 필요"
+        inspection_summary="default 구획에 없는 정책 값(길이·문자 종류·최소/최대 사용 기간·histsize)이 있어 적용값 확인 필요"
     elif [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"
@@ -210,7 +212,7 @@ diagnose() {
     elif [ "$stanza_state" != 1 ] && { [ "$value_unknown" = true ] || [ "$stanza_state" = 3 ]; }; then
         diagnosis_result="MANUAL"
         status="수동진단"
-        inspection_summary="/etc/security/user의 정책 값을 정수로 해석할 수 없음"
+        inspection_summary="/etc/security/user의 정책 값을 해석할 수 없거나 histexpire 적용 범위 확인 필요"
     elif [ "$stanza_state" = 1 ]; then
         diagnosis_result="VULNERABLE"
         status="취약"

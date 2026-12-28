@@ -221,7 +221,13 @@ diagnose() {
     local status="수동진단"
     local inspection_summary="실제 SNMP 에이전트의 구성 범위와 인증 정책을 확인하세요."
     local command_result="/etc/snmp/snmpd.conf의 community 정책 집계를 확보하지 못했습니다." command_executed="Net-SNMP의 기본 설정에서 community 필드의 복잡성만 집계"
-    local counts
+    local counts local_conf=/etc/snmp/snmpd.local.conf local_unread=0
+    local files=(/etc/snmp/snmpd.conf)
+    if [[ -f "$local_conf" && -r "$local_conf" ]]; then
+        files+=("$local_conf")
+    elif [[ -e "$local_conf" || -L "$local_conf" ]]; then
+        local_unread=1
+    fi
     if counts="$(LC_ALL=C awk -v dialect=net '# Count policy results without emitting community values or credentials.
 /^[[:space:]]*#/ { next }
 {
@@ -255,9 +261,10 @@ diagnose() {
         value !~ /[A-Za-z]/ || value !~ /[0-9]/ ||
         (value ~ /[^A-Za-z0-9]/ ? length(value) < 8 : length(value) < 10)) weak++
 }
-END { printf "%d:%d:%d", checked, weak, unresolved }' /etc/snmp/snmpd.conf 2>/dev/null)" &&
+END { printf "%d:%d:%d", checked, weak, unresolved }' "${files[@]}" 2>/dev/null)" &&
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local checked="${BASH_REMATCH[1]}" weak="${BASH_REMATCH[2]}" unresolved="${BASH_REMATCH[3]}"
+        unresolved=$((unresolved + local_unread))
         command_result="SNMP community 확인 ${checked}건, 복잡성 기준 미충족 ${weak}건, 추가 확인 ${unresolved}건"
         if (( weak > 0 )); then
             diagnosis_result="VULNERABLE"

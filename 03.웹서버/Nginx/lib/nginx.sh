@@ -200,11 +200,18 @@ nginx_other_hosts() {
     (( count > 1 && count > supplied ))
 }
 
+# 0 when a loaded configuration file is not among the reviewed paths, or unknown.
 web_main_config_missing() {
-    local main path
-    if ! main="$(nginx_main_config)"; then nginx_config_unknown; return; fi
-    for path in "$@"; do [[ "$path" -ef "$main" ]] && return 1; done
-    return 0
+    local dump line file path found seen=0
+    if ! dump="$(nginx_dump)"; then nginx_config_unknown; return; fi
+    while IFS= read -r line; do
+        [[ "$line" == "# configuration file "*: ]] || continue
+        file="${line#\# configuration file }"; file="${file%:}"
+        seen=1 found=0
+        for path in "$@"; do [[ "$path" -ef "$file" ]] && found=1; done
+        (( found )) || return 0
+    done <<< "$dump"
+    (( ! seen ))
 }
 
 web_log_other_targets() {

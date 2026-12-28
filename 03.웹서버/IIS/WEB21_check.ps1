@@ -85,12 +85,12 @@ try {
         $summary = '리디렉션 목적지의 호스트 또는 포트가 지정값과 다릅니다. 승인된 값이면 CIIP_HTTPS_HOST와 CIIP_HTTPS_PORT에 지정하세요.'
     }
     if ($finalResult -eq 'GOOD' -and (Get-Command Get-Website -ErrorAction SilentlyContinue)) {
-        # Only the selected host was requested; other HTTP sites stay unchecked.
+        # Only the selected host was requested; other HTTP bindings stay unchecked.
         try {
-            $httpSites = @(Get-Website -ErrorAction Stop | Where-Object { @($_.bindings.Collection | Where-Object { $_.protocol -eq 'http' }).Count })
-            if ($httpSites.Count -gt 1) { $finalResult = 'MANUAL' }
+            $httpBindings = @(Get-Website -ErrorAction Stop | ForEach-Object { $_.bindings.Collection } | Where-Object { $_.protocol -eq 'http' })
+            if ($httpBindings.Count -gt 1) { $finalResult = 'MANUAL' }
         } catch { $finalResult = 'MANUAL' }
-        if ($finalResult -eq 'MANUAL') { $summary = '확인하지 않은 다른 HTTP 사이트가 있을 수 있습니다. 사이트별 리디렉션을 확인하세요.' }
+        if ($finalResult -eq 'MANUAL') { $summary = '확인하지 않은 다른 HTTP 사이트나 바인딩이 있을 수 있습니다. 사이트·바인딩별 리디렉션을 확인하세요.' }
     }
     if ($finalResult -eq 'GOOD') {
         $status = '양호'

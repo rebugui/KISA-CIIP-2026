@@ -24,7 +24,10 @@ dbms_unchecked_targets() {
     esac
     # Without a live client the submitted rows are the only source.
     if pg_has_submission; then
-        case "$1" in D-17|D-20) printf 'DBA 제출 자료만으로는 다른 데이터베이스를 확인할 수 없습니다.' ;; esac
+        case "$1" in
+            D-04) printf 'DBA 제출 자료만으로는 CREATEROLE·BYPASSRLS 역할과 슈퍼유저 역할 구성원을 확인할 수 없습니다.' ;;
+            D-17|D-20) printf 'DBA 제출 자료만으로는 다른 데이터베이스를 확인할 수 없습니다.' ;;
+        esac
         return 0
     fi
     command -v psql >/dev/null 2>&1 || return 0
@@ -351,7 +354,7 @@ diagnose_postgresql_role_policy() {
     command_executed="psql (read-only role inventory)"
     inspection_summary="${role_label} 목록을 조회할 수 없습니다."
     if [[ ! "$database" =~ [[:cntrl:]] ]] &&
-        roles=$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" -XAt -v ON_ERROR_STOP=1 \
+        roles=$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" -XAt -w -v ON_ERROR_STOP=1 \
             -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" \
             -c "$roles_query" 2>/dev/null); then
         if [[ "$roles" == 1:* || ( -z "$roles" && "$allow_empty" == 1 ) ]]; then

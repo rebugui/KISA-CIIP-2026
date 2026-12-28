@@ -143,6 +143,7 @@ audit_unix_inet_services() {
     local smf_names="rsh|rlogin|rexec|shell|exec" description="r 계열 서비스"
     local daemon_names="" socket_protocol="" socket_ports=""
     local xinetd_services=(echo chargen daytime discard time)
+    [[ "$profile" != r-command ]] || xinetd_services=(rlogin rsh rexec login shell exec rsync)
     if [[ "$profile" == legacy ]]; then
         names="echo|chargen|daytime|discard|time"
         smf_names="$names"

@@ -86,6 +86,10 @@ inspect_app_bases() {
             if [[ -f "$shipped_root" && -f "$deployed_root" && ! -L "$shipped_root" && ! -L "$deployed_root" ]] &&
                 cmp -s -- "$shipped_root" "$deployed_root"; then
                 found=$((found + 1))
+            elif [[ ( -e "$deployed_root" || -L "$deployed_root" ) &&
+                    ( -L "$deployed_root" || -L "$shipped_root" || ! -f "$shipped_root" || ! -r "$shipped_root" || ! -r "$deployed_root" ) ]]; then
+                # Without the shipped copy the default welcome page cannot be ruled out.
+                incomplete=$((incomplete + 1))
             elif [[ -d "$app_base/ROOT" && ! -x "$app_base/ROOT" ]] ||
                 [[ ( -e "$app_base/ROOT/RELEASE-NOTES.txt" ) && ( ! -f "$shipped_root" || ! -r "$deployed_root" || ! -r "$shipped_root" ) ]]; then
                 incomplete=$((incomplete + 1))

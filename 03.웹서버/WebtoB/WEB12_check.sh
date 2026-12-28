@@ -43,14 +43,23 @@ inspect_evidence() (
     elif (( checked && roots && !partial && !links && !unavailable )); then verdict=GOOD; fi
     # Every configured DOCROOT must be one of the scanned roots.
     if [[ "$verdict" == GOOD ]]; then
+        # An unset DOCROOT serves <install>/docs.
+        default_root="<default>"
+        for value in "${WEBTOB_HOME:-}" "${WEBTOB6_HOME_PATH:-}" "${WEBTOBDIR:-}"; do
+            [[ -z "$value" ]] || { default_root="${value%/}/docs"; break; }
+        done
         for file in ${configs[@]+"${configs[@]}"}; do
             webtob_snapshot "$file" "$tmp/config" && format=$(webtob_format "$file" "$tmp/config") || { verdict=MANUAL; break; }
             if [[ "$format" == text ]]; then
-                LC_ALL=C awk -v keys=DOCROOT -f "$SCRIPT_DIR/lib/webtob_text.awk" "$tmp/config" > "$tmp/rows" || { verdict=MANUAL; break; }
+                LC_ALL=C awk -v keys=DOCROOT -f "$SCRIPT_DIR/lib/webtob_text.awk" "$tmp/config" > "$tmp/found" || { verdict=MANUAL; break; }
+                awk -F '\t' -v fallback="$default_root" '
+                    { print }
+                    $1=="NODE" && $3=="@" { nodes[$2]=1 }
+                    $1=="NODE" && $3=="DOCROOT" { set[$2]=1 }
+                    END { for (n in nodes) if (!(n in set)) print "NODE\t" n "\tDOCROOT\t" fallback }' "$tmp/found" > "$tmp/rows"
             else
-                # The built-in "docs" fallback is not a configured DOCROOT.
                 webtob_query roots "$format" "$tmp/config" > "$tmp/roots" || { verdict=MANUAL; break; }
-                awk '$0!="docs" {print "VHOST\t-\tDOCROOT\t" $0}' "$tmp/roots" > "$tmp/rows"
+                awk -v fallback="$default_root" '{print "VHOST\t-\tDOCROOT\t" ($0=="docs" ? fallback : $0)}' "$tmp/roots" > "$tmp/rows"
             fi
             while IFS= read -r value; do
                 matched=0

@@ -49,9 +49,9 @@ diagnose() {
             if grep -Eq '^[[:blank:]]+cgid?_module[[:blank:]]+\((static|shared)\)' <<< "$modules"; then
                 evidence="CGI 모듈 로드됨"
                 summary="가상 호스트별 ScriptAlias, Options ExecCGI, CGI 핸들러와 .htaccess의 유효 설정을 승인 실행 경로와 대조하세요."
-            elif grep -Eq '^[[:blank:]]+(proxy_fcgi|fcgid|fastcgi)_module[[:blank:]]+\((static|shared)\)' <<< "$modules"; then
-                evidence="FastCGI 모듈 로드됨"
-                summary="FastCGI 백엔드와 실행 경로가 승인 범위로 제한되는지 확인하세요."
+            elif grep -Eq '^[[:blank:]]+(proxy_fcgi|proxy_scgi|proxy_uwsgi|scgi|uwsgi|fcgid|fastcgi)_module[[:blank:]]+\((static|shared)\)' <<< "$modules"; then
+                evidence="FastCGI·SCGI·uWSGI 게이트웨이 모듈 로드됨"
+                summary="게이트웨이 백엔드와 실행 경로가 승인 범위로 제한되는지 확인하세요."
             else
                 result="GOOD"
                 status="양호"

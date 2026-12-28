@@ -336,10 +336,36 @@ web_main_config_missing() {
     return 1
 }
 
+# JULI file handler directories, in the same form as the access log facts.
+tomcat_juli_directories() {
+    local file="$1/conf/logging.properties"
+    if [[ ! -e "$file" ]]; then
+        [[ ! -d "$1/logs" ]] || printf 'LOGDIR\tvlogs\n'
+        return
+    fi
+    [[ -f "$file" && -r "$file" ]] || return 1
+    awk '
+        { line=pending $0; pending="" }
+        line ~ /^[[:space:]]*[#!]/ { next }
+        line ~ /\\$/ { pending=substr(line,1,length(line)-1); next }
+        {
+            sub(/^[[:space:]]+/,"",line)
+            if (!match(line,/[[:space:]]*[=:][[:space:]]*/)) next
+            key=substr(line,1,RSTART-1); value=substr(line,RSTART+RLENGTH); sub(/[[:space:]]+$/,"",value)
+            if (key ~ /FileHandler\.directory$/) { sub(/\.directory$/,"",key); located[key]=1; print "LOGDIR\tv" value }
+            else if (key=="handlers" || key ~ /\.handlers$/) {
+                n=split(value,list,/[[:space:],]+/)
+                for (i=1;i<=n;i++) if (list[i] ~ /FileHandler$/) used[list[i]]=1
+            }
+        }
+        END { for (name in used) if (!(name in located)) print "LOGDIR\tvlogs" }' "$file"
+}
+
 web_log_other_targets() {
     local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" facts tag value parent known
     if [[ "$base" != /* ]]; then tomcat_running_present; return; fi
     facts="$(tomcat_endpoints "$base")" || return 0
+    facts+=$'\n'"$(tomcat_juli_directories "$base")" || return 0
     while IFS=$'\t' read -r tag value; do
         [[ "$tag" == LOGDIR ]] || continue
         value="${value#v}"; value="${value:-logs}"
