@@ -19,11 +19,13 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 read_unix_bind_packages() {
     case "$1" in
         AIX)
+            command_ran "lslpp -Lc"
             LC_ALL=C lslpp -Lc 2>/dev/null | awk -F: '
                 $2 ~ /^(bind[.]rte|bos[.]net[.]tcp[.]bind)$/ &&
                 ($4 ~ /^(C|A|COMMITTED|APPLIED)$/ || $5 ~ /^(C|A|COMMITTED|APPLIED)$/) {
@@ -32,11 +34,13 @@ read_unix_bind_packages() {
             '
             ;;
         HP-UX)
+            command_ran "swlist -l product"
             LC_ALL=C swlist -l product 2>/dev/null | awk '
                 tolower($1) ~ /^bind(v?[0-9][[:alnum:]._-]*)?$/ { print $1 "=" $2 }
             '
             ;;
         Solaris)
+            command_ran "pkg list -H"
             LC_ALL=C pkg list -H 2>/dev/null | awk '
                 $1 ~ /^(service\/)?network\/dns\/bind$/ && $3 ~ /^i/ { print $1 "=" $2 }
             '
@@ -76,7 +80,7 @@ audit_unix_dns_patch() {
         done
     fi
     if [[ -n "$named_command" ]] &&
-       result=$(LC_ALL=C "$named_command" -v 2>/dev/null | awk '$1 == "BIND" { print $2 }') &&
+       result=$(command_ran "$named_command -v"; LC_ALL=C "$named_command" -v 2>/dev/null | awk '$1 == "BIND" { print $2 }') &&
        [[ "$result" =~ ^[0-9][0-9A-Za-z.+:~_-]*$ ]]; then
         command_result+="named=${result}"$'\n'
     else
@@ -91,7 +95,7 @@ audit_unix_dns_patch() {
 
     case "$platform" in
         AIX)
-            if result=$(LC_ALL=C lssrc -s named 2>/dev/null | awk '
+            if result=$(command_ran "lssrc -s named"; LC_ALL=C lssrc -s named 2>/dev/null | awk '
                 $1 == "named" && $NF ~ /^(active|inoperative)$/ { print $NF }
             ') && [[ "$result" == active || "$result" == inoperative ]]; then
                 command_result+="named SRC ${result}"$'\n'
@@ -100,7 +104,7 @@ audit_unix_dns_patch() {
             fi
             ;;
         Solaris)
-            if result=$(LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
+            if result=$(command_ran "svcs -a -H -o state,fmri"; LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
                 $2 ~ /^svc:\// { seen++ }
                 $2 ~ /^svc:\/network\/dns\/server(:|$)/ && $1 ~ /^(online|degraded)$/ { active++ }
                 END { if (!seen) exit 1; print active+0 }

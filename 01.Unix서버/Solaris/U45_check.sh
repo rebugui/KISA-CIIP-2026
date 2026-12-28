@@ -19,22 +19,26 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 read_unix_mail_packages() {
     case "$1" in
         AIX)
+            command_ran "lslpp -Lc bos.net.tcp.sendmail"
             LC_ALL=C lslpp -Lc bos.net.tcp.sendmail 2>/dev/null | awk -F: '
                 $2 == "bos.net.tcp.sendmail" && ($4 ~ /^(C|A|COMMITTED|APPLIED)$/ ||
                     $5 ~ /^(C|A|COMMITTED|APPLIED)$/) { print $2 "=" $3 }
             '
             ;;
         HP-UX)
+            command_ran "swlist -l product"
             LC_ALL=C swlist -l product 2>/dev/null | awk '
                 tolower($1) ~ /^(sendmail|postfix|exim)(-[[:alnum:]_.-]+)?$/ { print $1 "=" $2 }
             '
             ;;
         Solaris)
+            command_ran "pkg list -H service/network/smtp/sendmail"
             LC_ALL=C pkg list -H service/network/smtp/sendmail 2>/dev/null | awk '
                 $1 == "service/network/smtp/sendmail" && $3 ~ /^i/ { print $1 "=" $2 }
             '
@@ -54,7 +58,7 @@ audit_unix_mail_versions() {
     command_result=""
 
     if ! { [[ -n "$approved" && -f "$approved" && -r "$approved" ]] &&
-       approval=$(LC_ALL=C awk '
+       approval=$(command_ran "awk (승인 버전 목록) $approved"; LC_ALL=C awk '
            /^[[:space:]]*$/ { next }
            /^(AIX|HP-UX|Solaris):[A-Za-z0-9.\/_-]+=[A-Za-z0-9][A-Za-z0-9.,+:~_-]*$/ { valid++; print; next }
            { invalid++ }
@@ -86,14 +90,14 @@ audit_unix_mail_versions() {
         command_result+="공급사 패키지 조회 불가"$'\n'
     fi
 
-    if result=$(LC_ALL=C postconf -h mail_version 2>/dev/null) && [[ "$result" =~ $version_pattern ]]; then
+    if result=$(command_ran "postconf -h mail_version"; LC_ALL=C postconf -h mail_version 2>/dev/null) && [[ "$result" =~ $version_pattern ]]; then
         command_result+="Postfix=${result}"$'\n'
     fi
-    if result=$(LC_ALL=C exim -bV 2>/dev/null | awk '$1 == "Exim" && $2 == "version" { print $3 }') &&
+    if result=$(command_ran "exim -bV"; LC_ALL=C exim -bV 2>/dev/null | awk '$1 == "Exim" && $2 == "version" { print $3 }') &&
        [[ "$result" =~ $version_pattern ]]; then
         command_result+="Exim=${result}"$'\n'
     fi
-    if result=$(LC_ALL=C sendmail -d0.1 -bt </dev/null 2>/dev/null | awk '$1 == "Version" { print $2 }') &&
+    if result=$(command_ran "sendmail -d0.1 -bt"; LC_ALL=C sendmail -d0.1 -bt </dev/null 2>/dev/null | awk '$1 == "Version" { print $2 }') &&
        [[ "$result" =~ $version_pattern ]]; then
         command_result+="Sendmail=${result}"$'\n'
     fi
@@ -105,7 +109,7 @@ audit_unix_mail_versions() {
     fi
     case "$platform" in
         AIX)
-            if service=$(LC_ALL=C lssrc -s sendmail 2>/dev/null | awk '
+            if service=$(command_ran "lssrc -s sendmail"; LC_ALL=C lssrc -s sendmail 2>/dev/null | awk '
                 $1 == "sendmail" && $NF ~ /^(active|inoperative)$/ { print $NF }
             ') && [[ -n "$service" ]]; then
                 command_result+="Sendmail SRC ${service}"$'\n'
@@ -114,7 +118,7 @@ audit_unix_mail_versions() {
             fi
             ;;
         Solaris)
-            if service=$(LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
+            if service=$(command_ran "svcs -a -H -o state,fmri"; LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
                 $2 ~ /^svc:\// { seen++ }
                 $2 ~ /^svc:\/network\/smtp(:|\/)/ && $1 ~ /^(online|degraded)$/ { running++ }
                 END { if (!seen) exit 1; print running+0 }

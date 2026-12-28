@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_world_writable() {
@@ -32,7 +33,7 @@ audit_unix_world_writable() {
 
     [[ -x "$BASH" ]] || return 0
     # A failed per-entry -exec predicate needs its own evidence marker.
-    counts="$(find / "$@" -prune -o -perm -0002 \( -type f -o -type d \) \
+    counts="$(command_ran "find / $* -prune -o -perm -0002 (-type f -o -type d) 전체 검색"; find / "$@" -prune -o -perm -0002 \( -type f -o -type d \) \
         \( -exec "$BASH" -c '
             for entry do
                 if [[ -L "$entry" ]]; then

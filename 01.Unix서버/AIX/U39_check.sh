@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_nfs_server() {
@@ -45,7 +46,7 @@ audit_unix_nfs_server() {
 
     case "$platform" in
         AIX)
-            if result=$(LC_ALL=C lssrc -g nfs 2>/dev/null | awk '
+            if result=$(command_ran "lssrc -g nfs"; LC_ALL=C lssrc -g nfs 2>/dev/null | awk '
                 $1 ~ /^(nfsd|mountd|rpc[.]mountd)$/ {
                     if ($NF == "active") active=1
                     else if ($NF == "inoperative") inactive=1
@@ -77,7 +78,7 @@ audit_unix_nfs_server() {
             fi
             ;;
         Solaris)
-            if result=$(LC_ALL=C svcs -H -o state svc:/network/nfs/server:default 2>/dev/null); then
+            if result=$(command_ran "svcs -H -o state svc:/network/nfs/server:default"; LC_ALL=C svcs -H -o state svc:/network/nfs/server:default 2>/dev/null); then
                 case "$result" in
                     online|degraded) active=$((active + 1)) ;;
                     disabled) ;;
@@ -93,7 +94,7 @@ audit_unix_nfs_server() {
     for file in "$@"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] &&
-           result="$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { count++ } END { print count+0 }' "$file" 2>/dev/null)" &&
+           result="$(command_ran "awk (주석 제외 줄 수) $file"; awk '{ sub(/#.*/, "") } /[^[:space:]]/ { count++ } END { print count+0 }' "$file" 2>/dev/null)" &&
            [[ "$result" =~ ^[0-9]+$ ]]; then
             shares=$((shares + result))
         else

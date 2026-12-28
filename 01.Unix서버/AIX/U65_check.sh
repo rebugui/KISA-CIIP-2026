@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_unix_time_sync() {
     local config="$1" sources count service_state
@@ -29,19 +30,19 @@ audit_unix_time_sync() {
     command_executed="$*; ntpq -pn 127.0.0.1; awk로 $config 소스 선언 집계"
     command_result=""
 
-    if service_state=$(LC_ALL=C "$@" 2>/dev/null) && [[ -n "$service_state" ]]; then
+    if service_state=$(command_ran "$*"; LC_ALL=C "$@" 2>/dev/null) && [[ -n "$service_state" ]]; then
         command_result="서비스 상태 조회:"$'\n'"$service_state"
     else
         command_result="서비스 상태 조회 불가"
     fi
     if [[ -f "$config" ]] &&
-       count=$(awk '$1 ~ /^(server|pool|peer)$/ && NF >= 2 && $2 !~ /^#/ { n++ }
+       count=$(command_ran "awk (server·pool·peer 선언) $config"; awk '$1 ~ /^(server|pool|peer)$/ && NF >= 2 && $2 !~ /^#/ { n++ }
            END { print n+0 }' "$config" 2>/dev/null); then
         command_result+=$'\n'"$config 직접 소스 선언 ${count}개 (실행 설정 대조 필요)"
     else
         command_result+=$'\n'"$config 조회 불가"
     fi
-    if sources=$(LC_ALL=C ntpq -pn 127.0.0.1 2>/dev/null); then
+    if sources=$(command_ran "ntpq -pn 127.0.0.1"; LC_ALL=C ntpq -pn 127.0.0.1 2>/dev/null); then
         count=$(awk '/^\*[^[:space:]]/ && $1 !~ /^\*127[.]127[.]/ && $4 != "l" { n++ }
             END { print n+0 }' <<< "$sources")
         command_result+=$'\n'"NTP 선택된 피어 ${count}개"

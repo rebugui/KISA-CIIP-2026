@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_smtp_commands() {
@@ -29,13 +30,13 @@ audit_unix_smtp_commands() {
     command_result=""
 
     if command -v postconf >/dev/null 2>&1; then
-        if result=$(LC_ALL=C postconf -h disable_vrfy_command 2>/dev/null) &&
+        if result=$(command_ran "postconf -h disable_vrfy_command"; LC_ALL=C postconf -h disable_vrfy_command 2>/dev/null) &&
            [[ "$result" == yes || "$result" == no ]]; then
             command_result+="Postfix disable_vrfy_command=${result}"$'\n'
         else
             command_result+="Postfix VRFY 기본 설정 조회 불가"$'\n'
         fi
-        if result=$(LC_ALL=C postconf -P 2>/dev/null | awk '
+        if result=$(command_ran "postconf -P"; LC_ALL=C postconf -P 2>/dev/null | awk '
             /^[^[:space:]\/=]+\/[^[:space:]\/=]+\/disable_vrfy_command[[:space:]]*=/ {
                 count++
                 sub(/^[^=]+=[[:space:]]*/, "")

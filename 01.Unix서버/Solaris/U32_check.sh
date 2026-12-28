@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 audit_unix_home_existence() {
@@ -29,6 +30,7 @@ audit_unix_home_existence() {
     inspection_summary="로컬 로그인 계정의 홈 디렉터리를 모두 확인할 수 없습니다."
     command_executed="로컬 passwd 계정의 홈 디렉터리 존재 여부 확인"
 
+    command_ran "파일 읽기 및 홈 디렉터리 존재 확인: $passwd_file"
     if [[ -r "$passwd_file" ]]; then
         while IFS=: read -r user _ uid _ _ home shell || [[ -n "$user" ]]; do
             case "$user" in ''|\#*|+*|-*) continue ;; esac
@@ -51,7 +53,7 @@ audit_unix_home_existence() {
                 checked=$((checked + 1))
             elif [[ -e "$home" ]]; then
                 missing=$((missing + 1))
-            elif probe=$(CDPATH= LC_ALL=C builtin cd -P -- "$home" 2>&1); then
+            elif probe=$(command_ran "cd -P -- $home (홈 존재 확인)"; CDPATH= LC_ALL=C builtin cd -P -- "$home" 2>&1); then
                 checked=$((checked + 1))
             else
                 case "$probe" in

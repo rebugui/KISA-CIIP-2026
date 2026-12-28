@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_access_control_evidence() {
@@ -32,7 +33,7 @@ audit_unix_access_control_evidence() {
 
     for file in "$@"; do
         if [[ -f "$file" ]] &&
-           rules=$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
+           rules=$(command_ran "awk (주석 제외 줄 수) $file"; awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
             command_result+="$file: 주석 제외 ${rules}줄"$'\n'
         elif [[ -e "$file" || -L "$file" ]]; then
             command_result+="$file: 조회 불가"$'\n'

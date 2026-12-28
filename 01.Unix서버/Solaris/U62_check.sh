@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 read_unix_warning_file() {
@@ -27,7 +28,7 @@ read_unix_warning_file() {
         printf '%s' '없음'
     elif [[ ! -f "$file" || ! -r "$file" ]]; then
         printf '%s' '조회 불가'
-    elif grep -qiE "$pattern" "$file" 2>/dev/null; then
+    elif { command_ran "grep -qiE (경고 문구) $file"; grep -qiE "$pattern" "$file" 2>/dev/null; }; then
         printf '%s' '경고 문구 확인'
     else
         result=$?
@@ -51,7 +52,7 @@ record_unix_auxiliary_banners() {
 
     for file in "$etc/default/telnetd" "$etc/security/login.cfg"; do
         [[ -f "$file" ]] || continue
-        if result=$(LC_ALL=C awk '
+        if result=$(command_ran "awk (banner·herald 선언) $file"; LC_ALL=C awk '
             tolower($0) ~ /^[[:space:]]*(banner|herald)[[:space:]]*=/ { count++ }
             END { print count+0 }
         ' "$file" 2>/dev/null); then
@@ -60,7 +61,7 @@ record_unix_auxiliary_banners() {
     done
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
         [[ -f "$file" ]] || continue
-        if result=$(LC_ALL=C awk '
+        if result=$(command_ran "awk (SmtpGreetingMessage 선언) $file"; LC_ALL=C awk '
             /^O[[:space:]]+SmtpGreetingMessage[[:space:]]*=/ { count++ }
             END { print count+0 }
         ' "$file" 2>/dev/null); then
@@ -68,7 +69,7 @@ record_unix_auxiliary_banners() {
         fi
     done
     if command -v postconf >/dev/null 2>&1; then
-        if result=$(LC_ALL=C postconf -h smtpd_banner 2>/dev/null) && [[ -n "$result" ]]; then
+        if result=$(command_ran "postconf -h smtpd_banner"; LC_ALL=C postconf -h smtpd_banner 2>/dev/null) && [[ -n "$result" ]]; then
             command_result+=$'\n'"Postfix SMTP 인사말 확인"
         else
             command_result+=$'\n'"Postfix SMTP 인사말 미설정 또는 조회 불가"
@@ -80,7 +81,7 @@ record_unix_auxiliary_banners() {
     fi
     for file in "$etc/named.conf" "$etc/bind/named.conf"; do
         [[ -f "$file" ]] || continue
-        if result=$(LC_ALL=C awk '
+        if result=$(command_ran "awk (version·include 선언) $file"; LC_ALL=C awk '
             $1 == "version" { count++ }
             $1 == "include" { includes++ }
             END { printf "%d건, 포함 지시자 %d건", count, includes }
@@ -113,7 +114,7 @@ audit_unix_login_banner() {
         done
     fi
     if [[ -n "$checker" && -f "$file" ]] &&
-       banner=$(LC_ALL=C "$checker" -T -f "$file" 2>/dev/null | awk '
+       banner=$(command_ran "$checker -T -f $file"; LC_ALL=C "$checker" -T -f "$file" 2>/dev/null | awk '
            $1 == "banner" { sub(/^[^[:space:]]+[[:space:]]+/, ""); print }
        '); then
         case "$banner" in
@@ -125,7 +126,7 @@ audit_unix_login_banner() {
     fi
     command_result="콘솔 issue ${issue}, motd ${motd}, SSH 배너 ${ssh}, Telnet 후보 issue.net ${remote}"
     if [[ -f "$file" ]]; then
-        if result=$(LC_ALL=C awk '
+        if result=$(command_ran "awk (include·match 선언) $file"; LC_ALL=C awk '
             tolower($0) ~ /^[[:space:]]*(include|match)([[:space:]=]|$)/ { count++ }
             END { print count+0 }
         ' "$file" 2>/dev/null); then
@@ -155,7 +156,7 @@ audit_unix_login_banner() {
     fi
     file="$etc/inetd.conf"
     if [[ -e "$file" || -L "$file" ]]; then
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_ran "awk (서비스 행) $file"; LC_ALL=C awk '
             $1 ~ /^(telnet|ftp|smtp|submission|smtps|domain)(\/(tcp|udp)6?)?$/ { count++ }
             END { print count+0 }
         ' "$file" 2>/dev/null); then
@@ -181,6 +182,7 @@ audit_unix_login_banner() {
         if [[ "$platform" == AIX ]]; then
             file="$etc/security/login.cfg"
             if [[ -f "$file" && -r "$file" ]]; then
+                command_ran "grep -qiE (herald 선언) $file"
                 LC_ALL=C grep -qiE '^[[:space:]]*herald[[:alnum:]_]*[[:space:]]*=' "$file" 2>/dev/null || herald=$?
             fi
         else
