@@ -198,16 +198,21 @@ web_main_config_missing() {
             */security) dir="${dir%/security}" ;;
             */security/*) dir="${dir%/security/*}" ;;
         esac
-        other="$dir/domain.xml"
-        [[ -e "$other" ]] || continue
-        found=0
-        for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
-        (( found )) || return 0
+        # security may sit under config or beside it.
+        for other in "$dir/domain.xml" "$dir/config/domain.xml"; do
+            [[ -e "$other" ]] || continue
+            found=0
+            for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
+            (( found )) || return 0
+        done
     done
     for path in "$@"; do
         [[ "${path##*/}" == domain.xml ]] || continue
         accounts="${path%/*}/security"
-        for other in "$accounts/accounts.xml" "$accounts"/*/accounts.xml; do
+        dir="${path%/*}"
+        [[ "$dir" != */config ]] || dir="${dir%/config}"
+        for other in "$accounts/accounts.xml" "$accounts"/*/accounts.xml \
+                     "$dir/security/accounts.xml" "$dir/security"/*/accounts.xml; do
             [[ -e "$other" ]] || continue
             found=0
             for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
