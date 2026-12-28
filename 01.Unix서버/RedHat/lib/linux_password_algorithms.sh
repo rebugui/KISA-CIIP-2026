@@ -1,5 +1,8 @@
 #!/bin/bash
 # Count supported crypt(5) encodings without emitting shadow values.
+# results.sh가 없으면 기록하지 않는다.
+declare -F command_ran >/dev/null || command_ran() { :; }
+
 audit_linux_password_algorithms() {
     local pam_file="$1"
     local counts
@@ -7,9 +10,9 @@ audit_linux_password_algorithms() {
     inspection_summary="로컬 계정의 비밀번호 해시 알고리즘을 확인할 수 없습니다."
     command_executed="/etc/shadow 해시 알고리즘 분류 및 /etc/login.defs, $pam_file 확인"
     local encrypt_method pam_method
-    encrypt_method="$(awk '$1 == "ENCRYPT_METHOD" && $2 ~ /^[[:alnum:]_-]+$/ { method=$2 } END { print method }' /etc/login.defs 2>/dev/null || true)"
+    encrypt_method="$(command_ran "awk (ENCRYPT_METHOD) /etc/login.defs"; awk '$1 == "ENCRYPT_METHOD" && $2 ~ /^[[:alnum:]_-]+$/ { method=$2 } END { print method }' /etc/login.defs 2>/dev/null || true)"
 
-    pam_method="$(awk '
+    pam_method="$(command_ran "awk (pam_unix 알고리즘) $pam_file"; awk '
         { sub(/#.*/, "") }
         $1 == "password" || $1 == "-password" {
             for (i=2; i<=NF; i++) {
@@ -26,7 +29,7 @@ audit_linux_password_algorithms() {
     ' "$pam_file" 2>/dev/null || true)"
 
     command_result="ENCRYPT_METHOD=${encrypt_method:-미확인}, $pam_file pam_unix=${pam_method:-미확인}, /etc/shadow 집계 미확인"
-    if counts="$(LC_ALL=C awk -F: '
+    if counts="$(command_ran "awk -F: (해시 알고리즘 건수 집계) /etc/shadow"; LC_ALL=C awk -F: '
         function valid_digest(text, size) { return length(text) == size && text ~ /^[a-zA-Z0-9.\/]+$/ }
         function valid_salt(text, size) { return length(text) > 0 && length(text) <= size && text !~ /[[:cntrl:]]/ }
         function valid_rounds(option,    n) {

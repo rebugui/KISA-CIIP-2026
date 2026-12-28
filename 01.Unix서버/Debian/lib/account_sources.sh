@@ -1,11 +1,15 @@
 #!/bin/bash
 # /etc/passwd·/etc/group 밖의 계정 저장소(LDAP·NIS 등) 확인. OS 계정 DB를 읽기만 한다.
 
+# results.sh가 없으면 기록하지 않는다.
+declare -F command_ran >/dev/null || command_ran() { :; }
+
 # 0: 외부 저장소를 사용하거나 사용 여부를 확인할 수 없음. 1: 로컬 파일만 사용
 # 구형 Solaris의 awk·grep 차이를 피하려고 감지는 bash 내장 기능만 쓴다.
 ciip_external_account_source() {
     local db="$1" conf=/etc/nsswitch.conf file line sources="" source os found=0
     file="/etc/$db"
+    command_ran "파일 읽기: $file, $conf (AIX는 /etc/security/user, /etc/security/ldap/ldap.cfg)"
     # NIS의 +/- 항목
     if [[ -f "$file" && -r "$file" ]]; then
         while IFS= read -r line || [[ -n "$line" ]]; do
@@ -77,7 +81,7 @@ ciip_external_account_source() {
 # 0: ypbind 실행 중이거나 프로세스 조회 실패.
 ciip_hpux_nis_possible() {
     local processes line
-    processes="$(LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null)" && [[ -n "$processes" ]] || return 0
+    processes="$(command_ran "ps -e -o comm="; LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null)" && [[ -n "$processes" ]] || return 0
     while IFS= read -r line; do
         [[ "$line" =~ (^|/)ypbind[[:space:]]*$ ]] && return 0
     done <<< "$processes"
@@ -85,6 +89,7 @@ ciip_hpux_nis_possible() {
 }
 
 ciip_getent() {
+    command_ran "getent $*"
     if command -v timeout >/dev/null 2>&1; then
         LC_ALL=C timeout 30 getent "$@" 2>/dev/null
     else
@@ -103,6 +108,7 @@ ciip_account_list() {
     [[ -r "$file" ]] || return 1
     [[ "$db" == group ]] && fields=4
     [[ -x /usr/xpg4/bin/awk ]] && awk_bin=/usr/xpg4/bin/awk
+    command_ran "awk $file"
     [[ "$scope" == skipped ]] || "$awk_bin" '{ print }' "$file"
     ciip_external_account_source "$db" || return 0
     case "$(uname -s)" in Linux|SunOS) ;; *) return 0 ;; esac
@@ -171,9 +177,9 @@ ciip_filter_local_homes() {
     [[ -x /usr/xpg4/bin/awk ]] && awk_bin=/usr/xpg4/bin/awk
     # 출력 열: 마운트 경로, 유형
     case "$(uname -s)" in
-        Linux) mounts="$(LC_ALL=C findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null |
+        Linux) mounts="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; LC_ALL=C findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null |
                    "$awk_bin" '{ print $1, $NF }')" || mounts="" ;;
-        SunOS) mounts="$("$awk_bin" '{ print $2, $3 }' /etc/mnttab 2>/dev/null)" || mounts="" ;;
+        SunOS) mounts="$(command_ran "awk /etc/mnttab"; "$awk_bin" '{ print $2, $3 }' /etc/mnttab 2>/dev/null)" || mounts="" ;;
     esac
     CIIP_MOUNTS="$mounts" "$awk_bin" -F: '
         BEGIN {

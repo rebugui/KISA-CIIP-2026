@@ -1,9 +1,13 @@
 #!/bin/bash
 # Current files reachable from verified literal rsyslog launch roots, not loaded memory.
+# results.sh가 없으면 기록하지 않는다.
+declare -F command_ran >/dev/null || command_ran() { :; }
+
 ciip_rsyslog_collect() {
     local remaining=$((ciip_rsyslog_deadline-SECONDS))
     ((remaining>0)) || return 124
     ((remaining<=5)) || remaining=5
+    if [[ "$1" == bash ]]; then command_ran "glob 확장: ${!#}"; else command_ran "$*"; fi
     ciip_bounded_check "$remaining" "$@"
 }
 
@@ -108,6 +112,7 @@ ciip_linux_rsyslog_scope() {
     if [[ ! -r "$proc_root/self/comm" || $EUID != 0 ]]; then
         ciip_rsyslog_note_unknown '프로세스 가시성/비root 실행 설정 범위 미확인'
     fi
+    command_ran "$proc_root/*/comm, cmdline 읽기 (로깅 데몬 식별)"
     for path in "$proc_root"/[0-9]*/comm; do
         if ((SECONDS>=ciip_rsyslog_deadline));then ciip_rsyslog_note_unknown '실행 범위 전체 시간 상한 도달';break;fi
         if ! { IFS= read -r name < "$path"; } 2>/dev/null; then

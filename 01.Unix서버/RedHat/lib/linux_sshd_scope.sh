@@ -1,6 +1,9 @@
 #!/bin/bash
 # Resolve policy only for an identified sshd executable and recoverable launch scope.
 # Current files + launch arguments are evidence, not a snapshot of daemon memory.
+# results.sh가 없으면 기록하지 않는다.
+declare -F command_ran >/dev/null || command_ran() { :; }
+
 ciip_linux_sshd_policy() {
     local default_config="$1" binary proc arg title config output value scoped unknown=false
     local found=false allowed=false token option i config_seen option_tokens
@@ -15,6 +18,7 @@ ciip_linux_sshd_policy() {
     fi
     for proc in "$@"; do
         argv=(); options=(); config="$default_config"; config_seen=false; option_tokens=0
+        command_ran "$proc/exe, $proc/cmdline 읽기"
         if [[ ! "$proc/exe" -ef "$binary" || ! -r "$proc/cmdline" ]]; then
             unknown=true
             ciip_ssh_evidence+="PID ${proc##*/}: 실행 파일 또는 인수 조회 불가. "
@@ -70,12 +74,12 @@ ciip_linux_sshd_policy() {
             ciip_ssh_evidence+="PID ${proc##*/}: 설정 경로·인수 범위 확인 필요. "
             continue
         fi
-        if ! scoped=$(awk 'tolower($0) ~ /^[[:space:]]*(include|match)([[:space:]=]|$)/ {scope=1} END {print scope+0}' "$config" 2>/dev/null) || [[ "$scoped" != 0 ]]; then
+        if ! scoped=$(command_ran "awk (Include·Match 확인) $config"; awk 'tolower($0) ~ /^[[:space:]]*(include|match)([[:space:]=]|$)/ {scope=1} END {print scope+0}' "$config" 2>/dev/null) || [[ "$scoped" != 0 ]]; then
             unknown=true
             ciip_ssh_evidence+="PID ${proc##*/}: Include·Match 또는 설정 읽기 범위 확인 필요. "
             continue
         fi
-        if ! output=$(ciip_bounded_check 10 "$binary" -T -f "$config" ${options[@]+"${options[@]}"} 2>/dev/null); then
+        if ! output=$(command_ran "$binary -T -f $config ${options[*]-}"; ciip_bounded_check 10 "$binary" -T -f "$config" ${options[@]+"${options[@]}"} 2>/dev/null); then
             unknown=true
             ciip_ssh_evidence+="PID ${proc##*/}: 실효 설정 조회 실패. "
             continue

@@ -1,7 +1,15 @@
 #!/bin/bash
 # Print only filesystem types, counts and status. Never pass collected names to the report.
+# results.sh가 없으면 기록하지 않는다.
+declare -F command_ran >/dev/null || command_ran() { :; }
+
 hidden_mount_table() {
     local os="$1"
+    case "$os" in
+        Linux) command_ran "awk /proc/self/mountinfo" ;;
+        SunOS|HP-UX) command_ran "awk /etc/mnttab" ;;
+        AIX) command_ran "mount" ;;
+    esac
     case "$os" in
         Linux)
             LC_ALL=C awk '{
@@ -85,6 +93,7 @@ hidden_inventory() {
             pattern="${other//\*/\\*}"; pattern="${pattern//\?/\\?}"; pattern="${pattern//\[/\\[}"
             expression+=(-path "$pattern" -prune -o)
         done
+        command_ran "find ${expression[*]} -name '.*' (숨김 파일·디렉터리·링크 집계)"
         if counts="$(set -o pipefail; LC_ALL=C find "${expression[@]}" -name '.*' ! -name . ! -name .. \
                 \( -type f -o -type d -o -type l \) -exec /bin/sh -c '
                     f=0; d=0; l=0
@@ -115,6 +124,7 @@ audit_local_hidden_files() {
     command_executed="현재 마운트 목록 전후 대조, 루트 및 각 로컬 마운트에서 find -xdev로 숨김 파일·디렉터리·링크 집계"
     command_result="마운트 범위 또는 검색 결과 미확인. 네트워크·자동 마운트 및 가상 파일시스템은 점검 범위에서 제외합니다."
     os="$(uname -s)" || return 0
+    export CIIP_COMMAND_LOG
     if values="$(ciip_bounded_check 90 bash "$SCRIPT_DIR/lib/hidden_files.sh" "$os" 2>/dev/null)"; then
         [[ "$values" =~ ^[0-9]+(\ [0-9]+){7}$ ]] || return 0
         read -r scanned remote virtual unknown errors files dirs links <<< "$values"
@@ -132,5 +142,7 @@ audit_local_hidden_files() {
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     set -o pipefail
+    # The parent exports its command log; this worker appends to it.
+    command_ran() { [[ -z "${CIIP_COMMAND_LOG:-}" ]] || printf '%s\n' "${1//[[:cntrl:]]/?}" >> "$CIIP_COMMAND_LOG"; }
     hidden_inventory "$1"
 fi
