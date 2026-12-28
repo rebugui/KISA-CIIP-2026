@@ -84,7 +84,7 @@ try {
     if ($finalResult -eq 'MANUAL' -and $locations.Count -eq 1) {
         $summary = '리디렉션 목적지의 호스트 또는 포트가 지정값과 다릅니다. 승인된 값이면 CIIP_HTTPS_HOST와 CIIP_HTTPS_PORT에 지정하세요.'
     }
-    if ($finalResult -eq 'GOOD' -and (Get-Command Get-Website -ErrorAction SilentlyContinue)) {
+    if ($finalResult -eq 'GOOD') {
         # Only the selected host was requested; other HTTP bindings stay unchecked.
         try {
             $httpBindings = @(Get-Website -ErrorAction Stop | ForEach-Object { $_.bindings.Collection } | Where-Object { $_.protocol -eq 'http' })

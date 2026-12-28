@@ -178,6 +178,10 @@ diagnose() {
                 unverified="${unverified}Match 블록의 조건부 root 접속 허용; "
                 config_details="${config_details} (Match 블록에서 허용)"
             fi
+            # sshd는 처음 읽은 값을 적용한다. 앞선 Include를 확인하지 못하면 yes·미설정도 확정하지 않는다.
+            if [ "$ssh_secure" = false ] && [ -n "$(awk '{ k = tolower($1); sub(/=.*/, "", k) } k == "match" || k == "permitrootlogin" { exit } k == "include" { print; exit }' "$sshd_config_file" 2>/dev/null)" ]; then
+                ssh_secure=true
+            fi
             # 포함 파일은 먼저 적용되거나 Match로 허용할 수 있으므로 양호를 확정하지 않는다.
             if [ "$ssh_secure" = true ] && grep -Eiq '^[[:space:]]*include([[:space:]=]|$)' "$sshd_config_file" 2>/dev/null; then
                 unverified="${unverified}sshd_config의 Include 대상 미확인; "
