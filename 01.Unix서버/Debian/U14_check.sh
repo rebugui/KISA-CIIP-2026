@@ -67,7 +67,6 @@ diagnose() {
 
     local path_entries=()
     if (( EUID == 0 )); then
-        command_ran "환경 변수 PATH 확인 (CIIP_U14_SESSION_PATH 지정 시 그 값)"
         root_path="$U14_SESSION_PATH"
         if [[ -n "$root_path" ]]; then
             IFS=: read -r -a path_entries <<< "${root_path}:sentinel"
@@ -81,6 +80,14 @@ diagnose() {
                 fi
             done
         fi
+    fi
+
+    if [[ -z "$root_path" ]]; then
+        command_ran "root 세션 PATH 확인 불가 (root 세션이 아니거나 PATH가 비어 있음)"
+    elif [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root && "$path_has_dot" != true ]]; then
+        command_ran "점검 시작 시 받은 sudo 세션 PATH 검사"
+    else
+        command_ran "점검 시작 시 받은 root 세션 PATH의 앞·중간 항목 검사 (환경 설정 파일 미확인)"
     fi
 
     # 2) root 홈 디렉토리 권한 확인
@@ -108,7 +115,7 @@ diagnose() {
         local path_dir dir_perms
         for path_dir in "${path_entries[@]:0:${#path_entries[@]}-1}"; do
             if [[ "$path_dir" == /* && -d "$path_dir" ]] &&
-               dir_perms="$(/usr/bin/stat -Lc '%a' -- "$path_dir" 2>/dev/null)" &&
+               dir_perms="$(command_ran "/usr/bin/stat -Lc %a -- $path_dir"; /usr/bin/stat -Lc '%a' -- "$path_dir" 2>/dev/null)" &&
                [[ "$dir_perms" =~ ^[0-7]{3,4}$ ]] &&
                (( (8#$dir_perms & 0002) != 0 )); then
                 path_dirs_issues+="${path_dir} 권한 ${dir_perms} (기타 사용자 쓰기 가능), "
