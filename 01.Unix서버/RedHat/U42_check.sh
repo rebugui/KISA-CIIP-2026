@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-42"
 ITEM_NAME="불필요한 RPC 서비스 비활성화"
@@ -46,7 +47,7 @@ diagnose() {
     local count file value rpc_output registrations="조회 불가"
     local legacy=0 unknown=0
     if [[ -e /etc/inetd.conf ]]; then
-        if count="$(awk '
+        if count="$(command_ran "awk (구형 RPC 서비스 행) /etc/inetd.conf"; awk '
             /^[[:space:]]*#/ { next }
             $1 ~ /^(rpc[.])?(ttdbserverd?|rex(d|ec)?|rstatd?|rusersd?|sprayd?|rwalld?|rquotad?|cmsd)(\/.*)?$/ { n++ }
             END { print n+0 }
@@ -63,7 +64,7 @@ diagnose() {
             rex|rexd|rstatd|rusersd|sprayd|rwalld|rquotad|rpc.cmsd|rpc.ttdbserverd) ;;
             *) continue ;;
         esac
-        if value="$(awk -F= '{ sub(/#.*/, "") } tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); print tolower($2) }' "$file" 2>/dev/null)"; then
+        if value="$(command_ran "awk $file"; awk -F= '{ sub(/#.*/, "") } tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); print tolower($2) }' "$file" 2>/dev/null)"; then
             case "$value" in
                 no) legacy=$((legacy + 1)) ;;
                 yes) ;;
@@ -73,7 +74,7 @@ diagnose() {
             unknown=$((unknown + 1))
         fi
     done
-    if rpc_output="$(LC_ALL=C timeout 5 rpcinfo -p 2>/dev/null)"; then
+    if rpc_output="$(command_ran "timeout 5 rpcinfo -p"; LC_ALL=C timeout 5 rpcinfo -p 2>/dev/null)"; then
         if ! registrations="$(awk '
             NR == 1 && $1 == "program" && $2 == "vers" && $3 == "proto" && $4 == "port" { header=1; next }
             NF == 0 { next }

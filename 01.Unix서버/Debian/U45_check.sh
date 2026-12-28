@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-45"
 ITEM_NAME="메일 서비스 버전 점검"
@@ -46,7 +47,7 @@ diagnose() {
     local package package_status version inventory="" installed=0 missing=0 exim_installed=false
     local approved="${CIIP_DEBIAN_APPROVED_MTA_VERSIONS:-}" approval_available=false
     if [[ -n "$approved" && -f "$approved" && -r "$approved" ]] &&
-       awk '
+       command_ran "awk (승인 버전 목록) $approved" && awk '
            /^$/ { next }
            /^(postfix|exim4-daemon-light|exim4-daemon-heavy|sendmail-bin)=[0-9A-Za-z.+:~_-]+$/ { valid++; next }
            { invalid++ }
@@ -57,7 +58,7 @@ diagnose() {
 
     if command -v dpkg-query >/dev/null 2>&1; then
         for package in postfix exim4-daemon-light exim4-daemon-heavy sendmail-bin; do
-            if ! package_status="$(dpkg-query -W -f='${Status}|${Version}' "$package" 2>/dev/null)"; then
+            if ! package_status="$(command_ran "dpkg-query -W -f=\${Status}|\${Version} $package"; dpkg-query -W -f='${Status}|${Version}' "$package" 2>/dev/null)"; then
                 continue
             fi
             [[ "${package_status%%|*}" == "install ok installed" ]] || continue
@@ -73,6 +74,7 @@ diagnose() {
         command_result="확인한 메일 서버 패키지 ${installed}개, 승인 목록 사용 ${approval_available}, 불일치 ${missing}개"$'\n'"${inventory%$'\n'}"
         local proc_dir process_name argument exim_running=0 exim_verified=0 is_daemon
         if [[ "$exim_installed" == true ]]; then
+            command_ran "/proc/[0-9]* 읽기"
             for proc_dir in /proc/[0-9]*; do
                 if ! { read -r process_name <"$proc_dir/comm"; } 2>/dev/null ||
                    [[ "$process_name" != exim4 ]]; then
@@ -106,6 +108,7 @@ diagnose() {
 
     if [[ "$diagnosis_result" == GOOD ]]; then
         local other_mta="" mta_file mta_name
+        command_ran "/proc/[0-9]*/comm 읽기"
         for mta_file in /proc/[0-9]*/comm; do
             { read -r mta_name <"$mta_file"; } 2>/dev/null || continue
             case "$mta_name" in master|sendmail|smtpd|opensmtpd) other_mta="$mta_name"; break ;; esac

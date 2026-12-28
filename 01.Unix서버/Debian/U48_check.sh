@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-48"
 ITEM_NAME="expn, vrfy 명령어 제한"
@@ -37,7 +38,7 @@ diagnose() {
     local command_result="" command_executed="Postfix VRFY 옵션, Exim SMTP 명령 ACL, Sendmail PrivacyOptions 조회"
     local setting option file
     if command -v postconf >/dev/null 2>&1; then
-        if setting="$(postconf -h disable_vrfy_command 2>/dev/null)" &&
+        if setting="$(command_ran "postconf -h disable_vrfy_command"; postconf -h disable_vrfy_command 2>/dev/null)" &&
            [[ "$setting" == yes || "$setting" == no ]]; then
             command_result+="Postfix disable_vrfy_command=${setting}"$'\n'
         else
@@ -47,7 +48,7 @@ diagnose() {
     local exim_command
     if exim_command="$(command -v exim4 || command -v exim)"; then
         for option in acl_smtp_expn acl_smtp_vrfy; do
-            if setting="$(timeout 5 "$exim_command" -bP "$option" 2>/dev/null)" &&
+            if setting="$(command_ran "timeout 5 $exim_command -bP $option"; timeout 5 "$exim_command" -bP "$option" 2>/dev/null)" &&
                [[ "$setting" =~ ^${option}[[:space:]]*=[[:space:]]*([^[:space:]].*)?$ ]]; then
                 if [[ -n "${BASH_REMATCH[1]}" ]]; then
                     command_result+="Exim ${option} 설정됨"$'\n'
@@ -61,7 +62,7 @@ diagnose() {
     fi
     for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
         [[ -f "$file" ]] || continue
-        if setting="$(awk '
+        if setting="$(command_ran "awk $file"; awk '
             /^[[:space:]]*O[[:space:]]+PrivacyOptions[[:space:]]*=/ {
                 sub(/^[^=]*=/, "")
                 noexpn=($0 ~ /(^|[[:space:],])(noexpn|goaway)([[:space:],]|$)/)

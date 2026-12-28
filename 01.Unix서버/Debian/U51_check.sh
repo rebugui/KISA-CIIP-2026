@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-51"
 ITEM_NAME="DNS 서비스의 취약한 동적 업데이트 설정 금지"
@@ -55,7 +56,7 @@ diagnose() {
     fi
     for file in "${candidates[@]}"; do
         [[ -f "$file" ]] || continue
-        if config="$(timeout 10 named-checkconf -p -x "$file" 2>/dev/null)"; then
+        if config="$(command_ran "timeout 10 named-checkconf -p -x $file"; timeout 10 named-checkconf -p -x "$file" 2>/dev/null)"; then
             counts="$(awk '
                 /^[[:space:]]*update-policy[[:space:]]/ { policies++ }
                 /^[[:space:]]*allow-update[[:space:]]+[{]/ { collecting=1; declarations++; statement="" }

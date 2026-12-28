@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-55"
 ITEM_NAME="FTP 계정 shell 제한"
@@ -59,6 +60,7 @@ read_linux_service_state() {
     # 다른 계정의 프로세스가 숨겨질 수 있으므로 root만 중지를 확정한다.
     (( EUID == 0 )) || unknown=$((unknown + 1))
     if { read -r init </proc/1/comm; } 2>/dev/null; then
+        command_ran "/proc/[0-9]*/comm 읽기"
         for file in /proc/[0-9]*/comm; do
             { read -r process_name <"$file"; } 2>/dev/null || continue
             readable=$((readable + 1))
@@ -80,7 +82,7 @@ read_linux_service_state() {
     fi
 
     if [[ "$init" == systemd ]]; then
-        if states=$(LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
+        if states=$(command_ran "systemctl list-units --all --plain --no-legend --type=service,socket ${units[*]}"; LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
            result=$(awk '
                NF == 0 { next }
                $3 == "active" || $3 == "reloading" { active++; next }
@@ -108,7 +110,7 @@ read_linux_service_state() {
     fi
     for file in ${entries[@]+"${entries[@]}"}; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
             { sub(/#.*/, "") }
             NF == 0 { next }
             {
@@ -138,7 +140,7 @@ read_linux_service_state() {
     (( xinetd == 0 )) || entries=(/etc/xinetd.conf)
     # defaults의 disabled·enabled 목록을 적용한다.
     if (( xinetd )) && [[ -f /etc/xinetd.conf ]]; then
-        if result=$(LC_ALL=C awk '
+        if result=$(command_ran "awk (defaults disabled·enabled) /etc/xinetd.conf"; LC_ALL=C awk '
             { sub(/#.*/, ""); gsub(/[+]=/, " = "); gsub(/=/, " = ") }
             $1 == "defaults" { defaults=1 }
             defaults && ($1 == "disabled" || $1 == "enabled") {
@@ -158,7 +160,7 @@ read_linux_service_state() {
     fi
     for file in ${entries[@]+"${entries[@]}"}; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
             { sub(/#.*/, ""); gsub(/=/, " = ") }
             $1 == "include" { doubt++ }
             $1 == "includedir" { sub(/\/+$/, "", $2); if ($2 != standard) doubt++ }
@@ -217,7 +219,7 @@ diagnose() {
     local -A accounts=([ftp]=1 [anonymous]=1)
     for config in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$config" ]] || continue
-        if configured="$(awk '
+        if configured="$(command_ran "awk $config"; awk '
             /^[[:space:]]*(ftp_username|guest_username|guest_enable)[[:space:]]*=/ {
                 key=$0; sub(/=.*/, "", key); gsub(/[[:space:]]/, "", key)
                 value=$0; sub(/^[^=]*=[[:space:]]*/, "", value); sub(/[[:space:]]+$/, "", value)
@@ -244,7 +246,7 @@ diagnose() {
     done
     for file in "/etc/proftpd.conf" "/etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
             tolower($1) == "include" { print "?" }
             $1 ~ /^<\// {
                 if (!depth) { print "?"; next }
@@ -290,7 +292,7 @@ diagnose() {
 
     if [[ -r /etc/passwd ]]; then
         for username in "${!accounts[@]}"; do
-            if ! entry="$(awk -F: -v name="$username" '
+            if ! entry="$(command_ran "awk -F: (계정 셸) /etc/passwd"; awk -F: -v name="$username" '
                 $1 == name && NF == 7 {
                     n++
                     if ($7 !~ /^(\/bin\/false|\/usr\/bin\/false|\/sbin\/nologin|\/usr\/sbin\/nologin)$/) bad++

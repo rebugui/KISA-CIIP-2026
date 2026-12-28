@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-50"
 ITEM_NAME="DNS ZoneTransfer 설정"
@@ -46,6 +47,7 @@ diagnose() {
     local named_state="" proc_file proc_name argument previous named_path other_dns=""
     local named_observed=0 proc_scope_available=false
     [[ ! -r /proc/self/comm && ! -r /proc/1/comm ]] || proc_scope_available=true
+    command_ran "/proc/[0-9]*/comm 읽기"
     for proc_file in /proc/[0-9]*/comm; do
         { read -r proc_name <"$proc_file"; } 2>/dev/null || continue
         case "$proc_name" in
@@ -61,6 +63,7 @@ diagnose() {
         if [[ -r /proc/self/comm || -r /proc/1/comm ]]; then
             # 다른 사용자 프로세스가 숨겨질 수 있으므로 미실행 확인은 root에서만 인정한다.
             if (( EUID == 0 )); then named_state=stopped; else named_state=unseen; fi
+            command_ran "/proc/[0-9]*/comm 읽기"
             for proc_file in /proc/[0-9]*/comm; do
                 { read -r proc_name <"$proc_file"; } 2>/dev/null || continue
                 [[ "$proc_name" == named || "$proc_name" == named-pkcs11 || "$proc_name" == named-sdb ]] || continue
@@ -100,7 +103,7 @@ diagnose() {
     if [[ "$proc_scope_available" == true ]] &&
         { [[ -z "$other_dns" ]] || (( named_observed > 0 )); } &&
         (( ${#candidates[@]} == 1 )) &&
-        counts="$(timeout 10 named-checkconf -p -x "${candidates[0]}" 2>/dev/null |
+        counts="$(command_ran "timeout 10 named-checkconf -p -x ${candidates[0]}"; timeout 10 named-checkconf -p -x "${candidates[0]}" 2>/dev/null |
             awk '# Read canonical named-checkconf output. Treat complex ACLs as needing review.
 function effective_policy(zone, policy_name,    result) {
     result = policy["zone:" zone, policy_name]

@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-49"
 ITEM_NAME="DNS 보안 버전 패치"
@@ -36,12 +37,13 @@ diagnose() {
     local command_result="" command_executed="rpm -q DNS 패키지 버전 및 /proc의 named 실행 파일 확인"
     local package version count=0 proc_dir process_name running=0 matched=0
     for package in bind unbound dnsmasq pdns pdns-recursor knot; do
-        if version="$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' -- "$package" 2>/dev/null)" &&
+        if version="$(command_ran "rpm -q --qf %{EPOCHNUM}:%{VERSION}-%{RELEASE} -- $package"; rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' -- "$package" 2>/dev/null)" &&
            [[ "$version" =~ ^[0-9A-Za-z.+:~_-]+$ ]]; then
             count=$((count + 1))
             command_result+="${package}=${version}"$'\n'
         fi
     done
+    command_ran "/proc/[0-9]* 읽기"
     for proc_dir in /proc/[0-9]*; do
         if { read -r process_name <"$proc_dir/comm"; } 2>/dev/null &&
            [[ "$process_name" == named ]]; then

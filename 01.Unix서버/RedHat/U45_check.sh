@@ -17,6 +17,7 @@
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-45"; ITEM_NAME="메일 서비스 버전 점검"; SEVERITY="(상)"
 
@@ -50,7 +51,7 @@ diagnose() {
     # 1) Sendmail 확인
     if command -v sendmail &>/dev/null; then
         mail_installed=true
-        sendmail_cmd_output=$(sendmail -d0.4 -bv < /dev/null 2>&1 || echo "Command failed")
+        sendmail_cmd_output=$(command_ran "sendmail -d0.4 -bv"; sendmail -d0.4 -bv < /dev/null 2>&1 || echo "Command failed")
         mail_version=$(echo "$sendmail_cmd_output" | grep "Version" | head -1 || echo "제품·버전 확인 안 됨")
         mail_info="${mail_info}sendmail 명령 응답: ${mail_version}${newline}"
     else
@@ -60,7 +61,7 @@ diagnose() {
     # 2) Postfix 확인
     if command -v postconf &>/dev/null; then
         mail_installed=true
-        postconf_cmd_output=$(postconf mail_version 2>/dev/null || echo "Command failed")
+        postconf_cmd_output=$(command_ran "postconf mail_version"; postconf mail_version 2>/dev/null || echo "Command failed")
         mail_version=$(echo "$postconf_cmd_output" | grep "mail_version" | awk '{print $3}' || echo "제품·버전 확인 안 됨")
         mail_info="${mail_info}postconf 명령 응답: ${mail_version}${newline}"
     else
@@ -70,7 +71,7 @@ diagnose() {
     # 3) Exim 확인
     if command -v exim &>/dev/null; then
         mail_installed=true
-        exim_cmd_output=$(exim --version 2>&1 || echo "Command failed")
+        exim_cmd_output=$(command_ran "exim --version"; exim --version 2>&1 || echo "Command failed")
         mail_version=$(echo "$exim_cmd_output" | head -1 || echo "제품·버전 확인 안 됨")
         mail_info="${mail_info}exim 명령 응답: ${mail_version}${newline}"
     else
@@ -78,6 +79,7 @@ diagnose() {
     fi
 
     # 4) 서비스 실행 확인
+    command_ran "systemctl is-active sendmail"
     if systemctl is-active --quiet sendmail 2>/dev/null; then
         mail_installed=true
         sendmail_svc_output="active"
@@ -86,6 +88,7 @@ diagnose() {
         sendmail_svc_output="inactive or not installed"
     fi
 
+    command_ran "systemctl is-active postfix"
     if systemctl is-active --quiet postfix 2>/dev/null; then
         mail_installed=true
         postfix_svc_output="active"
@@ -94,6 +97,7 @@ diagnose() {
         postfix_svc_output="inactive or not installed"
     fi
 
+    command_ran "systemctl is-active exim"
     if systemctl is-active --quiet exim 2>/dev/null; then
         mail_installed=true
         exim_svc_output="active"
@@ -108,7 +112,7 @@ diagnose() {
         status="수동진단"
         inspection_summary="기본 명령과 서비스 조회에서 메일 서버를 확인하지 못했습니다. 실제 사용 여부를 확인하세요."
         local cmd_check=$(command -v sendmail postconf exim 2>&1 || echo "No mail commands found")
-        local svc_check=$(systemctl is-active --quiet sendmail 2>/dev/null && echo "Sendmail: active" || echo "Sendmail: inactive"; systemctl is-active --quiet postfix 2>/dev/null && echo "Postfix: active" || echo "Postfix: inactive"; systemctl is-active --quiet exim 2>/dev/null && echo "Exim: active" || echo "Exim: inactive")
+        local svc_check=$(command_ran "systemctl is-active --quiet sendmail"; systemctl is-active --quiet sendmail 2>/dev/null && echo "Sendmail: active" || echo "Sendmail: inactive"; systemctl is-active --quiet postfix 2>/dev/null && echo "Postfix: active" || echo "Postfix: inactive"; systemctl is-active --quiet exim 2>/dev/null && echo "Exim: active" || echo "Exim: inactive")
         command_result="[Command: command -v sendmail postconf exim]${newline}${cmd_check}${newline}${newline}[Command: systemctl is-active mail services]${newline}${svc_check}"
         command_executed="sendmail·postconf·exim 명령 존재 확인 (없어서 버전은 조회하지 않음); sendmail·postfix·exim 서비스 활성 상태 조회"
     else
@@ -124,7 +128,7 @@ diagnose() {
     local approved="${CIIP_REDHAT_APPROVED_MTA_VERSIONS:-}"
     local approval_available=false
     if [[ -n "$approved" && -f "$approved" && -r "$approved" ]] &&
-       awk '
+       command_ran "awk (승인 버전 목록) $approved" && awk '
            /^$/ { next }
            /^(postfix|sendmail|exim)=[0-9]+:[0-9A-Za-z.+~_-]+$/ { valid++; next }
            { invalid++ }
@@ -133,7 +137,7 @@ diagnose() {
         approval_available=true
     fi
     for package in postfix sendmail exim; do
-        if version="$(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' -- "$package" 2>/dev/null)" &&
+        if version="$(command_ran "rpm -q --qf %{EPOCHNUM}:%{VERSION}-%{RELEASE} -- $package"; rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' -- "$package" 2>/dev/null)" &&
            [[ "$version" =~ ^[0-9A-Za-z.+:~_-]+$ ]]; then
             installed["$package"]=1
             command_result+="${newline}${package}=${version}"
@@ -146,6 +150,7 @@ diagnose() {
 
     if (( ${#installed[@]} > 0 )); then
         local proc_dir executable
+        command_ran "/proc/[0-9]* 읽기"
         for proc_dir in /proc/[0-9]*; do
             executable="$(readlink "$proc_dir/exe" 2>/dev/null)" || continue
             case "$executable" in
@@ -155,7 +160,7 @@ diagnose() {
                 *) continue ;;
             esac
             if [[ "${installed[$package]:-}" == 1 && "$proc_dir/exe" -ef "$executable" &&
-                  "$(rpm -qf --qf '%{NAME}' -- "$executable" 2>/dev/null)" == "$package" ]]; then
+                  "$(command_ran "rpm -qf --qf %{NAME} -- $executable"; rpm -qf --qf '%{NAME}' -- "$executable" 2>/dev/null)" == "$package" ]]; then
                 matched["$package"]=$((matched[$package] + 1))
             fi
         done

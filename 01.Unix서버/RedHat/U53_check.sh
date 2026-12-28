@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-53"
 ITEM_NAME="FTP 서비스 정보 노출 제한"
@@ -38,7 +39,7 @@ diagnose() {
     local file counts
     for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$file" ]] || continue
-        if counts="$(awk -F= '
+        if counts="$(command_ran "awk $file"; awk -F= '
             /^[[:space:]]*#/ { next }
             $1 ~ /^[[:space:]]*ftpd_banner[[:space:]]*$/ && $2 ~ /[^[:space:]]/ { banners++ }
             $1 ~ /^[[:space:]]*banner_file[[:space:]]*$/ && $2 ~ /[^[:space:]]/ { files++ }
@@ -51,7 +52,7 @@ diagnose() {
         fi
     done
     if [[ -f /etc/proftpd/proftpd.conf ]] &&
-       counts="$(awk '
+       counts="$(command_ran "awk (ServerIdent) /etc/proftpd/proftpd.conf"; awk '
            tolower($1) == "serverident" {
                mode=tolower($2)
                if (mode == "off") disabled++

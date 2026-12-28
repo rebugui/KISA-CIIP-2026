@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-47"
 ITEM_NAME="스팸메일 릴레이 제한"
@@ -45,7 +46,7 @@ diagnose() {
     local command_result="" command_executed="Postfix 릴레이 제한, Exim 수신자 ACL과 Sendmail 접근 맵 참조 조회"
     local settings setting count file
     if command -v postconf >/dev/null 2>&1; then
-        if settings="$(postconf -h smtpd_relay_restrictions smtpd_recipient_restrictions 2>/dev/null)"; then
+        if settings="$(command_ran "postconf -h smtpd_relay_restrictions smtpd_recipient_restrictions"; postconf -h smtpd_relay_restrictions smtpd_recipient_restrictions 2>/dev/null)"; then
             count="$(awk '{ gsub(/,/, " "); for(i=1;i<=NF;i++) if ($i ~ /^(reject|defer)_unauth_destination$/) n++ } END {print n+0}' <<< "$settings")"
             command_result+="Postfix 비인가 목적지 제한 지시자 ${count}개"$'\n'
         else
@@ -54,7 +55,7 @@ diagnose() {
     fi
     local exim_command
     if exim_command="$(command -v exim4 || command -v exim)"; then
-        if setting="$(timeout 5 "$exim_command" -bP acl_smtp_rcpt 2>/dev/null)" &&
+        if setting="$(command_ran "timeout 5 $exim_command -bP acl_smtp_rcpt"; timeout 5 "$exim_command" -bP acl_smtp_rcpt 2>/dev/null)" &&
            [[ "$setting" =~ ^acl_smtp_rcpt[[:space:]]*=[[:space:]]*([^[:space:]].*)?$ ]]; then
             if [[ -n "${BASH_REMATCH[1]}" ]]; then
                 command_result+="Exim SMTP 수신자 ACL 설정됨"$'\n'
@@ -67,7 +68,7 @@ diagnose() {
     fi
     for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
         [[ -f "$file" ]] || continue
-        if count="$(awk '/^[[:space:]]*Kaccess[[:space:]]/ {n++} END {print n+0}' "$file" 2>/dev/null)"; then
+        if count="$(command_ran "awk $file"; awk '/^[[:space:]]*Kaccess[[:space:]]/ {n++} END {print n+0}' "$file" 2>/dev/null)"; then
             command_result+="Sendmail 접근 맵 선언 ${count}개"$'\n'
         fi
     done
