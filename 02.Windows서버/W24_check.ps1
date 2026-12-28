@@ -59,6 +59,24 @@ function Get-FtpRestrictionResult {
     return 'MANUAL'
 }
 
+# Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
+function Get-OtherFtpEvidence {
+    try {
+        $running = @(Get-Service -ErrorAction Stop | Where-Object { $_.Status -eq 'Running' })
+        $found = @($running | Where-Object {
+            ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
+            $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
+        } | ForEach-Object { "서비스 $($_.Name)" })
+        if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
+            $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+            if (@($network.GetActiveTcpListeners() | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
+        }
+        return $found
+    } catch {
+        return "타사 FTP 실행 여부 조회 실패 ($($_.Exception.GetType().Name))"
+    }
+}
+
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'IIS FTP의 마스터, 사이트, 하위 경로별 실효 IP 제한을 확인하십시오.'
@@ -138,6 +156,15 @@ try {
     $details += "IIS 구성 조회 실패: $_"
 } finally {
     if ($null -ne $manager) { $manager.Dispose() }
+}
+if ($finalResult -eq 'GOOD') {
+    $otherFtp = @(Get-OtherFtpEvidence)
+    if ($otherFtp.Count) {
+        $finalResult = 'MANUAL'
+        $status = '수동진단'
+        $summary = "Microsoft FTP 외의 FTP 서버가 실행 중이거나 실행 여부를 확인하지 못했습니다. 해당 서버의 설정을 확인하세요: $($otherFtp -join ', ')"
+        $details += "타사 FTP: $($otherFtp -join ', ')"
+    }
 }
 $commandOutput = $details -join [Environment]::NewLine
 

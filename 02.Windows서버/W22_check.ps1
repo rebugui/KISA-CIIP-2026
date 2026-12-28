@@ -32,6 +32,24 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
+# Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
+function Get-OtherFtpEvidence {
+    try {
+        $running = @(Get-Service -ErrorAction Stop | Where-Object { $_.Status -eq 'Running' })
+        $found = @($running | Where-Object {
+            ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
+            $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
+        } | ForEach-Object { "서비스 $($_.Name)" })
+        if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
+            $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+            if (@($network.GetActiveTcpListeners() | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
+        }
+        return $found
+    } catch {
+        return "타사 FTP 실행 여부 조회 실패 ($($_.Exception.GetType().Name))"
+    }
+}
+
 # 1. Check ACLs on configured IIS FTP roots
 $finalResult = "MANUAL"
 $status = "수동진단"
@@ -128,6 +146,15 @@ try {
     $commandOutput = "IIS 사이트 구성을 조회할 수 없습니다."
 }
 
+if ($finalResult -eq 'GOOD') {
+    $otherFtp = @(Get-OtherFtpEvidence)
+    if ($otherFtp.Count) {
+        $finalResult = 'MANUAL'
+        $status = '수동진단'
+        $summary = "Microsoft FTP 외의 FTP 서버가 실행 중이거나 실행 여부를 확인하지 못했습니다. 해당 서버의 설정을 확인하세요: $($otherFtp -join ', ')"
+        $commandOutput += "; 타사 FTP: $($otherFtp -join ', ')"
+    }
+}
 # 2. lib를 통한 결과 저장
 $purpose = "FTP 서비스 디렉터리의 접근 권한을 적절하게 설정하여 의도치 않은 정보 유출을 방지하기 위함"
 $threat = "FTP 홈 디렉터리에 과도한 권한(예. Everyone Full Control)이 부여된 경우 임의의 사용자가 쓰기, 수정이 가능하여 정보 유출, 파일 위 ‧ 변조 등의 위험이 존재함"

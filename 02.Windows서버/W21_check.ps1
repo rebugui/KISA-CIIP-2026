@@ -33,6 +33,24 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
+# Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
+function Get-OtherFtpEvidence {
+    try {
+        $running = @(Get-Service -ErrorAction Stop | Where-Object { $_.Status -eq 'Running' })
+        $found = @($running | Where-Object {
+            ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
+            $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
+        } | ForEach-Object { "서비스 $($_.Name)" })
+        if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
+            $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+            if (@($network.GetActiveTcpListeners() | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
+        }
+        return $found
+    } catch {
+        return "타사 FTP 실행 여부 조회 실패 ($($_.Exception.GetType().Name))"
+    }
+}
+
 function Get-FtpSslValue($Ssl, $Manager, $Name) {
     $attribute = $Ssl.GetAttribute($Name)
     if ($null -eq $attribute) { return }
@@ -105,6 +123,13 @@ try {
     elseif (!$uncertain) { $finalResult = 'GOOD' }
 } catch { $details += "Windows FTP 서비스 조회 미완료 ($($_.Exception.GetType().Name))." }
 finally { if ($null -ne $manager) { $manager.Dispose() } }
+if ($finalResult -eq 'GOOD') {
+    $otherFtp = @(Get-OtherFtpEvidence)
+    if ($otherFtp.Count) {
+        $finalResult = 'MANUAL'
+        $details += "타사 FTP: $($otherFtp -join ', ')"
+    }
+}
 $commandOutput = $details -join "`n"
 switch ($finalResult) {
     'GOOD' { $status = '양호'; $summary = 'Windows 기본 FTP를 사용하지 않거나 실행 중인 모든 IIS FTP 사이트에서 양쪽 채널에 TLS를 요구합니다.' }
