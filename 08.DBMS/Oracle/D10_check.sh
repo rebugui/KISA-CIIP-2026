@@ -37,7 +37,7 @@ diagnose() {
     local summary="지정한 Oracle 리스너의 실행 중인 접속 주소를 확인하세요."
 
     if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
-        output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; then
+        { command_ran "lsnrctl status $listener"; output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; }; then
         if endpoints="$(awk '
             /^Listening Endpoints Summary[.]*[[:space:]]*$/ { sections++; active=1; next }
             /^Services Summary[.]*[[:space:]]*$/ || /^The listener supports no services/ {

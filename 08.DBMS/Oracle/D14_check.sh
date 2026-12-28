@@ -99,6 +99,7 @@ diagnose() {
 
     if [[ "$home" == /* && "$home" != / && -d "$home" ]]; then
         admin="${admin:-${home%/}/network/admin}"
+        command_ran "stat -Lc '%u' -- $home/bin/oracle"
         oracle_owner="$(stat -Lc '%u' -- "$home/bin/oracle" 2>/dev/null ||
                         stat -Lf '%u' "$home/bin/oracle" 2>/dev/null)" || oracle_owner=""
         for path in "$home/bin/oracle" "$home/bin" "$home/lib" "$home/dbs" "$admin" "$admin/listener.ora"; do
@@ -108,7 +109,7 @@ diagnose() {
         # The running listener may read its parameter file from another directory.
         local listener="${CIIP_ORACLE_LISTENER:-LISTENER}" listener_file=""
         if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
-           output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; then
+           { command_ran "lsnrctl status $listener"; output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; }; then
             listener_file="$(sed -nE 's/^Listener Parameter File[[:blank:]]+(\/.*)$/\1/p' <<< "$output")"
         fi
         if [[ -f "$listener_file" ]]; then

@@ -43,7 +43,7 @@ diagnose() {
     local summary="지정한 리스너의 설정 경로와 관리 변경 제한을 확인하세요."
 
     if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
-       output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; then
+       { command_ran "lsnrctl status $listener"; output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; }; then
         alias="$(sed -nE 's/^Alias[[:blank:]]+([^[:space:]]+)[[:space:]]*$/\1/p' <<< "$output")"
         config="$(sed -nE 's/^Listener Parameter File[[:blank:]]+(\/.*)$/\1/p' <<< "$output")"
         log="$(sed -nE 's/^Listener Log File[[:blank:]]+(\/.*)$/\1/p' <<< "$output")"
@@ -51,6 +51,7 @@ diagnose() {
         if [[ "$alias" == "$(printf '%s' "$listener" | tr '[:lower:]' '[:upper:]')" &&
               "$config" == /* && ! "$config" =~ [[:cntrl:]] && -f "$config" && -r "$config" ]]; then
             if binary="$(command -v tnslsnr)" && [[ "$binary" == /* ]]; then
+                command_ran "stat -Lc '%u' -- $binary"
                 oracle_owner="$(stat -Lc '%u' -- "$binary" 2>/dev/null ||
                                 stat -Lf '%u' "$binary" 2>/dev/null)" || oracle_owner=""
             fi
@@ -61,6 +62,7 @@ diagnose() {
             else
                 uncertain=$((uncertain + 1))
             fi
+            command_ran "awk (ADMIN_RESTRICTIONS_$listener) $config"
             setting="$(LC_ALL=C awk -v name="$listener" '
                 BEGIN { key="ADMIN_RESTRICTIONS_" toupper(name) }
                 {
@@ -90,6 +92,7 @@ diagnose() {
                 start_epoch="$(LC_ALL=C date -d "$start_date" +%s 2>/dev/null ||
                                LC_ALL=C date -j -f '%d-%b-%Y %H:%M:%S' "$start_date" +%s 2>/dev/null)" || start_epoch=""
             fi
+            command_ran "stat -Lc '%Y' -- $config"
             config_epoch="$(stat -Lc '%Y' -- "$config" 2>/dev/null ||
                             stat -Lf '%m' "$config" 2>/dev/null)" || config_epoch=""
             if [[ "$start_epoch" =~ ^[0-9]+$ && "$config_epoch" =~ ^[0-9]+$ ]]; then

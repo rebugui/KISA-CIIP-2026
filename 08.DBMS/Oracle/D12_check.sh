@@ -37,7 +37,7 @@ diagnose() {
     local summary="지정한 Oracle 리스너의 버전 및 관리 인증 상태를 확인하세요."
 
     if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
-        output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; then
+        { command_ran "lsnrctl status $listener"; output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; }; then
         version="$(awk '/^Version[[:blank:]]+TNSLSNR/{print}' <<< "$output")"
         security="$(awk '/^Security[[:blank:]]+/{sub(/^Security[[:blank:]]+/, ""); sub(/[[:space:]]+$/, ""); print}' <<< "$output")"
         if [[ "$version" =~ ^Version[[:blank:]]+TNSLSNR[^[:cntrl:]]*Version[[:blank:]]+([1-9][0-9]?)\.[0-9]+[^[:cntrl:]]*$ ]]; then

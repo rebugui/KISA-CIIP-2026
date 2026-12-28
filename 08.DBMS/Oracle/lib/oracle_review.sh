@@ -2,6 +2,7 @@
 DBMS_PRODUCT=ORACLE
 source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
 source "$SCRIPT_DIR/lib/oracle_client.sh" || return 1
+[[ "${1:-}" == --print-evidence-sql ]] || ! type command_log_start >/dev/null 2>&1 || command_log_start
 
 catalog_endpoint() {
     local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}" port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
@@ -96,6 +97,9 @@ dbms_input_guide() {
 oracle_read_evidence() {
     local field="$1" file="$2" mode="$3" row="${1#CATALOG_}" needs_source=0
     if oracle_needs_source_header "$field"; then needs_source=1; fi
+    if [[ -f "$file" && ( -z "${CIIP_ORACLE_NATIVE_DIRECTORY:-}" || "$file" != "$CIIP_ORACLE_NATIVE_DIRECTORY"/* ) ]]; then
+        ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $file"
+    fi
     [[ "$row" != D06 ]] || row=D02
     ORACLE_DOC_TARGET="$DBMS_TARGET" ORACLE_DOC_FIELD="$field" ORACLE_DOC_ROW="$row" \
     LC_ALL=C awk -v needs_source="$needs_source" -v mode="$mode" -v service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" '
@@ -458,6 +462,7 @@ check_path() {
         uncertain=$((uncertain + 1))
         return
     fi
+    ! type command_ran >/dev/null 2>&1 || command_ran "realpath, stat -Lc '%a %u' -- $path (상위 디렉터리 포함)"
     check_path_mode "$resolved"
     for parent in "${path%/*}" "${resolved%/*}"; do
         while [[ -n "$parent" ]]; do

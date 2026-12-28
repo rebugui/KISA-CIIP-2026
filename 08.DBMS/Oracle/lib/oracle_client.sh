@@ -12,6 +12,7 @@ run_oracle_live_sql() {
        "$user" =~ ^[A-Za-z][A-Za-z0-9_$#]*$ && -n "$password" &&
        "$password" != *'"'* && "$password" != *$'\n'* && "$password" != *$'\r'* ]] || return 1
     (( 10#$port >= 1 && 10#$port <= 65535 )) || return 1
+    ! type command_ran >/dev/null 2>&1 || command_ran "sqlplus -L -s /nolog 표준입력: CONNECT $user@//$host:$port/$service; $("$query")"
     {
         printf '%s\n' 'WHENEVER OSERROR EXIT FAILURE' 'WHENEVER SQLERROR EXIT FAILURE' \
             'SET DEFINE OFF ECHO OFF VERIFY OFF'

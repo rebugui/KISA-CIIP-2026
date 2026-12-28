@@ -25,6 +25,7 @@ source "$SCRIPT_DIR/lib/oracle_review.sh" || exit 1
 resolve_linux_process() (
     local pid="$1" comm="$2" title
     [[ "$pid" =~ ^[0-9]+$ ]] && cd -- "/proc/$pid" || return 1
+    command_ran "read /proc/<pid>/cmdline, awk (Name, State, Uid) /proc/<pid>/status"
     IFS= read -r -d '' title <cmdline || return 1
     [[ "$title" =~ ^(ora|db)_(pmon|smon|lgwr)_([[:alnum:]_]+)[[:space:]]*$ ]] || return 1
     title="$(LC_ALL=C tr '[:upper:]' '[:lower:]' <<< "ora_${BASH_REMATCH[2]}_${BASH_REMATCH[3]}")"
@@ -42,6 +43,7 @@ resolve_linux_process() (
 
 collect_dbms_processes() {
     local status_file pid
+    command_ran "awk (Name, State, UID) /proc/*/status"
     for status_file in /proc/[0-9]*/status; do
         [[ -r "$status_file" ]] || continue
         pid="${status_file%/status}"
@@ -77,6 +79,7 @@ diagnose_dbms_service_account() {
     local result="MANUAL" status="수동진단"
     local summary="현재 프로세스 범위에서 ${platform} 데몬의 실행 계정을 확인할 수 없습니다. 서비스가 실행 중인 호스트 또는 컨테이너에서 다시 확인하세요."
 
+    command_ran "ps -e -o uid= -o stat= -o comm= -o pid="
     if ! processes="$(LC_ALL=C ps -e -o uid= -o stat= -o comm= -o pid= 2>/dev/null)"; then
         evidence_source="Linux /proc process status (Name, State, effective UID)"
         processes="$(collect_dbms_processes)"
