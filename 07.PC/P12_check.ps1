@@ -34,7 +34,7 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check AutoAdminLogon registry value
-$commandExecuted = "Winlogon 레지스트리 키에서 AutoAdminLogon 조회"
+$commandExecuted = 'Get-Item -LiteralPath ''HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'' (AutoAdminLogon)'
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "AutoAdminLogon 값의 형식과 내용을 확인하십시오."

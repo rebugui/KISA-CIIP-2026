@@ -36,6 +36,7 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 try {
     # Windows 방화벽 확인
+    $command = 'Get-NetFirewallProfile -PolicyStore ActiveStore'
     $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction SilentlyContinue -ErrorVariable profileError)
 
     $windowsFirewallEnabled = $false
@@ -56,6 +57,7 @@ try {
     }
 
     # 제3자 방화벽 확인
+    $command += '; Get-WmiObject -Namespace "root\SecurityCenter2" -Class "FirewallProduct"'
     $thirdPartyFirewall = Get-WmiObject -Namespace "root\SecurityCenter2" -Class "FirewallProduct" -ErrorAction SilentlyContinue -ErrorVariable thirdPartyError
     $thirdPartyFirewallActive = $false
     $thirdPartyDetails = ""
@@ -138,7 +140,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $commandOutput `
-    -CommandExecuted 'Get-NetFirewallProfile -PolicyStore ActiveStore; Get-WmiObject root\SecurityCenter2 FirewallProduct' `
+    -CommandExecuted $command `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `

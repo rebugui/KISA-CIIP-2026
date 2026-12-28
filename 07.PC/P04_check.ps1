@@ -34,7 +34,7 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
-$commandExecuted = 'Get-SmbShare -IncludeHidden; Get-SmbShareAccess'
+$commandExecuted = 'Get-SmbShare -IncludeHidden'
 $details = @()
 $finalResult = "MANUAL"
 $status = "수동진단"
@@ -51,6 +51,7 @@ try {
         try {
             $params = @{ Name = $name; ErrorAction = 'Stop' }
             if ($share.ScopeName) { $params.ScopeName = $share.ScopeName }
+            $commandExecuted += "; Get-SmbShareAccess -Name '$name'" + $(if ($params.ScopeName) { " -ScopeName '$($params.ScopeName)'" })
             $acl = @(Get-SmbShareAccess @params)
             if (!$acl.Count) { $details += "  공유 권한 항목을 확인할 수 없습니다." }
             foreach ($entry in $acl) {

@@ -34,13 +34,15 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
-$commandExecuted = 'secedit /export /mergedpolicy /areas SECURITYPOLICY'
+$commandExecuted = '실행 없음: 정책 내보내기 전 중단'
 $tempFile = Join-Path ([IO.Path]::GetTempPath()) ("ciip-pc02-" + [guid]::NewGuid() + ".inf")
 $values = @{}
 try {
+    $commandExecuted = "secedit /export /mergedpolicy /cfg '$tempFile' /areas SECURITYPOLICY /quiet"
     $null = & secedit /export /mergedpolicy /cfg $tempFile /areas SECURITYPOLICY /quiet
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
     $inSystemAccess = $false
+    $commandExecuted += "; Get-Content -LiteralPath '$tempFile'"
     foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
         if ($line -match '^\s*\[([^\]]+)\]\s*$') {
             $inSystemAccess = $matches[1] -eq 'System Access'

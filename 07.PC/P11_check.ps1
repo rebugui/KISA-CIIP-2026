@@ -35,7 +35,7 @@ if (-not (Test-RunallMode)) {
 
 # 1. Run diagnostic
 try {
-    $command = 'Get-CimInstance Win32_OperatingSystem; Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+    $command = 'Get-CimInstance Win32_OperatingSystem'
     $osRows = @(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop)
     $caption = "Unknown"
     $build = "Unknown"
@@ -53,6 +53,7 @@ try {
     }
 
     $versionErrors = @()
+    $command += '; Get-ItemProperty ''HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'''
     $currentVersion = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue -ErrorVariable versionErrors
     $displayVersion = $currentVersion.DisplayVersion
     $releaseId = $currentVersion.ReleaseId

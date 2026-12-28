@@ -34,7 +34,7 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
-$commandExecuted = 'reg query "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Setup\RecoveryConsole" /v SecurityLevel'
+$commandExecuted = '실행 없음: 레지스트리 조회 전 중단'
 $commandOutput = ""
 try {
     $regPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Setup\RecoveryConsole'
@@ -42,6 +42,7 @@ try {
     $drive = Get-PSDrive -Name HKLM -ErrorAction Stop
     if ($drive.Provider.Name -ne 'Registry') { throw 'Windows 레지스트리 공급자를 확인할 수 없습니다.' }
     try {
+        $commandExecuted = "Get-ItemProperty -LiteralPath '$regPath' ($regName)"
         $value = Get-ItemProperty -LiteralPath $regPath -ErrorAction Stop
     } catch [System.Management.Automation.ItemNotFoundException] {
         $value = $null

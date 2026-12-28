@@ -82,7 +82,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $commandOutput `
-    -CommandExecuted $(if ($enabled) { 'Get-MpComputerStatus' } else { 'Get-MpComputerStatus; Get-CimInstance root/SecurityCenter2 AntiVirusProduct' }) `
+    -CommandExecuted $(if ($enabled) { 'Get-MpComputerStatus' } else { 'Get-MpComputerStatus; Get-CimInstance -Namespace ''root/SecurityCenter2'' -ClassName AntiVirusProduct' }) `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `

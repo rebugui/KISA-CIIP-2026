@@ -34,7 +34,7 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
-$commandExecuted = 'Get-Process; Get-Service; Get-ItemProperty (Messenger policy and uninstall entries); Get-ChildItem HKEY_USERS; Get-AppxPackage'
+$commandExecuted = 'Get-Process'
 $lines = @()
 $clientCandidate = $false
 $knownNames = 'KakaoTalk|카카오톡|LINE|Telegram|WhatsApp|Slack|Discord|Skype|Teams|Zoom|NateOn|네이트온|WeChat|微信'
@@ -60,16 +60,19 @@ try {
     }
 } catch { $lines += "Process query: $($_.Exception.Message)" }
 try {
+    $commandExecuted += '; Get-Service -Name Messenger'
     $service = Get-Service -Name Messenger -ErrorAction Stop
     if ($service) { $lines += "Messenger service: $($service.Status)" }
 } catch { $lines += "Messenger service query: $($_.Exception.Message)" }
 try {
+    $commandExecuted += '; Get-ItemProperty -Path ''HKLM:\SOFTWARE\Policies\Microsoft\Messenger\Client'' -Name Disabled'
     $policy = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Messenger\Client' -Name Disabled -ErrorAction Stop
     $lines += "Disabled policy: $($policy.Disabled)"
 } catch { $lines += "Disabled policy query: $($_.Exception.Message)" }
 
 $roots = @('HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\SOFTWARE')
 try {
+    $commandExecuted += '; Get-ChildItem ''Registry::HKEY_USERS'''
     foreach ($hive in Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction Stop) {
         if ($hive.PSChildName -match '^S-1-(?:5-21|12-1)-[0-9-]+$') {
             $roots += "Registry::HKEY_USERS\$($hive.PSChildName)\Software"
@@ -78,6 +81,7 @@ try {
 } catch { $lines += "Loaded user hives: $($_.Exception.Message)" }
 foreach ($root in $roots) {
     try {
+        $commandExecuted += "; Get-ItemProperty -Path '$root\Microsoft\Windows\CurrentVersion\Uninstall\*'"
         $apps = Get-ItemProperty -Path "$root\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction Stop
         foreach ($app in $apps) {
             if ($app.DisplayName -match "(?<![a-z])(?:$knownNames)(?![a-z])") {
@@ -87,11 +91,13 @@ foreach ($root in $roots) {
     } catch { $lines += "Uninstall query ($root): $($_.Exception.Message)" }
 }
 try {
+    $commandExecuted += '; Get-AppxPackage -AllUsers'
     $packages = @(Get-AppxPackage -AllUsers -ErrorAction Stop)
     $lines += 'Appx scope: all users'
 } catch {
     $lines += "Appx all users query: $($_.Exception.Message)"
     try {
+        $commandExecuted += '; Get-AppxPackage'
         $packages = @(Get-AppxPackage -ErrorAction Stop)
         $lines += 'Appx scope: current user'
     } catch { $packages = @(); $lines += "Appx current user query: $($_.Exception.Message)" }

@@ -35,6 +35,8 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check remote assistance policy (fAllowToGetHelp, fAllowUnsolicited)
 try {
+    $queried = @()
+    $commandExecuted = '실행 없음: 레지스트리 조회 전 중단'
     $policyPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
     $actualPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Remote Assistance"
     $regNames = @("fAllowToGetHelp", "fAllowUnsolicited")
@@ -52,6 +54,7 @@ try {
         try {
             foreach ($source in @(@('Policy', $policyPath), @('Actual', $actualPath))) {
                 $key = $null
+                $queried += "Get-ItemProperty -Path '$($source[1])' ($regName)"; $commandExecuted = $queried -join '; '
                 try { $key = Get-ItemProperty -Path $source[1] -ErrorAction Stop }
                 catch [System.Management.Automation.ItemNotFoundException] { }
                 if ($null -ne $key -and $key.PSObject.Properties.Name -contains $regName) {
@@ -110,14 +113,12 @@ try {
     }
 
     $commandOutput = $commandOutputLines -join "`r`n"
-    $commandExecuted = "Get-ItemProperty '$policyPath' -Name fAllowToGetHelp,fAllowUnsolicited; Get-ItemProperty '$actualPath' -Name fAllowToGetHelp,fAllowUnsolicited"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
     $commandOutput = "진단 실패: $_"
-    $commandExecuted = "reg query HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
 }
 
 # 2. Define guideline variables

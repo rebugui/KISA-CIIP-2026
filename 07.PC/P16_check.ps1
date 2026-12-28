@@ -34,11 +34,13 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check screensaver settings
-$commandExecuted = 'Get-ItemProperty (HKCU Desktop 및 사용자 화면 보호기 정책)'
+$commandExecuted = '실행 없음: 설정 조회 전 중단'
+$queried = @()
 try {
     $effective = @{}
     foreach ($path in 'HKCU:\Control Panel\Desktop','HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop') {
         try {
+            $queried += "Get-ItemProperty -LiteralPath '$path' (SCRNSAVE.EXE, ScreenSaveActive, ScreenSaveTimeOut, ScreenSaverIsSecure)"; $commandExecuted = $queried -join '; '
             $settings = Get-ItemProperty -LiteralPath $path -ErrorAction Stop
         } catch [System.Management.Automation.ItemNotFoundException] {
             continue

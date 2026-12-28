@@ -38,12 +38,14 @@ if (-not (Test-RunallMode)) {
 # Reg: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache
 # Policy: HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache
 
-$commandExecuted = 'Get-ItemProperty: IE 정책 및 현재 사용자 Persistent, Edge ClearBrowsingDataOnExit 및 ClearCachedImagesAndFilesOnExit'
+$commandExecuted = '실행 없음: 레지스트리 조회 전 중단'
+$queried = @()
 $gpPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache'
 $iePath = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache'
 $edgePath = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
 
 function Get-BrowserFlag([string]$Path, [string]$Name) {
+    $script:queried += "Get-ItemProperty -LiteralPath '$Path' ($Name)"; $script:commandExecuted = $script:queried -join '; '
     try { $key = Get-ItemProperty -LiteralPath $Path -ErrorAction Stop }
     catch [System.Management.Automation.ItemNotFoundException] { return }
     if ($null -eq $key) { return }

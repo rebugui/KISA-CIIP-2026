@@ -36,7 +36,7 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 try {
     $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update"
-    $command = 'Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update -Name AUOptions; Get-Service wuauserv; Get-HotFix'
+    $command = "Get-ItemProperty -Path '$regPath' -Name AUOptions"
     $commandDetails = @()
 
     $auErrors = @()
@@ -49,6 +49,7 @@ try {
     $commandDetails += $auOptionsText
 
     $serviceErrors = @()
+    $command += '; Get-Service -Name wuauserv'
     $wuService = Get-Service -Name wuauserv -ErrorAction SilentlyContinue -ErrorVariable serviceErrors
     if ($serviceErrors.Count -gt 0) {
         $commandDetails += "Windows Update service: Unavailable (query failed: $($serviceErrors[0].Exception.Message))"
@@ -59,6 +60,7 @@ try {
     }
 
     $hotfixErrors = @()
+    $command += '; Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 10'
     $hotfixes = @(Get-HotFix -ErrorAction SilentlyContinue -ErrorVariable hotfixErrors | Sort-Object InstalledOn -Descending | Select-Object -First 10)
     if ($hotfixErrors.Count -gt 0) {
         $commandDetails += "Recent hotfixes: Unavailable (query failed: $($hotfixErrors[0].Exception.Message))"
