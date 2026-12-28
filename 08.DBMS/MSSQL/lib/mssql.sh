@@ -69,7 +69,7 @@ dbms_unchecked_targets() {
         if [[ -n "$rows" ]]; then printf '%s' "$rows"; return 0; fi
     fi
     case "$1" in
-        D-01|D-08|D-16|D-23|D-25)
+        D-01|D-04|D-08|D-16|D-23|D-25)
             local field
             field="CIIP_MSSQL_CATALOG_$(mssql_catalog_code "$1")"
             [[ -n "${!field:-}" ]] || return 0
