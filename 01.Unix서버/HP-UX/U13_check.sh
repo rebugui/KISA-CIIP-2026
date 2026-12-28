@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-13"
 ITEM_NAME="안전한 비밀번호 암호화 알고리즘 사용"
@@ -57,7 +58,7 @@ diagnose() {
     # 1) HP-UX: /etc/default/security 확인 (PASSWORD_* 파라미터)
     if [ -f /etc/default/security ]; then
         # HP-UX에서는 CRYPT_* 또는 PASSWORD_ALGORITHM 파라미터 확인
-        encrypt_method=$(awk '/^(PASSWORD_ALGORITHM|CRYPT_ALGORITHM|CRYPT_ALGORITHMS_ALLOW)[[:space:]]*=/ { print; exit }' /etc/default/security 2>/dev/null || true)
+        encrypt_method=$(command_ran "awk /^(PASSWORD_ALGORITHM|CRYPT_ALGORITHM|CRYPT_ALGORITHMS_ALLOW)[[:space:]]*=/ { print; exit } /etc/default/security"; awk '/^(PASSWORD_ALGORITHM|CRYPT_ALGORITHM|CRYPT_ALGORITHMS_ALLOW)[[:space:]]*=/ { print; exit }' /etc/default/security 2>/dev/null || true)
         if [ -n "$encrypt_method" ]; then
             details="/etc/default/security: ${encrypt_method}"
         fi
@@ -74,6 +75,8 @@ diagnose() {
         if [ -f "$pam_file" ]; then
             # HP-UX PAM에서 pam_unix.so 알고리즘 확인
             # SHA512 확인 (우선)
+            command_ran "grep -q ^[^#]*pam_unix.so[^#]*sha512 $pam_file"
+            command_ran "grep -q pam_unix.so (sha512·sha256·yescrypt) $pam_file"
             if grep -q "^[^#]*pam_unix.so[^#]*sha512" "$pam_file" 2>/dev/null; then
                 pam_algorithm="sha512"
                 is_secure=true
@@ -119,7 +122,7 @@ diagnose() {
     # CRYPT_DEFAULT가 있으면 새 비밀번호에 쓰는 값이므로 우선한다.
     local crypt_default=""
     if [ -f /etc/default/security ]; then
-        crypt_default=$(awk -F= '/^[[:space:]]*CRYPT_DEFAULT[[:space:]]*=/ { v=$2; sub(/#.*/, "", v); gsub(/[[:space:]]/, "", v); last=v } END { print last }' /etc/default/security 2>/dev/null || true)
+        crypt_default=$(command_ran "awk -F= /^[[:space:]]*CRYPT_DEFAULT[[:space:]]*=/ { v=\$2; sub(/#.*/, \"\", v); gsub(/[[:space:]]/, \"\", v); last=v } END { print last } /etc/default/security"; awk -F= '/^[[:space:]]*CRYPT_DEFAULT[[:space:]]*=/ { v=$2; sub(/#.*/, "", v); gsub(/[[:space:]]/, "", v); last=v } END { print last }' /etc/default/security 2>/dev/null || true)
     fi
     if [ -n "$crypt_default" ]; then
         details="/etc/default/security: CRYPT_DEFAULT=${crypt_default}"
@@ -140,7 +143,7 @@ diagnose() {
         status="취약"
         if [ -z "$details" ]; then
             inspection_summary="비밀번호 암호화 알고리즘 미설정 또는 약한 알고리즘 사용 (MD5, DES 등)"
-            local encrypt_check=$(grep -E '^PASSWORD_ALGORITHM|^CRYPT_' /etc/default/security 2>/dev/null || echo "No encryption algorithm configured")
+            local encrypt_check=$(command_ran "grep -E ^PASSWORD_ALGORITHM|^CRYPT_ /etc/default/security"; grep -E '^PASSWORD_ALGORITHM|^CRYPT_' /etc/default/security 2>/dev/null || echo "No encryption algorithm configured")
             command_result="${encrypt_check}"
         else
             inspection_summary="비밀번호 암호화 알고리즘 부적절 (${details})"
@@ -171,7 +174,7 @@ diagnose() {
                 [[ "$hash_file" == /etc/passwd ]] && hash_unknown="$hash_file"
                 continue
             fi
-            if [[ ! -r "$hash_file" ]] || ! hash_result=$(awk -F: '
+            if [[ ! -r "$hash_file" ]] || ! hash_result=$(command_ran "awk $hash_file"; awk -F: '
                 /^[#+-]/ { next }
                 $2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/) { printf "%s ", $1 }
             ' "$hash_file" 2>/dev/null); then

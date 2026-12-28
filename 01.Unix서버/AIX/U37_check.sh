@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 collect_schedule_files() {
@@ -69,7 +70,7 @@ audit_unix_schedule_permissions() {
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -p "$file" ]]; then
             # cron이 만드는 FIFO는 ls 권한으로 비교한다(root 소유, 0640 이내).
-            metadata=$(LC_ALL=C ls -ldnL "$file" 2>/dev/null) || metadata=""
+            metadata=$(command_ran "ls -ldnL $file"; LC_ALL=C ls -ldnL "$file" 2>/dev/null) || metadata=""
             read -r mode _ uid _ <<< "$metadata"
             checked=$((checked + 1))
             evidence+="$file: FIFO ${mode:-조회 불가}, UID ${uid:-?}"$'\n'

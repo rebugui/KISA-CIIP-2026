@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-12"
 ITEM_NAME="세션 종료 시간 설정"
@@ -38,6 +39,7 @@ GUIDELINE_REMEDIATION="600초(10분)동안 입력이 없는 경우 접속된 Ses
 # 진단 수행
 # TMOUT 대입 행을 읽는다. 결과: 숫자(마지막 대입), "unknown"(해석 불가), 빈 값(설정 없음)
 read_tmout_setting() {
+    command_ran "awk (TMOUT 설정) $1"
     LC_ALL=C awk '
         /^[ \t]*#/ { next }
         { sub(/[ \t]#.*/, "") }
@@ -110,11 +112,11 @@ diagnose() {
         status="취약"
         if [ -z "$tmout_value" ]; then
             inspection_summary="세션 종료시간(TMOUT) 미설정 - 600초(10분) 이하로 설정 권장"
-            local grep_raw=$(grep 'TMOUT' /etc/profile 2>/dev/null || echo "TMOUT not found")
+            local grep_raw=$(command_ran "grep TMOUT /etc/profile"; grep 'TMOUT' /etc/profile 2>/dev/null || echo "TMOUT not found")
             command_result="[/etc/profile]${newline}${grep_raw}"
         else
             inspection_summary="세션 종료시간 부적절 (${config_details}) - 600초(10분) 이하 권장"
-            local grep_raw=$(grep 'TMOUT' /etc/profile 2>/dev/null || echo "TMOUT not found")
+            local grep_raw=$(command_ran "grep TMOUT /etc/profile"; grep 'TMOUT' /etc/profile 2>/dev/null || echo "TMOUT not found")
             command_result="[/etc/profile]${newline}${grep_raw}"
         fi
         command_executed="시스템 프로파일의 TMOUT 대입 행 조회"
@@ -139,14 +141,14 @@ diagnose() {
     if [ "$diagnosis_result" = GOOD ]; then
         local csh_users="" csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
         if [ -r /etc/passwd ]; then
-            csh_users=$(awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
+            csh_users=$(command_ran "awk -F: \$7 ~ /\\/t?csh\$/ { printf \"%s \", \$1 } /etc/passwd"; awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
         else
             csh_unknown=true
         fi
         if [ -n "$csh_users" ]; then
             for csh_file in /etc/csh.cshrc /etc/csh.login; do
                 [ -e "$csh_file" ] || continue
-                if ! csh_value=$(awk '
+                if ! csh_value=$(command_ran "awk $csh_file"; awk '
                     { sub(/#.*/, "") }
                     /(^|[;)[:space:]])unset[[:space:]]+autologout/ { print "0"; next }
                     /(^|[;)[:space:]])set[[:space:]]+autologout([[:space:]]*=|[[:space:]]|$)/ {

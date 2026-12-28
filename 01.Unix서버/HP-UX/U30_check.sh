@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 unix_path_blocked() {
@@ -28,6 +29,7 @@ unix_path_blocked() {
 }
 
 unix_umask_candidates() {
+    command_ran "awk (umask 설정) $1"
     LC_ALL=C awk -v login_defaults="$2" '
         /^[[:space:]]*#/ { next }
         {
@@ -92,7 +94,7 @@ diagnose() {
     local config_files_checked=0
 
     # Capture raw grep output for all umask settings
-    local umask_grep=$(grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null | grep -v "^[[:space:]]*#" || echo "No umask settings found")
+    local umask_grep=$(command_ran "grep -h umask /etc/profile /etc/bash.bashrc /root/.bashrc"; grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null | grep -v "^[[:space:]]*#" || echo "No umask settings found")
     command_result="[Command: grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc]${newline}${umask_grep}"
 
     # UMASK 설정 확인 대상 파일 목록

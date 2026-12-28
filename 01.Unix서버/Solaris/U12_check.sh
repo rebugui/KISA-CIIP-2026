@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+command_log_start
 
 ITEM_ID="U-12"
 ITEM_NAME="세션 종료 시간 설정"

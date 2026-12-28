@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-41"
 ITEM_NAME="불필요한 automountd 제거"
@@ -46,28 +47,31 @@ diagnose() {
     local active=0 enabled=0 schedules=0 mount_count="" process_file process_name
 
     local state_rc=0 state_unknown=0
+    command_ran "systemctl is-active autofs.service amd.service automountd.service"
     systemctl is-active --quiet autofs.service amd.service automountd.service 2>/dev/null || state_rc=$?
     case "$state_rc" in
         0) active=1 ;;
         3|4|127) ;;
         *) if [[ ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then state_unknown=1; fi ;;
     esac
+    command_ran "systemctl is-enabled autofs.service amd.service automountd.service"
     if systemctl is-enabled --quiet autofs.service amd.service automountd.service 2>/dev/null; then
         enabled=1
     fi
     if [[ -r /proc/self/comm ]]; then
+        command_ran "/proc/[0-9]*/comm 읽기"
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null; then
                 case "$process_name" in automount|automountd|amd) active=1; break ;; esac
             fi
         done
     fi
-    schedules="$(awk '
+    schedules="$(command_ran "awk /etc/fstab"; awk '
         /^[[:space:]]*#/ { next }
         $4 ~ /(^|,)x-systemd[.]automount(,|$)/ || $3 == "autofs" { n++ }
         END { print n+0 }
     ' /etc/fstab 2>/dev/null)" || schedules=""
-    mount_count="$(awk '/ - autofs / && $5 != "/proc/sys/fs/binfmt_misc" { n++ } END { print n+0 }' /proc/self/mountinfo 2>/dev/null)" || mount_count=""
+    mount_count="$(command_ran "awk / - autofs / && \$5 != \"/proc/sys/fs/binfmt_misc\" { n++ } END { print n+0 } /proc/self/mountinfo"; awk '/ - autofs / && $5 != "/proc/sys/fs/binfmt_misc" { n++ } END { print n+0 }' /proc/self/mountinfo 2>/dev/null)" || mount_count=""
     command_result="자동 마운트 데몬 실행 근거 ${active}, 기동 등록 근거 ${enabled}, fstab 설정 ${schedules:-조회 불가}건, autofs 마운트 ${mount_count:-조회 불가}건"
     if (( active > 0 )); then
         diagnosis_result="VULNERABLE"

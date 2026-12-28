@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 linux_startup_link_parent_metadata() {
     local link target resolved path parent
@@ -64,6 +65,7 @@ audit_linux_startup_permissions() {
     fi
 
     if (( ${#paths[@]} )); then
+        command_ran "find -H ${paths[*]} (시작 파일·링크; 파일별 stat -Lc %u:%a:%F, 링크 대상·상위 경로 확인)"
         counts="$(find -H "${paths[@]}" \( -type l -xtype d -printf 'unscanned-directory\n' \) -o \
             \( \( -type f -o -type l -o -type d \) \
             -exec env LC_ALL=C stat -Lc '%u:%a:%F:%t:%T' -- {} + \

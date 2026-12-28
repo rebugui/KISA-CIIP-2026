@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-03"
 ITEM_NAME="계정 잠금 임계값 설정"
@@ -44,7 +45,7 @@ diagnose() {
     local target name value evidence="" weak=false unsure=false
     if [[ -e "$conf" || -L "$conf" ]]; then
         if [[ -f "$conf" && -r "$conf" ]]; then
-            conf_deny=$(awk -F= '{ sub(/#.*/, "") } $1 ~ /^[[:space:]]*deny[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$conf" 2>/dev/null) || conf_bad=true
+            conf_deny=$(command_ran "awk -F= { sub(/#.*/, \"\") } \$1 ~ /^[[:space:]]*deny[[:space:]]*\$/ { gsub(/[[:space:]]/, \"\", \$2); v=\$2 } END { print v } $conf"; awk -F= '{ sub(/#.*/, "") } $1 ~ /^[[:space:]]*deny[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$conf" 2>/dev/null) || conf_bad=true
         else
             conf_bad=true
         fi
@@ -58,7 +59,7 @@ diagnose() {
             evidence+="[$name] 조회 불가 "
             continue
         fi
-        module_lines=$(sed 's/#.*//' "$target" 2>/dev/null | grep -E "pam_(faillock|tally2|tally)[.]so") || module_lines=""
+        module_lines=$(command_ran "sed s/#.*// $target"; sed 's/#.*//' "$target" 2>/dev/null | grep -E "pam_(faillock|tally2|tally)[.]so") || module_lines=""
         value=$(printf '%s\n' "$module_lines" | grep -E "(^|[[:space:]])deny=" | sed 's/.*deny=\([^[:space:]]*\).*/\1/' | head -n 1) || value=""
         # PAM 인자가 없는 pam_faillock은 faillock.conf 값을 쓴다.
         if [[ -z "$value" && "$module_lines" == *pam_faillock.so* ]]; then

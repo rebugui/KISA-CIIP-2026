@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-30"
@@ -54,7 +55,7 @@ diagnose() {
         [[ -f "$file" ]] && files+=("$file")
     done
 
-    uid_min="$(awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
+    uid_min="$(command_ran "awk \$1 == \"UID_MIN\" && \$2 ~ /^[0-9]+\$/ { value=\$2 } END { print value } /etc/login.defs"; awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
     if [[ -r /etc/passwd ]]; then
         while IFS=: read -r _ _ uid _ _ home shell || [[ -n "$uid$home$shell" ]]; do
@@ -84,7 +85,7 @@ diagnose() {
     fi
 
     if (( ${#files[@]} )) &&
-       output="$(awk '
+       output="$(command_ran "awk ${files[*]}"; awk '
             { sub(/#.*/, "") }
             FILENAME == "/etc/login.defs" && $1 == "UMASK" {
                 if (NF == 2) print $2; else print "unknown"
@@ -113,7 +114,7 @@ diagnose() {
                 weak=$((weak + 1))
             fi
         done <<< "$output"
-        context="$(umask)"
+        context="$(command_ran "umask"; umask)"
         command_result="진단 프로세스 UMASK ${context}, 설정 중 그룹·기타 쓰기 차단 ${safe}건, 미차단 ${weak}건, 해석 불가 ${invalid}건"
         if (( invalid == 0 && weak > 0 && safe == 0 )); then
             diagnosis_result="VULNERABLE"
@@ -128,6 +129,7 @@ diagnose() {
 
     # 사용자 파일만으로는 다른 계정의 적용값을 알 수 없으므로 전역 설정이 있어야 양호다.
     if [[ "$diagnosis_result" == GOOD ]] &&
+       { command_ran "grep -E umask /etc/profile /etc/profile.d/*.sh /etc/login.defs"; true; } &&
        ! grep -Eq '^[[:space:]]*umask[[:space:]]' /etc/profile /etc/profile.d/*.sh 2>/dev/null &&
        ! grep -Eq '^[[:space:]]*UMASK[[:space:]]' /etc/login.defs 2>/dev/null; then
         diagnosis_result="MANUAL"

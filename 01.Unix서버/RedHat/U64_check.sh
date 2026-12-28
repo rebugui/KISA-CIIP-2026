@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-64"
 ITEM_NAME="주기적 보안 패치 및 벤더 권고 사항 적용"
@@ -37,9 +38,9 @@ diagnose() {
     local command_result kernel security history latest
     local -a dnf_query=(dnf --cacheonly --noplugins --quiet)
 
-    kernel=$(uname -r 2>/dev/null || true)
+    kernel=$(command_ran "uname -r"; uname -r 2>/dev/null || true)
     command_result="실행 커널 ${kernel:-조회 불가}"
-    if security=$(LC_ALL=C timeout 20 "${dnf_query[@]}" --setopt='*.skip_if_unavailable=False' \
+    if security=$(command_ran "timeout 20 ${dnf_query[*]} updateinfo list --updates --security"; LC_ALL=C timeout 20 "${dnf_query[@]}" --setopt='*.skip_if_unavailable=False' \
         updateinfo list --updates --security 2>/dev/null); then
         security=$(awk '$1 ~ /^[[:alnum:]_-]+:[0-9]+$/ { seen[$1]=1 }
             END { for (id in seen) count++; print count+0 }' <<< "$security")
@@ -48,7 +49,7 @@ diagnose() {
         command_result+=$'\n'"보안 권고 후보 조회 불가 (DNF 로컬 캐시 또는 명령 확인 필요)"
     fi
 
-    if history=$(LC_ALL=C timeout 10 "${dnf_query[@]}" history list 2>/dev/null); then
+    if history=$(command_ran "timeout 10 ${dnf_query[*]} history list"; LC_ALL=C timeout 10 "${dnf_query[@]}" history list 2>/dev/null); then
         latest=$(awk -F'|' '
             $1 ~ /^[[:space:]]*[0-9]+[[:space:]]*$/ &&
             $4 ~ /(^|[[:space:],])(Upgrade|U)([[:space:],]|$)/ {

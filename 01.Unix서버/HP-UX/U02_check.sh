@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-02"
 ITEM_NAME="비밀번호 관리 정책 설정"
@@ -68,6 +69,8 @@ diagnose() {
 
     if [ -f "$pam_file" ]; then
         # HP-UX는 pam_unix.so 또는 pam_hpsec.so 확인
+        command_ran "grep -q pam_unix.so $pam_file"
+        command_ran "grep -q pam_unix.so|pam_hpsec.so $pam_file"
         if grep -q "pam_unix.so" "$pam_file"; then
             pam_module="pam_unix.so"
             found_pam_module=true
@@ -80,17 +83,17 @@ diagnose() {
 
         if [ "$found_pam_module" = true ]; then
             # PAM 설정의 raw output 저장
-            pam_output=$(grep -E "^[\s]*password.*${pam_module}" "$active_pam_file" 2>/dev/null || echo "")
+            pam_output=$(command_ran "grep -E ^[\s]*password.*${pam_module} $active_pam_file"; grep -E "^[\s]*password.*${pam_module}" "$active_pam_file" 2>/dev/null || echo "")
             config_details="[PAM 모듈] ${pam_module} 확인됨"
         else
             config_details="[PAM 모듈] pam_unix.so 또는 pam_hpsec.so 미발견"
             # 원본 grep 출력 저장 (검사 결과 보존)
-            pam_output=$(grep -E "pam_unix.so|pam_hpsec.so" "$pam_file" 2>/dev/null || echo "검사한 모듈 미발견")
+            pam_output=$(command_ran "grep -E pam_unix.so|pam_hpsec.so $pam_file"; grep -E "pam_unix.so|pam_hpsec.so" "$pam_file" 2>/dev/null || echo "검사한 모듈 미발견")
         fi
     else
         config_details="[PAM 모듈] /etc/pam.d/passwd 파일 없음"
         # 원본 ls -l 출력 저장 (파일 존재 여부 확인)
-        pam_output=$(ls -l "$pam_file" 2>/dev/null || echo "File not found: ${pam_file}")
+        pam_output=$(command_ran "ls -l $pam_file"; ls -l "$pam_file" 2>/dev/null || echo "File not found: ${pam_file}")
     fi
 
     # ============================================================================
@@ -104,7 +107,7 @@ diagnose() {
 
     if [ -f "$security_file" ]; then
         # Raw output 저장
-        security_output=$(grep -E "^[\s]*(MIN_PASSWORD_LENGTH|PASSWORD_HISTORY_DEPTH|PASSWORD_MAX_WEEKS|PASSWORD_MIN_WEEKS)" "$security_file" 2>/dev/null || echo "")
+        security_output=$(command_ran "grep -E ^[\s]*(MIN_PASSWORD_LENGTH|PASSWORD_HISTORY_DEPTH|PASSWORD_MAX_WEEKS|PASSWORD_MIN_WEEKS) $security_file"; grep -E "^[\s]*(MIN_PASSWORD_LENGTH|PASSWORD_HISTORY_DEPTH|PASSWORD_MAX_WEEKS|PASSWORD_MIN_WEEKS)" "$security_file" 2>/dev/null || echo "")
 
         min_password_length=$(echo "$security_output" | grep "MIN_PASSWORD_LENGTH" | awk -F= '{print $2}' | tr -d ' ' || true)
         password_history_depth=$(echo "$security_output" | grep "PASSWORD_HISTORY_DEPTH" | awk -F= '{print $2}' | tr -d ' ' || true)
@@ -119,7 +122,7 @@ diagnose() {
         # 판정: MIN_PASSWORD_LENGTH >= 8
         # 주: HP-UX는 주(week) 단위로 사용 기간을 관리
         local policy=""
-        if ! policy=$(LC_ALL=C awk '
+        if ! policy=$(command_ran "awk $security_file"; LC_ALL=C awk '
                 /^[[:space:]]*#/ { next }
                 index($0, "=") {
                     key=substr($0, 1, index($0, "=") - 1); value=substr($0, index($0, "=") + 1)
@@ -156,7 +159,7 @@ diagnose() {
     else
         config_details="${config_details} | [보안 정책] /etc/default/security 파일 없음"
         # 원본 ls -l 출력 저장 (파일 존재 여부 확인)
-        security_output=$(ls -l "$security_file" 2>/dev/null || echo "File not found: ${security_file}")
+        security_output=$(command_ran "ls -l $security_file"; ls -l "$security_file" 2>/dev/null || echo "File not found: ${security_file}")
     fi
 
     # ============================================================================

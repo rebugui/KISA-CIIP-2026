@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/bounded_check.sh"
 source "${SCRIPT_DIR}/lib/linux_sshd_scope.sh"
 
@@ -48,9 +49,11 @@ diagnose() {
     local ssh_active=false
     local telnet_active=false
     if command -v systemctl >/dev/null; then
+        command_ran "systemctl is-active sshd.service ssh.service sshd.socket ssh.socket"
         if systemctl is-active --quiet sshd.service ssh.service sshd.socket ssh.socket 2>/dev/null; then
             ssh_active=true
         fi
+        command_ran "systemctl is-active telnetd.service"
         if systemctl is-active --quiet telnetd.service 2>/dev/null; then
             telnet_active=true
         fi
@@ -60,14 +63,15 @@ diagnose() {
     local process_file process_name process_state process_seen=false process_unknown=false dispatcher=false
     local proc_scope="현재 PID 네임스페이스" socket_note="" uncertain=false
     if [[ $EUID != 0 ]] && { [[ ! -r /proc/mounts ]] ||
-        awk '$2=="/proc" && $4 ~ /(^|,)hidepid=([12]|4|noaccess|invisible|ptraceable)(,|$)/ {hidden=1} END {exit !hidden}' /proc/mounts; }; then
+        { command_ran "awk (hidepid) /proc/mounts"; true; } && awk '$2=="/proc" && $4 ~ /(^|,)hidepid=([12]|4|noaccess|invisible|ptraceable)(,|$)/ {hidden=1} END {exit !hidden}' /proc/mounts; }; then
         process_unknown=true
     fi
     if command -v systemctl >/dev/null &&
-        systemctl is-active --quiet telnet.socket telnetd.socket 2>/dev/null; then
+        { command_ran "systemctl is-active telnet.socket telnetd.socket"; systemctl is-active --quiet telnet.socket telnetd.socket 2>/dev/null; }; then
         dispatcher=true
     fi
     local -a ssh_processes=()
+    command_ran "/proc/[0-9]*/comm 읽기"
     for process_file in /proc/[0-9]*/comm; do
         if ! { IFS= read -r process_name < "$process_file"; } 2>/dev/null; then
             [[ ! -d "${process_file%/comm}" ]] || process_unknown=true
@@ -79,7 +83,7 @@ diagnose() {
             *) continue ;;
         esac
         # A zombie retains its comm but cannot serve requests.
-        if ! process_state="$(awk '$1=="State:" {print $2}' "${process_file%/comm}/status" 2>/dev/null)" ||
+        if ! process_state="$(command_ran "awk \$1==\"State:\" {print \$2} ${process_file%/comm}/status"; awk '$1=="State:" {print $2}' "${process_file%/comm}/status" 2>/dev/null)" ||
             [[ -z "$process_state" ]]; then
             [[ ! -d "${process_file%/comm}" ]] || process_unknown=true
             continue
@@ -97,7 +101,7 @@ diagnose() {
     if [[ -e /proc/net/tcp6 || -d /proc/sys/net/ipv6 ]]; then
         socket_tables+=(/proc/net/tcp6)
     fi
-    if ports="$(LC_ALL=C awk '
+    if ports="$(command_ran "awk ${socket_tables[*]}"; LC_ALL=C awk '
         FNR==1 {if ($2!="local_address" || $4!="st") exit 1; tables++; next}
         $4=="0A" {
             split($2, a, ":")
@@ -171,6 +175,8 @@ diagnose() {
 
     # --- Telnet 진단 ---
     if [ "$telnet_active" = true ]; then
+        command_ran "grep -Eq ^[[:space:]]*pts/ /etc/securetty"
+        command_ran "grep -E pts/ /etc/securetty"
         if grep -Eq '^[[:space:]]*pts/' /etc/securetty 2>/dev/null; then
             telnet_secure=false
             details="${details}[Telnet] /etc/securetty에 pts 설정 존재 (취약). "

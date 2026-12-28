@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-09"
 ITEM_NAME="계정이 존재하지 않는 GID 금지"
@@ -37,7 +38,7 @@ diagnose() {
     local command_result="" counts
     local command_executed="/etc/passwd 기본 GID 및 /etc/group 보조 구성원 대조"
 
-    if counts="$(awk -F: '
+    if counts="$(command_ran "awk /etc/passwd"; awk -F: '
         FILENAME == ARGV[1] {
             if (NF != 7 || $1 == "" || $4 !~ /^[0-9]+$/) { invalid++; next }
             accounts[$1]=1
@@ -63,7 +64,7 @@ diagnose() {
     if [[ -n "$approved" ]]; then
         [[ "$approved" == /* ]] || approved="$PWD/$approved"
         if [[ -f "$approved" && -r "$approved" ]] &&
-           comparison="$(awk -F: '
+           comparison="$(command_ran "awk $approved"; awk -F: '
                 FILENAME == ARGV[1] {
                     sub(/\r$/, "")
                     if ($0 == "") next

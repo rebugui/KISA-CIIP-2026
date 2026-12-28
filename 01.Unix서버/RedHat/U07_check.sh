@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-07"
@@ -39,10 +40,10 @@ diagnose() {
     local command_executed="/etc/passwd 로그인 셸 검사 및 lastlog -t 90"
     local accounts recent output candidates
 
-    if accounts="$(awk -F: 'NF == 7 && $1 != "" && $7 !~ /(^|\/)(nologin|false)$/ { print $1 }' /etc/passwd 2>/dev/null)"; then
+    if accounts="$(command_ran "awk -F: NF == 7 && \$1 != \"\" && \$7 !~ /(^|\\/)(nologin|false)\$/ { print \$1 } /etc/passwd"; awk -F: 'NF == 7 && $1 != "" && $7 !~ /(^|\/)(nologin|false)$/ { print $1 }' /etc/passwd 2>/dev/null)"; then
         candidates="$(awk 'NF { n++ } END { print n+0 }' <<< "$accounts")"
         command_result="로컬 로그인 셸 계정 ${candidates}개"
-        if [[ -r /var/log/lastlog ]] && output="$(LC_ALL=C lastlog -t 90 2>/dev/null)"; then
+        if [[ -r /var/log/lastlog ]] && output="$(command_ran "lastlog -t 90"; LC_ALL=C lastlog -t 90 2>/dev/null)"; then
             recent="$(awk 'NR > 1 && NF { print $1 }' <<< "$output")"
             local without_recent=0 account
             while IFS= read -r account; do
@@ -62,7 +63,7 @@ diagnose() {
     if [[ -n "$approved" ]]; then
         [[ "$approved" == /* ]] || approved="$PWD/$approved"
         if [[ -f "$approved" && -r "$approved" ]] &&
-           comparison="$(awk -F: '
+           comparison="$(command_ran "awk $approved"; awk -F: '
                 FILENAME == ARGV[1] {
                     sub(/\r$/, "")
                     if ($0 == "") next

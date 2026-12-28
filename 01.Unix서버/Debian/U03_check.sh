@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-03"
 ITEM_NAME="계정 잠금 임계값 설정"
@@ -79,7 +80,7 @@ diagnose() {
             continue
         fi
         if [ -f "$pam_file" ]; then
-            if ! pam_content=$(cat -- "$pam_file" 2>/dev/null); then
+            if ! pam_content=$(command_ran "cat -- $pam_file"; cat -- "$pam_file" 2>/dev/null); then
                 unreadable+=("$pam_file")
                 continue
             fi
@@ -127,7 +128,7 @@ diagnose() {
         unreadable+=("/etc/security/faillock.conf")
     elif [ "$pam_module_name" == "pam_faillock.so" ] && [ -f "/etc/security/faillock.conf" ]; then
         if [ -z "$deny_val" ]; then
-            conf_output=$(grep -E "^[[:space:]]*deny[[:space:]]*=" /etc/security/faillock.conf 2>/dev/null) || {
+            conf_output=$(command_ran "grep -E ^[[:space:]]*deny[[:space:]]*= /etc/security/faillock.conf"; grep -E "^[[:space:]]*deny[[:space:]]*=" /etc/security/faillock.conf 2>/dev/null) || {
                 if (( $? > 1 )); then unreadable+=("/etc/security/faillock.conf"); fi
             }
             local conf_deny=$(echo "$conf_output" | sed 's/#.*//' | cut -d= -f2 | tr -d '[:space:]')
@@ -150,7 +151,7 @@ diagnose() {
         local temp_output=""
         for pam_file in "${pam_auth_files[@]}"; do
             if [ -f "$pam_file" ]; then
-                local grep_result=$(grep -E "pam_faillock.so|pam_tally2?.so" "$pam_file" 2>/dev/null || echo "")
+                local grep_result=$(command_ran "grep -E pam_faillock.so|pam_tally2?.so $pam_file"; grep -E "pam_faillock.so|pam_tally2?.so" "$pam_file" 2>/dev/null || echo "")
                 if [ -n "$grep_result" ]; then
                     temp_output="${temp_output}[${pam_file}]${newline}${grep_result}${newline}"
                 fi

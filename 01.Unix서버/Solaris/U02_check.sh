@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-02"
 ITEM_NAME="비밀번호 관리 정책 설정"
@@ -44,9 +45,9 @@ diagnose() {
     local summary="비밀번호 정책의 값과 현재 적용되는 설정을 확인하세요."
 
     if [[ -z "${CIIP_SOLARIS_PASSWORD_DEFAULTS_FILE:-}" ]] && command -v svcs >/dev/null 2>&1; then
-        state=$(svcs -H -o state "$service" 2>/dev/null || true)
+        state=$(command_ran "svcs -H -o state $service"; svcs -H -o state "$service" 2>/dev/null || true)
         if [[ "$state" == online ]]; then
-            stencil=$(svcprop -p config/etc_default_passwd/disabled "$service" 2>/dev/null || true)
+            stencil=$(command_ran "svcprop -p config/etc_default_passwd/disabled $service"; svcprop -p config/etc_default_passwd/disabled "$service" 2>/dev/null || true)
             case "$stencil" in
                 true|false) ;;
                 *) usable=false ;;
@@ -63,19 +64,19 @@ diagnose() {
             MINNONALPHA:complexity/min_nonalpha \
             WHITESPACE:complexity/whitespace HISTORY:history MINDAYS:aging_defaults/min_days MAXDAYS:aging_defaults/max_days; do
             key="${property%%:*}"
-            if ! value=$(svcprop -p "password/${property#*:}" "$service" 2>/dev/null) || [[ "$value" == *$'\n'* ]]; then
+            if ! value=$(command_ran "svcprop -p password/${property#*:} $service"; svcprop -p "password/${property#*:}" "$service" 2>/dev/null) || [[ "$value" == *$'\n'* ]]; then
                 usable=false
                 break
             fi
             settings+="$key=$value"$'\n'
         done
     elif [[ "$usable" == true ]]; then
-        if [[ ! -f "$policy" || ! -r "$policy" ]] || ! settings=$(cat "$policy"); then
+        if [[ ! -f "$policy" || ! -r "$policy" ]] || ! settings=$(command_ran "cat $policy"; cat "$policy"); then
             usable=false
         fi
     fi
 
-    if [[ "$usable" == true ]] && parsed=$(LC_ALL=C awk -v smf="$stencil" '
+    if [[ "$usable" == true ]] && parsed=$(command_ran "awk (/etc/default/passwd 정책)"; LC_ALL=C awk -v smf="$stencil" '
         BEGIN { keys="PASSLENGTH MINUPPER MINLOWER MINDIGIT MINSPECIAL MINNONALPHA HISTORY WHITESPACE MINDAYS MAXDAYS MINWEEKS MAXWEEKS" }
         /^[[:blank:]]*#/ { next }
         index($0, "=") {

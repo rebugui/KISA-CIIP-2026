@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_linux_root_file() {
     local file="$1" allowed="$2" allow_service_owners="${3:-false}"
@@ -29,12 +30,12 @@ audit_linux_root_file() {
     local metadata listing
     command_executed="stat -L -c '%u:%a:%U' ${file}"
     if [[ -f "$file" ]] &&
-       metadata="$(stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
+       metadata="$(command_ran "stat -Lc %u:%a:%U -- $file"; stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
        [[ "$metadata" =~ ^([0-9]+):([0-7]{1,4}):([^:]+)$ ]]; then
         local owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}"
         command_result="${file} 소유자 UID ${owner} (${name}), 권한 ${mode}"
         if { [[ "$owner" == 0 ]] || [[ "$allow_service_owners" == true && "$name" =~ ^(bin|sys)$ ]]; } && (( (8#$mode & ~(8#$allowed)) == 0 )); then
-            if ! listing="$(LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
+            if ! listing="$(command_ran "ls -ldL -- $file"; LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
                 [[ "${listing:10:1}" != " " && "${listing:10:1}" != "." ]]; then
                 command_result+=" / 확장 ACL 또는 권한 표시 확인 필요"
                 inspection_summary="${file}의 유효 접근 권한을 확인하세요."
@@ -99,6 +100,7 @@ read_linux_service_state() {
     # 다른 계정의 프로세스가 숨겨질 수 있으므로 root만 중지를 확정한다.
     (( EUID == 0 )) || unknown=$((unknown + 1))
     if { read -r init </proc/1/comm; } 2>/dev/null; then
+        command_ran "/proc/[0-9]*/comm 읽기"
         for file in /proc/[0-9]*/comm; do
             { read -r process_name <"$file"; } 2>/dev/null || continue
             readable=$((readable + 1))
@@ -120,7 +122,7 @@ read_linux_service_state() {
     fi
 
     if [[ "$init" == systemd ]]; then
-        if states=$(LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
+        if states=$(command_ran "systemctl list-units --all --plain --no-legend --type=service,socket ${units[*]}"; LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
            result=$(awk '
                NF == 0 { next }
                $3 == "active" || $3 == "reloading" { active++; next }
@@ -148,7 +150,7 @@ read_linux_service_state() {
     fi
     for file in ${entries[@]+"${entries[@]}"}; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
             { sub(/#.*/, "") }
             NF == 0 { next }
             {
@@ -178,7 +180,7 @@ read_linux_service_state() {
     (( xinetd == 0 )) || entries=(/etc/xinetd.conf)
     # defaults의 disabled·enabled 목록을 적용한다.
     if (( xinetd )) && [[ -f /etc/xinetd.conf ]]; then
-        if result=$(LC_ALL=C awk '
+        if result=$(command_ran "awk /etc/xinetd.conf"; LC_ALL=C awk '
             { sub(/#.*/, ""); gsub(/[+]=/, " = "); gsub(/=/, " = ") }
             $1 == "defaults" { defaults=1 }
             defaults && ($1 == "disabled" || $1 == "enabled") {
@@ -198,7 +200,7 @@ read_linux_service_state() {
     fi
     for file in ${entries[@]+"${entries[@]}"}; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
             { sub(/#.*/, ""); gsub(/=/, " = ") }
             $1 == "include" { doubt++ }
             $1 == "includedir" { sub(/\/+$/, "", $2); if ($2 != standard) doubt++ }
@@ -269,7 +271,7 @@ diagnose() {
             VULNERABLE) bad_permissions=$((bad_permissions + 1)) ;;
             MANUAL) unknown=$((unknown + 1)); continue ;;
         esac
-        if counts="$(awk '
+        if counts="$(command_ran "awk $file"; awk '
             { sub(/#.*/, "") }
             NF == 0 { next }
             { rows++ }
@@ -309,7 +311,7 @@ diagnose() {
 
     local exports active_exports
     if command -v dbus-send >/dev/null 2>&1 &&
-       exports="$(LC_ALL=C dbus-send --system --print-reply --reply-timeout=2000 \
+       exports="$(command_ran "dbus-send --system org.ganesha.nfsd ExportMgr.ShowExports"; LC_ALL=C dbus-send --system --print-reply --reply-timeout=2000 \
            --dest=org.ganesha.nfsd /org/ganesha/nfsd/ExportMgr \
            org.ganesha.nfsd.exportmgr.ShowExports 2>/dev/null)" &&
        active_exports="$(awk '

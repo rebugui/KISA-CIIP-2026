@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-12"
 ITEM_NAME="세션 종료 시간 설정"
@@ -60,7 +61,7 @@ diagnose() {
     if (( ${#unreadable[@]} )); then
         command_result="전역 Bash 시작 파일 조회 불가: ${unreadable[*]}"
     elif (( ${#files[@]} )) &&
-       counts="$(awk '
+       counts="$(command_ran "awk ${files[*]}"; awk '
             # A literal assignment in a file with other commands may be conditional.
             function finish_file() {
                 if (other_commands && (file_compliant || file_out_of_range))
@@ -120,7 +121,7 @@ diagnose() {
         local csh_users="" csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
         if [ -r /etc/passwd ]; then
             local shell_inventory=""
-            if shell_inventory=$(awk -F: '
+            if shell_inventory=$(command_ran "awk /etc/passwd"; awk -F: '
                 $7 ~ /\/bash$/ { bash_count++; next }
                 $7 ~ /\/t?csh$/ { csh_count++; next }
                 { other_count++ }
@@ -131,14 +132,14 @@ diagnose() {
                 command_result+=$'\n'"[로컬 passwd 셸 참고] 조회 실패; 계정·셸 범위 미확인"
                 csh_unknown=true
             fi
-            csh_users=$(awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
+            csh_users=$(command_ran "awk -F: \$7 ~ /\\/t?csh\$/ { printf \"%s \", \$1 } /etc/passwd"; awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
         else
             csh_unknown=true
         fi
         if [ -n "$csh_users" ]; then
             for csh_file in /etc/csh.cshrc /etc/csh.login /etc/profile.d/*.csh; do
                 [ -e "$csh_file" ] || continue
-                if ! csh_value=$(awk '
+                if ! csh_value=$(command_ran "awk $csh_file"; awk '
                     { sub(/#.*/, "") }
                     /(^|[;)[:space:]])unset[[:space:]]+autologout/ { print "0"; next }
                     /(^|[;)[:space:]])set[[:space:]]+autologout([[:space:]]*=|[[:space:]]|$)/ {

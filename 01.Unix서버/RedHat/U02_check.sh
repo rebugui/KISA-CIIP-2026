@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-02"
 ITEM_NAME="비밀번호 관리 정책 설정"
@@ -35,7 +36,7 @@ password_remember_state() {
     local file="$1" lines line value state=unknown conf=/etc/security/pwhistory.conf by_default
     local re='^[[:space:]]*password[[:space:]]+(required|requisite|sufficient|\[[^]]*\])[[:space:]]+[^[:space:]]*pam_(pwhistory|unix)[.]so'
     local arg='[[:space:]]remember=([0-9]+)[[:space:]]'
-    [[ -f "$file" && -r "$file" ]] && lines="$(sed 's/#.*//' "$file" 2>/dev/null)" || { echo unknown; return 0; }
+    [[ -f "$file" && -r "$file" ]] && lines="$(command_ran "sed s/#.*// $file"; sed 's/#.*//' "$file" 2>/dev/null)" || { echo unknown; return 0; }
     while IFS= read -r line; do
         [[ "$line" =~ $re ]] || continue
         value="" by_default=""
@@ -44,7 +45,7 @@ password_remember_state() {
         elif [[ "$line" == *pam_pwhistory.so* && "$line " != *[[:space:]]conf=* && "$line " != *[[:space:]]remember=* ]]; then
             # 인자와 설정 파일에 remember가 없으면 모듈 기본값 10이 적용된다.
             if [[ -f "$conf" && -r "$conf" ]]; then
-                value="$(awk '{ sub(/#.*/, ""); gsub(/[[:space:]]/, "") } /^remember/ { seen=1; v="" } /^remember=[0-9]+$/ { sub(/^remember=/, ""); v=$0 } END { print seen ? v : "default" }' "$conf" 2>/dev/null)" || value=""
+                value="$(command_ran "awk { sub(/#.*/, \"\"); gsub(/[[:space:]]/, \"\") } /^remember/ { seen=1; v=\"\" } /^remember=[0-9]+\$/ { sub(/^remember=/, \"\"); v=\$0 } END { print seen ? v : \"default\" } $conf"; awk '{ sub(/#.*/, ""); gsub(/[[:space:]]/, "") } /^remember/ { seen=1; v="" } /^remember=[0-9]+$/ { sub(/^remember=/, ""); v=$0 } END { print seen ? v : "default" }' "$conf" 2>/dev/null)" || value=""
             elif [[ ! -e "$conf" && ! -L "$conf" ]] && [[ ! -d "${conf%/*}" || -x "${conf%/*}" ]]; then
                 value=default
             fi
@@ -97,12 +98,12 @@ diagnose() {
 
     # 1. 실제 데이터 추출 (RedHat 기준)
     local pw_file="/etc/security/pwquality.conf"
-    local minlen=$(awk -F= '{ sub(/#.*/, "") } $1 ~ /^[[:space:]]*minlen[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$pw_file" 2>/dev/null || echo "미설정")
-    local lcredit=$(awk -F= '{ sub(/#.*/, "") } $1 ~ /^[[:space:]]*lcredit[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$pw_file" 2>/dev/null || echo "미설정")
+    local minlen=$(command_ran "awk -F= { sub(/#.*/, \"\") } \$1 ~ /^[[:space:]]*minlen[[:space:]]*\$/ { gsub(/[[:space:]]/, \"\", \$2); v=\$2 } END { print v } $pw_file"; awk -F= '{ sub(/#.*/, "") } $1 ~ /^[[:space:]]*minlen[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$pw_file" 2>/dev/null || echo "미설정")
+    local lcredit=$(command_ran "awk -F= { sub(/#.*/, \"\") } \$1 ~ /^[[:space:]]*lcredit[[:space:]]*\$/ { gsub(/[[:space:]]/, \"\", \$2); v=\$2 } END { print v } $pw_file"; awk -F= '{ sub(/#.*/, "") } $1 ~ /^[[:space:]]*lcredit[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$pw_file" 2>/dev/null || echo "미설정")
 
     # 2. 판정 로직 (예시: 최소 8자 미달 시 취약)
     local credit_count
-    credit_count=$(awk '
+    credit_count=$(command_ran "awk $pw_file"; awk '
         /^[[:space:]]*[dulo]credit[[:space:]]*=/ {
             key = $0; sub(/=.*/, "", key); gsub(/[[:space:]]/, "", key)
             value = $0; sub(/^[^=]*=/, "", value); gsub(/[[:space:]]/, "", value)
@@ -130,7 +131,7 @@ diagnose() {
 
     # PAM 모듈 인자는 pwquality.conf보다 우선한다. 판단 요소가 모두 확인될 때만 판정을 바꾼다.
     local pam_line="" pam_target=/etc/pam.d/system-auth
-    pam_line=$(sed 's/#.*//' "$pam_target" 2>/dev/null | grep -E '^[[:space:]]*password[[:space:]]+(required|requisite)[[:space:]].*pam_pwquality[.]so' | head -n 1) || pam_line=""
+    pam_line=$(command_ran "sed s/#.*// $pam_target"; sed 's/#.*//' "$pam_target" 2>/dev/null | grep -E '^[[:space:]]*password[[:space:]]+(required|requisite)[[:space:]].*pam_pwquality[.]so' | head -n 1) || pam_line=""
     if [[ -n "$pam_line" && -r "$pw_file" ]]; then
         local key value bad=0 missing=0
         for key in minlen dcredit ucredit lcredit ocredit; do
@@ -138,7 +139,7 @@ diagnose() {
             if [[ "$pam_line " =~ [[:space:]]$key=(-?[0-9]+)[[:space:]] ]]; then
                 value="${BASH_REMATCH[1]}"
             else
-                value=$(awk -F= -v key="$key" '{ sub(/#.*/, "") } { k=$1; gsub(/[[:space:]]/, "", k) } k == key { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$pw_file" 2>/dev/null) || value=""
+                value=$(command_ran "awk -F= -v key=$key { sub(/#.*/, \"\") } { k=\$1; gsub(/[[:space:]]/, \"\", k) } k == key { gsub(/[[:space:]]/, \"\", \$2); v=\$2 } END { print v } $pw_file"; awk -F= -v key="$key" '{ sub(/#.*/, "") } { k=$1; gsub(/[[:space:]]/, "", k) } k == key { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$pw_file" 2>/dev/null) || value=""
             fi
             if [[ ! "$value" =~ ^-?[0-9]+$ ]]; then
                 missing=$((missing + 1))
@@ -150,11 +151,11 @@ diagnose() {
         done
         local age_state="unknown" account_bad=""
         if [[ -r /etc/login.defs ]]; then
-            age_state=$(awk '$1 == "PASS_MAX_DAYS" { max=$2 } $1 == "PASS_MIN_DAYS" { min=$2 }
+            age_state=$(command_ran "awk /etc/login.defs"; awk '$1 == "PASS_MAX_DAYS" { max=$2 } $1 == "PASS_MIN_DAYS" { min=$2 }
                 END { print (max ~ /^[0-9]+$/ && max >= 1 && max <= 90 && min ~ /^[0-9]+$/ && min >= 1) ? "ok" : "bad" }' /etc/login.defs 2>/dev/null) || age_state="unknown"
         fi
         if [[ -r /etc/passwd && -r /etc/shadow ]]; then
-            account_bad=$(awk -F: '
+            account_bad=$(command_ran "awk /etc/passwd"; awk -F: '
                 FNR == NR { shell[$1] = $7; next }
                 ($1 in shell) && shell[$1] !~ /(^|\/)(false|nologin)$/ && $2 != "" && $2 !~ /^[!*]/ {
                     if ($4 !~ /^[0-9]+$/ || $5 !~ /^[0-9]+$/ || $4 < 1 || $5 > 90 || $5 < $4) n++
@@ -167,7 +168,7 @@ diagnose() {
         # password-auth가 있으면 같은 PAM 인자 기준을 적용한다.
         local auth_line="" auth_file=/etc/pam.d/password-auth auth_ok=true
         if [[ -e "$auth_file" || -L "$auth_file" ]]; then
-            auth_line=$(sed 's/#.*//' "$auth_file" 2>/dev/null | grep -E '^[[:space:]]*password[[:space:]]+(required|requisite)[[:space:]].*pam_pwquality[.]so' | head -n 1) || auth_line=""
+            auth_line=$(command_ran "sed s/#.*// $auth_file"; sed 's/#.*//' "$auth_file" 2>/dev/null | grep -E '^[[:space:]]*password[[:space:]]+(required|requisite)[[:space:]].*pam_pwquality[.]so' | head -n 1) || auth_line=""
             [[ -r "$auth_file" && -n "$auth_line" ]] || auth_ok=false
             for key in minlen dcredit ucredit lcredit ocredit; do
                 if [[ "$auth_line " =~ [[:space:]]$key=(-?[0-9]+)[[:space:]] ]]; then
@@ -178,7 +179,7 @@ diagnose() {
                         (( value <= -1 )) || auth_ok=false
                     fi
                 else
-                    value=$(awk -F= -v key="$key" '{ sub(/#.*/, "") } { k=$1; gsub(/[[:space:]]/, "", k) } k == key { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$pw_file" 2>/dev/null) || value=""
+                    value=$(command_ran "awk -F= -v key=$key { sub(/#.*/, \"\") } { k=\$1; gsub(/[[:space:]]/, \"\", k) } k == key { gsub(/[[:space:]]/, \"\", \$2); v=\$2 } END { print v } $pw_file"; awk -F= -v key="$key" '{ sub(/#.*/, "") } { k=$1; gsub(/[[:space:]]/, "", k) } k == key { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$pw_file" 2>/dev/null) || value=""
                     if [[ ! "$value" =~ ^-?[0-9]+$ ]]; then
                         auth_ok=false
                     elif [[ "$key" == minlen ]]; then

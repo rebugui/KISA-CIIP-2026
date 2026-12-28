@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_nfs_access() {
@@ -45,7 +46,7 @@ audit_unix_nfs_access() {
     done
     if [[ -e "$config" || -L "$config" ]]; then
         if [[ -f "$config" ]] &&
-           result=$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$config" 2>/dev/null); then
+           result=$(command_ran "awk { sub(/#.*/, \"\") } /[^[:space:]]/ { n++ } END { print n+0 } $config"; awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$config" 2>/dev/null); then
             configured="$result"
         else
             unknown=$((unknown + 1))
@@ -55,20 +56,20 @@ audit_unix_nfs_access() {
     case "$platform" in
         AIX)
             command_executed="NFS 설정 파일 메타데이터 및 옵션 없는 exportfs 목록 조회"
-            if result=$(LC_ALL=C exportfs 2>/dev/null | awk 'NF { n++ } END { print n+0 }'); then
+            if result=$(command_ran "exportfs"; LC_ALL=C exportfs 2>/dev/null | awk 'NF { n++ } END { print n+0 }'); then
                 live="${result}건"
             fi
             ;;
         HP-UX)
             command_executed="NFS 설정 파일 메타데이터 및 xtab 공유 목록 조회"
             if [[ -f "$table" ]] &&
-               result=$(awk '!/^[[:space:]]*([#]|$)/ { n++ } END { print n+0 }' "$table" 2>/dev/null); then
+               result=$(command_ran "awk !/^[[:space:]]*([#]|\$)/ { n++ } END { print n+0 } $table"; awk '!/^[[:space:]]*([#]|$)/ { n++ } END { print n+0 }' "$table" 2>/dev/null); then
                 live="${result}건"
             fi
             ;;
         Solaris)
             command_executed="dfstab·sharetab 메타데이터 및 share -F nfs 목록 조회"
-            if result=$(LC_ALL=C share -F nfs 2>/dev/null | awk 'NF { n++ } END { print n+0 }'); then
+            if result=$(command_ran "share -F nfs"; LC_ALL=C share -F nfs 2>/dev/null | awk 'NF { n++ } END { print n+0 }'); then
                 live="${result}건"
             fi
             ;;

@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_unix_startup_permissions() {
     local exec_end="$1"
@@ -43,6 +44,7 @@ audit_unix_startup_permissions() {
     done
     (( ${#roots[@]} > 0 )) && [[ -x "$BASH" ]] || return 0
 
+    command_ran "find ${roots[*]} -xdev (-type f -o -type d -o -type l; 항목별 ls $ls_flags)"
     counts="$(find "${roots[@]}" -xdev \( -type f -o -type d -o -type l \) \
         \( -exec "$BASH" -c '
             ls_flags=$1

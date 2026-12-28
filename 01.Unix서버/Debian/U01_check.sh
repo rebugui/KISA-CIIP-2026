@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/bounded_check.sh"
 source "${SCRIPT_DIR}/lib/linux_sshd_scope.sh"
 
@@ -61,11 +62,12 @@ diagnose() {
 
     # 1. systemctl 시도 (systemd 환경)
     if command -v systemctl >/dev/null 2>&1 && systemctl --version >/dev/null 2>&1; then
+        command_ran "systemctl is-active ssh.service sshd.service"
         if systemctl is-active --quiet ssh.service sshd.service 2>/dev/null; then
             ssh_active=true
             ssh_checked=true
             ssh_service_output="[SSH Service] systemd SSH 서비스 활성${newline}"
-        elif systemctl is-active --quiet ssh.socket sshd.socket 2>/dev/null; then
+        elif { command_ran "systemctl is-active ssh.socket sshd.socket"; systemctl is-active --quiet ssh.socket sshd.socket 2>/dev/null; }; then
             ssh_active=true
             ssh_checked=true
             ssh_service_output="[SSH Socket] systemd SSH 수신 소켓 활성${newline}${newline}"
@@ -87,6 +89,7 @@ diagnose() {
     # 1. systemctl 시도 (systemd 환경)
     if command -v systemctl >/dev/null 2>&1 && systemctl --version >/dev/null 2>&1; then
         local telnet_status_output=""
+        command_ran "systemctl is-active telnetd"
         if systemctl is-active --quiet telnetd 2>/dev/null; then
             telnet_active=true
             telnet_checked=true
@@ -114,14 +117,15 @@ diagnose() {
     local process_file process_name process_state process_seen=false process_unknown=false dispatcher=false
     local proc_scope="현재 PID 네임스페이스" socket_note="" uncertain=false
     if [[ $EUID != 0 ]] && { [[ ! -r /proc/mounts ]] ||
-        awk '$2=="/proc" && $4 ~ /(^|,)hidepid=([12]|4|noaccess|invisible|ptraceable)(,|$)/ {hidden=1} END {exit !hidden}' /proc/mounts; }; then
+        { command_ran "awk (hidepid) /proc/mounts"; true; } && awk '$2=="/proc" && $4 ~ /(^|,)hidepid=([12]|4|noaccess|invisible|ptraceable)(,|$)/ {hidden=1} END {exit !hidden}' /proc/mounts; }; then
         process_unknown=true
     fi
     if command -v systemctl >/dev/null &&
-        systemctl is-active --quiet telnet.socket telnetd.socket 2>/dev/null; then
+        { command_ran "systemctl is-active telnet.socket telnetd.socket"; systemctl is-active --quiet telnet.socket telnetd.socket 2>/dev/null; }; then
         dispatcher=true
     fi
     local -a ssh_processes=()
+    command_ran "/proc/[0-9]*/comm 읽기"
     for process_file in /proc/[0-9]*/comm; do
         if ! { IFS= read -r process_name < "$process_file"; } 2>/dev/null; then
             [[ ! -d "${process_file%/comm}" ]] || process_unknown=true
@@ -133,7 +137,7 @@ diagnose() {
             *) continue ;;
         esac
         # A zombie retains its comm but cannot serve requests.
-        if ! process_state="$(awk '$1=="State:" {print $2}' "${process_file%/comm}/status" 2>/dev/null)" ||
+        if ! process_state="$(command_ran "awk \$1==\"State:\" {print \$2} ${process_file%/comm}/status"; awk '$1=="State:" {print $2}' "${process_file%/comm}/status" 2>/dev/null)" ||
             [[ -z "$process_state" ]]; then
             [[ ! -d "${process_file%/comm}" ]] || process_unknown=true
             continue
@@ -151,7 +155,7 @@ diagnose() {
     if [[ -e /proc/net/tcp6 || -d /proc/sys/net/ipv6 ]]; then
         socket_tables+=(/proc/net/tcp6)
     fi
-    if ports="$(LC_ALL=C awk '
+    if ports="$(command_ran "awk ${socket_tables[*]}"; LC_ALL=C awk '
         FNR==1 {if ($2!="local_address" || $4!="st") exit 1; tables++; next}
         $4=="0A" {
             split($2, a, ":")
@@ -245,7 +249,7 @@ diagnose() {
             telnet_manual=true
             telnet_details="[Telnet] /etc/securetty 읽기 불가 (확인 필요)"
         elif [ -f "$securetty_file" ]; then
-            securetty_output=$(grep -E "^[\s]*pts" "$securetty_file" 2>/dev/null || echo "")
+            securetty_output=$(command_ran "grep -E ^[\s]*pts $securetty_file"; grep -E "^[\s]*pts" "$securetty_file" 2>/dev/null || echo "")
             if [ -n "$securetty_output" ]; then
                 telnet_secure=false
                 telnet_details="[Telnet] /etc/securetty에 pts 설정 존재 (취약)"
@@ -268,7 +272,7 @@ diagnose() {
             telnet_manual=true
             telnet_details="${telnet_details}, [PAM] /etc/pam.d/login 읽기 불가"
         elif [ -f "$pam_login_file" ]; then
-            pam_login_output=$(grep -E "^[[:space:]]*auth[[:space:]]+(required|requisite)[[:space:]].*pam_securetty.so" "$pam_login_file" 2>/dev/null || echo "")
+            pam_login_output=$(command_ran "grep -E ^[[:space:]]*auth[[:space:]]+(required|requisite)[[:space:]].*pam_securetty.so $pam_login_file"; grep -E "^[[:space:]]*auth[[:space:]]+(required|requisite)[[:space:]].*pam_securetty.so" "$pam_login_file" 2>/dev/null || echo "")
             if [ -n "$pam_login_output" ]; then
                 # pam_securetty.so가 설정되어 있으면 /etc/securetty가 있어야 함
                 telnet_details="${telnet_details}, [PAM] pam_securetty.so 설정됨"

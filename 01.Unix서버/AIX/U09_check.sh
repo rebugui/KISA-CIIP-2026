@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-09"
 ITEM_NAME="계정이 존재하지 않는 GID 금지"
@@ -56,12 +57,14 @@ diagnose() {
     if [ ! -r /etc/passwd ] || [ ! -r /etc/group ]; then
         read_failed=true
     fi
-    used_gids=$(cut -d: -f4 /etc/passwd 2>/dev/null | sort -u || true)
+    used_gids=$(command_ran "cut -d: -f4 /etc/passwd"; cut -d: -f4 /etc/passwd 2>/dev/null | sort -u || true)
     local account_names
-    account_names=$(cut -d: -f1 /etc/passwd 2>/dev/null || true)
+    account_names=$(command_ran "cut -d: -f1 /etc/passwd"; cut -d: -f1 /etc/passwd 2>/dev/null || true)
 
     # 2. Check each group in /etc/group
     if [ "$read_failed" = false ]; then
+        command_ran "파일 읽기: /etc/group"
+        command_ran "파일 읽기: /etc/group"
         while IFS=: read -r group_name group_pass group_gid group_members || [[ -n "$group_name" ]]; do
             case "$group_name" in ''|\#*|+*|-*) continue ;; esac
 
@@ -89,6 +92,7 @@ diagnose() {
                 ((orphan_count++)) || true
             fi
         done < /etc/group
+        command_ran "파일 읽기: /etc/group"
     fi
 
     if [ "$read_failed" = true ]; then

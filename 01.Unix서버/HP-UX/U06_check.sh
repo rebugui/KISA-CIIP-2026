@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-06"
@@ -58,8 +59,10 @@ diagnose() {
     local review_group=""
 
     # 1. Wheel Group Check
+    command_ran "grep -q ^wheel: /etc/group"
+    command_ran "grep -q ^wheel: /etc/group"
     if grep -q "^wheel:" /etc/group; then
-        wheel_group_output="[Group: wheel]${newline}$(grep "^wheel:" /etc/group)"
+        wheel_group_output="[Group: wheel]${newline}$(command_ran "grep ^wheel: /etc/group"; grep "^wheel:" /etc/group)"
         details="wheel 그룹 존재함"
     else
         wheel_group_output="[Group: wheel]${newline}Group not found"
@@ -70,7 +73,7 @@ diagnose() {
     # Check if others permission is 0 (e.g., -rwsr-x---)
     
     if [ -f "$su_bin" ]; then
-        local su_ls=$(ls -ld "$su_bin")
+        local su_ls=$(command_ran "ls -ld $su_bin"; ls -ld "$su_bin")
         su_perm_output="[File: $su_bin]${newline}${su_ls}"
 
         # Parse permissions from ls -ld output (e.g. -rwsr-x---)
@@ -124,7 +127,7 @@ diagnose() {
     # 확장 ACL은 기본 권한 문자만으로 유효 권한을 알 수 없다.
     if [ "$diagnosis_result" = GOOD ]; then
         local acl_listing=""
-        if ! acl_listing=$(LC_ALL=C ls -ld "$su_bin" 2>/dev/null) || [ "${acl_listing:10:1}" = + ]; then
+        if ! acl_listing=$(command_ran "ls -ld $su_bin"; LC_ALL=C ls -ld "$su_bin" 2>/dev/null) || [ "${acl_listing:10:1}" = + ]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="su 실행 파일의 확장 ACL 표시가 있거나 확인하지 못했습니다. ACL의 실행 권한을 확인하세요."

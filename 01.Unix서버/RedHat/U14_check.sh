@@ -21,6 +21,7 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-14"
 ITEM_NAME="root 홈, 패스 디렉터리 권한 및 패스 설정"
@@ -41,6 +42,7 @@ diagnose() {
     local command_executed="echo \$PATH"
 
     # 1. 실제 데이터 추출
+    command_ran "환경 변수 PATH 확인 (CIIP_U14_SESSION_PATH 지정 시 그 값)"
     local current_path="$U14_SESSION_PATH"
 
     # 2. 판정 로직: 맨 앞(.) 또는 중간(:.:) 확인

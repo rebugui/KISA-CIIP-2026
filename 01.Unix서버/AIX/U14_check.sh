@@ -21,6 +21,7 @@ U14_SESSION_PATH="${CIIP_U14_SESSION_PATH-${PATH-}}"
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-14"
 ITEM_NAME="root 홈, 패스 디렉터리 권한 및 패스 설정"
@@ -62,13 +63,13 @@ diagnose() {
             inspection_summary="root PATH의 앞이나 중간에 현재 디렉터리 요소가 없습니다."
         fi
 
-        if [[ -d /root ]] && metadata=$(LC_ALL=C ls -ld /root 2>/dev/null); then
+        if [[ -d /root ]] && metadata=$(command_ran "ls -ld /root"; LC_ALL=C ls -ld /root 2>/dev/null); then
             command_result+=" | 참고: ${metadata}"
         fi
         IFS=: read -r -a path_entries <<< "${root_path}:sentinel"
         for path_dir in "${path_entries[@]}"; do
             if [[ "$path_dir" == /* && -d "$path_dir" ]] &&
-               metadata=$(LC_ALL=C ls -ldL "$path_dir" 2>/dev/null) &&
+               metadata=$(command_ran "ls -ldL $path_dir"; LC_ALL=C ls -ldL "$path_dir" 2>/dev/null) &&
                [[ "${metadata:8:1}" == w ]]; then
                 command_result+=" | 참고: 기타 사용자 쓰기 가능 ${path_dir} (${metadata%% *})"
             fi
@@ -78,14 +79,14 @@ diagnose() {
     # 세션 PATH 외에 root 로그인 환경설정 파일의 PATH 대입도 확인한다.
     if [[ "$diagnosis_result" != VULNERABLE ]]; then
         local root_row="" root_home="/" root_shell="" startup_file found="" bad_files="" unread=""
-        root_row=$(awk -F: '$1 == "root" { print $6 ":" $7; exit }' /etc/passwd 2>/dev/null || true)
+        root_row=$(command_ran "awk -F: \$1 == \"root\" { print \$6 \":\" \$7; exit } /etc/passwd"; awk -F: '$1 == "root" { print $6 ":" $7; exit }' /etc/passwd 2>/dev/null || true)
         [[ -z "$root_row" ]] || { root_home="${root_row%%:*}"; root_shell="${root_row#*:}"; }
         root_home="${root_home%/}"
         local startup_files=(/etc/profile /etc/environment "${root_home}/.profile" "${root_home}/.kshrc" "${root_home}/.bash_profile" "${root_home}/.bashrc")
         [[ "$root_shell" != *csh ]] || startup_files+=(/etc/csh.cshrc /etc/csh.login /etc/.login "${root_home}/.cshrc" "${root_home}/.login")
         for startup_file in "${startup_files[@]}"; do
             [[ -e "$startup_file" ]] || continue
-            if [[ ! -r "$startup_file" ]] || ! found=$(awk '
+            if [[ ! -r "$startup_file" ]] || ! found=$(command_ran "awk $startup_file"; awk '
                 { sub(/(^|[[:space:]])#.*/, "") }
                 {
                     count=split($0, part, ";")

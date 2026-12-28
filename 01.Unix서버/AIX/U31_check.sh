@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 audit_unix_home_permissions() {
@@ -41,7 +42,7 @@ audit_unix_home_permissions() {
                 Solaris:nobody:60001|Solaris:noaccess:60002|Solaris:nobody4:65534) continue ;;
             esac
             if [[ "$home" != /* || ! -d "$home" ]] ||
-               ! listing=$(LC_ALL=C ls -eldnL "$home" 2>/dev/null); then
+               ! listing=$(command_ran "ls -eldnL $home"; LC_ALL=C ls -eldnL "$home" 2>/dev/null); then
                 unknown=$((unknown + 1))
                 continue
             fi

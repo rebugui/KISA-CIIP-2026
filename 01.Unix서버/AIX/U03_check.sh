@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 
 
@@ -81,12 +82,12 @@ diagnose() {
         # AIX에서 loginretries는 기본값과 사용자별 설정으로 구분됨
 
         # 원본 grep 출력 캡처
-        raw_output=$(grep -E "^default:|^loginretries" "$user_file" 2>/dev/null || echo "")
+        raw_output=$(command_ran "grep -E ^default:|^loginretries $user_file"; grep -E "^default:|^loginretries" "$user_file" 2>/dev/null || echo "")
 
         # 기본(default) 설정 확인
         # 구획별 loginretries 값을 읽는다. 출력: default값 | 최댓값·0 위반 여부
         local parsed="" read_ok=true
-        parsed=$(awk '
+        parsed=$(command_ran "awk $user_file"; awk '
             /^[[:space:]]*([*#]|$)/ { next }
             /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
             /^[[:space:]]*loginretries[[:space:]]*=/ {
@@ -102,7 +103,7 @@ diagnose() {
         if [ -z "$default_loginretries" ]; then
             default_present=false
             # AIX 시스템 기본값 확인 (lsuser 명령)
-            lsuser_output=$(lsuser -a loginretries root 2>/dev/null || echo "")
+            lsuser_output=$(command_ran "lsuser -a loginretries root"; lsuser -a loginretries root 2>/dev/null || echo "")
             default_loginretries=$(echo "$lsuser_output" | awk -F= '{print $2}' || echo "3")
         fi
 
@@ -123,7 +124,7 @@ diagnose() {
         fi
 
         # 사용자별 설정 확인 (예외 사항 체크)
-        local user_sections=$(grep -n "^[a-z_]*:" "$user_file" 2>/dev/null | grep -v "^default:" || echo "")
+        local user_sections=$(command_ran "grep -n ^[a-z_]*: $user_file"; grep -n "^[a-z_]*:" "$user_file" 2>/dev/null | grep -v "^default:" || echo "")
 
         if [ -n "$bad_stanzas" ]; then
             is_secure=false

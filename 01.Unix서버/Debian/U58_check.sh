@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-58"
 ITEM_NAME="불필요한 SNMP 서비스 구동 점검"
@@ -50,12 +51,14 @@ diagnose() {
 
     if command -v systemctl >/dev/null 2>&1; then
         for unit in "${units[@]}"; do
+            command_ran "systemctl is-active $unit"
             if systemctl is-active --quiet "$unit" 2>/dev/null; then
                 command_result="${command_result:+$command_result, }$unit: active"
             fi
         done
     fi
 
+    command_ran "/proc/[0-9]*/stat 읽기"
     for proc_stat in /proc/[0-9]*/stat; do
         if ! { IFS= read -r proc_line < "$proc_stat"; } 2>/dev/null; then
             continue
@@ -95,12 +98,12 @@ diagnose() {
     # 이름이 다른 SNMP 에이전트는 UDP 161 수신으로 확인한다.
     if [[ "$diagnosis_result" == GOOD ]]; then
         local udp_list udp_ports="" udp_file
-        if udp_list="$(ss -H -uln 2>/dev/null)"; then
+        if udp_list="$(command_ran "ss -H -uln"; ss -H -uln 2>/dev/null)"; then
             udp_ports="$(awk '$4 ~ /:161$/ { n++ } END { print n+0 }' <<< "$udp_list")"
         elif [[ -r /proc/net/udp ]]; then
             local udp_tables=(/proc/net/udp)
             [[ ! -r /proc/net/udp6 ]] || udp_tables+=(/proc/net/udp6)
-            udp_ports="$(awk 'FNR > 1 && toupper($2) ~ /:00A1$/ { n++ } END { print n+0 }' "${udp_tables[@]}" 2>/dev/null)" || udp_ports=""
+            udp_ports="$(command_ran "awk FNR > 1 && toupper(\$2) ~ /:00A1\$/ { n++ } END { print n+0 } ${udp_tables[*]}"; awk 'FNR > 1 && toupper($2) ~ /:00A1$/ { n++ } END { print n+0 }' "${udp_tables[@]}" 2>/dev/null)" || udp_ports=""
         fi
         command_executed+="; ss -H -uln (UDP 161)"
         if [[ "$udp_ports" != 0 ]]; then

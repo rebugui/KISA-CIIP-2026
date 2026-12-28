@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-43"
 ITEM_NAME="NIS, NIS +점검"
@@ -46,15 +47,18 @@ diagnose() {
     local state_rc=0 state_unknown=0
     for svc in ypbind.service ypserv.service yppasswdd.service ypxfrd.service; do
         state_rc=0
+        command_ran "systemctl is-active $svc"
         systemctl is-active --quiet "$svc" 2>/dev/null || state_rc=$?
         case "$state_rc" in
             0) active=1 ;;
             3|4|127) ;;
             *) if [[ ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then state_unknown=1; fi ;;
         esac
+        command_ran "systemctl is-enabled $svc"
         if systemctl is-enabled --quiet "$svc" 2>/dev/null; then enabled=1; fi
     done
     if [[ -r /proc/self/comm ]]; then
+        command_ran "/proc/[0-9]*/comm 읽기"
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null; then
                 case "$process_name" in
@@ -64,14 +68,14 @@ diagnose() {
             fi
         done
     fi
-    nss="$(awk '
+    nss="$(command_ran "awk /etc/nsswitch.conf"; awk '
         { sub(/#.*/, ""); if ($1 == "netgroup:") next; sub(/^[^:]*:/, "") }
         { for (i=1; i<=NF; i++) if ($i == "nis") sources++ }
         END { print sources+0 }
     ' /etc/nsswitch.conf 2>/dev/null)" || nss=""
     if [[ -e /etc/yp.conf || -L /etc/yp.conf ]]; then
         if [[ -f /etc/yp.conf ]]; then
-            yp_config="$(awk '{ sub(/#.*/, "") } NF { n++ } END { print n+0 }' /etc/yp.conf 2>/dev/null)" || yp_config=""
+            yp_config="$(command_ran "awk { sub(/#.*/, \"\") } NF { n++ } END { print n+0 } /etc/yp.conf"; awk '{ sub(/#.*/, "") } NF { n++ } END { print n+0 }' /etc/yp.conf 2>/dev/null)" || yp_config=""
         else
             yp_config=""
         fi

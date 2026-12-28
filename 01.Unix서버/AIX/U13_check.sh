@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-13"
 ITEM_NAME="안전한 비밀번호 암호화 알고리즘 사용"
@@ -58,11 +59,11 @@ diagnose() {
     # 1) /etc/security/user 확인 (AIX 사용자 보안 설정)
     if [ -f /etc/security/user ]; then
         # password_algorithm 확인 (AIX 6.1+)
-        pwd_algorithm=$(grep "^password_algorithm" /etc/security/user 2>/dev/null | grep -v "^#" | head -1 | awk '{print $3}' || true)
+        pwd_algorithm=$(command_ran "grep ^password_algorithm /etc/security/user"; grep "^password_algorithm" /etc/security/user 2>/dev/null | grep -v "^#" | head -1 | awk '{print $3}' || true)
 
         # 기본값 확인 (default 스탠자에서)
         if [ -z "$pwd_algorithm" ]; then
-            pwd_algorithm=$(awk '/^[^ \t:]+:/ { d=($1 == "default:"); next } d && $1 == "password_algorithm" && $2 == "=" { print $3; exit }' /etc/security/user 2>/dev/null || true)
+            pwd_algorithm=$(command_ran "awk /^[^ \\t:]+:/ { d=(\$1 == \"default:\"); next } d && \$1 == \"password_algorithm\" && \$2 == \"=\" { print \$3; exit } /etc/security/user"; awk '/^[^ \t:]+:/ { d=($1 == "default:"); next } d && $1 == "password_algorithm" && $2 == "=" { print $3; exit }' /etc/security/user 2>/dev/null || true)
         fi
 
         if [ -n "$pwd_algorithm" ]; then
@@ -89,7 +90,7 @@ diagnose() {
     # 실제 해시 값이 어떤 알고리즘인지 확인
     if [ -f /etc/security/passwd ]; then
         # root 계정의 암호 해시 확인
-        local root_hash=$(awk '/^[^ \t:]+:/ { r=($1 == "root:"); next } r && $1 == "password" && $2 == "=" { print $3; exit }' /etc/security/passwd 2>/dev/null | head -1 || true)
+        local root_hash=$(command_ran "awk /^[^ \\t:]+:/ { r=(\$1 == \"root:\"); next } r && \$1 == \"password\" && \$2 == \"=\" { print \$3; exit } /etc/security/passwd"; awk '/^[^ \t:]+:/ { r=($1 == "root:"); next } r && $1 == "password" && $2 == "=" { print $3; exit }' /etc/security/passwd 2>/dev/null | head -1 || true)
         if [ -n "$root_hash" ]; then
             # AIX 해시 형식: {SSHA512}..., {SSHA256}...
             if echo "$root_hash" | grep -qiE '^\{SSHA(512|256)\}'; then
@@ -126,8 +127,8 @@ diagnose() {
         status="취약"
         if [ -z "$details" ]; then
             inspection_summary="비밀번호 암호화 알고리즘 미설정 또는 약한 알고리즘 사용"
-            local grep_raw=$(grep 'password_algorithm' /etc/security/user 2>/dev/null || echo "password_algorithm not found")
-            local lsuser_raw=$(lsuser -a registry root 2>/dev/null || echo "lsuser failed")
+            local grep_raw=$(command_ran "grep password_algorithm /etc/security/user"; grep 'password_algorithm' /etc/security/user 2>/dev/null || echo "password_algorithm not found")
+            local lsuser_raw=$(command_ran "lsuser -a registry root"; lsuser -a registry root 2>/dev/null || echo "lsuser failed")
             command_result="[Command: grep 'password_algorithm' /etc/security/user]${newline}${grep_raw}${newline}${newline}[Command: lsuser -a registry root]${newline}${lsuser_raw}"
         else
             inspection_summary="비밀번호 암호화 알고리즘 부적절 (${details})"
@@ -144,7 +145,7 @@ diagnose() {
 
     local weak_accounts=""
     if [ -r /etc/security/passwd ]; then
-        weak_accounts=$(awk '
+        weak_accounts=$(command_ran "awk /etc/security/passwd"; awk '
             /^[^[:space:]:]+:/ { user=$1; sub(/:.*/, "", user); next }
             $1 == "password" && $2 == "=" {
                 if ($3 ~ /^[{]smd5[}]/ || (length($3) == 13 && $3 ~ /^[.\/0-9A-Za-z]+$/)) printf "%s ", user
@@ -167,7 +168,7 @@ diagnose() {
     # AIX가 새 비밀번호에 실제로 쓰는 알고리즘은 /etc/security/login.cfg usw 구획의 pwd_algorithm이다.
     if [ -e /etc/security/login.cfg ] && [ -z "$weak_accounts" ]; then
         local usw_algorithm=""
-        if [ ! -r /etc/security/login.cfg ] || ! usw_algorithm=$(awk '
+        if [ ! -r /etc/security/login.cfg ] || ! usw_algorithm=$(command_ran "awk /etc/security/login.cfg"; awk '
             /^[^[:space:]:*]+:/ { usw=($1 == "usw:"); next }
             usw && $1 == "pwd_algorithm" && $2 == "=" { print tolower($3); exit }
         ' /etc/security/login.cfg 2>/dev/null); then

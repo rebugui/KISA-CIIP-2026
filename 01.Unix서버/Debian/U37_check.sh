@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_linux_root_file() {
     local file="$1" allowed="$2" allow_service_owners="${3:-false}"
@@ -29,12 +30,12 @@ audit_linux_root_file() {
     local metadata listing
     command_executed="stat -L -c '%u:%a:%U' ${file}"
     if [[ -f "$file" ]] &&
-       metadata="$(stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
+       metadata="$(command_ran "stat -Lc %u:%a:%U -- $file"; stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
        [[ "$metadata" =~ ^([0-9]+):([0-7]{1,4}):([^:]+)$ ]]; then
         local owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}"
         command_result="${file} 소유자 UID ${owner} (${name}), 권한 ${mode}"
         if { [[ "$owner" == 0 ]] || [[ "$allow_service_owners" == true && "$name" =~ ^(bin|sys)$ ]]; } && (( (8#$mode & ~(8#$allowed)) == 0 )); then
-            if ! listing="$(LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
+            if ! listing="$(command_ran "ls -ldL -- $file"; LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
                 [[ "${listing:10:1}" != " " && "${listing:10:1}" != "." ]]; then
                 command_result+=" / 확장 ACL 또는 권한 표시 확인 필요"
                 inspection_summary="${file}의 유효 접근 권한을 확인하세요."
@@ -108,7 +109,7 @@ diagnose() {
             case "$spool" in */at|*/atjobs) mode=0700 ;; *) mode=0640 ;; esac
             # 작업 목록은 해당 사용자가 소유하는 것이 정상이므로 권한만 본다.
             local job_mode=""
-            if job_mode="$(stat -Lc '%a' -- "$file" 2>/dev/null)" && [[ "$job_mode" =~ ^[0-7]{1,4}$ ]]; then
+            if job_mode="$(command_ran "stat -Lc %a -- $file"; stat -Lc '%a' -- "$file" 2>/dev/null)" && [[ "$job_mode" =~ ^[0-7]{1,4}$ ]]; then
                 checked=$((checked + 1))
                 (( (8#$job_mode & ~(8#$mode)) == 0 )) || violations=$((violations + 1))
                 evidence+="$file 권한 $job_mode"$'\n'

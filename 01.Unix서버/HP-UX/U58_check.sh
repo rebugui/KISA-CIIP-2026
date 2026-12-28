@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_snmp_service() {
@@ -33,7 +34,7 @@ audit_unix_snmp_service() {
     command_executed="SNMP 데몬·운영체제 서비스 상태와 UDP 161/162 로컬 목록 조회"
 
     [[ "$platform" != HP-UX ]] || state_field=state
-    if result=$(LC_ALL=C UNIX95=1 ps -e -o "$state_field" -o comm 2>/dev/null | awk -v names="$names" '
+    if result=$(command_ran "ps -e -o $state_field -o comm"; LC_ALL=C UNIX95=1 ps -e -o "$state_field" -o comm 2>/dev/null | awk -v names="$names" '
         NR > 1 && $1 ~ /^[A-Za-z]$/ && NF >= 2 {
             seen++
             name=$2
@@ -56,7 +57,7 @@ audit_unix_snmp_service() {
 
     case "$platform" in
         AIX)
-            if result=$(LC_ALL=C lssrc -a 2>/dev/null | awk -v names="$names" '
+            if result=$(command_ran "lssrc -a"; LC_ALL=C lssrc -a 2>/dev/null | awk -v names="$names" '
                 $1 == "Subsystem" && $NF == "Status" { seen=1 }
                 $1 ~ ("^(" names ")$") {
                     if ($NF == "active") active++
@@ -91,7 +92,7 @@ audit_unix_snmp_service() {
             done
             ;;
         Solaris)
-            if result=$(LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
+            if result=$(command_ran "svcs -a -H -o state,fmri"; LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
                 $2 ~ /^svc:\// { seen++ }
                 $2 ~ /^svc:\/(application\/management|network)\/(sma|net-snmp|snmp|snmpd|snmpdx|snmptrapd)(:|$)/ {
                     if ($1 == "online" || $1 == "degraded") active++

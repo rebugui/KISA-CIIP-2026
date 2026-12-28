@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 source "${SCRIPT_DIR}/lib/bounded_check.sh"
 
@@ -44,13 +45,13 @@ diagnose() {
     
     local checkable_accounts=""
     if [ -f /etc/passwd ]; then
-        checkable_accounts=$(awk -F: '$3 >= 1000 && $7 !~ /nologin|false/ {print $1}' /etc/passwd 2>/dev/null || echo "")
+        checkable_accounts=$(command_ran "awk -F: \$3 >= 1000 && \$7 !~ /nologin|false/ {print \$1} /etc/passwd"; awk -F: '$3 >= 1000 && $7 !~ /nologin|false/ {print $1}' /etc/passwd 2>/dev/null || echo "")
     fi
     
     # AIX last는 GNU -s 상대일자를 지원하지 않는다. 보존된 기록의 한정 범위를 수집한다.
     local recent_login_accounts="" last_output="" last_state=missing last_counts="" last_records=0
     if command -v last >/dev/null 2>&1; then
-        if last_output=$(LC_ALL=C ciip_bounded_check 10 last -X -n 1000 2>/dev/null); then
+        if last_output=$(command_ran "ciip_bounded_check 10 last -X -n 1000"; LC_ALL=C ciip_bounded_check 10 last -X -n 1000 2>/dev/null); then
             last_counts=$(awk '
                 NF == 0 || $1 ~ /^(reboot|shutdown|wtmp|date)$/ || $1 ~ /\/wtmp$/ { next }
                 $1 == "USER" && $2 ~ /^(TTY|LINE)$/ { next }
@@ -135,7 +136,7 @@ diagnose() {
             [[ "$policy_input" == /* ]] || policy_input="./$policy_input"
         fi
         if [[ -f /etc/passwd && -r /etc/passwd ]] &&
-            counts=$(LC_ALL=C awk -F: '
+            counts=$(command_ran "awk $policy_input"; LC_ALL=C awk -F: '
                 FILENAME == ARGV[1] {
                     sub(/\r$/, "")
                     if ($0 == "") next

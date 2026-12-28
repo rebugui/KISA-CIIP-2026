@@ -58,7 +58,7 @@ audit_unix_log_permissions() {
                 shift
                 for entry do
                     printf "file\n"
-                    if listing=$(command_ran "ls $flags $entry"; LC_ALL=C ls "$flags" "$entry"); then
+                    if listing=$(LC_ALL=C ls "$flags" "$entry"); then
                         read -r mode _ <<< "$listing"
                         case "$mode" in
                             -????????? | -?????????- | -?????????.) ;;
@@ -78,7 +78,7 @@ audit_unix_log_permissions() {
                     for entry do
                         printf "link\n"
                         [[ "$platform" == Linux ]] || continue
-                        metadata=$(command_ran "stat -Lc %u:%f -- $entry"; LC_ALL=C stat -Lc "%u:%f" -- "$entry" 2>/dev/null) || continue
+                        metadata=$(LC_ALL=C stat -Lc "%u:%f" -- "$entry" 2>/dev/null) || continue
                         [[ "$metadata" =~ ^([0-9]+):([[:xdigit:]]{4})$ ]] || continue
                         owner=${BASH_REMATCH[1]}
                         mode=$((16#${BASH_REMATCH[2]}))

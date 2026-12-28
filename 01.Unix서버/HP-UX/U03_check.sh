@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-03"
 ITEM_NAME="계정 잠금 임계값 설정"
@@ -70,9 +71,10 @@ diagnose() {
     for pam_file in "${pam_auth_files[@]}"; do
         if [ -f "$pam_file" ]; then
             # HP-UX: pam_tally.so 또는 pam_unix.so with max_retries 확인
+            command_ran "grep -E pam_tally.so|max_retries $pam_file"
             if grep -E "pam_tally.so|max_retries" "$pam_file" 2>/dev/null | grep -v "^#" > /dev/null; then
                 matched_pam_file="$pam_file"
-                raw_pam_output=$(grep -E "pam_tally.so|max_retries" "$pam_file" 2>/dev/null | grep -v "^#" || echo "")
+                raw_pam_output=$(command_ran "grep -E pam_tally.so|max_retries $pam_file"; grep -E "pam_tally.so|max_retries" "$pam_file" 2>/dev/null | grep -v "^#" || echo "")
 
                 if echo "$raw_pam_output" | grep -q "pam_tally.so"; then
                     local deny=$(echo "$raw_pam_output" | grep "pam_tally.so" | grep -oE 'deny=[0-9]+' | cut -d= -f2 | head -1)
@@ -103,7 +105,7 @@ diagnose() {
 
     # HP-UX: /etc/default/security에서 PASSWORD_RETRIES 확인
     if [ -f "/etc/default/security" ]; then
-        raw_security_output=$(grep "^PASSWORD_RETRIES" /etc/default/security 2>/dev/null || echo "")
+        raw_security_output=$(command_ran "grep ^PASSWORD_RETRIES /etc/default/security"; grep "^PASSWORD_RETRIES" /etc/default/security 2>/dev/null || echo "")
         local password_retries=$(echo "$raw_security_output" | grep -oE '[0-9]+' | head -1)
 
         if [ -n "$password_retries" ]; then
@@ -125,7 +127,7 @@ diagnose() {
         local temp_output=""
         for pam_file in "${pam_auth_files[@]}"; do
             if [ -f "$pam_file" ]; then
-                local grep_result=$(grep -E "pam_tally.so|max_retries" "$pam_file" 2>/dev/null || echo "")
+                local grep_result=$(command_ran "grep -E pam_tally.so|max_retries $pam_file"; grep -E "pam_tally.so|max_retries" "$pam_file" 2>/dev/null || echo "")
                 if [ -n "$grep_result" ]; then
                     temp_output="${temp_output}[${pam_file}]${newline}${grep_result}${newline}"
                 fi
@@ -144,7 +146,7 @@ diagnose() {
     # 11.v3의 AUTH_MAXTRIES가 기준 밖이면 다른 값으로 양호를 내지 않는다.
     local auth_maxtries=""
     if [ -f /etc/default/security ]; then
-        auth_maxtries=$(awk -F= '/^[[:space:]]*AUTH_MAXTRIES[[:space:]]*=/ { v=$2; sub(/#.*/, "", v); gsub(/[[:space:]]/, "", v); last=v } END { print last }' /etc/default/security 2>/dev/null || true)
+        auth_maxtries=$(command_ran "awk -F= /^[[:space:]]*AUTH_MAXTRIES[[:space:]]*=/ { v=\$2; sub(/#.*/, \"\", v); gsub(/[[:space:]]/, \"\", v); last=v } END { print last } /etc/default/security"; awk -F= '/^[[:space:]]*AUTH_MAXTRIES[[:space:]]*=/ { v=$2; sub(/#.*/, "", v); gsub(/[[:space:]]/, "", v); last=v } END { print last }' /etc/default/security 2>/dev/null || true)
     fi
     if [[ "$auth_maxtries" =~ ^[0-9]+$ ]] && { [ "$auth_maxtries" -lt 1 ] || [ "$auth_maxtries" -gt 10 ]; }; then
         is_secure=false

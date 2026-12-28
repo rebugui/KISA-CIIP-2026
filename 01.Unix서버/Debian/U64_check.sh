@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-64"
 ITEM_NAME="주기적 보안 패치 및 벤더 권고 사항 적용"
@@ -45,7 +46,7 @@ diagnose() {
     local command_result kernel catalog counts indices=0 file periodic upgrade
     diagnosis_result="MANUAL"
 
-    kernel=$(uname -r 2>/dev/null)
+    kernel=$(command_ran "uname -r"; uname -r 2>/dev/null)
     command_result="실행 커널 ${kernel:-조회 불가}"
     for file in /var/lib/apt/lists/*_Packages*; do
         if [[ -s "$file" ]]; then
@@ -56,7 +57,7 @@ diagnose() {
 
     if (( indices == 0 )); then
         command_result+=$'\n'"업데이트 후보 확인 불가 (로컬 인덱스 없음)"
-    elif catalog=$(LC_ALL=C timeout 20 apt list --upgradable 2>/dev/null); then
+    elif catalog=$(command_ran "timeout 20 apt list --upgradable"; LC_ALL=C timeout 20 apt list --upgradable 2>/dev/null); then
         counts=$(awk '
             $1 ~ /\// && /\[upgradable from:/ {
                 count++
@@ -69,7 +70,7 @@ diagnose() {
         command_result+=$'\n'"업데이트 후보 조회 실패"
     fi
 
-    if periodic=$(timeout 10 apt-config shell update APT::Periodic::Update-Package-Lists \
+    if periodic=$(command_ran "timeout 10 apt-config shell update APT::Periodic::Update-Package-Lists unattended APT::Periodic::Unattended-Upgrade"; timeout 10 apt-config shell update APT::Periodic::Update-Package-Lists \
         unattended APT::Periodic::Unattended-Upgrade 2>/dev/null); then
         if [[ -n "$periodic" ]]; then
             command_result+=$'\n'"APT 주기 설정 조회됨 (정책과 실행 이력 별도 확인)"
@@ -80,7 +81,7 @@ diagnose() {
         command_result+=$'\n'"APT 주기 설정 조회 불가"
     fi
 
-    if [[ -f /var/log/dpkg.log ]] && upgrade=$(awk '
+    if [[ -f /var/log/dpkg.log ]] && upgrade=$(command_ran "awk /var/log/dpkg.log"; awk '
         $3 == "upgrade" && NF >= 6 && $5 != $6 &&
         $1 ~ /^[0-9-]+$/ && $2 ~ /^[0-9:]+$/ { last=$1 " " $2 }
         END { print last }

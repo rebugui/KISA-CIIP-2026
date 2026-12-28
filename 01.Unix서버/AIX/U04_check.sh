@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-04"
 ITEM_NAME="비밀번호 파일 보호"
@@ -74,6 +75,7 @@ diagnose() {
             esac
         fi
     done < "$passwd_file"
+    command_ran "파일 읽기: $passwd_file"
 
     # --- 명령어 실행 및 원본 출력 캡처 ---
     # 실제 ls -l 명령 실행 결과 캡처
@@ -113,7 +115,7 @@ diagnose() {
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="/etc/passwd 비밀번호 필드의 암호화 여부를 구분할 수 없는 계정: ${unknown_users%, }"
-        elif [ "$diagnosis_result" = VULNERABLE ] && grep '^[^:]*:[${]' "$passwd_file" >/dev/null 2>&1 && ! grep '^[^:]*:[x!]:' "$passwd_file" >/dev/null 2>&1; then
+        elif [ "$diagnosis_result" = VULNERABLE ] && { command_ran "grep (해시·x 필드) $passwd_file"; true; } && grep '^[^:]*:[${]' "$passwd_file" >/dev/null 2>&1 && ! grep '^[^:]*:[x!]:' "$passwd_file" >/dev/null 2>&1; then
             diagnosis_result="GOOD"
             status="양호"
             inspection_summary="/etc/passwd의 비밀번호가 암호화되어 저장됨"

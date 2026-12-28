@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_unix_hidden_home_entries() {
     local passwd_file="$1" uid_min="$2" platform="${3:-}"
@@ -31,6 +32,7 @@ audit_unix_hidden_home_entries() {
     command_executed="로컬 로그인 계정 홈에서 find -xdev로 숨김 항목 집계"
 
     if [[ -r "$passwd_file" ]]; then
+        command_ran "파일 읽기: $passwd_file"
         while IFS=: read -r user _ uid _ _ home shell || [[ -n "$user" ]]; do
             case "$user" in ''|\#*|+*|-*) continue ;; esac
             case "${shell##*/}" in false|nologin|null) continue ;; esac
@@ -65,6 +67,7 @@ audit_unix_hidden_home_entries() {
             seen_homes+=("$physical")
             searched=$((searched + 1))
 
+            command_ran "find $physical/. -xdev -name .* (-type f -o -type d -o -type l)"
             if ! output=$(set -o pipefail
                 find "$physical/." -xdev -name '.*' ! -name . \( -type f -o -type d -o -type l \) \
                     -exec /bin/sh -c '
@@ -93,6 +96,7 @@ audit_unix_hidden_home_entries() {
                 errors=$((errors + 1))
             fi
         done < "$passwd_file"
+        command_ran "파일 읽기: $passwd_file"
     else
         errors=$((errors + 1))
     fi

@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-03"
 ITEM_NAME="계정 잠금 임계값 설정"
@@ -36,6 +37,7 @@ GUIDELINE_REMEDIATION="계정 잠금 임계값을 10회 이하로 설정"
 
 # 진단 수행
 read_login_setting() {
+    command_ran "awk (로그인 설정) $1"
     LC_ALL=C awk -v setting="$2" '
         /^[[:blank:]]*#/ { next }
         index($0, "=") {
@@ -71,9 +73,9 @@ diagnose() {
     esac
     if [[ "$legacy" == false && -z "${CIIP_SOLARIS_LOGIN_DEFAULTS_FILE:-}${CIIP_SOLARIS_SECURITY_POLICY_FILE:-}" ]] &&
         command -v svcs >/dev/null 2>&1; then
-        state=$(svcs -H -o state "$service" 2>/dev/null || true)
+        state=$(command_ran "svcs -H -o state $service"; svcs -H -o state "$service" 2>/dev/null || true)
         if [[ "$state" == online ]]; then
-            stencil=$(svcprop -p config/etc_default_login/disabled "$service" 2>/dev/null || true)
+            stencil=$(command_ran "svcprop -p config/etc_default_login/disabled $service"; svcprop -p config/etc_default_login/disabled "$service" 2>/dev/null || true)
             case "$stencil" in
                 true|false) ;;
                 *) usable=false ;;
@@ -85,8 +87,8 @@ diagnose() {
 
     if [[ "$usable" == true && "$stencil" == false ]]; then
         source="SMF account-policy: login_policy/lock_after_retries, login_policy/retries"
-        if ! locking=$(svcprop -p login_policy/lock_after_retries "$service" 2>/dev/null) ||
-            ! retries=$(svcprop -p login_policy/retries "$service" 2>/dev/null); then
+        if ! locking=$(command_ran "svcprop -p login_policy/lock_after_retries $service"; svcprop -p login_policy/lock_after_retries "$service" 2>/dev/null) ||
+            ! retries=$(command_ran "svcprop -p login_policy/retries $service"; svcprop -p login_policy/retries "$service" 2>/dev/null); then
             usable=false
         fi
     elif [[ "$usable" == true ]]; then
@@ -117,7 +119,7 @@ diagnose() {
             status="양호"
             summary="로그인 실패 임계값이 10회 이하로 설정돼 있습니다."
         elif [[ -f "$user_attr" && -r "$user_attr" ]] &&
-            overrides=$(LC_ALL=C awk -F: '
+            overrides=$(command_ran "awk $user_attr"; LC_ALL=C awk -F: '
                 !/^[[:blank:]]*#/ && $5 ~ /(^|;)[[:blank:]]*(lock_after_retries|pam_policy)=/ { count++ }
                 END { print count+0 }
             ' "$user_attr"); then

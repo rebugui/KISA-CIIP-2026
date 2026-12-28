@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_automount() {
@@ -34,7 +35,7 @@ audit_unix_automount() {
 
     case "$platform" in
         AIX)
-            if state=$(LC_ALL=C lssrc -s automountd 2>/dev/null | awk '
+            if state=$(command_ran "lssrc -s automountd"; LC_ALL=C lssrc -s automountd 2>/dev/null | awk '
                 $1 == "automountd" && $NF == "active" { active=1 }
                 $1 == "automountd" && $NF == "inoperative" { inactive=1 }
                 END { if (active) print "active"; else if (inactive) print "inactive" }
@@ -60,7 +61,7 @@ audit_unix_automount() {
             fi
             ;;
         Solaris)
-            if state=$(LC_ALL=C svcs -H -o state svc:/system/filesystem/autofs:default 2>/dev/null); then
+            if state=$(command_ran "svcs -H -o state svc:/system/filesystem/autofs:default"; LC_ALL=C svcs -H -o state svc:/system/filesystem/autofs:default 2>/dev/null); then
                 case "$state" in
                     online|degraded) active=$((active + 1)) ;;
                     disabled) off=true ;;
@@ -75,7 +76,7 @@ audit_unix_automount() {
 
     if [[ -e "$mount_table" || -L "$mount_table" ]]; then
         if [[ -f "$mount_table" ]] &&
-           result=$(awk -v platform="$platform" '
+           result=$(command_ran "awk $mount_table"; awk -v platform="$platform" '
                { sub(/#.*/, "") }
                platform == "AIX" && /^[[:space:]]*vfs[[:space:]]*=[[:space:]]*autofs[[:space:]]*$/ { n++ }
                platform == "HP-UX" && $3 == "autofs" { n++ }
@@ -91,7 +92,7 @@ audit_unix_automount() {
     for map in "$@"; do
         [[ -e "$map" || -L "$map" ]] || continue
         if [[ -f "$map" ]] &&
-           result=$(awk '!/^[[:space:]]*([#]|$)/ { n++ } END { print n+0 }' "$map" 2>/dev/null) &&
+           result=$(command_ran "awk !/^[[:space:]]*([#]|\$)/ { n++ } END { print n+0 } $map"; awk '!/^[[:space:]]*([#]|$)/ { n++ } END { print n+0 }' "$map" 2>/dev/null) &&
            [[ "$result" =~ ^[0-9]+$ ]]; then
             maps=$((maps + result))
         else

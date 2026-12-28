@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 unix_path_blocked() {
@@ -52,7 +53,7 @@ audit_unix_snmp_community() {
             "$etc/SnmpAgent.d/snmpd.conf") dialect=hpux ;;
             *) dialect=net ;;
         esac
-        if [[ -f "$file" ]] && counts=$(LC_ALL=C awk -v dialect="$dialect"             '# Count policy results without emitting community values or credentials.
+        if [[ -f "$file" ]] && counts=$(command_ran "awk $file"; LC_ALL=C awk -v dialect="$dialect"             '# Count policy results without emitting community values or credentials.
 /^[[:space:]]*#/ { next }
 {
     directive=tolower($1)

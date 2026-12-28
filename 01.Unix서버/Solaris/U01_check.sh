@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-01"
 ITEM_NAME="root 계정 원격 접속 제한"
@@ -54,7 +55,8 @@ diagnose() {
     local telnet_service_output="" # Telnet 서비스 확인 결과
     local newline=$'\n'
     local unverified=""
-    if ! ps -ef >/dev/null 2>&1 || ! netstat -an >/dev/null 2>&1; then
+    command_ran "ps -ef"
+    if ! { command_ran "ps -ef"; ps -ef >/dev/null 2>&1; } || ! { command_ran "netstat -an"; netstat -an >/dev/null 2>&1; }; then
         unverified="프로세스 또는 포트 조회 실패; "
     fi
 
@@ -67,7 +69,7 @@ diagnose() {
     if command -v svcs >/dev/null 2>&1; then
         # Solaris SSH 서비스 FMRI: svc:/network/ssh:default
         local ssh_fmri="svc:/network/ssh:default"
-        local ssh_status_output=$(svcs -l "$ssh_fmri" 2>/dev/null || echo "")
+        local ssh_status_output=$(command_ran "svcs -l $ssh_fmri"; svcs -l "$ssh_fmri" 2>/dev/null || echo "")
 
         if [ -n "$ssh_status_output" ]; then
             # 상태 라인에서 "online" 확인
@@ -82,7 +84,7 @@ diagnose() {
 
     # 2. 프로세스 확인 (svcs 실패 시)
     if [ "$ssh_checked" = false ]; then
-        local ssh_ps_output=$(ps -ef 2>/dev/null | grep "[s]shd" || echo "")
+        local ssh_ps_output=$(command_ran "ps -ef"; ps -ef 2>/dev/null | grep "[s]shd" || echo "")
         if [ -n "$ssh_ps_output" ]; then
             ssh_active=true
             ssh_service_output="[SSH Process]${newline}${ssh_ps_output}${newline}${newline}"
@@ -98,7 +100,7 @@ diagnose() {
     if command -v svcs >/dev/null 2>&1; then
         # Solaris Telnet 서비스 FMRI: svc:/network/telnet:default
         local telnet_fmri="svc:/network/telnet:default"
-        local telnet_status_output=$(svcs -l "$telnet_fmri" 2>/dev/null || echo "")
+        local telnet_status_output=$(command_ran "svcs -l $telnet_fmri"; svcs -l "$telnet_fmri" 2>/dev/null || echo "")
 
         if [ -n "$telnet_status_output" ]; then
             local telnet_state=$(echo "$telnet_status_output" | grep "^state" | awk '{print $2}' || echo "")
@@ -112,7 +114,7 @@ diagnose() {
 
     # 2. inetadm 명령어로 telnet 서비스 상태 확인
     if [ "$telnet_checked" = false ] && command -v inetadm >/dev/null 2>&1; then
-        local inetadm_output=$(inetadm -l telnet 2>/dev/null || echo "")
+        local inetadm_output=$(command_ran "inetadm -l telnet"; inetadm -l telnet 2>/dev/null || echo "")
         if [ -n "$inetadm_output" ]; then
             # enabled 상태 확인
             local telnet_enabled=$(echo "$inetadm_output" | grep "^enabled" | awk '{print $2}' || echo "")
@@ -126,8 +128,8 @@ diagnose() {
 
     # 3. 프로세스 및 포트 확인 (최후의 수단)
     if [ "$telnet_checked" = false ]; then
-        local telnet_ps_output=$(ps -ef 2>/dev/null | grep "[t]elnetd" || echo "")
-        local telnet_port_output=$(netstat -an 2>/dev/null | grep -E "\.23 " || echo "")
+        local telnet_ps_output=$(command_ran "ps -ef"; ps -ef 2>/dev/null | grep "[t]elnetd" || echo "")
+        local telnet_port_output=$(command_ran "netstat -an"; netstat -an 2>/dev/null | grep -E "\.23 " || echo "")
 
         if [ -n "$telnet_ps_output" ] || [ -n "$telnet_port_output" ]; then
             telnet_active=true
@@ -178,8 +180,8 @@ diagnose() {
             ssh_secure=false
         else
             # PermitRootLogin 설정 확인 (주석 포함)
-            local ssh_config_commented=$(grep -E "^[\s]*#*[\s]*PermitRootLogin" "$sshd_config_file" 2>/dev/null | head -1 || true)
-            ssh_config_output=$(sed '/^[[:space:]]*[Mm][Aa][Tt][Cc][Hh][[:space:]]/,$d' "$sshd_config_file" 2>/dev/null | grep -i "^[[:space:]]*PermitRootLogin[[:space:]=]" | head -1 || true)
+            local ssh_config_commented=$(command_ran "grep -E ^[\s]*#*[\s]*PermitRootLogin $sshd_config_file"; grep -E "^[\s]*#*[\s]*PermitRootLogin" "$sshd_config_file" 2>/dev/null | head -1 || true)
+            ssh_config_output=$(command_ran "sed /^[[:space:]]*[Mm][Aa][Tt][Cc][Hh][[:space:]]/,\$d $sshd_config_file"; sed '/^[[:space:]]*[Mm][Aa][Tt][Cc][Hh][[:space:]]/,$d' "$sshd_config_file" 2>/dev/null | grep -i "^[[:space:]]*PermitRootLogin[[:space:]=]" | head -1 || true)
             local permit_root_setting=$(echo "$ssh_config_output" | sed 's/=/ /' | awk '{print $2}' | tr '[:upper:]' '[:lower:]' | tr -d '"')
 
             if [ -z "$permit_root_setting" ]; then
@@ -210,12 +212,12 @@ diagnose() {
                         ;;
                 esac
             fi
-            if [ "$ssh_secure" = true ] && [ -n "$(awk 'tolower($1) == "match" { m=1; next } m && tolower($1) == "permitrootlogin" && tolower($2) != "no" { print }' "$sshd_config_file" 2>/dev/null)" ]; then
+            if [ "$ssh_secure" = true ] && [ -n "$(command_ran "awk tolower(\$1) == \"match\" { m=1; next } m && tolower(\$1) == \"permitrootlogin\" && tolower(\$2) != \"no\" { print } $sshd_config_file"; awk 'tolower($1) == "match" { m=1; next } m && tolower($1) == "permitrootlogin" && tolower($2) != "no" { print }' "$sshd_config_file" 2>/dev/null)" ]; then
                 unverified="${unverified}Match 블록의 조건부 root 접속 허용; "
                 config_details="${config_details} (Match 블록에서 허용)"
             fi
             # sshd는 처음 읽은 값을 적용한다. 앞선 Include를 확인하지 못하면 yes·미설정도 확정하지 않는다.
-            if [ "$ssh_secure" = false ] && [ -n "$(awk '{ k = tolower($1); sub(/=.*/, "", k) } k == "match" || k == "permitrootlogin" { exit } k == "include" { print; exit }' "$sshd_config_file" 2>/dev/null)" ]; then
+            if [ "$ssh_secure" = false ] && [ -n "$(command_ran "awk { k = tolower(\$1); sub(/=.*/, \"\", k) } k == \"match\" || k == \"permitrootlogin\" { exit } k == \"include\" { print; exit } $sshd_config_file"; awk '{ k = tolower($1); sub(/=.*/, "", k) } k == "match" || k == "permitrootlogin" { exit } k == "include" { print; exit }' "$sshd_config_file" 2>/dev/null)" ]; then
                 ssh_secure=true
             fi
             # 포함 파일은 먼저 적용되거나 Match로 허용할 수 있으므로 양호를 확정하지 않는다.
@@ -247,7 +249,7 @@ diagnose() {
             telnet_details="[Telnet] /etc/default/login 확인 불가"
             securetty_output="[READ FAILED]"
         else
-            console_value=$(awk '/^[[:space:]]*CONSOLE[[:space:]]*=/ { sub(/^[^=]*=/, ""); sub(/[[:space:]]*(#.*)?$/, ""); v=$0 } END { print v }' "$login_defaults" 2>/dev/null || true)
+            console_value=$(command_ran "awk /^[[:space:]]*CONSOLE[[:space:]]*=/ { sub(/^[^=]*=/, \"\"); sub(/[[:space:]]*(#.*)?\$/, \"\"); v=\$0 } END { print v } $login_defaults"; awk '/^[[:space:]]*CONSOLE[[:space:]]*=/ { sub(/^[^=]*=/, ""); sub(/[[:space:]]*(#.*)?$/, ""); v=$0 } END { print v }' "$login_defaults" 2>/dev/null || true)
             securetty_output="CONSOLE=${console_value:-(미설정)}"
             case "$console_value" in
                 /dev/console) telnet_secure=true ;;

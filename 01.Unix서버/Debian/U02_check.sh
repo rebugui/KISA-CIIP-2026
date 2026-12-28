@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-02"
 ITEM_NAME="비밀번호 관리 정책 설정"
@@ -41,7 +42,7 @@ password_remember_state() {
     local file="$1" lines line value state=unknown conf=/etc/security/pwhistory.conf by_default
     local re='^[[:space:]]*password[[:space:]]+(required|requisite|sufficient|\[[^]]*\])[[:space:]]+[^[:space:]]*pam_(pwhistory|unix)[.]so'
     local arg='[[:space:]]remember=([0-9]+)[[:space:]]'
-    [[ -f "$file" && -r "$file" ]] && lines="$(sed 's/#.*//' "$file" 2>/dev/null)" || { echo unknown; return 0; }
+    [[ -f "$file" && -r "$file" ]] && lines="$(command_ran "sed s/#.*// $file"; sed 's/#.*//' "$file" 2>/dev/null)" || { echo unknown; return 0; }
     while IFS= read -r line; do
         [[ "$line" =~ $re ]] || continue
         value="" by_default=""
@@ -50,7 +51,7 @@ password_remember_state() {
         elif [[ "$line" == *pam_pwhistory.so* && "$line " != *[[:space:]]conf=* && "$line " != *[[:space:]]remember=* ]]; then
             # 인자와 설정 파일에 remember가 없으면 모듈 기본값 10이 적용된다.
             if [[ -f "$conf" && -r "$conf" ]]; then
-                value="$(awk '{ sub(/#.*/, ""); gsub(/[[:space:]]/, "") } /^remember/ { seen=1; v="" } /^remember=[0-9]+$/ { sub(/^remember=/, ""); v=$0 } END { print seen ? v : "default" }' "$conf" 2>/dev/null)" || value=""
+                value="$(command_ran "awk { sub(/#.*/, \"\"); gsub(/[[:space:]]/, \"\") } /^remember/ { seen=1; v=\"\" } /^remember=[0-9]+\$/ { sub(/^remember=/, \"\"); v=\$0 } END { print seen ? v : \"default\" } $conf"; awk '{ sub(/#.*/, ""); gsub(/[[:space:]]/, "") } /^remember/ { seen=1; v="" } /^remember=[0-9]+$/ { sub(/^remember=/, ""); v=$0 } END { print seen ? v : "default" }' "$conf" 2>/dev/null)" || value=""
             elif [[ ! -e "$conf" && ! -L "$conf" ]] && [[ ! -d "${conf%/*}" || -x "${conf%/*}" ]]; then
                 value=default
             fi
@@ -134,7 +135,7 @@ diagnose() {
             continue
         fi
         [[ -e "$pam_file" ]] || continue
-        if pam_output="$(grep -E "$module_pattern" "$pam_file" 2>/dev/null)"; then
+        if pam_output="$(command_ran "grep -E $module_pattern $pam_file"; grep -E "$module_pattern" "$pam_file" 2>/dev/null)"; then
             found_pam_module=true
             active_pam_file="$pam_file"
             break
@@ -158,7 +159,7 @@ diagnose() {
               -f "$pwquality_conf" && -r "$pwquality_conf" ]]; then
             for key in minlen ucredit lcredit dcredit ocredit; do
                 [[ -z "${!key}" ]] || continue
-                value="$(awk -v key="$key" '{ sub(/#.*/, ""); sub(/=/, " ") } $1 == key { v = (NF == 2) ? $2 : "invalid" } END { print v }' "$pwquality_conf" 2>/dev/null)" || value=""
+                value="$(command_ran "awk -v key=$key { sub(/#.*/, \"\"); sub(/=/, \" \") } \$1 == key { v = (NF == 2) ? \$2 : \"invalid\" } END { print v } $pwquality_conf"; awk -v key="$key" '{ sub(/#.*/, ""); sub(/=/, " ") } $1 == key { v = (NF == 2) ? $2 : "invalid" } END { print v }' "$pwquality_conf" 2>/dev/null)" || value=""
                 [[ "$value" =~ ^-?[0-9]+$ ]] || continue
                 printf -v "$key" '%s' "$value"
                 conf_used+=" ${key}=${value}"
@@ -219,7 +220,7 @@ diagnose() {
         local all_pam_checks=""
         for check_file in "${pam_files[@]}"; do
             if [ -f "$check_file" ]; then
-                local file_output=$(grep -E "pam_pwquality.so|pam_cracklib.so" "$check_file" 2>/dev/null || echo "")
+                local file_output=$(command_ran "grep -E pam_pwquality.so|pam_cracklib.so $check_file"; grep -E "pam_pwquality.so|pam_cracklib.so" "$check_file" 2>/dev/null || echo "")
                 if [ -n "$file_output" ]; then
                     all_pam_checks="${all_pam_checks}[${check_file}]${newline}${file_output}${newline}${newline}"
                 fi
@@ -248,7 +249,7 @@ diagnose() {
         unreadable+=("$login_defs_file")
     elif [ -f "$login_defs_file" ]; then
         # Raw output 저장
-        login_defs_output=$(grep -E "^[[:space:]]*PASS_(MAX|MIN)_DAYS[[:space:]]" "$login_defs_file" 2>/dev/null) || {
+        login_defs_output=$(command_ran "grep -E ^[[:space:]]*PASS_(MAX|MIN)_DAYS[[:space:]] $login_defs_file"; grep -E "^[[:space:]]*PASS_(MAX|MIN)_DAYS[[:space:]]" "$login_defs_file" 2>/dev/null) || {
             if (( $? > 1 )); then
                 age_unknown=true
                 unreadable+=("$login_defs_file")
@@ -278,7 +279,7 @@ diagnose() {
     else
         config_details="${config_details} | [사용 기간] /etc/login.defs 파일 없음"
         # 원본 ls -l 출력 저장 (파일 존재 여부 확인)
-        login_defs_output=$(ls -l "$login_defs_file" 2>/dev/null || echo "파일 없음: ${login_defs_file}")
+        login_defs_output=$(command_ran "ls -l $login_defs_file"; ls -l "$login_defs_file" 2>/dev/null || echo "파일 없음: ${login_defs_file}")
     fi
 
     if [[ "$age_unknown" == true ]]; then
@@ -287,7 +288,7 @@ diagnose() {
 
     local account_age_unknown=true account_age_counts=""
     if [[ -r /etc/passwd && -r /etc/shadow ]] &&
-       account_age_counts="$(awk -F: '
+       account_age_counts="$(command_ran "awk /etc/passwd"; awk -F: '
            FNR == NR { shell[$1] = $7; next }
            ($1 in shell) && shell[$1] !~ /(^|\/)(false|nologin)$/ &&
                $2 != "" && $2 !~ /^[!*]/ {

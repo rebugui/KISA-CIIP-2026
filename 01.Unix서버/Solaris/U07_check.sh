@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-07"
@@ -39,14 +40,14 @@ diagnose() {
     if [[ -n "$policy" && -f "$policy" && -r "$policy" ]]; then
         policy_input="$policy"
     fi
-    if command -v last >/dev/null 2>&1 && history=$(LC_ALL=C last -n 1000 2>/dev/null); then
+    if command -v last >/dev/null 2>&1 && history=$(command_ran "last -n 1000"; LC_ALL=C last -n 1000 2>/dev/null); then
         history_available=true
     else
         history=""
     fi
 
     if [[ -f "$account_file" && -r "$account_file" ]] &&
-        counts=$(LC_ALL=C awk -F: '
+        counts=$(command_ran "awk /dev/fd/3"; LC_ALL=C awk -F: '
             FILENAME == ARGV[1] {
                 sub(/\r$/, "")
                 if ($0 == "") next

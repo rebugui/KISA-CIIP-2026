@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_nis_evidence() {
@@ -31,7 +32,7 @@ audit_unix_nis_evidence() {
     inspection_summary="NIS 실행 상태 또는 구성 범위를 모두 확인할 수 없습니다."
     command_executed="NIS 데몬, 이름 서비스 설정 및 플랫폼별 서비스 관리 상태 조회"
 
-    if result=$(LC_ALL=C ps -e -o comm 2>/dev/null | awk -v names="$nis" '
+    if result=$(command_ran "ps -e -o comm"; LC_ALL=C ps -e -o comm 2>/dev/null | awk -v names="$nis" '
         NR > 1 && NF {
             seen++
             name=$1
@@ -49,7 +50,7 @@ audit_unix_nis_evidence() {
 
     file="$etc/nsswitch.conf"
     if [[ -e "$file" || -L "$file" ]]; then
-        if [[ -f "$file" ]] && result=$(awk '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; awk '
             { sub(/#.*/, ""); gsub(/\[[^]]*\]/, "") }
             /^[[:space:]]*[^[:space:]:]+[[:space:]]*:/ {
                 sub(/^[^:]*:/, "")
@@ -64,7 +65,7 @@ audit_unix_nis_evidence() {
     fi
     file="$etc/yp.conf"
     if [[ -e "$file" || -L "$file" ]]; then
-        if [[ -f "$file" ]] && result=$(awk '{ sub(/#.*/, "") } NF { count++ } END { print count+0 }' "$file" 2>/dev/null); then
+        if [[ -f "$file" ]] && result=$(command_ran "awk { sub(/#.*/, \"\") } NF { count++ } END { print count+0 } $file"; awk '{ sub(/#.*/, "") } NF { count++ } END { print count+0 }' "$file" 2>/dev/null); then
             leftover=$((leftover + result))
         else
             unknown=$((unknown + 1))
@@ -73,7 +74,7 @@ audit_unix_nis_evidence() {
 
     case "$platform" in
         AIX)
-            if result=$(LC_ALL=C lssrc -g yp 2>/dev/null | awk -v names="$nis" '
+            if result=$(command_ran "lssrc -g yp"; LC_ALL=C lssrc -g yp 2>/dev/null | awk -v names="$nis" '
                 $1 ~ ("^(" names ")$") && $2 == "yp" {
                     if ($NF == "active") active++
                     else if ($NF != "inoperative") unknown++
@@ -110,7 +111,7 @@ audit_unix_nis_evidence() {
             [[ "$found" == true ]] || unknown=$((unknown + 1))
             ;;
         Solaris)
-            if result=$(LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
+            if result=$(command_ran "svcs -a -H -o state,fmri"; LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
                 $2 ~ /^svc:\// { seen++ }
                 $2 ~ /^svc:\/network\/nis\/(client|server)(:|$)/ {
                     if ($1 == "online" || $1 == "degraded") active++

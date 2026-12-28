@@ -20,6 +20,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-02"
 ITEM_NAME="비밀번호 관리 정책 설정"
@@ -67,14 +68,14 @@ diagnose() {
 
     if [ -f "$security_user_file" ]; then
         # Raw output 저장 (root 섹션 추출)
-        security_user_output=$(awk '/^root:/,/^$/ {print}' "$security_user_file" 2>/dev/null || echo "")
+        security_user_output=$(command_ran "awk /^root:/,/^\$/ {print} $security_user_file"; awk '/^root:/,/^$/ {print}' "$security_user_file" 2>/dev/null || echo "")
 
         # 각 설정값 추출 (root 계정 기준)
         # root 구획의 값을 우선하고, 없으면 default 구획의 값을 적용한다.
         local effective="" key=""
         local minlen="" minalpha="" minother="" maxage=""
         for key in minlen minalpha minother maxage; do
-            effective=$(awk -v key="$key" '
+            effective=$(command_ran "awk $security_user_file"; awk -v key="$key" '
                 /^[[:space:]]*([*#]|$)/ { next }
                 /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
                 $1 == key && $2 == "=" { if (stanza == "root") own=$3; else if (stanza == "default") base=$3 }
@@ -106,6 +107,8 @@ diagnose() {
         local maxage_ok=false
 
         # 설정이 하나라도 있는지 확인
+        command_ran "grep -E ^[[:space:]]*(minlen|minalpha|minother|maxage)[[:space:]]*= $security_user_file"
+        command_ran "grep -E ^[[:space:]]*(minlen|minalpha|minother|maxage)[[:space:]]*= $security_user_file"
         if grep -E '^[[:space:]]*(minlen|minalpha|minother|maxage)[[:space:]]*=' "$security_user_file" >/dev/null 2>&1; then
             has_policy=true
         fi
@@ -142,7 +145,7 @@ diagnose() {
     else
         config_details="[AIX /etc/security/user] 파일 없음"
         # 원본 ls -l 출력 저장 (파일 존재 여부 확인)
-        security_user_output=$(ls -l "$security_user_file" 2>/dev/null || echo "File not found: ${security_user_file}")
+        security_user_output=$(command_ran "ls -l $security_user_file"; ls -l "$security_user_file" 2>/dev/null || echo "File not found: ${security_user_file}")
         has_policy=false
     fi
 
@@ -157,6 +160,7 @@ diagnose() {
     # default·개별 구획: 적힌 값이 기준 미달이면 1(위반), default에 값이 없으면 2(확인 필요)
     local stanza_state=0
     if [ -f "$security_user_file" ]; then
+        command_ran "awk $security_user_file"
         awk '
             /^[[:space:]]*([*#]|$)/ { next }
             /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
@@ -194,7 +198,7 @@ diagnose() {
     fi
 
     # 명령어 실행 결과 결합 (raw output)
-    local awk_output=$(awk '/^root:/,/^$/ {print}' "$security_user_file" 2>/dev/null || echo "No root section found")
+    local awk_output=$(command_ran "awk /^root:/,/^\$/ {print} $security_user_file"; awk '/^root:/,/^$/ {print}' "$security_user_file" 2>/dev/null || echo "No root section found")
     command_result="[Command: awk '/^root:/,/^$/' /etc/security/user]${newline}${awk_output}"
 
     command_executed="awk '/^root:/,/^$/ {print}' /etc/security/user"

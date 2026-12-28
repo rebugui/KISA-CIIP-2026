@@ -19,12 +19,13 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 append_unix_patch_evidence() {
     local query="$*" output
     command_executed+="; $query"
     command_result+=$'\n'"[$query]"$'\n'
-    if output=$(LC_ALL=C "$@" 2>/dev/null); then
+    if output=$(command_ran "$*"; LC_ALL=C "$@" 2>/dev/null); then
         if [[ -n "$output" ]]; then
             command_result+="$(printf '%s\n' "$output" | sed -n '1,20p')"
         else

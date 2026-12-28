@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-60"
 ITEM_NAME="SNMP Community String 복잡성 설정"
@@ -65,6 +66,7 @@ read_linux_service_state() {
     # 다른 계정의 프로세스가 숨겨질 수 있으므로 root만 중지를 확정한다.
     (( EUID == 0 )) || unknown=$((unknown + 1))
     if { read -r init </proc/1/comm; } 2>/dev/null; then
+        command_ran "/proc/[0-9]*/comm 읽기"
         for file in /proc/[0-9]*/comm; do
             { read -r process_name <"$file"; } 2>/dev/null || continue
             readable=$((readable + 1))
@@ -86,7 +88,7 @@ read_linux_service_state() {
     fi
 
     if [[ "$init" == systemd ]]; then
-        if states=$(LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
+        if states=$(command_ran "systemctl list-units --all --plain --no-legend --type=service,socket ${units[*]}"; LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
            result=$(awk '
                NF == 0 { next }
                $3 == "active" || $3 == "reloading" { active++; next }
@@ -114,7 +116,7 @@ read_linux_service_state() {
     fi
     for file in ${entries[@]+"${entries[@]}"}; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
             { sub(/#.*/, "") }
             NF == 0 { next }
             {
@@ -144,7 +146,7 @@ read_linux_service_state() {
     (( xinetd == 0 )) || entries=(/etc/xinetd.conf)
     # defaults의 disabled·enabled 목록을 적용한다.
     if (( xinetd )) && [[ -f /etc/xinetd.conf ]]; then
-        if result=$(LC_ALL=C awk '
+        if result=$(command_ran "awk /etc/xinetd.conf"; LC_ALL=C awk '
             { sub(/#.*/, ""); gsub(/[+]=/, " = "); gsub(/=/, " = ") }
             $1 == "defaults" { defaults=1 }
             defaults && ($1 == "disabled" || $1 == "enabled") {
@@ -164,7 +166,7 @@ read_linux_service_state() {
     fi
     for file in ${entries[@]+"${entries[@]}"}; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
             { sub(/#.*/, ""); gsub(/=/, " = ") }
             $1 == "include" { doubt++ }
             $1 == "includedir" { sub(/\/+$/, "", $2); if ($2 != standard) doubt++ }
@@ -228,7 +230,7 @@ diagnose() {
     elif [[ -e "$local_conf" || -L "$local_conf" ]]; then
         local_unread=1
     fi
-    if counts="$(LC_ALL=C awk -v dialect=net '# Count policy results without emitting community values or credentials.
+    if counts="$(command_ran "awk ${files[*]}"; LC_ALL=C awk -v dialect=net '# Count policy results without emitting community values or credentials.
 /^[[:space:]]*#/ { next }
 {
     directive=tolower($1)

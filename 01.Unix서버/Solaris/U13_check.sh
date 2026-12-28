@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-13"
 ITEM_NAME="안전한 비밀번호 암호화 알고리즘 사용"
@@ -44,12 +45,12 @@ diagnose() {
     local summary="기본 비밀번호 암호화 알고리즘 및 허용 목록을 확인하세요."
 
     if [[ -z "${CIIP_SOLARIS_CRYPT_POLICY_FILE:-}" ]] && command -v svcs >/dev/null 2>&1; then
-        state=$(svcs -H -o state "$service" 2>/dev/null || true)
+        state=$(command_ran "svcs -H -o state $service"; svcs -H -o state "$service" 2>/dev/null || true)
     fi
     if [[ -z "$state" || "$state" == disabled ]]; then
         source="$policy"
     elif [[ "$state" == online ]]; then
-        stencil=$(svcprop -p config/etc_default_passwd/disabled "$service" 2>/dev/null || true)
+        stencil=$(command_ran "svcprop -p config/etc_default_passwd/disabled $service"; svcprop -p config/etc_default_passwd/disabled "$service" 2>/dev/null || true)
         if [[ "$stencil" != true ]]; then
             source=SMF
         fi
@@ -59,11 +60,11 @@ diagnose() {
 
     if [[ "$source" == SMF ]]; then
         if [[ "$stencil" == false ]]; then
-            default=$(svcprop -p password/crypt/default "$service" 2>/dev/null || true)
-            allowed=$(svcprop -p password/crypt/algorithms_allow "$service" 2>/dev/null || true)
+            default=$(command_ran "svcprop -p password/crypt/default $service"; svcprop -p password/crypt/default "$service" 2>/dev/null || true)
+            allowed=$(command_ran "svcprop -p password/crypt/algorithms_allow $service"; svcprop -p password/crypt/algorithms_allow "$service" 2>/dev/null || true)
         fi
     elif [[ -f "$policy" && -r "$policy" ]] &&
-        settings=$(LC_ALL=C awk '
+        settings=$(command_ran "awk $policy"; LC_ALL=C awk '
             /^[[:blank:]]*CRYPT_(DEFAULT|ALGORITHMS_ALLOW)[[:blank:]]*=/ {
                 key=$0
                 sub(/=.*/, "", key)
@@ -127,7 +128,7 @@ diagnose() {
                 [[ "$hash_file" == /etc/passwd ]] && hash_unknown="$hash_file"
                 continue
             fi
-            if [[ ! -r "$hash_file" ]] || ! hash_result=$(awk -F: '
+            if [[ ! -r "$hash_file" ]] || ! hash_result=$(command_ran "awk $hash_file"; awk -F: '
                 /^[#+-]/ { next }
                 $2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/) { printf "%s ", $1 }
             ' "$hash_file" 2>/dev/null); then
