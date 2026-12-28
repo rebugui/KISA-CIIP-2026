@@ -19,12 +19,13 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 count_unix_share_settings() {
     local file="$1" label="$2" pattern="$3" result
     [[ -e "$file" || -L "$file" ]] || return 0
-    if [[ -f "$file" ]] && result=$(LC_ALL=C awk -v pattern="$pattern" '
+    if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v pattern="$pattern" '
         {
             sub(/^[[:space:]]+/, "")
             sub(/[[:space:]]+#.*/, "")
@@ -56,7 +57,7 @@ audit_unix_share_access() {
     done
     file="$etc/pure-ftpd/conf/NoAnonymous"
     if [[ -e "$file" || -L "$file" ]]; then
-        if [[ -f "$file" ]] && result=$(awk 'NF { print $0 }' "$file" 2>/dev/null) &&
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; awk 'NF { print $0 }' "$file" 2>/dev/null) &&
            [[ "$result" == 0 || "$result" == 1 ]]; then
             command_result+="Pure-FTPd NoAnonymous=${result}"$'\n'
         else
@@ -71,7 +72,7 @@ audit_unix_share_access() {
 
     for file in "$etc/samba/smb.conf" "$etc/smb.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C testparm -s "$file" 2>/dev/null | awk -F= '
+        if [[ -f "$file" ]] && result=$(command_ran "testparm -s $file"; LC_ALL=C testparm -s "$file" 2>/dev/null | awk -F= '
             /^[[:space:]]*\[[^]]+\]/ { sections++ }
             {
                 key=tolower($1)
@@ -105,7 +106,7 @@ audit_unix_share_access() {
     case "$platform" in
         AIX)
             count_unix_share_settings "$etc/exports" "NFS 내보내기 설정" '.'
-            if result=$(LC_ALL=C exportfs 2>/dev/null | awk 'NF { count++ } END { print count+0 }'); then
+            if result=$(command_ran "exportfs"; LC_ALL=C exportfs 2>/dev/null | awk 'NF { count++ } END { print count+0 }'); then
                 command_result+="NFS 실행 목록 ${result}건"$'\n'
             else
                 command_result+="NFS 실행 목록 조회 불가"$'\n'
@@ -117,12 +118,12 @@ audit_unix_share_access() {
             ;;
         Solaris)
             count_unix_share_settings "$etc/dfs/dfstab" "NFS 내보내기 설정" '^share([[:space:]]|$)'
-            if result=$(LC_ALL=C share -F nfs 2>/dev/null | awk 'NF { count++ } END { print count+0 }'); then
+            if result=$(command_ran "share -F nfs"; LC_ALL=C share -F nfs 2>/dev/null | awk 'NF { count++ } END { print count+0 }'); then
                 command_result+="NFS 실행 목록 ${result}건"$'\n'
             else
                 command_result+="NFS 실행 목록 조회 불가"$'\n'
             fi
-            if result=$(LC_ALL=C inetadm 2>/dev/null | awk '
+            if result=$(command_ran "inetadm"; LC_ALL=C inetadm 2>/dev/null | awk '
                 $1 == "ENABLED" && $2 == "STATE" && $3 == "FMRI" { header=1 }
                 $1 == "enabled" && $3 ~ /^svc:\/network\/ftp(:|$)/ { count++ }
                 END { if (!header) exit 1; print count+0 }

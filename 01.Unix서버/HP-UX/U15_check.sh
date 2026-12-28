@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_orphan_ownership() {
@@ -33,7 +34,7 @@ audit_unix_orphan_ownership() {
 
     # Count records without exposing paths or treating newlines in a name as separators.
     # A failed per-entry -exec predicate must not lose a match found by -nouser/-nogroup.
-    if [[ ! -x /usr/bin/printf || ! -x /bin/sh ]] || ! count="$(find / "$@" -prune -o \
+    if [[ ! -x /usr/bin/printf || ! -x /bin/sh ]] || ! count="$(command_ran "find / $* -prune -o (-nouser -o -nogroup) 전체 검색"; find / "$@" -prune -o \
         \( -nouser \( -exec /usr/bin/printf 'orphan%.0s\n' {} "$exec_end" \
              -o -exec /bin/sh -c 'printf "orphan\n"' \; \) \
            -o \( -type f -o -type d \) -nogroup \( -exec /usr/bin/printf 'group%.0s\n' {} "$exec_end" \

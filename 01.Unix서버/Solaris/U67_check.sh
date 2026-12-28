@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_unix_log_permissions() {
     local path totals files=0 violations=0 links=0 pending=0 traversal_ok=false
@@ -51,7 +52,7 @@ audit_unix_log_permissions() {
     if [[ -n "${roots[0]:-}" ]]; then
         # Test each forbidden bit individually for native find implementations.
         # Fixed output tokens keep newlines in filenames out of the counts.
-        if totals=$(set -o pipefail
+        if totals=$(command_ran "find ${find_options[*]-} ${roots[*]} (일반 파일·링크; 파일별 ls $ls_flags, 위반 권한 검사)"; set -o pipefail
             find "${find_options[@]}" "${roots[@]}" \( -type f -exec "$BASH" -c '
                 flags=$1
                 shift

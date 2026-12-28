@@ -19,10 +19,12 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 read_unix_ftp_root_count() {
     local file="$1" format="$2"
+    command_ran "awk (root 행) $file"
     [[ -f "$file" ]] && LC_ALL=C awk -v format="$format" '
         format == "ftpusers" {
             sub(/#.*/, "")
@@ -41,7 +43,7 @@ record_unix_ftp_pam_evidence() {
         observed=$((observed + 1))
         pam_conf=0
         [[ "$file" != "$etc/pam.conf" ]] || pam_conf=1
-        if [[ -f "$file" ]] && rules=$(LC_ALL=C awk -v service="$service" -v pam_conf="$pam_conf" '
+        if [[ -f "$file" ]] && rules=$(command_ran "awk $file"; LC_ALL=C awk -v service="$service" -v pam_conf="$pam_conf" '
             { sub(/#.*/, "") }
             pam_conf && $1 != service { next }
             {
@@ -119,7 +121,7 @@ audit_unix_ftp_root() {
         else
             command_result+="vsftpd 사용자 목록 또는 모드 확인 필요"$'\n'
         fi
-        if service=$(LC_ALL=C awk '
+        if service=$(command_ran "awk $file"; LC_ALL=C awk '
             /^[[:space:]]*pam_service_name[[:space:]]*=/ {
                 sub(/^[^=]*=[[:space:]]*/, "")
                 sub(/[[:space:]]+$/, "")
@@ -137,7 +139,7 @@ audit_unix_ftp_root() {
 
     for file in "$etc/proftpd.conf" "$etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && info=$(LC_ALL=C awk '
+        if [[ -f "$file" ]] && info=$(command_ran "awk $file"; LC_ALL=C awk '
             tolower($1) == "rootlogin" && tolower($2) == "off" { no_root++ }
             tolower($1) == "rootlogin" && tolower($2) == "on" { yes_root++ }
             tolower($1) == "useftpusers" && tolower($2) == "on" { uses++ }

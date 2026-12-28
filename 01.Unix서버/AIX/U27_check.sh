@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 source "${SCRIPT_DIR}/lib/r_service_probe.sh"
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
@@ -72,7 +73,7 @@ audit_unix_r_command_trust() {
                 continue
             fi
             mode="${BASH_REMATCH[1]}" owner="${BASH_REMATCH[2]}" uid="${expected_owners[index]}"
-            if ! rules="$(awk '/^[[:space:]]*#/ { next }
+            if ! rules="$(command_ran "awk $file"; awk '/^[[:space:]]*#/ { next }
                 $1 ~ /^\+|\+$/ || $2 ~ /^\+|\+$/ { wildcards++ }
                 END { print wildcards+0 }' "$file" 2>/dev/null)"; then
                 unknown=$((unknown + 1))

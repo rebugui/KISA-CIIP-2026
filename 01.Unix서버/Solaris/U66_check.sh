@@ -19,10 +19,11 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_unix_smf_logging_state() {
     local inventory state fmri extra recognized=0 active=0 disabled=0
-    if inventory=$(LC_ALL=C svcs -H -o state,fmri svc:/system/system-log 2>/dev/null); then
+    if inventory=$(command_ran "svcs -H -o state,fmri svc:/system/system-log"; LC_ALL=C svcs -H -o state,fmri svc:/system/system-log 2>/dev/null); then
         while read -r state fmri extra; do
             [[ -z "$extra" ]] || continue
             case "$fmri" in
@@ -49,7 +50,7 @@ audit_unix_smf_logging_state() {
 audit_unix_src_logging_state() {
     local service result recognized=0
     for service in syslogd rsyslogd; do
-        if result=$(LC_ALL=C lssrc -s "$service" 2>/dev/null | awk -v name="$service" '
+        if result=$(command_ran "lssrc -s $service"; LC_ALL=C lssrc -s "$service" 2>/dev/null | awk -v name="$service" '
             $1 == name && $NF == "active" { active=1 }
             $1 == name && $NF == "inoperative" { inactive=1 }
             END { if (active) print "active"; else if (inactive) print "inoperative" }
@@ -65,7 +66,7 @@ audit_unix_src_logging_state() {
 
 audit_unix_logging_processes() {
     local processes
-    if processes=$(LC_ALL=C ps -e -o comm 2>/dev/null | awk '
+    if processes=$(command_ran "ps -e -o comm"; LC_ALL=C ps -e -o comm 2>/dev/null | awk '
         NR > 1 {
             seen++
             name=$1
@@ -106,7 +107,7 @@ audit_unix_logging_evidence() {
                 "$config/syslog-ng/syslog-ng.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] &&
-           lines=$(awk '!/^[[:space:]]*([#;]|$)/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
+           lines=$(command_ran "awk $file"; awk '!/^[[:space:]]*([#;]|$)/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
             command_result+="$file: 주석 제외 설정 줄 ${lines}개"$'\n'
         else
             command_result+="$file: 조회 불가"$'\n'

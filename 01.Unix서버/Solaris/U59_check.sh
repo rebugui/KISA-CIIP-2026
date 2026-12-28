@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_snmp_versions() {
@@ -48,7 +49,7 @@ audit_unix_snmp_versions() {
         AIX)
             for file in "$etc/snmpdv3.conf" "$etc/snmpd.conf"; do
                 [[ -e "$file" || -L "$file" ]] || continue
-                if [[ -f "$file" ]] && counts=$(LC_ALL=C awk '
+                if [[ -f "$file" ]] && counts=$(command_ran "awk $file"; LC_ALL=C awk '
                     {
                         directive=tolower($1)
                         model=tolower($3)
@@ -69,7 +70,7 @@ audit_unix_snmp_versions() {
         HP-UX)
             file="$etc/SnmpAgent.d/snmpd.conf"
             if [[ -e "$file" || -L "$file" ]]; then
-                if [[ -f "$file" ]] && counts=$(LC_ALL=C awk '
+                if [[ -f "$file" ]] && counts=$(command_ran "awk $file"; LC_ALL=C awk '
                     tolower($0) ~ /^[[:space:]]*(get|set)-community-name[[:space:]]*:/ { count++ }
                     END { print count+0 }
                 ' "$file" 2>/dev/null); then

@@ -19,11 +19,12 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 record_unix_ftp_access_list() {
     local file="$1" label="$2" entries metadata file_status
-    if [[ -f "$file" ]] && entries=$(LC_ALL=C awk '
+    if [[ -f "$file" ]] && entries=$(command_ran "awk $file"; LC_ALL=C awk '
         /^[[:space:]]*#/ || !NF { next }
         { count++ }
         END { print count+0 }
@@ -75,7 +76,7 @@ audit_unix_ftp_access() {
 
     for file in "$etc/proftpd.conf" "$etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
             { sub(/[[:space:]]*#.*/, ""); directive=tolower($1) }
             directive == "<limit" {
                 login=(tolower($0) ~ /[[:space:]]login([[:space:]]|>)/)
@@ -96,7 +97,7 @@ audit_unix_ftp_access() {
 
     for file in "$etc/hosts.allow" "$etc/hosts.deny"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk -F: '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -F: '
             /^[[:space:]]*#/ { next }
             tolower($1) ~ /(^|[[:space:],])(vsftpd|proftpd|pure-ftpd|ftpd|in[.]ftpd|all)([[:space:],]|$)/ { count++ }
             END { print count+0 }
@@ -108,7 +109,7 @@ audit_unix_ftp_access() {
     done
 
     if [[ "$platform" == AIX && -f "$etc/ftpaccess.ctl" ]] &&
-       result=$(LC_ALL=C awk '
+       result=$(command_ran "awk $etc/ftpaccess.ctl"; LC_ALL=C awk '
            tolower($0) ~ /^[[:space:]]*(allow|deny)[[:space:]]*:/ { count++ }
            END { print count+0 }
        ' "$etc/ftpaccess.ctl" 2>/dev/null); then

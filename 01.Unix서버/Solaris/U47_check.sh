@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_mail_relay() {
@@ -32,7 +33,7 @@ audit_unix_mail_relay() {
 
     if command -v postconf >/dev/null 2>&1; then
         for setting in smtpd_relay_restrictions smtpd_recipient_restrictions; do
-            if result=$(LC_ALL=C postconf -h "$setting" 2>/dev/null | awk '
+            if result=$(command_ran "postconf -h $setting"; LC_ALL=C postconf -h "$setting" 2>/dev/null | awk '
                 { gsub(/,/, " ") }
                 {
                     for (i=1; i<=NF; i++) {
@@ -49,7 +50,7 @@ audit_unix_mail_relay() {
                 command_result+="Postfix ${setting} 조회 불가"$'\n'
             fi
         done
-        if result=$(LC_ALL=C postconf -P 2>/dev/null | awk '
+        if result=$(command_ran "postconf -P"; LC_ALL=C postconf -P 2>/dev/null | awk '
             /^[^[:space:]\/=]+\/[^[:space:]\/=]+\/(smtpd_relay_restrictions|smtpd_recipient_restrictions|mynetworks|relay_domains)[[:space:]]*=/ { count++ }
             END { print count+0 }
         '); then
@@ -66,7 +67,7 @@ audit_unix_mail_relay() {
 
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
             /^Kaccess[[:space:]]/ { maps++ }
             /^Scheck_rcpt([[:space:]]|$)/ { rules++ }
             END { printf "%d:%d", maps, rules }

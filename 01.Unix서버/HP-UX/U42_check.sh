@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 source "${SCRIPT_DIR}/lib/bounded_check.sh"
 
@@ -30,7 +31,7 @@ audit_unix_rpc_evidence() {
     command_executed="inetd·xinetd의 구형 RPC 설정과 로컬 rpcinfo -p 목록 조회"
     if [[ -e "$inetd" || -L "$inetd" ]]; then
         if [[ -f "$inetd" ]] &&
-           result=$(awk -v pattern="$service_pattern" '
+           result=$(command_ran "awk $inetd"; awk -v pattern="$service_pattern" '
                { name=$1; sub(/\/.*/, "", name) }
                name ~ pattern { count++ }
                END { print count+0 }
@@ -46,7 +47,7 @@ audit_unix_rpc_evidence() {
                 name="${file##*/}"
                 [[ "$name" =~ $service_pattern ]] || continue
                 if [[ -f "$file" ]] &&
-                   result=$(awk -F= '
+                   result=$(command_ran "awk $file"; awk -F= '
                        { sub(/#.*/, "") }
                        tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ {
                            gsub(/[[:space:]]/, "", $2)
@@ -69,7 +70,7 @@ audit_unix_rpc_evidence() {
 
     if [[ "$platform" == Solaris ]]; then
         command_executed+=" 및 inetadm SMF 상태 조회"
-        if result=$(LC_ALL=C inetadm 2>/dev/null | awk -v pattern="$service_pattern" '
+        if result=$(command_ran "inetadm"; LC_ALL=C inetadm 2>/dev/null | awk -v pattern="$service_pattern" '
             $1 == "ENABLED" && $2 == "STATE" && $3 == "FMRI" { header=1; next }
             NF == 0 { next }
             $3 !~ /^svc:\// { invalid=1; next }
@@ -91,7 +92,7 @@ audit_unix_rpc_evidence() {
         fi
     fi
 
-    if result=$(LC_ALL=C ciip_bounded_check 5 rpcinfo -p 2>/dev/null | awk '
+    if result=$(command_ran "rpcinfo -p"; LC_ALL=C ciip_bounded_check 5 rpcinfo -p 2>/dev/null | awk '
         $1 == "program" && $2 == "vers" && $3 == "proto" && $4 == "port" { header=1; next }
         NF == 0 { next }
         $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^(tcp|udp)6?$/ && $4 ~ /^[0-9]+$/ { seen[$1]=1; next }

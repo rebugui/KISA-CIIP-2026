@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
@@ -32,7 +33,7 @@ audit_unix_ftp_accounts() {
 
     for file in "$etc/vsftpd.conf" "$etc/vsftpd/vsftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
             /^[[:space:]]*(ftp_username|guest_username|anonymous_enable|guest_enable)[[:space:]]*=/ {
                 key=$0
                 sub(/=.*/, "", key)
@@ -61,7 +62,7 @@ audit_unix_ftp_accounts() {
 
     for file in "$etc/proftpd.conf" "$etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
             tolower($1) == "include" { print "?" }
             $1 ~ /^<\// {
                 if (!depth) { print "?"; next }
@@ -102,7 +103,7 @@ audit_unix_ftp_accounts() {
         fi
     done
 
-    if [[ -f "$etc/passwd" ]] && result=$(LC_ALL=C awk -F: -v configured="$configured" '
+    if [[ -f "$etc/passwd" ]] && result=$(command_ran "awk $etc/passwd"; LC_ALL=C awk -F: -v configured="$configured" '
         BEGIN {
             candidates["ftp"]=0
             candidates["anonymous"]=0

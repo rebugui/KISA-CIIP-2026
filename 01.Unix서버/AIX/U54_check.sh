@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_ftp_transport() {
@@ -30,7 +31,7 @@ audit_unix_ftp_transport() {
     for file in "$etc/vsftpd.conf" "$etc/vsftpd/vsftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         configs=$((configs + 1))
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
             /^[[:space:]]*#/ { next }
             /^[[:space:]]*(ssl_enable|force_local_logins_ssl|force_local_data_ssl|anonymous_enable|allow_anon_ssl|force_anon_logins_ssl|force_anon_data_ssl)[[:space:]]*=/ {
                 key=$0
@@ -58,7 +59,7 @@ audit_unix_ftp_transport() {
     for file in "$etc/proftpd.conf" "$etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         configs=$((configs + 1))
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
             tolower($1) == "tlsengine" && tolower($2) == "on" { engine++ }
             tolower($1) == "tlsrequired" {
                 if (tolower($2) == "on") required++
@@ -79,7 +80,7 @@ audit_unix_ftp_transport() {
     file="$etc/pure-ftpd/conf/TLS"
     if [[ -e "$file" || -L "$file" ]]; then
         configs=$((configs + 1))
-        if [[ -f "$file" ]] && result=$(LC_ALL=C awk 'NF { print $1 }' "$file" 2>/dev/null) &&
+        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk 'NF { print $1 }' "$file" 2>/dev/null) &&
            [[ "$result" =~ ^[0-3]$ ]]; then
             command_result+=$'\n'"Pure-FTPd TLS=${result}"
         else
@@ -89,7 +90,7 @@ audit_unix_ftp_transport() {
 
     if [[ "$platform" == AIX && ( -e "$etc/ftpd.cnf" || -L "$etc/ftpd.cnf" ) ]]; then
         configs=$((configs + 1))
-        if [[ -f "$etc/ftpd.cnf" ]] && result=$(LC_ALL=C awk '
+        if [[ -f "$etc/ftpd.cnf" ]] && result=$(command_ran "awk $etc/ftpd.cnf"; LC_ALL=C awk '
             $1 ~ /^(SSLv3|TLSv1([.][123])?|CIPHER_LIST)$/ { count++ }
             END { print count+0 }
         ' "$etc/ftpd.cnf" 2>/dev/null); then

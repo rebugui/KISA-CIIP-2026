@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_device_inventory() {
@@ -30,7 +31,7 @@ audit_unix_device_inventory() {
     command_result=""
 
     [[ -d "$directory" && -x "$BASH" ]] || return 0
-    counts="$(find "$directory" ${UNIX_DEVICE_SUBMOUNTS[@]+"${UNIX_DEVICE_SUBMOUNTS[@]}"} -xdev \( -type b -o -type c -o -type f -o -type l \) \
+    counts="$(command_ran "find $directory ${UNIX_DEVICE_SUBMOUNTS[*]-} -xdev (-type b -o -type c -o -type f -o -type l)"; find "$directory" ${UNIX_DEVICE_SUBMOUNTS[@]+"${UNIX_DEVICE_SUBMOUNTS[@]}"} -xdev \( -type b -o -type c -o -type f -o -type l \) \
         \( -exec "$BASH" -c '
             for entry do
                 if [[ -b "$entry" || -c "$entry" ]]; then
