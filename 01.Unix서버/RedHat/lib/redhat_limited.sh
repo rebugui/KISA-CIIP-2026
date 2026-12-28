@@ -9,7 +9,7 @@ redhat_limited_check() {
     local -a fields=()
     shift 2
     for path in "$@"; do
-        if details=$(LC_ALL=C stat -Lc '%a %u:%g' -- "$path" 2>/dev/null); then
+        if details=$(command_ran "stat -Lc '%a %u:%g' -- $path"; LC_ALL=C stat -Lc '%a %u:%g' -- "$path" 2>/dev/null); then
             permission='읽기 불가'
             if [[ -r "$path" ]]; then permission='읽기 가능'; fi
             if [[ -d "$path" ]]; then
@@ -29,7 +29,7 @@ redhat_limited_check() {
         U-06) pattern='^[[:space:]]*auth[[:space:]].*pam_wheel[.]so'; policy=/etc/pam.d/su ;;
     esac
     if [[ -n "$policy" && -f "$policy" && -r "$policy" ]] &&
-       count=$(LC_ALL=C awk -v pattern="$pattern" '$0 ~ pattern {n++} END {print n+0}' "$policy" 2>/dev/null); then
+       count=$(command_ran "awk (해당 지시자 수 집계) $policy"; LC_ALL=C awk -v pattern="$pattern" '$0 ~ pattern {n++} END {print n+0}' "$policy" 2>/dev/null); then
         evidence+=$'\n'"${policy}: 해당 지시자 선언 ${count}건 (Include 및 실제 적용은 별도 확인)"
         commands+="; awk로 ${policy}의 해당 지시자 수 집계"
     fi
@@ -49,7 +49,7 @@ redhat_limited_check() {
             if [[ -n "${fields[3]}" ]]; then evidence+=$'\n'"현재 계정에서 조회한 결과: ${fields[3]}"; fi
             commands+="; ${fields[4]}"
             if [[ "$mode" == shadow ]] && [[ -f /etc/shadow ]] &&
-               LC_ALL=C awk -F: 'NF!=7 || !$1 || $3 !~ /^[0-9]+$/ {bad=1} END {exit (!NR || bad)}' /etc/passwd 2>/dev/null; then
+               { command_ran "awk -F: (필드 형식 확인) /etc/passwd"; LC_ALL=C awk -F: 'NF!=7 || !$1 || $3 !~ /^[0-9]+$/ {bad=1} END {exit (!NR || bad)}' /etc/passwd 2>/dev/null; }; then
                 mode=local
             fi
             if [[ "$mode" == local ||

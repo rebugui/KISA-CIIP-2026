@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 ITEM_ID="U-29"
@@ -41,6 +42,7 @@ GUIDELINE_REMEDIATION="/etc/hosts.lpd 파일 제거 또는 /etc/hosts.lpd 파일
 diagnose() {
     local status="" inspection_summary="" command_result="" command_executed=""
     local file=/etc/hosts.lpd
+    command_ran "파일 존재 확인: $file"
     if [[ -d "${file%/*}" && -x "${file%/*}" && ! -e "$file" && ! -L "$file" ]]; then
         diagnosis_result="GOOD"
         status="양호"

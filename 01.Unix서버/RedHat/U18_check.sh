@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 audit_linux_root_file() {
     local file="$1" allowed="$2" allow_service_owners="${3:-false}"
@@ -26,14 +27,15 @@ audit_linux_root_file() {
     inspection_summary="${file}의 소유자와 권한을 확인할 수 없습니다."
     command_result=""
     local metadata listing
+    command_ran "파일 존재 확인: $file"
     command_executed="stat -L -c '%u:%a:%U' ${file}"
     if [[ -f "$file" ]] &&
-       metadata="$(stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
+       metadata="$(command_ran "stat -Lc '%u:%a:%U' -- $file"; stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
        [[ "$metadata" =~ ^([0-9]+):([0-7]{1,4}):([^:]+)$ ]]; then
         local owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}"
         command_result="${file} 소유자 UID ${owner} (${name}), 권한 ${mode}"
         if { [[ "$owner" == 0 ]] || [[ "$allow_service_owners" == true && "$name" =~ ^(bin|sys)$ ]]; } && (( (8#$mode & ~(8#$allowed)) == 0 )); then
-            if ! listing="$(LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
+            if ! listing="$(command_ran "ls -ldL -- $file"; LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
                 [[ "${listing:10:1}" != " " && "${listing:10:1}" != "." ]]; then
                 command_result+=" / 확장 ACL 또는 권한 표시 확인 필요"
                 inspection_summary="${file}의 유효 접근 권한을 확인하세요."

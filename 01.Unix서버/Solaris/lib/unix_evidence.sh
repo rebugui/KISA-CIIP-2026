@@ -48,6 +48,7 @@ audit_unix_root_file() {
     diagnosis_result="MANUAL"
     status="수동진단"
     command_executed="ls로 파일 UID·권한 및 확장 권한 표시 조회"
+    command_ran "파일 존재 확인: $file"
     if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
         inspection_summary="파일 소유자와 권한을 확인할 수 없습니다."
         command_result="$file: 메타데이터 조회 불가"
@@ -83,6 +84,7 @@ audit_unix_config_files() {
     local allowed="$1" allow_service_owners="$2"
     shift 2
     local file evidence="" checked=0 violations=0 unknown=0
+    command_ran "파일 존재 확인: $*"
     for file in "$@"; do
         [[ -e "$file" || -L "$file" ]] || continue
         audit_unix_root_file "$file" "$allowed" "$allow_service_owners"

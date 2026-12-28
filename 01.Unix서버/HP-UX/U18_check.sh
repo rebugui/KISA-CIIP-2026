@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-18"
 ITEM_NAME="/etc/shadow 파일 소유자 및 권한 설정"
@@ -48,7 +49,7 @@ audit_trusted_store() {
         for dir in "$base" "$base"/*; do
             [[ "$dir" != "$base/system" ]] || continue
             # 디렉터리에는 0400 기준을 적용하지 않고, 파일 교체가 가능한 상태만 확인 대상으로 남긴다.
-            metadata="$(LC_ALL=C ls -ldn "$dir" 2>/dev/null)" || metadata=""
+            metadata="$(command_ran "ls -ldn $base 및 하위 디렉터리"; LC_ALL=C ls -ldn "$dir" 2>/dev/null)" || metadata=""
             access="" owner=""
             read -r access links owner rest <<< "$metadata" || true
             if [[ -L "$dir" || ! -d "$dir" || ! -r "$dir" || ! -x "$dir" ||
@@ -57,7 +58,7 @@ audit_trusted_store() {
             fi
             [[ "$dir" != "$base" && -d "$dir" && ! -L "$dir" && -r "$dir" && -x "$dir" ]] || continue
             for file in "$dir"/*; do
-                metadata="$(LC_ALL=C ls -ldn "$file" 2>/dev/null)" || metadata=""
+                metadata="$(command_ran "ls -ldn $base/*/* (계정별 파일)"; LC_ALL=C ls -ldn "$file" 2>/dev/null)" || metadata=""
                 access="" owner=""
                 read -r access links owner rest <<< "$metadata" || true
                 if [[ ! "$owner" =~ ^[0-9]+$ ||
@@ -106,6 +107,7 @@ diagnose() {
     local command_executed="LC_ALL=C ls -ldn (패스워드 저장소)"
 
     local shadow="/etc/shadow" trusted="/tcb/files/auth"
+    command_ran "파일 존재·유형 확인: $shadow $trusted"
     if [[ -d "$trusted" && ! -L "$trusted" && ! -e "$shadow" && ! -L "$shadow" ]]; then
         target_file="$trusted"
     elif [[ -f "$shadow" && ! -L "$shadow" && ! -e "$trusted" && ! -L "$trusted" ]]; then
@@ -116,7 +118,7 @@ diagnose() {
         command_executed="LC_ALL=C ls -ldn ${trusted} 및 계정별 파일 (내용 미열람)"
         audit_trusted_store "$trusted"
     elif [[ -n "$target_file" ]]; then
-        if metadata=$(LC_ALL=C ls -ldn "$target_file" 2>/dev/null); then
+        if metadata=$(command_ran "ls -ldn $target_file"; LC_ALL=C ls -ldn "$target_file" 2>/dev/null); then
             read -r access links owner rest <<< "$metadata"
         fi
         if [[ "$owner" =~ ^[0-9]+$ &&

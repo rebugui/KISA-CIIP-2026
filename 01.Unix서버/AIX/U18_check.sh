@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-18"
 ITEM_NAME="/etc/shadow 파일 소유자 및 권한 설정"
@@ -47,8 +48,9 @@ diagnose() {
     local command_result="저장소 경로·파일 유형 또는 소유자와 권한 조회 결과를 확인할 수 없습니다."
     local command_executed="LC_ALL=C ls -eldn (패스워드 저장소)"
 
+    command_ran "파일 존재·유형 확인: $target_file"
     if [[ -f "$target_file" && ! -L "$target_file" ]]; then
-        if metadata=$(LC_ALL=C ls -eldn "$target_file" 2>/dev/null); then
+        if metadata=$(command_ran "ls -eldn $target_file"; LC_ALL=C ls -eldn "$target_file" 2>/dev/null); then
             read -r access links owner rest <<< "$metadata"
         fi
         if [[ "$owner" =~ ^[0-9]+$ &&
