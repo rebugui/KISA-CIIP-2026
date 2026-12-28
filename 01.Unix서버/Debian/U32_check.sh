@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-32"
@@ -45,7 +46,7 @@ diagnose() {
     local inspection_summary="로컬 로그인 계정의 홈 디렉터리를 모두 확인할 수 없습니다."
     local command_result="" command_executed="/etc/passwd의 로컬 로그인 계정 홈 디렉터리 존재 여부 확인"
     local uid_min uid home shell checked=0 missing=0 unknown=0
-    uid_min="$(awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
+    uid_min="$(command_ran "awk (UID_MIN) /etc/login.defs"; awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
     if [[ -e /etc/login.defs && ! -r /etc/login.defs ]]; then
         unknown=$((unknown + 1))
@@ -69,7 +70,7 @@ diagnose() {
             elif [[ -d "$home" ]]; then
                 checked=$((checked + 1))
             elif [[ -e "$home" ]] || { (( EUID == 0 )) &&
-                    [[ "$(LC_ALL=C stat -L -- "$home" 2>&1 >/dev/null)" =~ (No\ such\ file|Not\ a\ directory) ]]; }; then
+                    [[ "$(command_ran "stat -L -- $home"; LC_ALL=C stat -L -- "$home" 2>&1 >/dev/null)" =~ (No\ such\ file|Not\ a\ directory) ]]; }; then
                 missing=$((missing + 1))
             else
                 unknown=$((unknown + 1))

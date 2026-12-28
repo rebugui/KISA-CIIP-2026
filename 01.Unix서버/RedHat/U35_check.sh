@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-35"
 ITEM_NAME="공유 서비스에 대한 익명 접근 제한 설정"
@@ -37,9 +38,10 @@ diagnose() {
     local inspection_summary="FTP, Samba 및 NFS의 활성 구성을 확인하고 익명 접근 허용 여부를 대조하세요."
     local command_result="" command_executed="FTP·Samba·NFS의 기본 설정에서 익명 및 게스트 접근 관련 증적 조회"
     local file count observed=0
+    command_ran "파일 존재 확인: /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd/proftpd.conf /etc/samba/smb.conf /etc/exports /etc/pure-ftpd/conf/NoAnonymous"
     for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd/proftpd.conf /etc/samba/smb.conf /etc/exports; do
         [[ -f "$file" ]] || continue
-        if count="$(awk -v file="$file" '
+        if count="$(command_ran "awk (익명·게스트 설정 행) $file"; awk -v file="$file" '
             { sub(/^[[:space:]]*/, ""); line=tolower($0) }
             line ~ /^[#;]/ || line == "" { next }
             file ~ /vsftpd/ && line ~ /^anonymous_enable[[:space:]]*=[[:space:]]*yes[[:space:]]*$/ { n++ }
@@ -60,6 +62,7 @@ diagnose() {
     done
     if [[ -f /etc/pure-ftpd/conf/NoAnonymous ]]; then
         local setting
+        command_ran "파일 읽기: /etc/pure-ftpd/conf/NoAnonymous"
         if setting="$(< /etc/pure-ftpd/conf/NoAnonymous)" && [[ "$setting" == 1 || "$setting" == 0 ]]; then
             observed=$((observed + 1))
             command_result+="Pure-FTPd NoAnonymous=${setting}"$'\n'
@@ -67,7 +70,7 @@ diagnose() {
     fi
     if [[ -f /etc/samba/smb.conf ]] && command -v testparm >/dev/null 2>&1; then
         local samba_config
-        if samba_config="$(LC_ALL=C testparm -s /etc/samba/smb.conf 2>/dev/null)"; then
+        if samba_config="$(command_ran "testparm -s /etc/samba/smb.conf"; LC_ALL=C testparm -s /etc/samba/smb.conf 2>/dev/null)"; then
             local guest_allowed guest_only guest_mapping
             read -r guest_allowed guest_only guest_mapping < <(awk -F= '
                 tolower($1) ~ /^[[:space:]]*guest ok[[:space:]]*$/ &&

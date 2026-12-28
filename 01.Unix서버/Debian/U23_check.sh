@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-23"
 ITEM_NAME="SUID, SGID, Sticky bit 설정 파일 점검"
@@ -57,10 +58,10 @@ linux_local_mount_paths() {
 collect_linux_local_scan_roots() {
     local inventory path device root_device complete=true
     roots=(/)
-    if inventory="$(findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" &&
-       [[ -n "$inventory" ]] && root_device="$(stat -Lc '%d' / 2>/dev/null)"; then
+    if inventory="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" &&
+       [[ -n "$inventory" ]] && root_device="$(command_ran "stat -Lc %d /"; stat -Lc '%d' / 2>/dev/null)"; then
         while IFS= read -r -d '' path; do
-            if ! device="$(stat -Lc '%d' -- "$path" 2>/dev/null)"; then
+            if ! device="$(command_ran "stat -Lc %d $path"; stat -Lc '%d' -- "$path" 2>/dev/null)"; then
                 complete=false
             elif [[ "$device" != "$root_device" ]]; then
                 roots+=("$path")
@@ -92,7 +93,7 @@ diagnose() {
         fi
     done
     if (( ${#roots[@]} )); then
-        counts="$(find -H "${roots[@]}" -xdev -type f -perm /7000 -printf '%m\n' 2>/dev/null |
+        counts="$(command_ran "find -H ${roots[*]} -xdev -type f -perm /7000 -printf %m"; find -H "${roots[@]}" -xdev -type f -perm /7000 -printf '%m\n' 2>/dev/null |
         awk '
             /^[0-7][0-7][0-7][0-7]$/ {
                 special=substr($0,1,1)
@@ -124,7 +125,7 @@ diagnose() {
 
     # 네트워크 마운트가 있거나 목록을 읽지 못하면 양호로 보지 않는다.
     local mount_list="" network_paths="" mount_note=""
-    if ! mount_list="$(findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
+    if ! mount_list="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
         mount_note="마운트 목록을 조회하지 못해 검색 범위를 확정할 수 없습니다."
     else
         network_paths="$(awk '$NF ~ /^(nfs[234]?|cifs|smbfs|smb3|ncpfs|afs|glusterfs|fuse\.glusterfs|ceph|fuse\.ceph|fuse\.sshfs|lustre|gpfs|9p|davfs|fuse\.davfs|fuse\.s3fs|beegfs)$/ { printf "%s ", $1 }' <<< "$mount_list")"

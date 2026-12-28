@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-26"
 ITEM_NAME="/dev에 존재하지 않는 device 파일 점검"
@@ -49,10 +50,10 @@ diagnose() {
         case "$filesystem" in devpts|mqueue|proc|sysfs|autofs|nfs|nfs[234]|cifs|smbfs|smb3|ncpfs|afs|glusterfs|ceph|lustre|gpfs|9p|davfs|beegfs|virtiofs|vboxsf|fuse|fuse.*) continue ;; esac
         printf -v path '%b' "$target"
         case "$path" in /dev/shm|/dev/shm/*) continue ;; /dev/*) dev_roots+=("$path") ;; esac
-    done < <(findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)
+    done < <(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)
 
     if [[ -d /dev ]]; then
-        counts="$(find "${dev_roots[@]}" -xdev \( -path /dev/mqueue -o -path /dev/shm \) -prune -o \
+        counts="$(command_ran "find ${dev_roots[*]} -xdev ( -path /dev/mqueue -o -path /dev/shm ) -prune -o ( -type l -xtype f -o -type b -o -type c -o -type f -o -xtype l )"; find "${dev_roots[@]}" -xdev \( -path /dev/mqueue -o -path /dev/shm \) -prune -o \
             \( -type l -xtype f \) -printf 'filelink\n' -o \
             \( -type b -o -type c -o -type f -o -xtype l \) -printf '%y\n' </dev/null 2>/dev/null |
             awk '
@@ -81,7 +82,7 @@ diagnose() {
 
     # 네트워크 마운트가 있거나 목록을 읽지 못하면 양호로 보지 않는다.
     local mount_list="" network_paths="" mount_note=""
-    if ! mount_list="$(findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
+    if ! mount_list="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
         mount_note="마운트 목록을 조회하지 못해 검색 범위를 확정할 수 없습니다."
     else
         network_paths="$(awk '$NF ~ /^(nfs[234]?|cifs|smbfs|smb3|ncpfs|afs|glusterfs|fuse\.glusterfs|ceph|fuse\.ceph|fuse\.sshfs|lustre|gpfs|9p|davfs|fuse\.davfs|fuse\.s3fs|beegfs)$/ { printf "%s ", $1 }' <<< "$mount_list")"

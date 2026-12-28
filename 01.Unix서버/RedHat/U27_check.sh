@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 source "${SCRIPT_DIR}/lib/r_service_probe.sh"
 
@@ -85,13 +86,13 @@ diagnose() {
             file="${files[index]}"
             [[ -e "$file" || -L "$file" ]] || continue
             if [[ -L "$file" || ! -f "$file" ]] ||
-               ! metadata="$(stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
+               ! metadata="$(command_ran "stat -Lc %u:%a $file"; stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
                [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
                 unknown=$((unknown + 1))
                 continue
             fi
             owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" uid="${expected_owners[index]}"
-            if ! rules="$(awk '/^[[:space:]]*#/ { next }
+            if ! rules="$(command_ran "awk $file"; awk '/^[[:space:]]*#/ { next }
                 $1 ~ /^\+|\+$/ || $2 ~ /^\+|\+$/ { wildcards++ }
                 END { print wildcards+0 }' "$file" 2>/dev/null)"; then
                 unknown=$((unknown + 1))

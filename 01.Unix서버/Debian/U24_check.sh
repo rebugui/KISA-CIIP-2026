@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-24"
@@ -41,7 +42,7 @@ inspect_environment_file() {
     local file="$1" expected_owner="$2" metadata owner mode
     [[ -e "$file" || -L "$file" ]] || return 0
     if [[ ! -f "$file" ]] ||
-        ! metadata="$(stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
+        ! metadata="$(command_ran "stat -Lc %u:%a $file"; stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
         [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
         unknown=$((unknown + 1))
         return
@@ -49,7 +50,7 @@ inspect_environment_file() {
     owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}"
     checked=$((checked + 1))
     if [[ "$file" == /etc/* ]] && (( 10#$owner == 0 && (8#$mode & 0022) == 0020 )) &&
-        [[ "$(stat -Lc '%g' -- "$file" 2>/dev/null)" == 0 ]]; then
+        [[ "$(command_ran "stat -Lc %g $file"; stat -Lc '%g' -- "$file" 2>/dev/null)" == 0 ]]; then
         unknown=$((unknown + 1))
     elif (( (10#$owner != 0 && 10#$owner != 10#$expected_owner) || (8#$mode & 0022) != 0 )); then
         violations=$((violations + 1))

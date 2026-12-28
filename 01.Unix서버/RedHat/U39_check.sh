@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-39"
 ITEM_NAME="불필요한 NFS 서비스 비활성화"
@@ -46,6 +47,7 @@ diagnose() {
     local svc process_file process_name threads="" active=0 configured=0 unknown=0 file count
     for svc in nfs-kernel-server nfs-server nfs-ganesha; do
         local state_rc=0
+        command_ran "systemctl is-active $svc"
         systemctl is-active --quiet "$svc" 2>/dev/null || state_rc=$?
         case "$state_rc" in
             0) active=1 ;;
@@ -82,7 +84,7 @@ diagnose() {
     for file in /etc/exports /etc/exports.d/*.exports; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] &&
-            count="$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
+            count="$(command_ran "awk $file"; awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
             configured=$((configured + count))
         else
             unknown=$((unknown + 1))
@@ -98,6 +100,7 @@ diagnose() {
     if [[ "$diagnosis_result" == GOOD ]]; then
         local helpers="" helper
         for helper in nfs-blkmap nfs-idmapd rpc-statd; do
+            command_ran "systemctl is-active $helper.service"
             systemctl is-active --quiet "$helper.service" 2>/dev/null && helpers+="$helper "
         done
         for process_file in /proc/[0-9]*/comm; do

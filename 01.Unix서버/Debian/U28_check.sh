@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+command_log_start
 
 ITEM_ID="U-28"
 ITEM_NAME="접속 IP 및 포트 제한"
@@ -46,14 +47,14 @@ diagnose() {
     local file rules nft_ruleset
     for file in /etc/hosts.allow /etc/hosts.deny; do
         if [[ -f "$file" ]] &&
-           rules="$(awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
+           rules="$(command_ran "awk $file"; awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
             command_result+="${file} 유효 내용 행 ${rules}개"$'\n'
         else
             command_result+="${file} 조회 불가 또는 파일 없음"$'\n'
         fi
     done
 
-    if nft_ruleset="$(nft list ruleset 2>/dev/null)"; then
+    if nft_ruleset="$(command_ran "nft list ruleset"; nft list ruleset 2>/dev/null)"; then
         rules="$(awk '/^[[:space:]]*type[[:space:]].*hook[[:space:]]+input([[:space:];]|$)/ { n++ } END { print n+0 }' <<< "$nft_ruleset")"
         command_result+="nftables input 훅 선언 ${rules}개"
     else
