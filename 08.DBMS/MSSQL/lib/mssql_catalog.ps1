@@ -3,6 +3,12 @@ $CiipMssqlLibrary = $PSScriptRoot
 $script:CiipMssqlSubmitted = $false
 $script:CiipMssqlFailure = $null
 $script:CiipMssqlEvidenceRejected = $false
+$script:CiipMssqlCommands = [Collections.Generic.List[string]]::new()
+
+function Add-CiipMssqlCommand([string]$Text) {
+    $line = $Text -replace '\s*[\r\n]+\s*', ' '
+    if (!$script:CiipMssqlCommands.Contains($line)) { $script:CiipMssqlCommands.Add($line) }
+}
 if (!(Get-Variable -Name CiipMssqlReviewState -ErrorAction SilentlyContinue)) { $CiipMssqlReviewState = $null }
 
 function Get-CiipMssqlEvidenceSql([string]$ItemId) {
@@ -32,6 +38,7 @@ function Read-CiipMssqlFile([string]$Path) {
     $file = Get-Item -LiteralPath $Path -ErrorAction Stop
     if ($file -isnot [IO.FileInfo] -or $file.Length -gt 8388608 -or
         ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '일반 증적 파일이 필요합니다.' }
+    Add-CiipMssqlCommand "DBA 제출 자료 읽기: $($file.FullName)"
     return [IO.File]::ReadAllLines($file.FullName, [Text.UTF8Encoding]::new($false, $true))
 }
 
@@ -137,6 +144,7 @@ function ConvertFrom-CiipMssqlExport([string[]]$Lines, [string]$Code, [string]$D
 }
 
 function Get-CiipMssqlLocalInstance {
+    Add-CiipMssqlCommand 'Get-Service (실행 중인 MSSQLSERVER, MSSQL$*)'
     $services = @(Get-Service -ErrorAction Stop | Where-Object {
         $_.Status -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
     } | Select-Object -First 2)
@@ -151,9 +159,11 @@ function Get-CiipMssqlRows([string]$ItemId, [string]$Database, [string]$Query) {
     $key = "catalog/$($target.Name):$($target.Port)/$Database/$code"
     if ($CiipMssqlReviewState -and $CiipMssqlReviewState.Cache.ContainsKey($key)) {
         $script:CiipMssqlSubmitted = $CiipMssqlReviewState.Submitted.ContainsKey($key)
+        if ($CiipMssqlReviewState.Commands) { foreach ($line in @($CiipMssqlReviewState.Commands[$key])) { if ($line) { Add-CiipMssqlCommand $line } } }
         return $CiipMssqlReviewState.Cache[$key]
     }
     $nativeSucceeded = $false
+    $recorded = $script:CiipMssqlCommands.Count
     $alreadyAttempted = $CiipMssqlReviewState -and $CiipMssqlReviewState.Attempted.ContainsKey($key)
     try {
         if ($CiipMssqlReviewState) {
@@ -163,6 +173,7 @@ function Get-CiipMssqlRows([string]$ItemId, [string]$Database, [string]$Query) {
         if ($env:DB_HOST -or $env:DB_PORT) { $server = "tcp:$($target.Name),$($target.Port)" }
         else { $server = Get-CiipMssqlLocalInstance }
         Import-Module SqlServer -ErrorAction SilentlyContinue
+        Add-CiipMssqlCommand "Invoke-Sqlcmd -ServerInstance $server -Database $Database -Query `"$Query`" -ConnectionTimeout 5 -QueryTimeout 15"
         $rows = @(Invoke-Sqlcmd -ServerInstance $server -Database $Database -Query $Query -ConnectionTimeout 5 -QueryTimeout 15 -ErrorAction Stop)
         $nativeSucceeded = $true
     } catch {
@@ -196,7 +207,11 @@ function Get-CiipMssqlRows([string]$ItemId, [string]$Database, [string]$Query) {
         $script:CiipMssqlSubmitted = $true
         if ($CiipMssqlReviewState) { $CiipMssqlReviewState.Submitted[$key] = $true }
     }
-    if ($CiipMssqlReviewState) { $CiipMssqlReviewState.Cache[$key] = $rows }
+    if ($CiipMssqlReviewState) {
+        $CiipMssqlReviewState.Cache[$key] = $rows
+        if (!$CiipMssqlReviewState.Commands) { $CiipMssqlReviewState.Commands = @{} }
+        $CiipMssqlReviewState.Commands[$key] = @($script:CiipMssqlCommands | Select-Object -Skip $recorded)
+    }
     return $rows
 }
 
@@ -260,9 +275,6 @@ function Save-CiipMssqlResult {
     param($ItemId, $ItemName, $Status, $FinalResult, $InspectionSummary, $CommandResult, $CommandExecuted,
           $GuidelinePurpose, $GuidelineThreat, $GuidelineCriteriaGood, $GuidelineCriteriaBad,
           $GuidelineRemediation, $ScriptDir)
-    if ($script:CiipMssqlSubmitted) {
-        $PSBoundParameters['CommandExecuted'] = "DBA 제출 카탈로그 SQL (호스트·포트·DB·항목 대조)"
-    }
     if ($script:CiipMssqlEvidenceRejected -and $FinalResult -eq 'MANUAL') {
         $PSBoundParameters['InspectionSummary'] = "$InspectionSummary 제출한 자료의 호스트·포트·DB와 조회 완료 여부를 확인하세요."
     }
@@ -287,6 +299,7 @@ function Save-CiipMssqlResult {
                 $target = Get-CiipMssqlTarget
                 if ($env:DB_HOST -or $env:DB_PORT) { $server = "tcp:$($target.Name),$($target.Port)" }
                 else { $server = Get-CiipMssqlLocalInstance }
+                Add-CiipMssqlCommand "Invoke-Sqlcmd -ServerInstance $server -Database master -Query 'SELECT COUNT(*) AS n FROM sys.databases WHERE containment <> 0'"
                 $rows = @(Invoke-Sqlcmd -ServerInstance $server -Database master -Query 'SELECT COUNT(*) AS n FROM sys.databases WHERE containment <> 0' -ConnectionTimeout 5 -QueryTimeout 15 -ErrorAction Stop)
                 $count = 0
                 if ($rows.Count -ne 1 -or [string]$rows[0].n -cnotmatch '^[0-9]+$' -or
@@ -310,5 +323,8 @@ function Save-CiipMssqlResult {
         } catch { $shown = '확인 불가' }
         $PSBoundParameters['CommandResult'] = (@($CommandResult, "접속 대상: $shown") | Where-Object { $_ }) -join "`n"
     }
+    # D-13 reads the registry itself and already states exactly what it queried.
+    if ($ItemId -ne 'D-13') { $PSBoundParameters['CommandExecuted'] = if ($script:CiipMssqlCommands.Count) { $script:CiipMssqlCommands -join '; ' }
+        else { '실행 없음: DB 조회 명령을 실행하지 않음' } }
     Save-DualResult @PSBoundParameters
 }

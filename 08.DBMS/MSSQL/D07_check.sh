@@ -23,6 +23,7 @@ source "$SCRIPT_DIR/lib/mssql.sh" || exit 1
 collect_dbms_processes() {
     local platform="$1" status_file
     shift
+    command_ran "awk (Name, State, UID) /proc/*/status"
     for status_file in /proc/[0-9]*/status; do
         [[ -r "$status_file" ]] || continue
         awk -v names=" $* " -v platform="$platform" '
@@ -57,6 +58,7 @@ diagnose_dbms_service_account() {
     local result="MANUAL" status="수동진단"
     local summary="현재 프로세스 범위에서 ${platform} 데몬의 실행 계정을 확인할 수 없습니다. 서비스가 실행 중인 호스트 또는 컨테이너에서 다시 확인하세요."
 
+    command_ran "ps -e -o uid= -o stat= -o comm="
     if ! processes="$(LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
         evidence_source="Linux /proc process status (Name, State, effective UID)"
         processes="$(collect_dbms_processes "$platform" "$@")"
@@ -134,6 +136,7 @@ mssql_endpoint_owner() (
     (( ${#tables[@]} )) || return 1
 
     # Leave the connection open without sending a login or any application data.
+    command_ran "exec 9<>/dev/tcp/$host/$port; readlink /proc/self/fd/9; /proc/net/tcp, /proc/net/tcp6"
     exec 9<>"/dev/tcp/$host/$port" || return 1
     client="$(readlink /proc/self/fd/9)" || return 1
     [[ "$client" =~ ^socket:\[([0-9]+)\]$ ]] || return 1
@@ -144,6 +147,7 @@ mssql_endpoint_owner() (
     done
     [[ -n "$peer" ]] || return 1
 
+    command_ran "/proc/*/comm, exe, fd, status (sqlservr)"
     for dir in /proc/[0-9]*; do
         IFS= read -r name <"$dir/comm" 2>/dev/null && [[ "$name" == sqlservr ]] || continue
         # Pin the process directory while checking its socket, executable and UID.

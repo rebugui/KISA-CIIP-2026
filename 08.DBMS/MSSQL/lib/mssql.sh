@@ -1,6 +1,7 @@
 #!/bin/bash
 DBMS_PRODUCT=MSSQL
 source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
+[[ "${1:-}" == --print-evidence-sql ]] || ! type command_log_start >/dev/null 2>&1 || command_log_start
 
 catalog_endpoint() {
     printf '%s:%s' "${DB_HOST:-localhost}" "${DB_PORT:-1433}"
@@ -57,6 +58,7 @@ mssql_live_query() {
     if [[ "${CIIP_MSSQL_TRUST_SERVER_CERT:-0}" == 1 ]]; then
         client+=(-C)
     fi
+    ! type command_ran >/dev/null 2>&1 || command_ran "${client[*]} -Q \"SET NOCOUNT ON; $query\""
     SQLCMDPASSWORD="$password" "${client[@]}" -Q "SET NOCOUNT ON; $query" </dev/null 2>/dev/null
 }
 
@@ -164,6 +166,7 @@ mssql_read_export() {
     local path="$1" code="$2" database="$3" expected_db="" host="${DB_HOST:-localhost}" machine ip
     [[ -r "$path" && -f "$path" && ! -L "$path" ]] || return 1
     [[ $(wc -c < "$path") -le 8388608 ]] || return 1
+    ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $path"
     machine="$host"; ip="$host"
     case "$host" in
         localhost|127.0.0.1|::1) machine=$(get_hostname) || return 1; ip="" ;;

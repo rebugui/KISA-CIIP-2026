@@ -60,10 +60,12 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
             $localInstance = Get-CiipMssqlLocalInstance
             $instanceName = ($localInstance -split '\\')[-1]
             if ($instanceName -eq $env:COMPUTERNAME) { $instanceName = 'MSSQLSERVER' }
+            Add-CiipMssqlCommand "Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL'"
             $instances = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction Stop
             $instanceId = $instances.PSObject.Properties[$instanceName].Value
             if ($instanceId -and $instanceId -match '^[A-Za-z0-9_.-]+$') {
                 $key = "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$instanceId\MSSQLServer\Parameters"
+                Add-CiipMssqlCommand "Get-ItemProperty -LiteralPath '$key'"
                 $parameters = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
                 $paths = @($parameters.PSObject.Properties |
                     Where-Object { $_.Name -match '^SQLArg[0-9]+$' -and $_.Value -match '^-[del].+' } |
@@ -71,7 +73,7 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
                     Where-Object { Test-Path -LiteralPath $_ })
                 $dataFiles = @($paths | Where-Object { $_ -match '\.mdf$' } |
                     ForEach-Object { Split-Path -Parent $_ } | Select-Object -Unique |
-                    ForEach-Object { Get-ChildItem -LiteralPath $_ -File -ErrorAction SilentlyContinue |
+                    ForEach-Object { Add-CiipMssqlCommand "Get-ChildItem -LiteralPath '$_' -File"; Get-ChildItem -LiteralPath $_ -File -ErrorAction SilentlyContinue |
                         Where-Object { $_.Extension -in '.mdf', '.ndf', '.ldf' } |
                         Select-Object -ExpandProperty FullName })
                 $paths = @($paths + $dataFiles | Select-Object -Unique)
@@ -84,6 +86,7 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
     $checkedPaths = @{}
     foreach ($path in $paths) {
         try {
+            Add-CiipMssqlCommand "Get-Item -LiteralPath '$path'"
             $item = Get-Item -LiteralPath $path -ErrorAction Stop
             $parent = Split-Path -Parent $item.FullName
         }
@@ -96,6 +99,7 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
             if (-not $candidate -or $checkedPaths.ContainsKey($candidate)) { continue }
             $checkedPaths[$candidate] = $true
             try {
+                Add-CiipMssqlCommand "Get-Acl -LiteralPath '$candidate'"
                 $acl = Get-Acl -LiteralPath $candidate -ErrorAction Stop
                 $resultDetails += "${candidate}: 소유자=$($acl.Owner)"
                 foreach ($rule in $acl.Access) {

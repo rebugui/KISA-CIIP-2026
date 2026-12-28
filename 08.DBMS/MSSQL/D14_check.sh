@@ -39,6 +39,7 @@ inspect_path_chain() {
             [[ "$candidate" != "$seen" ]] || return 0
         done
         checked_paths+=("$candidate")
+        command_ran "stat -Lc '%a' -- $candidate"
         if ! mode="$(stat -Lc '%a' -- "$candidate" 2>/dev/null)" ||
            [[ ! "$mode" =~ ^[0-7]{1,4}$ ]]; then
             unavailable=$((unavailable + 1))
@@ -65,6 +66,7 @@ diagnose() {
         set -- "$CIIP_MSSQL_CONFIG"
     fi
     for path in "$@"; do
+        command_ran "realpath -e -- $path"
         if [[ "$path" != /* || "$path" =~ [[:cntrl:]] || ! ( -f "$path" || -d "$path" ) ]] ||
            ! resolved="$(realpath -e -- "$path" 2>/dev/null)" || [[ "$resolved" =~ [[:cntrl:]] ]]; then
             unavailable=$((unavailable + 1))

@@ -56,6 +56,7 @@ if (!(Test-CiipMssqlLocalEvidenceTarget) -and !$isLiteralAddress) {
     $commandExecuted = 'Windows 호스트 점검'
 } else {
     try {
+        Add-CiipMssqlCommand 'Get-CimInstance -ClassName Win32_Service (실행 중인 MSSQL 서비스)'
         $services = @(Get-CimInstance -ClassName Win32_Service -ErrorAction Stop | Where-Object {
             $_.State -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
         })
@@ -63,12 +64,15 @@ if (!(Test-CiipMssqlLocalEvidenceTarget) -and !$isLiteralAddress) {
             $inspection_summary = '지정한 주소와 포트에서 수신하는 SQL Server 서비스의 PID와 실행 계정을 확인하세요.'
             $commandExecuted = 'Get-NetTCPConnection Listen, Win32_Service, Win32_Process.GetOwnerSid'
             $target = Get-CiipMssqlTarget
+            if (!$isLiteralAddress) { Add-CiipMssqlCommand "[Net.Dns]::GetHostAddresses($($target.Name))" }
             $addresses = if ($isLiteralAddress) { @($literalAddress) } else { @([Net.Dns]::GetHostAddresses($target.Name)) }
             if (!$addresses.Count) { throw '대상 IP 미확인' }
+            Add-CiipMssqlCommand "Get-NetTCPConnection -State Listen -LocalPort $($target.Port)"
             $bindings = @(Get-NetTCPConnection -State Listen -LocalPort ([int]$target.Port) -ErrorAction Stop)
             $owners = @(
                 foreach ($candidateAddress in $addresses) {
                     $address = if ($candidateAddress.IsIPv4MappedToIPv6) { $candidateAddress.MapToIPv4() } else { $candidateAddress }
+                    if (![Net.IPAddress]::IsLoopback($address)) { Add-CiipMssqlCommand "Get-NetIPAddress -IPAddress $address" }
                     if (![Net.IPAddress]::IsLoopback($address) -and
                         !(Get-NetIPAddress -IPAddress $address.ToString() -ErrorAction Stop)) { throw '로컬 주소 미확인' }
                     $ipv4 = $address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork
@@ -100,9 +104,11 @@ if (!(Test-CiipMssqlLocalEvidenceTarget) -and !$isLiteralAddress) {
                 try {
                     $processId = [uint32]$service.ProcessId
                     if ($processId -eq 0) { continue }
+                    Add-CiipMssqlCommand "Get-CimInstance -ClassName Win32_Process -Filter 'ProcessId = $processId'"
                     $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $processId" -ErrorAction Stop)
                     if ($processes.Count -ne 1 -or $processes[0].Name -ine 'sqlservr.exe' -or
                         $processes[0].ProcessId -ne $processId) { continue }
+                    Add-CiipMssqlCommand "Invoke-CimMethod Win32_Process(ProcessId = $processId) -MethodName GetOwnerSid"
                     $owner = Invoke-CimMethod -InputObject $processes[0] -MethodName GetOwnerSid -ErrorAction Stop
                     if ("$($owner.ReturnValue)" -cne '0' -or $owner.Sid -cnotmatch '\AS-[0-9]+(?:-[0-9]+)+\z') { continue }
                     $checked++
