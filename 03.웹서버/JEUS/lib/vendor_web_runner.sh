@@ -35,24 +35,34 @@ good=0 vulnerable=0 manual=0 excluded=0 errors=0
 : > "$workspace/verdicts"
 # Collect all automatic results before asking the operator for statements.
 for id in "${items[@]}"; do
-    [[ -f "$SCRIPT_DIR/${id//-/}_check.sh" ]] || continue
+    if [[ ! -f "$SCRIPT_DIR/${id//-/}_check.sh" ]]; then
+        ciip_render_failed_item "$id" "$(ciip_batch_error_reason "$id" 0 0)" >&2 || :
+        continue
+    fi
     failure=0
     ciip_run_item run_item "$id" > "$workspace/auto-$id" 2>/dev/null || failure=$?
     printf '%s\n' "$failure" > "$workspace/status-$id"
+    if (( failure == 0 )) && batch_json record "$workspace/auto-$id" "$id" 2>/dev/null; then
+        ciip_show_item < "$workspace/auto-$id"
+    else
+        ciip_render_failed_item "$id" "$(ciip_batch_error_reason "$id" "$failure" "$?")" >&2 || :
+    fi
 done
 
 CIIP_INPUT_ENDED=0
 for id in "${items[@]}"; do
     reason=""
     if [[ ! -f "$workspace/status-$id" ]]; then
-        reason="missing script"
+        reason=$(ciip_batch_error_reason "$id" 0 0)
     elif IFS= read -r failure < "$workspace/status-$id" && (( failure == 0 )); then
         mv -- "$workspace/auto-$id" "$workspace/output"
         if batch_json record "$workspace/output" "$id" 2>/dev/null; then
             IFS= read -r verdict < "$workspace/verdict"
             interview_state="미질문"
             if [[ "$verdict" == MANUAL && "$CIIP_INPUT_ENDED" == 0 ]]; then
-                ciip_read_statement "[$id] $(cat "$workspace/detail")"
+                ciip_show_item < "$workspace/output"
+                question=$(ciip_render_item summary < "$workspace/output") || question=""
+                ciip_read_statement "[$id] $question"
                 interview_state=$(ciip_statement_status)
                 if [[ -n "$CIIP_STATEMENT" ]]; then
                     escape_json_string "$CIIP_STATEMENT" > "$workspace/statement.json"
@@ -75,15 +85,10 @@ for id in "${items[@]}"; do
             { printf '\n'; ciip_render_item < "$workspace/output"; } >> "$workspace/blocks" || exit 1
             printf '%s %s\n' "$id" "$verdict" >> "$workspace/verdicts"
         else
-            case "$?" in
-                2) reason="wrong or missing item_id" ;;
-                3) reason="invalid final_result" ;;
-                4) reason="inspection.status does not match final_result" ;;
-                *) reason="unable to read a JSON result" ;;
-            esac
+            reason=$(ciip_batch_error_reason "$id" 0 "$?")
         fi
     else
-        reason="exit status $failure"
+        reason=$(ciip_batch_error_reason "$id" "$failure" 0)
     fi
     if [[ -n "$reason" ]]; then
         if (( errors )); then printf ',\n' >> "$workspace/errors"; fi

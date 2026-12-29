@@ -274,13 +274,17 @@ GUIDELINE_REMEDIATION="DB 서버에 대해 지정된 IP 주소에서만 접근 �
 
 # 대화형 단독 실행에서는 주소 체계에 필요한 기관 기준(최소 프리픽스)을 한 번 묻는다.
 ask_prefix_policy() {
-    local family name reply
+    local family name reply shown=0
     for family in 4 6; do
         case "${CIIP_D10_ADDRESS_FAMILY:-}" in both|"ipv$family") ;; *) continue ;; esac
         name="CIIP_ALTIBASE_D10_MIN_PREFIX_IPV$family"
         [[ -z "${!name:-}" ]] || continue
-        printf '기관이 허용하는 IPv%s 최소 프리픽스 길이(%s)를 입력하세요. Enter 또는 EOF는 생략합니다.\n' "$family" "$name" >&2
-        ciip_read_input_line reply || return 0
+        if (( ! shown )); then
+            shown=1
+            altibase_preview "$ITEM_ID" "$scratch"
+        fi
+        printf '기관이 허용하는 IPv%s 최소 프리픽스 길이(%s)를 입력하세요. Enter 또는 EOF는 생략합니다.\n' "$family" "$name" >&2 || :
+        if ! ciip_read_input_line reply; then : > "$scratch/eof"; return 0; fi
         [[ -z "$reply" ]] || export "$name=$reply"
     done
 }

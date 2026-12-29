@@ -62,6 +62,7 @@ try {
         }
         $record = Get-RunallCheckResult -Path $script -ItemId $item -CheckArguments $checkArguments
         $records[$item] = $record
+        Show-CiipBatchResult $record
     }
     $CiipMssqlReviewState.Prompt = $true
     foreach ($item in $items) {
@@ -70,6 +71,7 @@ try {
             $script = Join-Path $SCRIPT_DIR (($item -replace "-", "") + "_check.ps1")
             $checkArguments = @()
             if ($argumentsByItem.ContainsKey($item)) { $checkArguments = $argumentsByItem[$item] }
+            $CiipMssqlReviewState.CurrentRecord = $record
             $record = Get-RunallCheckResult -Path $script -ItemId $item -CheckArguments $checkArguments
         }
         if ($record.final_result -eq "ERROR") {
@@ -81,7 +83,7 @@ try {
     $script:EvidenceInputEnded = $false
     foreach ($item in $items) {
         $record = $records[$item]
-        Add-CiipBatchStatement -Record $record
+        Add-CiipBatchStatement -Record $record -InputClosed:([bool]$CiipMssqlReviewState.Eof)
         $json = $record | ConvertTo-Json -Depth 10
         $results += $json
         Append-RunallTextResult -JsonObj $json -TxtFile $TXT_FILE

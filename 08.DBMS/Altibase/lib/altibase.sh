@@ -1,6 +1,8 @@
 #!/bin/bash
 # Altibase 점검에서만 쓰는 증적 수집, 입력 및 재평가.
 source "$SCRIPT_DIR/lib/results.sh" || return 1
+unset CIIP_SKIP_PREVIEW CIIP_INPUT_ENDED
+CIIP_INPUT_ENDED=0
 
 altibase_target() {
     if [[ -n "${CIIP_ALTIBASE_TARGET:-}" ]]; then
@@ -17,8 +19,10 @@ altibase_target() {
 altibase_ask_target() {
     local reply
     if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then
-        printf '%s\n' 'DBA 증적을 입력하려면 로컬 대상 DB의 이름(DB_NAME)을 입력하세요. Enter 또는 EOF는 생략합니다.' >&2
-        if ciip_read_input_line reply && [[ -n "$reply" ]]; then
+        printf '%s\n' 'DBA 증적을 입력하려면 로컬 대상 DB의 이름(DB_NAME)을 입력하세요. Enter 또는 EOF로 자료 입력을 생략합니다.' >&2 || :
+        if ! ciip_read_input_line reply; then
+            CIIP_INPUT_ENDED=1
+        elif [[ -n "$reply" ]]; then
             if [[ "$reply" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$ ]]; then
                 export CIIP_ALTIBASE_TARGET="$reply"
                 altibase_target
@@ -171,32 +175,36 @@ altibase_apply_input() {
 
 # The catalog check and the DBA scope marker must come from the same local instance.
 altibase_collect() {
-    local id="$1" directory="$2" field var line valid query_script accepts_statement
+    local id="$1" directory="$2" field var line valid query_script accepts_statement shown=0
     [[ -n "${CIIP_ALTIBASE_TARGET:-}" ]] || return 0
     for field in $(altibase_fields "$id"); do
         var="CIIP_ALTIBASE_$field"
         [[ -z "${!var:-}" && ! -e "$directory/$field" && ! -e "$directory/asked-$field" && ! -e "$directory/eof" ]] || continue
         : > "$directory/asked-$field"
-        printf '[%s] 대상 DB %s, 자료 %s\n' "$id" "$CIIP_ALTIBASE_TARGET" "$field" >&2
+        if (( ! shown )); then
+            shown=1
+            altibase_preview "$id" "$directory"
+        fi
+        printf '[%s] 대상 DB %s, 자료 %s\n' "$id" "$CIIP_ALTIBASE_TARGET" "$field" >&2 || :
         query_script="$SCRIPT_DIR/${id//-/}_check.sh"
         if [[ ! -f "$directory/query-$id" ]] &&
            [[ "$id" != D-17 ]] && [[ "$id" != D-07 ]] && [[ "$id" != D-10 ]]; then
-            printf '%s\n' '승인된 로컬 DB의 같은 세션에서 대상명과 항목을 조회하세요.' >&2
-            altibase_scope_query >&2
-            bash "$query_script" --print-sql >&2
+            printf '%s\n' '승인된 로컬 DB의 같은 세션에서 대상명과 항목을 조회하세요.' >&2 || :
+            altibase_scope_query >&2 || :
+            bash "$query_script" --print-sql >&2 || :
             : > "$directory/query-$id"
         fi
         accepts_statement=0
         case "$field" in
             APPROVED_*|*_APPROVED_*|ACCOUNT_USAGE_EVIDENCE|PASSWORD_POLICY_MAX_DAYS|DEFAULT_ACCOUNT_EVIDENCE|SYSTEM_TABLE_ACCESS_EVIDENCE|AUDIT_ACCESS_EVIDENCE|AUDIT_POLICY_EVIDENCE)
                 accepts_statement=1
-                printf '%s\n' '검토한 승인 문서·기록을 같은 DB의 자료와 대조한 증적 파일의 절대경로를 입력하세요. 담당자 설명만 있으면 진술을 입력한 뒤 한 줄에 . 을 쓰세요. Enter는 생략합니다.' >&2
+                printf '%s\n' '검토한 승인 문서·기록을 같은 DB의 자료와 대조한 증적 파일의 절대경로를 입력하세요. 담당자 설명만 있으면 진술을 입력한 뒤 한 줄에 . 을 쓰세요. Enter는 생략합니다.' >&2 || :
                 ;;
             *)
-                printf '%s\n' '첫 조회의 대상 행과 두 번째 조회의 전체 결과를 붙여 넣으세요. 비밀번호는 입력하지 마세요.' >&2
+                printf '%s\n' '첫 조회의 대상 행과 두 번째 조회의 전체 결과를 붙여 넣으세요. 비밀번호는 입력하지 마세요.' >&2 || :
                 ;;
         esac
-        printf '%s\n' '첫 줄 Enter는 생략, 붙여넣기 종료는 한 줄에 . 입니다. 파일은 첫 줄에 절대경로를 입력하세요.' >&2
+        printf '%s\n' '첫 줄 Enter는 생략, 붙여넣기 종료는 한 줄에 . 입니다. 파일은 첫 줄에 절대경로를 입력하세요.' >&2 || :
         if ! ciip_read_input_line line; then
             : > "$directory/eof"
             # Only free text can be retained without a completed input line.
@@ -226,7 +234,7 @@ altibase_collect() {
                         : > "$directory/eof"
                         : > "$directory/interrupted-$id"
                     fi
-                    printf '%s\n' '입력한 설명은 담당자 진술로 기록합니다. 승인 여부는 원본 자료로 확인해야 합니다.' >&2
+                    printf '%s\n' '입력한 설명은 담당자 진술로 기록합니다. 승인 여부는 원본 자료로 확인해야 합니다.' >&2 || :
                     continue
                 fi
                 dbms_note_source "$directory/source-$field" "DBA 조회 결과 붙여넣기 입력 읽기"
@@ -245,7 +253,7 @@ altibase_collect() {
         if altibase_extract_scoped "$directory/input" > "$directory/payload"; then
             mv "$directory/payload" "$directory/$field"
         else
-            printf '%s\n' '대상 DB를 증적으로 확인하지 못해 이 자료를 적용하지 않았습니다.' >&2
+            printf '%s\n' '대상 DB를 증적으로 확인하지 못해 이 자료를 적용하지 않았습니다.' >&2 || :
         fi
         rm -f -- "$directory/input" "$directory/payload"
     done
@@ -427,9 +435,29 @@ altibase_evaluate() {
     altibase_check "$@"
 }
 
+altibase_preview() {
+    local id="$1" directory="$2"
+    printf '%s\n' '자료를 받기 전 결과입니다. 제출한 자료에 따라 바뀔 수 있습니다.' >&2 || :
+    if [[ -f "$directory/auto-$id" ]]; then
+        ciip_show_item < "$directory/auto-$id"
+    else
+        # Bash 4.4 empties a local array that is initialized from its own name.
+        local -a original_record=("${altibase_record[@]}")
+        altibase_prepare_record
+        preview_summary="${altibase_record[4]}"
+        preview_evidence="${altibase_record[5]}"
+        if [[ -n "${CIIP_COMMAND_LOG:-}" && ! -s "$CIIP_COMMAND_LOG.reason" ]]; then
+            command_none "DB 조회나 수집 명령을 실행하지 않음"
+        fi
+        ciip_preview_result "${altibase_record[@]}"
+        altibase_record=("${original_record[@]}")
+    fi
+}
+
 altibase_run() (
     local -a altibase_record=()
     local scratch adopted_target statement="" interrupted=0
+    local preview_summary="" preview_evidence=""
     umask 077
     altibase_target || return 1
     command_log_start
@@ -448,7 +476,7 @@ altibase_run() (
     if is_runall_mode; then CIIP_ALTIBASE_D21_LIVE="$inherited_live"; fi
     altibase_evaluate "$@"
     if ! is_runall_mode && [[ "${altibase_record[3]}" == MANUAL ]]; then
-        altibase_ask_target
+        if [[ ! -f "$scratch/eof" ]]; then altibase_ask_target; fi
         if [[ "$adopted_target" != "${CIIP_ALTIBASE_TARGET:-}" ]]; then
             altibase_import "$scratch" "$ITEM_ID"
             altibase_apply_input "$ITEM_ID" "$scratch"
@@ -464,6 +492,18 @@ altibase_run() (
             if [[ -f "$scratch/interrupted-$ITEM_ID" ]]; then interrupted=1; fi
         fi
     fi
+    if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then previous_inspection() { return 0; }; fi
+    altibase_finish_log
+    altibase_prepare_record
+    if [[ "$CIIP_INPUT_ENDED" == 1 || -f "$scratch/eof" || ( -n "$preview_summary" && "$preview_summary" == "${altibase_record[4]}" &&
+          "$preview_evidence" == "${altibase_record[5]}" ) ]]; then
+        CIIP_SKIP_PREVIEW=1
+    fi
+    save_dual_result "${altibase_record[@]}" "$statement" "$interrupted"
+    verify_result_saved "$ITEM_ID"
+)
+
+altibase_prepare_record() {
     if [[ "${altibase_record[3]}" == MANUAL ]]; then
         local field var count
         if [[ -z "${altibase_record[5]}" ]]; then
@@ -479,8 +519,6 @@ altibase_run() (
         fi
         altibase_record[4]+=" 후속 인터뷰에서 대상 인스턴스의 원본 조회 결과와 기관 기준을 대조하세요."
     fi
-    if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then previous_inspection() { return 0; }; fi
-    altibase_finish_log
     if is_runall_mode && [[ -n "${CIIP_ALTIBASE_SESSION_LOG:-}" && -s "$CIIP_ALTIBASE_SESSION_LOG.ids" ]]; then
         local ids
         IFS= read -r ids < "$CIIP_ALTIBASE_SESSION_LOG.ids"
@@ -491,9 +529,7 @@ altibase_run() (
     fi
     [[ -n "${altibase_record[5]}" ]] || altibase_record[5]="- 점검 증적: 확인 불가"
     altibase_record[6]=""
-    save_dual_result "${altibase_record[@]}" "$statement" "$interrupted"
-    verify_result_saved "$ITEM_ID"
-)
+}
 
 altibase_inventory_counts() {
     local anchor="$1" evidence_id="$2" field="$3" allow_empty="$4" policy_available="$5" policy_input="$6" evidence_file="$7"

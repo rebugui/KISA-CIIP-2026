@@ -10,6 +10,7 @@ run_single_check() {
     if [ ! -f "$script_file" ]; then
         echo "[WARN] 스크립트 파일 없음: ${script_file}" >&2
         FAILED_ITEMS+=("$item_id")
+        ciip_show_batch_item "$item_id"
         rm -f "$tmp_output"
         return 0
     fi
@@ -65,13 +66,14 @@ run_single_check() {
         exit_code=1
     fi
 
-    # PC 형식으로 CLI 출력 (간단한 요약만)
+    # 기존 진행 문구와 함께 TXT의 항목 블록을 표시한다.
     echo "==================================================================="
     echo "진단 항목: ${item_id} (${current}/${TOTAL_ITEMS})"
     echo "==================================================================="
     printf '진단 항목: %s - %s\n' "$item_id" "$item_name"
     printf '%s\n' "$summary"
     echo "  > 진단 완료: ${final_result}"
+    ciip_show_batch_item "$item_id" "$json_output"
     echo ""
 
     # 텍스트 파일에 결과 append

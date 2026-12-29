@@ -62,10 +62,11 @@ run_single_check() {
     if [ ! -f "$script_file" ]; then
         echo "[WARN] 스크립트 파일 없음: ${script_file}" >&2
         FAILED_ITEMS+=("$item_id")
+        ciip_show_batch_item "$item_id"
         return 1
     fi
 
-    local exit_code=0 json_output="" final_result="" summary="" item_name=""
+    local exit_code=0 json_output="" final_result="" item_name=""
     if [[ "$item_id" == U-14 ]]; then local -x CIIP_U14_SESSION_PATH="$RUNNER_SESSION_PATH"; fi
     if [[ "$item_id" != U-25 ]]; then set --; fi
     ciip_unix_record "$script_file" "$@" || exit_code=$?
@@ -77,7 +78,6 @@ run_single_check() {
     if [ "$exit_code" -eq 0 ]; then
         item_name=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"item_name":[[:space:]]*"\([^"]*\)".*/\1/p')
         final_result=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"final_result":[[:space:]]*"\([^"]*\)".*/\1/p')
-        summary=$(printf '%s\n' "$json_output" | sed -n 's/^[[:space:]]*"summary":[[:space:]]*"\([^"]*\)".*/\1/p')
         case "$final_result" in
             GOOD|VULNERABLE|MANUAL|N/A) ;;
             *) exit_code=1 ;;
@@ -90,7 +90,6 @@ run_single_check() {
     else
         FAILED_ITEMS+=("$item_id")
         final_result="ERROR"
-        summary="진단 스크립트가 올바른 결과를 반환하지 않았습니다."
         json_output=""
     fi
 
@@ -99,7 +98,7 @@ run_single_check() {
     echo "진단 항목: ${item_id} (${current}/${TOTAL_ITEMS})"
     echo "==================================================================="
     echo "진단 항목: ${item_id} - ${item_name}"
-    echo "${summary}"
+    ciip_show_batch_item "$item_id" "$json_output"
     echo "  > 진단 완료: ${final_result}"
     echo ""
 

@@ -38,8 +38,8 @@ oracle_needs_source_header() {
 dbms_ask_target() {
     local target
     [[ -z "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]] || return 0
-    printf '%s\n' '조회할 Oracle 접속 대상을 host:port/service 형식으로 입력하세요. Enter는 생략합니다.' >&2
-    IFS= read -r target || return 0
+    printf '%s\n' '조회할 Oracle 접속 대상을 host:port/service 형식으로 입력하세요. Enter로 대상 지정을 생략합니다.' >&2 || :
+    if ! IFS= read -r target; then CIIP_INPUT_ENDED=1; return 0; fi
     [[ "$target" =~ ^([A-Za-z0-9][A-Za-z0-9.-]*):([0-9]{1,5})/([A-Za-z0-9_.-]+)$ ]] || return 0
     local host="${BASH_REMATCH[1]}" port="${BASH_REMATCH[2]}" service="${BASH_REMATCH[3]}"
     (( 10#$port > 0 && 10#$port <= 65535 )) || return 0

@@ -71,7 +71,7 @@ function Run-SingleCheck {
     $json = $record | ConvertTo-Json -Depth 10
     $script:RESULTS_JSON += $json
     Write-Host "진단 항목 ${ItemId} $($record.item_name)"
-    Write-Host $record.inspection.summary
+    Show-CiipBatchResult $record
     Write-Host "  > 진단 완료 $($record.final_result)"
     return ($record.final_result -ne "ERROR")
 }

@@ -103,12 +103,38 @@ KISA 취약점 진단 시스템 - 전체 항목 진단 결과
     return $txtFile
 }
 
+function New-CiipRecordBlock {
+    param($Record, [switch]$IncludeResponse)
+    $summary = if ($Record.inspection) { $Record.inspection.summary } else { $Record.summary }
+    $guide = $Record.guideline
+    $response = $statement = ''
+    if ($IncludeResponse) {
+        $response = $Record.operator_statement_status
+        $statement = $Record.operator_statement
+    }
+    $lines = New-CiipTextBlock $Record.item_id $Record.item_name $summary $Record.final_result `
+        $Record.command_result $Record.command $Record.report_target $response $statement `
+        $guide.purpose $guide.security_threat $guide.judgment_criteria_good `
+        $guide.judgment_criteria_bad $guide.remediation
+    ConvertTo-CiipLines ($lines -join [Environment]::NewLine)
+}
+
+function Show-CiipBatchResult($Record) {
+    try { Write-Host (New-CiipRecordBlock $Record) } catch { }
+}
+
 function Add-CiipBatchStatement {
-    param($Record)
+    param($Record, [switch]$InputClosed)
     if ($Record.final_result -ne 'MANUAL') { return }
     $status = "미질문"
     if (-not $script:EvidenceInputEnded) {
-        $statement = Read-OperatorStatement $Record.item_id $Record.inspection.summary
+        if ($InputClosed) {
+            $script:EvidenceInputEnded = $true
+            $statement = ''
+        } else {
+            try { Show-CiipQuestionBlock (New-CiipRecordBlock $Record) } catch { }
+            $statement = Read-OperatorStatement $Record.item_id $Record.inspection.summary
+        }
         $status = Get-CiipStatementStatus -Statement $statement
         if ($Record.PSObject.Properties['operator_statement'] -and $Record.operator_statement) {
             $previous = [string]$Record.operator_statement
@@ -141,34 +167,12 @@ function Append-RunallTextResult {
     try {
         $json = ConvertFrom-CiipItemJson $JsonObj
 
-        $itemId = $json.item_id
-        $itemName = $json.item_name
-
-        # inspection.summary 추출
-        $summary = if ($json.inspection) { $json.inspection.summary } else { $json.summary }
-
-        $command = $json.command
-        $commandResult = $json.command_result
-        # ConvertFrom-Json이 줄바꿈을 복원하므로 경로와 문자열의 역슬래시는 그대로 둔다.
-        $finalResult = $json.final_result
-
-        # guideline 추출
-        $guideline = $json.guideline
-        $purpose = if ($guideline) { $guideline.purpose } else { "" }
-        $threat = if ($guideline) { $guideline.security_threat } else { "" }
-        $criteriaGood = if ($guideline) { $guideline.judgment_criteria_good } else { "" }
-        $criteriaBad = if ($guideline) { $guideline.judgment_criteria_bad } else { "" }
-        $remediation = if ($guideline) { $guideline.remediation } else { "" }
-
-        $lines = New-CiipTextBlock $itemId $itemName $summary $finalResult `
-            $commandResult $command $json.report_target $json.operator_statement_status `
-            $json.operator_statement $purpose $threat $criteriaGood $criteriaBad $remediation
-        $content = [Environment]::NewLine + ($lines -join [Environment]::NewLine)
+        $content = [Environment]::NewLine + (New-CiipRecordBlock $json -IncludeResponse)
     }
     catch {
         throw "JSON 파싱 실패: $_"
     }
-    Add-Content -LiteralPath $TxtFile -Value (ConvertTo-CiipLines $content) -Encoding UTF8 -ErrorAction Stop
+    Add-Content -LiteralPath $TxtFile -Value $content -Encoding UTF8 -ErrorAction Stop
 }
 
 function Get-RunallCheckResult {

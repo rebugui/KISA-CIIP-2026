@@ -228,9 +228,11 @@ run_automatic_checks() {
         status=0
         ciip_run_item run_item "$id" > "$workspace/auto-$id" 2>/dev/null || status=$?
         printf '%s\n' "$status" > "$workspace/status-$id"
-        if (( status == 0 )) && process_item_json record "$workspace/auto-$id" "$workspace" "$id" &&
-           [[ "$(cat "$workspace/verdict")" == MANUAL ]]; then
-            : > "$workspace/manual-$id"
+        if (( status == 0 )) && process_item_json record "$workspace/auto-$id" "$workspace" "$id"; then
+            ciip_show_item < "$workspace/auto-$id"
+            if [[ "$(cat "$workspace/verdict")" == MANUAL ]]; then : > "$workspace/manual-$id"; fi
+        else
+            ciip_render_failed_item "$id" "$(ciip_batch_error_reason "$id" "$status" "$?")" >&2 || :
         fi
     done
 }
@@ -271,7 +273,7 @@ for id in "${items[@]}"; do
     script="${id//-/}_check.sh"
     reason=""
     if [[ ! -f "$SCRIPT_DIR/$script" ]]; then
-        reason="missing script"
+        reason=$(ciip_batch_error_reason "$id" 0 0)
     elif final_item "$id" > "$workspace/output" 2>/dev/null; then
         if process_item_json record "$workspace/output" "$workspace" "$id"; then
             IFS= read -r verdict < "$workspace/verdict"
@@ -282,6 +284,7 @@ for id in "${items[@]}"; do
                 interview_state="답변"
                 if [[ -f "$workspace/interrupted-$id" ]]; then interview_state="입력 도중 종료"; fi
             elif [[ "$verdict" == MANUAL && ! -f "$workspace/eof" ]]; then
+                if (( ! CIIP_INPUT_ENDED )); then ciip_show_item < "$workspace/output"; fi
                 ciip_read_statement "[$id] $(cat "$workspace/detail")"
                 interview_state=$(ciip_statement_status)
                 (( ! CIIP_INPUT_ENDED )) || : > "$workspace/eof"
@@ -305,17 +308,10 @@ for id in "${items[@]}"; do
             { printf '\n'; ciip_render_item < "$workspace/output"; } >> "$workspace/blocks" || exit 1
             printf '%s %s\n' "$id" "$verdict" >> "$workspace/verdicts"
         else
-            status=$?
-            case "$status" in
-                2) reason="wrong or missing item_id" ;;
-                3) reason="invalid final_result" ;;
-                4) reason="inspection.status does not match final_result" ;;
-                *) reason="unable to read a JSON result" ;;
-            esac
+            reason=$(ciip_batch_error_reason "$id" 0 "$?")
         fi
     else
-        status=$?
-        reason="exit status $status"
+        reason=$(ciip_batch_error_reason "$id" "$?" 0)
     fi
     if [[ -n "$reason" ]]; then
         printf '%s ERROR %s\n' "$id" "$reason" >&2

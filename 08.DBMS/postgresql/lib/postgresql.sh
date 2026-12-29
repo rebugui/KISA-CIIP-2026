@@ -170,17 +170,17 @@ prompt_postgresql_connection() {
         return
     fi
     if [ -z "${DB_ADMIN_PASS}" ]; then
-        echo "[INFO] PostgreSQL 연결 정보 입력이 필요합니다." >&2
-        read -p "PostgreSQL Host [${DB_HOST}]: " input_host
+        echo "[INFO] PostgreSQL 조회에 사용할 연결 정보를 입력하세요. Enter를 누르면 대괄호의 값을 쓰고 비밀번호는 빈 값으로 둡니다." >&2 || :
+        read -p "PostgreSQL Host [${DB_HOST}]: " input_host || CIIP_INPUT_ENDED=1
         DB_HOST="${input_host:-$DB_HOST}"
 
-        read -p "PostgreSQL Port [${DB_PORT}]: " input_port
+        read -p "PostgreSQL Port [${DB_PORT}]: " input_port || CIIP_INPUT_ENDED=1
         DB_PORT="${input_port:-$DB_PORT}"
 
-        read -p "PostgreSQL Username [${DB_ADMIN_USER}]: " input_user
+        read -p "PostgreSQL Username [${DB_ADMIN_USER}]: " input_user || CIIP_INPUT_ENDED=1
         DB_ADMIN_USER="${input_user:-$DB_ADMIN_USER}"
 
-        read -s -p "PostgreSQL Password: " input_pass
+        read -s -p "PostgreSQL Password: " input_pass || CIIP_INPUT_ENDED=1
         echo "" >&2
         DB_ADMIN_PASS="${input_pass}"
     fi

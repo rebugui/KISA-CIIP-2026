@@ -1,5 +1,7 @@
 #!/bin/bash
 source "$SCRIPT_DIR/lib/results.sh" || return 1
+unset CIIP_SKIP_PREVIEW CIIP_INPUT_ENDED
+CIIP_INPUT_ENDED=0
 
 dbms_batch_log_clear() {
     command_log_clear
@@ -26,8 +28,10 @@ dbms_target() {
 dbms_ask_target() {
     local reply
     if [[ -z "$DBMS_TARGET" ]]; then
-        printf 'DBA 자료를 입력할 대상 DB(%s)를 입력하세요. Enter 또는 EOF로 생략합니다.\n' "$DBMS_TARGET_VAR" >&2
-        if ciip_read_input_line reply && [[ "$reply" =~ $DBMS_TARGET_PATTERN && ${#reply} -le 160 ]]; then
+        printf 'DBA 자료를 입력할 대상 DB(%s)를 입력하세요. Enter 또는 EOF로 자료 입력을 생략합니다.\n' "$DBMS_TARGET_VAR" >&2 || :
+        if ! ciip_read_input_line reply; then
+            CIIP_INPUT_ENDED=1
+        elif [[ "$reply" =~ $DBMS_TARGET_PATTERN && ${#reply} -le 160 ]]; then
             printf -v "$DBMS_TARGET_VAR" '%s' "$reply"
             export "$DBMS_TARGET_VAR"
             dbms_target
@@ -115,13 +119,13 @@ dbms_apply_input() {
 dbms_document_input() {
     local id="$1" field="$2" directory="$3" CIIP_STATEMENT CIIP_INPUT_ENDED
     while :; do
-        printf '%s\n' '첫 줄 Enter는 생략합니다. 승인 문서의 절대경로를 입력하거나, 진술을 남기려면 첫 줄에 진술만 입력하세요.' >&2
+        printf '%s\n' '첫 줄 Enter는 생략합니다. 승인 문서의 절대경로를 입력하거나, 진술을 남기려면 첫 줄에 진술만 입력하세요.' >&2 || :
         if ! ciip_read_input_line line; then : > "$directory/eof"; return 1; fi
         case "$line" in
             ''|.) return 1 ;;
             /*)
                 if [[ -f "$line" && ! -L "$line" && -r "$line" ]]; then return 0; fi
-                printf '%s\n' '읽을 수 있는 일반 파일의 절대경로로 같은 자료를 다시 입력하세요.' >&2
+                printf '%s\n' '읽을 수 있는 일반 파일의 절대경로로 같은 자료를 다시 입력하세요.' >&2 || :
                 ;;
             진술)
                 ciip_read_statement "[$id] $field — 승인 여부는 원본 문서로 확인합니다."
@@ -134,7 +138,7 @@ dbms_document_input() {
                 fi
                 return 1 ;;
             *)
-                printf '%s\n' '이 입력은 승인 문서나 진술로 저장하지 않습니다. 한 줄에 . 을 쓴 뒤 같은 자료를 다시 입력하세요.' >&2
+                printf '%s\n' '이 입력은 승인 문서나 진술로 저장하지 않습니다. 한 줄에 . 을 쓴 뒤 같은 자료를 다시 입력하세요.' >&2 || :
                 while ciip_read_input_line line; do [[ "$line" != "." ]] || break; done
                 if [[ "$line" != "." ]]; then : > "$directory/eof"; return 1; fi
                 ;;
@@ -143,18 +147,31 @@ dbms_document_input() {
 }
 
 dbms_collect() {
-    local id="$1" directory="$2" field var line bytes complete
+    local id="$1" directory="$2" field var line bytes complete shown=0
     [[ -n "$DBMS_TARGET" ]] || return 0
     for field in $(dbms_fields "$id" "$directory" "${3:-}"); do
         var=$(dbms_input_var "$field")
         [[ -z "${!var:-}" && ! -f "$directory/$field" && ! -e "$directory/asked-$field" && ! -e "$directory/eof" ]] || continue
         : > "$directory/asked-$field"
-        printf '[%s] %s 자료 %s\n' "$id" "$DBMS_TARGET" "$field" >&2
-        dbms_input_guide "$id" "$field" >&2
+        if (( ! shown && ! CIIP_INPUT_ENDED )); then
+            shown=1
+            printf '%s\n' '자료를 받기 전 결과입니다. 제출한 자료에 따라 바뀔 수 있습니다.' >&2 || :
+            if [[ -f "$directory/auto-$id" ]]; then
+                ciip_show_item < "$directory/auto-$id"
+            else
+                if [[ -n "${CIIP_COMMAND_LOG:-}" && ! -s "$CIIP_COMMAND_LOG.reason" ]]; then
+                    command_none "DB 조회나 수집 명령을 실행하지 않음"
+                fi
+                ciip_preview_result "${dbms_record[@]}"
+                CIIP_SKIP_PREVIEW=1
+            fi
+        fi
+        printf '[%s] %s 자료 %s\n' "$id" "$DBMS_TARGET" "$field" >&2 || :
+        dbms_input_guide "$id" "$field" >&2 || :
         if dbms_requires_document "$field"; then
             dbms_document_input "$id" "$field" "$directory" || continue
         else
-            printf '%s\n' '첫 줄 Enter는 생략, 파일은 절대경로, 붙여넣기는 한 줄에 . 으로 마칩니다.' >&2
+            printf '%s\n' '첫 줄 Enter는 생략, 파일은 절대경로, 붙여넣기는 한 줄에 . 으로 마칩니다.' >&2 || :
             if ! ciip_read_input_line line; then : > "$directory/eof"; return 0; fi
             [[ -n "$line" && "$line" != "." ]] || continue
         fi
@@ -183,7 +200,7 @@ dbms_collect() {
         if dbms_extract "$field" "$directory/input" > "$directory/payload"; then
             mv "$directory/payload" "$directory/$field"
         else
-            printf '%s\n' '대상 또는 조회 결과가 일치하지 않아 해당 자료를 적용하지 않았습니다.' >&2
+            printf '%s\n' '대상 또는 조회 결과가 일치하지 않아 해당 자료를 적용하지 않았습니다.' >&2 || :
         fi
         rm -f -- "$directory/input" "$directory/payload"
     done
@@ -191,10 +208,22 @@ dbms_collect() {
 
 dbms_capture() { dbms_record=("$@"); }
 
+dbms_prepare_record() {
+    if [[ "${dbms_record[3]}" == MANUAL ]]; then
+        dbms_record[4]+=" 후속 인터뷰에서 대상 DB의 조회 결과와 기관 기록을 대조하세요."
+    fi
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
+        if [[ "${dbms_record[6]}" == 대조* ]]; then
+            dbms_record[5]+="${dbms_record[5]:+$'\n'}- 대조 상태: ${dbms_record[6]}"
+        fi
+        dbms_record[6]=""
+    fi
+}
+
 dbms_run() (
     umask 077
     local -a dbms_record=()
-    local scratch statement='' interrupted=0
+    local scratch="" statement='' interrupted=0 before_summary="" before_evidence=""
     dbms_target
     dbms_check "$@"
     if ! is_runall_mode && [[ "${dbms_record[3]}" == MANUAL ]]; then
@@ -205,6 +234,9 @@ dbms_run() (
         dbms_apply_input "$ITEM_ID" "$scratch"
         dbms_check "$@"
         if [[ "${dbms_record[3]}" == MANUAL ]]; then
+            dbms_prepare_record
+            before_summary="${dbms_record[4]}"
+            before_evidence="${dbms_record[5]}"
             dbms_collect "$ITEM_ID" "$scratch"
             if [[ -s "$scratch/statement-$ITEM_ID" ]]; then ciip_load_statement statement < "$scratch/statement-$ITEM_ID" || return 1; fi
             if [[ -f "$scratch/interrupted-$ITEM_ID" ]]; then interrupted=1; fi
@@ -212,17 +244,17 @@ dbms_run() (
             dbms_check "$@"
         fi
     fi
-    if [[ "${dbms_record[3]}" == MANUAL ]]; then
-        dbms_record[4]+=" 후속 인터뷰에서 대상 DB의 조회 결과와 기관 기록을 대조하세요."
-    fi
+    dbms_prepare_record
     # Only a named DB can share a history with an earlier inspection on this host.
     if [[ -z "$DBMS_TARGET" ]]; then previous_inspection() { return 0; }; fi
     if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
         dbms_finish_log
-        if [[ "${dbms_record[6]}" == 대조* ]]; then
-            dbms_record[5]+="${dbms_record[5]:+$'\n'}- 대조 상태: ${dbms_record[6]}"
-        fi
-        dbms_record[6]=""
+    fi
+    if (( CIIP_INPUT_ENDED )); then
+        CIIP_SKIP_PREVIEW=1
+    elif [[ -n "$before_summary" && ! -f "$scratch/eof" &&
+            ( "$before_summary" != "${dbms_record[4]}" || "$before_evidence" != "${dbms_record[5]}" ) ]]; then
+        CIIP_SKIP_PREVIEW=0
     fi
     save_dual_result "${dbms_record[@]}" "$statement" "$interrupted"
     verify_result_saved "$ITEM_ID"

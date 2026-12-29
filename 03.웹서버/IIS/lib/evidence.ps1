@@ -1,10 +1,12 @@
 ﻿function Read-OperatorStatement {
     param([string]$ItemId, [string]$Summary)
     $lines = [System.Collections.Generic.List[string]]::new()
-    [Console]::Error.WriteLine("[$ItemId] $Summary")
-    [Console]::Error.WriteLine("담당자 진술을 입력하세요. 첫 줄 Enter로 건너뛰고 한 줄에 . 을 쓰면 마칩니다.")
+    try {
+        [Console]::Error.WriteLine("[$ItemId] $Summary")
+        [Console]::Error.WriteLine("위 현황과 판단 기준을 확인하고 담당자 진술을 입력하세요. 첫 줄 Enter로 건너뛰고 한 줄에 . 을 쓰면 마칩니다.")
+    } catch { }
     while ($true) {
-        $line = [Console]::ReadLine()
+        try { $line = [Console]::ReadLine() } catch { $line = $null }
         if ($null -eq $line) {
             $script:EvidenceInputEnded = $true
             break
@@ -365,6 +367,15 @@ function Read-CiipIisSites($manager) {
     Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
     # 빈 컬렉션도 null이 되지 않게 한 객체로 반환한다.
     return ,$sites
+}
+
+function Show-CiipQuestionBlock {
+    param([string]$Block, [string]$Previous, [switch]$Preliminary)
+    if (!$Block -or [string]::Equals($Block, $Previous, [StringComparison]::Ordinal)) { return }
+    if ($Preliminary) {
+        [Console]::Error.WriteLine('자료를 받기 전 결과입니다. 제출한 자료에 따라 바뀔 수 있습니다.')
+    }
+    [Console]::Error.WriteLine($Block)
 }
 
 function New-CiipTextBlock {

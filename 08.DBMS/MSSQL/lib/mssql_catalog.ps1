@@ -74,6 +74,34 @@ function Read-CiipMssqlFile([string]$Path) {
     return [IO.File]::ReadAllLines($file.FullName, [Text.UTF8Encoding]::new($false, $true))
 }
 
+function Show-CiipMssqlPreview([string]$ItemId) {
+    if ($script:CiipPriorPreview) { return }
+    if ($CiipMssqlReviewState) {
+        $block = New-CiipRecordBlock $CiipMssqlReviewState.CurrentRecord
+    } else {
+        # 개별 실행은 자료를 받기 전까지 수집된 항목 변수와 명령 기록만 사용한다.
+        $facts = $script:command_result
+        if (!$facts) { $facts = '- 점검 자료: 확인 불가' }
+        $raw = if ($script:CiipCommands.Count) { $script:CiipOutputs -join "`n`n" }
+               else { '(실행한 명령 없음: DB 조회 명령을 실행하지 않음)' }
+        $lines = New-CiipTextBlock $ItemId $script:ITEM_NAME $script:inspection_summary `
+            $script:diagnosis_result "$facts`n`n[원본 출력]`n$raw" '' $script:CiipReportTarget '' '' `
+            $script:purpose $script:threat $script:criteria_good $script:criteria_bad $script:remediation
+        $block = ConvertTo-CiipLines ($lines -join [Environment]::NewLine)
+    }
+    Show-CiipQuestionBlock $block -Preliminary
+    $script:CiipPriorPreview = $block
+}
+
+function Read-CiipMssqlLine {
+    try { $line = [Console]::ReadLine() } catch { $line = $null }
+    if ($null -eq $line) {
+        $script:EvidenceInputEnded = $true
+        if ($CiipMssqlReviewState) { $CiipMssqlReviewState.Eof = $true }
+    }
+    return $line
+}
+
 function Request-CiipMssqlInput([string]$ItemId, [string]$Field, [string]$Database, [string]$Key, [switch]$Catalog) {
     if ($CiipMssqlReviewState) {
         $CiipMssqlReviewState.Needs[$ItemId] = $true
@@ -81,23 +109,27 @@ function Request-CiipMssqlInput([string]$ItemId, [string]$Field, [string]$Databa
         $CiipMssqlReviewState.Asked[$Key] = $true
     } elseif (Test-RunallMode) { return }
     $target = Get-CiipMssqlTarget
-    [Console]::Error.WriteLine("[$ItemId] $($target.Name):$($target.Port) / $Database / $Field")
-    if ($Catalog) {
-        [Console]::Error.WriteLine('같은 대상 DB의 TCP 세션에서 sqlcmd -b -h -1 -W -w 65535로 아래 SQL을 실행하세요.')
-        [Console]::Error.WriteLine((Get-CiipMssqlEvidenceSql $ItemId))
-        [Console]::Error.WriteLine('조회 결과의 절대경로 또는 전체 결과를 입력하세요. 붙여넣기는 한 줄에 . 으로 마칩니다. Enter는 생략합니다.')
-    } else {
-        $format = @{
-            APPROVED_LOGINS='승인된 활성 로그인 이름을 한 줄에 하나씩 기록합니다.'
-            APPROVED_ADMIN_GRANTS='로그인|ROLE:sysadmin 또는 로그인|SYSTEM:CONTROL SERVER 형식으로 한 줄씩 기록합니다.'
-            ACCOUNT_USAGE_EVIDENCE='로그인과 INDIVIDUAL, SHARED, NON_INTERACTIVE, UNKNOWN 중 사용 유형을 탭으로 구분합니다.'
-            APPROVED_BUILD='기관에서 승인한 네 부분의 빌드 번호 한 줄을 기록합니다.'
+    if ($script:EvidenceInputEnded) { return }
+    if ($Catalog) { $sqlText = Get-CiipMssqlEvidenceSql $ItemId }
+    try { Show-CiipMssqlPreview $ItemId } catch { }
+    try {
+        [Console]::Error.WriteLine("[$ItemId] $($target.Name):$($target.Port) / $Database / $Field")
+        if ($Catalog) {
+            [Console]::Error.WriteLine('같은 대상 DB의 TCP 세션에서 sqlcmd -b -h -1 -W -w 65535로 아래 SQL을 실행하세요.')
+            [Console]::Error.WriteLine($sqlText)
+            [Console]::Error.WriteLine('조회 결과의 절대경로 또는 전체 결과를 입력하세요. 붙여넣기는 한 줄에 . 으로 마칩니다. Enter는 생략합니다.')
+        } else {
+            $format = @{
+                APPROVED_LOGINS='승인된 활성 로그인 이름을 한 줄에 하나씩 기록합니다.'
+                APPROVED_ADMIN_GRANTS='로그인|ROLE:sysadmin 또는 로그인|SYSTEM:CONTROL SERVER 형식으로 한 줄씩 기록합니다.'
+                ACCOUNT_USAGE_EVIDENCE='로그인과 INDIVIDUAL, SHARED, NON_INTERACTIVE, UNKNOWN 중 사용 유형을 탭으로 구분합니다.'
+                APPROVED_BUILD='기관에서 승인한 네 부분의 빌드 번호 한 줄을 기록합니다.'
+            }
+            [Console]::Error.WriteLine($format[$Field])
+            [Console]::Error.WriteLine("같은 대상의 기관 문서 절대경로를 입력하세요. Enter는 생략합니다. 문서의 첫 두 줄은 다음과 같습니다.`nCIIP:TARGET:$($target.Name):$($target.Port):END`nCIIP:FIELD:${Field}:END")
         }
-        [Console]::Error.WriteLine($format[$Field])
-        [Console]::Error.WriteLine("같은 대상의 기관 문서 절대경로를 입력하세요. Enter는 생략합니다. 문서의 첫 두 줄은 다음과 같습니다.`nCIIP:TARGET:$($target.Name):$($target.Port):END`nCIIP:FIELD:${Field}:END")
-    }
-    $line = [Console]::ReadLine()
-    if ($null -eq $line -and $CiipMssqlReviewState) { $CiipMssqlReviewState.Eof = $true }
+    } catch { }
+    $line = Read-CiipMssqlLine
     if ([string]::IsNullOrWhiteSpace($line)) { return }
     if ([IO.Path]::IsPathRooted($line)) { return Read-CiipMssqlFile $line }
     if (!$Catalog) { return }
@@ -106,7 +138,7 @@ function Request-CiipMssqlInput([string]$ItemId, [string]$Field, [string]$Databa
     while ($null -ne $line -and $line -cne '.') {
         $size += [Text.Encoding]::UTF8.GetByteCount($line) + 1
         if ($size -le 8388608) { $buffer.Add($line) }
-        $line = [Console]::ReadLine()
+        $line = Read-CiipMssqlLine
     }
     if ($null -ne $line -and $size -le 8388608) {
         $script:CiipMssqlSources.Add('DBA 조회 결과 붙여넣기')

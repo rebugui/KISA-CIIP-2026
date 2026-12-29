@@ -8,6 +8,8 @@ $script:CiipItemRoot = $SCRIPT_DIR
 $script:CiipWorkspace = $null
 $script:CiipWorkspaceFailed = $false
 $SCRIPT:CiipReportTarget = $null
+$script:CiipPriorPreview = $null
+$script:EvidenceInputEnded = $false
 $SCRIPT:CiipHistoryDirectory = "results"
 $SCRIPT:DATE_SUFFIX = (Get-Date).ToString("yyyyMMdd")
 $SCRIPT:TIMESTAMP = (Get-Date).ToString("yyyyMMdd_HHmmss")
@@ -316,8 +318,15 @@ function Save-DualResult {
     $operatorStatementStatus = ""
     $operatorStatement = ""
     if ($FinalResult -eq "MANUAL" -and -not (Test-RunallMode)) {
-        $script:EvidenceInputEnded = $false
-        $operatorStatement = Read-OperatorStatement $ItemId $InspectionSummary
+        if (!$script:EvidenceInputEnded) {
+            try {
+                $lines = New-CiipTextBlock $ItemId $ItemName $InspectionSummary $FinalResult `
+                    $CommandResult $CommandExecuted $CiipReportTarget '' '' $GuidelinePurpose `
+                    $GuidelineThreat $GuidelineCriteriaGood $GuidelineCriteriaBad $GuidelineRemediation
+                Show-CiipQuestionBlock (ConvertTo-CiipLines ($lines -join [Environment]::NewLine)) $script:CiipPriorPreview
+            } catch { }
+            $operatorStatement = Read-OperatorStatement $ItemId $InspectionSummary
+        }
         $operatorStatementStatus = Get-CiipStatementStatus -Statement $operatorStatement
     }
 
@@ -363,6 +372,7 @@ function Save-DualResult {
         throw
     }
 
+    try { Write-Host -NoNewline ([IO.File]::ReadAllText($txtPath)) } catch { }
     return @{
         JsonPath = $jsonPath
         TxtPath = $txtPath

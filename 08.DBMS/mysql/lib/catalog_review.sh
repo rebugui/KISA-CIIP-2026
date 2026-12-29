@@ -76,6 +76,7 @@ catalog_approval_record() {
 
 catalog_save_result() {
     local statement="" interrupted=0 gap=""
+    local -a dbms_record=("$@")
     dbms_target || return 1
     if [[ "${CIIP_CATALOG_REVIEWED:-}" == 1 && "${CIIP_CATALOG_STATEMENT_FD:-}" == 3 ]]; then
         ciip_load_statement statement <&3 || return 1
@@ -97,8 +98,11 @@ catalog_save_result() {
                 fi
                 if [[ -f "$scratch/interrupted-$1" ]]; then interrupted=1; fi
                 if (( updated && ! status )); then
+                    # Recheck in a child without putting large evidence strings in argv.
+                    if [[ -f "$scratch/eof" ]]; then CIIP_INPUT_ENDED=1; fi
                     CIIP_CATALOG_STATEMENT_INTERRUPTED="$interrupted" \
-                    CIIP_CATALOG_REVIEWED=1 CIIP_CATALOG_STATEMENT_FD=3 bash "$SCRIPT_DIR/${1//-/}_check.sh" ${catalog_arguments[@]+"${catalog_arguments[@]}"} 3<<< "$statement" || status=$?
+                    CIIP_CATALOG_REVIEWED=1 CIIP_CATALOG_STATEMENT_FD=3 bash "$SCRIPT_DIR/${1//-/}_check.sh" ${catalog_arguments[@]+"${catalog_arguments[@]}"} \
+                        3<<< "$statement" 4< <(printf '%s\n%s\0%s\0%s\0' "$CIIP_INPUT_ENDED" "$4" "$5" "$6") || status=$?
                 fi
             fi
             rm -rf -- "$scratch"
@@ -119,10 +123,15 @@ catalog_save_result() {
         set -- "${@:1:6}" "" "${@:8}"
     fi
     if [[ -n "${CIIP_CATALOG_APPROVAL_FIELDS:-}" ]]; then
-        local -a record=("$@")
-        record[5]+="${record[5]:+$'\n'}- 승인 문서 대조 대상: $DBMS_TARGET / 자료: $CIIP_CATALOG_APPROVAL_FIELDS"
-        save_dual_result "${record[@]}" "$statement" "$interrupted"
-    else
-        save_dual_result "$@" "$statement" "$interrupted"
+        set -- "${@:1:5}" "$6${6:+$'\n'}- 승인 문서 대조 대상: $DBMS_TARGET / 자료: $CIIP_CATALOG_APPROVAL_FIELDS" "${@:7}"
     fi
+    local preview
+    if (( CIIP_INPUT_ENDED )); then
+        CIIP_SKIP_PREVIEW=1
+    elif [[ "${CIIP_CATALOG_REVIEWED:-}" == 1 && "${CIIP_CATALOG_STATEMENT_FD:-}" == 3 ]] &&
+         IFS= read -r preview <&4 &&
+         { [[ "$preview" == 1 ]] || cmp -s - <(printf '%s\0' "$4" "$5" "$6") <&4; }; then
+        CIIP_SKIP_PREVIEW=1
+    fi
+    save_dual_result "$@" "$statement" "$interrupted"
 }

@@ -178,8 +178,8 @@ dbms_extract() {
         local uuid
         uuid=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT @@GLOBAL.server_uuid' </dev/null 2>/dev/null) || uuid=""
         if ! mysql_valid_uuid "$uuid"; then
-            printf '%s\n' '해당 대상의 자산대장 또는 auto.cnf에서 독립 확인한 server_uuid를 입력하세요. Enter로 생략합니다.' >&2
-            IFS= read -r uuid || return 1
+            printf '%s\n' '해당 대상의 자산대장 또는 auto.cnf에서 독립 확인한 server_uuid를 입력하세요. Enter로 이 자료의 적용을 건너뜁니다.' >&2 || :
+            if ! IFS= read -r uuid; then CIIP_INPUT_ENDED=1; return 1; fi
         fi
         mysql_valid_uuid "$uuid" || return 1
         export CIIP_MYSQL_SERVER_UUID="$uuid"

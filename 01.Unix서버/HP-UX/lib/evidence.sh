@@ -10,7 +10,7 @@ ciip_read_statement() {
     local question="$1" line
     CIIP_STATEMENT=""
     CIIP_INPUT_ENDED=0
-    printf '%s\n' "$question" '담당자 진술을 입력하세요. 첫 줄 Enter로 건너뛰고, 입력 후 한 줄에 . 을 쓰면 마칩니다.' >&2
+    printf '%s\n' "$question" '위 확인 사항에 대한 담당자 진술을 입력하세요. 첫 줄 Enter로 건너뛰고, 입력 후 한 줄에 . 을 쓰면 마칩니다.' >&2 || :
     while :; do
         if ! ciip_read_input_line line; then
             CIIP_INPUT_ENDED=1

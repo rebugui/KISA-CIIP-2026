@@ -3,6 +3,7 @@
 
 if ! declare -F ciip_tmp_init >/dev/null; then
     unset CIIP_TMP_RUN CIIP_TMP_OWNER
+    CIIP_SKIP_PREVIEW=0
 fi
 ciip_owner_mode() {
     [[ -d "$1" && ! -L "$1" && -O "$1" ]] &&
@@ -470,7 +471,7 @@ ciip_report_scope() {
 # JSON 레코드 하나를 항목 블록으로 출력한다. 개별·일괄이 같은 함수를 쓴다.
 # 값은 줄 단위로 흘려보내 큰 원본 출력도 한 문자열로 이어 붙이지 않는다.
 ciip_render_item() {
-    LC_ALL=C awk '
+    LC_ALL=C awk -v view="${1:-report}" '
         function odd_backslash(text) {
             return match(text, /\\+$/) && RLENGTH % 2
         }
@@ -538,6 +539,7 @@ ciip_render_item() {
                     pending = ""
                 } else if (q[last + 1] ~ /^[ \t\r\n]*:[ \t\r\n]*$/) pending = q[i]
             }
+            if (view == "summary") { emit("summary"); exit }
             separator = "============================================================"
             id = value("item_id")
             print separator
@@ -556,7 +558,7 @@ ciip_render_item() {
                 else { emit("command"); out("(원본 출력 기록 없음)") }
             }
             state = value("operator_statement_status")
-            if ((state != "" && state != "미질문") || has("operator_statement")) {
+            if (view != "preview" && ((state != "" && state != "미질문") || has("operator_statement"))) {
                 section("응답 상태: " (state == "" ? "답변" : state))
                 buffer = "담당자 진술: "; emit("operator_statement")
             }
@@ -571,6 +573,35 @@ ciip_render_item() {
             print "\n" separator
         }
     '
+}
+
+# 질문과 같은 출력에 응답 전 블록을 표시한다. 화면 오류는 보고서 저장에 영향을 주지 않는다.
+ciip_show_item() {
+    ciip_render_item preview >&2 || :
+}
+
+ciip_show_batch_item() {
+    if [[ -n "${2:-}" ]]; then
+        ciip_show_item <<< "$2" || :
+    else
+        ciip_render_failed_item "$1" "진단 스크립트가 올바른 결과를 반환하지 않음" >&2 || :
+    fi
+}
+
+# DBMS와 상용 웹은 수집 화면과 최종 보고서에서 같은 실패 사유를 쓴다.
+ciip_batch_error_reason() {
+    if [[ ! -f "$SCRIPT_DIR/${1//-/}_check.sh" ]]; then
+        printf 'missing script'
+    elif (( $2 != 0 )); then
+        printf 'exit status %s' "$2"
+    else
+        case "$3" in
+            2) printf 'wrong or missing item_id' ;;
+            3) printf 'invalid final_result' ;;
+            4) printf 'inspection.status does not match final_result' ;;
+            *) printf 'unable to read a JSON result' ;;
+        esac
+    fi
 }
 
 # 결과를 받지 못한 항목도 블록을 남긴다.
@@ -690,7 +721,8 @@ ciip_record_batch_statements() {
         CIIP_STATEMENT=""
         state="미질문"
         if (( ! CIIP_INPUT_ENDED )); then
-            question=$(printf '%s\n' "$record" | sed -n 's/^    "summary": "\(.*\)",$/\1/p')
+            question=$(ciip_render_item summary <<< "$record") || question=""
+            ciip_show_item <<< "$record" || :
             ciip_read_statement "[$item_label] $question"
             state=$(ciip_statement_status)
         fi
@@ -745,10 +777,21 @@ ciip_rewrite_batch_text() {
     )
 }
 
+# 자료 제출 전에도 같은 기록을 보여 주되 로그·이력·저장 상태는 건드리지 않는다.
+ciip_preview_result() {
+    ciip_prepare_result preview "$@" || :
+}
+
 save_dual_result() {
+    ciip_prepare_result save "$@"
+}
+
+ciip_prepare_result() {
+    local result_mode="$1"
+    shift
     local statement_status="" statement_status_json=""
     local CIIP_STATEMENT="${13:-}" inspection_id inspection_sequence=1 previous_id="" previous_json=null previous
-    LAST_SAVED_ITEM_ID=""
+    [[ "$result_mode" == preview ]] || LAST_SAVED_ITEM_ID=""
     # Collect the web service query before consuming and clearing the command log.
     local service_state="" service_state_json=""
     if [[ -f "${SCRIPT_DIR:-.}/lib/web_service_state.sh" ]] && source "${SCRIPT_DIR:-.}/lib/web_service_state.sh"; then
@@ -775,11 +818,16 @@ save_dual_result() {
             fi
             set -- "${@:1:5}" "$6${newline}${newline}[원본 출력]${newline}${raw_output}" "${@:7}"
         elif [[ -f "$CIIP_COMMAND_LOG" ]]; then
-            set -- "${@:1:6}" "$(command_report)" "${@:8}"
+            set -- "${@:1:6}" "$(command_report "" "$result_mode")" "${@:8}"
         fi
-        command_log_clear
+        [[ "$result_mode" == preview ]] || command_log_clear
     elif [[ -z "${7:-}" ]]; then
         set -- "${@:1:6}" "$(command_report)" "${@:8}"
+    fi
+    if [[ "$result_mode" == preview ]]; then
+        inspection_id=preview
+        generate_json_content "$@" | ciip_show_item
+        return
     fi
     inspection_id=$(new_inspection_id) || return 1
     previous=""
@@ -798,6 +846,9 @@ save_dual_result() {
     if ! is_runall_mode && [[ "$4" == MANUAL || -n "$CIIP_STATEMENT" ]]; then
         local CIIP_INPUT_ENDED=0
         if [[ -z "$CIIP_STATEMENT" ]]; then
+            if [[ "${CIIP_SKIP_PREVIEW:-0}" != 1 ]]; then
+                generate_json_content "$@" | ciip_show_item || :
+            fi
             ciip_read_statement "[$1] $2 — $5"
         elif [[ "${14:-0}" == 1 ]]; then
             # Only an interruption of this saved answer counts, not EOF on a later field.
@@ -1487,6 +1538,6 @@ command_report() {
         done < "$CIIP_COMMAND_LOG"
     fi
     [[ ! -s "$CIIP_COMMAND_LOG.reason" ]] || reason=$(cat -- "$CIIP_COMMAND_LOG.reason")
-    command_log_clear
+    [[ "${2:-}" == preview ]] || command_log_clear
     printf '%s' "${all:-실행 없음: $reason}"
 }

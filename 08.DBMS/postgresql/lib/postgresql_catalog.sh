@@ -169,8 +169,8 @@ dbms_extract() {
         local id="D-${1#CATALOG_D}"
         local expected="${CIIP_POSTGRESQL_SYSTEM_IDENTIFIER:-}"
         if [[ -z "$expected" ]]; then
-            printf '별도로 확인한 대상 PostgreSQL system_identifier를 입력하세요. Enter로 생략합니다.\n' >&2
-            IFS= read -r expected || return 1
+            printf '별도로 확인한 대상 PostgreSQL system_identifier를 입력하세요. Enter로 이 자료의 적용을 건너뜁니다.\n' >&2 || :
+            if ! IFS= read -r expected; then CIIP_INPUT_ENDED=1; return 1; fi
             [[ "$expected" =~ ^[0-9]{1,20}$ ]] || return 1
         fi
         CIIP_POSTGRESQL_SYSTEM_IDENTIFIER="$expected" pg_validate_frames "$id" "$2" "$(pg_scope_db "$id")" '' check >/dev/null || return 1
