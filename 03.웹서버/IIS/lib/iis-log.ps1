@@ -54,7 +54,7 @@ function Resolve-IisConfiguredLogPath([string]$Value) {
 }
 
 function Get-IisConfiguredLogScope([string]$SiteName) {
-    $scope = @{Roots=@(); Parents=@(); Unknown=0; Commands=@()}
+    $scope = @{Roots=@(); Parents=@(); Unknown=0; Commands=@(); QueryFailed=$false; UnknownSites=@()}
     $manager = $null
     $pendingQuery = $null
     try {
@@ -89,7 +89,7 @@ function Get-IisConfiguredLogScope([string]$SiteName) {
                     $parent = Resolve-IisConfiguredLogPath $settings.Directory
                     $scope.Parents += $parent
                     $scope.Roots += Join-Path $parent ('W3SVC' + $site.Id)
-                } catch { $scope.Unknown++ }
+                } catch { $scope.Unknown++; $scope.UnknownSites += [string]$site.Name }
             }
         } elseif ($mode -in @('CentralW3C','CentralBinary','1','2')) {
             if ($SiteName) { throw '중앙 로깅은 서버 범위에서 점검하세요.' }
@@ -102,10 +102,11 @@ function Get-IisConfiguredLogScope([string]$SiteName) {
             if ($centralEnabled -ne $true) { throw '중앙 파일 기록 확인 필요' }
             $centralDirectory = Invoke-CiipCommand { $central.GetAttributeValue('directory') }
             $scope.Roots += Resolve-IisConfiguredLogPath ([string]$centralDirectory)
-        } else { $scope.Unknown++ }
+        } else { $scope.Unknown++; $scope.QueryFailed = $true }
     } catch {
         if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
         $scope.Unknown++
+        $scope.QueryFailed = $true
     }
     finally { if ($manager) { $manager.Dispose() } }
     # HTTP.sys writes its own error log outside the site log directories.
@@ -128,7 +129,7 @@ function Get-IisConfiguredLogScope([string]$SiteName) {
 }
 
 function Measure-IisLogPermissions($Scope) {
-    $state = [ordered]@{Roots=0; Directories=0; Files=0; Unknown=[int]$Scope.Unknown; Exposed=0; Verdict='MANUAL'; Commands=@()}
+    $state = [ordered]@{Roots=0; Directories=0; Files=0; Unknown=[int]$Scope.Unknown; Exposed=0; Verdict='MANUAL'; Commands=@(); ExposedPaths=@(); UnknownPaths=@()}
     $parents = @($Scope.Parents | Sort-Object -Unique)
     $roots = @($Scope.Roots | Sort-Object -Unique)
     $checked = @{}
@@ -154,6 +155,7 @@ function Measure-IisLogPermissions($Scope) {
                 if (Test-CiipTemporaryPath $entry.FullName) { continue }
                 if (([int]$entry.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
                     $state.Unknown++
+                    $state.UnknownPaths += $entry.FullName
                     continue
                 }
                 if ($entry -isnot [IO.DirectoryInfo]) { $foundFile = $true }
@@ -162,9 +164,9 @@ function Measure-IisLogPermissions($Scope) {
                     if ($entry -is [IO.DirectoryInfo]) { $state.Directories++ } else { $state.Files++ }
                     try {
                         $verdict = Get-LogAclVerdict $entry.FullName
-                        if ($verdict -eq 'VULNERABLE') { $state.Exposed++ }
-                        elseif ($verdict -ne 'GOOD') { $state.Unknown++ }
-                    } catch { $state.Unknown++ }
+                        if ($verdict -eq 'VULNERABLE') { $state.Exposed++; $state.ExposedPaths += $entry.FullName }
+                        elseif ($verdict -ne 'GOOD') { $state.Unknown++; $state.UnknownPaths += $entry.FullName }
+                    } catch { $state.Unknown++; $state.UnknownPaths += $entry.FullName }
                 }
                 if ($entry -is [IO.DirectoryInfo] -and $tree) {
                     try {
@@ -172,11 +174,11 @@ function Measure-IisLogPermissions($Scope) {
                             -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $entry.FullName) -Force -ErrorAction Stop")) {
                             $pending.Push($child)
                         }
-                    } catch { $state.Unknown++ }
+                    } catch { $state.Unknown++; $state.UnknownPaths += $entry.FullName }
                 }
             }
-            if ($tree -and -not $foundFile) { $state.Unknown++ }
-        } catch { $state.Unknown++ }
+            if ($tree -and -not $foundFile) { $state.Unknown++; $state.UnknownPaths += "$root (로그 파일 없음)" }
+        } catch { $state.Unknown++; $state.UnknownPaths += $root }
     }
     if ($state.Exposed -gt 0) { $state.Verdict='VULNERABLE' }
     elseif ($state.Roots -gt 0 -and $state.Files -gt 0 -and $state.Unknown -eq 0) { $state.Verdict='GOOD' }

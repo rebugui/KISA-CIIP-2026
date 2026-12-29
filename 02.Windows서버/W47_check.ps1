@@ -39,6 +39,7 @@ $commandExecuted = '실행 없음: 설정 조회 전 중단'
 $pendingQuery = $null
 try {
     $effective = @{}
+    $sources = @{}
     foreach ($path in 'HKCU:\Control Panel\Desktop','HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop') {
         try {
             $settings = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $path -ErrorAction Stop } `
@@ -49,7 +50,10 @@ try {
         }
         foreach ($name in 'SCRNSAVE.EXE','ScreenSaveActive','ScreenSaveTimeOut','ScreenSaverIsSecure') {
             $property = $settings.PSObject.Properties[$name]
-            if ($null -ne $property) { $effective[$name] = $property.Value }
+            if ($null -ne $property) {
+                $effective[$name] = $property.Value
+                $sources[$name] = $path
+            }
         }
     }
     $timeout = 0
@@ -57,7 +61,8 @@ try {
     $commandOutput = @(
         foreach ($setting in 'SCRNSAVE.EXE','ScreenSaveActive','ScreenSaveTimeOut','ScreenSaverIsSecure') {
             $displayValue = if ($null -eq $effective[$setting]) { '확인 불가' } else { Format-CiipValue $effective[$setting] }
-            "- $($setting): $displayValue"
+            $origin = if ($sources[$setting]) { " ($($sources[$setting]))" } else { '' }
+            "- $($setting): $displayValue$origin"
         }
     ) -join "`n"
     if (![string]::IsNullOrWhiteSpace($effective['SCRNSAVE.EXE']) -and
@@ -81,6 +86,9 @@ try {
                 $status = '수동진단'
                 $summary = '현재 사용자는 기준을 충족하지만 점검하지 않은 다른 사용자 프로필이 있습니다.'
                 $commandOutput += "`n- 점검하지 않은 사용자 프로필: $($others.Count)개"
+                foreach ($profile in $others) {
+                    $commandOutput += "`n- 미점검 프로필 SID: $($profile.PSChildName)"
+                }
             }
         } catch {
             $finalResult = 'MANUAL'

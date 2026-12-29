@@ -53,6 +53,9 @@ try {
         "- $platform 시스템 DSN: $($sources.Count)개"
         if ($sources.Count) { "- $platform DSN 이름: $(if ($sources.Name) { $sources.Name -join ', ' } else { '확인 불가' })" }
         "- $platform 등록 드라이버: $($drivers.Count)개"
+        foreach ($driver in $drivers) {
+            "- $platform 드라이버 이름: $(if ($driver.Name) { Format-CiipValue $driver.Name } else { '확인 불가' })"
+        }
     }
     $commandOutput = $details -join [Environment]::NewLine
     if ($count -eq 0) {

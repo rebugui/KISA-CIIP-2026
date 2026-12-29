@@ -54,10 +54,15 @@ try {
         $zones = @(Invoke-CiipCommand { Get-DnsServerZone -ErrorAction Stop })
         # 전송 정책 cmdlet이 없는 버전에서도 영역의 SecureSecondaries는 판정한다.
         $serverPolicies = @()
+        $serverCount = '확인 불가'
         $hasPolicy = [bool](Get-Command Get-DnsServerZoneTransferPolicy -ErrorAction SilentlyContinue)
         if ($hasPolicy) {
             try {
                 $serverPolicies = @(Invoke-CiipCommand { Get-DnsServerZoneTransferPolicy -ErrorAction Stop })
+                $serverCount = "$($serverPolicies.Count)개"
+                foreach ($rule in $serverPolicies) {
+                    $evidence += "- 서버 전송 정책명: $(if ($rule.Name) { $rule.Name } elseif ($rule.PolicyName) { $rule.PolicyName } else { '확인 불가' })"
+                }
             } catch {
                 $unknown = $true
                 $evidence += '- 서버 전송 정책: 확인 불가'
@@ -73,10 +78,15 @@ try {
                 $detail = Invoke-CiipCommand { Get-DnsServerZone -Name $zone.ZoneName -ErrorAction Stop } `
                     -Display "Get-DnsServerZone -Name $zoneArg -ErrorAction Stop"
                 $policies = @()
+                $zoneCount = '확인 불가'
                 if ($hasPolicy) {
                     try {
                         $policies = @(Invoke-CiipCommand { Get-DnsServerZoneTransferPolicy -ZoneName $zone.ZoneName -ErrorAction Stop } `
                             -Display "Get-DnsServerZoneTransferPolicy -ZoneName $zoneArg -ErrorAction Stop")
+                        $zoneCount = "$($policies.Count)개"
+                        foreach ($rule in $policies) {
+                            $evidence += "- $($zone.ZoneName) 전송 정책명: $(if ($rule.Name) { $rule.Name } elseif ($rule.PolicyName) { $rule.PolicyName } else { '확인 불가' })"
+                        }
                     } catch {
                         $unknown = $true
                         $evidence += "- $($zone.ZoneName) 전송 정책: 확인 불가"
@@ -86,7 +96,7 @@ try {
                 $evidence += "- $($zone.ZoneName) SecureSecondaries: $(if ($mode) { $mode } else { '값 없음' })"
                 if ($serverPolicies.Count -or $policies.Count) {
                     $unknown = $true
-                    $evidence += "- $($zone.ZoneName) 사용자 정의 전송 정책: 서버 $($serverPolicies.Count)개, 영역 $($policies.Count)개"
+                    $evidence += "- $($zone.ZoneName) 사용자 정의 전송 정책: 서버 $serverCount, 영역 $zoneCount"
                 } elseif ($mode -eq 'TransferAnyServer') {
                     $openTransfer = $true
                 } elseif ($mode -notin @('NoTransfer', 'TransferToZoneNameServer', 'TransferToSecureServers')) {
@@ -107,6 +117,9 @@ try {
                 if ($instances.Count) {
                     $unknown = $true
                     $evidence += "- 미점검 DNS 가상 인스턴스: $($instances.Count)개"
+                    foreach ($instance in $instances) {
+                        $evidence += "- 미점검 인스턴스명: $(if ($instance.VirtualizationInstance) { $instance.VirtualizationInstance } elseif ($instance.Name) { $instance.Name } else { '확인 불가' })"
+                    }
                 }
             } catch {
                 $unknown = $true

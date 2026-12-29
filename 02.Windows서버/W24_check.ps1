@@ -49,7 +49,14 @@ function Get-FtpRestrictionResult {
         Add-CiipCommandResult -Display '$Section.GetCollection()' -Errors $_
         throw
     }
-    $Facts.Count = $rules.Count
+    $Facts.Count = if ($null -eq $rules) { '확인 불가' } else { $rules.Count }
+    $Facts.Lines = foreach ($rule in $rules) {
+        $action = if ($rule['allowed'] -isnot [bool]) { '확인 불가' } elseif ($rule['allowed']) { '허용' } else { '차단' }
+        $ipText = if ($rule['ipAddress']) { $rule['ipAddress'] } else { '미지정' }
+        $maskText = if ($rule['subnetMask']) { $rule['subnetMask'] } else { '미지정' }
+        $domainText = if ($rule['domainName']) { $rule['domainName'] } else { '미지정' }
+        "$action, IP $ipText, 마스크 $maskText, 도메인 $domainText"
+    }
     $Facts.Access = if ($default -isnot [bool]) { '확인 불가' } elseif ($default) { '허용' } else { '차단' }
     Add-CiipCommandResult -Display '$Section.GetCollection()' -Value $rules -Fields allowed,ipAddress,subnetMask,domainName
     if ($default -isnot [bool] -or $null -eq $rules) { return 'MANUAL' }
@@ -76,8 +83,18 @@ function Get-FtpRestrictionResult {
 
 # Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
 function Get-OtherFtpEvidence {
+    param([switch]$NoSites, [switch]$RequireAbsent)
     try {
-        $running = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop } | Where-Object { $_.Status -eq 'Running' })
+        $all = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop })
+        if ($NoSites) {
+            if (!$all.Count) { return '서비스 목록 확인 불가' }
+            foreach ($entry in $all) {
+                if ($entry.Name -in 'FTPSVC','MSFTPSVC' -and ($RequireAbsent -or $entry.Status -ne 'Stopped')) {
+                    return "$($entry.Name) $($entry.Status)"
+                }
+            }
+        }
+        $running = @($all | Where-Object { $_.Status -eq 'Running' })
         $found = @($running | Where-Object {
             ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
             $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
@@ -108,20 +125,29 @@ $incomplete = $false
 $manager = $null
 $pendingQuery = $null
 $ruleFacts = @{}
+$noSites = $false
+$dllMissing = $false
 try {
     $dll = Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll'
-    Invoke-CiipCommand { Add-Type -Path $dll -ErrorAction Stop } -Display "Add-Type -Path $(ConvertTo-CiipArgument $dll) -ErrorAction Stop"
+    try {
+        Invoke-CiipCommand { Add-Type -Path $dll -ErrorAction Stop } -Display "Add-Type -Path $(ConvertTo-CiipArgument $dll) -ErrorAction Stop"
+    } catch {
+        $dllMissing = $_.Exception -is [IO.FileNotFoundException] -or $_.FullyQualifiedErrorId -like '*PathNotFound*'
+        if (!$dllMissing -and $_.Exception -is [Management.Automation.ParameterBindingException]) {
+            $exists = Invoke-CiipCommand { Test-Path -LiteralPath $dll -ErrorAction Stop } `
+                -Display "Test-Path -LiteralPath $(ConvertTo-CiipArgument $dll) -ErrorAction Stop"
+            $dllMissing = $exists -is [bool] -and !$exists
+        }
+        throw
+    }
     $pendingQuery = 'New-Object -TypeName Microsoft.Web.Administration.ServerManager'
     $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
     Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $manager)
     $pendingQuery = '$manager.GetApplicationHostConfiguration()'
     $config = $manager.GetApplicationHostConfiguration()
     Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $config)
-    $pendingQuery = '$manager.Sites'
-    $sites = $manager.Sites
-    Add-CiipCommandResult -Display $pendingQuery -Value $sites -Fields Name,Bindings -Nested @{ Bindings = 'Protocol','BindingInformation' }
     $pendingQuery = $null
-    if ($null -eq $sites) { throw '사이트 목록 조회 실패' }
+    $sites = Read-CiipIisSites $manager
     $ftpSites = @()
     foreach ($site in $sites) {
         if (!$site.Name -or $null -eq $site.Bindings) { $incomplete = $true; continue }
@@ -146,6 +172,7 @@ try {
             $pendingQuery = $null
             $masterVerdict = Get-FtpRestrictionResult $master $ruleFacts
             $details += "- 마스터 미등록 IP 접근: $($ruleFacts.Access)"
+            foreach ($line in $ruleFacts.Lines) { $details += "- 마스터 규칙: $line" }
             if ($masterVerdict -ne 'GOOD') { $incomplete = $true }
         } catch {
             if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_; $pendingQuery = $null }
@@ -162,6 +189,7 @@ try {
                 $details += "- $scope 미등록 IP 접근: $($ruleFacts.Access)"
                 $details += "- $scope 규칙 수: $($ruleFacts.Count)"
                 $details += "- $scope OverrideModeEffective: $($section.OverrideModeEffective)"
+                foreach ($line in $ruleFacts.Lines) { $details += "- $scope 규칙: $line" }
                 if ($verdict -eq 'VULNERABLE') { $exposed += $scope }
                 if ($verdict -eq 'MANUAL') { $incomplete = $true }
             } catch {
@@ -171,7 +199,8 @@ try {
             }
         }
     } else {
-        $details += '- IIS FTP 바인딩: 없음'
+        $noSites = !$incomplete
+        $details += $(if ($noSites) { '- IIS FTP 바인딩: 없음' } else { '- IIS FTP 바인딩: 확인 불가' })
     }
     # IIS 6 방식 FTP 서비스(MSFTPSVC)는 ApplicationHost.config에 나타나지 않는다.
     try {
@@ -203,13 +232,26 @@ try {
 } finally {
     if ($null -ne $manager) { $manager.Dispose() }
 }
-if ($finalResult -eq 'GOOD') {
-    $otherFtp = @(Get-OtherFtpEvidence)
+if ($dllMissing) {
+    try {
+        $role = @(Invoke-CiipCommand { Get-WindowsFeature -Name Web-Ftp-Service -ErrorAction Stop } -Fields Name,Installed)
+        $noSites = $role.Count -eq 1 -and $role[0].Name -eq 'Web-Ftp-Service' -and $role[0].Installed -is [bool] -and !$role[0].Installed
+        $details += "- Web-Ftp-Service: $(if ($noSites) { '미설치' } else { '미설치 확인 불가' })"
+    } catch { $details += '- Web-Ftp-Service: 조회 실패' }
+}
+if ($finalResult -eq 'GOOD' -or ($dllMissing -and $noSites)) {
+    $otherFtp = @(Get-OtherFtpEvidence -NoSites:$noSites -RequireAbsent:$dllMissing)
+    if ($noSites -and !$otherFtp.Count) {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = 'FTP 미사용으로 확인했습니다.'
+        $details += '- FTP 사용 여부: 미사용'
+    }
     if ($otherFtp.Count) {
         $finalResult = 'MANUAL'
         $status = '수동진단'
-        $summary = "Microsoft FTP 외의 FTP 서버가 실행 중이거나 실행 여부를 확인하지 못했습니다. 해당 서버의 설정을 확인하세요: $($otherFtp -join ', ')"
-        $details += "- 타사 FTP: $($otherFtp -join ', ')"
+        $summary = "FTP 사용 여부 또는 추가 FTP 서버를 확인해야 합니다. 해당 서버의 설정을 확인하세요: $($otherFtp -join ', ')"
+        $details += "- FTP 추가 확인: $($otherFtp -join ', ')"
     }
 }
 $commandOutput = $details -join [Environment]::NewLine

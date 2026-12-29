@@ -36,12 +36,14 @@ if (-not (Test-RunallMode)) {
 }
 
 $commandExecuted = '실행 없음: 공유 조회 전 중단'
+$shareFacts = @()
 try {
     $shares = @(Invoke-CiipCommand { Get-WmiObject Win32_Share -ErrorAction Stop } | Where-Object {
         ($_.Type -band 0xff) -eq 0 -and
         -not ($_.Name -eq 'ADMIN$' -and $_.Path -eq $env:SystemRoot) -and
         -not ($_.Name -match '^[a-z]\$$' -and $_.Path.TrimEnd('\') -eq ($_.Name.Substring(0,1) + ':'))
     })
+    $shareFacts = @($shares | ForEach-Object { "- 공유 $($_.Name): 권한 확인 불가" })
     $settings = @(Invoke-CiipCommand { Get-WmiObject Win32_LogicalShareSecuritySetting -ErrorAction Stop })
     $exposed = @()
     $unknown = @()
@@ -66,6 +68,10 @@ try {
             elseif ($allow) { $exposed += $share.Name }
         } catch { $unknown += $share.Name }
     }
+    $shareFacts = foreach ($share in $shares) {
+        $access = if ($share.Name -in $unknown) { '권한 확인 불가' } elseif ($share.Name -in $exposed) { 'Everyone 허용' } else { 'Everyone 허용 없음' }
+        "- 공유 $($share.Name): $access"
+    }
     $allowedShares = if ($exposed.Count) { $exposed -join ', ' } else { '없음' }
     $unknownShares = if ($unknown.Count) { $unknown -join ', ' } else { '없음' }
     $commandOutput = "- 일반 디스크 공유: $($shares.Count)개`n- Everyone 허용 확인: $allowedShares`n- 권한 확인 불가: $unknownShares"
@@ -88,6 +94,8 @@ try {
     $summary = '공유 또는 보안 정보 조회에 실패했습니다.'
     $commandOutput = '- 일반 디스크 공유 권한: 확인 불가'
 }
+
+if ($shareFacts) { $commandOutput += "`n" + ($shareFacts -join "`n") }
 
 # 2. lib를 통한 결과 저장
 $purpose = "기본 공유인 C $, D $, Admin $, IPC $ 등을 제외한 공유 폴더에 Everyone 그룹으로 공유되는 것을 금지하여 익명 사용자의 접근을 차단하기 위함"

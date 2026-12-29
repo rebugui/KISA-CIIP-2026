@@ -36,12 +36,23 @@ if (-not (Test-RunallMode)) {
 
 # 1. Run diagnostic
 $details = @()
+$primaryDelayed = $false
 try {
-    $defender = Invoke-CiipCommand { Get-MpComputerStatus -ErrorAction Stop } -Fields AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated,AntivirusSignatureAge,DefenderSignaturesOutOfDate
+    $rows = @(Invoke-CiipCommand { Get-MpComputerStatus -ErrorAction Stop } -Fields AMRunningMode,AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated,AntivirusSignatureAge,DefenderSignaturesOutOfDate)
+    if ($rows.Count -ne 1) { throw 'Defender 상태 응답이 하나가 아닙니다.' }
+    $defender = $rows[0]
+    $mode = $defender.AMRunningMode
+    $enabled = $defender.AntivirusEnabled
+    $delayed = $defender.DefenderSignaturesOutOfDate
+    $details += "- Defender 실행 모드: $(if ($mode -is [string] -and $mode.Trim()) { Format-CiipValue $mode } else { '확인 불가' })"
+    $details += "- Defender 백신 사용: $(if ($enabled -is [bool]) { $enabled } else { '확인 불가' })"
+    $details += "- Defender 서명 지연: $(if ($delayed -is [bool]) { $delayed } else { '확인 불가' })"
     $details += "- Defender 서명 버전: $(if ($defender.AntivirusSignatureVersion) { $defender.AntivirusSignatureVersion } else { '확인 불가' })"
     $details += "- Defender 서명 업데이트 일시: $(if ($defender.AntivirusSignatureLastUpdated) { Format-CiipValue $defender.AntivirusSignatureLastUpdated } else { '확인 불가' })"
+    $primaryDelayed = $mode -is [string] -and $mode -eq 'Normal' -and
+        $enabled -is [bool] -and $enabled -and $delayed -is [bool] -and $delayed
 } catch {
-    $details += '- Defender 서명: 확인 불가 (조회 실패)'
+    $details += '- Defender 서명 지연 및 업데이트 일시: 확인 불가 (조회 실패)'
 }
 try {
     $products = @(Invoke-CiipCommand { Get-WmiObject -Namespace 'root\SecurityCenter2' -Class AntiVirusProduct -ErrorAction Stop } -Fields displayName,productState,timestamp |
@@ -56,6 +67,11 @@ try {
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "각 백신의 설치·서명 버전을 해당 제품의 최신 업데이트 확인 결과와 대조하세요. 자동 업데이트 설정 및 확인 일시를 기록하세요."
+if ($primaryDelayed) {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = '주 백신인 Microsoft Defender가 서명 업데이트 지연을 보고했습니다.'
+}
 $commandOutput = $details -join "`n"
 
 # 2. Define guideline variables

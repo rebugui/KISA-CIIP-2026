@@ -100,6 +100,12 @@ try {
             $commandOutput = "- Windows 부팅 대상: $($targets.Count)개`n- 연결된 복구 항목: $($recoveryCandidates.Count)개"
             $summary = "BCD에서 Windows 부팅 대상 $($targets.Count)개와 연결된 복구 항목 $($recoveryCandidates.Count)개를 확인했습니다. 다른 부트 관리자 및 오래된 항목이 있는지 디스크 구성과 운영체제 설치 목록을 대조하세요."
         }
+        foreach ($target in ($targets.Keys | Sort-Object)) {
+            $commandOutput += "`n- Windows 부팅 대상: $(Format-CiipValue $target)"
+        }
+        foreach ($recovery in $recoveryCandidates) {
+            $commandOutput += "`n- 복구 항목: $(Format-CiipValue $recovery)"
+        }
     }
 } catch {
     $finalResult = "MANUAL"

@@ -54,46 +54,59 @@ try {
         } catch [System.Management.Automation.ItemNotFoundException] {
             # Without a configured group policy the agent uses the local list.
         }
-        if ($null -ne $policy) {
-            $commandOutput = "- SNMP 서비스 상태: 실행 중`n- 그룹 정책 커뮤니티: 구성됨`n- 유효 목록: 확인 불가"
+        $isPolicy = $null -ne $policy
+        if ($isPolicy) {
+            $key = $policy
+            $source = '그룹 정책'
+            $path = 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities'
         } else {
-            $key = Invoke-CiipCommand { Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities' -ErrorAction Stop } -Fields Name,ValueCount
-            $pendingQuery = '$key.GetValueNames()'
-            $names = @($key.GetValueNames() | Where-Object { $_ })
-            Add-CiipCommandResult -Display $pendingQuery -Value "(커뮤니티 이름 $($names.Count)개 생략)"
-            $pendingQuery = $null
-            $index = 0
-            $communityFacts = @()
-            $defaults = 0
-            $unverified = 0
-            foreach ($name in $names) {
-                $index++
-                $pendingQuery = "`$key.GetValue((커뮤니티 $index))"
-                $right = $key.GetValue($name)
-                $shown = if ($right -is [int]) { $right } else { '확인 불가' }
-                Add-CiipCommandResult -Display $pendingQuery -Value $shown
-                $pendingQuery = $null
-                $label = if ('public'.Equals($name)) { '기본값 public' } elseif ('private'.Equals($name)) { '기본값 private' } else { '기본값 아님' }
-                $communityFacts += "- 커뮤니티 $($index): $label, 권한 $shown"
-                if ($right -isnot [int] -or $right -notin 2,4,8,16) { $unverified++; continue }
-                if ($name -cin 'public','private') { $defaults++ }
-            }
-            $commandOutput = (@(
-                '- SNMP 서비스 상태: 실행 중'
-                "- 구성 수: $($names.Count)"
-                "- 사용 권한이 확인된 기본값 수: $defaults"
-                "- 권한 미확인 수: $unverified"
-            ) + $communityFacts) -join "`n"
-            if ($defaults) {
-                $finalResult = 'VULNERABLE'
-                $status = '취약'
-                $summary = '활성 SNMP 서비스에 가이드 지정 기본 커뮤니티가 있습니다.'
-            } elseif ($names.Count -and !$unverified) {
-                $finalResult = 'GOOD'
-                $status = '양호'
-                $summary = '확인한 SNMP 커뮤니티 목록에 가이드 지정 기본값이 없습니다.'
-            }
+            $source = '로컬'
+            $path = 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities'
+            $key = Invoke-CiipCommand { Get-Item -LiteralPath $path -ErrorAction Stop } `
+                -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop" -Fields Name,ValueCount
         }
+        $pendingQuery = '$key.GetValueNames()'
+        $names = @($key.GetValueNames() | Where-Object { $_ })
+        Add-CiipCommandResult -Display $pendingQuery -Value "(커뮤니티 이름 $($names.Count)개 생략)"
+        $pendingQuery = $null
+        $index = 0
+        $defaults = 0
+        $unverified = 0
+        $facts = @('- SNMP 서비스 상태: 실행 중', "- 설정 출처: $source", "- 설정 경로: $path", "- 구성 수: $($names.Count)")
+        if ($isPolicy) { $facts += '- 로컬 목록: 정책이 있어 적용되지 않음' }
+        foreach ($name in $names) {
+            $index++
+            $pendingQuery = "`$key.GetValue((커뮤니티 $index))"
+            $value = $key.GetValue($name)
+            if ($isPolicy) {
+                # ADMX 목록의 값 이름은 순번, 문자열 데이터가 커뮤니티 이름이다.
+                $valid = $value -is [string] -and $value.Length -gt 0
+                $community = if ($valid) { $value }
+                $shown = if ($valid) { '정책 문자열, 읽기 전용, 이름 생략' } else { '정책 문자열 확인 불가' }
+            } else {
+                $valid = $value -is [int] -and $value -in 2,4,8,16
+                $community = $name
+                $shown = if ($value -is [int]) { $value } else { '확인 불가' }
+            }
+            Add-CiipCommandResult -Display $pendingQuery -Value $shown
+            $pendingQuery = $null
+            $label = if (!$community) { '기본값 여부 확인 불가' } elseif ($community -cin 'public','private') { "기본값 $community" } else { '기본값 아님' }
+            $facts += "- 커뮤니티 ${index}: $label, 권한 $shown"
+            if (!$valid) { $unverified++ }
+            elseif ($community -cin 'public','private') { $defaults++ }
+        }
+        $facts += "- 사용 권한이 확인된 기본값 수: ${defaults}개"
+        $facts += "- 권한 미확인 수: ${unverified}개"
+        if ($defaults) {
+            $finalResult = 'VULNERABLE'
+            $status = '취약'
+            $summary = '활성 SNMP 서비스에 가이드 지정 기본 커뮤니티가 있습니다.'
+        } elseif ($names.Count -and !$unverified) {
+            $finalResult = 'GOOD'
+            $status = '양호'
+            $summary = '확인한 SNMP 커뮤니티 목록에 가이드 지정 기본값이 없습니다.'
+        }
+        $commandOutput = $facts -join "`n"
     }
 } catch {
     if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }

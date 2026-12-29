@@ -82,6 +82,7 @@ try {
     foreach ($module in $modules) {
         $name = [string]$module.Name
         $image = ([string]$module.Image -split '[\\/]')[-1]
+        if ($name) { $evidence.Add("- 서버 전역 모듈 이름: $name") }
         if (!$name -or !$image) { $review = $true; $evidence.Add('- 전역 모듈: 이름 또는 이미지 누락') }
         if ($name -and [string]$module.preCondition -in '','classicMode') {
             if ($image -eq 'cgi.dll') { $known[$name] = 'notListedCgisAllowed' }
@@ -118,7 +119,10 @@ try {
         if ($null -eq $section.Collection) { throw 'Missing restriction collection' }
         $allowed = 0
         foreach ($entry in $section.Collection) {
-            if ([string]$entry.allowed -in 'true','1') { $allowed++ }
+            if ([string]$entry.allowed -in 'true','1') {
+                $allowed++
+                if ($entry.path) { $evidence.Add("- 서버 명시적 허용 경로: $($entry.path)") }
+            }
             elseif ([string]$entry.allowed -notin 'false','0') { $review = $true; $evidence.Add('- 목록 항목 실행 허용 여부: 확인 불가') }
             if (![string]$entry.path) { $review = $true; $evidence.Add('- 목록 항목 실행 경로: 확인 불가') }
         }
@@ -159,7 +163,7 @@ try {
                     $evidence.Add("- [$location] 풀: $($app.ApplicationPool)")
                     $evidence.Add("- [$location] 파이프라인: $pipeline")
                     if (!$classic -or !$classicDenied) { $review = $true }
-                    $handlerFields = @{Collection='path','verb','modules','requireAccess','resourceType','preCondition'}
+                    $handlerFields = @{Collection='name','path','verb','modules','requireAccess','resourceType','preCondition'}
                     $atLocation = "Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $(ConvertTo-CiipArgument $location)"
                     $handlers = Invoke-CiipCommand { Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/handlers' -ErrorAction Stop } `
                         -Display "$atLocation -Filter 'system.webServer/handlers' -ErrorAction Stop" -Fields accessPolicy,Collection -Nested $handlerFields
@@ -177,6 +181,12 @@ try {
                     if ($null -eq $handlers.Collection -or $null -eq $effective.Collection) { throw 'Missing effective configuration' }
                     $evidence.Add("- [$location] 유효 처리기: $($handlers.Collection.Count)개")
                     $evidence.Add("- [$location] 모듈: $($effective.Collection.Count)개")
+                    foreach ($handler in $handlers.Collection) {
+                        $evidence.Add("- [$location] 처리기 이름: $(if ($handler.name) { $handler.name } else { '확인 불가' }), 경로: $(if ($handler.path) { $handler.path } else { '확인 불가' })")
+                    }
+                    foreach ($module in $effective.Collection) {
+                        $evidence.Add("- [$location] 모듈 이름: $(if ($module.name) { $module.name } else { '확인 불가' })")
+                    }
                     if ($classic -and $openNames.Count -and $app.Path -eq '/' -and [string]$site.State -eq 'Started') {
                         $wildcard = Test-IisRootMapping $handlers $effective $openNames
                         if ($wildcard -and [string](Invoke-CiipCommand { Get-WebAppPoolState -Name $app.ApplicationPool -ErrorAction Stop } `

@@ -64,9 +64,9 @@ try {
     # IUSR_ 계정은 이 컴퓨터 이름과 일치하는 것만 허용하고, 그 밖의 IUSR_ 계정은 수동 확인한다.
     $iusrPattern = '^(\*S-1-5-17|NT AUTHORITY\\IUSR)$'
     if ($env:COMPUTERNAME) { $iusrPattern += '|^IUSR_' + [regex]::Escape($env:COMPUTERNAME) + '$' }
-    $builtinAllowed = @('*S-1-5-32-544', '*S-1-5-19')
+    $builtinAllowed = @('*S-1-5-32-544')
     $extraSIDs = @($allowedSIDs | Where-Object { $_ -notin $builtinAllowed -and $_ -notmatch $iusrPattern -and $_ -notmatch '(^IUSR(_[^\\]*)?|\\IUSR(_[^\\]+)?)$' -and $_ -notmatch '^\*S-1-5-21' })
-    # S-1-5-19는 IUSR가 아니며 S-1-5-21 계정과 그룹은 이름과 용도를 확인하지 않으므로 양호의 근거가 될 수 없다.
+    # S-1-5-19는 추가 계정이다. S-1-5-21 계정과 그룹은 이름과 용도를 확인하지 않으므로 양호의 근거가 될 수 없다.
     $unverifiedSIDs = @($allowedSIDs | Where-Object { $_ -ne '*S-1-5-32-544' -and $_ -notmatch $iusrPattern })
 
     if ($extraSIDs.Count -gt 0) {

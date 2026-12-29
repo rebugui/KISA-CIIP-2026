@@ -63,6 +63,7 @@ try {
     $sites = $manager.Sites
     $records.Enqueue(@($query, $sites, 'sites', $null))
     $query = $null
+    if ($null -eq $sites) { throw 'IIS 사이트 목록 누락' }
     foreach ($site in $sites) {
         $roots = @{}
         $handlersSeen = @{}
@@ -220,6 +221,7 @@ try {
     }
 } catch {
     if ($query) { $records.Enqueue(@($query, $null, 'error', $_)); $query = $null }
+    $unverified++
     $evidence.Add("- IIS 설정: 확인 실패 ($($_.Exception.GetType().Name))")
 } finally {
     try { Write-IisFilterLog $records }
@@ -238,9 +240,15 @@ if ($violation) {
     $status = "수동진단"
     $summary = "하위 경로별 예외, 처리기 매핑의 필요성과 실제 DB 연결 파일에 대한 일반 사용자 접근권한을 확인하십시오."
 }
-$evidence.Insert(0, "- 확장자 유효 설정 확인 경로: ${checked}개")
-$evidence.Insert(1, "- .asa 허용: $($allowedCount['.asa'])개")
-$evidence.Insert(2, "- .asax 허용: $($allowedCount['.asax'])개")
+if (!$checked -and $unverified) {
+    $evidence.Insert(0, '- 확장자 유효 설정 확인 경로: 확인 불가')
+    $evidence.Insert(1, '- .asa 허용: 확인 불가')
+    $evidence.Insert(2, '- .asax 허용: 확인 불가')
+} else {
+    $evidence.Insert(0, "- 확장자 유효 설정 확인 경로: ${checked}개")
+    $evidence.Insert(1, "- .asa 허용: $($allowedCount['.asa'])개")
+    $evidence.Insert(2, "- .asax 허용: $($allowedCount['.asax'])개")
+}
 $evidence.Insert(3, "- 확인 실패: ${unverified}건")
 $commandOutput = $evidence -join "`n"
 

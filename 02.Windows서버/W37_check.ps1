@@ -40,6 +40,7 @@ $status = '수동진단'
 $summary = '작업별 업무 용도, 최근 정기 검토일과 불필요한 작업 제거 기록을 대조하세요.'
 $details = [Collections.Generic.List[string]]::new()
 $count = 0
+$complete = $true
 $pendingQuery = "New-Object -ComObject 'Schedule.Service' -ErrorAction Stop"
 try {
     $scheduler = New-Object -ComObject 'Schedule.Service' -ErrorAction Stop
@@ -80,6 +81,7 @@ try {
             }
         } catch {
             if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_; $pendingQuery = $null }
+            $complete = $false
             $details.Add("- 작업 목록: 확인 불가 ($($folder.Path))")
         }
         try {
@@ -90,14 +92,17 @@ try {
             foreach ($child in $children) { $folders.Push($child) }
         } catch {
             if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_; $pendingQuery = $null }
+            $complete = $false
             $details.Add("- 하위 폴더 목록: 확인 불가 ($($folder.Path))")
         }
     }
 } catch {
+    $complete = $false
     if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
     $details.Add('- 작업 스케줄러: 확인 불가')
 }
-$details.Insert(0, "- 조회한 예약 작업: $($count)개 (숨김 작업 포함, 명령 인수 생략)")
+$total = if ($complete) { "$($count)개" } elseif ($count) { "확인 불가 (일부 $($count)개 확인)" } else { '확인 불가' }
+$details.Insert(0, "- 조회한 예약 작업: $total (숨김 작업 포함, 명령 인수 생략)")
 $out = $details -join "`n"
 
 # Define guideline variables

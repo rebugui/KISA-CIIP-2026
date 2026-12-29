@@ -76,6 +76,29 @@ try {
     $commandOutput = '- Netlogon 정책: 확인 불가 (레지스트리를 조회할 수 없습니다)'
 }
 
+# 독립 서버로 일치할 때만 도메인 구성원 정책의 적용 범위에서 제외한다.
+$membership = '- 도메인 가입 여부: 확인 불가 (응답 누락 또는 역할 불일치)'
+try {
+    $systems = @(Invoke-CiipCommand { Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop } -Fields PartOfDomain,DomainRole)
+    if ($systems.Count -eq 1) {
+        $joined = $systems[0].PartOfDomain
+        $role = $systems[0].DomainRole
+        if ($joined -is [bool] -and ($role -is [uint16] -or $role -is [int])) {
+            if (!$joined -and $role -eq 2) {
+                $membership = '- 도메인 가입 여부: 미가입 (독립 서버, DomainRole=2)'
+                $finalResult = 'N/A'
+                $status = 'N/A'
+                $summary = '독립 서버에는 도메인 구성원 보안 채널 정책이 적용되지 않습니다.'
+            } elseif ($joined -and $role -in 3,4,5) {
+                $membership = "- 도메인 가입 여부: 가입 (DomainRole=$role)"
+            }
+        }
+    }
+} catch {
+    $membership = '- 도메인 가입 여부: 확인 불가 (조회 실패)'
+}
+$commandOutput = "$membership`n$commandOutput"
+
 # 2. lib를 통한 결과 저장
 $purpose = "해당 정책을 활성화하여 보안 채널의 서명 또는 암호화를 협상하지 않는 한 보안 채널을 확립하지 않기 위함"
 $threat = "보안 채널이 암호화되지 않으면 인증 트래픽 끼어들기 공격, 반복 공격 및 기타 유형의 네트워크 공격 등의 위험이 존재함"

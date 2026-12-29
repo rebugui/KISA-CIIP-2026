@@ -27,7 +27,7 @@ $ITEM_NAME = "웹 서비스 SSI(Server Side Includes)사용 제한"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-function Get-IisSsiMappingState($Handlers, $Modules, $SsiModules) {
+function Get-IisSsiMappingState($Handlers, $Modules, $SsiModules, $Scope, $Details) {
     if ($null -eq $Handlers -or $null -eq $Modules) { throw '처리기 또는 모듈 구성을 확인할 수 없습니다.' }
     $enabled = @{}
     try { $moduleList = $Modules.GetCollection() }
@@ -91,7 +91,16 @@ function Get-IisSsiMappingState($Handlers, $Modules, $SsiModules) {
                     if ($probePath -like $previous.Path -and
                         ($previous.Verbs -contains '*' -or $previous.Verbs -contains $probeVerb)) { $masked = $true; break }
                 }
-                if (-not $masked) { return 'VULNERABLE' }
+                if (-not $masked) {
+                    # 이미 열거한 처리기 개체에서 표시용 이름만 읽는다.
+                    $mappingName = $null
+                    try { $mappingName = Invoke-CiipCommand { $handler.GetAttributeValue('name') } } catch { }
+                    if (!$mappingName) { $mappingName = '이름 확인 불가' }
+                    if ($null -ne $Details) {
+                        $Details.Add("- [$Scope] 활성 SSI 처리기 [$mappingName] 경로: $path, 모듈: $($ssi[0])")
+                    }
+                    return 'VULNERABLE'
+                }
                 $uncertain = $true
             } else { $uncertain = $true }
         }
@@ -112,12 +121,13 @@ function Read-IisSsiState($manager, $siteName, $url, $ssiModules) {
     try { $modules = $config.GetSection('system.webServer/modules') }
     catch { Add-CiipCommandResult -Display '$config.GetSection(''system.webServer/modules'')' -Errors $_; throw }
     Add-CiipCommandResult -Display '$config.GetSection(''system.webServer/modules'')' -Value (Format-CiipValue $modules)
-    $state = Get-IisSsiMappingState $handlers $modules $ssiModules
+    $state = Get-IisSsiMappingState $handlers $modules $ssiModules "$siteName$url" $activeMappings
     return [pscustomobject]@{Configuration=$config; State=$state}
 }
 
 $checked = 0
 $active = 0
+$activeMappings = [Collections.Generic.List[string]]::new()
 $unknown = 0
 $configError = $null
 $manager = $null
@@ -234,6 +244,7 @@ $commandOutput = @(
     else { "- IIS 구성 경로: ${checked}개" }
     if (!$active -and $unknown) { '- 활성 SSI 매핑 경로: 확인 불가 (처리기 또는 경로 확인 필요)' }
     else { "- 활성 SSI 매핑 경로: ${active}개" }
+    $activeMappings
     "- 추가 확인: ${unknown}건"
     if ($configError) { "- IIS 구성: 확인 불가 ($configError)" }
 ) -join "`n"

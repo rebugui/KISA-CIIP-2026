@@ -63,11 +63,11 @@ try {
 
     $shareNames = ($defaultShares | ForEach-Object { $_.Name }) -join ', '
 
-    if ($autoShare -eq 1 -or ($defaultShares.Count -gt 0)) {
+    if (($autoShare -is [int] -and $autoShare -eq 1) -or ($defaultShares.Count -gt 0)) {
         $finalResult = "VULNERABLE"
         $summary = "레지스트리 AutoShareServer가 1이거나 기본 공유(C$, D$, ADMIN$ 등)가 존재함 (보안 위협)"
         $status = "취약"
-    } elseif ($autoShare -eq 0 -and $errors.Count -eq 0) {
+    } elseif ($autoShare -is [int] -and $autoShare -eq 0 -and $errors.Count -eq 0) {
         $finalResult = "GOOD"
         $summary = "레지스트리 AutoShareServer가 0이며 기본 공유(C$, D$, ADMIN$ 등)가 존재하지 않음"
         $status = "양호"
@@ -76,9 +76,14 @@ try {
         $summary = "AutoShareServer 값 또는 기본 공유 목록을 확인하지 못함: 수동 확인 필요"
         $status = "수동진단"
     }
-    $settingText = if ($registryFailed) { '확인 불가' } elseif ($null -eq $autoShare) { '값 없음' } else { $autoShare }
+    $settingText = if ($registryFailed) { '확인 불가' } elseif ($null -eq $autoShare) { '값 없음' } elseif ($autoShare -isnot [int]) { "$autoShare (DWORD 형식 확인 불가)" } else { $autoShare }
     $shareText = if ($sharesFailed) { '확인 불가' } elseif ($shareNames) { $shareNames } else { '없음' }
-    $commandOutput = "- AutoShareServer: $settingText`n- 기본 공유: $shareText"
+    $commandOutput = "- 레지스트리 경로: $path`n- AutoShareServer: $settingText`n- 기본 공유: $shareText"
+    if (!$sharesFailed) {
+        foreach ($share in $defaultShares) {
+            $commandOutput += "`n- $($share.Name) 경로: $(if ($share.Path) { $share.Path } else { '확인 불가' })"
+        }
+    }
 
 } catch {
     $finalResult = "MANUAL"

@@ -41,8 +41,8 @@ try {
     try {
         $avProducts = @(Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct' -ErrorAction SilentlyContinue -ErrorVariable avQueryError)
     } catch {
-        Add-CiipCommandResult -Display $commandExecuted -Errors $_
-        throw
+        $avProducts = @()
+        $avQueryError = @($_)
     }
     Add-CiipCommandResult -Display $commandExecuted -Value $avProducts -Errors $avQueryError -Fields displayName
     $detectionDetails = @()
@@ -66,18 +66,41 @@ try {
             $detectionDetails += '- 백신 등록 행의 제품명 또는 반환 형식: 확인 불가'
         }
         # Service names are inventory candidates, not proof of product installation.
-        $avServices = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop } | Where-Object {
-            $_.Name -like '*anti*' -or
-            $_.Name -like '*virus*' -or
-            $_.DisplayName -like '*anti*' -or
-            $_.DisplayName -like '*virus*'
-        })
-        foreach ($svc in $avServices) {
-            $detectionDetails += "- 백신 후보 서비스: $($svc.Name) - $($svc.DisplayName) (상태 $($svc.Status))"
+        try {
+            $avServices = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop } | Where-Object {
+                $_.Name -like '*anti*' -or
+                $_.Name -like '*virus*' -or
+                $_.DisplayName -like '*anti*' -or
+                $_.DisplayName -like '*virus*'
+            })
+            foreach ($svc in $avServices) {
+                $detectionDetails += "- 백신 후보 서비스: $($svc.Name) - $($svc.DisplayName) (상태 $($svc.Status))"
+            }
+        } catch {
+            $detectionDetails += '- 백신 후보 서비스: 확인 불가 (조회 실패)'
         }
         $finalResult = "MANUAL"
         $summary = "백신 설치를 확정할 수 없어 제품 공급자의 설치·등록 증적을 대조해야 합니다. 서비스 이름이나 중지 상태만으로 설치·미설치를 확정하지 않습니다."
         $status = "수동진단"
+        try {
+            $rows = @(Invoke-CiipCommand { Get-MpComputerStatus -ErrorAction Stop } -Fields AMEngineVersion,AntivirusSignatureVersion)
+            $engine = $null
+            $signature = $null
+            if ($rows.Count -eq 1 -and
+                [version]::TryParse([string]$rows[0].AMEngineVersion, [ref]$engine) -and
+                [version]::TryParse([string]$rows[0].AntivirusSignatureVersion, [ref]$signature) -and
+                $engine -gt [version]'0.0.0.0' -and $signature -gt [version]'0.0.0.0') {
+                $detectionDetails += "- Defender 엔진 버전: $engine"
+                $detectionDetails += "- Defender 서명 버전: $signature"
+                $finalResult = "GOOD"
+                $summary = "엔진과 서명 버전으로 Microsoft Defender 백신 설치를 확인했습니다."
+                $status = "양호"
+            } else {
+                $detectionDetails += '- Defender 설치: 확인 불가 (엔진·서명 버전 응답 불완전)'
+            }
+        } catch {
+            $detectionDetails += '- Defender 설치: 확인 불가 (상태 조회 실패)'
+        }
     }
     $commandOutput = $detectionDetails -join "`n"
 

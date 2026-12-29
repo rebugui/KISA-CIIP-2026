@@ -66,7 +66,11 @@ try {
         $status = "양호"
     } else {
         $finalResult = "VULNERABLE"
-        $summary = "DoS 방어 레지스트리가 일부 또는 전체 미설정됨"
+        $summary = if (!$tcpipParams -or $values -contains $null) {
+            'DoS 방어 레지스트리에 설정되지 않은 값이 있습니다.'
+        } else {
+            'DoS 방어 레지스트리에 기준과 다른 값이 있습니다.'
+        }
         $status = "취약"
     }
 

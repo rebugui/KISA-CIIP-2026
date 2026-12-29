@@ -206,11 +206,15 @@ function Get-RunallCheckResult {
                         MANUAL = "수동진단"
                         "N/A" = "N/A"
                     }[$record.final_result]
+                    # 판정과 항목 번호만 있고 설명이 없으면 근거를 확인할 수 없다.
                     if (-not $record.PSObject.Properties["inspection"] -or
-                        $record.inspection.status -ceq $expectedStatus) {
+                        [string]::IsNullOrWhiteSpace([string]$record.inspection.summary)) {
+                        $reason = "판정 설명 누락"
+                    } elseif ($record.inspection.status -ceq $expectedStatus) {
                         return $record
+                    } else {
+                        $reason = "inspection.status와 final_result 불일치"
                     }
-                    $reason = "inspection.status와 final_result 불일치"
                 }
             }
         }

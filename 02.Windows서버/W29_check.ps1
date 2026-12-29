@@ -60,16 +60,32 @@ try {
         $pendingQuery = $null
         $index = 0
         $enabled = 0
+        $invalid = 0
         foreach ($name in $names) {
             $index++
             $pendingQuery = "`$key.GetValue((커뮤니티 $index))"
             $right = $key.GetValue($name)
-            $shown = if ($right -is [int]) { $right } else { '(권한 형식 확인 불가)' }
+            if ($source -eq '그룹 정책') {
+                if ($right -is [string] -and $right.Length) {
+                    $enabled++
+                    $shown = '(정책 문자열, 읽기 전용, 이름 생략)'
+                } else {
+                    $invalid++
+                    $shown = '(정책 문자열 확인 불가)'
+                }
+            } else {
+                $shown = if ($right -is [int]) { $right } else { '(권한 형식 확인 불가)' }
+                if ($right -is [int] -and $right -in 2,4,8,16) { $enabled++ }
+            }
             Add-CiipCommandResult -Display $pendingQuery -Value $shown
             $pendingQuery = $null
-            if ($right -is [int] -and $right -in 2,4,8,16) { $enabled++ }
         }
-        $commandOutput = "- SNMP 서비스 상태: 실행 중`n- 설정 출처: $source`n- 커뮤니티 항목: $($names.Count)개`n- 사용 권한이 설정된 항목: $($enabled)개"
+        $commandOutput = "- SNMP 서비스 상태: 실행 중`n- 설정 출처: $source`n- 커뮤니티 항목: $($names.Count)개"
+        if ($source -eq '그룹 정책') {
+            $commandOutput += "`n- 설정 경로: HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities"
+            $commandOutput += "`n- 정책 문자열(읽기 전용): ${enabled}개`n- 정책 문자열 확인 불가: ${invalid}개"
+        } else { $commandOutput += "`n- 설정 경로: HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities" }
+        $commandOutput += "`n- 사용 권한이 설정된 항목: $($enabled)개"
         $summary = 'SNMP가 실행 중입니다. 승인된 모니터링 대상·사용 목적과 커뮤니티 설정을 운영 자료로 대조하세요.'
     } else {
         $commandOutput = "- SNMP 서비스 상태: $($agent.Status)"

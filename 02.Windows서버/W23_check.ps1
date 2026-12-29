@@ -39,6 +39,8 @@ $pendingQuery = $null
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '공유 서비스의 익명 인증 설정을 확인하십시오.'
+$ftpFacts = @()
+$anonymousAllowed = $false
 try {
     $services = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop } | Where-Object { $_.Status -eq 'Running' })
     $other = @($services | Where-Object { $_.Name -match 'ftp|filezilla|^NfsService$|^NfsServer$|^WDSServer$' -or $_.DisplayName -match 'ftp|filezilla' } | ForEach-Object { $_.Name })
@@ -57,6 +59,83 @@ try {
         if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
         $pendingQuery = $null
         $other += '수신 포트 확인 불가'
+    }
+    $ftpPorts = @()
+    $portUnknown = $false
+    if ('FTPSVC' -in $services.Name) {
+        $manager = $null
+        try {
+            $dll = Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll'
+            Invoke-CiipCommand { Add-Type -Path $dll -ErrorAction Stop } -Display "Add-Type -Path $(ConvertTo-CiipArgument $dll) -ErrorAction Stop"
+            $pendingQuery = 'New-Object -TypeName Microsoft.Web.Administration.ServerManager'
+            $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
+            Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $manager)
+            $pendingQuery = $null
+            $sites = Read-CiipIisSites $manager
+            $checked = 0
+            foreach ($site in $sites) {
+                try {
+                    if (!$site.Name -or $null -eq $site.Bindings) { throw '바인딩 확인 불가' }
+                    $protocols = @($site.Bindings | ForEach-Object { $_.Protocol })
+                    if ($protocols -contains $null -or $protocols -contains '') { throw '프로토콜 확인 불가' }
+                    if ($protocols -notcontains 'ftp') { continue }
+                    $ftp = Invoke-CiipCommand { $site.GetChildElement('ftpServer') } -Fields ElementTagName
+                    $state = Invoke-CiipCommand { $ftp['state'] }
+                    $ftpFacts += "- $($site.Name) FTP 상태: $(if ($null -eq $state) { '확인 불가' } else { $state })"
+                    if ([string]$state -in 'Stopped','3') { continue }
+                    if ([string]$state -notin 'Started','1') { throw 'FTP 상태 확인 불가' }
+                    foreach ($binding in $site.Bindings) {
+                        if ($binding.Protocol -ne 'ftp') { continue }
+                        if ($binding.BindingInformation -match '^.+:([0-9]{1,5}):[^:]*$' -and
+                            [int]$Matches[1] -ge 1 -and [int]$Matches[1] -le 65535) {
+                            $ftpPorts += [int]$Matches[1]
+                        } else { $portUnknown = $true }
+                    }
+                    $auth = Invoke-CiipCommand { $ftp.GetChildElement('security').GetChildElement('authentication').GetChildElement('anonymousAuthentication') } -Fields ElementTagName
+                    $attr = Invoke-CiipCommand { $auth.GetAttribute('enabled') } -Fields Value,IsInheritedFromDefaultValue
+                    if ($attr.IsInheritedFromDefaultValue -isnot [bool]) { throw '상속 여부 확인 불가' }
+                    if ($attr.IsInheritedFromDefaultValue) {
+                        $defaults = Invoke-CiipCommand { $manager.SiteDefaults.GetChildElement('ftpServer').GetChildElement('security').GetChildElement('authentication').GetChildElement('anonymousAuthentication') } -Fields ElementTagName
+                        $enabled = Invoke-CiipCommand { $defaults['enabled'] }
+                    } else { $enabled = $attr.Value }
+                    if ($enabled -isnot [bool]) { throw '익명 인증 확인 불가' }
+                    $ftpFacts += "- $($site.Name) FTP 익명 인증: $(if ($enabled) { '허용' } else { '차단' })"
+                    $checked++
+                    if ($enabled) { $anonymousAllowed = $true }
+                } catch {
+                    $siteLabel = if ($site.Name) { $site.Name } else { '(사이트 이름 확인 불가)' }
+                    $ftpFacts += "- $siteLabel FTP 익명 인증: 확인 불가"
+                    $other += "$siteLabel FTP 조회 미완료"
+                }
+            }
+            if ($checked) {
+                $other = @($other | Where-Object { $_ -ne 'FTPSVC' })
+                if ($portUnknown) { $other += 'FTP 바인딩 포트 확인 불가' }
+                try {
+                    $service = @(Invoke-CiipCommand { Get-CimInstance -ClassName Win32_Service -Filter "Name='FTPSVC'" -ErrorAction Stop } -Fields Name,ProcessId)
+                    $serviceId = if ($service.Count -eq 1) { $service[0].ProcessId }
+                    $ftpFacts += "- FTPSVC PID: $(if ($null -ne $serviceId) { $serviceId } else { '확인 불가' })"
+                    $listeners = @(Invoke-CiipCommand { Get-NetTCPConnection -State Listen -ErrorAction Stop } -Fields LocalPort,OwningProcess)
+                    if ('TCP 21 수신' -in $other -or 21 -in $listeners.LocalPort) { $ftpPorts += 21 }
+                    foreach ($port in ($ftpPorts | Sort-Object -Unique)) {
+                        $owners = @($listeners | Where-Object { $_.LocalPort -eq $port } | ForEach-Object { $_.OwningProcess })
+                        $matched = $owners.Count -gt 0 -and "$serviceId" -match '^[1-9][0-9]*$'
+                        foreach ($owner in $owners) {
+                            if ("$owner" -ne "$serviceId") { $matched = $false }
+                        }
+                        $shown = @($owners | ForEach-Object { if ($null -eq $_) { '확인 불가' } else { $_ } })
+                        $ftpFacts += "- TCP $port 수신 PID: $(if ($shown.Count) { $shown -join ', ' } else { '확인 불가' })"
+                        if (!$matched) { $other += "TCP $port 소유 확인 필요" }
+                        elseif ($port -eq 21) { $other = @($other | Where-Object { $_ -ne 'TCP 21 수신' }) }
+                    }
+                } catch { $other += 'FTP 수신 PID 조회 실패' }
+            }
+        } catch {
+            if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_; $pendingQuery = $null }
+            $ftpFacts += '- IIS FTP 익명 인증: 일부 또는 전체 확인 불가'
+        } finally {
+            if ($null -ne $manager) { $manager.Dispose() }
+        }
     }
     $shares = @()
     $exceptions = @()
@@ -78,6 +157,8 @@ try {
     }
     $commandOutput = @(
         "- SMB 디스크 공유: $(if ($shares.Count) { $shares.Name -join ', ' } else { '없음' })"
+        if ($shares.Count) { '- SMB 설정 경로: HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' }
+        $ftpFacts
         "- RestrictNullSessAccess: $(if (!$shares.Count) { '해당 없음' } elseif ($null -eq $restricted) { '값 없음' } else { $restricted })"
         "- 익명 예외 공유: $(if ($exceptions.Count) { $exceptions.Name -join ', ' } else { '없음' })"
         "- 추가 확인 서비스: $(if ($other.Count) { $other -join ', ' } else { '없음' })"
@@ -86,14 +167,24 @@ try {
         $finalResult = 'VULNERABLE'
         $status = '취약'
         $summary = '현재 SMB 공유가 익명 세션 허용 예외로 설정되어 있습니다.'
+    } elseif ($anonymousAllowed) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = '실행 중인 IIS FTP 사이트에서 익명 인증을 허용합니다.'
     } elseif (!$other.Count -and (!$shares.Count -or ($restricted -is [int] -and $restricted -eq 1))) {
         $finalResult = 'GOOD'
         $status = '양호'
-        $summary = '확인한 SMB 공유에 익명 세션 허용 예외가 없습니다.'
+        $summary = if ($ftpFacts) { '확인한 IIS FTP 익명 인증이 차단되었고 SMB 익명 예외가 없습니다.' } else { '확인한 SMB 공유에 익명 세션 허용 예외가 없습니다.' }
     }
 } catch {
     if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
     $commandOutput = '- 공유 서비스 설정: 확인 불가'
+    if ($ftpFacts) { $commandOutput += "`n" + ($ftpFacts -join "`n") }
+    if ($anonymousAllowed) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = '실행 중인 IIS FTP 사이트에서 익명 인증을 허용합니다.'
+    }
 }
 
 # 2. lib를 통한 결과 저장

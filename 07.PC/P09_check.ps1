@@ -66,9 +66,11 @@ try {
         $drive = Invoke-CiipCommand { Get-PSDrive -Name $name -ErrorAction Stop } -Display "Get-PSDrive -Name $name -ErrorAction Stop" -Fields Name,Provider -Nested @{ Provider = 'Name' }
         if ($drive.Provider.Name -ne 'Registry') { throw "$name 레지스트리를 확인할 수 없습니다." }
     }
+    $regOutput += "- IE 컴퓨터 정책 경로: $gpPath`n"
     $ie = Get-BrowserFlag $gpPath 'Persistent'
     $ieSource = 'IE 컴퓨터 정책'
     if ($null -eq $ie) {
+        $regOutput += "- IE 현재 사용자 경로: $iePath`n"
         $ie = Get-BrowserFlag $iePath 'Persistent'
         $ieSource = 'IE 현재 사용자'
     }
@@ -78,6 +80,7 @@ try {
         $summary = 'IE의 종료 시 임시 인터넷 파일 삭제 설정이 없습니다.'
         $regOutput += "- IE 컴퓨터 정책·현재 사용자 Persistent: 설정 없음`n"
     }
+    $regOutput += "- Edge 정책 경로: $edgePath`n"
     $edge = Get-BrowserFlag $edgePath 'ClearBrowsingDataOnExit'
     $settings = @()
     if ($null -ne $ie) {

@@ -180,7 +180,10 @@ if ($exposed) {
     $status = '양호'
     $summary = '세 Windows 역할이 설치되지 않았고 로컬 TCP 수신 포트가 없습니다.'
 }
-if ($inventoryAvailable) { $details += "- 로컬 TCP 수신 포트 항목: $($ports.Count)개" }
+if ($inventoryAvailable) {
+    $details += "- 로컬 TCP 수신 포트 항목: $($ports.Count)개"
+    if ($ports.Count) { $details += "- 수신 포트: $(($ports | Sort-Object -Unique) -join ', ')" }
+}
 $commandOutput = $details -join "`n"
 
 # Define guideline variables

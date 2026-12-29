@@ -29,8 +29,9 @@ $ITEM_NAME = "SSL/TLS 활성화"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-function Get-IisBindingEvidence($Binding) {
+function Get-IisBindingEvidence($Binding, $Label) {
     $endpoint = $Binding.EndPoint
+    if ($null -ne $Label -and $endpoint) { $Label.Address = [string]$endpoint }
     Add-CiipCommandResult -Display '$Binding.EndPoint' -Value ([string]$endpoint)
     if (-not $endpoint -or $endpoint.Port -lt 1) { return 'UNKNOWN' }
     $address = $endpoint.Address
@@ -51,6 +52,7 @@ function Get-IisBindingEvidence($Binding) {
         if (-not $isLocal) { return 'UNKNOWN' }
     }
     $serverName = [string]$Binding.Host
+    if ($null -ne $Label -and $serverName) { $Label.Address += " ($serverName)" }
     Add-CiipCommandResult -Display '$Binding.Host' -Value $serverName
     if (-not $serverName) { $serverName = $address.ToString() }
     if ([Uri]::CheckHostName($serverName) -eq 'Unknown') { return 'UNKNOWN' }
@@ -158,7 +160,7 @@ function Get-IisTlsPeerEvidence([ipaddress]$Address,[int]$Port,[string]$ServerNa
 }
 
 function Measure-IisTransport($Sites,[string]$SiteName) {
-    $result = [ordered]@{Sites=0; Verified=0; CertReview=0; Plain=0; Unknown=0; Result='MANUAL'}
+    $result = [ordered]@{Details=[Collections.Generic.List[string]]::new(); Sites=0; Verified=0; CertReview=0; Plain=0; Unknown=0; Result='MANUAL'}
     try {
         foreach ($site in $Sites) {
             try {
@@ -168,6 +170,7 @@ function Measure-IisTransport($Sites,[string]$SiteName) {
                 $result.Sites++
                 $siteState = [string]$site.State
                 Add-CiipCommandResult -Display '$site.State' -Value $siteState
+                $result.Details.Add("- [$name] 사이트 상태: $(if ($siteState) { $siteState } else { '확인 불가' })")
                 if ($siteState -ne 'Started') { throw '사이트 실행 상태 확인 필요' }
                 $tls = @()
                 $http = @()
@@ -182,19 +185,29 @@ function Measure-IisTransport($Sites,[string]$SiteName) {
                 if (-not $complete) { $result.Unknown++ }
                 if ($tls.Count) {
                     foreach ($binding in $tls) {
+                        $label = @{Address='주소 확인 불가'}
+                        $detail = '확인 불가'
                         try {
-                            switch (Get-IisBindingEvidence $binding) {
-                                'VERIFIED' { $result.Verified++ }
-                                'TLS_CERT_REVIEW' { $result.Verified++; $result.CertReview++ }
+                            switch (Get-IisBindingEvidence $binding $label) {
+                                'VERIFIED' { $result.Verified++; $detail = '등록 인증서와 TLS 일치' }
+                                'TLS_CERT_REVIEW' { $result.Verified++; $result.CertReview++; $detail = 'TLS 일치, 인증서 이름·신뢰 정책 확인 필요' }
                                 default { $result.Unknown++ }
                             }
                         } catch { $result.Unknown++ }
+                        $result.Details.Add("- [$name] HTTPS $($label.Address): $detail")
                     }
                 } elseif ($complete -and $http.Count) {
                     $plain = $false
                     foreach ($binding in $http) {
-                        try { if ((Get-IisBindingEvidence $binding) -eq 'PLAINTEXT') { $plain = $true } }
-                        catch { $result.Unknown++ }
+                        $label = @{Address='주소 확인 불가'}
+                        $detail = '정상 응답 확인 불가'
+                        try {
+                            if ((Get-IisBindingEvidence $binding $label) -eq 'PLAINTEXT') {
+                                $plain = $true
+                                $detail = 'HTTPS 없이 HTTP 정상 응답'
+                            }
+                        } catch { $result.Unknown++ }
+                        $result.Details.Add("- [$name] HTTP $($label.Address): $detail")
                     }
                     if ($plain) { $result.Plain++ } else { $result.Unknown++ }
                 } else { $result.Unknown++ }
@@ -247,6 +260,7 @@ $commandOutput = @(
     if ($check.Unknown -and !$check.Plain) { '- HTTPS 없이 HTTP 정상 응답: 확인 불가 (바인딩 또는 응답 확인 미완료)' }
     else { "- HTTPS 없이 HTTP 정상 응답: $($check.Plain)개 사이트" }
     "- 추가 확인: $($check.Unknown)건"
+    $check.Details
 ) -join "`n"
 
 # 2. lib를 통한 결과 저장

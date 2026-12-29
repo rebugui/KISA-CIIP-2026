@@ -33,6 +33,7 @@ $status = "수동진단"
 $summary = "적용 중인 경로를 CIIP_IIS_UPLOAD_DIR 및 CIIP_IIS_DOCUMENT_ROOT에 지정하세요."
 $commandExecuted = '실행 없음: 업로드 경로와 문서 루트의 로컬 절대 경로 확인 필요'
 $reason = ''
+$pathFacts = [Collections.Generic.List[string]]::new()
 $commandOutput = ""
 try {
     $paths = foreach ($value in @($env:CIIP_IIS_UPLOAD_DIR, $env:CIIP_IIS_DOCUMENT_ROOT)) {
@@ -48,6 +49,8 @@ try {
                 throw '재분석 지점의 실제 대상과 웹 매핑을 확인하세요.'
             }
         }
+        $label = if ($pathFacts.Count) { '문서 루트' } else { '업로드 경로' }
+        $pathFacts.Add("- ${label}: $($dir.FullName)")
         $dir.FullName.TrimEnd('\') + '\'
     }
     $upload, $root = $paths
@@ -79,6 +82,10 @@ try {
         })
         $denials = @($rules | Where-Object { $_.AccessControlType -eq 'Deny' })
         $commandOutput += "`n- 대상 그룹 목록 조회 허용 규칙: $($allowsAccess.Count)개`n- 전체 거부 규칙: $($denials.Count)개"
+        foreach ($rule in $rules) {
+            $sid = if ($rule.IdentityReference.Value) { $rule.IdentityReference.Value } else { '확인 불가' }
+            $commandOutput += "`n- 업로드 ACL [$sid] $($rule.AccessControlType): $($rule.FileSystemRights) (전파: $($rule.PropagationFlags))"
+        }
         if ($allowsAccess.Count -gt 0 -and $denials.Count -eq 0) {
             $finalResult = "VULNERABLE"
             $status = "취약"
@@ -89,6 +96,7 @@ try {
     if (!$reason) { $reason = $_.Exception.GetType().Name }
     $commandOutput = "- 경로 또는 ACL: 확인 불가 ($reason)"
 }
+if ($pathFacts.Count) { $commandOutput += "`n" + ($pathFacts -join "`n") }
 
 # 2. lib를 통한 결과 저장
 $purpose = '웹 서버 루트 디렉터리 내 업로드 경로가 아닌 별도의 디렉터리에서 파일을 업로드할 수 있도록하여 루트 디렉터리 내 악의적인 파일 업로드 및 실행을 방지하기 위함'

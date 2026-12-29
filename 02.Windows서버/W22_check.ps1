@@ -35,8 +35,18 @@ if (-not (Test-RunallMode)) {
 
 # Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
 function Get-OtherFtpEvidence {
+    param([switch]$NoSites, [switch]$RequireAbsent)
     try {
-        $running = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop } | Where-Object { $_.Status -eq 'Running' })
+        $all = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop })
+        if ($NoSites) {
+            if (!$all.Count) { return '서비스 목록 확인 불가' }
+            foreach ($entry in $all) {
+                if ($entry.Name -in 'FTPSVC','MSFTPSVC' -and ($RequireAbsent -or $entry.Status -ne 'Stopped')) {
+                    return "$($entry.Name) $($entry.Status)"
+                }
+            }
+        }
+        $running = @($all | Where-Object { $_.Status -eq 'Running' })
         $found = @($running | Where-Object {
             ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
             $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
@@ -63,26 +73,37 @@ $status = "수동진단"
 $summary = "IIS FTP 홈 디렉터리의 설정과 접근 권한을 확인할 수 없습니다."
 $commandExecuted = '실행 없음: FTP 사이트 조회 전 중단'
 $commandOutput = ""
+$noSites = $false
+$moduleMissing = $false
 
 try {
     try {
         Import-Module WebAdministration -ErrorAction Stop
         Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $null
     } catch {
+        $moduleMissing = $_.FullyQualifiedErrorId -like 'Modules_ModuleNotFound*' -or $_.Exception -is [IO.FileNotFoundException]
         Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Errors $_
         throw
     }
-    $ftpSites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,PhysicalPath,Bindings `
-        -Nested @{ Bindings = @{ Collection = 'Protocol' } } | Where-Object {
+    $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,PhysicalPath,Bindings `
+        -Nested @{ Bindings = @{ Collection = 'Protocol' } })
+    $unknownBindings = @($sites | Where-Object {
+        $null -eq $_.Bindings.Collection -or @($_.Bindings.Collection | Where-Object { !$_.Protocol }).Count
+    })
+    $ftpSites = @($sites | Where-Object {
         $_.Bindings.Collection.Protocol -contains 'ftp'
     })
+    $noSites = !$ftpSites.Count -and !$unknownBindings.Count
+    $aclFacts = @()
     $checked = 0
     $unreadable = 0
     $everyoneAllowed = 0
     $aclReview = 0
     foreach ($site in $ftpSites) {
         $ftpRoot = [Environment]::ExpandEnvironmentVariables([string]$site.PhysicalPath)
+        $scopeLabel = "- 사이트 $(if ($site.Name) { $site.Name } else { '확인 불가' }) 홈 $(if ($ftpRoot) { $ftpRoot } else { '확인 불가' })"
         if ($ftpRoot -notmatch '^[A-Za-z]:\\' -or $ftpRoot.Contains('%')) {
+            $aclFacts += "$scopeLabel ACL: 경로 확인 불가"
             $unreadable++
             continue
         }
@@ -99,16 +120,22 @@ try {
             $directAllows = @($allows | Where-Object {
                 ([int]$_.PropagationFlags -band [int][System.Security.AccessControl.PropagationFlags]::InheritOnly) -eq 0
             })
+            $aclState = 'Everyone 허용 없음'
             if ($allows.Count -gt 0 -and $denies.Count -gt 0) {
                 # The same Everyone SID has conflicting ACEs; inspect effective rights.
                 $aclReview++
+                $aclState = 'Everyone 적용 범위 확인 필요'
             } elseif ($directAllows.Count -gt 0) {
                 $everyoneAllowed++
+                $aclState = 'Everyone 허용'
             } elseif ($allows.Count -gt 0) {
                 # InheritOnly can affect FTP children even though it does not apply to this root.
                 $aclReview++
+                $aclState = 'Everyone 적용 범위 확인 필요'
             }
+            $aclFacts += "$scopeLabel ACL: $aclState"
         } catch {
+            $aclFacts += "$scopeLabel ACL: 조회 실패"
             $unreadable++
         }
     }
@@ -120,12 +147,15 @@ try {
         "- Everyone 허용: $($everyoneAllowed)개"
         "- ACL 적용 범위 확인 필요: $($aclReview)개"
     ) -join "`n"
+    if ($aclFacts) { $commandOutput += "`n" + ($aclFacts -join "`n") }
     if ($everyoneAllowed -gt 0) {
         $finalResult = "VULNERABLE"
         $status = "취약"
         $summary = "FTP 홈 디렉터리 ACL에 Everyone 허용 권한이 있습니다."
     } elseif ($aclReview -gt 0) {
         $summary = "Everyone 허용·거부 혼합 또는 상속 전용 ACL의 실효 권한과 FTP 자식 디렉터리·파일 적용 범위를 확인하십시오."
+    } elseif ($unknownBindings.Count) {
+        $commandOutput += "`n- FTP 바인딩: 일부 확인 불가"
     } elseif ($checked -gt 0 -and $unreadable -eq 0) {
         # FTP 권한 부여 규칙의 모든 사용자/익명 허용은 담당자 확인
         $broad = @()
@@ -187,7 +217,23 @@ try {
     $commandOutput = '- IIS 사이트 구성: 확인 불가'
 }
 
-if ($finalResult -eq 'GOOD') {
+if ($moduleMissing) {
+    try {
+        $role = @(Invoke-CiipCommand { Get-WindowsFeature -Name Web-Ftp-Service -ErrorAction Stop } -Fields Name,Installed)
+        $noSites = $role.Count -eq 1 -and $role[0].Name -eq 'Web-Ftp-Service' -and $role[0].Installed -is [bool] -and !$role[0].Installed
+        $commandOutput += "`n- Web-Ftp-Service: $(if ($noSites) { '미설치' } else { '미설치 확인 불가' })"
+    } catch { $commandOutput += "`n- Web-Ftp-Service: 조회 실패" }
+}
+if ($noSites) {
+    $signals = @(Get-OtherFtpEvidence -NoSites -RequireAbsent:$moduleMissing)
+    if ($signals.Count) { $commandOutput += "`n- FTP 사용 여부 확인 필요: $($signals -join ', ')" }
+    else {
+        $finalResult = 'GOOD'
+        $status = '양호'
+        $summary = 'FTP 미사용으로 확인했습니다.'
+        $commandOutput += "`n- FTP 사용 여부: 미사용"
+    }
+} elseif ($finalResult -eq 'GOOD') {
     $otherFtp = @(Get-OtherFtpEvidence)
     if ($otherFtp.Count) {
         $finalResult = 'MANUAL'

@@ -54,6 +54,7 @@ try {
         try {
             foreach ($source in @(@('Policy', $policyPath), @('Actual', $actualPath))) {
                 $key = $null
+                $sourcePath = $source[1]
                 $query = "Get-ItemProperty -Path $(ConvertTo-CiipArgument $source[1]) -ErrorAction Stop"
                 try { $key = Invoke-CiipCommand { Get-ItemProperty -Path $source[1] -ErrorAction Stop } -Display $query -Fields $regNames }
                 catch [System.Management.Automation.ItemNotFoundException] { }
@@ -63,21 +64,21 @@ try {
                     break
                 }
                 if ($source[0] -eq 'Policy') {
-                    $commandOutputLines += "- $regName 정책: 미설정"
+                    $commandOutputLines += "- $regName 정책: 미설정 ($sourcePath)"
                 }
             }
         } catch {
             # 조회 실패 시 다음 경로 값으로 대체하지 않음
             $failedSettings += $regName
-            $commandOutputLines += "- ${regName}: 확인 불가 (조회 실패)"
+            $commandOutputLines += "- ${regName}: 확인 불가 (조회 실패, $sourcePath)"
             continue
         }
 
         if ($null -eq $effectiveValue) {
             $missingSettings += $regName
-            $commandOutputLines += "- ${regName}: 미설정"
+            $commandOutputLines += "- ${regName}: 미설정 ($sourcePath)"
         } else {
-            $commandOutputLines += "- ${regName}: $effectiveValue ($effectiveSource)"
+            $commandOutputLines += "- ${regName}: $effectiveValue ($effectiveSource) ($sourcePath)"
             if ($effectiveValue -isnot [int]) {
                 $unexpectedSettings += "$regName='$effectiveValue'($($effectiveValue.GetType().Name))"
             } elseif ($effectiveValue -eq 0) {

@@ -80,6 +80,7 @@ if (-not $PhysicalRoot -and $env:OS -eq "Windows_NT" -and $env:windir) {
 
 if ($PhysicalRoot) {
     $commandExecuted = '실행 없음: 로컬 드라이브 경로 확인 불가'
+    $paths = [Collections.Generic.List[string]]::new()
     $shortcuts = 0
     $links = 0
     $unreadable = 0
@@ -118,16 +119,19 @@ if ($PhysicalRoot) {
                 }
                 if ($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
                     $links++
+                    $paths.Add("- 재분석 지점 경로: $($directory.FullName)")
                     continue
                 }
                 foreach ($entry in (Invoke-CiipCommand { Get-ChildItem -LiteralPath $directory.FullName -Force } `
                     -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $directory.FullName) -Force" -Fields FullName,Attributes,PSIsContainer,Extension)) {
                     if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
                         $links++
+                        $paths.Add("- 재분석 지점 경로: $($entry.FullName)")
                     } elseif ($entry.PSIsContainer) {
                         $pending.Push($entry.FullName)
                     } elseif ($entry.Extension -in ".lnk", ".url") {
                         $shortcuts++
+                        $paths.Add("- 바로가기 파일 경로: $($entry.FullName)")
                     }
                 }
             } catch {
@@ -144,6 +148,7 @@ if ($PhysicalRoot) {
         else { "- 재분석 지점: ${links}개" }
         "- 조회 실패: ${unreadable}개"
         "- 별도 확인 경로: ${nonLocal}개"
+        $paths
     ) -join "`n"
 }
 

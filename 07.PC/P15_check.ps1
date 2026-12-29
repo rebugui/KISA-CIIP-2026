@@ -66,6 +66,7 @@ try {
     Add-CiipCommandResult -Display $pendingQuery -Value $thirdPartyFirewall -Errors $thirdPartyError -Fields displayName,productState
     $pendingQuery = $null
     $thirdPartyFirewallActive = $false
+    $disabledProducts = @()
     $thirdPartyDetails = ""
     $unconfirmedFirewalls = @()
 
@@ -78,7 +79,9 @@ try {
             if ($stateNibble -eq 0x1000) {
                 $thirdPartyFirewallActive = $true
                 $thirdPartyDetails = "$fwName 활성화"
-            } elseif ($null -ne $fwName -and $stateNibble -ne 0) {
+            } elseif ($stateNibble -eq 0) {
+                $disabledProducts += $(if ($fwName) { $fwName } else { '이름 미확인 제품' })
+            } elseif ($null -ne $fwName) {
                 # 설치만 확인되고 활성 여부는 확인되지 않음
                 $unconfirmedFirewalls += "$fwName (productState=$stateVal)"
             }
@@ -108,14 +111,17 @@ try {
     } else {
         $finalResult = "VULNERABLE"
         if ($null -ne $thirdPartyFirewall) {
-            $summary = "제3자 방화벽 설치되었으나 활성화 상태 불명확"
+            $summary = "Windows 방화벽에 비활성 프로필이 있고 등록된 제3자 방화벽의 활성 상태가 확인되지 않았습니다."
+            if ($disabledProducts.Count -eq @($thirdPartyFirewall).Count) {
+                $summary = "Windows 방화벽에 비활성 프로필이 있고 제3자 방화벽도 비활성으로 표시됩니다: $($disabledProducts -join ', ')"
+            }
         } else {
             $summary = "방화벽이 비활성화됨 (Windows 및 제3자 방화벽 모두)"
         }
         $status = "취약"
     }
 
-    $details = @("- 방화벽 프로필 수: $($profiles.Count)")
+    $details = @(if ($profileError) { '- 방화벽 프로필 수: 확인 불가 (조회 실패)' } else { "- 방화벽 프로필 수: $($profiles.Count)" })
     foreach ($profile in $profiles) {
         $state = switch ([string]$profile.Enabled) {
             'True' { '활성' }

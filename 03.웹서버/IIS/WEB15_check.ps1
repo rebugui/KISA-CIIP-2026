@@ -59,6 +59,9 @@ try {
             $index = 0
             foreach ($handler in $handlers) {
                 $index++
+                $handlerName = if ($handler.name) { $handler.name } else { '확인 불가' }
+                $pattern = if ($handler.path) { $handler.path } else { '확인 불가' }
+                $evidence.Add("- [$siteName] 처리기 [$handlerName] 경로 패턴: $pattern")
                 $rows.Add("[$index]")
                 foreach ($key in 'name','path','verb','modules') {
                     $value = Format-CiipValue $handler.$key

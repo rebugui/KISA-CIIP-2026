@@ -39,6 +39,7 @@ $commandExecuted = '실행 없음: 설정 조회 전 중단'
 $fields = 'SCRNSAVE.EXE','ScreenSaveActive','ScreenSaveTimeOut','ScreenSaverIsSecure'
 try {
     $effective = @{}
+    $sources = @{}
     foreach ($path in 'HKCU:\Control Panel\Desktop','HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop') {
         try {
             $query = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
@@ -48,13 +49,17 @@ try {
         }
         foreach ($name in 'SCRNSAVE.EXE','ScreenSaveActive','ScreenSaveTimeOut','ScreenSaverIsSecure') {
             $property = $settings.PSObject.Properties[$name]
-            if ($null -ne $property) { $effective[$name] = $property.Value }
+            if ($null -ne $property) {
+                $effective[$name] = $property.Value
+                $sources[$name] = $path
+            }
         }
     }
     $timeout = 0
     $validTimeout = [int]::TryParse([string]$effective['ScreenSaveTimeOut'], [ref]$timeout)
     $commandOutput = @(foreach ($field in $fields) {
-        "- ${field}: $(if ($null -ne $effective[$field]) { Format-CiipValue $effective[$field] } else { '확인 불가 (값 없음)' })"
+        $origin = if ($sources[$field]) { " ($($sources[$field]))" } else { '' }
+        "- ${field}: $(if ($null -ne $effective[$field]) { Format-CiipValue $effective[$field] } else { '확인 불가 (값 없음)' })$origin"
     }) -join "`n"
     if (![string]::IsNullOrWhiteSpace($effective['SCRNSAVE.EXE']) -and
         $effective.ScreenSaveActive -eq '1' -and $effective.ScreenSaverIsSecure -eq '1' -and

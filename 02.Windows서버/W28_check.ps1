@@ -37,6 +37,9 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 $commandExecuted = '실행 없음: 레지스트리 조회 전 중단'
 try {
+    $sources = @()
+    $connectionPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+    $policyPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
     # First check if RDP is actually in use
     $rdpEnabled = $false
     $tsEnabled = (Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop } `
@@ -47,7 +50,11 @@ try {
         $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction Stop } `
             -Fields fDenyTSConnections,MinEncryptionLevel
     } catch [System.Management.Automation.ItemNotFoundException] { }
-    if ($null -ne $policy.fDenyTSConnections) { $tsEnabled = $policy.fDenyTSConnections }
+    if ($null -ne $policy.fDenyTSConnections) {
+        $tsEnabled = $policy.fDenyTSConnections
+        $connectionPath = $policyPath
+    }
+    $sources += "- fDenyTSConnections 출처: $connectionPath"
     if ($tsEnabled -isnot [int] -or $tsEnabled -notin @(0, 1)) {
         throw "fDenyTSConnections 값을 확인할 수 없음: '$tsEnabled' (자료형: $(if ($null -eq $tsEnabled) { 'null' } else { $tsEnabled.GetType().Name }))"
     }
@@ -68,7 +75,11 @@ try {
             $encryptionLevel = (Invoke-CiipCommand { Get-ItemProperty -Path $regPath -ErrorAction Stop } `
                 -Display "Get-ItemProperty -Path $(ConvertTo-CiipArgument $regPath) -ErrorAction Stop" -Fields MinEncryptionLevel).MinEncryptionLevel
         } catch [System.Management.Automation.ItemNotFoundException] { }
-        if ($null -ne $policy.MinEncryptionLevel) { $encryptionLevel = $policy.MinEncryptionLevel }
+        if ($null -ne $policy.MinEncryptionLevel) {
+            $encryptionLevel = $policy.MinEncryptionLevel
+            $regPath = $policyPath
+        }
+        $sources += "- MinEncryptionLevel 출처: $regPath"
 
         if ($null -ne $encryptionLevel) {
             if ($encryptionLevel -isnot [int] -or $encryptionLevel -notin @(1, 2, 3, 4)) {
@@ -104,6 +115,8 @@ try {
     $commandOutput = '- RDP 암호화 설정: 확인 불가'
 }
 
+
+if ($sources) { $commandOutput += "`n" + ($sources -join "`n") }
 
 # TermService 중지 확인 시 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.
 $rdpState = $null

@@ -85,6 +85,9 @@ try {
         $unsafe = $false
         $evidence.Add("- RDP 수신기 수: $($listeners.Count)")
         $evidence.Add("- 프로토콜 미확인 수: $($unidentified.Count)")
+        foreach ($entry in $unidentified) {
+            $evidence.Add("- 프로토콜 미확인 수신기: $(if ($entry.TerminalName) { Format-CiipValue $entry.TerminalName } else { '이름 확인 불가' })")
+        }
         foreach ($listener in $listeners) {
             $name = [string]$listener.TerminalName
             $rows = @($settings | Where-Object { $_.TerminalName -eq $name })

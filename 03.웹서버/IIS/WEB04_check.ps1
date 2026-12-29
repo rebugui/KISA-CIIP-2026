@@ -48,9 +48,19 @@ try {
         $roots = @{}
         $applications = $site.Applications
         Add-CiipCommandResult -Display '$site.Applications' -Value $applications -Fields Path
+        if (!$applications.Count) {
+            $unverified = $true
+            $evidence.Add("- [$($site.Name)] 애플리케이션 목록: 확인 불가 (항목 없음)")
+            continue
+        }
         foreach ($app in $applications) {
             $directories = $app.VirtualDirectories
             Add-CiipCommandResult -Display '$app.VirtualDirectories' -Value $directories -Fields Path,PhysicalPath
+            if (!$directories.Count) {
+                $unverified = $true
+                $evidence.Add("- [$($site.Name)$($app.Path)] 가상 디렉터리 목록: 확인 불가 (항목 없음)")
+                continue
+            }
             foreach ($directory in $directories) {
                 $url = $app.Path.TrimEnd('/') + $directory.Path
                 $roots[$url.TrimEnd('/') + '/'] = [Environment]::ExpandEnvironmentVariables($directory.PhysicalPath)

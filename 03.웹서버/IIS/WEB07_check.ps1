@@ -66,7 +66,7 @@ $confirmed = 0
 $gaps = 0
 $details = [Collections.Generic.List[string]]::new()
 function Add-IisFileEvidence([string]$Text) {
-    if ($details.Count -lt 20) { $details.Add("- $Text") }
+    $details.Add("- $Text")
 }
 $manager = $null
 try {

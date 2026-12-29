@@ -38,12 +38,19 @@ if (-not (Test-RunallMode)) {
 # 1. Check unnecessary services
 try {
     $unnecessaryServices = @('Alerter', 'ClipSrv', 'Messenger', 'RemoteRegistry', 'simptcp')
+    # 버전별 서비스 이름을 함께 확인하고 업무상 필요성은 별도로 판단한다.
+    $reviewServices = @(
+        'Spooler', 'wuauserv', 'Browser', 'CryptSvc', 'Dhcp', 'TrkWks', 'TrkSvr', 'Dnscache',
+        'ERSvc', 'WerSvc', 'HidServ', 'ImapiService', 'Irmon', 'mnmsrvc',
+        'WmdmPmSN', 'upnphost', 'WZCSVC', 'WlanSvc'
+    )
+    $reviewRunning = @()
     $runningServices = @()
     $failedServices = @()
 
     $serviceFacts = @()
     $commandExecuted = '실행 없음: 서비스 조회 전 중단'
-    foreach ($svcName in $unnecessaryServices) {
+    foreach ($svcName in ($unnecessaryServices + $reviewServices)) {
         try {
             $svc = @(Invoke-CiipCommand { Get-Service -Name $svcName -ErrorAction Stop } `
                 -Display "Get-Service -Name $(ConvertTo-CiipArgument $svcName) -ErrorAction Stop")
@@ -52,7 +59,8 @@ try {
             if ($svc.Count -ne 1) {
                 $failedServices += "$svcName(조회 결과 $($svc.Count)건; 상태 미확인)"
             } elseif ($svc[0].Status -eq 'Running') {
-                $runningServices += $svcName
+                if ($svcName -in $unnecessaryServices) { $runningServices += $svcName }
+                else { $reviewRunning += $svcName }
             } elseif ($svc[0].Status -ne 'Stopped') {
                 $failedServices += "$svcName(상태=$($svc[0].Status); 중지 여부 미확정)"
             }
@@ -67,35 +75,13 @@ try {
         }
     }
 
-    # Print Spooler는 프린터가 있으면 필요한 서비스이므로 구동 중이면 담당자 확인
-    $spoolerRunning = $false
-    try {
-        $spooler = @(Invoke-CiipCommand { Get-Service -Name 'Spooler' -ErrorAction Stop })
-        $state = if ($spooler.Count -eq 1 -and $spooler[0].Status) { $spooler[0].Status } else { '확인 불가' }
-        $serviceFacts += "- Spooler: $state"
-        if ($spooler.Count -ne 1) {
-            $failedServices += "Spooler(조회 결과 $($spooler.Count)건; 상태 미확인)"
-        } elseif ($spooler[0].Status -eq 'Running') {
-            $spoolerRunning = $true
-        } elseif ($spooler[0].Status -ne 'Stopped') {
-            $failedServices += "Spooler(상태=$($spooler[0].Status); 중지 여부 미확정)"
-        }
-    } catch {
-        if ($_.FullyQualifiedErrorId -notlike 'NoServiceFoundForGivenName*') {
-            $failedServices += "Spooler($($_.Exception.Message))"
-            $serviceFacts += '- Spooler: 확인 불가'
-        } else {
-            $serviceFacts += '- Spooler: 미설치'
-        }
-    }
-
     if ($runningServices.Count -eq 0 -and $failedServices.Count -gt 0) {
         $finalResult = "MANUAL"
         $summary = "서비스 상태를 조회하지 못함: 수동 확인 필요"
         $status = "수동진단"
-    } elseif ($runningServices.Count -eq 0 -and $spoolerRunning) {
+    } elseif ($runningServices.Count -eq 0 -and $reviewRunning.Count) {
         $finalResult = "MANUAL"
-        $summary = "Print Spooler 구동 중: 프린터 사용 여부를 확인하십시오"
+        $summary = "업무 필요성을 확인할 실행 서비스: $($reviewRunning -join ', ')"
         $status = "수동진단"
     } elseif ($runningServices.Count -eq 0) {
         $finalResult = "GOOD"
@@ -108,6 +94,7 @@ try {
         $status = "취약"
     }
 
+    $summary += " (가이드 목록 및 버전별 서비스 이름 $($serviceFacts.Count)개 확인)"
     $commandOutput = $serviceFacts -join "`n"
 
 } catch {

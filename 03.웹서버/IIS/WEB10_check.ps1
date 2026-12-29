@@ -48,6 +48,10 @@ try {
         ($_.Image -split '[\\/]')[-1] -eq 'requestRouter.dll'
     })
     $commandOutput = "- 전역 모듈: $($modules.Count)개`n- ARR 모듈: $($arr.Count)개"
+    foreach ($module in $modules) {
+        $label = if ($module.Name) { $module.Name } else { '이름 확인 불가' }
+        $commandOutput += "`n- 전역 모듈 [$label] ARR: $(if ($module -in $arr) { '예' } elseif ($module.Name -and $module.Image) { '아니요' } else { '확인 불가' })"
+    }
     $disabled = $false
     if ($arr.Count) {
         $property = Invoke-CiipCommand { Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/proxy' -Name enabled -ErrorAction Stop } -Fields Value

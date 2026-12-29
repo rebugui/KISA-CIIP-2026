@@ -41,12 +41,25 @@ try {
         Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $null -Errors $_
         throw
     }
-    foreach ($site in @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name)) {
+    $aspState = '확인 불가'
+    try {
+        $role = Invoke-CiipCommand { Get-WindowsFeature -Name Web-ASP -ErrorAction Stop } -Fields Name,InstallState
+        if ($role.Name -eq 'Web-ASP' -and $role.InstallState) { $aspState = [string]$role.InstallState }
+    } catch { }
+    $evidence.Add("- Classic ASP 설치 상태: $aspState")
+    $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,State,applicationPool)
+    if (!$sites.Count) { $evidence.Add('- 조회된 IIS 사이트: 없음') }
+    foreach ($site in $sites) {
         $locations = @([string]$site.Name)
+        $pools = @{}
+        $pools[[string]$site.Name] = $site.applicationPool
+        $evidence.Add("- [$($site.Name)] 사이트 상태: $(if ($site.State) { $site.State } else { '확인 불가' })")
         try {
             foreach ($app in @(Invoke-CiipCommand { Get-WebApplication -Site $site.Name -ErrorAction Stop } `
-                -Display "Get-WebApplication -Site $(ConvertTo-CiipArgument $site.Name) -ErrorAction Stop" -Fields Path)) {
-                $locations += "$($site.Name)$($app.Path)"
+                -Display "Get-WebApplication -Site $(ConvertTo-CiipArgument $site.Name) -ErrorAction Stop" -Fields Path,applicationPool)) {
+                $location = "$($site.Name)$($app.Path)"
+                $locations += $location
+                $pools[$location] = $app.applicationPool
             }
         } catch { $evidence.Add("- $($site.Name) 응용 프로그램 목록: 조회 실패") }
         foreach ($location in $locations) {
@@ -57,10 +70,24 @@ try {
                 if ($property.Value -is [bool]) { $value = [string]$property.Value }
             } catch { }
             $evidence.Add("- $location enableParentPaths: $value")
+            if ($value -ne 'True' -or $aspState -ne 'Installed' -or $site.State -ne 'Started') { continue }
+            $pool = [string]$pools[$location]
+            if (!$pool) { $evidence.Add("- [$location] 응용 프로그램 풀: 확인 불가"); continue }
+            $poolState = '확인 불가'
+            try {
+                $state = Invoke-CiipCommand { Get-WebAppPoolState -Name $pool -ErrorAction Stop } `
+                    -Display "Get-WebAppPoolState -Name $(ConvertTo-CiipArgument $pool) -ErrorAction Stop" -Fields Value
+                if ($state.Value) { $poolState = [string]$state.Value }
+            } catch { }
+            $evidence.Add("- [$location] 응용 프로그램 풀 [$pool] 상태: $poolState")
+            if ($poolState -eq 'Started') {
+                $finalResult = 'VULNERABLE'
+                $status = '취약'
+                $summary = '실행 중인 IIS 사이트와 응용 프로그램 풀에서 Classic ASP 상위 경로 접근을 허용합니다.'
+            }
         }
     }
 } catch { $evidence.Add('- IIS 사이트 목록 또는 관리 모듈: 조회 실패') }
-if (!$evidence.Count) { $evidence.Add('- 조회된 IIS 사이트: 없음') }
 $commandOutput = $evidence -join "`n"
 
 # 2. lib를 통한 결과 저장

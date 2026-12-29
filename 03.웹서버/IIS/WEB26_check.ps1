@@ -44,10 +44,17 @@ $summary = switch ($finalResult) {
 $scopeLabel = if ($SiteName) { $SiteName } else { '전체 서버' }
 $commandOutput = @(
     "- 범위: $scopeLabel"
-    "- 저장 경로: $($state.Roots)개"
-    "- 디렉터리: $($state.Directories)개"
-    "- 파일: $($state.Files)개"
-    "- 일반 사용자 허용: $($state.Exposed)개"
+    if ($scope.QueryFailed) { '- IIS 로그 구성: 확인 불가 (조회 실패)' }
+    foreach ($site in $scope.UnknownSites) { "- [$site] 로그 설정: 확인 불가" }
+    foreach ($parent in $scope.Parents) { "- 로그 상위 경로: $parent" }
+    foreach ($root in $scope.Roots) { "- 로그 저장 위치: $root" }
+    foreach ($field in 'Roots','Directories','Files','Exposed') {
+        $label = @{Roots='저장 경로'; Directories='디렉터리'; Files='파일'; Exposed='일반 사용자 허용'}[$field]
+        if ($scope.QueryFailed -and !$state.$field) { "- ${label}: 확인 불가" }
+        else { "- ${label}: $($state.$field)개" }
+    }
+    foreach ($path in $state.ExposedPaths) { "- 일반 사용자 허용 경로: $path" }
+    foreach ($path in $state.UnknownPaths) { "- 경로 확인 필요: $path" }
     "- 확인 필요: $($state.Unknown)건"
 ) -join "`n"
 

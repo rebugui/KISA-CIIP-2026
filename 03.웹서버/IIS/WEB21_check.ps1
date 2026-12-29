@@ -126,10 +126,25 @@ try {
     if ($finalResult -eq 'GOOD') {
         # Only the selected host was requested; other HTTP bindings stay unchecked.
         try {
-            $httpBindings = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Display 'Get-Website -ErrorAction Stop' -Fields Name,Bindings -Nested @{Bindings=@{Collection=@{protocol=$null}}} | ForEach-Object { $_.bindings.Collection } | Where-Object { $_.protocol -eq 'http' })
-            $commandOutput += "`n- HTTP 바인딩: $($httpBindings.Count)개"
-            if ($httpBindings.Count -gt 1) { $finalResult = 'MANUAL' }
-        } catch { $finalResult = 'MANUAL' }
+            $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Display 'Get-Website -ErrorAction Stop' -Fields Name,Bindings -Nested @{Bindings=@{Collection=@{protocol=$null}}})
+            $httpCount = 0
+            foreach ($site in $sites) {
+                if ($null -eq $site.Bindings.Collection) { throw '바인딩 목록 조회 실패' }
+                foreach ($binding in $site.Bindings.Collection) {
+                    if (!$binding.protocol) { throw '바인딩 프로토콜 확인 필요' }
+                    if ($binding.protocol -eq 'http') {
+                        $httpCount++
+                        $commandOutput += "`n- HTTP 사이트 이름: $(if ($site.Name) { $site.Name } else { '확인 불가' })"
+                    }
+                }
+            }
+            $commandOutput += "`n- HTTP 바인딩: ${httpCount}개"
+            if ($httpCount -ne 1) { $finalResult = 'MANUAL' }
+            if (!$httpCount) { $commandOutput += "`n- 응답 출처: 확인 불가 (IIS HTTP 바인딩 없음)" }
+        } catch {
+            $finalResult = 'MANUAL'
+            $commandOutput += "`n- HTTP 바인딩: 확인 불가 (사이트 또는 바인딩 조회 실패)"
+        }
         if ($finalResult -eq 'MANUAL') { $summary = '확인하지 않은 다른 HTTP 사이트나 바인딩이 있을 수 있습니다. 사이트·바인딩별 리디렉션을 확인하세요.' }
     }
     if ($finalResult -eq 'GOOD') {

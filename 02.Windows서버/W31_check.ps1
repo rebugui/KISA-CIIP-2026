@@ -67,6 +67,8 @@ try {
             Add-CiipCommandResult -Display $pendingQuery -Value $names
             $pendingQuery = $null
         }
+        $managerFacts = @()
+        $path = if ($source -eq '그룹 정책') { 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\PermittedManagers' } else { 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\PermittedManagers' }
         $valid = 0
         foreach ($name in $names) {
             $arg = ConvertTo-CiipArgument $name
@@ -74,7 +76,13 @@ try {
             $value = $key.GetValue($name)
             Add-CiipCommandResult -Display $pendingQuery -Value $value
             $pendingQuery = $null
-            if (!$name -or $value -isnot [string] -or (Invoke-CiipCommand { $key.GetValueKind($name) } -Display "`$key.GetValueKind($arg)") -ne 'String') { continue }
+            $label = if ($name) { $name } else { '(값 이름 없음)' }
+            $shown = if ($null -eq $value -or "$value" -eq '') { '값 없음' } else { $value }
+            $before = $valid
+            if (!$name -or $value -isnot [string] -or (Invoke-CiipCommand { $key.GetValueKind($name) } -Display "`$key.GetValueKind($arg)") -ne 'String') {
+                $managerFacts += "- 허용 관리자 $label 설정: $shown (형식 확인 필요)"
+                continue
+            }
             $type = [uri]::CheckHostName($value)
             if ($type -eq 'IPv4') {
                 $canonical = [System.Net.IPAddress]::Parse($value).ToString()
@@ -83,8 +91,11 @@ try {
                       $value -match '^[A-Za-z0-9][A-Za-z0-9.-]*$') {
                 $valid++
             }
+            $managerFacts += "- 허용 관리자 $label 설정: $shown ($(if ($valid -gt $before) { '확인' } else { '확인 필요' }))"
         }
-        $commandOutput = "- SNMP 서비스 상태: 실행 중`n- 설정 출처: $source`n- 허용 관리자 항목: $($names.Count)개`n- 확인한 호스트: $($valid)개"
+        $commandOutput = "- SNMP 서비스 상태: 실행 중`n- 설정 출처: $source`n- 설정 경로: $path`n- 허용 관리자 항목: $($names.Count)개"
+        if ($managerFacts) { $commandOutput += "`n" + ($managerFacts -join "`n") }
+        $commandOutput += "`n- 확인한 호스트: ${valid}개"
         if (!$names.Count -and $source -eq '로컬') {
             $finalResult = 'VULNERABLE'
             $status = '취약'

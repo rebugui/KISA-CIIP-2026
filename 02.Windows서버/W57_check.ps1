@@ -49,6 +49,9 @@ try {
     $hasText = ($text -join ' ') -match '[^\s\p{Cc}\p{Cf}]'
     $commandOutput = "- 경고 메시지 제목: $(if ($hasCaption) { '설정' } else { '미설정' })`n- 경고 메시지 내용: $(if ($hasText) { '설정' } else { '미설정' })"
 
+    if ($hasCaption) { $commandOutput += "`n- LegalNoticeCaption: $(Format-CiipValue $caption)" }
+    if ($hasText) { $commandOutput += "`n- LegalNoticeText: $(Format-CiipValue ($text -join ' '))" }
+
     if ($hasCaption -and $hasText) {
         $finalResult = "GOOD"
         $summary = "로그온 시 경고 메시지 제목 및 내용이 설정됨"

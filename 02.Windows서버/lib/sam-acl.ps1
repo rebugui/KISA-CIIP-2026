@@ -28,6 +28,16 @@
     return 'GOOD'
 }
 
+function Format-CiipSamRules($Rules) {
+    foreach ($rule in $Rules) {
+        if ($rule.InheritOnly -or $rule.Mask -eq 0) { continue }
+        $kind = switch ($rule.Kind) { 'AccessAllowed' { '허용' } 'AccessDenied' { '거부' } default { $rule.Kind } }
+        $trustee = if ($rule.Sid) { $rule.Sid } else { 'SID 확인 불가' }
+        $note = if ($rule.Kind -eq 'AccessAllowed' -and $rule.Sid -notin @('S-1-5-18', 'S-1-5-32-544')) { ' (SYSTEM·Administrators 외)' } else { '' }
+        "- ${kind}: $trustee, 권한 0x$('{0:X}' -f $rule.Mask)$note"
+    }
+}
+
 function Get-CiipSamAclEvidence([switch]$RequireFullControl) {
     $finalResult = 'MANUAL'
     $summary = '실제 SAM 파일의 소유자와 액세스 제어 목록을 확인하세요.'
@@ -66,6 +76,8 @@ function Get-CiipSamAclEvidence([switch]$RequireFullControl) {
         )
         $finalResult = Get-CiipSamPermissionResult $raw.Owner.Value ($null -eq $raw.DiscretionaryAcl) $rules -RequireFullControl:$RequireFullControl
         $commandOutput = "- SAM 소유자 SID: $($raw.Owner.Value)`n- ACE 수: $($rules.Count)개"
+        if ($null -eq $raw.DiscretionaryAcl) { $commandOutput += "`n- 액세스 제어 목록: 없음 (모든 계정 허용)" }
+        foreach ($line in (Format-CiipSamRules $rules)) { $commandOutput += "`n$line" }
         if ($finalResult -eq 'GOOD') {
             $summary = 'SAM 파일의 접근 권한과 소유자가 SYSTEM 또는 기본 Administrators 그룹으로 제한됩니다.'
         } elseif ($finalResult -eq 'VULNERABLE') {

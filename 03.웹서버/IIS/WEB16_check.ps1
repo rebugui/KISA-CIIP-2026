@@ -154,7 +154,10 @@ if (!$exposed -and $checked -gt 0 -and !$incomplete) {
                 if ([string]::IsNullOrWhiteSpace($protocol)) { throw '프로토콜 조회 실패' }
                 if ($protocol -in 'http','https') { $isWeb = $true }
             }
-            if ($isWeb) { $webSites++ }
+            if ($isWeb) {
+                $webSites++
+                $commandOutput += "`n- HTTP(S) 사이트 이름: $(if ($site.Name) { $site.Name } else { '확인 불가' })"
+            }
         }
         $commandOutput += "`n- HTTP(S) 사이트: ${webSites}개"
         $needsReview = $webSites -gt 1

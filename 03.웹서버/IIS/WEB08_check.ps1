@@ -103,9 +103,7 @@ try {
     if ($manager) { $manager.Dispose() }
 }
 if ($upload -eq 'UNLIMITED') {
-    $finalResult = 'VULNERABLE'
-    $status = '취약'
-    $summary = '담당자가 용량 제한이 없는 전송 경로를 확인했습니다.'
+    $summary = '담당자가 업로드 제한이 없다고 답했습니다. 전송 경로별 실효 제한 설정과 제출 내용을 대조하세요.'
 } elseif ($download -eq 'UNLIMITED') {
     $summary = '담당자 입력(다운로드 제한 없음)은 증적이 없으므로 해당 다운로드 경로와 실효 제한 설정을 확인하세요.'
 } elseif ($complete -and $upload -ne 'UNKNOWN' -and $download -ne 'UNKNOWN') {
