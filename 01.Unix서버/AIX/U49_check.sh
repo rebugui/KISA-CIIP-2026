@@ -142,6 +142,9 @@ diagnose() {
 
     local status inspection_summary command_result
     audit_unix_dns_patch AIX
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state AIX dns /etc
+    apply_unix_service_state DNS
 
     save_dual_result \
         "${ITEM_ID}" \

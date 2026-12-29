@@ -36,6 +36,86 @@ GUIDELINE_REMEDIATION="계정 잠금 임계값을 10회 이하로 설정"
 # 진단 함수
 # ============================================================================
 
+# grep -o가 없는 기본 도구에서도 첫 번째 숫자 일치만 사용한다.
+first_retry_value() {
+    awk -v key="$1" 'match($0, key "[0-9]+") {
+        print substr($0, RSTART + length(key), RLENGTH - length(key)); exit
+    }'
+}
+
+# Trusted Mode는 계정별 u_maxtries가 우선하고, 없으면 시스템 기본값을 쓴다. 0은 제한 없음이다.
+# 파일에는 비밀번호 해시가 있으므로 u_maxtries 값만 꺼낸다.
+read_trusted_maxtries() {
+    command_exec LC_ALL=C awk -F: '
+        { for (i=1; i<=NF; i++) if ($i ~ /^[ \t]*u_maxtries([#@=]|$)/) { value=$i; sub(/^[ \t]*u_maxtries#?/, "", value); found=1 } }
+        END { if (found) print (value ~ /^[0-9]+$/ ? value : "unknown") }
+    ' "$1" 2>/dev/null
+}
+
+audit_trusted_maxtries() {
+    local base="$1" accounts name file value display bad="" unknown="" inherited=0 checked=0 default=""
+    command_result="- 비밀번호 저장소: Trusted Mode ($base)"
+    file="$base/system/default"
+    if [[ ! -f "$file" ]]; then
+        default=missing
+    elif ! default=$(read_trusted_maxtries "$file"); then
+        default=unread
+    fi
+    case "$default" in
+        "") display="설정 없음" ;;
+        missing) display="파일 없음" ;;
+        unread) display="조회 불가" ;;
+        unknown) display="해석 불가" ;;
+        *) display="$default" ;;
+    esac
+    command_result+=$'\n'"- 시스템 기본 u_maxtries ($file): $display"
+    if [[ -e /etc/shadow ]]; then unknown+=$'\n  - /etc/shadow도 있어 사용하는 저장소를 정할 수 없음'; fi
+    if ! accounts=$(command_exec awk -F: '
+        NF == 7 && $1 !~ /^[+#-]/ && $7 !~ /\/(false|nologin)$/ { print $1 }
+    ' /etc/passwd 2>/dev/null) || [[ -z "$accounts" ]]; then
+        unknown+=$'\n  - 로컬 계정 목록: 조회 불가'
+        accounts=""
+    fi
+    while IFS= read -r name; do
+        [[ -n "$name" ]] || continue
+        file="$base/${name:0:1}/$name"
+        ciip_display_name display "$name ($file)"
+        if [[ "$name" == */* || ! -f "$file" ]] || ! value=$(read_trusted_maxtries "$file"); then
+            unknown+=$'\n'"  - $display: 조회 불가"
+            continue
+        fi
+        checked=$((checked + 1))
+        case "$value" in
+            "") inherited=$((inherited + 1)) ;;
+            unknown) unknown+=$'\n'"  - $display: 해석 불가" ;;
+            *) (( ${#value} < 9 && 10#$value >= 1 && 10#$value <= 10 )) || bad+=$'\n'"  - $display: u_maxtries=$value" ;;
+        esac
+    done <<< "$accounts"
+    if (( inherited > 0 )); then
+        if [[ ! "$default" =~ ^[0-9]+$ ]]; then
+            unknown+=$'\n'"  - 개별 값이 없는 계정 ${inherited}개에 적용되는 기본값"
+        elif (( ${#default} > 8 || 10#$default < 1 || 10#$default > 10 )); then
+            bad+=$'\n'"  - 개별 값이 없는 계정 ${inherited}개: 시스템 기본 u_maxtries=$default"
+        fi
+    fi
+    command_result+=$'\n'"- 확인한 로그인 계정: ${checked}개 (시스템 기본값을 쓰는 계정 ${inherited}개)"
+    [[ -z "$bad" ]] || command_result+=$'\n'"- 기준(1~10회)에 맞지 않음:$bad"
+    [[ -z "$unknown" ]] || command_result+=$'\n'"- 확인하지 못함:$unknown"
+    if [[ -n "$bad" ]]; then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="Trusted Mode에서 계정 잠금 임계값(u_maxtries)이 1~10회가 아닌 계정이 있습니다."
+    elif [[ -n "$unknown" ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="Trusted Mode의 계정 잠금 임계값(u_maxtries)을 모두 확인하지 못했습니다. 표시된 계정을 확인하세요."
+    else
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="Trusted Mode에서 확인한 로그인 계정의 잠금 임계값(u_maxtries)이 모두 1~10회입니다."
+    fi
+}
+
 # 진단 수행
 diagnose() {
     echo "===================================================================" >&2
@@ -78,8 +158,7 @@ diagnose() {
                 raw_pam_output=$(command_exec grep -E "pam_tally.so|max_retries" "$pam_file" 2>/dev/null | grep -v "^#" || echo "")
 
                 if echo "$raw_pam_output" | grep -q "pam_tally.so"; then
-                    local deny=$(echo "$raw_pam_output" | grep "pam_tally.so" | grep -oE 'deny=[0-9]+' | cut -d= -f2 | head -1)
-                    local unlock_time=$(echo "$raw_pam_output" | grep "pam_tally.so" | grep -oE 'unlock_time=[0-9]+' | cut -d= -f2 | head -1)
+                    local deny=$(grep "pam_tally.so" <<< "$raw_pam_output" | first_retry_value 'deny=')
 
                     [[ ! "$deny" =~ ^0+$ ]] || lock_disabled=true
                     if [ -n "$deny" ] && [ "$deny" -ge 1 ] && [ "$deny" -le 10 ]; then
@@ -89,7 +168,7 @@ diagnose() {
                         config_details="pam_tally.so deny=${deny:-N/A}"
                     fi
                 elif echo "$raw_pam_output" | grep -q "max_retries"; then
-                    local max_retries=$(echo "$raw_pam_output" | grep "max_retries" | grep -oE 'max_retries=[0-9]+' | cut -d= -f2 | head -1)
+                    local max_retries=$(first_retry_value 'max_retries=' <<< "$raw_pam_output")
 
                     [[ ! "$max_retries" =~ ^0+$ ]] || lock_disabled=true
                     if [ -n "$max_retries" ] && [ "$max_retries" -ge 1 ] && [ "$max_retries" -le 10 ]; then
@@ -107,7 +186,7 @@ diagnose() {
     # HP-UX: /etc/default/security에서 PASSWORD_RETRIES 확인
     if [ -f "/etc/default/security" ]; then
         raw_security_output=$(command_exec grep "^PASSWORD_RETRIES" /etc/default/security 2>/dev/null || echo "")
-        local password_retries=$(echo "$raw_security_output" | grep -oE '[0-9]+' | head -1)
+        local password_retries=$(first_retry_value '' <<< "$raw_security_output")
 
         if [ -n "$password_retries" ]; then
             [[ ! "$password_retries" =~ ^0+$ ]] || lock_disabled=true
@@ -176,6 +255,9 @@ diagnose() {
         status="수동진단"
         inspection_summary="/etc/default/security를 읽을 수 없어 계정 잠금 임계값을 확인하지 못함"
     fi
+
+    # AUTH_MAXTRIES는 Standard Mode와 Shadow Mode에만 적용된다.
+    if [[ -d /tcb/files/auth ]]; then audit_trusted_maxtries /tcb/files/auth; fi
 
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
     # Run-all 모드 확인

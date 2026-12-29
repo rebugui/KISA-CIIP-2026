@@ -43,6 +43,9 @@ diagnose() {
 
     local status inspection_summary command_result command_executed
     audit_unix_ftp_banner AIX /etc /usr/lib/nls/msg/en_US/ftpd.cat
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state AIX ftp /etc
+    apply_unix_service_state FTP
 
     save_dual_result \
         "${ITEM_ID}" \

@@ -26,8 +26,10 @@ audit_unix_automount() {
     local platform="$1" nfsconf="$2" mount_table="$3"
     shift 3
     local state result map active=0 configured=0 unknown=0 maps=0 off=false
-    if result=$(count_unix_daemons 'automount|automountd|amd') && [[ "$result" =~ ^[0-9]+$ ]]; then
-        active="$result"
+    local details="" display
+    if result=$(count_unix_daemons 'automount|automountd|amd' details) && [[ "${result%%$'\n'*}" =~ ^[0-9]+$ ]]; then
+        active="${result%%$'\n'*}"
+        details="${result#"$active"}"
     else
         unknown=$((unknown + 1))
     fi
@@ -40,7 +42,7 @@ audit_unix_automount() {
                 END { if (active) print "active"; else if (inactive) print "inactive" }
             '); then
                 case "$state" in
-                    active) active=$((active + 1)) ;;
+                    active) active=$((active + 1)); details+=$'\n- SRC: automountd active' ;;
                     inactive) off=true ;;
                     *) unknown=$((unknown + 1)) ;;
                 esac
@@ -50,6 +52,8 @@ audit_unix_automount() {
             ;;
         HP-UX)
             if state=$(read_unix_startup_switch "$nfsconf" AUTOMOUNT); then
+                ciip_display_name display "$nfsconf"
+                details+=$'\n'"- $display: AUTOMOUNT=${state:-미선언}"
                 case "$state" in
                     enabled) configured=$((configured + 1)) ;;
                     disabled) off=true ;;
@@ -59,6 +63,8 @@ audit_unix_automount() {
                 unknown=$((unknown + 1))
             fi
             if state=$(read_unix_startup_switch "$nfsconf" AUTOFS); then
+                ciip_display_name display "$nfsconf"
+                details+=$'\n'"- $display: AUTOFS=${state:-미선언}"
                 case "$state" in
                     enabled) configured=$((configured + 1)) ;;
                     unknown) unknown=$((unknown + 1)) ;;
@@ -67,6 +73,7 @@ audit_unix_automount() {
             ;;
         Solaris)
             if state=$(command_exec LC_ALL=C svcs -H -o state svc:/system/filesystem/autofs:default 2>/dev/null); then
+                details+=$'\n'"- SMF: svc:/system/filesystem/autofs:default $state"
                 case "$state" in
                     online|degraded) active=$((active + 1)) ;;
                     disabled) off=true ;;
@@ -83,12 +90,16 @@ audit_unix_automount() {
         if [[ -f "$mount_table" ]] &&
            result=$(command_exec awk -v platform="$platform" '
                { sub(/#.*/, "") }
-               platform == "AIX" && /^[[:space:]]*vfs[[:space:]]*=[[:space:]]*autofs[[:space:]]*$/ { n++ }
-               platform == "HP-UX" && $3 == "autofs" { n++ }
-               platform == "Solaris" && $4 == "autofs" { n++ }
-               END { print n+0 }
-           ' "$mount_table" 2>/dev/null) && [[ "$result" =~ ^[0-9]+$ ]]; then
-            configured=$((configured + result))
+               (platform == "AIX" && /^[[:space:]]*vfs[[:space:]]*=[[:space:]]*autofs[[:space:]]*$/) ||
+               (platform == "HP-UX" && $3 == "autofs") ||
+               (platform == "Solaris" && $4 == "autofs") { lines=lines (n++ ? ", " : "") NR }
+               END { print (n+0) ":" lines }
+           ' "$mount_table" 2>/dev/null) && [[ "${result%%:*}" =~ ^[0-9]+$ ]]; then
+            configured=$((configured + ${result%%:*}))
+            if [[ "$result" != 0:* ]]; then
+                ciip_display_name display "$mount_table"
+                details+=$'\n'"- autofs 설정: $display (행 ${result#*:})"
+            fi
         else
             unknown=$((unknown + 1))
         fi
@@ -97,9 +108,15 @@ audit_unix_automount() {
     for map in "$@"; do
         [[ -e "$map" || -L "$map" ]] || continue
         if [[ -f "$map" ]] &&
-           result=$(command_exec awk '!/^[[:space:]]*([#]|$)/ { n++ } END { print n+0 }' "$map" 2>/dev/null) &&
-           [[ "$result" =~ ^[0-9]+$ ]]; then
-            maps=$((maps + result))
+           result=$(command_exec awk '
+               !/^[[:space:]]*([#]|$)/ { lines=lines (n++ ? ", " : "") NR }
+               END { print (n+0) ":" lines }
+           ' "$map" 2>/dev/null) && [[ "${result%%:*}" =~ ^[0-9]+$ ]]; then
+            maps=$((maps + ${result%%:*}))
+            if [[ "$result" != 0:* ]]; then
+                ciip_display_name display "$map"
+                details+=$'\n'"- 마스터 맵: $display (행 ${result#*:})"
+            fi
         else
             unknown=$((unknown + 1))
         fi
@@ -110,6 +127,7 @@ audit_unix_automount() {
     status="수동진단"
     inspection_summary="자동 마운트 설정과 실제 서비스 상태를 대조하세요."
     printf -v command_result -- '- 자동 마운트 실행 근거: %s건\n- 설정 근거: %s건\n- 마스터 맵 행: %s건\n- 확인 불가: %s건' "$active" "$configured" "$maps" "$unknown"
+    command_result+="$details"
     if (( active > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

@@ -35,9 +35,16 @@ audit_unix_time_sync() {
         command_result="- xntpd 서비스 상태: 조회 불가"
     fi
     if [[ -f "$config" ]] &&
-       count=$(command_exec awk '$1 ~ /^(server|pool|peer)$/ && NF >= 2 && $2 !~ /^#/ { n++ }
+       count=$(command_exec awk '
+           $1 ~ /^(server|pool|peer)$/ && NF >= 2 && $2 !~ /^#/ {
+               host=($2 ~ /^-[46]$/ ? $3 : $2)
+               if (host !~ /^[[:alnum:]_.:%-]+$/) host="확인 필요"
+               print "  -", NR "행", $1, host
+               n++
+           }
            END { print n+0 }' "$config" 2>/dev/null); then
-        command_result+=$'\n'"- $config 직접 소스 선언: ${count}개 (실행 설정 대조 필요)"
+        command_result+=$'\n'"- $config 직접 소스 선언: ${count##*$'\n'}개 (실행 설정 대조 필요)"
+        if [[ "$count" == *$'\n'* ]]; then command_result+=$'\n'"${count%$'\n'*}"; fi
     else
         command_result+=$'\n'"- $config: 조회 불가"
     fi
@@ -47,9 +54,13 @@ audit_unix_time_sync() {
             command_none "시각 동기화 명령 및 설정 파일 없음"
         fi
     elif sources=$(command_exec LC_ALL=C ntpq -pn 127.0.0.1 2>/dev/null); then
-        count=$(awk '/^\*[^[:space:]]/ && $1 !~ /^\*127[.]127[.]/ && $4 != "l" { n++ }
+        count=$(awk '/^\*[^[:space:]]/ && $1 !~ /^\*127[.]127[.]/ && $4 != "l" {
+                print "  -", substr($1,2)
+                n++
+            }
             END { print n+0 }' <<< "$sources")
-        command_result+=$'\n'"- NTP 선택된 피어: ${count}개"
+        command_result+=$'\n'"- NTP 선택된 피어: ${count##*$'\n'}개"
+        if [[ "$count" == *$'\n'* ]]; then command_result+=$'\n'"${count%$'\n'*}"; fi
     else
         command_result+=$'\n'"- NTP 피어: 조회 불가"
     fi

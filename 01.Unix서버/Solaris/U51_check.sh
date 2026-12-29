@@ -43,6 +43,9 @@ diagnose() {
 
     local status inspection_summary command_result command_executed
     audit_unix_bind_policy update
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state Solaris dns /etc
+    apply_unix_dns_state "동적 업데이트가"
 
     save_dual_result \
         "${ITEM_ID}" \

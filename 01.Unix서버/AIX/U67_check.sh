@@ -24,6 +24,7 @@ command_log_start
 audit_unix_log_permissions() {
     local path totals files=0 violations=0 links=0 pending=0 traversal_ok=false
     local ls_flags=-ldL owner_flag=-user platform
+    local inspect_file details=""
     local roots=() find_options=(-H)
     platform=$(command_exec uname -s)
     case "$platform" in
@@ -47,32 +48,47 @@ audit_unix_log_permissions() {
 
     if [[ -n "${roots[0]:-}" ]]; then
         # Test each forbidden bit individually for native find implementations.
-        # Fixed output tokens keep newlines in filenames out of the counts.
-        if totals=$(set -o pipefail
-            command_exec find "${find_options[@]}" "${roots[@]}" \( -type f -exec "$BASH" -c '
+        # find가 판정한 결과와 같은 파일의 ls 자료를 한 번만 읽는다.
+        inspect_file="$(declare -f ciip_display_name)"'
                 flags=$1
                 shift
                 for entry do
                     printf "file\n"
+                    reason=$0
                     if listing=$(LC_ALL=C ls "$flags" "$entry"); then
-                        read -r mode _ <<< "$listing"
+                        read -r mode _ owner _ <<< "$listing"
                         case "$mode" in
                             -????????? | -?????????- | -?????????.) ;;
-                            *) printf "pending\n" ;;
+                            *) printf "pending\n"; reason="확장 권한 확인" ;;
                         esac
                     else
                         printf "pending\n"
+                        reason="조회 실패"
+                        mode="확인 불가" owner="확인 불가"
+                    fi
+                    if [[ "$0" == violation ]]; then
+                        printf "violation\n"
+                        reason="위반"
+                    fi
+                    if [[ "$reason" != ok ]]; then
+                        ciip_display_name display "$entry"
+                        printf "detail   - %s %s (소유자 %s, 권한 %s)\n" "$reason" "$display" "$owner" "$mode"
                     fi
                 done
-            ' ciip-log "$ls_flags" {} + \
+        '
+        if totals=$(set -o pipefail
+            command_exec find "${find_options[@]}" "${roots[@]}" \( -type f \( \
                 \( ! "$owner_flag" 0 -o -perm -4000 -o -perm -2000 -o -perm -1000 \
                    -o -perm -0100 -o -perm -0020 -o -perm -0010 \
-                   -o -perm -0002 -o -perm -0001 \) -exec printf 'violation%.0s\n' {} + \) \
-                -o -type l -exec "$BASH" -c '
+                   -o -perm -0002 -o -perm -0001 \) -exec "$BASH" -c "$inspect_file" violation "$ls_flags" {} + \
+                -o -exec "$BASH" -c "$inspect_file" ok "$ls_flags" {} + \) \) \
+                -o -type l -exec "$BASH" -c "$(declare -f ciip_display_name)"'
                     platform=$1
                     shift
                     for entry do
                         printf "link\n"
+                        ciip_display_name display "$entry"
+                        printf "detail   - 링크 확인 %s\n" "$display"
                         [[ "$platform" == Linux ]] || continue
                         metadata=$(LC_ALL=C stat -Lc "%u:%f" -- "$entry" 2>/dev/null) || continue
                         [[ "$metadata" =~ ^([0-9]+):([[:xdigit:]]{4})$ ]] || continue
@@ -82,14 +98,17 @@ audit_unix_log_permissions() {
                         if (( (mode & 0170000) == 0100000 )) &&
                            { [[ "$owner" != 0 ]] || (( mode & (07777 & ~0644) )); }; then
                             printf "violation\n"
+                            printf "detail   - 위반 %s (UID %s, 권한 %04o)\n" "$display" "$owner" "$((mode & 07777))"
                         fi
                     done
                 ' ciip-log-link "$platform" {} + 2>/dev/null |
-            awk '{ n[$1]++ } END { print n["file"]+0, n["violation"]+0, n["link"]+0, n["pending"]+0 }'
+            awk '$1=="detail" { print substr($0,8); next }
+                 { n[$1]++ } END { print n["file"]+0, n["violation"]+0, n["link"]+0, n["pending"]+0 }'
         ); then
             traversal_ok=true
         fi
-        if ! read -r files violations links pending <<< "$totals" ||
+        if [[ "$totals" == *$'\n'* ]]; then details=$'\n'"${totals%$'\n'*}"; fi
+        if ! read -r files violations links pending <<< "${totals##*$'\n'}" ||
            [[ ! "$files $violations $links $pending" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]]; then
             files=0 violations=0 links=0 pending=0 traversal_ok=false
         fi
@@ -97,6 +116,7 @@ audit_unix_log_permissions() {
 
     printf -v command_result -- '- 일반 로그 파일: %s개\n- 소유자 또는 권한 위반: %s개\n- 별도 확인할 심볼릭 링크: %s개\n- 별도 확인할 확장 권한 또는 조회 실패: %s개' \
         "$files" "$violations" "$links" "$pending"
+    command_result+="$details"
     if [[ "$traversal_ok" == false ]]; then
         command_result+=$'\n'"- 로그 경로: 조회 실패 또는 일부 경로 미확인"
     fi

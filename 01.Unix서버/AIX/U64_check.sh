@@ -31,7 +31,15 @@ append_unix_patch_evidence() {
             if [[ "$1" == oslevel ]]; then
                 command_result+="${output%%$'\n'*}"
             else
-                command_result+="$(printf '%s\n' "$output" | awk 'END {print NR}')줄"
+                command_result+="$(awk 'END {print NR}' <<< "$output")줄"
+                command_result+="$(awk '
+                    /filesets for / {
+                        for (i=2; i<NF; i++)
+                            if ($i=="for") printf "\n  - %s %s", $(i+1), ($1=="All" ? "전체 적용" : "적용 상태 확인 필요")
+                    }
+                    $1 ~ /^[0-9]+$/ && NF>=3 { printf "\n  - %s %s", $3, $2 }
+                    NF==1 && $1 ~ /^[[:alnum:]][[:alnum:]_.-]*$/ { printf "\n  - %s", $1 }
+                ' <<< "$output")"
             fi
         else
             command_result+="출력 없음"

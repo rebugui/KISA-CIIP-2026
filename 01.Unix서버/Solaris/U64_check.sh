@@ -27,6 +27,12 @@ append_unix_patch_evidence() {
     if output=$(command_exec LC_ALL=C "$@" 2>/dev/null); then
         if [[ -n "$output" ]]; then
             command_result+="출력 $(printf '%s\n' "$output" | awk 'END {print NR}')줄"
+            command_result+="$(awk '
+                $1=="Patch:" && NF>=2 { printf "\n  - %s", $2 }
+                $1 ~ /^pkg:/ { printf "\n  - %s %s", $1, $2 }
+                $1 ~ /^[0-9][0-9][0-9][0-9]-/ && NF>=4 { printf "\n  - %s %s %s", $1, $2, $4 }
+                NF==2 && $2 ~ /^(Succeeded|Failed|Canceled)$/ { printf "\n  - %s %s", $1, $2 }
+            ' <<< "$output")"
         else
             command_result+="출력 없음"
         fi
@@ -60,9 +66,15 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="정기 패치 정책과 적용 이력을 확인하고 설치 수준을 벤더 권고와 대조하세요."
-    local command_result="- 커널: $(command_exec uname -r 2>/dev/null || printf '조회 불가')"
-    append_unix_patch_evidence pkg list -v entire
-    append_unix_patch_evidence pkg history -n 20
+    local release command_result
+    release=$(command_exec uname -r 2>/dev/null || printf '조회 불가')
+    command_result="- 커널: $release"
+    if [[ "$release" == 5.10 ]]; then
+        append_unix_patch_evidence showrev -p
+    else
+        append_unix_patch_evidence pkg list -v entire
+        append_unix_patch_evidence pkg history -n 20
+    fi
 
     save_dual_result \
         "${ITEM_ID}" \

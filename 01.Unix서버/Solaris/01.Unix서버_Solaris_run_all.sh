@@ -131,7 +131,7 @@ main() {
     }
 
     # 진단 시작 시간
-    local start_time=$(date +%s)
+    local start_time=$SECONDS
 
     # 각 항목 진단 실행
     local current=0
@@ -154,8 +154,7 @@ main() {
     }
 
     # 진단 종료 시간
-    local end_time=$(date +%s)
-    local total_duration=$((end_time - start_time))
+    local total_duration=$((SECONDS - start_time))
 
     # 통합 결과 파일 생성
     create_runall_aggregated_results \

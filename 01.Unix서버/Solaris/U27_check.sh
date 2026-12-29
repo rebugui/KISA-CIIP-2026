@@ -31,6 +31,7 @@ audit_unix_r_command_trust() {
     inspection_summary="로컬 홈의 r 서비스 신뢰 파일을 모두 확인할 수 없습니다."
     command_result="- 로컬 계정 파일: 읽기 불가"
     local files=("$trust_file") expected_owners=(0)
+    local accounts=("시스템") details="" display name
     local account uid home file metadata owner mode rules index ls_flags
     ls_flags="$(unix_access_ls_flags)"
     local service_state="${CIIP_R_COMMAND_SERVICE_STATE:-UNKNOWN}"
@@ -61,6 +62,7 @@ audit_unix_r_command_trust() {
             fi
             files+=("$home/.rhosts")
             expected_owners+=("$uid")
+            accounts+=("$account")
         done < <(ciip_account_list passwd "$account_file" homes)
         for index in "${!files[@]}"; do
             file="${files[index]}"
@@ -81,11 +83,20 @@ audit_unix_r_command_trust() {
             checked=$((checked + 1))
             if (( (10#$owner != 0 && 10#$owner != 10#$uid) || (8#$mode & ~0600) != 0 || rules > 0 )); then
                 violations=$((violations + 1))
+                ciip_display_name display "$file"
+                ciip_display_name name "${accounts[index]}"
+                details+=$'\n'"- 위반: $name ($display), 소유자 UID $owner, 허용 UID 0 또는 $uid, 권한 $mode, 전체 허용 규칙 ${rules}건"
             elif ! unix_file_has_standard_access "$file" "$ls_flags"; then
                 unknown=$((unknown + 1))
             fi
         done
         printf -v command_result -- '- 서비스 상태 입력: %s\n- 신뢰 파일: %s건\n- 기준 미충족: %s건\n- 확인 불가: %s건' "$service_state" "$checked" "$violations" "$unknown"
+        command_result+="$details"
+        if (( violations > 0 )) && [[ "$service_state" == UNKNOWN && -z "$r_observed" ]] &&
+           [[ "$(ciip_r_service_probe /etc/inetd.conf /etc/xinetd.conf /etc/xinetd.d)" == active ]]; then
+            service_state=ACTIVE
+            command_result+=$'\n- 점검 결과: r 서비스 사용 중'
+        fi
         if [[ "$service_state" == INACTIVE ]]; then
             diagnosis_result="GOOD"
             status="양호"

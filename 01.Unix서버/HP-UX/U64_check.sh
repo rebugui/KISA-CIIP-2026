@@ -27,6 +27,9 @@ append_unix_patch_evidence() {
     if output=$(command_exec LC_ALL=C "$@" 2>/dev/null); then
         if [[ -n "$output" ]]; then
             command_result+="출력 $(printf '%s\n' "$output" | awk 'END {print NR}')줄"
+            command_result+="$(awk '
+                NF && $1 !~ /^#/ { printf "\n  - %s %s", $1, $2 }
+            ' <<< "$output")"
         else
             command_result+="출력 없음"
         fi

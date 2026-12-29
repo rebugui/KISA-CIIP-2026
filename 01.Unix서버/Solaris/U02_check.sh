@@ -110,8 +110,8 @@ diagnose() {
             if (("MINNONALPHA" in values) && ("MINDIGIT" in values || "MINSPECIAL" in values) &&
                 (smf != "false" || (values["MINNONALPHA"]+0>0 &&
                     (values["MINDIGIT"]+0>0 || values["MINSPECIAL"]+0>0)))) exit 1
-            min_age=days ? values["MINDAYS"] : 7*values["MINWEEKS"]
-            max_age=days ? values["MAXDAYS"] : 7*values["MAXWEEKS"]
+            min_age=days ? values["MINDAYS"]+0 : 7*values["MINWEEKS"]
+            max_age=days ? values["MAXDAYS"]+0 : 7*values["MAXWEEKS"]
             good=(values["PASSLENGTH"]+0>=8 && values["MINUPPER"]+0>=1 && values["MINLOWER"]+0>=1 &&
                   values["MINDIGIT"]+0>=1 && values["MINSPECIAL"]+0>=1 && values["HISTORY"]+0>=4 &&
                   (!("WHITESPACE" in values) || values["WHITESPACE"]=="NO") && min_age>=1 && max_age>=min_age && max_age<=90)

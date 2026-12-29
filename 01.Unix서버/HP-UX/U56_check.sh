@@ -83,12 +83,20 @@ audit_unix_ftp_access() {
                 next
             }
             directive == "</limit>" { login=0; next }
+            login && (directive ~ /^(allow|deny)(all|user|group)$/ ||
+                      (directive ~ /^(allow|deny)$/ && tolower($2)=="from")) {
+                sub(/^[[:space:]]+/, "")
+                sub(/[[:space:]]+$/, "")
+                print "  -", NR "행", $0
+            }
             login && ((directive == "allow" && tolower($2) == "from") || directive == "allowall") { allowed++ }
             login && ((directive == "deny" && tolower($2) == "from") || directive == "denyall") { denied++ }
             login && directive ~ /^(allow|deny)(user|group)$/ { accounts++ }
             END { print allowed+0, denied+0, accounts+0 }
         ' "$file" 2>/dev/null); then
-            read -r host_allow host_deny user_rules <<< "$result"
+            read -r host_allow host_deny user_rules <<< "${result##*$'\n'}"
+            command_result+="- ProFTPD LOGIN ($file)"$'\n'
+            if [[ "$result" == *$'\n'* ]]; then command_result+="${result%$'\n'*}"$'\n'; fi
             command_result+="- ProFTPD LOGIN 호스트 허용: ${host_allow}건"$'\n'
             command_result+="- ProFTPD LOGIN 호스트 거부: ${host_deny}건"$'\n'
             command_result+="- ProFTPD LOGIN 계정·그룹 규칙: ${user_rules}건"$'\n'
@@ -149,6 +157,9 @@ diagnose() {
 
     local status inspection_summary command_result command_executed
     audit_unix_ftp_access HP-UX /etc
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state HP-UX ftp /etc
+    apply_unix_service_state FTP
 
     save_dual_result \
         "${ITEM_ID}" \

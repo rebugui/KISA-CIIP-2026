@@ -45,15 +45,29 @@ unix_umask_candidates() {
             }
             next
         }
+        # 단순 디렉터리 검사와 PATH 대입만 있는 닫힌 블록을 구분한다.
+        !found && !phase && /^if[[:space:]]+(test[[:space:]]+-d[[:space:]]+\/[-[:alnum:]_.\/]+|\[[[:space:]]+-d[[:space:]]+\/[-[:alnum:]_.\/]+[[:space:]]+\]);[[:space:]]*then$/ {
+            phase=1
+            next
+        }
+        phase && !length($0) { next }
+        phase==1 && /^(export[[:space:]]+)?PATH=(\/[-[:alnum:]_.\/:]+:\$PATH|\$PATH:\/[-[:alnum:]_.\/:]+)$/ {
+            phase=2
+            next
+        }
+        phase==2 && $0=="fi" { phase=0; closed=1; next }
+        phase { complex=1; phase=0 }
+        /(^|[[:space:];])(exit|return|exec)([[:space:];]|$)/ { stop=1 }
         /(^|[^[:alnum:]_])umask([^[:alnum:]_]|$)/ {
             found = 1
             if ($0 ~ /^umask[[:space:]]+[0-7]+$/) print $2
             else print "unknown"
+            if (closed && $2 !~ /^0?[0-7]?[2367][2367]$/) complex=1
         }
         /(^|[[:space:];])(if|for|while|until|case|select|function)([[:space:];]|$)|[{}()]|<<|\\$/ {
             complex = 1
         }
-        END { if (found && complex) print "unknown" }
+        END { if (found && (complex || phase || (closed && stop))) print "unknown" }
     ' "$1"
 }
 

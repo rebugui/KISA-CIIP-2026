@@ -33,17 +33,30 @@ audit_unix_world_writable() {
     [[ -x "$BASH" ]] || return 0
     # A failed per-entry -exec predicate needs its own evidence marker.
     counts="$(command_exec find / "$@" -prune -o -perm -0002 \( -type f -o -type d \) \
-        \( -exec "$BASH" -c '
+        \( -exec "$BASH" -c "$(declare -f ciip_display_name)"'
+            detail() {
+                local display mode links uid rest metadata
+                ciip_display_name display "$entry"
+                if metadata=$(LC_ALL=C ls -ldn "$entry") &&
+                   read -r mode links uid rest <<< "$metadata" && [[ "$uid" =~ ^[0-9]+$ ]]; then
+                    printf -- "- %s: %s, 소유자 UID %s, 권한 %s\n" "$1" "$display" "$uid" "$mode"
+                else
+                    printf -- "- %s: %s, 소유자·권한 조회 불가\n" "$1" "$display"
+                fi
+            }
             for entry do
                 if [[ -L "$entry" ]]; then
                     printf "unknown\n"
                 elif [[ -f "$entry" ]]; then
                     printf "file\n"
+                    detail "일반 파일"
                 elif [[ -d "$entry" ]]; then
                     if [[ -k "$entry" ]]; then
                         printf "sticky\n"
+                        detail "sticky 디렉터리 (참고)"
                     else
                         printf "directory\n"
+                        detail "디렉터리 (참고)"
                     fi
                 else
                     printf "unknown\n"
@@ -51,12 +64,18 @@ audit_unix_world_writable() {
             done
         ' ciip-writable {} "$exec_end" -o -exec /usr/bin/printf 'unknown\n' \; \) 2>/dev/null |
         awk '
+            /^- / { print; next }
             /^file$/ { files++ }
             /^directory$/ { directories++ }
             /^sticky$/ { sticky++ }
             /^unknown$/ { unknown++ }
             END { printf "%d:%d:%d:%d", files, directories, sticky, unknown }
         ')" || complete=false
+    local details=""
+    if [[ "$counts" == *$'\n'* ]]; then
+        details=$'\n'"${counts%$'\n'*}"
+        counts=${counts##*$'\n'}
+    fi
     if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local files="${BASH_REMATCH[1]}" directories="${BASH_REMATCH[2]}"
         local sticky="${BASH_REMATCH[3]}" unknown="${BASH_REMATCH[4]}"
@@ -67,11 +86,15 @@ audit_unix_world_writable() {
         else
             command_result+=$'\n- 검색 상태: 미완료 (발견한 항목만 집계)'
         fi
+        command_result+="$details"
         if [[ "$complete" == true ]] && (( unknown == 0 )); then
-            if (( files == 0 && directories == 0 )); then
+            if (( files == 0 )); then
                 diagnosis_result="GOOD"
                 status="양호"
                 inspection_summary="검색 범위에서 전체 사용자 쓰기 가능 일반 파일 및 sticky 비트 없는 쓰기 가능 디렉터리가 없습니다."
+                if (( directories > 0 )); then
+                    inspection_summary="전체 사용자 쓰기 가능 일반 파일이 없습니다. 디렉터리는 참고 항목입니다."
+                fi
             else
                 inspection_summary="전체 사용자 쓰기가 허용된 파일과 디렉터리의 설정 사유를 승인 내역과 대조하세요."
             fi

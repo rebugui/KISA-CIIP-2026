@@ -111,7 +111,7 @@ ciip_account_list() {
     local db="$1" file="$2" scope="${3-}" listing fields=7 complete=1 awk_bin=awk
     [[ -r "$file" ]] || return 1
     [[ "$db" == group ]] && fields=4
-    [[ -x /usr/xpg4/bin/awk ]] && awk_bin=/usr/xpg4/bin/awk
+    [[ -x /usr/xpg4/bin/awk ]] && ! declare -F ciip_solaris_tool >/dev/null && awk_bin=/usr/xpg4/bin/awk
     [[ "$scope" == skipped ]] || command_exec "$awk_bin" '{ print }' "$file"
     ciip_external_account_source "$db" || return 0
     case "$(command_exec uname -s)" in Linux|SunOS) ;; *) return 0 ;; esac
@@ -179,7 +179,7 @@ ciip_home_path_is_local() {
 # 마운트 목록으로 홈의 파일시스템을 판별한다(네트워크 마운트에는 접근하지 않음). 조회 실패면 모두 제외한다.
 ciip_filter_local_homes() {
     local want="$1" mounts="" awk_bin=awk
-    [[ -x /usr/xpg4/bin/awk ]] && awk_bin=/usr/xpg4/bin/awk
+    [[ -x /usr/xpg4/bin/awk ]] && ! declare -F ciip_solaris_tool >/dev/null && awk_bin=/usr/xpg4/bin/awk
     # 출력 열: 마운트 경로, 유형
     case "$(command_exec uname -s)" in
         Linux) mounts="$(command_exec LC_ALL=C findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null |
@@ -283,7 +283,7 @@ ciip_account_gate() {
 # 일반 사용자가 없을 때 찾은 서비스 계정 목록은 표준 출력으로 낸다.
 ciip_root_only_accounts() {
     local file="${1:-/etc/passwd}" rows rc=0 awk_bin=awk
-    [[ -x /usr/xpg4/bin/awk ]] && awk_bin=/usr/xpg4/bin/awk
+    [[ -x /usr/xpg4/bin/awk ]] && ! declare -F ciip_solaris_tool >/dev/null && awk_bin=/usr/xpg4/bin/awk
     [[ -f "$file" && -r "$file" ]] || return 2
     rows="$(ciip_account_list passwd "$file")" || return 2
     printf '%s\n' "$rows" | "$awk_bin" -F: '

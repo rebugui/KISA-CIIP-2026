@@ -35,14 +35,24 @@ audit_duplicate_local_uids() {
             sub(/^0+/, "", uid)
             if (uid == "") uid="0"
             if (++seen[uid] == 2) duplicates++
-            total++
+            ids[++total]=uid
+            names[total]=$1
         }
-        END { printf "%d:%d:%d", total, duplicates, invalid }
+        END {
+            printf "%d:%d:%d", total, duplicates, invalid
+            for (i=1; i<=total; i++)
+                if (seen[ids[i]] > 1) printf "\n%s:%s", ids[i], names[i]
+        }
     ' /etc/passwd 2>/dev/null)" &&
-       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+       [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local total="${BASH_REMATCH[1]}" duplicates="${BASH_REMATCH[2]}" invalid="${BASH_REMATCH[3]}"
         printf -v command_result -- '- 로컬 계정 레코드: %s개\n- 중복 UID: %s개\n- 형식 오류: %s건' "$total" "$duplicates" "$invalid"
         if (( duplicates > 0 )); then
+            local detail shown
+            while IFS= read -r detail; do
+                ciip_display_name shown "${detail#*:}"
+                command_result+=$'\n'"  - UID ${detail%%:*}: $shown"
+            done <<< "${counts#*$'\n'}"
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="동일한 숫자 UID를 사용하는 로컬 계정 레코드가 있습니다."

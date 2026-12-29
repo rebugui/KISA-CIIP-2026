@@ -25,7 +25,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 audit_unix_snmp_versions() {
     local platform="$1" etc="$2" file counts legacy v3 broad includes groups users
     local count_pattern='^[0-9]+:[0-9]+:[0-9]+:[0-9]+$'
-    local net_configs=("$etc/snmp/snmpd.conf")
+    local net_configs=("$etc/snmp/snmpd.conf" "$etc/snmp/snmpd.local.conf")
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 중인 SNMP 에이전트의 허용 버전과 SNMPv3 접근 정책을 확인하세요."
@@ -37,14 +37,22 @@ audit_unix_snmp_versions() {
     fi
     for file in "${net_configs[@]}"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && counts=$(query_snmp_access_counts "$file") && [[ "$counts" =~ $count_pattern ]]; then
-            IFS=: read -r legacy v3 broad includes <<< "$counts"
+        if [[ -f "$file" ]] && counts=$(query_snmp_access_counts "$file" versions lines) &&
+           [[ "${counts##*$'\n'}" =~ $count_pattern ]]; then
+            IFS=: read -r legacy v3 broad includes <<< "${counts##*$'\n'}"
+            command_result+="- 점검 대상: $file"$'\n'
+            case "$file" in
+                */snmpd.local.conf|*/snmp/conf/snmpd.conf) command_result+="  - 적용 여부 확인 필요"$'\n' ;;
+            esac
+            if [[ "$counts" == *$'\n'* ]]; then
+                command_result+="  행번호 지시자"$'\n'"${counts%$'\n'*}"$'\n'
+            fi
             command_result+="- Net-SNMP community 기반 지시자: ${legacy}건"$'\n'
             command_result+="- SNMPv3 접근 지시자: ${v3}건"$'\n'
             command_result+="- 원본 전체 허용 후보: ${broad}건"$'\n'
             command_result+="- 포함 지시자: ${includes}건"$'\n'
         else
-            command_result+="- Net-SNMP 설정: 조회 불가"$'\n'
+            command_result+="- Net-SNMP 설정 ($file): 조회 불가"$'\n'
         fi
     done
 
@@ -77,12 +85,20 @@ audit_unix_snmp_versions() {
             file="$etc/SnmpAgent.d/snmpd.conf"
             if [[ -e "$file" || -L "$file" ]]; then
                 if [[ -f "$file" ]] && counts=$(command_exec LC_ALL=C awk '
-                    tolower($0) ~ /^[[:space:]]*(get|set)-community-name[[:space:]]*:/ { count++ }
+                    tolower($0) ~ /^[[:space:]]*(get|set)-community-name[[:space:]]*:/ {
+                        sub(/:.*/, "", $1)
+                        print NR, tolower($1)
+                        count++
+                    }
                     END { print count+0 }
                 ' "$file" 2>/dev/null); then
-                    command_result+="- HP-UX community 지시자: ${counts}건"$'\n'
+                    command_result+="- 점검 대상: $file"$'\n'
+                    if [[ "$counts" == *$'\n'* ]]; then
+                        command_result+="  행번호 지시자"$'\n'"${counts%$'\n'*}"$'\n'
+                    fi
+                    command_result+="- HP-UX community 지시자: ${counts##*$'\n'}건"$'\n'
                 else
-                    command_result+="- HP-UX 네이티브 SNMP 설정: 조회 불가"$'\n'
+                    command_result+="- HP-UX 네이티브 SNMP 설정 ($file): 조회 불가"$'\n'
                 fi
             fi
             ;;
@@ -116,6 +132,9 @@ diagnose() {
 
     local status inspection_summary command_result command_executed
     audit_unix_snmp_versions HP-UX /etc
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state HP-UX snmp /etc
+    apply_unix_service_state SNMP
 
     save_dual_result \
         "${ITEM_ID}" \

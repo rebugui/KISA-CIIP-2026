@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 ITEM_ID="U-01"
 ITEM_NAME="root 계정 원격 접속 제한"
@@ -68,7 +69,9 @@ diagnose() {
             seen=true
         done <<< "$names"
     fi
-    if [[ "$seen" != true ]] || ! command_exec netstat -an >/dev/null 2>&1; then
+    local ssh_ports=0 telnet_ports=0
+    if [[ "$seen" != true ]] || ! ssh_ports=$(count_unix_service_ports TCP 22) ||
+       ! telnet_ports=$(count_unix_service_ports TCP 23); then
         unverified="프로세스 또는 포트 조회 실패; "
         ssh_service_output="확인 불가 (프로세스 또는 포트 조회 실패)"
         telnet_service_output="$ssh_service_output"
@@ -94,23 +97,19 @@ diagnose() {
     fi
 
     # -------------------------------------------------------------------------
-    # Telnet 서비스 실행 확인 (lssrc -s telnet)
+    # Telnet은 inetd 하위 서비스다.
     # -------------------------------------------------------------------------
     if command -v lssrc >/dev/null 2>&1; then
-        local telnet_lssrc=$(command_exec lssrc -s telnet 2>/dev/null || echo "")
-        if echo "$telnet_lssrc" | grep -q "active"; then
+        local telnet_lssrc=$(command_exec LC_ALL=C lssrc -t telnet 2>/dev/null || echo "")
+        if awk '$1=="telnet" && $NF=="active" { found=1 } END { exit !found }' <<< "$telnet_lssrc"; then
             telnet_active=true
             telnet_service_output="SRC 활성 상태"
         fi
     fi
 
-    # 프로세스 및 포트 확인 (최후의 수단)
-    if [ "$telnet_active" = false ]; then
-        local telnet_port=$(command_exec netstat -an 2>/dev/null | grep "\.23 " | grep LISTEN || echo "")
-        if [ "$telnet_process" = true ] || [ -n "$telnet_port" ]; then
-            telnet_active=true
-            telnet_service_output="프로세스 또는 TCP 23 수신 확인"
-        fi
+    if [[ "$telnet_active" == false && "$telnet_process" == true ]]; then
+        telnet_active=true
+        telnet_service_output="Telnet 프로세스 확인"
     fi
 
     # ==========================================================================
@@ -123,7 +122,7 @@ diagnose() {
         inspection_summary="SSH/Telnet 서비스 미사용 (root 원격 접속 제한 양호)"
 
         command_exec lssrc -s sshd >/dev/null 2>&1 || :
-        command_exec lssrc -s telnet >/dev/null 2>&1 || :
+        command_exec LC_ALL=C lssrc -t telnet >/dev/null 2>&1 || :
         if [[ "$names_ok" != true && -z "$unverified" ]]; then
             unverified="일부 프로세스 이름 확인 불가; "
             command_result="- SSH 및 Telnet: 확인 불가 (일부 프로세스 이름 누락)"
@@ -275,7 +274,7 @@ diagnose() {
             *) command_result+="${newline}- /etc/security/user: ${login_cfg_output}" ;;
         esac
     else
-        command_exec lssrc -s telnet >/dev/null 2>&1 || :
+        command_exec LC_ALL=C lssrc -t telnet >/dev/null 2>&1 || :
     fi
 
     # -------------------------------------------------------------------------
@@ -293,6 +292,14 @@ diagnose() {
     fi
 
     # 결과 저장 (전통적 모드)
+    if [[ "$ssh_active" == false && "$ssh_ports" -gt 0 ]]; then
+        unverified+="TCP 22 수신 서비스 확인 필요; "
+        command_result+="${newline}- TCP 22: 수신 서비스 확인 필요"
+    fi
+    if [[ "$telnet_active" == false && "$telnet_ports" -gt 0 ]]; then
+        unverified+="TCP 23 수신 서비스 확인 필요; "
+        command_result+="${newline}- TCP 23: 수신 서비스 확인 필요"
+    fi
     if [ "$diagnosis_result" = "GOOD" ] && [ -n "$unverified" ]; then
         diagnosis_result="MANUAL"
         status="수동진단"

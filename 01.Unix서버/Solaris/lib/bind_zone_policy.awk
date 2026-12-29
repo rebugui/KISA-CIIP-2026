@@ -1,4 +1,18 @@
 # Read canonical named-checkconf output. Treat complex ACLs as needing review.
+# With details=1, zone names and their effective policy follow the counts.
+function acl_text(value) {
+    if (value == "any") return "{ any; }"
+    if (value == "none") return "{ none; }"
+    return value == "" ? "명시 없음" : value
+}
+function show(i, name, value,    owner, text) {
+    if (!details) return
+    owner = "zone:" i
+    if (!policy[owner, name] && inherited[i]) owner = inherited[i]
+    if (!policy[owner, name]) owner = "global"
+    text = value == "review" ? "{ " shown[owner, name] " }" : acl_text(value)
+    rows = rows "\n  - " (view_name[inherited[i]] == "" ? "" : "view " view_name[inherited[i]] " ") "zone " zone_name[i] ": " name " " text
+}
 function effective_policy(zone, policy_name,    result) {
     result = policy["zone:" zone, policy_name]
     if (!result && inherited[zone]) result = policy[inherited[zone], policy_name]
@@ -9,6 +23,7 @@ function effective_policy(zone, policy_name,    result) {
     if (depth == acl_depth && acl_depth > 0) {
         if (qualified) policy[acl_owner, acl_kind] = "review"
         else policy[acl_owner, acl_kind] = acl == "any;" ? "any" : acl == "none;" ? "none" : "review"
+        shown[acl_owner, acl_kind] = acl
         acl_depth = 0
     }
     delete scope[depth]
@@ -38,10 +53,12 @@ scope[depth] == "view" && ($1 ~ /^(match-clients|match-destinations)$/ ||
     } else if (depth == 1 && $1 == "view") {
         scope[depth] = "view"
         block[depth] = "view:" ++views
+        view_name[block[depth]] = $2
         if (views > 1) restricted_view[block[depth]] = 1
     } else if ((depth == 1 || kind == "view") && $1 == "zone") {
         scope[depth] = "zone"
         block[depth] = "zone:" ++zones
+        zone_name[zones] = $2
         inherited[zones] = parent
     } else if (mode == "update" && kind == "zone" && $1 == "update-policy") {
         key_policy[parent] = 1
@@ -73,12 +90,17 @@ END {
         if (mode == "update") {
             if (type ~ /^(secondary|slave);$/) {
                 effective = effective_policy(i, "allow-update-forwarding")
+                show(i, "allow-update-forwarding", effective)
                 if (!effective || effective == "none") forwarding_blocked++
                 else if (effective == "any") forwarding_allowed++
                 else forwarding_review++
-            } else if (key_policy[id]) keys++
+            } else if (key_policy[id]) {
+                keys++
+                if (details) rows = rows "\n  - zone " zone_name[i] ": update-policy"
+            }
             else {
                 effective = effective_policy(i, "allow-update")
+                show(i, "allow-update", effective)
                 if (effective == "any" && !restricted_view[inherited[i]]) broad++
                 else if (!effective || effective == "none") blocked++
                 else primary_review++
@@ -86,11 +108,12 @@ END {
             continue
         }
         effective = effective_policy(i, "allow-transfer")
+        show(i, "allow-transfer", effective)
         if (effective == "any" && !restricted_view[inherited[i]]) broad++
         else if (effective == "none") blocked++
         else review++
     }
     if (mode == "update")
-        print broad+0, blocked+0, keys+0, primary_review+0, forwarding_allowed+0, forwarding_blocked+0, forwarding_review+0, review+0
-    else print broad+0, blocked+0, review+0
+        print broad+0, blocked+0, keys+0, primary_review+0, forwarding_allowed+0, forwarding_blocked+0, forwarding_review+0, (review+0) rows
+    else print broad+0, blocked+0, (review+0) rows
 }

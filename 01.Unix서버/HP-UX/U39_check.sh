@@ -25,20 +25,23 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 audit_unix_nfs_server() {
     local platform="$1" nfsconf="$2"
     shift 2
-    local active=0 configured=0 unknown=0 result file shares=0
+    local active=0 configured=0 unknown=0 result file shares=0 details="" protocol ports=0
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="NFS 서버 실행 상태와 기관의 서비스 승인 여부를 확인하세요."
 
-    if result=$(count_unix_daemons 'nfsd|rpc[.]nfsd|mountd|rpc[.]mountd|ganesha[.]nfsd') && [[ "$result" =~ ^[0-9]+$ ]]; then
-        active=$((active + result))
+    if result=$(count_unix_daemons 'nfsd|rpc[.]nfsd|mountd|rpc[.]mountd|ganesha[.]nfsd|unfsd' details) &&
+       [[ "${result%%$'\n'*}" =~ ^[0-9]+$ ]]; then
+        active=$((active + ${result%%$'\n'*}))
+        [[ "$result" != *$'\n'* ]] || details+=$'\n'"${result#*$'\n'}"
     else
         unknown=$((unknown + 1))
     fi
 
     local helpers=0
-    if result=$(count_unix_daemons '(rpc[.])?(statd|lockd)') && [[ "$result" =~ ^[0-9]+$ ]]; then
-        helpers="$result"
+    if result=$(count_unix_daemons '(rpc[.])?(statd|lockd)' details) && [[ "${result%%$'\n'*}" =~ ^[0-9]+$ ]]; then
+        helpers="${result%%$'\n'*}"
+        [[ "$result" != *$'\n'* ]] || details+=$'\n'"${result#*$'\n'}"
     else
         unknown=$((unknown + 1))
     fi
@@ -96,15 +99,30 @@ audit_unix_nfs_server() {
            result="$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { count++ } END { print count+0 }' "$file" 2>/dev/null)" &&
            [[ "$result" =~ ^[0-9]+$ ]]; then
             shares=$((shares + result))
+            (( result == 0 )) || details+=$'\n'"- 공유 설정 파일: $file (${result}줄)"
         else
             unknown=$((unknown + 1))
+        fi
+    done
+
+    # 이름을 모르는 프로그램이 2049번 포트에서 수신하면 중지로 보지 않는다.
+    for protocol in TCP UDP; do
+        if result=$(count_unix_service_ports "$protocol" 2049); then
+            ports=$((ports + result))
+            (( result == 0 )) || details+=$'\n'"- 수신 포트: $protocol 2049 ${result}건"
+        else
+            unknown=$((unknown + 1))
+            details+=$'\n'"- $protocol 수신 포트: 조회 불가"
         fi
     done
 
     # HP-UX·Solaris는 기동 스위치·SMF 비활성이 확인되면 남은 공유 설정을 참고로만 남긴다.
     [[ "$platform" != AIX ]] || configured=$((configured + shares))
     printf -v command_result -- '- NFS 서버 실행 근거: %s건\n- 설정 근거: %s건\n- 남은 공유 설정: %s건\n- 확인 불가: %s건\n- NFS 보조 데몬 (statd·lockd): %s건' "$active" "$configured" "$shares" "$unknown" "$helpers"
-    if (( active == 0 && configured == 0 && unknown == 0 && helpers > 0 )); then
+    command_result+="$details"
+    if (( active == 0 && ports > 0 )); then
+        inspection_summary="NFS 기본 포트(2049)가 열려 있습니다. 이 포트를 사용하는 프로그램이 NFS 서버인지 확인하세요."
+    elif (( active == 0 && configured == 0 && unknown == 0 && helpers > 0 )); then
         inspection_summary="NFS 관련 데몬(statd·lockd)이 실행 중입니다. 업무상 필요한지 확인하세요."
     elif (( active == 0 && configured == 0 && unknown == 0 )); then
         diagnosis_result="GOOD"

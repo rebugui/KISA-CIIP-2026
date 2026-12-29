@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 ITEM_ID="U-01"
 ITEM_NAME="root 계정 원격 접속 제한"
@@ -68,7 +69,9 @@ diagnose() {
             seen=true
         done <<< "$names"
     fi
-    if [[ "$seen" != true ]] || ! command_exec netstat -an >/dev/null 2>&1; then
+    local ssh_ports=0 telnet_ports=0
+    if [[ "$seen" != true ]] || ! ssh_ports=$(count_unix_service_ports TCP 22) ||
+       ! telnet_ports=$(count_unix_service_ports TCP 23); then
         probe_failed=true
         unverified="프로세스 또는 포트 조회 실패; "
     fi
@@ -82,11 +85,12 @@ diagnose() {
     if command -v svcs >/dev/null 2>&1; then
         # Solaris SSH 서비스 FMRI: svc:/network/ssh:default
         local ssh_fmri="svc:/network/ssh:default"
-        local ssh_status_output=$(command_exec svcs -l "$ssh_fmri" 2>/dev/null || echo "")
+        local ssh_status_output
+        ssh_status_output=$(command_exec LC_ALL=C svcs -l "$ssh_fmri" 2>/dev/null) || ssh_status_output=""
 
         if [ -n "$ssh_status_output" ]; then
             # 상태 라인에서 "online" 확인
-            local ssh_state=$(echo "$ssh_status_output" | grep "^state" | awk '{print $2}' || echo "")
+            local ssh_state=$(awk '$1 == "state" {print $2}' <<< "$ssh_status_output")
             if [ "$ssh_state" = "online" ]; then
                 ssh_active=true
                 ssh_checked=true
@@ -110,10 +114,11 @@ diagnose() {
     if command -v svcs >/dev/null 2>&1; then
         # Solaris Telnet 서비스 FMRI: svc:/network/telnet:default
         local telnet_fmri="svc:/network/telnet:default"
-        local telnet_status_output=$(command_exec svcs -l "$telnet_fmri" 2>/dev/null || echo "")
+        local telnet_status_output
+        telnet_status_output=$(command_exec LC_ALL=C svcs -l "$telnet_fmri" 2>/dev/null) || telnet_status_output=""
 
         if [ -n "$telnet_status_output" ]; then
-            local telnet_state=$(echo "$telnet_status_output" | grep "^state" | awk '{print $2}' || echo "")
+            local telnet_state=$(awk '$1 == "state" {print $2}' <<< "$telnet_status_output")
             if [ "$telnet_state" = "online" ]; then
                 telnet_active=true
                 telnet_checked=true
@@ -123,24 +128,18 @@ diagnose() {
 
     # 2. inetadm 명령어로 telnet 서비스 상태 확인
     if [ "$telnet_checked" = false ] && command -v inetadm >/dev/null 2>&1; then
-        local inetadm_output=$(command_exec inetadm -l telnet 2>/dev/null || echo "")
-        if [ -n "$inetadm_output" ]; then
-            # enabled 상태 확인
-            local telnet_enabled=$(echo "$inetadm_output" | grep "^enabled" | awk '{print $2}' || echo "")
-            if [ "$telnet_enabled" = "true" ]; then
-                telnet_active=true
-                telnet_checked=true
-            fi
+        # -l은 속성 목록이다. 상태 표에서 해당 인스턴스의 행만 확인한다.
+        local inetadm_output
+        if inetadm_output=$(command_exec LC_ALL=C inetadm 2>/dev/null) &&
+           awk '$1=="enabled" && $3=="svc:/network/telnet:default" { found=1 }
+                END { exit !found }' <<< "$inetadm_output"; then
+            telnet_active=true
+            telnet_checked=true
         fi
     fi
 
-    # 3. 프로세스 및 포트 확인 (최후의 수단)
-    if [ "$telnet_checked" = false ]; then
-        local telnet_port_output=$(command_exec netstat -an 2>/dev/null | grep -E "\.23 " || echo "")
-
-        if [ "$telnet_process" = true ] || [ -n "$telnet_port_output" ]; then
-            telnet_active=true
-        fi
+    if [[ "$telnet_process" == true ]]; then
+        telnet_active=true
     fi
 
     # ==========================================================================
@@ -308,6 +307,14 @@ diagnose() {
     fi
 
     # 결과 저장 (전통적 모드)
+    if [[ "$ssh_active" == false && "$ssh_ports" -gt 0 ]]; then
+        unverified+="TCP 22 수신 서비스 확인 필요; "
+        command_result+="${newline}- TCP 22: 수신 서비스 확인 필요"
+    fi
+    if [[ "$telnet_active" == false && "$telnet_ports" -gt 0 ]]; then
+        unverified+="TCP 23 수신 서비스 확인 필요; "
+        command_result+="${newline}- TCP 23: 수신 서비스 확인 필요"
+    fi
     if [ "$diagnosis_result" = "GOOD" ] && [ -n "$unverified" ]; then
         diagnosis_result="MANUAL"
         status="수동진단"

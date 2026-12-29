@@ -34,25 +34,43 @@ audit_unix_special_permissions() {
     # A failed per-entry -exec predicate needs its own evidence marker.
     counts="$(command_exec find / "$@" -prune -o -type f \
         \( -perm -4000 -o -perm -2000 -o -perm -1000 \) \
-        \( -exec "$BASH" -c '
+        \( -exec "$BASH" -c "$(declare -f ciip_display_name)"'
+            detail() {
+                local display mode links uid rest metadata
+                ciip_display_name display "$entry"
+                if metadata=$(LC_ALL=C ls -ldn "$entry") &&
+                   read -r mode links uid rest <<< "$metadata" && [[ "$uid" =~ ^[0-9]+$ ]]; then
+                    printf -- "- %s: %s, 소유자 UID %s, 권한 %s\n" "$1" "$display" "$uid" "$mode"
+                else
+                    printf -- "- %s: %s, 소유자·권한 조회 불가\n" "$1" "$display"
+                fi
+            }
             for entry do
                 if [[ -L "$entry" || ! -f "$entry" ]] ||
                     [[ ! -u "$entry" && ! -g "$entry" && ! -k "$entry" ]]; then
                     printf "unknown\n"
                     continue
                 fi
-                if [[ -u "$entry" ]]; then printf "suid\n"; fi
-                if [[ -g "$entry" ]]; then printf "sgid\n"; fi
-                if [[ -k "$entry" ]]; then printf "sticky\n"; fi
+                kinds=""
+                if [[ -u "$entry" ]]; then printf "suid\n"; kinds="SUID"; fi
+                if [[ -g "$entry" ]]; then printf "sgid\n"; kinds="${kinds:+$kinds }SGID"; fi
+                if [[ -k "$entry" ]]; then printf "sticky\n"; kinds="${kinds:+$kinds }sticky"; fi
+                detail "$kinds"
             done
         ' ciip-special {} "$exec_end" -o -exec /usr/bin/printf 'unknown\n' \; \) 2>/dev/null |
         awk '
+            /^- / { print; next }
             /^suid$/ { suid++ }
             /^sgid$/ { sgid++ }
             /^sticky$/ { sticky++ }
             /^unknown$/ { unknown++ }
             END { printf "%d:%d:%d:%d", suid, sgid, sticky, unknown }
         ')" || complete=false
+    local details=""
+    if [[ "$counts" == *$'\n'* ]]; then
+        details=$'\n'"${counts%$'\n'*}"
+        counts=${counts##*$'\n'}
+    fi
     if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local suid="${BASH_REMATCH[1]}" sgid="${BASH_REMATCH[2]}"
         local sticky="${BASH_REMATCH[3]}" unknown="${BASH_REMATCH[4]}"
@@ -62,6 +80,7 @@ audit_unix_special_permissions() {
         else
             command_result+=$'\n- 검색 상태: 미완료 (발견한 항목만 집계)'
         fi
+        command_result+="$details"
         if [[ "$complete" == true ]] && (( unknown == 0 )); then
             if (( suid + sgid + sticky == 0 )); then
                 diagnosis_result="GOOD"

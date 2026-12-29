@@ -25,7 +25,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 audit_unix_snmp_acl() {
     local platform="$1" etc="$2" file counts dialect
     local legacy v3 broad includes explicit unknown views access loopback wildcard other
-    local net_files=("$etc/snmp/snmpd.conf") native_files=()
+    local net_files=("$etc/snmp/snmpd.conf" "$etc/snmp/snmpd.local.conf") native_files=()
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 중인 SNMP 에이전트의 원본·사용자·뷰 제한을 기관 승인 정책과 대조하세요."
@@ -39,10 +39,16 @@ audit_unix_snmp_acl() {
 
     for file in "${net_files[@]}"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && counts=$(query_snmp_access_counts "$file" acl) &&
-           [[ "$counts" =~ ^([0-9]+:){10}[0-9]+$ ]]; then
-            IFS=: read -r legacy v3 broad includes explicit unknown views access loopback wildcard other <<< "$counts"
+        if [[ -f "$file" ]] && counts=$(query_snmp_access_counts "$file" acl lines) &&
+           [[ "${counts##*$'\n'}" =~ ^([0-9]+:){10}[0-9]+$ ]]; then
+            IFS=: read -r legacy v3 broad includes explicit unknown views access loopback wildcard other <<< "${counts##*$'\n'}"
             command_result+="- 점검 대상: $file"$'\n'
+            case "$file" in
+                */snmpd.local.conf|*/snmp/conf/snmpd.conf) command_result+="  - 적용 여부 확인 필요"$'\n' ;;
+            esac
+            if [[ "$counts" == *$'\n'* ]]; then
+                command_result+="  행번호 지시자"$'\n'"${counts%$'\n'*}"$'\n'
+            fi
             command_result+="- Net-SNMP community 기반 지시자: ${legacy}건"$'\n'
             command_result+="- SNMPv3 관련 지시자: ${v3}건"$'\n'
             command_result+="- 원본 전체 허용 후보: ${broad}건"$'\n'
@@ -95,6 +101,7 @@ audit_unix_snmp_acl() {
         else broad++
         next
     }
+    if (directive ~ /^(view|vacm_view|vacm_access|community)$/) print NR, directive
     if (directive ~ /^(view|vacm_view)$/) views++
     if (directive == "vacm_access") access++
     if (directive != "community") next
@@ -106,8 +113,11 @@ audit_unix_snmp_acl() {
     else explicit++
 }
 END { print broad+0, explicit+0, unknown+0, views+0, access+0 }' "$file" 2>/dev/null); then
-            read -r broad explicit unknown views access <<< "$counts"
+            read -r broad explicit unknown views access <<< "${counts##*$'\n'}"
             command_result+="- 점검 대상: $file"$'\n'
+            if [[ "$counts" == *$'\n'* ]]; then
+                command_result+="  행번호 지시자"$'\n'"${counts%$'\n'*}"$'\n'
+            fi
             command_result+="- ${platform} 원본 전체 허용 후보: ${broad}건"$'\n'
             command_result+="- ${platform} 별도 원본 지정: ${explicit}건"$'\n'
             command_result+="- ${platform} 원본 해석 불가: ${unknown}건"$'\n'
@@ -156,6 +166,9 @@ diagnose() {
 
     local status inspection_summary command_result
     audit_unix_snmp_acl AIX /etc
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state AIX snmp /etc
+    apply_unix_service_state SNMP
 
     save_dual_result \
         "${ITEM_ID}" \

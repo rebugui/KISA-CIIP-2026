@@ -28,6 +28,7 @@ audit_unix_snmp_service() {
     local process_report="조회 불가" port_report="조회 불가" state_field=s
     local names='snmpd|snmptrapd|snmpdx|snmpdm|snmpdv1|snmpdv3(e|ne)?|aixmibd'
     local pair='^([0-9]+):([0-9]+)$'
+    local details="" display
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="SNMP 데몬, 기동 설정 또는 UDP 포트의 실제 사용을 확인하세요."
@@ -38,11 +39,15 @@ audit_unix_snmp_service() {
             seen++
             name=$2
             sub(/^.*\//, "", name)
-            if ($1 !~ /^[ZX]$/ && name ~ ("^(" names ")$")) active++
+            if ($1 !~ /^[ZX]$/ && name ~ ("^(" names ")$")) {
+                active++
+                list=list "\n- 프로세스: " name
+            }
         }
-        END { if (!seen) exit 1; print active+0 }
+        END { if (!seen) exit 1; print (active+0) list }
     '); then
-        processes="$result"
+        processes="${result%%$'\n'*}"
+        details="${result#"$processes"}"
         process_report="${processes}개"
     else
         unknown=$((unknown + 1))
@@ -59,11 +64,13 @@ audit_unix_snmp_service() {
             if result=$(command_exec LC_ALL=C lssrc -a 2>/dev/null | awk -v names="$names" '
                 $1 == "Subsystem" && $NF == "Status" { seen=1 }
                 $1 ~ ("^(" names ")$") {
+                    if ($NF != "inoperative") list=list "\n- SRC: " $1 " " $NF
                     if ($NF == "active") active++
                     else if ($NF != "inoperative") unknown++
                 }
-                END { if (!seen) exit 1; printf "%d:%d", active, unknown }
-            ') && [[ "$result" =~ $pair ]]; then
+                END { if (!seen) exit 1; printf "%d:%d%s", active, unknown, list }
+            ') && [[ "${result%%$'\n'*}" =~ $pair ]]; then
+                details+="${result#"${BASH_REMATCH[0]}"}"
                 native_active="${BASH_REMATCH[1]}"
                 unknown=$((unknown + BASH_REMATCH[2]))
             else
@@ -81,7 +88,11 @@ audit_unix_snmp_service() {
                 [[ -e "$file" || -L "$file" ]] || continue
                 if [[ -f "$file" ]] && result=$(read_unix_startup_switch "$file" "SNMP_${variable}_START"); then
                     case "$result" in
-                        enabled) startup=$((startup + 1)) ;;
+                        enabled)
+                            startup=$((startup + 1))
+                            ciip_display_name display "$file"
+                            details+=$'\n'"- $display: SNMP_${variable}_START=1"
+                            ;;
                         disabled) ;;
                         *) unknown=$((unknown + 1)) ;;
                     esac
@@ -96,9 +107,11 @@ audit_unix_snmp_service() {
                 $2 ~ /^svc:\/(application\/management|network)\/(sma|net-snmp|snmp|snmpd|snmpdx|snmptrapd)(:|$)/ {
                     if ($1 == "online" || $1 == "degraded") active++
                     else if ($1 != "disabled") configured++
+                    if ($1 != "disabled") list=list "\n- SMF: " $2 " " $1
                 }
-                END { if (!seen) exit 1; printf "%d:%d", active, configured }
-            ') && [[ "$result" =~ $pair ]]; then
+                END { if (!seen) exit 1; printf "%d:%d%s", active, configured, list }
+            ') && [[ "${result%%$'\n'*}" =~ $pair ]]; then
+                details+="${result#"${BASH_REMATCH[0]}"}"
                 native_active="${BASH_REMATCH[1]}"
                 startup="${BASH_REMATCH[2]}"
             else
@@ -109,6 +122,7 @@ audit_unix_snmp_service() {
 
     printf -v command_result -- '- 실행 중인 SNMP 데몬: %s\n- 서비스 활성: %s건\n- 기동·미확정 상태: %s건\n- UDP 로컬 포트: %s\n- 조회 불가: %s건' \
         "$process_report" "$native_active" "$startup" "$port_report" "$unknown"
+    command_result+="$details"
     if (( processes + native_active > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

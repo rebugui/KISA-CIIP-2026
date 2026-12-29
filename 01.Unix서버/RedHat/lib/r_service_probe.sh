@@ -12,7 +12,7 @@ ciip_r_service_probe() {
     local inetd_conf="$1" xinetd_conf="$2" xinetd_dir="$3" awk_bin=awk
     local names="rlogin|rsh|rexec|login|shell|exec"
     local processes result line unit file disabled=" " active=0 trace=0 smf=0
-    [[ -x /usr/xpg4/bin/awk ]] && awk_bin=/usr/xpg4/bin/awk
+    [[ -x /usr/xpg4/bin/awk ]] && ! declare -F ciip_solaris_tool >/dev/null && awk_bin=/usr/xpg4/bin/awk
     # 프로세스 이름만 한 줄씩 남긴다.
     processes="$(command_exec LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null |
         "$awk_bin" '{ sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); sub(/^.*\//, ""); print }')" || processes=""

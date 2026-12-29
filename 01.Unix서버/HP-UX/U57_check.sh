@@ -23,16 +23,21 @@ command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 read_unix_ftp_root_count() {
-    local file="$1" format="$2"
-    [[ -f "$file" ]] && command_exec LC_ALL=C awk -v format="$format" '
+    local file="$1" format="$2" list_type="$3" rows display
+    ciip_display_name display "$file"
+    command_result+="- $list_type ($display)"$'\n'
+    [[ -f "$file" ]] && rows=$(command_exec LC_ALL=C awk -v format="$format" '
         format == "ftpusers" {
             sub(/#.*/, "")
             sub(/^[[:space:]]+/, "")
             sub(/[[:space:]]+$/, "")
         }
-        $0 == "root" { count++ }
+        $0 == "root" { print "  -", NR "행 root"; count++ }
         END { print count+0 }
-    ' "$file" 2>/dev/null
+    ' "$file" 2>/dev/null) || return 1
+    count="${rows##*$'\n'}"
+    if [[ "$rows" == *$'\n'* ]]; then command_result+="${rows%$'\n'*}"$'\n'; fi
+    return 0
 }
 
 record_unix_ftp_pam_evidence() {
@@ -62,7 +67,7 @@ record_unix_ftp_pam_evidence() {
         ' "$file" 2>/dev/null); then
             while IFS= read -r path; do
                 [[ -n "$path" ]] || continue
-                if [[ "$path" == /* ]] && count=$(read_unix_ftp_root_count "$path" exact); then
+                if [[ "$path" == /* ]] && read_unix_ftp_root_count "$path" exact "PAM 차단 목록"; then
                     if (( count > 0 )); then matched=$((matched + 1)); fi
                 else
                     unresolved=$((unresolved + 1))
@@ -91,7 +96,7 @@ audit_unix_ftp_root() {
 
     for file in "$etc/ftpusers" "$etc/ftpd/ftpusers" "$etc/inet/ftpusers"                 "$etc/ftpdusers" "$etc/vsftpd.ftpusers" "$etc/vsftpd/ftpusers"                 "$etc/pure-ftpd/ftpusers" "$etc/proftpd/ftpusers"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if count=$(read_unix_ftp_root_count "$file" ftpusers); then
+        if read_unix_ftp_root_count "$file" ftpusers "FTP 차단 목록"; then
             command_result+="- FTP 차단 파일의 root 항목: ${count}건 ($file)"$'\n'
         else
             command_result+="- FTP 차단 파일 ($file): 조회 불가"$'\n'
@@ -107,7 +112,7 @@ audit_unix_ftp_root() {
         IFS=' ' read -r enabled mode path <<< "$info"
         if [[ "$enabled" == disabled ]]; then
             command_result+="- vsftpd 사용자 목록: 비활성"$'\n'
-        elif [[ "$enabled" == enabled && "$path" == /* ]] && count=$(read_unix_ftp_root_count "$path" exact); then
+        elif [[ "$enabled" == enabled && "$path" == /* ]] && read_unix_ftp_root_count "$path" exact "vsftpd 사용자 목록"; then
             if [[ "$mode" == allow ]]; then
                 label="허용 목록"
                 outcome="차단"
@@ -141,13 +146,16 @@ audit_unix_ftp_root() {
     for file in "$etc/proftpd.conf" "$etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && info=$(command_exec LC_ALL=C awk '
+            tolower($1) ~ /^(rootlogin|useftpusers)$/ && tolower($2) ~ /^(on|off)$/ { print "  -", NR "행", $1, $2 }
             tolower($1) == "rootlogin" && tolower($2) == "off" { no_root++ }
             tolower($1) == "rootlogin" && tolower($2) == "on" { yes_root++ }
             tolower($1) == "useftpusers" && tolower($2) == "on" { uses++ }
             tolower($1) == "useftpusers" && tolower($2) == "off" { ignores++ }
             END { print no_root+0, yes_root+0, uses+0, ignores+0 }
         ' "$file" 2>/dev/null); then
-            read -r no_root yes_root uses ignores <<< "$info"
+            read -r no_root yes_root uses ignores <<< "${info##*$'\n'}"
+            command_result+="- ProFTPD ($file)"$'\n'
+            if [[ "$info" == *$'\n'* ]]; then command_result+="${info%$'\n'*}"$'\n'; fi
             command_result+="- ProFTPD RootLogin Off: ${no_root}건"$'\n'
             command_result+="- ProFTPD RootLogin On: ${yes_root}건"$'\n'
             command_result+="- ProFTPD UseFtpUsers On: ${uses}건"$'\n'
@@ -185,6 +193,9 @@ diagnose() {
 
     local status inspection_summary command_result command_executed
     audit_unix_ftp_root /etc
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state HP-UX ftp /etc
+    apply_unix_service_state FTP
 
     save_dual_result \
         "${ITEM_ID}" \

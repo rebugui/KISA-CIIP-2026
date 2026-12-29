@@ -17,7 +17,7 @@ unix_dns_input() {
     # No ps output is inconclusive. A nonempty list with no DNS match is valid.
     local filter='{ if (length($0)) seen=1; name=$1; sub(/^.*\//,"",name) }
         name ~ /^named-(checkconf|checkzone|compilezone|rrchecker|journalprint)$/ { next }
-        name ~ /^(named|named[-_][[:alnum:]_.-]+|named[0-9]+|pdns_server(-[[:alnum:]_.-]+)?|knotd|nsd|unbound|dnsmasq)$/
+        name ~ /^(named|named[-_][[:alnum:]_.-]+|named[0-9]+|in[.]named|pdns_server(-[[:alnum:]_.-]+)?|pdns_recursor|knotd|nsd|unbound|dnsmasq|coredns)$/
         END { if (!seen) exit 1 }'
     if declare -F command_pipeline >/dev/null; then
         command_pipeline "LC_ALL=C UNIX95=1 ps -e -o args= | awk $(command_quote "$filter")" unix_dns_processes "$filter"
@@ -170,11 +170,18 @@ audit_unix_inet_services() {
     local smf_names="rsh|rlogin|rexec|shell|exec" description="r 계열 서비스"
     local daemon_names="" socket_protocol="" socket_ports=""
     local xinetd_services=(echo chargen daytime discard time)
-    [[ "$profile" != r-command ]] || xinetd_services=(rlogin rsh rexec login shell exec rsync)
+    if [[ "$profile" == r-command ]]; then
+        xinetd_services=(rlogin rsh rexec login shell exec rsync)
+        daemon_names='(in[.])?(rlogind|rshd|remshd|rexecd)'
+        socket_protocol="TCP"
+        socket_ports="512|513|514"
+    fi
     if [[ "$profile" == legacy ]]; then
         names="echo|chargen|daytime|discard|time"
         smf_names="$names"
         description="점검 대상 inet 서비스"
+        socket_protocol="TCP UDP"
+        socket_ports="7|9|13|19|37"
     elif [[ "$profile" == finger ]]; then
         names="finger"
         smf_names="$names"
@@ -207,7 +214,7 @@ audit_unix_inet_services() {
         socket_protocol="TCP"
         socket_ports="21|990"
     fi
-    local enabled=0 unknown=0 result service
+    local enabled=0 unknown=0 result service details="" protocol
     local metadata_pattern='^([0-9]+):([0-9]+)$'
     command_executed=""
 
@@ -220,11 +227,13 @@ audit_unix_inet_services() {
             (profile == "r-command" && $3 == "svc:/network/login:rlogin") {
                 if ($1 == "enabled") enabled++
                 else if ($1 != "disabled") unknown++
+                if ($1 != "disabled") list=list "\n  - inetadm: " $3 " (" $1 " " $2 ")"
             }
-            END { if (!header) unknown++; printf "%d:%d", enabled, unknown }
-        ') && [[ "$result" =~ $metadata_pattern ]]; then
+            END { if (!header) unknown++; printf "%d:%d%s", enabled, unknown, list }
+        ') && [[ "${result%%$'\n'*}" =~ $metadata_pattern ]]; then
             enabled="${BASH_REMATCH[1]}"
             unknown="${BASH_REMATCH[2]}"
+            [[ "$result" != *$'\n'* ]] || details+=$'\n'"${result#*$'\n'}"
         else
             unknown=$((unknown + 1))
         fi
@@ -233,11 +242,13 @@ audit_unix_inet_services() {
         tolower($1) ~ ("^(" names ")(/(tcp|udp)6?)?$") {
             if (NF < 6 || ((profile == "telnet" || profile == "ftp") && ($2 != "stream" || $3 !~ /^tcp[46]?$/))) unknown++
             else enabled++
+            list=list "\n  - inetd.conf:" NR "행: " $1
         }
-        END { printf "%d:%d", enabled, unknown }
-    ' "$config" 2>/dev/null) && [[ "$result" =~ $metadata_pattern ]]; then
+        END { printf "%d:%d%s", enabled, unknown, list }
+    ' "$config" 2>/dev/null) && [[ "${result%%$'\n'*}" =~ $metadata_pattern ]]; then
         enabled="${BASH_REMATCH[1]}"
         unknown="${BASH_REMATCH[2]}"
+        [[ "$result" != *$'\n'* ]] || details+=$'\n'"${result#*$'\n'}"
         if [[ "$platform" == Solaris ]]; then
             case "$(command_exec uname -s 2>/dev/null):$(command_exec uname -r 2>/dev/null)" in
                 SunOS:5.[0-9]) ;;
@@ -266,7 +277,7 @@ audit_unix_inet_services() {
                 END { if (active) print "active"; else if (inactive) print "inactive" }
             '); then
                 case "$result" in
-                    active) enabled=$((enabled + 1)) ;;
+                    active) enabled=$((enabled + 1)); details+=$'\n'"  - SRC: $service (active)" ;;
                     inactive) ;;
                     *) unknown=$((unknown + 1)) ;;
                 esac
@@ -318,10 +329,12 @@ audit_unix_inet_services() {
                     local state_line
                     while IFS= read -r state_line; do
                         case "$state_line" in
-                            ""|yes) ;;
+                            ""|yes) continue ;;
                             no) enabled=$((enabled + 1)) ;;
                             *) unknown=$((unknown + 1)) ;;
                         esac
+                        ciip_display_name protocol "$file"
+                        details+=$'\n'"  - xinetd: $protocol (disable = $state_line)"
                     done <<< "$result"
                 else
                     unknown=$((unknown + 1))
@@ -337,13 +350,14 @@ audit_unix_inet_services() {
                 sub(/[[:space:]]+$/, "")
             }
             NF { seen++ }
-            $0 ~ ("(^|/)(" names ")$") { active++ }
+            $0 ~ ("(^|/)(" names ")$") { active++; if (!shown[$0]++) list=list "\n  - 실행 중인 프로세스: " $0 }
             END {
                 if (!seen) exit 1
-                print active + 0
+                printf "%d%s", active, list
             }
         '); then
-            enabled=$((enabled + result))
+            enabled=$((enabled + ${result%%$'\n'*}))
+            [[ "$result" != *$'\n'* ]] || details+=$'\n'"${result#*$'\n'}"
         else
             unknown=$((unknown + 1))
         fi
@@ -355,9 +369,12 @@ audit_unix_inet_services() {
             $2 ~ ("^svc:/network/(" names ")(:|$)") {
                 if ($1 == "online" || $1 == "degraded") active++
                 else if ($1 != "disabled") unknown++
+                if ($1 != "disabled") list=list "\n  - SMF: " $2 " (" $1 ")"
             }
-            END { if (!seen) exit 1; printf "%d:%d", active, unknown }
-        ') && [[ "$result" =~ $metadata_pattern ]]; then
+            END { if (!seen) exit 1; printf "%d:%d%s", active, unknown, list }
+        ') && [[ "${result%%$'\n'*}" =~ $metadata_pattern ]]; then
+            [[ "$result" != *$'\n'* ]] || details+=$'\n'"${result#*$'\n'}"
+            [[ "${result%%$'\n'*}" =~ $metadata_pattern ]]
             enabled=$((enabled + BASH_REMATCH[1]))
             unknown=$((unknown + BASH_REMATCH[2]))
         else
@@ -365,15 +382,16 @@ audit_unix_inet_services() {
         fi
     fi
 
-    local ports=0 port_evidence="조회 불가"
-    if [[ -n "$socket_protocol" ]]; then
-        if result=$(count_unix_service_ports "$socket_protocol" "$socket_ports"); then
-            ports="$result"
-            port_evidence="${ports}건"
+    local ports=0 port_evidence=""
+    for protocol in $socket_protocol; do
+        if result=$(count_unix_service_ports "$protocol" "$socket_ports"); then
+            ports=$((ports + result))
+            port_evidence+=$'\n'"- 대상 ${protocol} 로컬 포트: ${result}건 (${socket_ports//|/·})"
         else
             unknown=$((unknown + 1))
+            port_evidence+=$'\n'"- 대상 ${protocol} 로컬 포트: 조회 불가"
         fi
-    fi
+    done
 
     local review=0 review_note="" processes_list=""
     if [[ "$profile" == r-command ]]; then
@@ -403,10 +421,7 @@ audit_unix_inet_services() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="${description}의 활성화 설정 또는 상태를 확인할 수 없습니다."
-    command_result="- 점검 대상: ${description#점검 대상 }"$'\n'"- 활성 근거: ${enabled}건"$'\n'"- 확인 불가: ${unknown}건"
-    if [[ -n "$socket_protocol" ]]; then
-        command_result+=$'\n'"- 대상 ${socket_protocol} 로컬 포트: ${port_evidence}"
-    fi
+    command_result="- 점검 대상: ${description#점검 대상 }"$'\n'"- 활성 근거: ${enabled}건${details}"$'\n'"- 확인 불가: ${unknown}건${port_evidence}"
     if (( enabled > 0 )) && [[ "$profile" == ftp ]]; then
         inspection_summary="FTP 서비스의 실제 TLS 강제 정책을 확인하세요."
     elif (( enabled > 0 )) && [[ "$profile" == r-command ]]; then
@@ -416,7 +431,7 @@ audit_unix_inet_services() {
         status="취약"
         inspection_summary="${description}가 활성 상태이거나 실행 가능한 설정으로 등록되어 있습니다."
     elif (( ports > 0 )); then
-        inspection_summary="대상 ${socket_protocol} 포트가 열려 있습니다. 해당 포트를 사용하는 서비스의 실제 종류를 확인하세요."
+        inspection_summary="대상 ${socket_protocol/ /·} 포트가 열려 있습니다. 해당 포트를 사용하는 서비스의 실제 종류를 확인하세요."
     elif (( review > 0 )); then
         inspection_summary="$review_note"
     elif (( unknown == 0 )); then
@@ -428,11 +443,15 @@ audit_unix_inet_services() {
 }
 
 count_unix_service_ports() {
-    command_exec LC_ALL=C netstat -an 2>/dev/null | awk -v protocol="$1" -v numbers="$2" '
+    # 셋째 인자가 skip이면 루프백 수신을 세지 않는다.
+    command_exec LC_ALL=C netstat -an 2>/dev/null | awk -v protocol="$1" -v numbers="$2" -v loopback="${3-}" '
         $1 == "Proto" && $2 == "Recv-Q" { seen=1 }
         $1 == protocol ":" { seen=1; protocol_table=1; next }
         /^[[:space:]]*[[:alpha:]]+:/ { protocol_table=0 }
-        function target(address) { return address ~ ("[.:](" numbers ")$") }
+        function target(address) {
+            if (loopback == "skip" && address ~ /^(127[.]|::1[.:]|localhost[.:])/) return 0
+            return address ~ ("[.:](" numbers ")$")
+        }
         $1 ~ ("^" tolower(protocol) "(4|6)?$") {
             seen=1
             if (target($4) && (protocol == "UDP" || $NF == "LISTEN")) ports++
@@ -443,16 +462,17 @@ count_unix_service_ports() {
     '
 }
 
+# 둘째 인자가 details면 첫 줄의 건수 뒤에 찾은 프로세스 이름을 한 줄씩 붙인다.
 count_unix_daemons() {
-    command_exec LC_ALL=C UNIX95=1 ps -e -o comm 2>/dev/null | awk -v names="$1" '
+    command_exec LC_ALL=C UNIX95=1 ps -e -o comm 2>/dev/null | awk -v names="$1" -v details="${2-}" '
         NR > 1 && NF {
             seen++
             name=$1
             sub(/^.*\//, "", name)
             gsub(/^\[|\]$/, "", name)
-            if (name ~ ("^(" names ")$")) count++
+            if (name ~ ("^(" names ")$")) { count++; if (details == "details") list=list "\n- 프로세스: " name }
         }
-        END { if (!seen) exit 1; print count+0 }
+        END { if (!seen) exit 1; print (count+0) list }
     '
 }
 
@@ -556,7 +576,7 @@ audit_unix_bind_policy() {
             { name=$1; sub(/^.*\//, "", name) }
             name ~ /^named-(checkconf|checkzone|compilezone|rrchecker|journalprint)$/ { next }
             name != "named" {
-                if (name ~ /^(named[-_][[:alnum:]_.-]+|named[0-9]+|pdns_server(-[[:alnum:]_.-]+)?|knotd|nsd|unbound|dnsmasq)$/ && !seen[name]++)
+                if (name ~ /^(named[-_][[:alnum:]_.-]+|named[0-9]+|in[.]named|pdns_server(-[[:alnum:]_.-]+)?|pdns_recursor|knotd|nsd|unbound|dnsmasq|coredns)$/ && !seen[name]++)
                     other=other (other == "" ? "" : ", ") name
                 next
             }
@@ -629,21 +649,44 @@ audit_unix_bind_policy() {
     # Read canonical policy with plugin loading suppressed and shared keys masked.
     local query=("$checker" -c -p -x "$config")
     if ! counts=$(set -o pipefail
-        command_exec LC_ALL=C "${query[@]}" 2>/dev/null | LC_ALL=C awk -v mode="$mode" -f "${BASH_SOURCE[0]%/*}/bind_zone_policy.awk" 2>/dev/null
-    ) || [[ ! "$counts" =~ $format ]]; then
+        command_exec LC_ALL=C "${query[@]}" 2>/dev/null | LC_ALL=C awk -v mode="$mode" -v details=1 -f "${BASH_SOURCE[0]%/*}/bind_zone_policy.awk" 2>/dev/null
+    ) || [[ ! "${counts%%$'\n'*}" =~ $format ]]; then
         command_result="- BIND 적용 정책: 확인 불가 (설정 파싱 또는 정책 조회 실패)"
         return 0
+    fi
+
+    local zones="" zone
+    if [[ "$counts" == *$'\n'* ]]; then
+        while IFS= read -r zone; do
+            ciip_display_name zone "$zone"
+            zones+=$'\n'"$zone"
+        done <<< "${counts#*$'\n'}"
+        counts="${counts%%$'\n'*}"
     fi
 
     if [[ "$mode" == update ]]; then
         read -r broad blocked keys primary_review forwarded forwarding_blocked forwarding_review review <<< "$counts"
         command_result="- 주 영역: 전체 허용 ${broad}개, 전면 차단 ${blocked}개, 키 정책 ${keys}개, ACL 추가 확인 ${primary_review}개"
-        command_result+=$'\n'"- 보조 영역: 전달 허용 ${forwarded}개, 전달 차단 ${forwarding_blocked}개, 전달 ACL 추가 확인 ${forwarding_review}개, 기타 추가 확인 ${review}건"
+        command_result+=$'\n'"- 보조 영역: 전달 허용 ${forwarded}개, 전달 차단 ${forwarding_blocked}개, 전달 ACL 추가 확인 ${forwarding_review}개, 기타 추가 확인 ${review}건${zones}"
+        command_result+=$'\n'"- 읽은 설정: ${config}"
+        # 실행 중인 named의 설정을 확인했을 때만 전체 허용과 전체 차단을 판정한다.
+        if [[ "$named_state" == stopped || "$named_state" == unseen || "$named_state" == unknown ]]; then
+            return 0
+        elif (( broad > 0 )); then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="실행 중인 DNS의 주 영역에서 모든 대상의 동적 업데이트를 허용합니다."
+        elif [[ -z "$other_dns" && -z "$unreadable_candidate" ]] &&
+             (( blocked > 0 && keys + primary_review + forwarded + forwarding_review + review == 0 )); then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="실행 중인 DNS의 모든 주 영역에서 동적 업데이트가 차단되어 있습니다."
+        fi
         return 0
     fi
 
     read -r broad blocked review <<< "$counts"
-    command_result="- 영역 전송: 전체 허용 영역 ${broad}개, 전면 차단 영역 ${blocked}개, 추가 확인 ${review}건"
+    command_result="- 영역 전송: 전체 허용 영역 ${broad}개, 전면 차단 영역 ${blocked}개, 추가 확인 ${review}건${zones}"
     command_result+=$'\n'"- 읽은 설정: ${config}"
     if [[ -n "$other_dns" ]]; then
         command_result+=$'\n'"- 별도 DNS 설정 확인이 필요한 실행 파일: ${other_dns}"
@@ -651,9 +694,7 @@ audit_unix_bind_policy() {
     if [[ "$named_state" == unknown || ( "$named_state" == unseen && -z "${CIIP_BIND_CONFIG:-}" ) ]]; then
         inspection_summary="named 실행 범위를 확인하지 못했습니다. 수집한 BIND 설정은 참고이며 다른 DNS 서비스와 실제 적용 범위를 확인하세요."
     elif [[ "$named_state" == stopped && -z "${CIIP_BIND_CONFIG:-}" ]]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="프로세스 목록에서 식별 대상 DNS 실행 파일이 확인되지 않습니다(남은 설정은 참고)."
+        inspection_summary="프로세스 목록에 named가 없습니다. 남은 설정은 참고이며 DNS 서비스의 중지 여부를 확인하세요."
     elif (( broad > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -673,7 +714,7 @@ audit_unix_bind_policy() {
 
 audit_unix_ftp_banner() {
     local platform="$1" etc="$2" catalog="${3-}" file result kind path
-    local inline files usable standard disabled custom uncertain terse host version
+    local rows inline files usable standard disabled custom uncertain terse host version
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 중인 FTP 서비스의 최초 접속 응답에서 제품명·버전·시스템 정보가 노출되는지 확인하세요."
@@ -685,26 +726,38 @@ audit_unix_ftp_banner() {
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             /^[[:space:]]*#/ { next }
-            /^[[:space:]]*ftpd_banner[[:space:]]*=[[:space:]]*[^[:space:]]/ { print "inline" }
+            /^[[:space:]]*ftpd_banner[[:space:]]*=[[:space:]]*[^[:space:]]/ {
+                sub(/^[^=]*=[[:space:]]*/, "")
+                print "inline " NR "행 ftpd_banner=" $0
+            }
             /^[[:space:]]*banner_file[[:space:]]*=[[:space:]]*[^[:space:]]/ {
                 sub(/^[^=]*=[[:space:]]*/, "")
                 sub(/[[:space:]]+$/, "")
                 print "file " $0
             }
         ' "$file" 2>/dev/null); then
-            inline=0 files=0 usable=0
+            inline=0 files=0 usable=0 rows=""
             while IFS=' ' read -r kind path; do
                 case "$kind" in
-                    inline) inline=$((inline + 1)) ;;
+                    inline)
+                        inline=$((inline + 1))
+                        ciip_display_name path "$path"
+                        rows+="  - $path"$'\n'
+                        ;;
                     file)
                         files=$((files + 1))
                         if [[ "$path" == /* && -f "$path" && -r "$path" && -s "$path" ]]; then
                             usable=$((usable + 1))
+                            kind="읽을 수 있음"
+                        else
+                            kind="읽을 수 없거나 빈 파일"
                         fi
+                        ciip_display_name path "$path"
+                        rows+="  - banner_file=$path ($kind)"$'\n'
                         ;;
                 esac
             done <<< "$result"
-            command_result+="- vsftpd ($file): 직접 배너 ${inline}건, 배너 파일 지정 ${files}건, 읽을 수 있는 파일 ${usable}건"$'\n'
+            command_result+="- vsftpd ($file): 직접 배너 ${inline}건, 배너 파일 지정 ${files}건, 읽을 수 있는 파일 ${usable}건"$'\n'"$rows"
         else
             command_result+="- vsftpd ($file): 설정 조회 불가"$'\n'
         fi
@@ -719,11 +772,20 @@ audit_unix_ftp_banner() {
                 else if (mode == "on" && ($3 == "" || $3 ~ /^#/)) standard++
                 else if (mode == "on") custom++
                 else unknown++
+                sub(/^[[:space:]]+/, "")
+                rows=rows "\n" NR "행 " $0
             }
-            END { print standard+0, disabled+0, custom+0, unknown+0 }
+            END { print standard+0, disabled+0, custom+0, (unknown+0) rows }
         ' "$file" 2>/dev/null); then
-            read -r standard disabled custom uncertain <<< "$result"
-            command_result+="- ProFTPD ServerIdent ($file): 기본 On ${standard}건, Off ${disabled}건, 사용자 지정 On ${custom}건, 추가 확인 ${uncertain}건"$'\n'
+            read -r standard disabled custom uncertain <<< "${result%%$'\n'*}"
+            rows=""
+            if [[ "$result" == *$'\n'* ]]; then
+                while IFS= read -r path; do
+                    ciip_display_name path "$path"
+                    rows+="  - $path"$'\n'
+                done <<< "${result#*$'\n'}"
+            fi
+            command_result+="- ProFTPD ServerIdent ($file): 기본 On ${standard}건, Off ${disabled}건, 사용자 지정 On ${custom}건, 추가 확인 ${uncertain}건"$'\n'"$rows"
         else
             command_result+="- ProFTPD ($file): 설정 조회 불가"$'\n'
         fi
@@ -736,15 +798,15 @@ audit_unix_ftp_banner() {
                 tolower($0) ~ /^[[:space:]]*herald[[:space:]]*:/ { count++ }
                 END { print count+0 }
             ' "$file" 2>/dev/null); then
-                command_result+="- AIX herald 선언: ${result}건"$'\n'
+                command_result+="- AIX herald 선언 ($file): ${result}건"$'\n'
             fi
             if [[ -f "$catalog" ]] && result=$(command_exec LC_ALL=C dspcat -g "$catalog" 2>/dev/null | awk '
                 index($0, "FTP server (%s) ready.") { count++ }
                 END { print count+0 }
             '); then
-                command_result+="- AIX FTP 카탈로그 기본 템플릿: ${result}건"$'\n'
+                command_result+="- AIX FTP 카탈로그 기본 템플릿 ($catalog): ${result}건"$'\n'
             else
-                command_result+="- AIX FTP 카탈로그: 조회 불가"$'\n'
+                command_result+="- AIX FTP 카탈로그 (${catalog}): 조회 불가"$'\n'
             fi
             ;;
         HP-UX|Solaris)
@@ -768,7 +830,7 @@ audit_unix_ftp_banner() {
                    /^[[:space:]]*BANNER[[:space:]]*=/ { count++ }
                    END { print count+0 }
                ' "$etc/default/ftpd" 2>/dev/null); then
-                command_result+="- Solaris BANNER 선언: ${result}건"$'\n'
+                command_result+="- Solaris BANNER 선언 ($etc/default/ftpd): ${result}건"$'\n'
             fi
             ;;
     esac
@@ -803,11 +865,17 @@ read_unix_vsftpd_userlist() {
     ' "$1" 2>/dev/null
 }
 
+# 셋째 인자가 lines면 집계 앞에 행 번호와 지시자 이름만 한 줄씩 출력한다.
 query_snmp_access_counts() {
-    command_exec LC_ALL=C awk -v scope="${2:-versions}" '
+    command_exec LC_ALL=C awk -v scope="${2:-versions}" -v lines="${3-}" '
         /^[[:space:]]*#/ { next }
         {
             directive=tolower($1)
+            if (lines == "lines") {
+                if (directive ~ /^((ro|rw)(community6?|user)|com2sec6?|group|view|(auth)?access|agentaddress|include(file|dir|search)?)$/)
+                    print NR, directive
+                else if (directive ~ /^(read|write)-community$/) print NR, directive, "형식 확인 필요"
+            }
             if (scope == "acl") {
                 if (directive == "view") views++
                 if (directive == "access" || directive == "authaccess") access++
@@ -856,29 +924,47 @@ query_snmp_access_counts() {
 # 점검 대상 서비스의 상태: running(실행·온디맨드 등록), stopped, unknown.
 read_unix_service_state() {
     local platform="$1" kind="$2" etc="$3"
-    local daemons names fmri result processes="" file
-    local running=0 unknown=0 smf=false inetd=0 active xinetd
+    local daemons names fmri tcp="" udp="" result processes="" file protocol
+    local running=0 unknown=0 smf=false inetd=0 init=0 active xinetd details="" missing="" loopback=""
     case "$kind" in
         nfs)
             daemons='nfsd|rpc[.]nfsd|mountd|rpc[.]mountd|ganesha[.]nfsd|unfsd'
             names='nfsd|mountd|rpc[.]mountd'
             fmri='network/nfs/server'
+            tcp='2049' udp='2049'
             ;;
         ftp)
             daemons='(in[.])?(ftpd|vsftpd|proftpd|pure-ftpd|wu-ftpd)'
             names='ftp'
             fmri='network/(ftp|vsftpd|proftpd|pure-ftpd|wu-ftpd)'
+            tcp='21|990'
             ;;
         snmp)
             daemons='snmpd|snmptrapd|snmpdx|snmpdm|snmpdv1|snmpdv3(e|ne)?|snmpd64|aixmibd'
             names='snmp|snmpd'
             fmri='(application/management|network)/(sma|net-snmp|snmp|snmpd|snmpdx|snmptrapd)'
+            tcp='161' udp='161'
             ;;
         smtp)
             # master는 Postfix, smtpd는 Postfix·OpenSMTPD 프로세스다.
             daemons='sendmail|sendmail-mta|master|exim([0-9.-]*)|smtpd|qmail-send|qmail-smtpd'
             names='smtp|smtps|submission'
             fmri='network/(smtp|sendmail|postfix|exim|opensmtpd|qmail)'
+            tcp='25|465|587'
+            ;;
+        dns)
+            daemons='(in[.])?named([-_0-9].*)?|pdns_server.*|pdns_recursor|nsd|knotd|unbound|dnsmasq|coredns'
+            names='domain'
+            fmri='network/dns/server'
+            tcp='53' udp='53'
+            loopback=skip
+            ;;
+        samba)
+            # cifsServer는 AIX Fast Connect 프로세스다.
+            daemons='smbd|nmbd|samba|cifsServer'
+            names='netbios-ssn|netbios-ns|microsoft-ds'
+            fmri='network/(samba|smb/server)'
+            tcp='139|445'
             ;;
     esac
     service_query=""
@@ -892,19 +978,30 @@ read_unix_service_state() {
                sub(/^.*\//, "")
            }
            NF { seen++ }
-           $0 ~ ("^(" daemons ")$") { active++ }
+           # BIND 설정 확인 도구는 서버가 아니다.
+           /^named-(checkconf|checkzone|compilezone|rrchecker|journalprint)$/ { next }
+           $0 == "init" { init=1 }
+           $0 ~ ("^(" daemons ")$") { active++; if (!shown[$0]++) list=list "\n  - 실행 중인 프로세스: " $0 }
            $0 == "xinetd" { xinetd++ }
            $0 == "inetd" { inetd++ }
-           END { if (!seen) exit 1; printf "%d %d %d", active, xinetd, inetd }
+           END { if (!seen) exit 1; printf "%d %d %d %d%s", active, xinetd, inetd, init, list }
        ' <<< "$processes"); then
-        read -r active xinetd inetd <<< "$result"
+        read -r active xinetd inetd init <<< "${result%%$'\n'*}"
+        [[ "$result" != *$'\n'* ]] || details+=$'\n'"${result#*$'\n'}"
         running=$((running + active))
+        # 일반 계정에 init이 보이지 않으면 다른 계정의 프로세스가 숨겨진 것이다.
+        if (( EUID != 0 && init == 0 )); then
+            unknown=$((unknown + 1))
+            missing+=", 다른 계정의 프로세스"
+        fi
         # xinetd가 실행 중이면 그 설정 범위를 여기서 확정하지 않는다.
         if (( xinetd > 0 )); then
             unknown=$((unknown + 1))
+            missing+=", 실행 중인 xinetd의 설정"
         fi
     else
         unknown=$((unknown + 1))
+        missing+=", 프로세스 목록"
     fi
 
     case "$platform" in
@@ -914,13 +1011,18 @@ read_unix_service_state() {
                 $1 ~ ("^(" daemons ")$") {
                     if ($NF == "active") active++
                     else if ($NF != "inoperative") unknown++
+                    if ($NF != "inoperative") list=list "\n  - SRC: " $1 " (" $NF ")"
                 }
-                END { if (!seen) exit 1; printf "%d %d", active, unknown }
+                END { if (!seen) exit 1; printf "%d %d%s", active, unknown, list }
             '); then
-                running=$((running + ${result% *}))
-                unknown=$((unknown + ${result#* }))
+                read -r active xinetd <<< "${result%%$'\n'*}"
+                running=$((running + active))
+                unknown=$((unknown + xinetd))
+                (( xinetd == 0 )) || missing+=", SRC 상태"
+                [[ "$result" != *$'\n'* ]] || details+=$'\n'"${result#*$'\n'}"
             else
                 unknown=$((unknown + 1))
+                missing+=", SRC 목록"
             fi
             ;;
         Solaris)
@@ -930,24 +1032,29 @@ read_unix_service_state() {
                     $2 ~ ("^svc:/(" fmri ")(/(tcp|udp)6?)?(:|$)") {
                         if ($1 == "online" || $1 == "degraded") active++
                         else if ($1 != "disabled") unknown++
+                        if ($1 != "disabled") list=list "\n  - SMF: " $2 " (" $1 ")"
                     }
-                    END { if (!seen) exit 1; printf "%d %d", active, unknown }
+                    END { if (!seen) exit 1; printf "%d %d%s", active, unknown, list }
                 '); then
                     smf=true
-                    running=$((running + ${result% *}))
-                    unknown=$((unknown + ${result#* }))
+                    read -r active xinetd <<< "${result%%$'\n'*}"
+                    running=$((running + active))
+                    unknown=$((unknown + xinetd))
+                    (( xinetd == 0 )) || missing+=", SMF 상태"
+                    [[ "$result" != *$'\n'* ]] || details+=$'\n'"${result#*$'\n'}"
                 else
                     unknown=$((unknown + 1))
+                    missing+=", SMF 목록"
                 fi
             else
                 case "$(command_exec uname -s 2>/dev/null):$(command_exec uname -r 2>/dev/null)" in
                     SunOS:5.[0-9]) ;;
-                    *) unknown=$((unknown + 1)) ;;
+                    *) unknown=$((unknown + 1)); missing+=", SMF 목록" ;;
                 esac
             fi
             ;;
         HP-UX) ;;
-        *) unknown=$((unknown + 1)) ;;
+        *) unknown=$((unknown + 1)); missing+=", 플랫폼" ;;
     esac
 
     # inetd가 실행 중일 때만 그 설정 행이 서비스를 제공한다. SMF 환경의 inetd는 inetd.conf를 쓰지 않는다.
@@ -964,14 +1071,30 @@ read_unix_service_state() {
                 sub(/^.*\//, "", program)
                 if (program ~ ("^(" daemons ")$")) found=1
             }
-            if (found) count++
+            if (found) { count++; list=list "\n  - inetd.conf:" NR "행: " $1 }
         }
-        END { print count+0 }
+        END { printf "%d%s", count, list }
     ' "$file" 2>/dev/null); then
-        running=$((running + result))
+        running=$((running + ${result%%$'\n'*}))
+        [[ "$result" != *$'\n'* ]] || details+=$'\n'"${result#*$'\n'}"
     else
         unknown=$((unknown + 1))
+        missing+=", inetd.conf"
     fi
+
+    # 이름을 모르는 프로그램이 기본 포트에서 수신하면 중지로 보지 않는다.
+    for protocol in TCP UDP; do
+        file="$tcp"; [[ "$protocol" == TCP ]] || file="$udp"
+        [[ -n "$file" ]] || continue
+        if result=$(count_unix_service_ports "$protocol" "$file" "$loopback"); then
+            (( result > 0 )) || continue
+            details+=$'\n'"  - 수신 포트: $protocol ${file//|/·} ${result}건"
+            (( running > 0 )) || { unknown=$((unknown + 1)); missing+=", $protocol ${file//|/·} 포트를 연 프로그램"; }
+        else
+            unknown=$((unknown + 1))
+            missing+=", $protocol 수신 포트"
+        fi
+    done
 
     service_state=unknown
     if (( running > 0 )); then
@@ -984,7 +1107,8 @@ read_unix_service_state() {
         stopped) service_evidence="중지" ;;
         unknown) service_evidence="확인 불가" ;;
     esac
-    service_evidence="- 서비스 상태: ${kind} ${service_evidence} (실행·온디맨드 근거 ${running}건, 조회 불가 ${unknown}건)"
+    service_evidence="- 서비스 상태: ${kind} ${service_evidence} (실행·온디맨드 근거 ${running}건, 조회 불가 ${unknown}건)${details}"
+    [[ -z "$missing" ]] || service_evidence+=$'\n'"  - 확인하지 못한 것: ${missing#, }"
 }
 
 # 중지가 확인되면 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.
@@ -1001,6 +1125,145 @@ apply_unix_service_state() {
         status="수동진단"
         inspection_summary="${label} 서비스의 실행 상태를 확정할 수 없습니다. 서비스 상태와 설정 점검 결과를 확인하세요."
     fi
+}
+
+# U-50·U-51: DNS가 중지되면 영역 전송과 동적 업데이트가 동작하지 않으므로 양호다.
+apply_unix_dns_state() {
+    command_result+=$'\n'"${service_evidence}"
+    # 점검자가 설정 경로를 지정했거나 일반 계정이면 중지로 판정하지 않는다.
+    if [[ "$service_state" == stopped && -z "${CIIP_BIND_CONFIG:-}" ]] && (( EUID == 0 )); then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="DNS 서비스가 실행 중이 아니어서 $1 동작하지 않습니다(남은 설정은 참고)."
+    fi
+}
+
+# 실행 중인 메일 제품을 mail_products에, 기본 설정 사용 여부를 mail_config에 적는다.
+# 확인하지 못한 제품은 Other, 기본 설정을 확인하지 못하면 mail_config는 unknown이다.
+read_unix_mail_product() {
+    local etc="$1" rows pid name args process_args="" postfix="" sendmail=" " other="" exim="" file line process
+    mail_products="" mail_config=unknown
+    rows=$(command_exec LC_ALL=C UNIX95=1 ps -e -o pid= -o comm= 2>/dev/null | awk '
+        NF < 2 || $1 !~ /^[0-9]+$/ { next }
+        {
+            name=$2; sub(/:$/, "", name); sub(/^.*\//, "", name)
+            if (name ~ /^(master|sendmail|sendmail-mta|smtpd|exim[0-9.-]*|qmail-send|qmail-smtpd)$/) print $1, name
+        }
+    ') || return 0
+    # 다른 프로세스의 인수는 기록하지 않는다.
+    line=""
+    while read -r pid name; do
+        case "$name" in master|sendmail*) line+="${line:+|}$pid" ;; esac
+    done <<< "$rows"
+    if [[ -n "$line" ]]; then
+        line="\$1 ~ /^($line)\$/"
+        process_args=$(command_pipeline "LC_ALL=C UNIX95=1 ps -e -o pid= -o args= | awk $(command_quote "$line")" unix_process_rows "$line") || process_args=""
+    fi
+    while read -r pid name; do
+        case "$name" in
+            "") ;;
+            master)
+                args=$(unix_process_arguments "$pid" "$process_args")
+                if [[ "$args" =~ ^/[^\ ]*postfix/(sbin/)?master(\ -[ws])*\ *$ && -z "$postfix" ]]; then
+                    postfix=standard
+                else
+                    postfix=unknown
+                fi
+                ;;
+            sendmail*) sendmail+="$pid " ;;
+            exim*) exim=1 ;;
+            smtpd) other+=smtpd ;;
+            *) other+=qmail ;;
+        esac
+    done <<< "$rows"
+    # Postfix는 접속마다 smtpd를 만든다.
+    [[ -z "$postfix" ]] || other="${other//smtpd/}"
+    [[ -z "$postfix" ]] || mail_products+=" Postfix"
+    [[ "$sendmail" == " " ]] || mail_products+=" Sendmail"
+    [[ -z "$exim" ]] || mail_products+=" Exim"
+    [[ -z "$other" ]] || mail_products+=" Other"
+    mail_products="${mail_products# }"
+    [[ -n "$mail_products" ]] || return 0
+    service_evidence+=$'\n'"  - 실행 중인 메일 제품: ${mail_products// /, }"
+
+    if [[ "$mail_products" == Postfix && "$postfix" == standard ]]; then
+        line=$(command_exec LC_ALL=C postconf -h config_directory 2>/dev/null) &&
+            args=$(command_exec LC_ALL=C postconf -d -h config_directory 2>/dev/null) &&
+            file=$(command_exec LC_ALL=C postconf -h multi_instance_directories 2>/dev/null) || return 0
+        [[ "$line" == /* && "$line" == "$args" && -z "$file" && -r "$line/main.cf" && -r "$line/master.cf" ]] && mail_config=standard
+    elif [[ "$mail_products" == Sendmail ]]; then
+        # 제목을 바꾼 Sendmail의 기동 인수는 PID 파일 둘째 줄에 있다.
+        for file in "$etc/mail/sendmail.pid" /var/run/sendmail.pid /system/volatile/sendmail.pid; do
+            [[ -f "$file" && -r "$file" ]] || continue
+            { IFS= read -r pid; IFS= read -r line; } < "$file" || :
+            command_read "$file"
+            [[ "$pid" =~ ^[0-9]+$ && "$sendmail" == *" $pid "* ]] || continue
+            # -bl(로컬 전용)과 -C는 다른 설정 파일을 쓴다.
+            [[ " $line " =~ ^\ (/usr/(sbin|lib)/)?sendmail(\ (-b[dD]|-q[0-9]+[smhdw]?|-L\ [A-Za-z0-9_-]+))+\ +$ &&
+               " $line " =~ \ -b[dD]\  ]] || return 0
+            [[ -r "$etc/mail/sendmail.cf" && -f "$etc/mail/sendmail.cf" ]] || return 0
+            [[ ! -e "$etc/sendmail.cf" || "$etc/sendmail.cf" -ef "$etc/mail/sendmail.cf" ]] || return 0
+            # 다른 설정으로 접속을 받는 Sendmail이 함께 실행 중이면 이 설정만으로 판정하지 않는다.
+            line=$(unix_process_arguments "$pid" "$process_args")
+            for process in $sendmail; do
+                [[ "$process" != "$pid" ]] || continue
+                args=$(unix_process_arguments "$process" "$process_args")
+                [[ -n "$args" ]] || return 0
+                case "$args" in
+                    sendmail:*ing\ connections*) return 0 ;;
+                    sendmail:*) ;;
+                    # 접속마다 만든 자식은 주 프로세스와 인수가 같다.
+                    "$line") ;;
+                    *\ -b[dDsl]*|*\ -C*) return 0 ;;
+                esac
+            done
+            mail_config=standard
+            return 0
+        done
+    fi
+}
+
+# 실행 중인 제품을 모두 알 때, 그 가운데 없는 제품이면 0을 돌려준다.
+unix_process_rows() (
+    set -o pipefail
+    LC_ALL=C UNIX95=1 ps -e -o pid= -o args= 2>/dev/null | awk "$1"
+)
+
+# ps -o pid= -o args= 출력에서 한 프로세스의 인수를 찾는다.
+unix_process_arguments() {
+    awk -v pid="$1" '$1 == pid { sub(/^[[:space:]]*[0-9]+[[:space:]]+/, ""); print; exit }' <<< "$2"
+}
+
+unix_mail_product_idle() {
+    [[ -n "$mail_products" && " $mail_products " != *" Other "* && " $mail_products " != *" $1 "* ]]
+}
+
+# U-48: 기본 설정을 쓰는 제품 하나만 실행 중일 때 EXPN·VRFY 제한을 판정한다.
+judge_unix_smtp_commands() {
+    local etc="$1" setting="" overrides
+    [[ "$service_state" == running && "$mail_config" == standard ]] || return 0
+    if [[ "$mail_products" == Postfix ]]; then
+        # Postfix는 EXPN을 제공하지 않는다.
+        overrides=$(command_postconf_overrides vrfy 2>/dev/null) && [[ -z "$overrides" ]] || return 0
+        setting=$(command_exec LC_ALL=C postconf -h disable_vrfy_command 2>/dev/null) || return 0
+    else
+        case "$(read_sendmail_privacy_policy "$etc/mail/sendmail.cf" smtp)" in
+            "noexpn=1, novrfy=1") setting=yes ;;
+            noexpn=*) setting=no ;;
+        esac
+    fi
+    case "$setting" in
+        yes)
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="실행 중인 ${mail_products}에서 EXPN과 VRFY 명령이 제한되어 있습니다."
+            ;;
+        no)
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="실행 중인 ${mail_products}에서 EXPN 또는 VRFY 명령이 제한되어 있지 않습니다."
+            ;;
+    esac
 }
 
 # 마운트 목록에서 네트워크 파일시스템과 지정 경로 아래의 로컬 마운트를 읽는다. 조회 실패는 1.
@@ -1055,4 +1318,64 @@ unix_network_mount_gate() {
         status="수동진단"
         inspection_summary="$note"
     fi
+}
+
+# U-12: 전역 값이 기준에 맞을 때 개인 시작 파일의 재지정을 찾는다. 파일은 실행하지 않는다.
+audit_unix_personal_timeouts() {
+    local accounts name home shell file files word rows row display seen=$'\n' found="" unread=""
+    if ! accounts=$(command_exec awk -F: '
+        NF == 7 && $1 !~ /^[+#-]/ && $6 ~ /^\// && $7 !~ /\/(false|nologin|sync|shutdown|halt)$/ { print $1 ":" $6 ":" $7 }
+    ' "$1" 2>/dev/null) || [[ -z "$accounts" ]]; then
+        unread=$'\n  - 로컬 계정 목록'
+    fi
+    while IFS=: read -r name home shell; do
+        [[ -n "$name" ]] || continue
+        case "$shell" in
+            */csh|*/tcsh) files=".cshrc .tcshrc .login"; word=autologout ;;
+            *) files=".profile .bash_profile .bash_login .bashrc .kshrc"; word=TMOUT ;;
+        esac
+        [[ "$seen" != *$'\n'"$word $home"$'\n'* ]] || continue
+        seen+="$word $home"$'\n'
+        for file in $files; do
+            file="${home%/}/$file"
+            ciip_display_name display "$name ($file"
+            if unix_path_blocked "$file"; then
+                unread+=$'\n'"  - $display 접근 불가)"
+                break
+            fi
+            [[ -e "$file" || -L "$file" ]] || continue
+            if [[ ! -f "$file" ]] || ! rows=$(command_exec LC_ALL=C awk -v word="$word" '
+                { sub(/^[ \t]*#.*/, ""); sub(/[ \t]#.*/, "") }
+                # 값을 바꾸는 구문만 적고 같은 줄의 다른 구문은 적지 않는다.
+                {
+                    count=split($0, part, /[;&|]+/)
+                    for (i=1; i<=count; i++) {
+                        text=" " part[i] " "
+                        if ((word == "TMOUT" && text ~ /[^A-Za-z0-9_$]TMOUT=/) ||
+                            text ~ ("[^A-Za-z0-9_](un)?set[ \t](.*[ \t])?" word "[^A-Za-z0-9_]")) {
+                            sub(/^[ \t]+/, "", text); sub(/[ \t]+$/, "", text)
+                            print NR "행: " text
+                        }
+                    }
+                }
+            ' "$file" 2>/dev/null); then
+                unread+=$'\n'"  - $display 읽기 실패)"
+                continue
+            fi
+            [[ -n "$rows" ]] || continue
+            while IFS= read -r row; do
+                ciip_display_name row "$row"
+                found+=$'\n'"  - $display $row)"
+            done <<< "$rows"
+        done
+    done <<< "$accounts"
+    [[ -z "$found" ]] || command_result+=$'\n'"- 개인 시작 파일에서 다시 지정:$found"
+    [[ -z "$unread" ]] || command_result+=$'\n'"- 확인하지 못한 개인 시작 파일:$unread"
+    if [[ -z "$found$unread" ]]; then
+        command_result+=$'\n- 개인 시작 파일의 재지정: 없음 (로컬 계정)'
+        return 0
+    fi
+    diagnosis_result="MANUAL"
+    status="수동진단"
+    inspection_summary="전역 설정은 기준에 맞지만 개인 시작 파일에서 다시 지정했거나 확인하지 못한 계정이 있습니다. 표시된 계정의 실제 적용 값을 확인하세요."
 }

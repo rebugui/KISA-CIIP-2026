@@ -44,12 +44,23 @@ audit_unix_startup_permissions() {
     (( ${#roots[@]} > 0 )) && [[ -x "$BASH" ]] || return 0
 
     counts="$(command_exec find "${roots[@]}" -xdev \( -type f -o -type d -o -type l \) \
-        \( -exec "$BASH" -c '
+        \( -exec "$BASH" -c "$(declare -f ciip_display_name)"'
+            detail() {
+                local display link target=""
+                ciip_display_name display "${entry/\/.\///}"
+                if [[ -L "$entry" ]] && link=$(LC_ALL=C ls -ldn "$entry" 2>/dev/null) &&
+                   [[ "$link" == *"$entry -> "* ]]; then
+                    ciip_display_name target "${link#*"$entry -> "}"
+                    target=" (링크 대상 $target)"
+                fi
+                printf -- "- %s: %s%s, %s\n" "$1" "$display" "$target" "$2"
+            }
             ls_flags=$1
             shift
             for entry do
                 if ! metadata="$(LC_ALL=C ls "$ls_flags" "$entry" 2>/dev/null)"; then
                     printf "unknown\n"
+                    detail "확인 필요" "소유자·권한 조회 불가"
                     continue
                 fi
                 read -r mode _ uid _ <<< "$metadata"
@@ -58,6 +69,7 @@ audit_unix_startup_permissions() {
                 fi
                 if [[ ! "$mode" =~ ^[-d][rwxstST-]{9}[^[:space:]]*$ || ! "$uid" =~ ^[0-9]+$ ]]; then
                     printf "unknown\n"
+                    detail "확인 필요" "소유자 UID ${uid:-알 수 없음}, 권한 ${mode:-알 수 없음}"
                     continue
                 fi
                 # 판단기준은 시작 스크립트 파일만 다룬다. 디렉터리 상태는 참고로만 센다.
@@ -70,18 +82,26 @@ audit_unix_startup_permissions() {
                 fi
                 if [[ "$uid" != 0 || "${mode:8:1}" == w ]]; then
                     printf "violation\n"
+                    detail "기준 미충족" "소유자 UID $uid, 권한 $mode"
                 elif [[ "${mode:5:1}" == w || "${#mode}" -gt 10 || ( -L "$entry" && -d "$entry" ) ]]; then
                     printf "unknown\n"
+                    detail "확인 필요" "소유자 UID $uid, 권한 $mode"
                 fi
             done
         ' ciip-startup "$ls_flags" {} "$exec_end" -o -exec /usr/bin/printf 'unknown\n' \; \) 2>/dev/null |
         awk '
+            /^- / { print; next }
             /^file$/ { files++ }
             /^violation$/ { violations++ }
             /^unknown$/ { unknown++ }
             /^dirnote$/ { dirnotes++ }
             END { printf "%d:%d:%d:%d", files, violations, unknown, dirnotes }
         ')" || complete=false
+    local details=""
+    if [[ "$counts" == *$'\n'* ]]; then
+        details=$'\n'"${counts%$'\n'*}"
+        counts=${counts##*$'\n'}
+    fi
     if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local files="${BASH_REMATCH[1]}" violations="${BASH_REMATCH[2]}" unknown="${BASH_REMATCH[3]}"
         command_result="- 시작 파일: ${files}개"
@@ -93,6 +113,7 @@ audit_unix_startup_permissions() {
         else
             command_result+=$'\n- 검색 상태: 미완료'
         fi
+        command_result+="$details"
         if (( violations > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"

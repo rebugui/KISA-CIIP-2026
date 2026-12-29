@@ -21,6 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
+source "${SCRIPT_DIR}/lib/postfix_relay.sh" || exit 1
 
 audit_unix_mail_relay() {
     local etc="$1" setting result deny early file maps rules exim_command
@@ -79,10 +80,10 @@ audit_unix_mail_relay() {
         ' "$file" 2>/dev/null) && [[ "$result" =~ $counts ]]; then
             maps="${BASH_REMATCH[1]}"
             rules="${BASH_REMATCH[2]}"
-            command_result+="- Sendmail 접근 맵 선언: ${maps}건"$'\n'
-            command_result+="- check_rcpt 규칙 집합: ${rules}건"$'\n'
+            command_result+="- $file 접근 맵 선언(Kaccess): ${maps}건"$'\n'
+            command_result+="- $file 규칙 집합(Scheck_rcpt): ${rules}건"$'\n'
         else
-            command_result+=$'- Sendmail 기본 설정: 조회 불가\n'
+            command_result+="- $file: 조회 불가"$'\n'
         fi
     done
 
@@ -112,6 +113,13 @@ diagnose() {
 
     local status inspection_summary command_result
     audit_unix_mail_relay /etc
+    local service_state="" service_evidence="" service_query="" mail_products="" mail_config=""
+    read_unix_service_state AIX smtp /etc
+    read_unix_mail_product /etc
+    if [[ "$service_state" == running && "$mail_products" == Postfix && "$mail_config" == standard ]]; then
+        judge_postfix_relay
+    fi
+    apply_unix_service_state SMTP
 
     save_dual_result \
         "${ITEM_ID}" \

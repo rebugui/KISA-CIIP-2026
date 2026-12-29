@@ -32,15 +32,31 @@ audit_unix_orphan_ownership() {
     command_result="- 소유자 미등록 항목 수: 확인 불가 (검색 또는 집계 실패)"
     local total scan_complete=true
 
-    # Count records without exposing paths or treating newlines in a name as separators.
+    # 경로에 줄바꿈이 있어도 한 줄로 표시한다.
     # A failed per-entry -exec predicate must not lose a match found by -nouser/-nogroup.
     if [[ ! -x /usr/bin/printf || ! -x /bin/sh ]] || ! count="$(command_exec find / "$@" -prune -o \
-        \( -nouser \( -exec /usr/bin/printf 'orphan%.0s\n' {} "$exec_end" \
+        \( -nouser \( -exec "$BASH" -c "$(declare -f ciip_display_name)"'
+                for entry do
+                    printf "orphan\n"
+                    ciip_display_name display "$entry"
+                    if metadata=$(LC_ALL=C ls -ldn "$entry") &&
+                       read -r mode links uid rest <<< "$metadata" && [[ "$uid" =~ ^[0-9]+$ ]]; then
+                        printf -- "- 소유자 미등록: %s, 소유자 UID %s, 권한 %s\n" "$display" "$uid" "$mode"
+                    else
+                        printf -- "- 소유자 미등록: %s, 소유자·권한 조회 불가\n" "$display"
+                    fi
+                done
+            ' ciip-orphan {} "$exec_end" \
              -o -exec /bin/sh -c 'printf "orphan\n"' \; \) \
            -o \( -type f -o -type d \) -nogroup \( -exec /usr/bin/printf 'group%.0s\n' {} "$exec_end" \
              -o -exec /bin/sh -c 'printf "group\n"' \; \) \) 2>/dev/null |
-        awk '/^orphan$/ { count++ } /^group$/ { group++ } END { print count+0, group+0 }')"; then
+        awk '/^- / { print; next } /^orphan$/ { count++ } /^group$/ { group++ } END { print count+0, group+0 }')"; then
         scan_complete=false
+    fi
+    local details=""
+    if [[ "$count" == *$'\n'* ]]; then
+        details=$'\n'"${count%$'\n'*}"
+        count="${count##*$'\n'}"
     fi
     if [[ "$count" =~ ^[[:space:]]*([0-9]+)[[:space:]]+([0-9]+)[[:space:]]*$ ]]; then
         total="${BASH_REMATCH[1]}"
@@ -51,6 +67,7 @@ audit_unix_orphan_ownership() {
         else
             command_result+=$'\n- 로컬 파일 시스템 검색: 미완료 (발견한 항목만 집계)'
         fi
+        command_result+="$details"
         if (( 10#$total > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"

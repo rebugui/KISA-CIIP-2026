@@ -32,20 +32,29 @@ audit_unix_device_inventory() {
 
     [[ -d "$directory" && -x "$BASH" ]] || return 0
     counts="$(command_exec find "$directory" ${UNIX_DEVICE_SUBMOUNTS[@]+"${UNIX_DEVICE_SUBMOUNTS[@]}"} -xdev \( -type b -o -type c -o -type f -o -type l \) \
-        \( -exec "$BASH" -c '
+        \( -exec "$BASH" -c "$(declare -f ciip_display_name)"'
             for entry do
                 if [[ -b "$entry" || -c "$entry" ]]; then
                     printf "device\n"
+                    continue
                 elif [[ -L "$entry" && ! -e "$entry" ]]; then
                     printf "broken\n"
+                    kind="끊어진 링크"
                 elif [[ -L "$entry" && -f "$entry" ]]; then
                     printf "filelink\n"
+                    kind="일반 파일 링크"
                 elif [[ ! -L "$entry" && -f "$entry" ]]; then
                     printf "file\n"
+                    kind="일반 파일"
+                else
+                    continue
                 fi
+                ciip_display_name display "$entry"
+                printf -- "- %s: %s\n" "$kind" "$display"
             done
         ' ciip-device {} "$exec_end" -o -exec /usr/bin/printf 'unknown\n' \; \) </dev/null 2>/dev/null |
         awk '
+            /^- / { print; next }
             /^device$/ { devices++ }
             /^file$/ { files++ }
             /^filelink$/ { filelinks++ }
@@ -53,12 +62,18 @@ audit_unix_device_inventory() {
             /^unknown$/ { unknown++ }
             END { printf "%d:%d:%d:%d:%d", devices, files, filelinks, broken, unknown }
         ')" || complete=false
+    local details=""
+    if [[ "$counts" == *$'\n'* ]]; then
+        details=$'\n'"${counts%$'\n'*}"
+        counts=${counts##*$'\n'}
+    fi
     if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local devices="${BASH_REMATCH[1]}" files="${BASH_REMATCH[2]}" filelinks="${BASH_REMATCH[3]}"
         local broken="${BASH_REMATCH[4]}" unknown="${BASH_REMATCH[5]}"
         local scan="완료"
         [[ "$complete" == true ]] || scan="미완료"
         printf -v command_result -- '- 점검 대상: %s\n- 장치 노드: %s개\n- 일반 파일: %s개\n- 일반 파일 링크: %s개\n- 끊어진 링크: %s개\n- 확인 필요: %s개\n- 검색 상태: %s' "$directory" "$devices" "$files" "$filelinks" "$broken" "$unknown" "$scan"
+        command_result+="$details"
         if [[ "$complete" == true ]] && (( unknown == 0 )); then
             if (( devices > 0 && files == 0 && filelinks == 0 && broken == 0 )); then
                 diagnosis_result="GOOD"
@@ -92,13 +107,28 @@ GUIDELINE_REMEDIATION="major, minor number를 가지지 않는 device 파일 제
 
 diagnose() {
     local status inspection_summary command_result
-    local submounts=()
+    local submounts=() note="" point display
     if unix_read_mounts HP-UX /dev; then
         submounts=(${UNIX_SUBMOUNTS[@]+"${UNIX_SUBMOUNTS[@]}"})
+        for point in ${UNIX_NETWORK_MOUNTS[@]+"${UNIX_NETWORK_MOUNTS[@]}"}; do
+            [[ "$point" == /dev || "$point" == /dev/* || "$point" == / ]] || continue
+            ciip_display_name display "$point"
+            note+="${note:+, }$display"
+        done
+        [[ -z "$note" ]] || note="장치 검색 범위의 네트워크 마운트 확인 필요: $note"
+    else
+        note="마운트 목록을 조회하지 못해 검색 범위를 확정할 수 없습니다."
     fi
     UNIX_DEVICE_SUBMOUNTS=(${submounts[@]+"${submounts[@]}"})
     audit_unix_device_inventory /dev ';'
-    unix_network_mount_gate HP-UX
+    if [[ -n "$note" ]]; then
+        command_result+=$'\n'"- 확인 범위: $note"
+        if [[ "$diagnosis_result" == GOOD ]]; then
+            diagnosis_result=MANUAL
+            status=수동진단
+            inspection_summary="$note"
+        fi
+    fi
 
     save_dual_result \
         "${ITEM_ID}" \

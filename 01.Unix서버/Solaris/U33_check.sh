@@ -43,7 +43,7 @@ diagnose() {
 
 
     local status inspection_summary command_result command_executed
-    audit_local_hidden_files
+    audit_local_hidden_files names
 
     save_dual_result \
         "${ITEM_ID}" \

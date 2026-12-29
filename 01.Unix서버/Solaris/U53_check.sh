@@ -43,6 +43,9 @@ diagnose() {
 
     local status inspection_summary command_result command_executed
     audit_unix_ftp_banner Solaris /etc
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state Solaris ftp /etc
+    apply_unix_service_state FTP
 
     save_dual_result \
         "${ITEM_ID}" \

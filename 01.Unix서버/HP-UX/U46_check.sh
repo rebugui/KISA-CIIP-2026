@@ -23,7 +23,7 @@ command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 audit_unix_mail_queue() {
-    local etc="$1" usr="$2" file metadata mode policy ls_flags
+    local etc="$1" usr="$2" file metadata mode policy ls_flags product
     ls_flags="$(unix_access_ls_flags)"
     local checked=0 violations=0 unknown=0 restricted=0 open=0
     diagnosis_result="MANUAL"
@@ -32,6 +32,10 @@ audit_unix_mail_queue() {
     command_result=""
 
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
+        if unix_mail_product_idle Sendmail; then
+            [[ ! -e "$file" ]] || command_result+="- $file: 실행 중이 아닌 Sendmail의 설정 (참고)"$'\n'
+            continue
+        fi
         if unix_path_blocked "$file"; then
             unknown=$((unknown + 1))
             command_result+="- $file: 접근 거부로 조회 불가"$'\n'
@@ -45,13 +49,13 @@ audit_unix_mail_queue() {
                 *) unknown=$((unknown + 1)) ;;
             esac
             case "$policy" in
-                restricted) command_result+="- Sendmail restrictqrun: 실행 제한"$'\n' ;;
-                open) command_result+="- Sendmail restrictqrun: 제한 없음"$'\n' ;;
-                *) command_result+="- Sendmail restrictqrun: 확인 불가"$'\n' ;;
+                restricted) command_result+="- $file restrictqrun: 실행 제한"$'\n' ;;
+                open) command_result+="- $file restrictqrun: 제한 없음"$'\n' ;;
+                *) command_result+="- $file restrictqrun: 확인 불가"$'\n' ;;
             esac
         else
             unknown=$((unknown + 1))
-            command_result+="- Sendmail 설정: 조회 불가"$'\n'
+            command_result+="- $file: 조회 불가"$'\n'
         fi
     done
     checked=$((checked + restricted + open))
@@ -62,6 +66,12 @@ audit_unix_mail_queue() {
     fi
 
     for file in "$usr/sbin/postsuper" "$usr/local/sbin/postsuper"                 "$usr/sbin/exiqgrep" "$usr/bin/exiqgrep" "$usr/local/sbin/exiqgrep" "$usr/local/bin/exiqgrep"; do
+        product=Exim
+        [[ "${file##*/}" != postsuper ]] || product=Postfix
+        if unix_mail_product_idle "$product"; then
+            [[ ! -e "$file" ]] || command_result+="- $file: 실행 중이 아닌 ${product}의 파일 (참고)"$'\n'
+            continue
+        fi
         if unix_path_blocked "$file"; then
             unknown=$((unknown + 1))
             command_result+="- $file: 접근 거부로 조회 불가"$'\n'
@@ -75,9 +85,10 @@ audit_unix_mail_queue() {
         fi
         mode="${BASH_REMATCH[1]}"
         checked=$((checked + 1))
-        command_result+="- ${file##*/} 권한: ${mode}"$'\n'
+        command_result+="- $file 권한: ${mode}"$'\n'
         if (( (8#$mode & 0001) != 0 )); then
-            if [[ "${file##*/}" == postsuper ]]; then
+            if [[ "$product" == Postfix && ( "$mail_products" != Postfix || "$mail_config" != standard ||
+                  "$(command_exec LC_ALL=C postconf -h command_directory 2>/dev/null)" != "${file%/*}" ) ]]; then
                 unknown=$((unknown + 1))
                 command_result+="- Postfix: 내부 관리자 검사 확인 필요"$'\n'
             else
@@ -93,7 +104,7 @@ audit_unix_mail_queue() {
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
-        inspection_summary="Sendmail 큐 실행 제한 또는 exiqgrep의 기타 사용자 실행 권한이 기준을 충족하지 않습니다."
+        inspection_summary="Sendmail 큐 실행 제한 또는 postsuper·exiqgrep의 기타 사용자 실행 권한이 기준을 충족하지 않습니다."
     elif (( checked > 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
@@ -127,9 +138,10 @@ diagnose() {
 
 
     local status inspection_summary command_result command_executed=""
-    audit_unix_mail_queue /etc /usr
-    local service_state="" service_evidence="" service_query=""
+    local service_state="" service_evidence="" service_query="" mail_products="" mail_config=""
     read_unix_service_state HP-UX smtp /etc
+    read_unix_mail_product /etc
+    audit_unix_mail_queue /etc /usr
     apply_unix_service_state SMTP
 
     save_dual_result \

@@ -25,6 +25,7 @@ source "${SCRIPT_DIR}/lib/account_sources.sh"
 audit_unix_home_existence() {
     local passwd_file="$1" uid_min="$2" platform="${3:-}"
     local user uid home shell probe checked=0 missing=0 unknown=0
+    local details="" name path prior
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="로컬 로그인 계정의 홈 디렉터리를 모두 확인할 수 없습니다."
@@ -46,6 +47,7 @@ audit_unix_home_existence() {
                 if [[ "$home" == /* && -d "$home" ]]; then checked=$((checked + 1)); else unknown=$((unknown + 1)); fi
                 continue
             fi
+            prior=$missing
             if [[ "$home" != /* ]]; then
                 missing=$((missing + 1))
             elif [[ -d "$home" ]]; then
@@ -60,12 +62,18 @@ audit_unix_home_existence() {
                     *) unknown=$((unknown + 1)) ;;
                 esac
             fi
+            if (( missing > prior )); then
+                ciip_display_name name "$user"
+                ciip_display_name path "$home"
+                details+=$'\n'"- 유효한 홈 없음: $name (${path:-경로 미지정})"
+            fi
         done < <(ciip_account_list passwd "$passwd_file" homes)
     else
         unknown=$((unknown + 1))
     fi
 
     printf -v command_result -- '- 로그인 계정 홈 존재: %s건\n- 유효한 디렉터리 없음: %s건\n- 확인 불가: %s건' "$checked" "$missing" "$unknown"
+    command_result+="$details"
     if (( missing > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

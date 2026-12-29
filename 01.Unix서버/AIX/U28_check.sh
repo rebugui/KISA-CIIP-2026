@@ -32,8 +32,36 @@ audit_unix_access_control_evidence() {
 
     for file in "$@"; do
         if [[ -f "$file" ]] &&
-           rules=$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
-            command_result+="- $file: 주석 제외 ${rules}줄"$'\n'
+           rules=$(command_exec awk '
+               {
+                   continued=more
+                   sub(/#.*/, "")
+                   more=($0 ~ /\\[[:space:]]*$/)
+               }
+               /[^[:space:]]/ {
+                   # 서비스와 클라이언트만 표시한다. 대괄호 안의 IPv6 콜론은 구분자가 아니다.
+                   n++
+                   if (continued) {
+                       printf "- %s:%d: 이어진 규칙 (내용 생략)\n", FILENAME, NR
+                       next
+                   }
+                   bracket=fields=0
+                   for (i=1; i<=length($0); i++) {
+                       c=substr($0,i,1)
+                       if (c=="[") bracket=1
+                       if (c=="]") bracket=0
+                       if (c==":" && !bracket && ++fields==2) break
+                   }
+                   line=substr($0,1,i-1)
+                   sub(/[[:space:]]+$/, "", line)
+                   printf "- %s:%d: %s\n", FILENAME, NR, line
+               }
+               END { print n+0 }
+           ' "$file" 2>/dev/null); then
+            command_result+="- $file: 주석 제외 ${rules##*$'\n'}줄"$'\n'
+            if [[ "$rules" == *$'\n'* ]]; then
+                command_result+="${rules%$'\n'*}"$'\n'
+            fi
         elif [[ -e "$file" || -L "$file" ]]; then
             command_result+="- $file: 조회 불가"$'\n'
         else

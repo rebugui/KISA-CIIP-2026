@@ -1,5 +1,5 @@
 #!/bin/bash
-# Linux 점검에서 names를 요청한 경우에만 경로를 함께 수집한다.
+# names를 요청한 경우에만 경로를 함께 수집한다.
 # results.sh가 없으면 기록하지 않는다.
 declare -F command_exec >/dev/null || command_exec() (
     while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do export "$1"; shift; done
@@ -95,10 +95,22 @@ hidden_inventory() {
             pattern="${other//\*/\\*}"; pattern="${pattern//\?/\\?}"; pattern="${pattern//\[/\\[}"
             expression+=(-path "$pattern" -prune -o)
         done
-        if [[ "$os" == Linux && "${2:-}" == names ]]; then
+        if [[ "${2:-}" == names ]]; then
             local display
+            local -a output=(-printf '%y%p\0')
+            # 상용 Unix의 find에는 -printf가 없다.
+            [[ "$os" == Linux ]] || output=(-exec "$BASH" -c '
+                for entry do
+                    if [[ -L "$entry" ]]; then kind=l
+                    elif [[ -d "$entry" ]]; then kind=d
+                    elif [[ -f "$entry" ]]; then kind=f
+                    else exit 1
+                    fi
+                    printf "%s%s\0" "$kind" "$entry"
+                done
+            ' bash {} +)
             if command_exec LC_ALL=C find "${expression[@]}" -name '.*' ! -name . ! -name .. \
-                    \( -type f -o -type d -o -type l \) -printf '%y%p\0' 2>/dev/null |
+                    \( -type f -o -type d -o -type l \) "${output[@]}" 2>/dev/null |
                 while IFS= read -r -d '' entry; do
                     ciip_display_name display "${entry:1}"
                     printf '%s  - %s\n' "${entry:0:1}" "$display"

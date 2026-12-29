@@ -66,9 +66,9 @@ audit_unix_smtp_commands() {
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && result=$(read_sendmail_privacy_policy "$file" smtp) && [[ "$result" != unknown ]]; then
-            command_result+="- Sendmail: ${result}"$'\n'
+            command_result+="- $file PrivacyOptions: ${result}"$'\n'
         else
-            command_result+=$'- Sendmail: 해석 불가\n'
+            command_result+="- $file PrivacyOptions: 해석 불가"$'\n'
         fi
     done
 
@@ -91,6 +91,11 @@ GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 
 diagnose() {
     local status inspection_summary command_result
     audit_unix_smtp_commands /etc
+    local service_state="" service_evidence="" service_query="" mail_products="" mail_config=""
+    read_unix_service_state AIX smtp /etc
+    read_unix_mail_product /etc
+    judge_unix_smtp_commands /etc
+    apply_unix_service_state SMTP
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

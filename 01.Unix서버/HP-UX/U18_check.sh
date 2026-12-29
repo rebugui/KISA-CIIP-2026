@@ -40,7 +40,7 @@ GUIDELINE_REMEDIATION="플랫폼별 패스워드 저장소를 확인하고 소�
 # diagnose의 diagnosis_result·status·inspection_summary·command_result를 갱신한다.
 audit_trusted_store() {
     local base="$1" dir file metadata access links owner rest
-    local checked=0 bad=0 unknown=0 bad_list=""
+    local checked=0 bad=0 unknown=0 bad_list="" display
     local restore
     restore="$(shopt -p nullglob dotglob || true)"
     shopt -s nullglob dotglob
@@ -69,7 +69,8 @@ audit_trusted_store() {
                 checked=$((checked + 1))
                 if [[ "$owner" != 0 || "${access:2:8}" != '--------' ]]; then
                     bad=$((bad + 1))
-                    (( bad > 20 )) || bad_list+=$'\n'"- ${file}: 소유자 UID ${owner}, 권한 ${access}"
+                    ciip_display_name display "$file"
+                    bad_list+=$'\n'"- ${display}: 소유자 UID ${owner}, 권한 ${access}"
                 elif (( ${#access} > 10 )); then
                     unknown=$((unknown + 1))
                 fi

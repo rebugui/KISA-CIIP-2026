@@ -1,6 +1,46 @@
 #!/bin/bash
 # 점검 결과의 JSON·텍스트 출력과 전수 실행 집계
 
+# Solaris 기본 도구는 설치 상태에 따라 다르다. PATH는 바꾸지 않고
+# 이 Bash에서 세 명령만 검증한 실행 파일에 연결한다.
+if [[ "${OSTYPE:-}" == solaris* || "${OSTYPE:-}" == sunos* ]]; then
+    ciip_solaris_tool() {
+        local name="$1" path output required
+        local -a choices
+        choices=("$(type -P "$name" || :)" "/usr/xpg4/bin/$name")
+        case "$name" in
+            awk) required='-F -v -f, 함수와 문자열 처리'
+                 choices+=("$(type -P nawk || :)" /usr/bin/nawk) ;;
+            grep) required='-E -i -q -F -x -c' ;;
+            sed) required='-n, 기본 정규식 캡처와 역참조' ;;
+        esac
+        for path in "${choices[@]}"; do
+            [[ -f "$path" && -x "$path" ]] || continue
+            [[ "$path" == /* ]] || path="$PWD/$path"
+            case "$name" in
+                awk)
+                    output=$(LC_ALL=C "$path" -F: -v key=ok '
+                        function norm(s) { sub(/^ +/, "", s); gsub(/!/, "", s); return tolower(s) }
+                        norm($2) == key && match($1, /^[[:alpha:]]+$/) { print toupper(key) }
+                    ' <<< 'a: OK!!' 2>/dev/null) && [[ "$output" == OK ]] &&
+                        LC_ALL=C "$path" -v key=ok -f /dev/null </dev/null >/dev/null 2>&1 || continue ;;
+                grep)
+                    output=$(LC_ALL=C "$path" -Eiq '^(ok|yes)$' <<< 'OK' 2>/dev/null) && [[ -z "$output" ]] &&
+                        output=$(LC_ALL=C "$path" -qxF -- 'a.b' <<< 'a.b' 2>/dev/null) && [[ -z "$output" ]] &&
+                        output=$(LC_ALL=C "$path" -c '^ok$' <<< $'no\nok' 2>/dev/null) &&
+                        [[ "$output" == 1 ]] || continue ;;
+                sed)
+                    output=$(LC_ALL=C "$path" -n 's/^[[:space:]]*"\([^"]*\)"$/\1/p' <<< $'skip\n "ok"' 2>/dev/null) &&
+                        [[ "$output" == ok ]] || continue ;;
+            esac
+            hash -p "$path" "$name" && return 0
+        done
+        printf '[ERROR] Solaris %s 선택 실패. 필요한 기능(%s)을 지원하는 실행 파일을 확인하세요.\n' "$name" "$required" >&2
+        return 1
+    }
+    ciip_solaris_tool awk && ciip_solaris_tool grep && ciip_solaris_tool sed || exit 1
+fi
+
 if ! declare -F ciip_tmp_init >/dev/null; then
     unset CIIP_TMP_RUN CIIP_TMP_OWNER
     CIIP_SKIP_PREVIEW=0
@@ -1006,8 +1046,8 @@ create_runall_aggregated_results() {
 
     for json_obj in "$@"; do
         # JSON 파싱
-        local item_id=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"item_id":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
-        local final_result=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -nE 's/^[[:space:]]*"final_result":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
+        local item_id=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -n 's/^[[:space:]]*"item_id":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1 || echo "")
+        local final_result=$(printf '%s\n' "$json_obj" 2>/dev/null | sed -n 's/^[[:space:]]*"final_result":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1 || echo "")
 
         results_json_array+=("$json_obj")
 

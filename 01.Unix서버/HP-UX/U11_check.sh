@@ -34,15 +34,23 @@ audit_system_account_shells() {
         $1 ~ /^(daemon|bin|sys|adm|listen|nobody|nobody4|noaccess|diag|operator|games|gopher)$/ {
             checked++
             if ($7 !~ /^\/(bin\/false|usr\/bin\/false|sbin\/nologin|usr\/sbin\/nologin|dev\/null)$/)
-                interactive++
+                detail[++interactive]=$1 ": " ($7 == "" ? "(빈 셸)" : $7)
         }
-        END { printf "%d:%d:%d:%d", records, checked, interactive, invalid }
+        END {
+            printf "%d:%d:%d:%d", records, checked, interactive, invalid
+            for (i=1; i<=interactive; i++) printf "\n%s", detail[i]
+        }
     ' /etc/passwd 2>/dev/null)" &&
-       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+       [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local records="${BASH_REMATCH[1]}" checked="${BASH_REMATCH[2]}"
         local interactive="${BASH_REMATCH[3]}" invalid="${BASH_REMATCH[4]}"
         printf -v command_result -- '- 점검 대상: 시스템 계정 %s개\n- 로그인 차단 셸 미설정: %s개\n- 형식 오류: %s건' "$checked" "$interactive" "$invalid"
         if (( interactive > 0 )); then
+            local detail shown
+            while IFS= read -r detail; do
+                ciip_display_name shown "$detail"
+                command_result+=$'\n'"  - $shown"
+            done <<< "${counts#*$'\n'}"
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="로그인이 불필요한 시스템 계정에 로그인 차단 셸이 설정되지 않았습니다."

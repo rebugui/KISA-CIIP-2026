@@ -20,6 +20,34 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
+
+# rpcinfo 미설치 또는 무응답일 때만 독립적인 중지 근거를 확인한다.
+rpc_stopped() {
+    local daemons="$1" result protocol state
+    (( EUID == 0 )) || return 1
+    [[ "$inet_rpc" == 0 ]] || daemons+="|inetd"
+    if ! result=$(count_unix_daemons "$daemons|rpcbind|portmap|rpc[.].*|nfsd|mountd|lockd|ypbind|ypserv" details); then
+        command_result+=$'\n- RPC 프로세스: 조회 불가'
+        return 1
+    fi
+    command_result+="${result#"${result%%$'\n'*}"}"
+    [[ "$result" == 0 ]] || return 1
+    command_result+=$'\n- 대상 RPC 프로세스: 없음'
+    state=$(command_exec LC_ALL=C lssrc -s portmap 2>/dev/null | awk '
+        $1 == "portmap" { print $NF }
+    ') || state=""
+    command_result+=$'\n'"- SRC portmap: ${state:-조회 불가}"
+    [[ "$state" == inoperative ]] || return 1
+    for protocol in TCP UDP; do
+        if ! result=$(count_unix_service_ports "$protocol" 111); then
+            command_result+=$'\n'"- $protocol 111: 조회 불가"
+            return 1
+        fi
+        command_result+=$'\n'"- $protocol 111: ${result}건"
+        [[ "$result" == 0 ]] || return 1
+    done
+}
 
 
 audit_unix_rpc_evidence() {
@@ -27,14 +55,22 @@ audit_unix_rpc_evidence() {
     local names='(rpc[.-])?(cmsd|ttdbserverd?|sadmind|rusersd?|walld?|rwalld?|sprayd?|rstatd?|nisd|rexd?|pcnfsd|statd|ypupdated|rquotad?|kcms_server|cachefsd)'
     local service_pattern="^${names}$" result file name
     local legacy=0 unknown=0 registered="조회 불가"
+    local details="" display response rc=0 inet_rpc=unknown
     if [[ -e "$inetd" || -L "$inetd" ]]; then
         if [[ -f "$inetd" ]] &&
            result=$(command_exec awk -v pattern="$service_pattern" '
                { name=$1; sub(/\/.*/, "", name) }
-               name ~ pattern { count++ }
-               END { print count+0 }
+               name ~ pattern { count++; list=list "\n- inetd.conf:" NR " " name }
+               $1 !~ /^#/ && tolower($3) ~ /(^|\/)rpc(\/|$)/ { rpc++ }
+               END { printf "%d:%d%s", count, rpc, list }
            ' "$inetd" 2>/dev/null); then
-            legacy=$((legacy + result))
+            legacy="${result%%:*}"
+            inet_rpc="${result%%$'\n'*}"
+            details+="${result#"$inet_rpc"}"
+            inet_rpc="${inet_rpc#*:}"
+            if (( inet_rpc > 0 )); then
+                details+=$'\n'"- inetd.conf RPC 프로토콜: ${inet_rpc}건"
+            fi
         else
             unknown=$((unknown + 1))
         fi
@@ -53,7 +89,11 @@ audit_unix_rpc_evidence() {
                        }
                    ' "$file" 2>/dev/null); then
                     case "$result" in
-                        no) legacy=$((legacy + 1)) ;;
+                        no)
+                            legacy=$((legacy + 1))
+                            ciip_display_name display "$file"
+                            details+=$'\n'"- xinetd: $display (disable = no)"
+                            ;;
                         yes) ;;
                         *) unknown=$((unknown + 1)) ;;
                     esac
@@ -77,42 +117,58 @@ audit_unix_rpc_evidence() {
                 sub(/:.*/, "", name)
                 sub(/^.*\//, "", name)
                 if (name ~ pattern) {
-                    if ($1 == "enabled") count++
+                    if ($1 == "enabled") { count++; list=list "\n- inetadm: " $3 }
                     else if ($1 != "disabled") invalid=1
                 }
             }
-            END { if (!header || invalid) exit 1; print count+0 }
+            END { if (!header || invalid) exit 1; print (count+0) list }
         '); then
-            legacy=$((legacy + result))
+            legacy=$((legacy + ${result%%$'\n'*}))
+            details+="${result#"${result%%$'\n'*}"}"
         else
             unknown=$((unknown + 1))
         fi
     fi
 
-    if result=$(command_exec LC_ALL=C rpcinfo -p </dev/null 2>/dev/null | awk '
+    response=$(command_exec LC_ALL=C rpcinfo -p </dev/null 2>/dev/null) || rc=$?
+    if (( rc == 0 )) && result=$(awk '
         $1 == "program" && $2 == "vers" && $3 == "proto" && $4 == "port" { header=1; next }
         NF == 0 { next }
-        $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^(tcp|udp)6?$/ && $4 ~ /^[0-9]+$/ { seen[$1]=1; next }
+        $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^(tcp|udp)6?$/ && $4 ~ /^[0-9]+$/ {
+            if (!($1 in seen)) ids[++n]=$1
+            seen[$1]=1
+            if ($5 ~ /^[[:alnum:]_.-]+$/) service[$1]=$5
+            next
+        }
         { invalid=1 }
         END {
             if (!header || invalid) exit 1
-            for (id in seen) n++
             print n+0
+            for (i=1; i<=n; i++) {
+                id=ids[i]
+                print "- RPC 프로그램: " id (service[id] == "" ? "" : " " service[id])
+            }
         }
-    '); then
-        registered="$result"
+    ' <<< "$response"); then
+        registered="${result%%$'\n'*}"
+        details+="${result#"$registered"}"
     fi
 
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실제 등록된 RPC 서비스의 업무상 필요 여부를 기관 승인 목록과 대조하세요."
     printf -v command_result -- '- 구형 RPC 활성 설정: %s건\n- 설정 추가 확인: %s건\n- 등록된 RPC 프로그램 종류: %s' "$legacy" "$unknown" "$registered"
+    command_result+="$details"
     if (( legacy > 0 )); then
         inspection_summary="구형 RPC 활성 설정이 발견됐습니다. 실제 기동 상태와 업무상 필요 여부를 확인하세요."
     elif (( unknown == 0 )) && [[ "$registered" == 0 ]]; then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="확인한 설정 및 로컬 RPC 등록 목록에서 활성 서비스를 찾지 못했습니다."
+    elif (( unknown == 0 && (rc == 1 || rc == 127) )) && [[ -z "$response" ]] && rpc_stopped "$names"; then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="활성 RPC 설정이나 대상 프로세스가 없고 TCP·UDP 111 포트 수신도 없습니다."
     fi
 }
 

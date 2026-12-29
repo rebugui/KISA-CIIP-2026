@@ -31,12 +31,20 @@ count_unix_share_settings() {
             sub(/[[:space:]]+#.*/, "")
             line=tolower($0)
         }
-        line !~ /^[#;]/ && line ~ pattern { count++ }
+        /^\[[^]]+\]/ && FILENAME ~ /\/smb[.]conf$/ {
+            section=substr($0,1,index($0,"]"))
+        }
+        line !~ /^[#;]/ && line ~ pattern {
+            count++
+            print "  -", NR "행" (section=="" ? "" : " " section)
+        }
         END { print count+0 }
     ' "$file" 2>/dev/null); then
-        command_result+="- ${label}: ${result}건"$'\n'
+        command_result+="- ${label}: ${result##*$'\n'}건"$'\n'
+        command_result+="  파일 $file"$'\n'
+        if [[ "$result" == *$'\n'* ]]; then command_result+="${result%$'\n'*}"$'\n'; fi
     else
-        command_result+="- ${label}: 조회 불가"$'\n'
+        command_result+="- ${label} ($file): 조회 불가"$'\n'
     fi
 }
 
@@ -56,9 +64,9 @@ audit_unix_share_access() {
     done
     file="$etc/pure-ftpd/conf/NoAnonymous"
     if [[ -e "$file" || -L "$file" ]]; then
-        if [[ -f "$file" ]] && result=$(command_exec awk 'NF { print $0 }' "$file" 2>/dev/null) &&
-           [[ "$result" == 0 || "$result" == 1 ]]; then
-            command_result+="- Pure-FTPd NoAnonymous: ${result}"$'\n'
+        if [[ -f "$file" ]] && result=$(command_exec awk 'NF { print NR ":" ($0 ~ /^[01]$/ ? $0 : "?") }' "$file" 2>/dev/null) &&
+           [[ "$result" =~ ^[0-9]+:[01]$ ]]; then
+            command_result+="- Pure-FTPd NoAnonymous: ${result#*:} ($file ${result%%:*}행)"$'\n'
         else
             command_result+="- Pure-FTPd NoAnonymous: 확인 불가"$'\n'
         fi
@@ -72,26 +80,30 @@ audit_unix_share_access() {
     for file in "$etc/samba/smb.conf" "$etc/smb.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C testparm -s "$file" 2>/dev/null | awk -F= '
-            /^[[:space:]]*\[[^]]+\]/ { sections++ }
+            /^[[:space:]]*\[[^]]+\]/ { sections++; section=substr($0,1,index($0,"]")) }
             {
                 key=tolower($1)
                 val=tolower($2)
                 gsub(/^[[:space:]]+|[[:space:]]+$/, "", key)
                 gsub(/^[[:space:]]+|[[:space:]]+$/, "", val)
                 if ((key == "guest ok" || key == "public") && val ~ /^(yes|true|1)$/) guest++
-                if (key == "guest only" && val ~ /^(yes|true|1)$/) only++
-                if (key == "map to guest" && val != "" && val != "never") mapping++
+                else if (key == "guest only" && val ~ /^(yes|true|1)$/) only++
+                else if (key == "map to guest" && val != "" && val != "never") mapping++
+                else next
+                print "  -", section, key
             }
             END { if (!sections) exit 1; printf "%d %d %d", guest, only, mapping }
         '); then
-            read -r guest only mapping <<< "$result"
+            read -r guest only mapping <<< "${result##*$'\n'}"
+            command_result+="- Samba testparm ($file)"$'\n'
+            if [[ "$result" == *$'\n'* ]]; then command_result+="${result%$'\n'*}"$'\n'; fi
             command_result+="- Samba 게스트 허용: ${guest}건"$'\n'
             command_result+="- 게스트 전용: ${only}건"$'\n'
             command_result+="- 게스트 매핑: ${mapping}건"$'\n'
         else
             command_result+=$'- Samba 설정(testparm): 조회 불가\n'
-            count_unix_share_settings "$file" "Samba 게스트 허용 원문 선언" '^(guest ok|public)[[:space:]]*=[[:space:]]*(yes|true|1)[[:space:]]*$'
         fi
+        count_unix_share_settings "$file" "Samba 게스트 허용 원문 선언" '^(guest ok|public)[[:space:]]*=[[:space:]]*(yes|true|1)[[:space:]]*$'
     done
     if [[ ! -e "$etc/samba/smb.conf" && ! -L "$etc/samba/smb.conf" &&
           ! -e "$etc/smb.conf" && ! -L "$etc/smb.conf" ]]; then
@@ -161,6 +173,18 @@ diagnose() {
 
     local status inspection_summary command_result
     audit_unix_share_access AIX /etc
+    local service_state="" service_evidence="" service_query="" kind all_stopped=true
+    command_result="${command_result%$'\n'}"
+    for kind in ftp samba nfs; do
+        read_unix_service_state AIX "$kind" /etc
+        command_result+=$'\n'"$service_evidence"
+        [[ "$service_state" == stopped ]] || all_stopped=false
+    done
+    if [[ "$all_stopped" == true ]]; then
+        diagnosis_result="N/A"
+        status="N/A"
+        inspection_summary="FTP·Samba·NFS 서비스가 모두 실행 중이 아니고 동작하는 온디맨드 기동 설정도 없어 해당 없음입니다(남은 설정은 참고)."
+    fi
 
     save_dual_result \
         "${ITEM_ID}" \

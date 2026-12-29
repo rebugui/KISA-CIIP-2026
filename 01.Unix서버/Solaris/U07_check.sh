@@ -68,7 +68,7 @@ diagnose() {
             {
                 key="name:" $1
                 total++
-                if (!(key in approved)) excess++
+                if (!(key in approved)) missing[++excess]=$1
                 if ($3+0 >= 100 && $3+0 != 60001 && $3+0 != 60002 && $3+0 != 65534 &&
                     $7 !~ /(^|\/)(nologin|false)$/) {
                     candidates++
@@ -78,6 +78,7 @@ diagnose() {
             END {
                 if (invalid || !total) exit 1
                 print total, candidates+0, matched+0, excess+0, (entries>0 && !policy_invalid)
+                if (entries && !policy_invalid) for (i=1; i<=excess; i++) print missing[i]
             }
         ' /dev/fd/3 /dev/fd/4 /dev/fd/5 3< "$policy_input" 4<<< "$history" 5< "$account_file"); then
         read -r total candidates matched excess valid_policy <<< "$counts"
@@ -90,6 +91,11 @@ diagnose() {
         if (( valid_policy )); then
             evidence+=$'\n'"- 승인 목록에 없는 계정: ${excess}개"
             if (( excess )); then
+                local missing_name shown
+                while IFS= read -r missing_name; do
+                    ciip_display_name shown "$missing_name"
+                    evidence+=$'\n'"  - $shown"
+                done <<< "${counts#*$'\n'}"
                 result="VULNERABLE"
                 status="취약"
                 summary="기관의 승인 목록에 없는 로컬 계정이 있습니다."

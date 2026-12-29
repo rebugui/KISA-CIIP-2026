@@ -32,7 +32,9 @@ read_unix_warning_file() {
         printf '%s' '경고 문구 확인'
     else
         result=$?
-        if (( result == 1 )); then
+        if (( result == 1 )) && [[ -f "$file" && ! -s "$file" ]]; then
+            printf '%s' '없음'
+        elif (( result == 1 )); then
             printf '%s' '경고 문구 확인 필요'
         else
             printf '%s' '조회 불가'
@@ -42,7 +44,7 @@ read_unix_warning_file() {
 
 record_unix_auxiliary_banners() {
     local platform="$1" etc="$2" file result exim catalog=""
-    local ftp_evidence
+    local ftp_evidence label shown
     [[ "$platform" != AIX ]] || catalog=/usr/lib/nls/msg/en_US/ftpd.cat
     ftp_evidence=$(
         audit_unix_ftp_banner "$platform" "$etc" "$catalog"
@@ -52,11 +54,17 @@ record_unix_auxiliary_banners() {
 
     for file in "$etc/default/telnetd" "$etc/security/login.cfg"; do
         [[ -f "$file" ]] || continue
+        label="Telnet BANNER"
+        [[ "$file" != "$etc/security/login.cfg" ]] || label="로그인 herald"
         if result=$(command_exec LC_ALL=C awk '
-            tolower($0) ~ /^[[:space:]]*(banner|herald)[[:space:]]*=/ { count++ }
-            END { print count+0 }
+            tolower($0) ~ /^[[:space:]]*(banner|herald)[[:space:]]*=/ {
+                print NR "행 " ($0 ~ /=[[:space:]]*$/ ? "빈 값" : "값 있음"); count++
+            }
+            END { if (!count) print "선언 없음" }
         ' "$file" 2>/dev/null); then
-            command_result+=$'\n'"- ${file##*/} BANNER·herald 선언: ${result}건"
+            command_result+=$'\n'"- $label ($file): ${result//$'\n'/, }"
+        else
+            command_result+=$'\n'"- $label ($file): 조회 불가"
         fi
     done
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
@@ -65,14 +73,17 @@ record_unix_auxiliary_banners() {
             /^O[[:space:]]+SmtpGreetingMessage[[:space:]]*=/ { count++ }
             END { print count+0 }
         ' "$file" 2>/dev/null); then
-            command_result+=$'\n'"- Sendmail SMTP 인사말 선언: ${result}건"
+            command_result+=$'\n'"- Sendmail SmtpGreetingMessage ($file): ${result}건"
+        else
+            command_result+=$'\n'"- Sendmail SmtpGreetingMessage ($file): 조회 불가"
         fi
     done
     if command -v postconf >/dev/null 2>&1; then
-        if result=$(command_exec LC_ALL=C postconf -h smtpd_banner 2>/dev/null) && [[ -n "$result" ]]; then
-            command_result+=$'\n- Postfix SMTP 인사말: 확인'
+        if result=$(command_exec LC_ALL=C postconf -h smtpd_banner 2>/dev/null); then
+            ciip_display_name shown "$result"
+            command_result+=$'\n'"- Postfix smtpd_banner: ${shown:-빈 값}"
         else
-            command_result+=$'\n- Postfix SMTP 인사말: 미설정 또는 조회 불가'
+            command_result+=$'\n- Postfix smtpd_banner: 조회 불가'
         fi
     else
         command_result+=$'\n- postconf: 명령 없음'
@@ -90,7 +101,9 @@ record_unix_auxiliary_banners() {
             $1 == "include" { includes++ }
             END { printf "%d건, 포함 지시자 %d건", count, includes }
         ' "$file" 2>/dev/null); then
-            command_result+=$'\n'"- BIND version 기본 파일 선언: ${result}"
+            command_result+=$'\n'"- BIND version ($file): ${result}"
+        else
+            command_result+=$'\n'"- BIND version ($file): 조회 불가"
         fi
     done
 }
@@ -98,7 +111,9 @@ record_unix_auxiliary_banners() {
 audit_unix_login_banner() {
     local platform="$1" etc="$2" file checker="" candidate issue motd remote banner result
     local ssh="설정 조회 불가" scoped=0 services=0 unknown=0 herald=0
-    local pattern='warning|unauthori[sz]ed|authorized (users|personnel) only|prohibited|경고|무단|접속.?금지'
+    local pattern='unauthori[sz]ed|authori[sz]ed (users?|personnel|access|use) only|prohibited'
+    pattern+='|(restricted to|only) authori[sz]ed (users?|personnel|persons?|access|use)([[:space:][:punct:]]|$)|무단|(접속|접근)(을|를)?[[:space:]]*금(지|합)'
+    pattern+='|(허가|인가)(된|받은)[[:space:]]*(사용자|관계자)만($|(이)?[[:space:]])|불법.*처벌'
     local daemons='(in[.])?(telnetd|ftpd)|vsftpd|proftpd|pure-ftpd|sendmail|smtpd|exim|exim4|master|named|named[0-9]+|unbound|dnsmasq|knotd|pdns_server'
     diagnosis_result="MANUAL"
     status="수동진단"

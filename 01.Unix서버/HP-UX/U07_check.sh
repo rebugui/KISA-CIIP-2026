@@ -147,17 +147,23 @@ diagnose() {
                 }
                 {
                     total++
-                    if (!(("name:" $1) in approved)) excess++
+                    if (!(("name:" $1) in approved)) missing[++excess]=$1
                 }
                 END {
                     if (invalid || !total) exit 1
                     print total, excess+0, (entries>0 && !policy_invalid)
+                    if (entries && !policy_invalid) for (i=1; i<=excess; i++) print missing[i]
                 }
             ' "$policy_input" /etc/passwd); then
             read -r total excess valid_policy <<< "$counts"
             if (( valid_policy )); then
                 command_result+="${newline}- 승인 목록 대조: 로컬 계정 ${total}개, 미승인 계정 ${excess}개"
                 if (( excess )); then
+                    local missing_name shown
+                    while IFS= read -r missing_name; do
+                        ciip_display_name shown "$missing_name"
+                        command_result+="${newline}  - $shown"
+                    done <<< "${counts#*$'\n'}"
                     diagnosis_result="VULNERABLE"
                     status="취약"
                     inspection_summary="기관의 승인 목록에 없는 로컬 계정이 있습니다."

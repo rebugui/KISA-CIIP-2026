@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 ITEM_ID="U-01"
 ITEM_NAME="root 계정 원격 접속 제한"
@@ -69,18 +70,14 @@ diagnose() {
             seen=true
         done <<< "$names"
     fi
-    if [[ "$seen" != true ]] || ! command_exec netstat -an >/dev/null 2>&1; then
+    local ssh_ports=0 telnet_ports=0
+    if [[ "$seen" != true ]] || ! ssh_ports=$(count_unix_service_ports TCP 22) ||
+       ! telnet_ports=$(count_unix_service_ports TCP 23); then
         probe_failed=true
         unverified="프로세스 또는 포트 조회 실패; "
     fi
     ssh_active=$ssh_process
     telnet_active=$telnet_process
-
-    # 포트 확인 (HP-UX: netstat -an | grep :23)
-    local telnet_port_output=$(command_exec netstat -an 2>/dev/null | grep -E "\.23 " || echo "")
-    if [ -n "$telnet_port_output" ]; then
-        telnet_active=true
-    fi
 
     # ==========================================================================
     # 서비스 미사용 시 양호 판정 (가이드라인: "원격터미널서비스를 사용하지 않거나")
@@ -293,6 +290,14 @@ diagnose() {
     fi
 
     # 결과 저장 (전통적 모드)
+    if [[ "$ssh_active" == false && "$ssh_ports" -gt 0 ]]; then
+        unverified+="TCP 22 수신 서비스 확인 필요; "
+        command_result+="${newline}- TCP 22: 수신 서비스 확인 필요"
+    fi
+    if [[ "$telnet_active" == false && "$telnet_ports" -gt 0 ]]; then
+        unverified+="TCP 23 수신 서비스 확인 필요; "
+        command_result+="${newline}- TCP 23: 수신 서비스 확인 필요"
+    fi
     if [ "$diagnosis_result" = "GOOD" ] && [ -n "$unverified" ]; then
         diagnosis_result="MANUAL"
         status="수동진단"

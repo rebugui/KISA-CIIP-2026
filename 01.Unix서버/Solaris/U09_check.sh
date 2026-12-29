@@ -56,9 +56,10 @@ diagnose() {
     if [ ! -r /etc/passwd ] || [ ! -r /etc/group ]; then
         read_failed=true
     fi
-    used_gids=$(command_exec cut -d: -f4 /etc/passwd 2>/dev/null | sort -u || true)
+    used_gids=$(command_exec cut -d: -f4 /etc/passwd 2>/dev/null | sort -u) || read_failed=true
     local account_names
-    account_names=$(command_exec cut -d: -f1 /etc/passwd 2>/dev/null || true)
+    account_names=$(command_exec cut -d: -f1 /etc/passwd 2>/dev/null) || read_failed=true
+    [[ -n "$used_gids" && -n "$account_names" ]] || read_failed=true
 
     # 2. Check each group in /etc/group
     if [ "$read_failed" = false ]; then
@@ -69,14 +70,14 @@ diagnose() {
             local note=""
             if [[ ! "$group_gid" =~ ^[0-9]+$ ]]; then
                 note="GID 형식 오류"
-            elif ! echo "$used_gids" | grep -q "^${group_gid}$"; then
+            elif [[ $'\n'"$used_gids"$'\n' != *$'\n'"$group_gid"$'\n'* ]]; then
                 note="기본 그룹으로 쓰는 계정 없음"
                 if [ -n "$group_members" ]; then
                     local member missing=""
                     local -a member_list=()
                     IFS=',' read -r -a member_list <<< "$group_members"
                     for member in ${member_list[@]+"${member_list[@]}"}; do
-                        echo "$account_names" | grep -qxF -- "$member" || missing="${missing}${member} "
+                        [[ $'\n'"$account_names"$'\n' == *$'\n'"$member"$'\n'* ]] || missing="${missing}${member} "
                     done
                     [ -z "$missing" ] || note="${note}, /etc/passwd에 없는 구성원: ${missing% }"
                 else

@@ -25,6 +25,7 @@ source "${SCRIPT_DIR}/lib/account_sources.sh"
 audit_unix_home_permissions() {
     local passwd_file="$1" uid_min="$2" platform="${3:-}"
     local user uid home shell listing permissions owner checked=0 violations=0 unknown=0
+    local details="" name path prior
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="누락된 홈, 그룹 쓰기 권한 또는 확장 ACL의 실제 접근 권한을 확인해야 합니다."
@@ -53,6 +54,7 @@ audit_unix_home_permissions() {
                 continue
             fi
             checked=$((checked + 1))
+            prior=$violations
             # 하한 미만(시스템) 계정은 기타 쓰기만 위반으로 확정하고 소유자 불일치 등은 확인 대상으로 둔다.
             if (( 10#$uid != 0 && 10#$uid < uid_min )); then
                 if [[ "${permissions:8:1}" == w && "${permissions:9:1}" != [tT] ]]; then
@@ -63,12 +65,15 @@ audit_unix_home_permissions() {
                 elif (( 10#$owner != 10#$uid )) || [[ "${permissions:5:1}" == w || "${permissions:8:1}" == w || "$permissions" == *+ ]]; then
                     unknown=$((unknown + 1))
                 fi
-                continue
-            fi
-            if (( 10#$owner != 10#$uid )) || [[ "${permissions:8:1}" == w ]]; then
+            elif (( 10#$owner != 10#$uid )) || [[ "${permissions:8:1}" == w ]]; then
                 violations=$((violations + 1))
             elif [[ "${permissions:5:1}" == w || "$permissions" == *+ ]]; then
                 unknown=$((unknown + 1))
+            fi
+            if (( violations > prior )); then
+                ciip_display_name name "$user"
+                ciip_display_name path "$home"
+                details+=$'\n'"- 기준 미충족: $name ($path), 기대 UID $uid, 소유자 UID $owner, 권한 $permissions"
             fi
         done < <(ciip_account_list passwd "$passwd_file" homes)
     else
@@ -76,6 +81,7 @@ audit_unix_home_permissions() {
     fi
 
     printf -v command_result -- '- 확인한 로그인 계정 홈: %s건\n- 기준 미충족: %s건\n- 추가 확인 필요: %s건' "$checked" "$violations" "$unknown"
+    command_result+="$details"
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

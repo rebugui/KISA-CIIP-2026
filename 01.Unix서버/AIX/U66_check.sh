@@ -86,7 +86,7 @@ audit_unix_logging_processes() {
 }
 
 audit_unix_logging_evidence() {
-    local platform="$1" config="$2" logs="$3" adm="$4" file lines recorded=0
+    local platform="$1" config="$2" logs="$3" adm="$4" file lines display recorded=0
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="수집한 서비스 상태와 로그 메타데이터를 기관의 로깅 정책 및 실제 기록과 대조하세요."
@@ -107,11 +107,25 @@ audit_unix_logging_evidence() {
     for file in "$config/syslog.conf" "$config/rsyslog.conf" "$config"/rsyslog.d/*.conf \
                 "$config/syslog-ng/syslog-ng.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
+        ciip_display_name display "$file"
         if [[ -f "$file" ]] &&
-           lines=$(command_exec awk '!/^[[:space:]]*([#;]|$)/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
-            command_result+="- $file: 주석 제외 설정 줄 ${lines}개"$'\n'
+           lines=$(command_exec awk '
+               !/^[[:space:]]*([#;]|$)/ {
+                   n++
+                   if ($1 ~ /^[[:alnum:]_*,.;!=-]+$/ && $1 ~ /[.]/ && NF>=2) {
+                       dest=$2
+                       if (dest !~ /^-?\/[[:alnum:]_./-]+$/ &&
+                           dest !~ /^@@?[[:alnum:]_.:-]+$/ &&
+                           dest !~ /^([*]|[[:alnum:]_,.-]+)$/) dest="상세 생략"
+                       print "  -", NR "행", $1, dest
+                   } else print "  -", NR "행 설정 형식 확인 필요"
+               }
+               END { print n+0 }
+           ' "$file" 2>/dev/null); then
+            command_result+="- $display: 주석 제외 설정 줄 ${lines##*$'\n'}개"$'\n'
+            if [[ "$lines" == *$'\n'* ]]; then command_result+="${lines%$'\n'*}"$'\n'; fi
         else
-            command_result+="- $file: 조회 불가"$'\n'
+            command_result+="- $display: 조회 불가"$'\n'
         fi
     done
     for file in "$adm/messages" "$adm/syslog/syslog.log" "$adm/syslog/mail.log" "$logs/syslog" \

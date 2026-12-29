@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "${SCRIPT_DIR}/lib/unix_evidence.sh" || exit 1
 
 ITEM_ID="U-12"
 ITEM_NAME="세션 종료 시간 설정"
@@ -42,6 +43,19 @@ read_tmout_setting() {
     command_exec LC_ALL=C awk '
         /^[ \t]*#/ { next }
         { sub(/[ \t]#.*/, "") }
+        # 조건문, 반복문, 함수 안의 값은 적용 여부를 정하지 않는다.
+        /^[ \t]*(function[ \t]+[A-Za-z_]|[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\))/ { body=1 }
+        body && /(^|[^A-Za-z0-9_])TMOUT=/ { bad=1 }
+        body {
+            line=$0
+            gsub(/[$][{][^}]*[}]/, "", line)
+            opened+=gsub(/[{]/, "", line)
+            closed+=gsub(/[}]/, "", line)
+            if (opened > 0 && closed >= opened) body=opened=closed=0
+        }
+        /^[ \t]*(if|case|for|while|until)([ \t]|$)/ { depth++ }
+        depth > 0 && /(^|[^A-Za-z0-9_])TMOUT=/ { bad=1 }
+        /(^|[; \t])(fi|esac|done)([; \t]|$)/ { if (depth > 0) depth-- }
         /(^|[^A-Za-z0-9_])unset[ \t]+TMOUT/ { bad=1; next }
         !/(^|[^A-Za-z0-9_])TMOUT=/ { next }
         {
@@ -133,24 +147,45 @@ diagnose() {
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
     # Run-all 모드 확인
     # csh 계열 로그인 계정은 TMOUT이 아니라 autologout(분)을 사용한다.
-    if [ "$diagnosis_result" = GOOD ]; then
-        local csh_users="" csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
+    if [[ "$read_failed" == false ]]; then
+        local csh_users="" csh_valid=false csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
+        local shell_scope="" csh_conflict=""
         if [ ! -r /etc/passwd ] ||
-           ! csh_users=$(command_exec awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null); then
-            csh_users=""
-            csh_unknown=true
+           ! shell_scope=$(command_exec awk -F: '
+                NF != 7 || $1 == "" || $1 ~ /^[+-]/ { other=1; next }
+                $7 ~ /\/t?csh$/ { names=names $1 " "; next }
+                $7 !~ /\/(false|nologin)$/ { other=1 }
+                END { print (other ? "mixed:" : "csh:") names }
+           ' /etc/passwd 2>/dev/null); then
+            [[ "$diagnosis_result" != GOOD ]] || csh_unknown=true
+        elif [[ "$diagnosis_result" == GOOD || "$shell_scope" == csh:* ]]; then
+            csh_users="${shell_scope#*:}"
         fi
         if [ -n "$csh_users" ]; then
+            if [[ "$shell_scope" == csh:* ]]; then
+                command_result="- TMOUT: 적용 대상 셸 없음"
+            fi
             for csh_file in /etc/csh.cshrc /etc/csh.login; do
                 [ -e "$csh_file" ] || continue
                 if ! csh_value=$(command_exec awk '
                     { sub(/#.*/, "") }
-                    /(^|[;)[:space:]])unset[[:space:]]+autologout/ { print "0"; next }
-                    /(^|[;)[:space:]])set[[:space:]]+autologout([[:space:]]*=|[[:space:]]|$)/ {
-                        sub(/.*set[[:space:]]+autologout[[:space:]]*=?[[:space:]]*[(]?[[:space:]]*/, "")
-                        sub(/[[:space:]);].*/, "")
-                        print ($0 == "" ? "unknown" : $0)
+                    # 닫힌 블록 뒤의 값은 그대로 적용된다. exit와 goto 뒤는 정하지 않는다.
+                    /(^|[[:space:])])(exit|goto)([[:space:](;]|$)/ { stop=1 }
+                    /^[[:space:]]*(if.*[[:space:])]then|(switch|foreach|while)([[:space:](].*)?)[[:space:]]*$/ { depth++ }
+                    /^[[:space:]]*(endif|endsw|end)[[:space:]]*$/ { if (depth > 0) depth-- }
+                    { guarded=(depth > 0 || stop) }
+                    /^[[:space:]]*unset[[:space:]]+autologout[[:space:]]*$/ {
+                        if (guarded) bad=1
+                        value="0"; next
                     }
+                    /^[[:space:]]*set[[:space:]]+autologout[[:space:]]*=[[:space:]]*[0-9]+[[:space:]]*;?[[:space:]]*$/ {
+                        if (guarded) bad=1
+                        sub(/^[^=]*=[[:space:]]*/, "")
+                        sub(/[[:space:];].*/, "")
+                        value=$0; next
+                    }
+                    /autologout/ { bad=1 }
+                    END { if (bad) print "unknown"; else if (value != "") print value }
                 ' "$csh_file" 2>/dev/null); then
                     csh_unknown=true
                     continue
@@ -162,12 +197,19 @@ diagnose() {
                     csh_unknown=true
                 elif (( 10#$csh_value < 1 || 10#$csh_value > 10 )); then
                     csh_problem="autologout ${csh_value}"
+                else
+                    csh_valid=true
                 fi
             done
+            # 파일마다 값이 다르면 어느 값이 적용되는지 정하지 않는다.
+            if [[ "$csh_valid" == true && -n "$csh_problem" ]]; then
+                csh_unknown=true
+                csh_conflict=" (파일마다 값이 다름:${csh_values//$'\n'/ })"
+            fi
             [ -n "${csh_values// /}" ] || csh_problem="autologout 미설정"
             command_result+="${newline}- csh 계정: ${csh_users% }"
             if [[ "$csh_unknown" == true ]]; then
-                command_result+="${newline}- autologout(분): 확인 불가 (설정 조회 또는 해석 실패)"
+                command_result+="${newline}- autologout(분): 확인 불가${csh_conflict:- (설정 조회 또는 해석 실패)}"
             elif [[ -n "${csh_values// /}" ]]; then
                 command_result+="${newline}- autologout(분): ${csh_values# }"
             else
@@ -183,8 +225,13 @@ diagnose() {
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="csh 로그인 계정(${csh_users% })의 자동 종료 설정이 기준(10분 이하)에 맞지 않음: ${csh_problem}"
+        elif [[ -n "$csh_users" && "$shell_scope" == csh:* ]]; then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="로그인 셸이 모두 csh 계열이고 자동 종료 설정이 10분 이하입니다."
         fi
     fi
+    if [[ "$diagnosis_result" == GOOD ]]; then audit_unix_personal_timeouts /etc/passwd; fi
 
     save_dual_result \
         "${ITEM_ID}" \

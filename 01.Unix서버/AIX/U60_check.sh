@@ -30,7 +30,7 @@ unix_path_blocked() {
 
 audit_unix_snmp_community() {
     local platform="$1" etc="$2" file dialect counts checked weak unresolved
-    local total=0 violations=0 pending=0
+    local total=0 violations=0 pending=0 details="" display
     local files=("$etc/snmp/snmpd.conf" "$etc/snmp/snmpd.local.conf")
     diagnosis_result="MANUAL"
     status="수동진단"
@@ -83,11 +83,20 @@ audit_unix_snmp_community() {
     checked++
     if (tolower(value) ~ /^(public|private)$/ ||
         value !~ /[A-Za-z]/ || value !~ /[0-9]/ ||
-        (value ~ /[^A-Za-z0-9]/ ? length(value) < 8 : length(value) < 10)) weak++
+        (value ~ /[^A-Za-z0-9]/ ? length(value) < 8 : length(value) < 10)) {
+        weak++
+        name=$1
+        sub(/:.*/, "", name)
+        print "  -", NR "행", name
+    }
 }
 END { printf "%d:%d:%d", checked, weak, unresolved }' "$file" 2>/dev/null) &&
-           [[ "$counts" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]]; then
-            IFS=: read -r checked weak unresolved <<< "$counts"
+           [[ "${counts##*$'\n'}" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]]; then
+            IFS=: read -r checked weak unresolved <<< "${counts##*$'\n'}"
+            if (( weak > 0 )); then
+                ciip_display_name display "$file"
+                details+=$'\n'"- 미충족 $display:"$'\n'"${counts%$'\n'*}"
+            fi
             total=$((total + checked))
             violations=$((violations + weak))
             pending=$((pending + unresolved))
@@ -97,6 +106,7 @@ END { printf "%d:%d:%d", checked, weak, unresolved }' "$file" 2>/dev/null) &&
     done
 
     printf -v command_result -- '- SNMP community 확인: %s건\n- 복잡성 기준 미충족: %s건\n- 추가 확인: %s건' "$total" "$violations" "$pending"
+    command_result+="$details"
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

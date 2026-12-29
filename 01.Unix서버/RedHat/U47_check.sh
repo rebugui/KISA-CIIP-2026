@@ -22,6 +22,7 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 source "$SCRIPT_DIR/lib/linux_service_state.sh" || exit 1
 source "${SCRIPT_DIR}/lib/linux_mail_policy.sh" || exit 1
+source "${SCRIPT_DIR}/lib/postfix_relay.sh" || exit 1
 
 ITEM_ID="U-47"
 ITEM_NAME="스팸메일 릴레이 제한"
@@ -83,7 +84,7 @@ diagnose() {
     else
         command_result+=$'\n'"$service_evidence"
         if [[ "$service_state" == running && "$(linux_mail_product)" == Postfix ]]; then
-            linux_postfix_relay_policy
+            judge_postfix_relay
         fi
     fi
 

@@ -162,6 +162,9 @@ diagnose() {
 
     local status inspection_summary command_result command_executed
     audit_unix_mail_versions Solaris
+    local service_state="" service_evidence="" service_query=""
+    read_unix_service_state Solaris smtp /etc
+    apply_unix_service_state SMTP
 
     save_dual_result \
         "${ITEM_ID}" \

@@ -27,6 +27,7 @@ audit_unix_nis_evidence() {
     local running=0 nisplus=0 native_running=0 configured=0 unknown=0 leftover=0
     local nis='ypbind|ypserv|(rpc[.])?yp(passwdd|xfrd|updated)'
     local pair='^([0-9]+):([0-9]+)$'
+    local details="" display
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="NIS 실행 상태 또는 구성 범위를 모두 확인할 수 없습니다."
@@ -36,13 +37,14 @@ audit_unix_nis_evidence() {
             seen++
             name=$1
             sub(/^.*\//, "", name)
-            if (name ~ ("^(" names ")$")) active++
-            if (name == "rpc.nisd" || name == "nisd") plus++
+            if (name ~ ("^(" names ")$")) { active++; list=list "\n- NIS 프로세스: " name }
+            if (name == "rpc.nisd" || name == "nisd") { plus++; list=list "\n- NIS+ 프로세스: " name }
         }
-        END { if (!seen) exit 1; printf "%d:%d", active, plus }
-    ') && [[ "$result" =~ $pair ]]; then
+        END { if (!seen) exit 1; printf "%d:%d%s", active, plus, list }
+    ') && [[ "${result%%$'\n'*}" =~ $pair ]]; then
         running="${BASH_REMATCH[1]}"
         nisplus="${BASH_REMATCH[2]}"
+        details+="${result#"${BASH_REMATCH[0]}"}"
     else
         unknown=$((unknown + 1))
     fi
@@ -53,19 +55,25 @@ audit_unix_nis_evidence() {
             { sub(/#.*/, ""); gsub(/\[[^]]*\]/, "") }
             /^[[:space:]]*[^[:space:]:]+[[:space:]]*:/ {
                 sub(/^[^:]*:/, "")
-                for (i=1; i<=NF; i++) if ($i == "nis") count++
+                for (i=1; i<=NF; i++) if ($i == "nis") { count++; list=list "\n- nsswitch.conf:" NR " nis" }
             }
-            END { print count+0 }
+            END { print (count+0) list }
         ' "$file" 2>/dev/null); then
-            leftover=$((leftover + result))
+            leftover=$((leftover + ${result%%$'\n'*}))
+            details+="${result#"${result%%$'\n'*}"}"
         else
             unknown=$((unknown + 1))
         fi
     fi
     file="$etc/yp.conf"
     if [[ -e "$file" || -L "$file" ]]; then
-        if [[ -f "$file" ]] && result=$(command_exec awk '{ sub(/#.*/, "") } NF { count++ } END { print count+0 }' "$file" 2>/dev/null); then
-            leftover=$((leftover + result))
+        if [[ -f "$file" ]] && result=$(command_exec awk '
+            { sub(/#.*/, "") }
+            NF { count++; list=list "\n- yp.conf:" NR " NIS 설정" }
+            END { print (count+0) list }
+        ' "$file" 2>/dev/null); then
+            leftover=$((leftover + ${result%%$'\n'*}))
+            details+="${result#"${result%%$'\n'*}"}"
         else
             unknown=$((unknown + 1))
         fi
@@ -75,12 +83,14 @@ audit_unix_nis_evidence() {
         AIX)
             if result=$(command_exec LC_ALL=C lssrc -g yp 2>/dev/null | awk -v names="$nis" '
                 $1 ~ ("^(" names ")$") && $2 == "yp" {
+                    if ($NF != "inoperative") list=list "\n- SRC: " $1 " " $NF
                     if ($NF == "active") active++
                     else if ($NF != "inoperative") unknown++
                     seen++
                 }
-                END { if (!seen) exit 1; printf "%d:%d", active, unknown }
-            ') && [[ "$result" =~ $pair ]]; then
+                END { if (!seen) exit 1; printf "%d:%d%s", active, unknown, list }
+            ') && [[ "${result%%$'\n'*}" =~ $pair ]]; then
+                details+="${result#"${BASH_REMATCH[0]}"}"
                 native_running="${BASH_REMATCH[1]}"
                 unknown=$((unknown + BASH_REMATCH[2]))
             else
@@ -98,7 +108,12 @@ audit_unix_nis_evidence() {
                 for variable in NIS_CLIENT NIS_MASTER_SERVER NIS_SLAVE_SERVER; do
                     if result=$(read_unix_startup_switch "$file" "$variable"); then
                         case "$result" in
-                            enabled) configured=$((configured + 1)); found=true ;;
+                            enabled)
+                                configured=$((configured + 1))
+                                found=true
+                                ciip_display_name display "$file"
+                                details+=$'\n'"- $display: $variable=1"
+                                ;;
                             disabled) found=true ;;
                             unknown) unknown=$((unknown + 1)) ;;
                         esac
@@ -115,9 +130,11 @@ audit_unix_nis_evidence() {
                 $2 ~ /^svc:\/network\/nis\/(client|server)(:|$)/ {
                     if ($1 == "online" || $1 == "degraded") active++
                     else if ($1 != "disabled") uncertain++
+                    if ($1 != "disabled") list=list "\n- SMF: " $2 " " $1
                 }
-                END { if (!seen) exit 1; printf "%d:%d", active, uncertain }
-            ') && [[ "$result" =~ $pair ]]; then
+                END { if (!seen) exit 1; printf "%d:%d%s", active, uncertain, list }
+            ') && [[ "${result%%$'\n'*}" =~ $pair ]]; then
+                details+="${result#"${BASH_REMATCH[0]}"}"
                 native_running="${BASH_REMATCH[1]}"
                 configured=$((configured + BASH_REMATCH[2]))
             else
@@ -129,6 +146,7 @@ audit_unix_nis_evidence() {
     # HP-UX·Solaris는 기동 변수·SMF 비활성이 확인되면 남은 이름 서비스 설정을 참고로만 남긴다.
     [[ "$platform" != AIX ]] || configured=$((configured + leftover))
     printf -v command_result -- '- NIS 데몬: %s개\n- 서비스 활성 상태: %s건\n- NIS+ 데몬: %s개\n- NIS 구성 또는 상태 확인 필요: %s건\n- 조회 불가: %s건\n- 남은 이름 서비스 설정: %s건' "$running" "$native_running" "$nisplus" "$configured" "$unknown" "$leftover"
+    command_result+="$details"
     if (( running + native_running > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

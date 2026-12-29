@@ -29,6 +29,7 @@ audit_unix_ftp_transport() {
 
     for file in "$etc/vsftpd.conf" "$etc/vsftpd/vsftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
+        command_result+=$'\n'"- TLS 설정 파일: $file"
         configs=$((configs + 1))
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             /^[[:space:]]*#/ { next }
@@ -57,6 +58,7 @@ audit_unix_ftp_transport() {
 
     for file in "$etc/proftpd.conf" "$etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
+        command_result+=$'\n'"- TLS 설정 파일: $file"
         configs=$((configs + 1))
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             tolower($1) == "tlsengine" && tolower($2) == "on" { engine++ }
@@ -78,6 +80,7 @@ audit_unix_ftp_transport() {
 
     file="$etc/pure-ftpd/conf/TLS"
     if [[ -e "$file" || -L "$file" ]]; then
+        command_result+=$'\n'"- TLS 설정 파일: $file"
         configs=$((configs + 1))
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk 'NF { print $1 }' "$file" 2>/dev/null) &&
            [[ "$result" =~ ^[0-3]$ ]]; then
@@ -88,12 +91,16 @@ audit_unix_ftp_transport() {
     fi
 
     if [[ "$platform" == AIX && ( -e "$etc/ftpd.cnf" || -L "$etc/ftpd.cnf" ) ]]; then
+        command_result+=$'\n'"- TLS 설정 파일: $etc/ftpd.cnf"
         configs=$((configs + 1))
         if [[ -f "$etc/ftpd.cnf" ]] && result=$(command_exec LC_ALL=C awk '
-            $1 ~ /^(SSLv3|TLSv1([.][123])?|CIPHER_LIST)$/ { count++ }
-            END { print count+0 }
+            $1 ~ /^(SSLv3|TLSv1([.][123])?|CIPHER_LIST)$/ {
+                count++
+                lines=lines "\n- ftpd.cnf:" NR " " $1
+            }
+            END { printf "%d건%s", count, lines }
         ' "$etc/ftpd.cnf" 2>/dev/null); then
-            command_result+=$'\n'"- AIX ftpd 프로토콜·암호군 설정: ${result}건"
+            command_result+=$'\n'"- AIX ftpd 프로토콜·암호군 설정: ${result}"
         else
             command_result+=$'\n- AIX ftpd TLS 설정: 조회 불가'
         fi

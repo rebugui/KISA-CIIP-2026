@@ -29,6 +29,7 @@ audit_unix_ftp_transport() {
 
     for file in "$etc/vsftpd.conf" "$etc/vsftpd/vsftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
+        command_result+=$'\n'"- TLS 설정 파일: $file"
         configs=$((configs + 1))
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             /^[[:space:]]*#/ { next }
@@ -57,6 +58,7 @@ audit_unix_ftp_transport() {
 
     for file in "$etc/proftpd.conf" "$etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
+        command_result+=$'\n'"- TLS 설정 파일: $file"
         configs=$((configs + 1))
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             tolower($1) == "tlsengine" && tolower($2) == "on" { engine++ }
@@ -78,6 +80,7 @@ audit_unix_ftp_transport() {
 
     file="$etc/pure-ftpd/conf/TLS"
     if [[ -e "$file" || -L "$file" ]]; then
+        command_result+=$'\n'"- TLS 설정 파일: $file"
         configs=$((configs + 1))
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk 'NF { print $1 }' "$file" 2>/dev/null) &&
            [[ "$result" =~ ^[0-3]$ ]]; then
