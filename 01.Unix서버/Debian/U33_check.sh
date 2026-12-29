@@ -42,7 +42,7 @@ GUIDELINE_REMEDIATION="ls -al 명령어로 숨겨진 파일 존재 파악 후 �
 
 diagnose() {
     local status inspection_summary command_result
-    audit_local_hidden_files
+    audit_local_hidden_files names
 
     save_dual_result \
         "${ITEM_ID}" \

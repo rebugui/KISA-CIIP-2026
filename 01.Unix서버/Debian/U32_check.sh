@@ -48,15 +48,19 @@ diagnose() {
     local uid_min uid home shell checked=0 missing=0 unknown=0
     uid_min="$(command_exec awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
+    local account display issues="" unknown_list=""
     if [[ -e /etc/login.defs && ! -r /etc/login.defs ]]; then
         unknown=$((unknown + 1))
+        unknown_list+=$'\n  - /etc/login.defs (읽기 불가)'
     fi
 
     if [[ -r /etc/passwd ]]; then
-        while IFS=: read -r _ _ uid _ _ home shell || [[ -n "$uid$home$shell" ]]; do
+        while IFS=: read -r account _ uid _ _ home shell || [[ -n "$uid$home$shell" ]]; do
             case "${shell##*/}" in false|nologin|null) continue ;; esac
+            ciip_display_name display "$account ($home)"
             if [[ ! "$uid" =~ ^[0-9]+$ ]]; then
                 unknown=$((unknown + 1))
+                unknown_list+=$'\n'"  - $display (UID 확인 불가)"
                 continue
             fi
             if (( 10#$uid != 0 && 10#$uid < 10#$uid_min )); then
@@ -67,16 +71,20 @@ diagnose() {
             fi
             if [[ "$home" != /* ]]; then
                 missing=$((missing + 1))
+                issues+=$'\n'"  - $display (절대 경로 아님)"
             elif [[ -d "$home" ]]; then
                 checked=$((checked + 1))
             elif [[ -e "$home" ]] || { (( EUID == 0 )) &&
                     [[ "$(command_exec LC_ALL=C stat -L -- "$home" 2>&1 >/dev/null)" =~ (No\ such\ file|Not\ a\ directory) ]]; }; then
                 missing=$((missing + 1))
+                issues+=$'\n'"  - $display"
             else
                 unknown=$((unknown + 1))
+                unknown_list+=$'\n'"  - $display (홈 존재 확인 불가)"
             fi
         done < <(ciip_account_list passwd /etc/passwd homes)
-        command_result="- 홈 디렉터리가 있는 로그인 계정: ${checked}건"$'\n'"- 유효한 홈 디렉터리가 없는 로그인 계정: ${missing}건"$'\n'"- 확인 불가: ${unknown}건"
+        command_result="- 홈 디렉터리가 있는 로그인 계정: ${checked}건"$'\n'"- 유효한 홈 디렉터리가 없는 로그인 계정: ${missing}건$issues"
+        command_result+=$'\n'"- 확인 불가: ${unknown}건$unknown_list"
         if (( missing > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"

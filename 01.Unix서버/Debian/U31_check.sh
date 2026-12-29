@@ -47,14 +47,18 @@ diagnose() {
 
     uid_min="$(command_exec awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
+    local account display issues="" unknown_list=""
     if [[ -e /etc/login.defs && ! -r /etc/login.defs ]]; then
         unknown=$((unknown + 1))
+        unknown_list+=$'\n  - /etc/login.defs (읽기 불가)'
     fi
     if [[ -r /etc/passwd ]]; then
-        while IFS=: read -r _ _ uid _ _ home shell || [[ -n "$uid$home$shell" ]]; do
+        while IFS=: read -r account _ uid _ _ home shell || [[ -n "$uid$home$shell" ]]; do
             case "${shell##*/}" in false|nologin|null) continue ;; esac
+            ciip_display_name display "$account ($home)"
             if [[ ! "$uid" =~ ^[0-9]+$ ]]; then
                 unknown=$((unknown + 1))
+                unknown_list+=$'\n'"  - $display (UID 확인 불가)"
                 continue
             fi
             if (( 10#$uid != 0 && 10#$uid < 10#$uid_min )); then
@@ -67,24 +71,30 @@ diagnose() {
                ! metadata="$(command_exec stat -Lc '%u:%a' -- "$home" 2>/dev/null)" ||
                [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
                 unknown=$((unknown + 1))
+                unknown_list+=$'\n'"  - $display (디렉터리·메타데이터 확인 불가)"
                 continue
             fi
             owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}"
             checked=$((checked + 1))
             if (( 10#$owner != 10#$uid || (8#$mode & 0002) != 0 )); then
                 violations=$((violations + 1))
+                issues+=$'\n'"  - $display (계정 UID $uid, 소유 UID $owner, 권한 $mode)"
             elif (( (8#$mode & 0020) != 0 )); then
                 unknown=$((unknown + 1))
+                unknown_list+=$'\n'"  - $display (그룹 쓰기, 권한 $mode)"
             elif listing="$(command_exec LC_ALL=C ls -Ld -- "$home" 2>/dev/null)"; then
                 read -r permissions _ <<< "$listing"
                 if [[ "$permissions" == *+ ]]; then
                     unknown=$((unknown + 1))
+                    unknown_list+=$'\n'"  - $display (확장 ACL 확인 필요)"
                 fi
             else
                 unknown=$((unknown + 1))
+                unknown_list+=$'\n'"  - $display (권한 표시 조회 실패)"
             fi
         done < <(ciip_account_list passwd /etc/passwd homes)
-        command_result="- 확인한 로그인 계정 홈: ${checked}건"$'\n'"- 소유자·권한 기준 미충족: ${violations}건"$'\n'"- 확인 불가: ${unknown}건"
+        command_result="- 확인한 로그인 계정 홈: ${checked}건"$'\n'"- 소유자·권한 기준 미충족: ${violations}건$issues"
+        command_result+=$'\n'"- 확인 불가: ${unknown}건$unknown_list"
         if (( violations > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"

@@ -37,6 +37,17 @@ GUIDELINE_REMEDIATION="계정 잠금 임계값을 10회 이하로 설정"
 # ============================================================================
 
 # 진단 수행
+# 같은 임계값이 여러 행에 있어도 숫자를 이어 붙이지 않는다.
+collapse_repeated_deny() {
+    awk '{
+        gsub(/^[[:space:]]+|[[:space:]]+$/, "")
+        if (NR == 1) first=$0
+        if ($0 !~ /^[0-9]+$/ || "v" $0 != "v" first) mixed=1
+        all=all $0
+    }
+    END { if (mixed) gsub(/[[:space:]]/, "", all); print mixed ? all : first }'
+}
+
 diagnose() {
     echo "===================================================================" >&2
     echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}" >&2
@@ -101,7 +112,7 @@ diagnose() {
                 fi
 
                 # Extract deny value
-                deny_val=$(echo "$raw_pam_output" | grep -oE '(^|[[:space:]])deny=[0-9]+([[:space:]]|$)' | cut -d= -f2 | tr -d '[:space:]' | head -1 || echo "")
+                deny_val=$(echo "$raw_pam_output" | grep -oE '(^|[[:space:]])deny=[0-9]+([[:space:]]|$)' | cut -d= -f2 | collapse_repeated_deny || echo "")
 
                 if [ -n "$deny_val" ]; then
                     if [ "$deny_val" -ge 1 ] && [ "$deny_val" -le 10 ]; then
@@ -130,7 +141,7 @@ diagnose() {
             conf_output=$(command_exec grep -E "^[[:space:]]*deny[[:space:]]*=" /etc/security/faillock.conf 2>/dev/null) || {
                 if (( $? > 1 )); then unreadable+=("/etc/security/faillock.conf"); fi
             }
-            local conf_deny=$(echo "$conf_output" | sed 's/#.*//' | cut -d= -f2 | tr -d '[:space:]')
+            local conf_deny=$(echo "$conf_output" | sed 's/#.*//' | cut -d= -f2 | collapse_repeated_deny)
             if [[ "$conf_deny" =~ ^[0-9]+$ ]]; then
                 if [ "$conf_deny" -ge 1 ] && [ "$conf_deny" -le 10 ]; then
                     is_secure=true

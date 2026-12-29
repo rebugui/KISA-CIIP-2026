@@ -22,81 +22,86 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 
 audit_unix_log_permissions() {
-    local path totals files=0 violations=0 links=0 pending=0 traversal_ok=false
-    local ls_flags=-ldL owner_flag=-user platform
-    local roots=() find_options=(-H)
-    platform=$(command_exec uname -s)
-    case "$platform" in
-        AIX) ls_flags=-eldL ;;
-        Linux) owner_flag=-uid ;;
-        HP-UX)
-            if ! command_exec find -H . -prune >/dev/null 2>&1; then
-                find_options=()
-            fi
-            ;;
-    esac
-
+    local path files=0 violations=0 links=0 pending=0 traversal_ok=false
+    local bad_rows="" link_rows="" pending_rows="" record display reason owner mode
+    local roots=()
     for path in "$@"; do
         [[ -e "$path" || -L "$path" ]] || continue
-        # Resolve a directory operand without following symlinks within it.
-        if [[ -z "${find_options[0]:-}" && -L "$path" && -d "$path" ]]; then
-            path="$path/."
-        fi
         roots+=("$path")
     done
 
-    if [[ -n "${roots[0]:-}" ]]; then
-        # Test each forbidden bit individually for native find implementations.
-        # Fixed output tokens keep newlines in filenames out of the counts.
-        if totals=$(set -o pipefail
-            command_exec find "${find_options[@]}" "${roots[@]}" \( -type f -exec "$BASH" -c '
-                flags=$1
-                shift
+    if (( ${#roots[@]} )); then
+        # 경로의 공백과 줄바꿈은 그대로 읽고 현황을 만들 때만 변환한다.
+        while IFS= read -r -d '' record; do
+            case "$record" in
+                complete) traversal_ok=true ;;
+                file\ *) files=$((files+1)) ;;
+                violation\ *)
+                    record="${record#* }"
+                    owner="${record%% *}"
+                    record="${record#* }"
+                    mode="${record%% *}"
+                    ciip_display_name display "${record#* }"
+                    reason=""
+                    [[ "$owner" == 0 ]] || reason="root 소유 아님"
+                    if (( 8#$mode & (07777 & ~0644) )); then
+                        reason="${reason:+$reason, }0644 범위 초과"
+                    fi
+                    violations=$((violations+1))
+                    bad_rows+=$'\n'"  - $display (UID $owner, $mode, $reason)"
+                    ;;
+                link\ *|pending\ *)
+                    path="${record#* }"
+                    ciip_display_name display "${path#* }"
+                    if [[ "$record" == link\ * ]]; then
+                        links=$((links+1))
+                        link_rows+=$'\n'"  - $display (링크 대상: ${path%% *})"
+                    else
+                        pending=$((pending+1))
+                        pending_rows+=$'\n'"  - $display (${path%% *})"
+                    fi
+                    ;;
+            esac
+        done < <(
+            command_exec find -H "${roots[@]}" \( -type f -exec "$BASH" -c '
                 for entry do
-                    printf "file %q\n" "$entry"
-                    if listing=$(LC_ALL=C ls "$flags" "$entry"); then
+                    printf "file %q\0" "$entry"
+                    if listing=$(LC_ALL=C ls -ldL "$entry"); then
                         read -r mode _ <<< "$listing"
                         case "$mode" in
                             -????????? | -?????????- | -?????????.) ;;
-                            *) printf "pending %q\n" "$entry" ;;
+                            *) printf "pending 확장권한 %s\0" "$entry" ;;
                         esac
                     else
-                        printf "pending %q\n" "$entry"
+                        printf "pending 조회실패 %s\0" "$entry"
                     fi
                 done
-            ' ciip-log "$ls_flags" {} + \
-                \( ! "$owner_flag" 0 -o -perm -4000 -o -perm -2000 -o -perm -1000 \
+            ' ciip-log {} + \
+                \( ! -uid 0 -o -perm -4000 -o -perm -2000 -o -perm -1000 \
                    -o -perm -0100 -o -perm -0020 -o -perm -0010 \
-                   -o -perm -0002 -o -perm -0001 \) -exec "$BASH" -c 'printf "violation %q\n" "$@"' ciip-log-violation {} + \) \
+                   -o -perm -0002 -o -perm -0001 \) -printf 'violation %U %04m %p\0' \) \
                 -o -type l -exec "$BASH" -c '
-                    platform=$1
-                    shift
                     for entry do
-                        printf "link %q\n" "$entry"
-                        [[ "$platform" == Linux ]] || continue
-                        metadata=$(LC_ALL=C stat -Lc "%u:%f" -- "$entry" 2>/dev/null) || continue
-                        [[ "$metadata" =~ ^([0-9]+):([[:xdigit:]]{4})$ ]] || continue
+                        printf "path %q\0" "$entry"
+                        if ! metadata=$(LC_ALL=C stat -Lc "%u:%f" -- "$entry" 2>/dev/null) ||
+                           [[ ! "$metadata" =~ ^([0-9]+):([[:xdigit:]]{4})$ ]]; then
+                            printf "link 조회실패 %s\0" "$entry"
+                            continue
+                        fi
                         owner=${BASH_REMATCH[1]}
                         mode=$((16#${BASH_REMATCH[2]}))
-                        # Only inspect the linked inode if it is a regular file.
+                        printf "link UID=%s,%04o %s\0" "$owner" "$((mode & 07777))" "$entry"
                         if (( (mode & 0170000) == 0100000 )) &&
                            { [[ "$owner" != 0 ]] || (( mode & (07777 & ~0644) )); }; then
-                            printf "violation %q\n" "$entry"
+                            printf "violation %s %04o %s\0" "$owner" "$((mode & 07777))" "$entry"
                         fi
                     done
-                ' ciip-log-link "$platform" {} + 2>/dev/null |
-            awk '{ n[$1]++ } END { print n["file"]+0, n["violation"]+0, n["link"]+0, n["pending"]+0 }'
-        ); then
-            traversal_ok=true
-        fi
-        if ! read -r files violations links pending <<< "$totals" ||
-           [[ ! "$files $violations $links $pending" =~ ^[0-9]+\ [0-9]+\ [0-9]+\ [0-9]+$ ]]; then
-            files=0 violations=0 links=0 pending=0 traversal_ok=false
-        fi
+                ' ciip-log-link {} + 2>/dev/null && printf 'complete\0'
+        )
     fi
 
-    command_result="- 점검 경로: ${roots[*]:-없음}"$'\n'"- 일반 로그 파일: ${files}개"$'\n'"- 소유자 또는 권한 위반: ${violations}개"
-    command_result+=$'\n'"- 별도 확인할 심볼릭 링크: ${links}개"$'\n'"- 확장 권한 확인 필요 또는 조회 실패: ${pending}개"
+    command_result="- 점검 경로: ${roots[*]:-없음}"$'\n'"- 일반 로그 파일: ${files}개"$'\n'"- 소유자 또는 권한 위반: ${violations}개$bad_rows"
+    command_result+=$'\n'"- 별도 확인할 심볼릭 링크: ${links}개$link_rows"$'\n'"- 확장 권한 확인 필요 또는 조회 실패: ${pending}개$pending_rows"
     if [[ "$traversal_ok" == false ]]; then
         command_result+=$'\n'"- 로그 경로 검색: 확인 불가 (일부 경로 조회 실패)"
     fi

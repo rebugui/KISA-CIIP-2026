@@ -21,11 +21,22 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 
+time_source_list() {
+    local line display
+    count=0; details=""
+    while IFS= read -r line; do
+        [[ -n "$line" ]] || continue
+        ciip_display_name display "$line"
+        details+=$'\n'"  - $display"
+        count=$((count+1))
+    done <<< "$1"
+}
+
 audit_linux_time_sync() {
     status="수동진단"
     inspection_summary="실행 중인 시간 동기화 방식과 기준에 맞는 승인된 시간 소스를 확인하세요."
     command_result=""
-    local sources selected file count daemon process
+    local sources selected file count daemon process details=""
     local running_count=0
 
     diagnosis_result="MANUAL"
@@ -33,17 +44,19 @@ audit_linux_time_sync() {
     for file in /proc/[0-9]*/comm; do
         if { IFS= read -r process < "$file"; } 2>/dev/null; then
             case "$process" in
-                chronyd|ntpd|ntpsec|systemd-timesyn) running_count=$((running_count + 1)) ;;
+                chronyd|ntpd|ntpsec|systemd-timesyn)
+                    running_count=$((running_count + 1))
+                    details+=$'\n'"  - $process ($file)" ;;
             esac
         fi
     done
-    command_result="- 실행 중인 시간 동기화 데몬: ${running_count}개"
+    command_result="- 실행 중인 시간 동기화 데몬: ${running_count}개$details"
 
     for file in /etc/ntp.conf /etc/ntpsec/ntp.conf /etc/chrony/chrony.conf /etc/chrony.conf; do
         [[ -f "$file" ]] || continue
-        if count=$(command_exec awk '$1 ~ /^(server|pool|peer)$/ && $2 !~ /^#/ && NF >= 2 { n++ }
-            END { print n+0 }' "$file" 2>/dev/null); then
-            command_result+=$'\n'"- ${file} 시간 소스 선언: ${count}개 (실행 중인 데몬에 적용됐는지 확인 필요)"
+        if sources=$(command_exec awk '$1 ~ /^(server|pool|peer)$/ && $2 !~ /^#/ && NF >= 2 { print $1, $2 }' "$file" 2>/dev/null); then
+            time_source_list "$sources"
+            command_result+=$'\n'"- ${file} 시간 소스 선언: ${count}개 (실행 중인 데몬에 적용됐는지 확인 필요)$details"
         else
             command_result+=$'\n'"- ${file}: 확인 불가 (조회 실패)"
         fi
@@ -51,8 +64,9 @@ audit_linux_time_sync() {
 
     if command -v chronyc >/dev/null 2>&1; then
         if sources=$(command_exec LC_ALL=C chronyc -n sources 2>/dev/null); then
-            selected=$(awk '$1 ~ /^[=^]\*$/ { n++ } END { print n+0 }' <<< "$sources")
-            command_result+=$'\n'"- Chrony가 선택한 네트워크 소스: ${selected}개"
+            selected=$(awk '$1 ~ /^[=^]\*$/ { print (NF >= 2 ? $2 : "주소 확인 불가") }' <<< "$sources")
+            time_source_list "$selected"
+            command_result+=$'\n'"- Chrony가 선택한 네트워크 소스: ${count}개$details"
         else
             command_result+=$'\n'"- Chrony 소스: 확인 불가 (chronyc 조회 실패)"
         fi
@@ -60,9 +74,9 @@ audit_linux_time_sync() {
 
     if command -v ntpq >/dev/null 2>&1; then
         if sources=$(command_exec LC_ALL=C ntpq -pn 127.0.0.1 2>/dev/null); then
-            selected=$(awk '/^\*[^[:space:]]/ && $1 !~ /^\*127[.]127[.]/ { n++ }
-                END { print n+0 }' <<< "$sources")
-            command_result+=$'\n'"- NTP가 선택한 피어: ${selected}개"
+            selected=$(awk '/^\*[^[:space:]]/ && $1 !~ /^\*127[.]127[.]/ { print substr($1,2) }' <<< "$sources")
+            time_source_list "$selected"
+            command_result+=$'\n'"- NTP가 선택한 피어: ${count}개$details"
         else
             command_result+=$'\n'"- NTP 피어: 확인 불가 (ntpq 조회 실패)"
         fi

@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/linux_service_state.sh" || exit 1
 command_log_start
 
 ITEM_ID="U-56"
@@ -61,15 +62,31 @@ diagnose() {
                next
            }
            line ~ /^[[:space:]]*<[/]limit[[:space:]]*>/ { login=0; next }
+           login && directive == "order" {
+               orders=orders "\n" NR ":" $0
+           }
+           login && directive ~ /^(allow|deny|allowall|denyall)$/ {
+               rows=rows "\n" NR ":" $0
+           }
            directive ~ /^(allow|deny|allowall|denyall)$/ {
                total++
                if (login && directive ~ /^allow/) allowed++
                if (login && directive ~ /^deny/) denied++
            }
-           END { printf "%d:%d:%d", total, allowed, denied }
+           END { printf "%d:%d:%d%s%s", total, allowed, denied, rows, orders }
        ' /etc/proftpd/proftpd.conf 2>/dev/null)" &&
-       [[ "$count" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+       [[ "${count%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         command_result+="- ProFTPD 접근 제어 지시자: ${BASH_REMATCH[1]}건 (LOGIN 허용 ${BASH_REMATCH[2]}건, 거부 ${BASH_REMATCH[3]}건)"$'\n'
+        local line display
+        while IFS= read -r line; do
+            [[ "$line" =~ ^[0-9]+:[[:space:]]*[A-Za-z] ]] || continue
+            ciip_display_name display "$line"
+            if [[ "$line" =~ ^[0-9]+:[[:space:]]*[Oo] ]]; then
+                command_result+="- LOGIN 적용 순서: /etc/proftpd/proftpd.conf:$display"$'\n'
+            else
+                command_result+="  - /etc/proftpd/proftpd.conf:$display (LOGIN)"$'\n'
+            fi
+        done <<< "$count"
     elif [[ -f /etc/proftpd/proftpd.conf ]]; then
         command_result+="- ProFTPD 접근 제어 지시자: 확인 불가 (설정 조회 실패)"$'\n'
     fi
@@ -78,6 +95,14 @@ diagnose() {
         command_result+="- nftables input 훅 선언: ${count}개"
     else
         command_result+="- nftables 실행 규칙: 확인 불가 (조회 실패)"
+    fi
+
+    local service_state service_evidence
+    read_linux_service_state ftp
+    if [[ "$service_state" == stopped ]]; then
+        apply_linux_service_state FTP
+    else
+        command_result+=$'\n'"$service_evidence"
     fi
 
     save_dual_result \

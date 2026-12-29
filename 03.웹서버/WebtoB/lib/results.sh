@@ -175,6 +175,26 @@ is_runall_mode() {
     [ "${DBMS_RUNALL_MODE:-0}" = "1" ]
 }
 
+# 현황에서 이름 하나를 한 줄로 표시한다. 원래 역슬래시와 제어 문자 표기를 구별한다.
+# ciip_display_name 변수명 "$name" (반복문 안에서도 별도 프로세스를 만들지 않는다.)
+ciip_display_name() {
+    local LC_ALL=C _cdn_value="$2" _cdn_char _cdn_hex
+    _cdn_value=${_cdn_value//\\/\\\\}
+    _cdn_value=${_cdn_value//$'\n'/\\n}
+    _cdn_value=${_cdn_value//$'\r'/\\r}
+    _cdn_value=${_cdn_value//$'\t'/\\t}
+    while [[ "$_cdn_value" == *[[:cntrl:]]* ]]; do
+        _cdn_char=${_cdn_value#*"${_cdn_value%%[[:cntrl:]]*}"}
+        _cdn_char=${_cdn_char:0:1}
+        printf -v _cdn_hex '\\x%02X' "'$_cdn_char"
+        _cdn_value=${_cdn_value//"$_cdn_char"/$_cdn_hex}
+    done
+    _cdn_value=${_cdn_value//$'\302\205'/\\u0085}
+    _cdn_value=${_cdn_value//$'\342\200\250'/\\u2028}
+    _cdn_value=${_cdn_value//$'\342\200\251'/\\u2029}
+    printf -v "$1" '%s' "$_cdn_value"
+}
+
 escape_json_string() {
     LC_ALL=C awk '
         BEGIN {

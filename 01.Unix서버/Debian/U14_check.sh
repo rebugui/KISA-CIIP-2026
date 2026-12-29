@@ -56,7 +56,7 @@ diagnose() {
     # root PATH 확인 (. 포함 여부)
 
     local path_has_dot=false
-    local path_issues=""
+    local path_issues="" positions=""
     local root_home_perms=""
     local path_dirs_issues=""
 
@@ -75,7 +75,7 @@ diagnose() {
                 if [[ -z "${path_entries[index]}" || "${path_entries[index]}" =~ ^\.(/+\.?)*$ ]]; then
                     path_has_dot=true
                     path_issues="PATH 앞 또는 중간에 현재 디렉터리 요소 존재"
-                    break
+                    positions+="${positions:+, }$((index + 1))번째"
                 fi
             done
         fi
@@ -140,6 +140,20 @@ diagnose() {
         status="양호"
         inspection_summary="root PATH의 앞이나 중간에 현재 디렉터리 요소가 없습니다."
         command_result="- 세션 PATH: 앞·중간에 현재 디렉터리 요소 없음"
+    fi
+    if [[ -n "$root_path" ]]; then
+        local display
+        ciip_display_name display "$root_path"
+        command_result+="${newline}- 검사한 PATH: $display"
+        if [[ "$root_path" == *$'\n'* ]]; then
+            command_result+="${newline}- PATH 판정 범위: 첫 줄에서 읽은 요소만 확인 (개행 이후 미확인)"
+        fi
+        if [[ -n "$positions" ]]; then
+            command_result+="${newline}- 현재 디렉터리 위치: $positions"
+        fi
+        if [[ -n "${CIIP_U14_SESSION_PATH+x}" ]]; then
+            session="CIIP_U14_SESSION_PATH로 전달된 값 (환경 설정 파일은 확인하지 않음)"
+        fi
     fi
     command_result+="${newline}- /root 권한(참고, 판정 제외): ${root_home_perms}"
     if [[ -n "$path_dirs_issues" ]]; then

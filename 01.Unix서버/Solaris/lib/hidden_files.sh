@@ -1,5 +1,5 @@
 #!/bin/bash
-# Print only filesystem types, counts and status. Never pass collected names to the report.
+# Linux 점검에서 names를 요청한 경우에만 경로를 함께 수집한다.
 # results.sh가 없으면 기록하지 않는다.
 declare -F command_exec >/dev/null || command_exec() (
     while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do export "$1"; shift; done
@@ -95,6 +95,20 @@ hidden_inventory() {
             pattern="${other//\*/\\*}"; pattern="${pattern//\?/\\?}"; pattern="${pattern//\[/\\[}"
             expression+=(-path "$pattern" -prune -o)
         done
+        if [[ "$os" == Linux && "${2:-}" == names ]]; then
+            local display
+            if command_exec LC_ALL=C find "${expression[@]}" -name '.*' ! -name . ! -name .. \
+                    \( -type f -o -type d -o -type l \) -printf '%y%p\0' 2>/dev/null |
+                while IFS= read -r -d '' entry; do
+                    ciip_display_name display "${entry:1}"
+                    printf '%s  - %s\n' "${entry:0:1}" "$display"
+                done; then
+                scanned=$((scanned+1))
+            else
+                errors=$((errors+1))
+            fi
+            continue
+        fi
         if counts="$(set -o pipefail; command_exec LC_ALL=C find "${expression[@]}" -name '.*' ! -name . ! -name .. \
                 \( -type f -o -type d -o -type l \) -exec /bin/sh -c '
                     f=0; d=0; l=0
@@ -125,14 +139,30 @@ audit_local_hidden_files() {
     command_executed=""  # RedHat and Solaris still pass this; the recorded commands are used.
     command_result=$'- 숨김 항목 집계: 확인 불가 (마운트 범위 또는 검색 결과 미확인)\n- 확인 범위: 로컬 파일시스템 (네트워크·자동 마운트 및 가상 파일시스템 제외)'
     os="$(command_exec uname -s)" || return 0
-    if values="$(set -o pipefail; hidden_inventory "$os" 2>/dev/null)"; then
+    if values="$(set -o pipefail; hidden_inventory "$os" "${1:-}" 2>/dev/null)"; then
+        local names="" has_entries=0
+        if [[ "$values" == *$'\n'* ]]; then
+            has_entries=1
+            names="$(awk '
+                function group(k, label, i) {
+                    printf "- %s: %d개\n", label, n[k]
+                    for (i=1; i<=n[k]; i++) print path[k,i]
+                }
+                /^[fdl]/ { k=substr($0,1,1); path[k,++n[k]]=substr($0,2) }
+                END { group("f","숨김 파일"); group("d","숨김 디렉터리"); group("l","숨김 링크") }
+            ' <<< "$values")" || return 0
+            values="${values##*$'\n'}"
+        fi
         [[ "$values" =~ ^[0-9]+(\ [0-9]+){7}$ ]] || return 0
         read -r scanned remote virtual unknown errors files dirs links <<< "$values"
-        printf -v command_result -- '- %s: %s개\n' "숨김 파일" "$files" "숨김 디렉터리" "$dirs" "숨김 링크" "$links" \
+        if [[ -z "$names" ]]; then
+            printf -v names -- '- 숨김 파일: %s개\n- 숨김 디렉터리: %s개\n- 숨김 링크: %s개' "$files" "$dirs" "$links"
+        fi
+        printf -v command_result -- '- %s: %s개\n' \
             "검색을 마친 로컬 마운트" "$scanned" "제외한 네트워크·자동 마운트" "$remote" "제외한 가상 마운트" "$virtual" \
             "종류를 알 수 없는 마운트" "$unknown" "검색·범위 오류" "$errors"
-        command_result="${command_result%$'\n'}"
-        if (( scanned && !(unknown || errors || files || dirs || links) )); then
+        command_result="$names"$'\n'"${command_result%$'\n'}"
+        if (( scanned && !(unknown || errors || files || dirs || links || has_entries) )); then
             diagnosis_result=GOOD; status=양호
             inspection_summary="확인한 로컬 파일시스템 전체에서 숨김 파일·디렉터리·링크를 찾지 못했습니다."
         fi

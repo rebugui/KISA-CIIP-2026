@@ -19,6 +19,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "$SCRIPT_DIR/lib/linux_service_state.sh" || exit 1
 
 ITEM_ID="U-49"
 ITEM_NAME="DNS 보안 버전 패치"
@@ -78,6 +79,14 @@ diagnose() {
         else
             command_result+=$'\n'"- /usr/sbin/named와 실행 파일이 일치하는 프로세스: ${matched}개"
         fi
+    fi
+
+    local service_state service_evidence
+    read_linux_service_state dns
+    if [[ "$service_state" == stopped ]]; then
+        apply_linux_service_state DNS
+    else
+        command_result+=$'\n'"$service_evidence"
     fi
 
     save_dual_result \

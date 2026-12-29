@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/linux_service_state.sh" || exit 1
 command_log_start
 
 ITEM_ID="U-57"
@@ -77,21 +78,51 @@ diagnose() {
     ' /etc/pam.d/vsftpd 2>/dev/null)"; then
         command_result+="- vsftpd PAM의 /etc/ftpusers 차단 규칙: ${count}건"$'\n'
     fi
-    local config userlist
+    local config userlist mode display
     for config in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$config" ]] || continue
-        userlist="$(command_exec awk -F= '
-            $1 == "userlist_enable" { enable=$2 }
-            $1 == "userlist_deny" { deny=$2 }
-            $1 == "userlist_file" { file=$2 }
-            END { if (enable == "YES" && (deny == "" || deny == "YES") && file ~ /^\//) print file }
-        ' "$config" 2>/dev/null)" || continue
-        if [[ -n "$userlist" && -f "$userlist" ]] &&
+        userlist="$(command_exec awk '
+            /^[[:space:]]*userlist_(enable|deny|file)[[:space:]]*=/ {
+                key=$0; sub(/=.*/, "", key); gsub(/[[:space:]]/, "", key)
+                sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, "")
+                settings[key]=$0
+            }
+            END {
+                if (settings["userlist_enable"] != "YES") exit
+                deny=settings["userlist_deny"]
+                if (deny == "") deny="YES"
+                if (deny != "YES" && deny != "NO") print "?"
+                else print deny ":" settings["userlist_file"]
+            }
+        ' "$config" 2>/dev/null)" || {
+            command_result+="- $config 사용자 목록: 확인 불가 (설정 조회 실패)"$'\n'
+            continue
+        }
+        case "$userlist" in
+            YES:*) mode=거부 ;;
+            NO:*) mode=허용 ;;
+            "") command_result+="- $config 사용자 목록: 활성 설정 미확인"$'\n'; continue ;;
+            *) command_result+="- $config 사용자 목록: 확인 불가 (userlist_deny 해석 실패)"$'\n'; continue ;;
+        esac
+        userlist="${userlist#*:}"
+        ciip_display_name display "$userlist"
+        command_result+="- $config 사용자 $mode 목록 (${display:-경로 미지정})"
+        if [[ "$userlist" == /* && -f "$userlist" ]] &&
            count="$(command_exec awk '$0 == "root" { n++ } END { print n+0 }' "$userlist" 2>/dev/null)"; then
-            command_result+="- vsftpd 사용자 거부 목록(${userlist})의 root 항목: ${count}건"$'\n'
+            command_result+="의 root 항목: ${count}건"$'\n'
+        else
+            command_result+=": root 포함 여부 확인 불가 (절대 경로 미지정 또는 파일 조회 실패)"$'\n'
         fi
     done
     command_result="${command_result%$'\n'}"
+
+    local service_state service_evidence
+    read_linux_service_state ftp
+    if [[ "$service_state" == stopped ]]; then
+        apply_linux_service_state FTP
+    else
+        command_result+=$'\n'"$service_evidence"
+    fi
 
     save_dual_result \
         "${ITEM_ID}" \

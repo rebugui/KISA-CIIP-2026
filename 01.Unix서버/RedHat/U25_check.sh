@@ -59,7 +59,8 @@ collect_linux_local_scan_roots() {
 }
 
 audit_linux_world_writable() {
-    local root device counts complete=true
+    local root device complete=true record path display entry finished
+    local file_list="" dir_list="" sticky_list="" dev kind mode
     local files=0 directories=0 sticky=0
     local -a roots=()
     diagnosis_result="MANUAL"
@@ -82,39 +83,45 @@ audit_linux_world_writable() {
             complete=false
             continue
         fi
-        if ! counts="$(command_exec find -H "$root" -xdev -perm -0002 \( -type f -o -type d \) -printf '%D:%y:%m\n' 2>/dev/null |
-            awk -F: -v device="$device" '
-                "d" $1 != "d" device { next }
-                $2 == "f" { files++; next }
-                $2 == "d" && $3 ~ /^[1357][0-7][0-7][0-7]$/ { sticky++; next }
-                $2 == "d" { directories++ }
-                END { printf "%d:%d:%d", files, directories, sticky }
-            ')"; then
-            complete=false
-        fi
-        if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-            files=$((files + 10#${BASH_REMATCH[1]}))
-            directories=$((directories + 10#${BASH_REMATCH[2]}))
-            sticky=$((sticky + 10#${BASH_REMATCH[3]}))
-        else
-            complete=false
-        fi
+        finished=false
+        while IFS= read -r -d '' record; do
+            if [[ -z "$record" ]]; then finished=true; break; fi
+            IFS= read -r -d '' path || break
+            IFS=: read -r dev kind mode <<< "$record"
+            [[ "$dev" == "$device" ]] || continue
+            ciip_display_name display "$path"
+            entry=$'\n'"  - $display ($mode)"
+            if [[ "$kind" == f ]]; then
+                files=$((files+1)); file_list+="$entry"
+            elif [[ "$mode" =~ ^[1357][0-7]{3}$ ]]; then
+                sticky=$((sticky+1)); sticky_list+="$entry"
+            else
+                directories=$((directories+1)); dir_list+="$entry"
+            fi
+        done < <(command_exec find -H "$root" -xdev -perm -0002 \( -type f -o -type d \) \
+            -printf '%D:%y:%m\0%p\0' 2>/dev/null && printf '\0')
+        [[ "$finished" == true ]] || complete=false
     done
-    command_result="- 검색 경로: ${#roots[@]}개"$'\n'"- 전체 사용자 쓰기 가능 파일: ${files}개"
-    command_result+=$'\n'"- 전체 사용자 쓰기 가능 디렉터리(sticky 제외): ${directories}개"
-    command_result+=$'\n'"- 전체 사용자 쓰기 가능 sticky 디렉터리: ${sticky}개"
+    command_result="- 검색 경로: ${#roots[@]}개"$'\n'"- 전체 사용자 쓰기 가능 파일: ${files}개$file_list"
+    command_result+=$'\n'"- 전체 사용자 쓰기 가능 디렉터리(sticky 제외): ${directories}개$dir_list"
+    command_result+=$'\n'"- 전체 사용자 쓰기 가능 sticky 디렉터리: ${sticky}개$sticky_list"
     if [[ "$complete" == true ]]; then
         command_result+=$'\n- 검색: 완료'
     else
         command_result+=$'\n- 검색: 미완료 (확인된 항목만 집계)'
     fi
     if [[ "$complete" == true ]]; then
-        if (( files == 0 && directories == 0 )); then
+        # U-25의 판정 대상은 일반 파일이다. 디렉터리는 참고로만 표시한다.
+        if (( files == 0 )); then
             diagnosis_result="GOOD"
             status="양호"
-            inspection_summary="검색 범위에서 전체 사용자 쓰기 가능 파일 및 sticky 비트 없는 쓰기 가능 디렉터리가 없습니다."
+            if (( directories )); then
+                inspection_summary="검색 범위에서 전체 사용자 쓰기 가능 일반 파일이 없습니다. 디렉터리 목록은 참고용입니다."
+            else
+                inspection_summary="검색 범위에서 전체 사용자 쓰기 가능 파일 및 sticky 비트 없는 쓰기 가능 디렉터리가 없습니다."
+            fi
         else
-            inspection_summary="전체 사용자 쓰기가 허용된 파일과 디렉터리의 설정 사유를 승인 내역과 대조하세요."
+            inspection_summary="전체 사용자 쓰기가 허용된 일반 파일의 설정 사유를 승인 내역과 대조하세요."
         fi
     fi
 }
@@ -140,12 +147,18 @@ GUIDELINE_REMEDIATION="worldwritable 파일 존재 여부를 확인하고 불필
 diagnose() {
     local status inspection_summary command_result
     audit_linux_world_writable "$@"
-    (( $# == 0 )) || command_result+=$'\n'"- 확인 범위: 인자로 지정한 경로 $*"
+    if (( $# )); then
+        local display
+        ciip_display_name display "$*"
+        command_result+=$'\n'"- 확인 범위: 인자로 지정한 경로 $display"
+    fi
 
     if (( $# > 0 )) && [[ "$diagnosis_result" == GOOD ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
-        inspection_summary="인자로 지정한 경로만 검색했습니다($*). 나머지 파일시스템을 확인하세요."
+        local scope
+        ciip_display_name scope "$*"
+        inspection_summary="인자로 지정한 경로만 검색했습니다($scope). 나머지 파일시스템을 확인하세요."
     fi
 
     # 네트워크 마운트가 있거나 목록을 읽지 못하면 양호로 보지 않는다.

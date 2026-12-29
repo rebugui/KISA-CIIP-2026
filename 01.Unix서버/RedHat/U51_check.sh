@@ -19,6 +19,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "$SCRIPT_DIR/lib/linux_service_state.sh" || exit 1
 
 ITEM_ID="U-51"
 ITEM_NAME="DNS 서비스의 취약한 동적 업데이트 설정 금지"
@@ -47,9 +48,24 @@ diagnose() {
             command_result="- CIIP_BIND_CONFIG: 확인 불가 (일반 파일의 절대 경로 필요)"
         fi
     fi
+    local service_state service_evidence named_config="" primary=""
+    read_linux_service_state dns
+    if [[ "$service_state" == running ]]; then
+        linux_named_config /etc/named.conf
+        if [[ -n "$named_config" && -z "${CIIP_BIND_CONFIG:-}" ]]; then
+            candidates=("$named_config")
+        fi
+    fi
     for file in "${candidates[@]}"; do
         [[ -f "$file" ]] || continue
         if config="$(command_exec named-checkconf -p -x "$file" 2>/dev/null)"; then
+            if [[ -n "$named_config" && "$file" -ef "$named_config" ]] &&
+               primary=$(linux_updates_blocked <<< "$config"); then
+                diagnosis_result="GOOD"
+                status="양호"
+                inspection_summary="실행 설정의 모든 주 영역에서 동적 업데이트가 차단되어 있습니다."
+                command_result+="- 동적 업데이트 차단 주 영역: ${primary}개 (기본 차단 포함)"$'\n'
+            fi
             counts="$(awk '
                 /^[[:space:]]*update-policy[[:space:]]/ { policies++ }
                 /^[[:space:]]*allow-update[[:space:]]+[{]/ { collecting=1; declarations++; statement="" }
@@ -74,6 +90,13 @@ diagnose() {
     done
     command_result="${command_result%$'\n'}"
     command_result="${command_result:-- BIND 설정: 확인 불가 (기본 경로의 설정 파일 미확인)}"
+
+    command_result+=$'\n'"$service_evidence"
+    if [[ "$service_state" == stopped ]]; then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="DNS 서비스가 실행 중이 아니어서 동적 업데이트가 동작하지 않습니다."
+    fi
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

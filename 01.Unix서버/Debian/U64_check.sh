@@ -42,7 +42,8 @@ diagnose() {
 
     local status="수동진단"
     local inspection_summary="패치 정책, 적용 주기 및 보안 권고별 적용 내역을 확인하세요."
-    local command_result kernel catalog counts indices=0 file periodic upgrade
+    local command_result kernel catalog indices=0 file periodic upgrade
+    local count=0 security=0 rows line display details=""
     diagnosis_result="MANUAL"
 
     kernel=$(command_exec uname -r 2>/dev/null)
@@ -57,14 +58,17 @@ diagnose() {
     if (( indices == 0 )); then
         command_result+=$'\n'"- 업데이트 후보: 확인 불가 (로컬 인덱스 없음)"
     elif catalog=$(command_exec LC_ALL=C apt list --upgradable 2>/dev/null); then
-        counts=$(awk '
-            $1 ~ /\// && /\[upgradable from:/ {
-                count++
-                if ($1 ~ /[-]security([,/]|$)/) security++
-            }
-            END { printf "- 업데이트 후보: %d개, 보안 저장소 후보 %d개", count+0, security+0 }
-        ' <<< "$catalog")
-        command_result+=$'\n'"${counts} (로컬 인덱스 기준)"
+        rows=$(awk '$1 ~ /\// && /\[upgradable from:/ {
+            print ($1 ~ /[-]security([,/]|$)/ ? 1 : 0) $0
+        }' <<< "$catalog")
+        while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
+            count=$((count+1))
+            security=$((security+${line:0:1}))
+            ciip_display_name display "${line:1}"
+            details+=$'\n'"  - $display"
+        done <<< "$rows"
+        command_result+=$'\n'"- 업데이트 후보: ${count}개, 보안 저장소 후보 ${security}개 (로컬 인덱스 기준)$details"
     else
         command_result+=$'\n'"- 업데이트 후보: 확인 불가 (apt 조회 실패)"
     fi

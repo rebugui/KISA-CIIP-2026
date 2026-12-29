@@ -47,9 +47,11 @@ diagnose() {
     local command_result="- UMASK: 확인 불가 (시작 파일이 없거나 조회 실패)" command_executed=""
     local files=() file output value context uid_min uid home shell invalid=0 safe=0 weak=0
     local -A reviewed_homes=()
+    local account display location index row weak_list="" invalid_list=""
     if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
           ( ! -d /etc/profile.d || ! -r /etc/profile.d || ! -x /etc/profile.d ) ]]; then
         invalid=$((invalid + 1))
+        invalid_list+=$'\n  - /etc/profile.d (목록 확인 불가)'
     fi
     for file in /etc/profile /etc/bash.bashrc /etc/bashrc /etc/profile.d/*.sh /etc/csh.cshrc /etc/csh.login /etc/login.defs /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$file" ]] && files+=("$file")
@@ -58,10 +60,12 @@ diagnose() {
     uid_min="$(command_exec awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
     if [[ -r /etc/passwd ]]; then
-        while IFS=: read -r _ _ uid _ _ home shell || [[ -n "$uid$home$shell" ]]; do
+        while IFS=: read -r account _ uid _ _ home shell || [[ -n "$uid$home$shell" ]]; do
             case "${shell##*/}" in false|nologin|null) continue ;; esac
             if [[ ! "$uid" =~ ^[0-9]+$ ]]; then
                 invalid=$((invalid + 1))
+                ciip_display_name display "$account ($home)"
+                invalid_list+=$'\n'"  - $display (UID 확인 불가)"
                 continue
             fi
             if (( 10#$uid != 0 && 10#$uid < 10#$uid_min )); then
@@ -72,6 +76,8 @@ diagnose() {
             fi
             if [[ "$home" != /* || ! -d "$home" || ! -x "$home" ]]; then
                 invalid=$((invalid + 1))
+                ciip_display_name display "$account ($home)"
+                invalid_list+=$'\n'"  - $display (홈 확인 불가)"
                 continue
             fi
             [[ -z "${reviewed_homes[$home]+set}" ]] || continue
@@ -82,41 +88,52 @@ diagnose() {
         done < <(ciip_account_list passwd /etc/passwd homes)
     else
         invalid=$((invalid + 1))
+        invalid_list+=$'\n  - /etc/passwd (읽기 불가)'
     fi
 
+    # 파일명에 개행이 있어도 한 설정이 한 행이 되도록 인자 번호로 위치를 전달한다.
     if (( ${#files[@]} )) &&
        output="$(command_exec awk '
+            BEGIN { for (i=1; i<ARGC; i++) pos[ARGV[i]]=i-1 }
+            function emit(v) { print pos[FILENAME] ":" FNR ":" v }
             { sub(/#.*/, "") }
             FILENAME == "/etc/login.defs" && $1 == "UMASK" {
-                if (NF == 2) print $2; else print "unknown"
+                emit(NF == 2 ? $2 : "unknown")
                 next
             }
             FILENAME ~ /vsftpd[.]conf$/ {
                 line=$0
                 gsub(/[[:space:]]/, "", line)
-                if (line ~ /^local_umask=/) { sub(/^[^=]*=/, "", line); print (line == "" ? "unknown" : line) }
+                if (line ~ /^local_umask=/) { sub(/^[^=]*=/, "", line); emit(line == "" ? "unknown" : line) }
                 next
             }
             FILENAME != "/etc/login.defs" && $1 == "export" && NF == 2 && $2 == "umask" { next }
             FILENAME != "/etc/login.defs" && $1 == "umask" {
-                if (NF == 2) print $2; else print "unknown"
+                emit(NF == 2 ? $2 : "unknown")
                 next
             }
-            FILENAME != "/etc/login.defs" && /(^|[^[:alnum:]_])umask([^[:alnum:]_]|$)/ { print "unknown" }
+            FILENAME != "/etc/login.defs" && /(^|[^[:alnum:]_])umask([^[:alnum:]_]|$)/ { emit("unknown") }
        ' "${files[@]}" 2>/dev/null)"; then
-        while IFS= read -r value; do
-            [[ -n "$value" ]] || continue
+        while IFS= read -r row; do
+            [[ -n "$row" ]] || continue
+            index=${row%%:*}
+            row=${row#*:}
+            value=${row#*:}
+            ciip_display_name location "${files[index]}:${row%%:*}"
             if [[ ! "$value" =~ ^[0-7]{1,4}$ ]] || (( 8#$value > 0777 )); then
                 invalid=$((invalid + 1))
+                invalid_list+=$'\n'"  - $location (UMASK 해석 불가)"
             elif (( (8#$value & 0022) == 0022 )); then
                 safe=$((safe + 1))
             else
                 weak=$((weak + 1))
+                weak_list+=$'\n'"  - $location (UMASK $value)"
             fi
         done <<< "$output"
         context="$(command_exec umask)"
         command_result="- 진단 프로세스 UMASK: $context"$'\n'"- 그룹·기타 쓰기 차단: ${safe}건"
-        command_result+=$'\n'"- 그룹·기타 쓰기 미차단: ${weak}건"$'\n'"- 해석 또는 접근 불가: ${invalid}건"
+        command_result+=$'\n'"- 그룹·기타 쓰기 미차단: ${weak}건$weak_list"
+        command_result+=$'\n'"- 해석 또는 접근 불가: ${invalid}건$invalid_list"
         if (( invalid == 0 && weak > 0 && safe == 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"

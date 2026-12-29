@@ -46,13 +46,21 @@ diagnose() {
     if counts="$(command_value awk -F: '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { malformed++; next }
         $3 ~ /^0+$/ && $1 == "root" { root++; next }
-        $3 ~ /^0+$/ { other++ }
-        END { printf "%d:%d:%d", root, other, malformed }
+        $3 ~ /^0+$/ { names[++other]=$1 }
+        END {
+            printf "%d:%d:%d", root, other, malformed
+            for (i=1; i<=other; i++) printf "\n%s", names[i]
+        }
     ' <(ciip_account_list passwd /etc/passwd) 2>/dev/null)" &&
-       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+       [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local roots="${BASH_REMATCH[1]}" other="${BASH_REMATCH[2]}" malformed="${BASH_REMATCH[3]}"
-        command_result="- UID 0인 root 레코드: ${roots}건"$'\n'"- UID 0인 root 외 레코드: ${other}건"$'\n'"- 형식 오류 레코드: ${malformed}건"
+        command_result="- UID 0인 root 레코드: ${roots}건"$'\n'"- UID 0인 root 외 레코드: ${other}건"
         if (( other > 0 )); then
+            local account display
+            while IFS= read -r account; do
+                ciip_display_name display "$account"
+                command_result+=$'\n'"  - $display"
+            done <<< "${counts#*$'\n'}"
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="root 외 로컬 UID 0 계정이 있습니다."
@@ -63,6 +71,7 @@ diagnose() {
         else
             inspection_summary="/etc/passwd의 형식 오류 또는 root 레코드 수를 확인하세요."
         fi
+        command_result+=$'\n'"- 형식 오류 레코드: ${malformed}건"
     fi
 
     # 결과 저장

@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/linux_service_state.sh" || exit 1
 command_log_start
 
 query_snmp_access_counts() {
@@ -86,12 +87,29 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실행 중인 SNMP의 허용 프로토콜 버전과 SNMPv3 적용 범위를 확인하세요."
-    local command_result="- Net-SNMP 기본 설정: 확인 불가 (조회 실패 또는 집계 형식 미확인)"
-    local counts
-    if counts="$(query_snmp_access_counts)" &&
-       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-        command_result="- community 기반 지시자: ${BASH_REMATCH[1]}건"$'\n'"- SNMPv3 관련 지시자: ${BASH_REMATCH[2]}건"
+    local command_result=""
+    local counts file
+    for file in /etc/snmp/snmpd.conf /etc/snmp/snmpd.local.conf; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        command_result+="- 설정 파일: $file"$'\n'
+        if [[ ! -f "$file" ]] || ! counts="$(query_snmp_access_counts "$file")" ||
+           [[ ! "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+            command_result+="- $file: 확인 불가 (조회 실패)"$'\n'
+            continue
+        fi
+        command_result+="- community 기반 지시자: ${BASH_REMATCH[1]}건"$'\n'"- SNMPv3 관련 지시자: ${BASH_REMATCH[2]}건"
         command_result+=$'\n'"- 모든 출발지 허용 후보: ${BASH_REMATCH[3]}건"$'\n'"- 포함 파일 지시자: ${BASH_REMATCH[4]}건"
+        command_result+=$'\n'
+    done
+    command_result="${command_result%$'\n'}"
+    command_result="${command_result:-- Net-SNMP 기본 설정: 확인 불가 (기본 경로에 파일 없음)}"
+
+    local service_state service_evidence
+    read_linux_service_state snmp
+    if [[ "$service_state" == stopped ]]; then
+        apply_linux_service_state SNMP
+    else
+        command_result+=$'\n'"$service_evidence"
     fi
 
     save_dual_result \

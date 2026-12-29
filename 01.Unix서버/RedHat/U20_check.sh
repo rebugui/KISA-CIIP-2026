@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/linux_service_state.sh" || exit 1
 command_log_start
 
 audit_linux_root_file() {
@@ -92,6 +93,14 @@ diagnose() {
     command_result="${evidence%$'\n'}"
     if [[ -z "$evidence" ]]; then
         command_result="- 확인된 설정 파일: 0개"$'\n- 확인 범위: /etc/inetd.conf 및 /etc/xinetd.conf'
+        local inetd_state inetd_evidence
+        read_linux_inetd_state
+        command_result+=$'\n'"$inetd_evidence"
+        if [[ "$inetd_state" == absent ]]; then
+            diagnosis_result="N/A"
+            status="N/A"
+            inspection_summary="기본 설정 파일이 없고 inetd와 xinetd가 없어 해당 없음입니다."
+        fi
     fi
     if (( failed > 0 )); then
         diagnosis_result="VULNERABLE"

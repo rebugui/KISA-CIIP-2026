@@ -34,16 +34,25 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="패치 정책, 적용 주기 및 보안 권고별 적용 내역을 확인하세요."
-    local command_result kernel security history latest
+    local command_result kernel security history latest line display details="" count=0
     local -a dnf_query=(dnf --cacheonly --noplugins --quiet)
 
     kernel=$(command_exec uname -r 2>/dev/null || true)
     command_result="- 실행 커널: ${kernel:-확인 불가 (커널 버전 미확인)}"
     if security=$(command_exec LC_ALL=C "${dnf_query[@]}" --setopt='*.skip_if_unavailable=False' \
         updateinfo list --updates --security 2>/dev/null); then
-        security=$(awk '$1 ~ /^[[:alnum:]_-]+:[0-9]+$/ { seen[$1]=1 }
-            END { for (id in seen) count++; print count+0 }' <<< "$security")
-        command_result+=$'\n'"- DNF 로컬 캐시의 적용 후보 보안 권고: ${security}건"
+        security=$(awk '$1 ~ /^[[:alnum:]_-]+:[0-9]+$/ {
+            if (!($1 in packages)) ids[++n]=$1
+            packages[$1]=packages[$1] (packages[$1] ? ", " : "") $NF
+        }
+        END { for (i=1; i<=n; i++) print ids[i], packages[ids[i]] }' <<< "$security")
+        while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
+            ciip_display_name display "$line"
+            details+=$'\n'"  - $display"
+            count=$((count+1))
+        done <<< "$security"
+        command_result+=$'\n'"- DNF 로컬 캐시의 적용 후보 보안 권고: ${count}건$details"
     else
         command_result+=$'\n'"- 보안 권고 후보: 확인 불가 (DNF 로컬 캐시 또는 명령 확인 필요)"
     fi

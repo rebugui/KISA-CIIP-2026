@@ -33,15 +33,24 @@ audit_duplicate_local_uids() {
             uid=$3
             sub(/^0+/, "", uid)
             if (uid == "") uid="0"
-            if (++seen[uid] == 2) duplicates++
+            if (++seen[uid] == 2) repeated[++duplicates]=uid
+            names[uid]=names[uid] (seen[uid] == 1 ? "" : ", ") $1
             total++
         }
-        END { printf "%d:%d:%d", total, duplicates, invalid }
+        END {
+            printf "%d:%d:%d", total, duplicates, invalid
+            for (i=1; i<=duplicates; i++) printf "\nUID %s: %s", repeated[i], names[repeated[i]]
+        }
     ' /etc/passwd 2>/dev/null)" &&
-       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+       [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local total="${BASH_REMATCH[1]}" duplicates="${BASH_REMATCH[2]}" invalid="${BASH_REMATCH[3]}"
-        command_result="- 로컬 계정 레코드: ${total}개"$'\n'"- 중복 UID: ${duplicates}개"$'\n'"- 형식 오류: ${invalid}건"
+        command_result="- 로컬 계정 레코드: ${total}개"$'\n'"- 중복 UID: ${duplicates}개"
         if (( duplicates > 0 )); then
+            local entry display
+            while IFS= read -r entry; do
+                ciip_display_name display "$entry"
+                command_result+=$'\n'"  - $display"
+            done <<< "${counts#*$'\n'}"
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="동일한 숫자 UID를 사용하는 로컬 계정 레코드가 있습니다."
@@ -52,6 +61,7 @@ audit_duplicate_local_uids() {
         else
             inspection_summary="/etc/passwd의 레코드 형식과 조회 범위를 확인하세요."
         fi
+        command_result+=$'\n'"- 형식 오류: ${invalid}건"
     fi
 
 }

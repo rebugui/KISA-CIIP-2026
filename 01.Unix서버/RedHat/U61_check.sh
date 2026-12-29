@@ -18,12 +18,13 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/linux_service_state.sh" || exit 1
 command_log_start
 
 audit_unix_snmp_acl() {
     local platform="$1" etc="$2" file counts dialect
     local legacy v3 broad includes explicit unknown views access loopback wildcard other
-    local net_files=("$etc/snmp/snmpd.conf") native_files=()
+    local net_files=("$etc/snmp/snmpd.conf" "$etc/snmp/snmpd.local.conf") native_files=()
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 중인 SNMP 에이전트의 원본·사용자·뷰 제한을 기관 승인 정책과 대조하세요."
@@ -208,6 +209,14 @@ GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 �
 diagnose() {
     local status inspection_summary command_result
     audit_unix_snmp_acl RedHat /etc
+
+    local service_state service_evidence
+    read_linux_service_state snmp
+    if [[ "$service_state" == stopped ]]; then
+        apply_linux_service_state SNMP
+    else
+        command_result+=$'\n'"$service_evidence"
+    fi
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

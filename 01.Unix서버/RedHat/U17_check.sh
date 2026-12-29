@@ -27,7 +27,7 @@ linux_startup_link_parent_metadata() {
     for link in "$@"; do
         if ! IFS= read -r -d '' target < <(readlink -z -- "$link") ||
            ! IFS= read -r -d '' resolved < <(realpath -ez -- "$link"); then
-            printf 'unresolved-link-parent\n'
+            printf 'unresolved-link-parent:%s\0' "$link"
             continue
         fi
         [[ "$target" == /* ]] || target="${link%/*}/$target"
@@ -40,8 +40,8 @@ linux_startup_link_parent_metadata() {
             done
         done
     done
-    LC_ALL=C stat -Lc '%u:%a:%F:%t:%T:linked-parent' -- "${!directories[@]}" ||
-        printf 'unresolved-link-parent\n'
+    LC_ALL=C stat -L --printf='%u:%a:%F:%t:%T:linked-parent:%n\0' -- "${!directories[@]}" ||
+        printf 'unresolved-link-parent:%s\0' "$link"
 }
 
 audit_linux_startup_permissions() {
@@ -49,7 +49,7 @@ audit_linux_startup_permissions() {
     status="수동진단"
     inspection_summary="시작 파일을 모두 조회할 수 없습니다."
     command_result="- 시작 파일: 확인 불가 (시작 디렉터리가 없거나 검색 실패)"
-    local counts path scan_ok=true library="${BASH_SOURCE[0]}"
+    local counts="" path scan_ok=false library="${BASH_SOURCE[0]}"
     command_none "SysV 및 systemd 시작 디렉터리를 찾을 수 없음"
     local paths=()
     for path in /etc/init.d /etc/rc.d /etc/rc[0-6S].d \
@@ -65,33 +65,65 @@ audit_linux_startup_permissions() {
     fi
 
     if (( ${#paths[@]} )); then
-        counts="$(command_exec find -H "${paths[@]}" \( -type l -xtype d -printf 'unscanned-directory\n' \) -o \
-            \( \( -type f -o -type l -o -type d \) \
-            -exec env LC_ALL=C stat -Lc '%u:%a:%F:%t:%T' -- {} + \
-            \( ! -type l -o ! -xtype f -o -exec "$BASH" -c \
-                'source "$1"; shift; linux_startup_link_parent_metadata "$@"' bash "$library" {} + \) \) 2>/dev/null |
-            awk -F: '
-                NF == 5 && $3 == "character special file" && $4 == "1" && $5 == "3" { next }
-                NF == 6 && ($6 != "linked-parent" || $3 != "directory") { invalid++; next }
-                (NF != 5 && NF != 6) || $1 !~ /^[0-9]+$/ || $2 !~ /^[0-7]+$/ ||
-                    $3 !~ /^(directory|regular( empty)? file)$/ { invalid++; next }
+        local row display owner mode bad_files="" review_files="" invalid_files="" parent_files=""
+        # NUL로 경로 경계를 보존한다. 집계에 사용한 동일 레코드에서 표시할 파일만 내보낸다.
+        while IFS= read -r -d '' row; do
+            case "$row" in
+                done) scan_ok=true ;;
+                counts:*) counts="${row#*:}" ;;
+                invalid:*)
+                    ciip_display_name display "${row#*:}"
+                    invalid_files+=$'\n'"  - $display (확인 불가)" ;;
+                *)
+                    IFS=: read -r owner mode _ <<< "${row#*:}"
+                    [[ "$owner" != 0 ]] && owner="UID $owner" || owner="소유자 root"
+                    printf -v mode '%04o' "$((8#$mode))"
+                    ciip_display_name display "${row#*:*:*:}"
+                    if [[ "$row" == bad:* ]]; then
+                        bad_files+=$'\n'"  - $display ($mode, $owner)"
+                    elif [[ "$row" == parent:* ]]; then
+                        parent_files+=$'\n'"  - $display ($mode, $owner)"
+                    else
+                        review_files+=$'\n'"  - $display ($mode, $owner)"
+                    fi ;;
+            esac
+        done < <(
+            command_exec find -H "${paths[@]}" \( -type l -xtype d -printf 'unscanned-directory:%p\0' \) -o \
+                \( \( -type f -o -type l -o -type d \) \
+                -exec env LC_ALL=C stat -L --printf='%u:%a:%F:%t:%T::%n\0' -- {} + \
+                \( ! -type l -o ! -xtype f -o -exec "$BASH" -c \
+                    'source "$1"; shift; linux_startup_link_parent_metadata "$@"' bash "$library" {} + \) \) 2>/dev/null |
+            LC_ALL=C awk -F: -v RS='\0' '
                 {
-                    # 판단기준 대상은 시작 스크립트 파일이다.
+                    path=$0
+                    if ($1 == "unscanned-directory" || $1 == "unresolved-link-parent") {
+                        sub(/^[^:]*:/, "", path)
+                        invalid++; printf "invalid:%s%c", path, 0; next
+                    }
+                    sub(/^[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:[^:]*:/, "", path)
+                    if ($3 == "character special file" && $4 == "1" && $5 == "3") next
+                    if (NF < 7 || ($6 != "" && ($6 != "linked-parent" || $3 != "directory")) ||
+                        $1 !~ /^[0-9]+$/ || $2 !~ /^[0-7]+$/ || $3 !~ /^(directory|regular( empty)? file)$/) {
+                        invalid++; printf "invalid:%s%c", path, 0; next
+                    }
                     if ($3 == "directory") { directories++; next }
                     checked++
-                    if ($1 != 0) violations++
-                    else if ($6 == "linked-parent" && $2 ~ /^[1357][0-7][0-7][2367]$/) parent_review++
-                    else if ($2 ~ /[2367]$/) violations++
-                    else if ($2 ~ /[2367][0-7]$/) group_writable++
+                    if ($1 != 0) { violations++; kind="bad" }
+                    else if ($6 == "linked-parent" && $2 ~ /^[1357][0-7][0-7][2367]$/) { parent_review++; kind="parent" }
+                    else if ($2 ~ /[2367]$/) { violations++; kind="bad" }
+                    else if ($2 ~ /[2367][0-7]$/) { group_writable++; kind="review" }
+                    else next
+                    printf "%s:%s:%s:%s%c", kind, $1, $2, path, 0
                 }
-                END { printf "%d:%d:%d:%d:%d:%d", checked, violations, invalid, group_writable, directories, parent_review }
-            ')" || scan_ok=false
+                END { printf "counts:%d:%d:%d:%d:%d:%d%c", checked, violations, invalid, group_writable, directories, parent_review, 0 }
+            ' && printf 'done\0'
+        )
         if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
             local checked="${BASH_REMATCH[1]}" violations="${BASH_REMATCH[2]}" invalid="${BASH_REMATCH[3]}"
             local group_writable="${BASH_REMATCH[4]}" directories="${BASH_REMATCH[5]}" parent_review="${BASH_REMATCH[6]}"
             command_result="- 시작 파일·링크 대상: ${checked}건"$'\n'"- 디렉터리: ${directories}건"
-            command_result+=$'\n'"- 기준 미충족: ${violations}건"$'\n'"- 형식 오류: ${invalid}건"
-            command_result+=$'\n'"- 그룹 쓰기: ${group_writable}건"$'\n'"- 링크 상위 sticky 경로 검토: ${parent_review}건"
+            command_result+=$'\n'"- 기준 미충족: ${violations}건$bad_files"$'\n'"- 형식 오류: ${invalid}건$invalid_files"
+            command_result+=$'\n'"- 그룹 쓰기: ${group_writable}건$review_files"$'\n'"- 링크 상위 sticky 경로 검토: ${parent_review}건$parent_files"
             if [[ "$scan_ok" == true ]]; then
                 command_result+=$'\n- 검색: 완료'
             else

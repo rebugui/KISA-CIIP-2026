@@ -37,6 +37,7 @@ diagnose() {
     local inspection_summary="로컬 계정과 그룹을 조회할 수 없습니다."
     local command_result="- 로컬 그룹 구성원: 확인 불가 (조회 실패 또는 형식 오류)" counts
 
+    local group display
     if counts="$(command_exec awk -F: '
         FILENAME == ARGV[1] {
             if (NF != 7 || $1 == "" || $4 !~ /^[0-9]+$/) { invalid++; next }
@@ -50,12 +51,22 @@ diagnose() {
             if ($3+0 in primary) next
             n=split($4, members, ",")
             for (i=1; i<=n; i++) if (members[i] in accounts) next
-            candidates++
+            names[++candidates]=$1
         }
-        END { if (invalid || !groups) exit 1; printf "%d:%d", groups, candidates }
+        END {
+            if (invalid || !groups) exit 1
+            printf "%d:%d", groups, candidates
+            for (i=1; i<=candidates; i++) printf "\n%s", names[i]
+        }
     ' /etc/passwd /etc/group 2>/dev/null)" &&
-       [[ "$counts" =~ ^([0-9]+):([0-9]+)$ ]]; then
+       [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+)$ ]]; then
         command_result="- 로컬 그룹: ${BASH_REMATCH[1]}개"$'\n'"- 로컬 기본·보조 구성원이 없는 그룹: ${BASH_REMATCH[2]}개"
+        if (( BASH_REMATCH[2] )); then
+            while IFS= read -r group; do
+                ciip_display_name display "$group"
+                command_result+=$'\n'"  - $display"
+            done <<< "${counts#*$'\n'}"
+        fi
         inspection_summary="구성원이 확인되지 않은 그룹의 서비스 사용 여부, 파일 소유권 및 외부 계정 연결을 기관 기준과 대조하세요."
     fi
 
@@ -72,16 +83,21 @@ diagnose() {
                     next
                 }
                 NF != 4 || $1 == "" || $3 !~ /^[0-9]+$/ || seen[$1]++ { invalid++; next }
-                { groups++; if (!($1 in approved)) missing++ }
+                { groups++; if (!($1 in approved)) names[++missing]=$1 }
                 END {
                     if (invalid || !groups || !entries) exit 1
                     printf "%d:%d", groups, missing
+                    for (i=1; i<=missing; i++) printf "\n%s", names[i]
                 }
            ' "$approved" /etc/group 2>/dev/null)" &&
-           [[ "$comparison" =~ ^([0-9]+):([0-9]+)$ ]]; then
+           [[ "${comparison%%$'\n'*}" =~ ^([0-9]+):([0-9]+)$ ]]; then
             local total="${BASH_REMATCH[1]}" missing="${BASH_REMATCH[2]}"
             command_result+=$'\n'"- 승인 목록과 대조한 로컬 그룹: ${total}개"$'\n'"- 미승인 그룹: ${missing}개"
             if (( missing )); then
+                while IFS= read -r group; do
+                    ciip_display_name display "$group"
+                    command_result+=$'\n'"  - $display"
+                done <<< "${comparison#*$'\n'}"
                 diagnosis_result="VULNERABLE"
                 status="취약"
                 inspection_summary="기관의 승인 목록에 없는 로컬 그룹이 있습니다."

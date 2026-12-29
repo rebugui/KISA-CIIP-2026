@@ -41,10 +41,12 @@ GUIDELINE_REMEDIATION="환경 변수 파일의 일반 사용자 쓰기 권한 �
 inspect_environment_file() {
     local file="$1" expected_owner="$2" metadata owner mode
     [[ -e "$file" || -L "$file" ]] || return 0
+    ciip_display_name display "$file"
     if [[ ! -f "$file" ]] ||
         ! metadata="$(command_exec stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
         [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
         unknown=$((unknown + 1))
+        unknown_list+=$'\n'"  - $display (유형·소유자·권한 확인 불가)"
         return
     fi
     owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}"
@@ -52,8 +54,10 @@ inspect_environment_file() {
     if [[ "$file" == /etc/* ]] && (( 10#$owner == 0 && (8#$mode & 0022) == 0020 )) &&
         [[ "$(command_exec stat -Lc '%g' -- "$file" 2>/dev/null)" == 0 ]]; then
         unknown=$((unknown + 1))
+        unknown_list+=$'\n'"  - $display (root 그룹 쓰기, $mode)"
     elif (( (10#$owner != 0 && 10#$owner != 10#$expected_owner) || (8#$mode & 0022) != 0 )); then
         violations=$((violations + 1))
+        violation_list+=$'\n'"  - $display (UID $owner, 권한 $mode, 허용 UID 0 또는 $expected_owner)"
     fi
 }
 
@@ -76,9 +80,11 @@ diagnose() {
     local env_files=(.bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
     local account uid home name file
     local checked=0 violations=0 unknown=0
+    local display violation_list="" unknown_list=""
     if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
           ( ! -d /etc/profile.d || ! -r /etc/profile.d || ! -x /etc/profile.d ) ]]; then
         unknown=$((unknown + 1))
+        unknown_list+=$'\n  - /etc/profile.d (목록 확인 불가)'
     fi
     for file in /etc/profile /etc/environment /etc/bashrc /etc/bash.bashrc /etc/csh.login /etc/csh.cshrc /etc/profile.d/*.sh; do
         inspect_environment_file "$file" 0
@@ -87,10 +93,14 @@ diagnose() {
         while IFS=: read -r account _ uid _ _ home _ || [[ -n "$account$uid$home" ]]; do
             if [[ ! "$uid" =~ ^[0-9]+$ || "$home" != /* ]]; then
                 unknown=$((unknown + 1))
+                ciip_display_name display "$account ($home)"
+                unknown_list+=$'\n'"  - $display (계정 정보 확인 필요)"
                 continue
             fi
             if linux_home_lookup_blocked "$home"; then
                 unknown=$((unknown + 1))
+                ciip_display_name display "$account ($home)"
+                unknown_list+=$'\n'"  - $display (홈 접근 불가)"
                 continue
             fi
             [[ -d "$home" ]] || continue
@@ -100,8 +110,10 @@ diagnose() {
         done < <(ciip_account_list passwd /etc/passwd homes)
     else
         unknown=$((unknown + 1))
+        unknown_list+=$'\n  - /etc/passwd (읽기 불가)'
     fi
-    command_result="- 확인한 환경 파일: ${checked}건"$'\n'"- 소유자·쓰기 권한 기준 미충족: ${violations}건"$'\n'"- 확인 불가: ${unknown}건"
+    command_result="- 확인한 환경 파일: ${checked}건"$'\n'"- 소유자·쓰기 권한 기준 미충족: ${violations}건$violation_list"
+    command_result+=$'\n'"- 확인 불가: ${unknown}건$unknown_list"
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

@@ -248,7 +248,10 @@ GUIDELINE_CRITERIA_BAD="서버 및 Telnet,FTP,SMTP,DNS 서비스에 로그 온 �
 GUIDELINE_REMEDIATION="Telnet,FTP,SMTP,DNS 서비스를 사용하는 경우 설정 파일을 통해 로그온 시 경고 메시지 설정"
 
 
-BANNER_WARNING_PATTERN='warning|unauthori[sz]ed|authorized (users|personnel) only|prohibited|경고|무단|접속.?금지'
+# Warning·경고만으로는 정기 점검 안내와 접근 제한을 구분할 수 없다.
+BANNER_WARNING_PATTERN='unauthori[sz]ed|authori[sz]ed (users?|personnel|access|use) only|prohibited'
+BANNER_WARNING_PATTERN+='|(restricted to|only) authori[sz]ed (users?|personnel|persons?|access|use)([[:space:][:punct:]]|$)|무단|(접속|접근)(을|를)?[[:space:]]*금(지|합)'
+BANNER_WARNING_PATTERN+='|(허가|인가)(된|받은)[[:space:]]*(사용자|관계자)만($|(이)?[[:space:]])|불법.*처벌'
 
 # Classify file evidence without exposing the message in the report.
 banner_file_status() {

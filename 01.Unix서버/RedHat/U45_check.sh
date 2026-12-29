@@ -18,6 +18,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "$SCRIPT_DIR/lib/linux_service_state.sh" || exit 1
 
 ITEM_ID="U-45"; ITEM_NAME="메일 서비스 버전 점검"; SEVERITY="(상)"
 
@@ -190,6 +191,14 @@ diagnose() {
         inspection_summary="기관 승인 목록과 일치하지 않는 메일 서버 버전이 있습니다. 승인 목록 갱신 여부, 실제 사용 여부, 최신 보안 패치 적용을 확인하세요."
     elif [[ "$mail_installed" == true ]] && (( ${#installed[@]} == 0 )); then
         inspection_summary="메일 관련 명령 또는 실행 중인 서비스만 확인했습니다. postfix·sendmail·exim RPM은 확인되지 않아 설치된 제품과 버전을 알 수 없습니다. 실제 사용 제품과 패치 적용 여부를 확인하세요."
+    fi
+
+    local service_state service_evidence
+    read_linux_service_state smtp
+    if [[ "$service_state" == stopped ]]; then
+        apply_linux_service_state SMTP
+    else
+        command_result+=$'\n'"$service_evidence"
     fi
 
     save_dual_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"

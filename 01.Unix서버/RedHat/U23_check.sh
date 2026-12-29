@@ -78,7 +78,7 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="지정한 범위의 특수 권한 비트를 모두 확인할 수 없습니다."
-    local command_result="- 특수 권한 집계: 확인 불가 (유효한 검색 경로 없음 또는 집계 실패)" counts root complete=true
+    local command_result="- 특수 권한 집계: 확인 불가 (유효한 검색 경로 없음 또는 집계 실패)" root complete=true
 
     local -a roots=()
     if (( $# == 0 )); then
@@ -92,26 +92,23 @@ diagnose() {
         fi
     done
     if (( ${#roots[@]} )); then
-        counts="$(command_exec find -H "${roots[@]}" -xdev -type f -perm /7000 -printf '%m\n' 2>/dev/null |
-        awk '
-            /^[0-7][0-7][0-7][0-7]$/ {
-                special=substr($0,1,1)
-                if (special ~ /[4567]/) suid++
-                if (special ~ /[2367]/) sgid++
-                if (special ~ /[1357]/) sticky++
-                next
-            }
-            { invalid++ }
-            END { printf "%d:%d:%d:%d", suid, sgid, sticky, invalid }
-        ')" || complete=false
-    else
-        counts=""
-    fi
-    if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-        local suid="${BASH_REMATCH[1]}" sgid="${BASH_REMATCH[2]}"
-        local sticky="${BASH_REMATCH[3]}" invalid="${BASH_REMATCH[4]}"
-        command_result="- 검색 경로: ${#roots[@]}개"$'\n'"- 일반 파일 SUID: ${suid}건"
-        command_result+=$'\n'"- 일반 파일 SGID: ${sgid}건"$'\n'"- 일반 파일 sticky: ${sticky}건"
+        local suid=0 sgid=0 sticky=0 invalid=0 mode path display entry
+        local suid_list="" sgid_list="" sticky_list="" finished=false
+        # 모드와 경로를 한 쌍으로 읽는다. 정상 종료 때만 빈 모드를 덧붙인다.
+        while IFS= read -r -d '' mode; do
+            if [[ -z "$mode" ]]; then finished=true; break; fi
+            IFS= read -r -d '' path || break
+            if [[ ! "$mode" =~ ^[0-7]{4}$ ]]; then invalid=$((invalid+1)); continue; fi
+            ciip_display_name display "$path"
+            entry=$'\n'"  - $display ($mode)"
+            if (( 8#$mode & 04000 )); then suid=$((suid+1)); suid_list+="$entry"; fi
+            if (( 8#$mode & 02000 )); then sgid=$((sgid+1)); sgid_list+="$entry"; fi
+            if (( 8#$mode & 01000 )); then sticky=$((sticky+1)); sticky_list+="$entry"; fi
+        done < <(command_exec find -H "${roots[@]}" -xdev -type f -perm /7000 -printf '%m\0%p\0' 2>/dev/null && printf '\0')
+        [[ "$finished" == true ]] || complete=false
+        command_result="- 검색 경로: ${#roots[@]}개"$'\n'"- 일반 파일 SUID: ${suid}건$suid_list"
+        command_result+=$'\n'"- 일반 파일 SGID: ${sgid}건$sgid_list"
+        command_result+=$'\n'"- 일반 파일 sticky: ${sticky}건$sticky_list"
         command_result+=$'\n'"- 형식 오류: ${invalid}건"
         if [[ "$complete" == true ]]; then
             command_result+=$'\n- 검색: 완료'

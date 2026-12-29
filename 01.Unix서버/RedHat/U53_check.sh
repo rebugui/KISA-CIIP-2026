@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/linux_service_state.sh" || exit 1
 command_log_start
 
 ITEM_ID="U-53"
@@ -36,18 +37,31 @@ diagnose() {
     local status="수동진단"
     local inspection_summary="실행 중인 FTP 서비스의 접속 배너에서 제품명·버전·시스템 정보가 노출되는지 확인하세요."
     local command_result=""
-    local file counts
+    local file counts line display banners files
     command_none "기본 경로에서 vsftpd·ProFTPD 설정 파일을 찾지 못함"
     for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$file" ]] || continue
         if counts="$(command_exec awk -F= '
             /^[[:space:]]*#/ { next }
-            $1 ~ /^[[:space:]]*ftpd_banner[[:space:]]*$/ && $2 ~ /[^[:space:]]/ { banners++ }
-            $1 ~ /^[[:space:]]*banner_file[[:space:]]*$/ && $2 ~ /[^[:space:]]/ { files++ }
-            END { printf "%d:%d", banners, files }
-        ' "$file" 2>/dev/null)" &&
-           [[ "$counts" =~ ^([0-9]+):([0-9]+)$ ]]; then
-            command_result+="- ${file} 사용자 지정 배너: ${BASH_REMATCH[1]}건"$'\n'"- ${file} 배너 파일 지정: ${BASH_REMATCH[2]}건"$'\n'
+            $1 ~ /^[[:space:]]*(ftpd_banner|banner_file)[[:space:]]*$/ && $2 ~ /[^[:space:]]/ {
+                sub(/^[[:space:]]*/, ""); print NR ":" $0
+            }
+        ' "$file" 2>/dev/null)"; then
+            local banner_rows="" file_rows=""
+            banners=0 files=0
+            while IFS= read -r line; do
+                [[ -n "$line" ]] || continue
+                ciip_display_name display "$line"
+                if [[ "${line#*:}" == ftpd_banner* ]]; then
+                    banners=$((banners+1))
+                    banner_rows+=$'\n'"  - $file:$display"
+                else
+                    files=$((files+1))
+                    file_rows+=$'\n'"  - $file:$display"
+                fi
+            done <<< "$counts"
+            command_result+="- ${file} 사용자 지정 배너: ${banners}건$banner_rows"$'\n'
+            command_result+="- ${file} 배너 파일 지정: ${files}건$file_rows"$'\n'
         else
             command_result+="- ${file}: 확인 불가 (설정 조회 실패)"$'\n'
         fi
@@ -55,21 +69,35 @@ diagnose() {
     if [[ -f /etc/proftpd/proftpd.conf ]] &&
        counts="$(command_exec awk '
            tolower($1) == "serverident" {
+               rows=rows "\n" NR ":" $0
                mode=tolower($2)
                if (mode == "off") disabled++
                else if (mode == "on" && ($3 == "" || $3 ~ /^#/)) standard++
                else if (mode == "on") custom++
                else unknown++
            }
-           END { printf "%d:%d:%d:%d", standard, disabled, custom, unknown }
+           END { printf "%d:%d:%d:%d%s", standard, disabled, custom, unknown, rows }
        ' /etc/proftpd/proftpd.conf 2>/dev/null)" &&
-       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+       [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         command_result+="- ProFTPD ServerIdent: 기본 On ${BASH_REMATCH[1]}건, Off ${BASH_REMATCH[2]}건, 사용자 지정 On ${BASH_REMATCH[3]}건, 추가 확인 ${BASH_REMATCH[4]}건"$'\n'
+        while IFS= read -r line; do
+            [[ "$line" =~ ^[0-9]+:[[:space:]]*[Ss] ]] || continue
+            ciip_display_name display "$line"
+            command_result+="  - /etc/proftpd/proftpd.conf:$display"$'\n'
+        done <<< "$counts"
     elif [[ -f /etc/proftpd/proftpd.conf ]]; then
         command_result+="- ProFTPD ServerIdent: 확인 불가 (설정 조회 실패)"$'\n'
     fi
     command_result="${command_result%$'\n'}"
     command_result="${command_result:-- FTP 배너 설정: 확인 불가 (기본 경로의 설정 파일 미확인)}"
+
+    local service_state service_evidence
+    read_linux_service_state ftp
+    if [[ "$service_state" == stopped ]]; then
+        apply_linux_service_state FTP
+    else
+        command_result+=$'\n'"$service_evidence"
+    fi
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

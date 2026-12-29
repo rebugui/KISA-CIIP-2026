@@ -45,35 +45,50 @@ diagnose() {
     local inspection_summary="NFS 서버 실행 상태와 기관의 서비스 승인 여부를 확인하세요."
     local command_result=""
     local svc process_file process_name threads="" active=0 configured=0 unknown=0 file count
+    local active_names="" shares="" display failures=""
     for svc in nfs-kernel-server nfs-server nfs-ganesha; do
         local state_rc=0
         command_exec systemctl is-active --quiet "$svc" 2>/dev/null || state_rc=$?
         case "$state_rc" in
-            0) active=1 ;;
+            0) active=1; active_names+=$'\n'"  - $svc.service" ;;
             3|4|127) ;;
             *) if [[ -r /proc/1/comm ]]; then command_read /proc/1/comm; fi
-               if [[ ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then unknown=$((unknown + 1)); fi ;;
+               if [[ ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then
+                   unknown=$((unknown + 1))
+                   failures+=$'\n'"  - $svc.service"
+               fi ;;
         esac
         if [[ -x "/etc/init.d/$svc" ]] && command_exec service "$svc" status >/dev/null 2>&1; then
             active=1
+            active_names+=$'\n'"  - /etc/init.d/$svc"
         fi
     done
     if [[ -r /proc/self/comm ]]; then
         command_processes
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null; then
-                case "$process_name" in nfsd|rpc.nfsd|rpc.mountd|ganesha.nfsd) active=1; break ;; esac
+                case "$process_name" in
+                    nfsd|rpc.nfsd|rpc.mountd|ganesha.nfsd)
+                        active=1
+                        active_names+=$'\n'"  - $process_name ($process_file)"
+                        break ;;
+                esac
             fi
         done
     else
         unknown=$((unknown + 1))
+        failures+=$'\n  - /proc/self/comm'
     fi
     if [[ -r /proc/fs/nfsd/threads ]]; then
         command_read /proc/fs/nfsd/threads
         if read -r threads </proc/fs/nfsd/threads && [[ "$threads" =~ ^[0-9]+$ ]]; then
-            if (( 10#$threads > 0 )); then active=1; fi
+            if (( 10#$threads > 0 )); then
+                active=1
+                active_names+=$'\n'"  - /proc/fs/nfsd/threads ($threads)"
+            fi
         else
             unknown=$((unknown + 1))
+            failures+=$'\n  - /proc/fs/nfsd/threads'
         fi
     fi
 
@@ -85,16 +100,19 @@ diagnose() {
     fi
     for file in /etc/exports /etc/exports.d/*.exports; do
         [[ -e "$file" || -L "$file" ]] || continue
+        ciip_display_name display "$file"
         if [[ -f "$file" ]] &&
             count="$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
             configured=$((configured + count))
+            (( count == 0 )) || shares+=$'\n'"  - $display (${count}행)"
         else
             unknown=$((unknown + 1))
+            failures+=$'\n'"  - $display"
         fi
     done
     command_result="- NFS 서버 실행 근거: 확인되지 않음"
     if (( active )); then command_result="- NFS 서버 실행 근거: 발견"; fi
-    command_result+=$'\n'"- 조회한 공유 설정 행: ${configured}개"$'\n'"- 조회 실패: ${unknown}건${directory_evidence}"
+    command_result+="$active_names"$'\n'"- 조회한 공유 설정 행: ${configured}개$shares"$'\n'"- 조회 실패: ${unknown}건$failures${directory_evidence}"
     if (( active == 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"

@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/linux_service_state.sh" || exit 1
 command_log_start
 
 ITEM_ID="U-60"
@@ -30,185 +31,7 @@ GUIDELINE_CRITERIA_GOOD="SNMP Community String 기본값인 'public', 'private'�
 GUIDELINE_CRITERIA_BAD="아래의 내용 중 하나라도 해당되는 경우 1. SNMP Community String 기본값인'public', 'private'일 경우 2. 영문자, 숫자 포함 10 자리 미만인 경우 3. 영문자, 숫자, 특수 문자 포함 8 자리 미만인 경우"
 GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 SNMP 서비스 사용 시 SNMP Community String 기본값인 'public', 'private'이 아닌 영문자, 숫자 포함 10 자리 이상 또는 영문자, 숫자, 특수 문자 포함 8 자리 이상으로 설정"
 
-# 점검 대상 서비스의 상태: running(실행·온디맨드 등록), stopped, unknown.
-read_linux_service_state() {
-    local kind="$1"
-    local daemons names result init="" file process_name threads states
-    local running=0 unknown=0 readable=0 inetd=0 xinetd=0 off=" " on=" "
-    local units=()
-    case "$kind" in
-        nfs)
-            daemons='nfsd|rpc[.]nfsd|mountd|rpc[.]mountd|ganesha[.]nfsd|unfsd'
-            names='nfs|nfsd|mountd'
-            units=('nfs-server*' 'nfs-kernel-server*' 'nfs-ganesha*' 'nfs-mountd*' 'rpc-mountd*')
-            ;;
-        ftp)
-            daemons='(in[.])?(ftpd|vsftpd|proftpd|pure-ftpd|wu-ftpd)'
-            names='ftp'
-            units=('vsftpd*' 'proftpd*' 'pure-ftpd*' 'wu-ftpd*' 'ftp*')
-            ;;
-        snmp)
-            daemons='snmpd|snmptrapd'
-            names='snmp|snmpd|snmptrap'
-            units=('snmpd*' 'snmptrapd*' 'net-snmp*')
-            ;;
-    esac
 
-    # 다른 계정의 프로세스가 숨겨질 수 있으므로 root만 중지를 확정한다.
-    (( EUID == 0 )) || unknown=$((unknown + 1))
-    command_read /proc/1/comm
-    if { read -r init </proc/1/comm; } 2>/dev/null; then
-        command_processes
-        for file in /proc/[0-9]*/comm; do
-            { read -r process_name <"$file"; } 2>/dev/null || continue
-            readable=$((readable + 1))
-            [[ ! "$process_name" =~ ^(${daemons})$ ]] || running=$((running + 1))
-            case "$process_name" in
-                xinetd) xinetd=1 ;;
-                inetd|openbsd-inetd|inetutils-inetd) inetd=1 ;;
-            esac
-        done
-    fi
-    (( readable > 0 )) || unknown=$((unknown + 1))
-
-    if [[ "$kind" == nfs && -e /proc/fs/nfsd/threads ]]; then
-        command_read /proc/fs/nfsd/threads
-        if { read -r threads </proc/fs/nfsd/threads; } 2>/dev/null && [[ "$threads" =~ ^[0-9]+$ ]]; then
-            (( 10#$threads == 0 )) || running=$((running + 1))
-        else
-            unknown=$((unknown + 1))
-        fi
-    fi
-
-    if [[ "$init" == systemd ]]; then
-        if states=$(command_exec LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
-           result=$(awk '
-               NF == 0 { next }
-               $3 == "active" || $3 == "reloading" { active++; next }
-               $3 != "inactive" && $3 != "failed" { unknown++ }
-               END { printf "%d %d", active, unknown }
-           ' <<< "$states"); then
-            running=$((running + ${result% *}))
-            unknown=$((unknown + ${result#* }))
-        else
-            unknown=$((unknown + 1))
-        fi
-    fi
-
-    # 실행 중인 슈퍼데몬의 기본 설정이 없으면 다른 설정 경로를 쓰는 것이다.
-    (( inetd == 0 )) || [[ -f /etc/inetd.conf ]] || unknown=$((unknown + 1))
-    (( xinetd == 0 )) || [[ -f /etc/xinetd.conf ]] || unknown=$((unknown + 1))
-
-    # 실행 중인 슈퍼데몬의 설정만 센다. 중지된 inetd·xinetd에 남은 설정은 서비스를 제공하지 않는다.
-    # xinetd도 -inetd_compat로 inetd.conf를 읽을 수 있어, 그 경우의 설정 행은 확인 불가로 센다.
-    local entries=()
-    (( inetd == 0 && xinetd == 0 )) || entries=(/etc/inetd.conf)
-    if (( inetd || xinetd )) && [[ -e /etc/inetd.d || -L /etc/inetd.d ]]; then
-        [[ -d /etc/inetd.d && -r /etc/inetd.d && -x /etc/inetd.d ]] || unknown=$((unknown + 1))
-        entries+=(/etc/inetd.d/*)
-    fi
-    for file in ${entries[@]+"${entries[@]}"}; do
-        [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
-            { sub(/#.*/, "") }
-            NF == 0 { next }
-            {
-                service=$1
-                sub(/^.+:/, "", service)
-                found=(service ~ ("^(" names ")(/(tcp|udp)6?)?$"))
-                for (i=2; i<=NF; i++) {
-                    program=$i
-                    sub(/^.*\//, "", program)
-                    if (program ~ ("^(" daemons ")$")) found=1
-                }
-                if (found) count++
-            }
-            END { print count+0 }
-        ' "$file" 2>/dev/null); then
-            if (( inetd )); then
-                running=$((running + result))
-            else
-                unknown=$((unknown + result))
-            fi
-        else
-            unknown=$((unknown + 1))
-        fi
-    done
-
-    entries=()
-    (( xinetd == 0 )) || entries=(/etc/xinetd.conf)
-    # defaults의 disabled·enabled 목록을 적용한다.
-    if (( xinetd )) && [[ -f /etc/xinetd.conf ]]; then
-        if result=$(command_exec LC_ALL=C awk '
-            { sub(/#.*/, ""); gsub(/[+]=/, " = "); gsub(/=/, " = ") }
-            $1 == "defaults" { defaults=1 }
-            defaults && ($1 == "disabled" || $1 == "enabled") {
-                for (i=2; i<=NF; i++) if ($i != "=") list[$1]=list[$1] $i " "
-            }
-            /}/ { defaults=0 }
-            END { printf "%s|%s", list["disabled"], list["enabled"] }
-        ' /etc/xinetd.conf 2>/dev/null); then
-            off=" ${result%%|*}" on=" ${result#*|}"
-        else
-            unknown=$((unknown + 1))
-        fi
-    fi
-    if (( xinetd )) && [[ -e /etc/xinetd.d || -L /etc/xinetd.d ]]; then
-        [[ -d /etc/xinetd.d && -r /etc/xinetd.d && -x /etc/xinetd.d ]] || unknown=$((unknown + 1))
-        entries+=(/etc/xinetd.d/*)
-    fi
-    for file in ${entries[@]+"${entries[@]}"}; do
-        [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
-            { sub(/#.*/, ""); gsub(/=/, " = ") }
-            $1 == "include" { doubt++ }
-            $1 == "includedir" { sub(/\/+$/, "", $2); if ($2 != standard) doubt++ }
-            $1 == "service" { name=$2; sub(/[{]$/, "", name); block=1; disabled=0; server=""; id="" }
-            block && $1 == "id" { id=$NF }
-            block && $1 == "server" { server=$NF; sub(/^.*\//, "", server) }
-            block && $1 == "disable" { disabled=(tolower($NF) == "yes") }
-            block && /}/ {
-                key=" " (id == "" ? name : id) " "
-                if (index(off, key) || (on != " " && !index(on, key))) disabled=1
-                if (!disabled && (name ~ ("^(" names ")$") || server ~ ("^(" daemons ")$"))) count++
-                block=0
-            }
-            END { if (block) doubt++; printf "%d %d", count, doubt }
-        ' "$file" 2>/dev/null); then
-            running=$((running + ${result% *}))
-            unknown=$((unknown + ${result#* }))
-        else
-            unknown=$((unknown + 1))
-        fi
-    done
-    [[ -x /etc ]] || unknown=$((unknown + 1))
-
-    service_state=unknown
-    if (( running > 0 )); then
-        service_state=running
-    elif (( unknown == 0 )); then
-        service_state=stopped
-    fi
-    local state_label="확인 불가"
-    case "$service_state" in running) state_label="실행 중" ;; stopped) state_label="중지" ;; esac
-    service_evidence="- 서비스 상태: ${state_label} (실행·온디맨드 근거 ${running}건, 조회 불가 ${unknown}건)"
-}
-
-# 중지가 확인되면 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.
-apply_linux_service_state() {
-    local label="$1"
-    command_result+=$'\n'"${service_evidence}"
-    if [[ "$service_state" == stopped ]]; then
-        diagnosis_result="N/A"
-        status="N/A"
-        inspection_summary="${label} 서비스가 실행 중이 아니고 동작하는 온디맨드 기동 설정도 없어 해당 없음입니다(중지된 inetd·xinetd에 남은 설정은 참고)."
-    elif [[ "$service_state" != running ]]; then
-        command_result+=$'\n'"- 설정 점검 결과(참고): ${status} - ${inspection_summary}"
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="${label} 서비스의 실행 상태를 확정할 수 없습니다. 서비스 상태와 설정 점검 결과를 확인하세요."
-    fi
-}
 
 diagnose() {
     diagnosis_result="MANUAL"
@@ -223,17 +46,21 @@ diagnose() {
         local_unread=1
     fi
     if counts="$(command_exec LC_ALL=C awk -v dialect=net '# Count policy results without emitting community values or credentials.
+function pending(reason) {
+    unresolved++
+    extra=extra "\n  - " FILENAME ":" FNR " " directive " (" reason ")"
+}
 /^[[:space:]]*#/ { next }
 {
     directive=tolower($1)
     if (directive ~ /^include(file|dir|search)?$/) {
-        unresolved++
+        pending("포함 범위 확인")
         next
     }
     if (directive ~ /^(ro|rw)user$/ ||
         directive ~ /^(createuser|usmuser|usm_user)$/ ||
         (directive ~ /^(group|vacm_group)$/ && tolower($3) == "usm")) {
-        unresolved++
+        pending("SNMPv3 인증 확인")
         next
     }
     if (dialect == "net" && directive ~ /^(ro|rw)community6?$/) value=$2
@@ -247,19 +74,25 @@ diagnose() {
     } else next
 
     if (value == "" || value ~ /["\\]/ || value ~ /^#/ || value ~ /[^!-~]/) {
-        unresolved++
+        pending("값 해석 불가")
         next
     }
     checked++
-    if (tolower(value) ~ /^(public|private)$/ ||
-        value !~ /[A-Za-z]/ || value !~ /[0-9]/ ||
-        (value ~ /[^A-Za-z0-9]/ ? length(value) < 8 : length(value) < 10)) weak++
+    if (tolower(value) ~ /^(public|private)$/) reason="기본값"
+    else if (value !~ /[A-Za-z]/ || value !~ /[0-9]/) reason="영문·숫자 조합 미충족"
+    else if (value ~ /[^A-Za-z0-9]/ ? length(value) < 8 : length(value) < 10) reason="길이 미달"
+    else next
+    weak++
+    details=details "\n  - " FILENAME ":" FNR " " directive " (" reason ")"
 }
-END { printf "%d:%d:%d", checked, weak, unresolved }' "${files[@]}" 2>/dev/null)" &&
-       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+END { printf "%d:%d:%d%s\t%s", checked, weak, unresolved, details, extra }' "${files[@]}" 2>/dev/null)" &&
+       [[ "${counts%%[$'\n\t']*}" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local checked="${BASH_REMATCH[1]}" weak="${BASH_REMATCH[2]}" unresolved="${BASH_REMATCH[3]}"
+        local details="${counts#*${BASH_REMATCH[0]}}" extra="${counts#*$'\t'}"
+        details="${details%%$'\t'*}"
+        (( ! local_unread )) || extra+=$'\n'"  - $local_conf (조회 실패)"
         unresolved=$((unresolved + local_unread))
-        command_result="- 확인한 SNMP community: ${checked}건"$'\n'"- 복잡성 기준 미충족: ${weak}건"$'\n'"- 추가 확인 필요: ${unresolved}건"
+        command_result="- 확인한 SNMP community: ${checked}건"$'\n'"- 복잡성 기준 미충족: ${weak}건$details"$'\n'"- 추가 확인 필요: ${unresolved}건$extra"
         if (( weak > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"

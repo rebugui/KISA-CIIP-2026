@@ -37,11 +37,18 @@ diagnose() {
     local status="수동진단"
     local inspection_summary="실제 수신 서비스가 사용하는 방화벽·접근제어 정책을 기관의 허용 IP 및 포트 목록과 대조하세요."
     local command_result=""
-    local file rules nft_ruleset
+    local file rules nft_ruleset rows line display details
     for file in /etc/hosts.allow /etc/hosts.deny; do
         if [[ -f "$file" ]] &&
-           rules="$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
-            command_result+="- ${file} 유효 내용 행: ${rules}개"$'\n'
+           rows="$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { print }' "$file" 2>/dev/null)"; then
+            rules=0; details=""
+            while IFS= read -r line; do
+                [[ -n "$line" ]] || continue
+                ciip_display_name display "$line"
+                details+=$'\n'"  - $display"
+                rules=$((rules+1))
+            done <<< "$rows"
+            command_result+="- ${file} 유효 내용 행: ${rules}개$details"$'\n'
         elif [[ ! -e "$file" && ! -L "$file" && -x /etc ]]; then
             command_result+="- ${file}: 파일 없음"$'\n'
         else
@@ -50,8 +57,26 @@ diagnose() {
     done
 
     if nft_ruleset="$(command_exec nft list ruleset 2>/dev/null)"; then
-        rules="$(awk '/^[[:space:]]*type[[:space:]].*hook[[:space:]]+input([[:space:];]|$)/ { n++ } END { print n+0 }' <<< "$nft_ruleset")"
-        command_result+="- nftables input 훅 선언: ${rules}개"
+        # 입력 훅별로 테이블·체인과 직접 연결된 규칙을 함께 표시한다.
+        rows="$(awk '
+            $1 == "table" { table=$2 " " $3 }
+            $1 == "chain" { chain=$2 }
+            /^[[:space:]]*type[[:space:]].*hook[[:space:]]+input([[:space:];]|$)/ {
+                if (active) print ""
+                printf "%s %s: %s", table, chain, $0
+                active=1; next
+            }
+            active && $1 == "}" { print ""; active=0; next }
+            active && NF { sub(/^[[:space:]]+/, ""); printf " | %s", $0 }
+        ' <<< "$nft_ruleset")"
+        rules=0; details=""
+        while IFS= read -r line; do
+            [[ -n "$line" ]] || continue
+            ciip_display_name display "$line"
+            details+=$'\n'"  - $display"
+            rules=$((rules+1))
+        done <<< "$rows"
+        command_result+="- nftables input 훅 선언: ${rules}개$details"
     else
         command_result+="- nftables 실행 규칙: 확인 불가 (조회 종료코드 $?)"
     fi

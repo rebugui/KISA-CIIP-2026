@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/linux_service_state.sh" || exit 1
 command_log_start
 
 ITEM_ID="U-55"
@@ -37,183 +38,7 @@ GUIDELINE_REMEDIATION="FTP 서비스를 사용하지 않는 경우 서비스 중
 # ============================================================================
 
 # 진단 수행
-# 점검 대상 서비스의 상태: running(실행·온디맨드 등록), stopped, unknown.
-read_linux_service_state() {
-    local kind="$1"
-    local daemons names result init="" file process_name threads states
-    local running=0 unknown=0 readable=0 inetd=0 xinetd=0 off=" " on=" "
-    local units=()
-    case "$kind" in
-        nfs)
-            daemons='nfsd|rpc[.]nfsd|mountd|rpc[.]mountd|ganesha[.]nfsd|unfsd'
-            names='nfs|nfsd|mountd'
-            units=('nfs-server*' 'nfs-kernel-server*' 'nfs-ganesha*' 'nfs-mountd*' 'rpc-mountd*')
-            ;;
-        ftp)
-            daemons='(in[.])?(ftpd|vsftpd|proftpd|pure-ftpd|wu-ftpd)'
-            names='ftp'
-            units=('vsftpd*' 'proftpd*' 'pure-ftpd*' 'wu-ftpd*' 'ftp*')
-            ;;
-        snmp)
-            daemons='snmpd|snmptrapd'
-            names='snmp|snmpd|snmptrap'
-            units=('snmpd*' 'snmptrapd*' 'net-snmp*')
-            ;;
-    esac
 
-    # 다른 계정의 프로세스가 숨겨질 수 있으므로 root만 중지를 확정한다.
-    (( EUID == 0 )) || unknown=$((unknown + 1))
-    if { read -r init </proc/1/comm; } 2>/dev/null; then
-        command_processes
-        for file in /proc/[0-9]*/comm; do
-            { read -r process_name <"$file"; } 2>/dev/null || continue
-            readable=$((readable + 1))
-            [[ ! "$process_name" =~ ^(${daemons})$ ]] || running=$((running + 1))
-            case "$process_name" in
-                xinetd) xinetd=1 ;;
-                inetd|openbsd-inetd|inetutils-inetd) inetd=1 ;;
-            esac
-        done
-    fi
-    (( readable > 0 )) || unknown=$((unknown + 1))
-
-    if [[ "$kind" == nfs && -e /proc/fs/nfsd/threads ]]; then
-        command_read /proc/fs/nfsd/threads
-        if { read -r threads </proc/fs/nfsd/threads; } 2>/dev/null && [[ "$threads" =~ ^[0-9]+$ ]]; then
-            (( 10#$threads == 0 )) || running=$((running + 1))
-        else
-            unknown=$((unknown + 1))
-        fi
-    fi
-
-    if [[ "$init" == systemd ]]; then
-        if states=$(command_exec LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
-           result=$(awk '
-               NF == 0 { next }
-               $3 == "active" || $3 == "reloading" { active++; next }
-               $3 != "inactive" && $3 != "failed" { unknown++ }
-               END { printf "%d %d", active, unknown }
-           ' <<< "$states"); then
-            running=$((running + ${result% *}))
-            unknown=$((unknown + ${result#* }))
-        else
-            unknown=$((unknown + 1))
-        fi
-    fi
-
-    # 실행 중인 슈퍼데몬의 기본 설정이 없으면 다른 설정 경로를 쓰는 것이다.
-    (( inetd == 0 )) || [[ -f /etc/inetd.conf ]] || unknown=$((unknown + 1))
-    (( xinetd == 0 )) || [[ -f /etc/xinetd.conf ]] || unknown=$((unknown + 1))
-
-    # 실행 중인 슈퍼데몬의 설정만 센다. 중지된 inetd·xinetd에 남은 설정은 서비스를 제공하지 않는다.
-    # xinetd도 -inetd_compat로 inetd.conf를 읽을 수 있어, 그 경우의 설정 행은 확인 불가로 센다.
-    local entries=()
-    (( inetd == 0 && xinetd == 0 )) || entries=(/etc/inetd.conf)
-    if (( inetd || xinetd )) && [[ -e /etc/inetd.d || -L /etc/inetd.d ]]; then
-        [[ -d /etc/inetd.d && -r /etc/inetd.d && -x /etc/inetd.d ]] || unknown=$((unknown + 1))
-        entries+=(/etc/inetd.d/*)
-    fi
-    for file in ${entries[@]+"${entries[@]}"}; do
-        [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
-            { sub(/#.*/, "") }
-            NF == 0 { next }
-            {
-                service=$1
-                sub(/^.+:/, "", service)
-                found=(service ~ ("^(" names ")(/(tcp|udp)6?)?$"))
-                for (i=2; i<=NF; i++) {
-                    program=$i
-                    sub(/^.*\//, "", program)
-                    if (program ~ ("^(" daemons ")$")) found=1
-                }
-                if (found) count++
-            }
-            END { print count+0 }
-        ' "$file" 2>/dev/null); then
-            if (( inetd )); then
-                running=$((running + result))
-            else
-                unknown=$((unknown + result))
-            fi
-        else
-            unknown=$((unknown + 1))
-        fi
-    done
-
-    entries=()
-    (( xinetd == 0 )) || entries=(/etc/xinetd.conf)
-    # defaults의 disabled·enabled 목록을 적용한다.
-    if (( xinetd )) && [[ -f /etc/xinetd.conf ]]; then
-        if result=$(command_exec LC_ALL=C awk '
-            { sub(/#.*/, ""); gsub(/[+]=/, " = "); gsub(/=/, " = ") }
-            $1 == "defaults" { defaults=1 }
-            defaults && ($1 == "disabled" || $1 == "enabled") {
-                for (i=2; i<=NF; i++) if ($i != "=") list[$1]=list[$1] $i " "
-            }
-            /}/ { defaults=0 }
-            END { printf "%s|%s", list["disabled"], list["enabled"] }
-        ' /etc/xinetd.conf 2>/dev/null); then
-            off=" ${result%%|*}" on=" ${result#*|}"
-        else
-            unknown=$((unknown + 1))
-        fi
-    fi
-    if (( xinetd )) && [[ -e /etc/xinetd.d || -L /etc/xinetd.d ]]; then
-        [[ -d /etc/xinetd.d && -r /etc/xinetd.d && -x /etc/xinetd.d ]] || unknown=$((unknown + 1))
-        entries+=(/etc/xinetd.d/*)
-    fi
-    for file in ${entries[@]+"${entries[@]}"}; do
-        [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
-            { sub(/#.*/, ""); gsub(/=/, " = ") }
-            $1 == "include" { doubt++ }
-            $1 == "includedir" { sub(/\/+$/, "", $2); if ($2 != standard) doubt++ }
-            $1 == "service" { name=$2; sub(/[{]$/, "", name); block=1; disabled=0; server=""; id="" }
-            block && $1 == "id" { id=$NF }
-            block && $1 == "server" { server=$NF; sub(/^.*\//, "", server) }
-            block && $1 == "disable" { disabled=(tolower($NF) == "yes") }
-            block && /}/ {
-                key=" " (id == "" ? name : id) " "
-                if (index(off, key) || (on != " " && !index(on, key))) disabled=1
-                if (!disabled && (name ~ ("^(" names ")$") || server ~ ("^(" daemons ")$"))) count++
-                block=0
-            }
-            END { if (block) doubt++; printf "%d %d", count, doubt }
-        ' "$file" 2>/dev/null); then
-            running=$((running + ${result% *}))
-            unknown=$((unknown + ${result#* }))
-        else
-            unknown=$((unknown + 1))
-        fi
-    done
-    [[ -x /etc ]] || unknown=$((unknown + 1))
-
-    local state_label="확인 불가"
-    service_state=unknown
-    if (( running > 0 )); then
-        service_state=running state_label="실행 중"
-    elif (( unknown == 0 )); then
-        service_state=stopped state_label="중지"
-    fi
-    service_evidence="- 서비스 상태: ${state_label} (실행·온디맨드 근거 ${running}건, 조회 불가 ${unknown}건)"
-}
-
-# 중지가 확인되면 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.
-apply_linux_service_state() {
-    local label="$1"
-    command_result+=$'\n'"${service_evidence}"
-    if [[ "$service_state" == stopped ]]; then
-        diagnosis_result="N/A"
-        status="N/A"
-        inspection_summary="${label} 서비스가 실행 중이 아니고 동작하는 온디맨드 기동 설정도 없어 해당 없음입니다(중지된 inetd·xinetd에 남은 설정은 참고)."
-    elif [[ "$service_state" != running ]]; then
-        command_result+=$'\n'"- 설정 점검 결과(참고): ${status} - ${inspection_summary}"
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="${label} 서비스의 실행 상태를 확정할 수 없습니다. 서비스 상태와 설정 점검 결과를 확인하세요."
-    fi
-}
 
 diagnose() {
 
@@ -224,6 +49,8 @@ diagnose() {
     local command_result="- FTP 계정의 로그인 셸: 확인 불가 (/etc/passwd 읽기 실패)"
     local config file result configured username entry matched blocked_missing checked=0 violations=0 unresolved=0
     local -A accounts=([ftp]=1 [anonymous]=1)
+    local checked_names="" bad_names="" pending_names="" shells display
+    local -A origins=()
     for config in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$config" ]] || continue
         if configured="$(command_exec awk '
@@ -243,12 +70,15 @@ diagnose() {
                 [[ -n "$username" ]] || continue
                 if [[ "$username" =~ ^[A-Za-z0-9_.-]+$ ]]; then
                     accounts["$username"]=2
+                    origins["$username"]="$config"
                 else
                     unresolved=$((unresolved + 1))
+                    pending_names+=$'\n'"  - $config (계정 설정 해석 불가)"
                 fi
             done <<< "$configured"
         else
             unresolved=$((unresolved + 1))
+            pending_names+=$'\n'"  - $config (조회 실패)"
         fi
     done
     for file in "/etc/proftpd.conf" "/etc/proftpd/proftpd.conf"; do
@@ -290,10 +120,17 @@ diagnose() {
         ' "$file" 2>/dev/null); then
             while IFS= read -r username; do
                 [[ -n "$username" ]] || continue
-                if [[ "$username" == "?" ]]; then unresolved=$((unresolved + 1)); else accounts["$username"]=2; fi
+                if [[ "$username" == "?" ]]; then
+                    unresolved=$((unresolved + 1))
+                    pending_names+=$'\n'"  - $file (계정 설정 확인 필요)"
+                else
+                    accounts["$username"]=2
+                    origins["$username"]="$file"
+                fi
             done <<< "$result"
         else
             unresolved=$((unresolved + 1))
+            pending_names+=$'\n'"  - $file (조회 실패)"
         fi
     done
 
@@ -302,24 +139,34 @@ diagnose() {
             if ! entry="$(command_value awk -F: -v name="$username" '
                 $1 == name && NF == 7 {
                     n++
+                    shells=shells (n>1 ? ", " : "") ($7=="" ? "(빈 셸)" : $7)
                     if ($7 !~ /^(\/bin\/false|\/usr\/bin\/false|\/sbin\/nologin|\/usr\/sbin\/nologin)$/) bad++
                 }
-                END { print n+0, bad+0 }
+                END { print n+0, bad+0, shells }
             ' /etc/passwd)"; then
                 unresolved=$((unresolved + 1))
+                pending_names+=$'\n'"  - $username (/etc/passwd 조회 실패)"
                 continue
             fi
-            read -r matched blocked_missing <<< "$entry"
+            read -r matched blocked_missing shells <<< "$entry"
+            ciip_display_name display "$shells"
+            local account="$username (${origins[$username]:-/etc/passwd}, $display)"
             if (( matched == 1 || blocked_missing > 0 )); then
                 checked=$((checked + 1))
-                if (( blocked_missing > 0 )); then violations=$((violations + 1)); fi
+                checked_names+=$'\n'"  - $account"
+                if (( blocked_missing > 0 )); then
+                    violations=$((violations + 1))
+                    bad_names+=$'\n'"  - $account"
+                fi
             elif (( matched > 1 )); then
                 unresolved=$((unresolved + 1))
+                pending_names+=$'\n'"  - $account (중복)"
             elif [[ "${accounts[$username]}" == 2 ]]; then
                 unresolved=$((unresolved + 1))
+                pending_names+=$'\n'"  - $username (${origins[$username]}, /etc/passwd에 없음)"
             fi
         done
-        command_result="- 확인한 로컬 FTP 계정: ${checked}개"$'\n'"- 로그인 차단 셸이 없는 계정: ${violations}개"$'\n'"- 추가 확인 필요: ${unresolved}건"
+        command_result="- 확인한 로컬 FTP 계정: ${checked}개$checked_names"$'\n'"- 로그인 차단 셸이 없는 계정: ${violations}개$bad_names"$'\n'"- 추가 확인 필요: ${unresolved}건$pending_names"
         if (( violations > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"

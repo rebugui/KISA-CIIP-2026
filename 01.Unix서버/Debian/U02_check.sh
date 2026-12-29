@@ -260,8 +260,9 @@ diagnose() {
             fi
         }
 
-        pass_max_days=$(awk '$1 == "PASS_MAX_DAYS" {print $2}' <<< "$login_defs_output")
-        pass_min_days=$(awk '$1 == "PASS_MIN_DAYS" {print $2}' <<< "$login_defs_output")
+        # 같은 정수의 반복만 한 번 읽는다. 다른 값이 섞이면 기존 숫자 검사를 통과하지 못한다.
+        pass_max_days=$(awk '$1 == "PASS_MAX_DAYS" && !seen["v" $2]++ {print $2}' <<< "$login_defs_output")
+        pass_min_days=$(awk '$1 == "PASS_MIN_DAYS" && !seen["v" $2]++ {print $2}' <<< "$login_defs_output")
 
         config_details="${config_details} | [사용 기간] PASS_MAX_DAYS=${pass_max_days:-미설정}, PASS_MIN_DAYS=${pass_min_days:-미설정}"
 

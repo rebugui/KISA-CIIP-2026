@@ -60,6 +60,7 @@ diagnose() {
     local account uid home file metadata owner mode rules index
     local service_state="${CIIP_R_COMMAND_SERVICE_STATE:-UNKNOWN}"
     local checked=0 violations=0 unknown=0
+    local display violation_list="" unknown_list=""
     # 담당자 값(INACTIVE)보다 점검기가 확인한 사실을 우선한다.
     r_observed=""
     if [[ "$service_state" == INACTIVE ]]; then
@@ -74,10 +75,14 @@ diagnose() {
         while IFS=: read -r account _ uid _ _ home _ || [[ -n "$account$uid$home" ]]; do
             if [[ ! "$uid" =~ ^[0-9]+$ || "$home" != /* ]]; then
                 unknown=$((unknown + 1))
+                ciip_display_name display "$account ($home)"
+                unknown_list+=$'\n'"  - $display (계정 정보 확인 필요)"
                 continue
             fi
             if linux_home_lookup_blocked "$home"; then
                 unknown=$((unknown + 1))
+                ciip_display_name display "$account ($home)"
+                unknown_list+=$'\n'"  - $display (홈 접근 불가)"
                 continue
             fi
             files+=("$home/.rhosts")
@@ -86,10 +91,12 @@ diagnose() {
         for index in "${!files[@]}"; do
             file="${files[index]}"
             [[ -e "$file" || -L "$file" ]] || continue
+            ciip_display_name display "$file"
             if [[ -L "$file" || ! -f "$file" ]] ||
                ! metadata="$(command_exec stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
                [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
                 unknown=$((unknown + 1))
+                unknown_list+=$'\n'"  - $display (유형·소유자·권한 확인 불가)"
                 continue
             fi
             owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" uid="${expected_owners[index]}"
@@ -97,14 +104,17 @@ diagnose() {
                 $1 ~ /^\+|\+$/ || $2 ~ /^\+|\+$/ { wildcards++ }
                 END { print wildcards+0 }' "$file" 2>/dev/null)"; then
                 unknown=$((unknown + 1))
+                unknown_list+=$'\n'"  - $display (신뢰 규칙 조회 실패)"
                 continue
             fi
             checked=$((checked + 1))
             if (( (10#$owner != 0 && 10#$owner != 10#$uid) || (8#$mode & ~0600) != 0 || rules > 0 )); then
                 violations=$((violations + 1))
+                violation_list+=$'\n'"  - $display (UID $owner, 허용 UID 0 또는 $uid, 권한 $mode, 전체 허용 ${rules}건)"
             fi
         done
-        command_result="- 조회한 r 서비스 신뢰 파일: ${checked}건"$'\n'"- 기준 미충족: ${violations}건"$'\n'"- 확인 불가: ${unknown}건"
+        command_result="- 조회한 r 서비스 신뢰 파일: ${checked}건"$'\n'"- 기준 미충족: ${violations}건$violation_list"
+        command_result+=$'\n'"- 확인 불가: ${unknown}건$unknown_list"
         if [[ "$service_state" == INACTIVE ]]; then
             diagnosis_result="GOOD"
             status="양호"

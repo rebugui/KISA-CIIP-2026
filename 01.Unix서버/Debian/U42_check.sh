@@ -46,15 +46,21 @@ diagnose() {
     local command_result=""
     local count file value rpc_output registrations="확인 불가"
     local legacy=0 unknown=0
+    local activated="" pending="" programs="" display entry
     if [[ -e /etc/inetd.conf ]]; then
         if count="$(command_exec awk '
             /^[[:space:]]*#/ { next }
-            $1 ~ /^(rpc[.])?(ttdbserverd?|rex(d|ec)?|rstatd?|rusersd?|sprayd?|rwalld?|rquotad?|cmsd)(\/.*)?$/ { n++ }
-            END { print n+0 }
+            $1 ~ /^(rpc[.])?(ttdbserverd?|rex(d|ec)?|rstatd?|rusersd?|sprayd?|rwalld?|rquotad?|cmsd)(\/.*)?$/ { print NR, $1 }
         ' /etc/inetd.conf 2>/dev/null)"; then
-            legacy=$count
+            while IFS= read -r entry; do
+                [[ -n "$entry" ]] || continue
+                legacy=$((legacy + 1))
+                ciip_display_name display "$entry"
+                activated+=$'\n'"  - /etc/inetd.conf:$display"
+            done <<< "$count"
         else
             unknown=$((unknown + 1))
+            pending+=$'\n  - /etc/inetd.conf'
         fi
     fi
 
@@ -66,19 +72,23 @@ diagnose() {
         esac
         if value="$(command_exec awk -F= '{ sub(/#.*/, "") } tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); print tolower($2) }' "$file" 2>/dev/null)"; then
             case "$value" in
-                no) legacy=$((legacy + 1)) ;;
+                no) legacy=$((legacy + 1)); activated+=$'\n'"  - $file (disable=no)" ;;
                 yes) ;;
-                *) unknown=$((unknown + 1)) ;;
+                *) unknown=$((unknown + 1)); pending+=$'\n'"  - $file" ;;
             esac
         else
             unknown=$((unknown + 1))
+            pending+=$'\n'"  - $file"
         fi
     done
     if rpc_output="$(command_exec LC_ALL=C rpcinfo -p 2>/dev/null)"; then
         if ! registrations="$(awk '
             NR == 1 && $1 == "program" && $2 == "vers" && $3 == "proto" && $4 == "port" { header=1; next }
             NF == 0 { next }
-            $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ { seen[$1]=1; next }
+            $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $4 ~ /^[0-9]+$/ {
+                if (!($1 in seen)) print $1 ($5 == "" ? "" : " " $5)
+                seen[$1]=1; next
+            }
             { invalid=1 }
             END {
                 if (!header || invalid) exit 1
@@ -87,10 +97,17 @@ diagnose() {
             }
         ' <<< "$rpc_output")"; then
             registrations="확인 불가"
+        else
+            while [[ "$registrations" == *$'\n'* ]]; do
+                ciip_display_name display "${registrations%%$'\n'*}"
+                programs+=$'\n'"  - $display"
+                registrations=${registrations#*$'\n'}
+            done
         fi
     fi
-    command_result="- 구형 RPC 활성 설정: ${legacy}건"$'\n'"- 추가 확인이 필요한 설정: ${unknown}건"
+    command_result="- 구형 RPC 활성 설정: ${legacy}건$activated"$'\n'"- 추가 확인이 필요한 설정: ${unknown}건$pending"
     command_result+=$'\n'"- 등록된 RPC 프로그램 종류: ${registrations}$([[ "$registrations" == '확인 불가' ]] && echo ' (rpcinfo 조회 실패)' || echo 개)"
+    command_result+="$programs"
     if (( legacy > 0 )); then
         inspection_summary="구형 RPC 활성 설정이 발견됐습니다. 실제 기동 상태와 업무상 필요 여부를 확인하세요."
     elif (( unknown == 0 )) && [[ "$registrations" == 0 ]]; then
