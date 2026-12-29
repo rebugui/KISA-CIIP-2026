@@ -40,12 +40,14 @@ try {
     $logNames = @('Application', 'System', 'Security')
     $logDetails = @()
     $violations = @()
+    $unread = @()
 
     foreach ($logName in $logNames) {
         $log = Invoke-CiipCommand { Get-WinEvent -ListLog $logName -ErrorAction SilentlyContinue } `
             -Display "Get-WinEvent -ListLog $(ConvertTo-CiipArgument $logName) -ErrorAction SilentlyContinue"
         if (-not $log -or $null -eq $log.MaximumSizeInBytes -or $null -eq $log.LogMode) {
             $logDetails += "- $logName 설정: 확인 불가"
+            $unread += $logName
             continue
         }
 
@@ -60,10 +62,15 @@ try {
         $finalResult = "VULNERABLE"
         $summary = $violations -join "; "
         $status = "취약"
-    } else {
+    } elseif ($unread.Count -gt 0) {
         $finalResult = "MANUAL"
-        $summary = "조회가 불가능한 채널의 설정과 실제 90일 로그 보존 정책을 확인하세요."
+        $summary = "설정을 조회하지 못한 로그의 최대 크기를 확인하세요: $($unread -join ', ')"
         $status = "수동진단"
+    } else {
+        # Windows Server 2008 and later cannot overwrite by age, so only the size is judged.
+        $finalResult = "GOOD"
+        $summary = "Application, System, Security 로그의 최대 크기가 모두 10,240KB 이상입니다. 이 Windows 버전은 덮어쓰기 일수를 지정할 수 없어 크기만으로 판정했으며, 실제 90일 보관 여부는 확인하지 않았습니다."
+        $status = "양호"
     }
 
     $commandOutput = $logDetails -join "`n"
