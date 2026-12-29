@@ -139,7 +139,15 @@ cubrid_valid_account_rows() {
     END {
         # A submitted excerpt may contain just the control under review.
         # Its item parser checks coverage; never ignore damaged foreign rows.
-        if (target != "") exit (invalid || headers != 1)
+        # Controls that are present together must still agree with each other.
+        if (target != "") {
+            if (roles > 1 || grants > 1 || inventory_count_rows > 1 || admin_count_rows > 1) invalid++
+            if (roles == 1 && admin_count_rows == 1 && administrators == expected_admins && !restricted_role &&
+                public_dba_role != ("PUBLIC" in seen_administrators)) invalid++
+            if (inventory_count_rows == 1 && inventory == expected)
+                for (admin in seen_administrators) if (!(admin in seen_inventory)) invalid++
+            exit (invalid || headers != 1)
+        }
         if (!restricted_role && public_dba_role != ("PUBLIC" in seen_administrators)) invalid++
         for (admin in seen_administrators)
             if (!(admin in seen_inventory)) invalid++

@@ -18,7 +18,38 @@ fi
 
 
 
-# Evaluate operator-collected CSQL catalog evidence without loading credentials.
+# The optional DBA list is for display only. Never substitute it for the counts.
+show_public_grants() {
+    local file="${CIIP_CUBRID_PUBLIC_GRANTS:-}" rows object privilege display_object display_privilege
+    if [[ -z "$file" ]]; then
+        evidence+=$'\n- PUBLIC 권한 상세: 집계만 있음. 같은 DB의 객체명과 권한명을 확인하세요.'
+        evidence+=$'\n- CIIP_CUBRID_PUBLIC_GRANTS에 첫 줄이 CIIP-CUBRID<TAB>TARGET<TAB>대상이고 이후 각 줄이 PUBLIC<TAB>객체명<TAB>권한명인 TSV 파일을 지정하세요.'
+        return
+    fi
+    if [[ ! -f "$file" || ! -r "$file" ]] || ! cubrid_has_no_nul "$file" ||
+       ! rows=$(LC_ALL=C awk -F '\t' -v target="$1" -v count="$2" -v bom=$'\xef\xbb\xbf' '
+        { sub(/\r$/, "") }
+        NR == 1 {
+            if (index($0, bom) == 1) $0=substr($0, length(bom)+1)
+            if (NF != 3 || $1 != "CIIP-CUBRID" || $2 != "TARGET" || ("db:" $3) != ("db:" target)) exit 1
+            next
+        }
+        NF != 3 || $1 != "PUBLIC" || $2 !~ /[^[:space:]]/ || $3 !~ /[^[:space:]]/ ||
+            $2 ~ /[[:cntrl:]]/ || $3 ~ /[[:cntrl:]]/ || index($0, bom) { exit 1 }
+        { print $2 "\t" $3 }
+        END { if (NR-1 != count) exit 1 }
+    ' < "$file"); then
+        evidence+=$'\n- PUBLIC 권한 상세: 확인 불가 (제출 파일의 읽기 상태·대상 DB·TSV 형식·권한 건수 확인 필요)'
+        return
+    fi
+    ciip_display_name display_object "$file"
+    dbms_submission "$display_object"
+    while IFS=$'\t' read -r object privilege; do
+        ciip_display_name display_object "$object"
+        ciip_display_name display_privilege "$privilege"
+        evidence+=$'\n'"- PUBLIC 권한 (제출 자료): 객체 $display_object, 권한 $display_privilege"
+    done <<< "$rows"
+}
 
 diagnose_cubrid_accounts() {
     local evidence_file="${CIIP_CUBRID_ACCOUNT_EVIDENCE:-}"
@@ -67,6 +98,7 @@ diagnose_cubrid_accounts() {
                 fi
                 if [[ "$observed" != -1 ]]; then
                     evidence="- PUBLIC의 DBA 그룹 포함: ${observed}건"$'\n'"- 사용자 테이블 및 뷰 권한: ${excess}건"
+                    if [[ "$excess" != 0 ]]; then show_public_grants "$target" "$excess"; fi
                 else
                     evidence="- PUBLIC 권한 증적: 확인 불가 (DBA 이외의 세션)"
                 fi

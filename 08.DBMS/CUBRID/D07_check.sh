@@ -205,6 +205,7 @@ diagnose_named_cubrid_account() {
                         shared=$((shared + 1))
                         if [[ "$uid" == 0 ]]; then shared_root=$((shared_root + 1)); fi
                         [[ "$uid" =~ ^[0-9]+$ ]] || uncertain=1
+                        evidence+=$'\n'"- 호스트 공용 ${comm##*/} PID $process_id: effective UID $uid"
                         continue ;;
                     *) continue ;;
                 esac

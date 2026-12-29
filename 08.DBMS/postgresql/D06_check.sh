@@ -45,7 +45,7 @@ diagnose_dbms_account_sharing() {
                     key="account:" $0
                     if ($0 ~ /[[:cntrl:]]/ || key in accounts) invalid=1
                     accounts[key]=1
-                    total++
+                    ordered[++total]=key
                 } else {
                     invalid=1
                 }
@@ -58,7 +58,7 @@ diagnose_dbms_account_sharing() {
                     invalid=1
                     next
                 }
-                classified[key]=1
+                classified[key]=$2
                 if ($2 != "UNKNOWN") reviewed++
                 if ($2 == "SHARED") shared++
             }
@@ -69,10 +69,22 @@ diagnose_dbms_account_sharing() {
                     if (!(("account:" required[i]) in accounts)) exit 1
                 }
                 print total, reviewed+0, shared+0
+                for (i=1; i<=total; i++) {
+                    key=ordered[i]
+                    if (classified[key]=="SHARED") print "공유 계정: " substr(key,9)
+                    else if (!classified[key] || classified[key]=="UNKNOWN") print "사용 미확인 계정: " substr(key,9)
+                }
             }
         ' /dev/fd/3 /dev/fd/4 3< "$catalog" 4< "$usage")"; then
             read -r total reviewed shared <<< "$counts"
             evidence="- 전체 계정: ${total}개"$'\n'"- 사용 확인: ${reviewed}개"$'\n'"- 공유 계정: ${shared}개"
+            if [[ "$counts" == *$'\n'* ]]; then
+                local line display
+                while IFS= read -r line; do
+                    ciip_display_name display "$line"
+                    evidence+=$'\n'"- $display"
+                done <<< "${counts#*$'\n'}"
+            fi
             if (( shared )); then
                 result="VULNERABLE"
                 status="취약"

@@ -123,11 +123,14 @@ diagnose() {
                 exit "$rc"
             fi
         )" && [[ "$physical_home" == "$home" ]]; then
+            local display
             path="$home"
             while [[ "$path" != / ]]; do
                 path="${path%/*}"
                 path="${path:-/}"
+                ciip_display_name display "$path"
                 if parent_mode="$(read_mode "$path")"; then
+                    evidence+=$'\n'"- 상위 경로 $display: $parent_mode"
                     # A trusted sticky directory protects entries owned by trusted users.
                     if (( (8#$parent_mode & 01000) == 0 )); then
                         if (( (8#$parent_mode & 0003) == 0003 )); then
@@ -137,6 +140,7 @@ diagnose() {
                         fi
                     fi
                 else
+                    evidence+=$'\n'"- 상위 경로 $display: 권한 확인 불가"
                     parents_unverified=$((parents_unverified + 1))
                 fi
                 if ! owner="$(read_owner "$path")" || [[ "$owner" != 0 && "$owner" != "$server_owner" ]]; then

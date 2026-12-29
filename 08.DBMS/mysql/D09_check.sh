@@ -39,7 +39,8 @@ WITH account_policy AS (
            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(User_attributes,
                '$.Password_locking.password_lock_time_days')), '0') AS lock_days
     FROM mysql.user
-    WHERE account_locked = 'N'
+    -- 비밀번호를 쓰지 않는 로컬 소켓 인증과 로그인 불가 계정은 대상이 아니다.
+    WHERE account_locked = 'N' AND plugin NOT IN ('auth_socket','unix_socket','mysql_no_login')
 ), classified AS (
     SELECT CASE
         WHEN plugin NOT IN ('caching_sha2_password','sha256_password','mysql_native_password')
@@ -75,6 +76,12 @@ diagnose() {
         if (( total && unknown >= 0 )); then
             evidence="- 활성 계정: ${total}개"$'\n'"- 실패 횟수에 따른 잠금: ${restricted}개"
             evidence+=$'\n'"- 잠금 정책 없음: ${unrestricted}개"$'\n'"- 추가 확인: ${unknown}개"
+            mysql_details evidence "계정" "SELECT CONCAT(User, '@', Host, ': ', plugin,
+                IF(plugin IN ('auth_socket','unix_socket','mysql_no_login'), ' (비밀번호를 쓰지 않아 제외)',
+                   CONCAT(', 실패 허용 ', COALESCE(JSON_UNQUOTE(JSON_EXTRACT(User_attributes, '\$.Password_locking.failed_login_attempts')), '0'),
+                          '회, 잠금 ', COALESCE(JSON_UNQUOTE(JSON_EXTRACT(User_attributes, '\$.Password_locking.password_lock_time_days')), '0'),
+                          '일 (-1은 해제할 때까지)')))
+                FROM mysql.user WHERE account_locked = 'N' ORDER BY User, Host"
             if (( unrestricted )); then
                 result="VULNERABLE"
                 status="취약"

@@ -61,16 +61,24 @@ diagnose_cubrid_accounts() {
                     seen[key]=1
                     observed++
                     # DBA is the built-in administrator and the group itself.
-                    if (!(key in approved) && key != "account:DBA") excess++
+                    if (!(key in approved) && key != "account:DBA") names[++excess]=$2
                 }
                 END {
                     if (!policy_rows || invalid || (count_rows && observed != expected) || !("account:DBA" in seen) ||
                         (item == "D-02" && !("account:PUBLIC" in seen))) exit 1
                     print observed+0, excess+0, count_rows+0
+                    for (i=1; i<=excess; i++) print names[i]
                 }
             ' /dev/fd/3 /dev/fd/4 3< "$policy_file" 4< "$evidence_file")"; then
                 read -r observed excess count_rows <<< "$counts"
                 printf -v evidence -- '- 확인한 계정: %s개\n- 승인 목록에 없는 계정: %s개' "$observed" "$excess"
+                if (( count_rows && excess )); then
+                    local name display
+                    while IFS= read -r name; do
+                        ciip_display_name display "$name"
+                        evidence+=$'\n'"- 미승인 관리자 계정: $display"
+                    done <<< "${counts#*$'\n'}"
+                fi
                 if (( ! count_rows )); then
                     summary="전체 계정 건수가 없는 이전 형식의 증적입니다. 최신 수집기로 다시 수집하세요."
                 elif (( excess )); then

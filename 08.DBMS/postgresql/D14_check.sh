@@ -37,7 +37,10 @@ pg_item_query() {
             SELECT setting AS path FROM pg_catalog.pg_settings
             WHERE name IN ('config_file', 'hba_file', 'ident_file')
             UNION SELECT sourcefile FROM pg_catalog.pg_file_settings
-        ) AS paths WHERE path IS NOT NULL;"
+        ) AS paths WHERE path IS NOT NULL
+        UNION ALL
+        SELECT CASE WHEN current_setting('logging_collector') = 'on'
+            THEN 'L:' || current_setting('log_directory') ELSE 'L:' END;"
 }
 
 pg_auth_paths_query() {
@@ -56,18 +59,34 @@ fi
 
 read_mode() {
     local mode
-    if ! mode=$(command_exec stat -c '%a' "$1" 2>/dev/null); then
-        mode=$(command_exec stat -f '%Op' "$1" 2>/dev/null) || return 1
+    if ! mode=$(command_exec stat -Lc '%a' "$1" 2>/dev/null); then
+        mode=$(command_exec stat -Lf '%Op' "$1" 2>/dev/null) || return 1
         mode=${mode: -4}
     fi
     [[ "$mode" =~ ^[0-7]{1,4}$ ]] || return 1
     printf '%s' "$mode"
 }
 
+# The server writes its start time to postmaster.pid. The same value in the
+# visible data directory means this host shares the server's file system.
+same_filesystem() {
+    local row started directory line
+    row=$(PGPASSWORD="$DB_ADMIN_PASS" dbms_client_exec PGPASSWORD "" command psql -XAt -w -v ON_ERROR_STOP=1 \
+        -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres \
+        -c "SELECT floor(extract(epoch FROM pg_postmaster_start_time()))::bigint || ':' || current_setting('data_directory')" \
+        </dev/null 2>/dev/null) || return 1
+    started=${row%%:*} directory=${row#*:}
+    [[ "$started" =~ ^[0-9]+$ && "$directory" == /* && -r "$directory/postmaster.pid" ]] || return 1
+    line=$(command_exec sed -n 3p "$directory/postmaster.pid" 2>/dev/null) || return 1
+    [[ "$line" =~ ^[0-9]+$ ]] && (( started - line <= 2 && line - started <= 2 ))
+}
+
 inspect_ancestor_modes() {
-    local parent="$1" physical seen mode
+    local parent="$1" physical seen mode display
     if ! physical="$(cd -P -- "$parent" 2>/dev/null &&
         ciip_exec_with_display "cd -P -- $(command_quote "$parent") && " "" pwd -P)" || [[ "$physical" != "$parent" ]]; then
+        ciip_display_name display "$parent"
+        details+=$'\n'"- 상위 디렉터리 $display: 확인 불가 (실제 경로 미확인 또는 불일치)"
         incomplete=1
         return 0
     fi
@@ -76,11 +95,14 @@ inspect_ancestor_modes() {
             [[ "$parent" != "$seen" ]] || return 0
         done
         checked_parents+=("$parent")
+        ciip_display_name display "$parent"
         if mode="$(read_mode "$parent")"; then
+            details+=$'\n'"- 상위 디렉터리 $display: $mode"
             parents=$((parents + 1))
             # Other users need both write and search access to change directory entries.
             if (( (8#$mode & 01003) == 0003 )); then unsafe=$((unsafe + 1)); fi
         else
+            details+=$'\n'"- 상위 디렉터리 $display: 권한 확인 불가 (stat 실패 또는 형식 오류)"
             incomplete=1
         fi
         [[ "$parent" != / ]] || return 0
@@ -89,16 +111,61 @@ inspect_ancestor_modes() {
     done
 }
 
+# The guide also lists the log files and the .psql_history of the server account.
+inspect_log_files() {
+    local name row
+    if ! row=$(command_exec find -L "$1" -type f \( -perm -020 -o -perm -002 \) -print 2>/dev/null); then
+        details+=$'\n- 로그 파일: 확인 불가 (목록 조회 실패)'
+        incomplete=1
+        return 0
+    fi
+    if [[ -z "$row" ]]; then details+=$'\n- 로그 파일: 그룹·기타 사용자가 수정할 수 있는 파일 없음'; return 0; fi
+    while IFS= read -r row; do
+        ciip_display_name name "$row"
+        details+=$'\n'"- 로그 파일 $name: $(read_mode "$row" || printf '권한 확인 불가')"
+        unsafe=$((unsafe + 1))
+    done <<< "$row"
+}
+
+inspect_history() {
+    local uid home mode display
+    uid=$(command_exec ls -nd "$1" 2>/dev/null) || uid=""
+    uid=$(LC_ALL=C awk 'NR == 1 && $3 ~ /^[0-9]+$/ { print $3 }' <<< "$uid")
+    if [[ -n "$uid" ]] && command -v getent >/dev/null 2>&1; then home=$(command_exec getent passwd "$uid" 2>/dev/null) || home=""
+    else home=$(PG_UID="$uid" LC_ALL=C awk -F: '$3 == ENVIRON["PG_UID"]' /etc/passwd 2>/dev/null) || home=""
+    fi
+    home=$(LC_ALL=C awk -F: 'NF >= 7 && $6 ~ /^\// { print $6; exit }' <<< "$home")
+    if [[ -z "$uid" || -z "$home" ]]; then
+        details+=$'\n- psql 히스토리: 확인 불가 (서버 계정의 홈 디렉터리 미확인)'
+        incomplete=1
+        return 0
+    fi
+    home="${home%/}/.psql_history"
+    ciip_display_name display "$home"
+    if mode=$(read_mode "$home"); then
+        details+=$'\n'"- psql 히스토리 $display: $mode"
+        if (( (8#$mode & 0022) != 0 )); then unsafe=$((unsafe + 1)); fi
+    elif [[ -x "${home%/*}" || ! -e "${home%/*}" ]]; then
+        details+=$'\n'"- psql 히스토리 $display: 파일 없음"
+    else
+        details+=$'\n'"- psql 히스토리 $display: 확인 불가 (홈 디렉터리 접근 불가)"
+        incomplete=1
+    fi
+}
+
 diagnose() {
     local diagnosis_result="MANUAL" status="수동진단"
-    local inspection_summary="대상 서버와 같은 파일시스템에서 실행하고 CIIP_POSTGRES_LOCAL_FILESYSTEM=1을 지정하세요."
+    local inspection_summary="점검하는 호스트가 대상 서버의 파일시스템을 쓰는지 확인하지 못했습니다. DB 서버에서 root나 서버 계정으로 실행하세요. 이미 확인했다면 CIIP_POSTGRES_LOCAL_FILESYSTEM=1을 지정하세요."
     local command_result="- 대상 서버와 동일한 파일시스템 사용 여부: 미확인" command_executed=""
-    local rows version auth_rows path mode kind parent
+    local rows version auth_rows path mode kind parent display details=""
     local -a checked_parents=()
-    local files=0 directories=0 parents=0 unsafe=0 incomplete=0
+    local files=0 directories=0 parents=0 unsafe=0 incomplete=0 logs=0 data_directory="" same="${CIIP_POSTGRES_LOCAL_FILESYSTEM:-}"
     local inventory="$(pg_item_query)"
 
-    if [[ "${CIIP_POSTGRES_LOCAL_FILESYSTEM:-0}" == 1 ]]; then
+    if [[ -z "$same" ]] && ! pg_has_submission && check_postgresql_tools && prompt_postgresql_connection && same_filesystem; then
+        same=1
+    fi
+    if [[ "$same" == 1 ]]; then
         command_result="- 활성 설정 파일 목록: 확인 불가"
         inspection_summary="서버의 활성 설정 파일 목록을 조회할 수 없습니다."
         if check_postgresql_tools && prompt_postgresql_connection && require_target_filesystem &&
@@ -109,6 +176,7 @@ diagnose() {
                 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres \
                 -c "$(pg_version_number_query)" </dev/null 2>/dev/null)" ||
                 [[ ! "$version" =~ ^[0-9]{5,6}$ ]]; then
+                details+=$'\n- 인증 설정 경로 범위: 확인 불가 (서버 버전 미확인)'
                 incomplete=1
             elif (( 10#$version >= 160000 )); then
                 if auth_rows="$(PGPASSWORD="$DB_ADMIN_PASS" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
@@ -116,6 +184,7 @@ diagnose() {
                     -c "$(pg_auth_paths_query)" </dev/null 2>/dev/null)"; then
                     rows="$(printf '%s\n%s\n' "$rows" "$auth_rows" | LC_ALL=C sort -u)"
                 else
+                    details+=$'\n- 인증 설정 경로: 확인 불가 (추가 경로 조회 실패)'
                     incomplete=1
                 fi
             fi
@@ -123,38 +192,69 @@ diagnose() {
                 [[ -n "$path" ]] || continue
                 kind="${path%%:*}"
                 path="${path#*:}"
-                if [[ "$path" != /* || "$path" == / || -L "$path" || "$path" =~ [[:cntrl:]] ]] ||
-                    ! mode="$(read_mode "$path")"; then
+                if [[ "$kind" == D ]]; then data_directory=${path%/}; fi
+                if [[ "$kind" == L ]]; then
+                    if [[ -z "$path" ]]; then
+                        logs=1
+                        details+=$'\n- 로그 디렉터리: 해당 없음 (logging_collector 꺼짐)'
+                        continue
+                    fi
+                    if [[ "$path" != /* ]]; then path="$data_directory/$path"; fi
+                fi
+                ciip_display_name display "$path"
+                if [[ "$path" != /* || "$path" == / || -L "$path" || "$path" =~ [[:cntrl:]] ]]; then
+                    details+=$'\n'"- 경로 $display: 확인 불가 (경로 형식 또는 심볼릭 링크)"
+                    incomplete=1
+                    continue
+                elif ! mode="$(read_mode "$path")"; then
+                    details+=$'\n'"- 경로 $display: 권한 확인 불가 (stat 실패 또는 형식 오류)"
                     incomplete=1
                     continue
                 fi
                 case "$kind" in
                     D)
-                        [[ -d "$path" ]] || { incomplete=1; continue; }
+                        details+=$'\n'"- 데이터 디렉터리 $display: $mode"
+                        [[ -d "$path" ]] || { details+=" (디렉터리 유형 미확인)"; incomplete=1; continue; }
                         directories=$((directories + 1))
                         if (( (8#$mode & 0022) != 0 )); then unsafe=$((unsafe + 1)); fi
                         ;;
+                    L)
+                        details+=$'\n'"- 로그 디렉터리 $display: $mode"
+                        [[ -d "$path" ]] || { details+=" (디렉터리 유형 미확인)"; incomplete=1; continue; }
+                        logs=1
+                        if (( (8#$mode & 0022) != 0 )); then unsafe=$((unsafe + 1)); fi
+                        inspect_log_files "$path"
+                        ;;
                     F)
-                        [[ -f "$path" ]] || { incomplete=1; continue; }
+                        details+=$'\n'"- 설정 파일 $display: $mode"
+                        [[ -f "$path" ]] || { details+=" (일반 파일 유형 미확인)"; incomplete=1; continue; }
                         files=$((files + 1))
                         if (( (8#$mode & 0022) != 0 )); then unsafe=$((unsafe + 1)); fi
                         ;;
-                    *) incomplete=1; continue ;;
+                    *) details+=$'\n'"- 경로 $display: $mode (유형 미확인)"; incomplete=1; continue ;;
                 esac
                 parent=${path%/*}
                 inspect_ancestor_modes "${parent:-/}"
             done <<< "$rows"
+            if (( directories )); then inspect_history "$data_directory"; fi
             command_result="- 설정 파일: ${files}개"$'\n'"- 데이터 디렉터리: ${directories}개"
             command_result+=$'\n'"- 상위 디렉터리: ${parents}개"$'\n'"- 권한 초과: ${unsafe}개"
+            if (( ! logs )); then
+                details+=$'\n- 로그 디렉터리: 확인 불가'
+                incomplete=1
+            fi
+            command_result+="$details"
             if (( incomplete )); then command_result+=$'\n- 확인 범위: 일부 경로 또는 권한 확인 불가'; fi
             if (( unsafe )); then
                 diagnosis_result="VULNERABLE"
                 status="취약"
-                inspection_summary="설정 파일, 데이터 디렉터리 또는 그 상위 경로에 가이드 권한 범위를 초과한 항목이 있습니다."
+                inspection_summary="설정 파일, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로에 그룹·기타 사용자가 수정할 수 있는 항목이 있습니다."
             elif (( incomplete || files < 3 || directories != 1 )); then
-                inspection_summary="설정 파일, 데이터 디렉터리 또는 그 상위 경로의 권한 일부를 확인할 수 없습니다."
+                inspection_summary="설정 파일, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로의 권한 일부를 확인할 수 없습니다."
             else
-                inspection_summary="활성 설정 파일과 데이터 디렉터리에 그룹·기타 사용자의 수정 권한이 없음을 확인했습니다. 로그와 psql 히스토리 및 별도 설정 경로의 권한을 추가 확인하세요."
+                diagnosis_result="GOOD"
+                status="양호"
+                inspection_summary="활성 설정 파일, 데이터 디렉터리, 로그와 psql 히스토리에 그룹·기타 사용자의 수정 권한이 없습니다."
             fi
         elif ! pg_has_submission && ! command -v psql >/dev/null 2>&1; then
             command_none "psql 명령 없음"

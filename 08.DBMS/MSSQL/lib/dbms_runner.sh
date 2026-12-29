@@ -38,7 +38,7 @@ process_item_json() {
     shift 3
     [[ -r "$path" && -f "$path" ]] || return 1
     LC_ALL=C iconv -f UTF-8 -t UTF-8 < "$path" 2>/dev/null | wc -c >/dev/null || return 1
-    CIIP_ARGV_DIR="$directory" CIIP_ITEM_IDS="$*" LC_ALL=C awk -v operation="$operation" '
+    CIIP_ARGV_DIR="$directory" CIIP_ITEM_IDS="$*" CIIP_JSON_OPERATION="$operation" LC_ALL=C awk '
         function fail() { exit 1 }
         function space() { while (substr(input, pos, 1) ~ /^[ \t\r\n]$/) pos++ }
         function take(char) {
@@ -141,6 +141,7 @@ process_item_json() {
 
         }
         BEGIN {
+            operation=ENVIRON["CIIP_JSON_OPERATION"]
             split(ENVIRON["CIIP_ITEM_IDS"], items, " ")
             for (i in items) allowed[items[i]] = 1
             escapes["\""] = "\""; escapes["\\"] = "\\"; escapes["/"] = "/"
@@ -201,6 +202,7 @@ process_item_json() {
     ' < "$path"
 }
 
+ciip_require_batch_tools sed || exit 1
 dbms_batch_reserve -d
 if [[ -n "${CIIP_RUN_ALL_ARGUMENTS:-}" ]] &&
     ! process_item_json arguments "$CIIP_RUN_ALL_ARGUMENTS" "$workspace" "${items[@]}"; then

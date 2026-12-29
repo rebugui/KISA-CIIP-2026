@@ -47,17 +47,22 @@ if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; f
 # CHANGED/UNCHANGED는 담당자 진술이며 변경 이력의 자동 검증 결과가 아닙니다.
 # 실제 카탈로그의 빈 비밀번호/전체 잠금 외에는 후속 증적 대조가 필요합니다.
 diagnose() {
-    local stats roots active risks
+    local stats roots active risks mysql_display_submitted
     local result="MANUAL" status="수동진단" evidence=""
     local review="${CIIP_MYSQL_DEFAULT_CREDENTIAL_REVIEW:-}"
     local summary="대상 MySQL 서버에 연결하고 설치 기본 계정의 잠금 및 초기 비밀번호 변경 이력을 확인하세요."
-    if stats="$(mysql_item_rows)" && [[ "$stats" =~ ^([0-9]{1,9})$'\t'([0-9]{1,9})$'\t'([0-9]{1,9})$ ]]; then
+    if mysql_item_rows stats && [[ "$stats" =~ ^([0-9]{1,9})$'\t'([0-9]{1,9})$'\t'([0-9]{1,9})$ ]]; then
         mysql_rows_ready=1
         roots=$((10#${BASH_REMATCH[1]}))
         active=$((10#${BASH_REMATCH[2]}))
         risks=$((10#${BASH_REMATCH[3]}))
         evidence="- 기본 관리자: ${roots}개"$'\n'"- 활성 기본 관리자: ${active}개"
         evidence+=$'\n'"- 기본 비밀번호 인증의 활성 root/익명 계정 중 비밀번호 미설정: ${risks}개"
+        mysql_details evidence "기본 계정" "SELECT CONCAT(IF(User = '', '(익명)', User), '@', Host, ': ', plugin,
+                IF(account_locked = 'Y', ', 잠금', ', 활성'),
+                IF(plugin IN ('caching_sha2_password','sha256_password','mysql_native_password')
+                   AND COALESCE(authentication_string, '') = '', ', 비밀번호 미설정', ''))
+            FROM mysql.user WHERE User IN ('root','') ORDER BY User, Host"
         if (( risks )); then
             result="VULNERABLE"
             status="취약"

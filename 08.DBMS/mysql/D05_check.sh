@@ -36,7 +36,8 @@ WITH account_policy AS (
            COALESCE(Password_reuse_history, @@GLOBAL.password_history) AS reuse_history,
            COALESCE(Password_reuse_time, @@GLOBAL.password_reuse_interval) AS reuse_days
     FROM mysql.user
-    WHERE account_locked = 'N'
+    -- 비밀번호를 쓰지 않는 로컬 소켓 인증과 로그인 불가 계정은 대상이 아니다.
+    WHERE account_locked = 'N' AND plugin NOT IN ('auth_socket','unix_socket','mysql_no_login')
 ), classified AS (
     SELECT CASE
         WHEN plugin NOT IN ('caching_sha2_password','sha256_password','mysql_native_password')
@@ -71,6 +72,11 @@ diagnose() {
         if (( total && unknown >= 0 )); then
             evidence="- 활성 계정: ${total}개"$'\n'"- 재사용 제한: ${restricted}개"
             evidence+=$'\n'"- 재사용 제한 없음: ${unrestricted}개"$'\n'"- 추가 확인: ${unknown}개"
+            mysql_details evidence "계정" "SELECT CONCAT(User, '@', Host, ': ', plugin,
+                IF(plugin IN ('auth_socket','unix_socket','mysql_no_login'), ' (비밀번호를 쓰지 않아 제외)',
+                   CONCAT(', 재사용 금지 횟수 ', COALESCE(Password_reuse_history, @@GLOBAL.password_history),
+                          ', 기간 ', COALESCE(Password_reuse_time, @@GLOBAL.password_reuse_interval), '일')))
+                FROM mysql.user WHERE account_locked = 'N' ORDER BY User, Host"
             if (( unrestricted )); then
                 result="VULNERABLE"
                 status="취약"

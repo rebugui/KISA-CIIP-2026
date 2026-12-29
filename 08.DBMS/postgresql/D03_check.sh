@@ -61,6 +61,13 @@ diagnose() {
             local total=$((10#${BASH_REMATCH[1]})) violations=$((10#${BASH_REMATCH[2]}))
             if (( violations <= total )); then
                 evidence="- 비밀번호가 설정된 로그인 역할: ${total}개"$'\n'"- 만료 기준 초과 또는 무기한: ${violations}개"
+                if (( total )); then
+                    pg_report_details "역할" "SELECT rolname || ': ' || CASE WHEN rolvaliduntil IS NULL OR rolvaliduntil = 'infinity' THEN '무기한'
+                        ELSE '만료 ' || rolvaliduntil::text END ||
+                        CASE WHEN rolvaliduntil IS NULL OR rolvaliduntil > CURRENT_TIMESTAMP + make_interval(days => $max_days)
+                             THEN ' (기준 초과)' ELSE '' END
+                        FROM pg_catalog.pg_authid WHERE rolcanlogin AND rolpassword IS NOT NULL ORDER BY rolname;"
+                fi
                 if (( violations )); then
                     result="VULNERABLE" status="취약"
                     summary="기관 기준보다 긴 비밀번호 잔여 기간 또는 무기한 설정을 확인했습니다."
@@ -69,6 +76,7 @@ diagnose() {
                 fi
             fi
         fi
+        evidence+=$'\n'"- 기관의 비밀번호 최대 사용 일수: ${max_days}일"
     else
         command_none "유효한 기관 승인 최대 사용 일수가 지정되지 않음"
     fi

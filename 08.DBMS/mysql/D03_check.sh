@@ -106,13 +106,13 @@ if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; f
 
 diagnose() {
     local max_days="${CIIP_MYSQL_PASSWORD_MAX_DAYS:-}" min_length="${CIIP_MYSQL_PASSWORD_MIN_LENGTH:-}"
-    local stats total unlimited longest policy length digits letters symbols entries external
+    local stats total unlimited longest policy length digits letters symbols entries external mysql_display_submitted
     local min_numbers="${CIIP_MYSQL_PASSWORD_MIN_NUMBER_COUNT:-}" min_mixed="${CIIP_MYSQL_PASSWORD_MIN_MIXED_CASE_COUNT:-}"
     local min_symbols="${CIIP_MYSQL_PASSWORD_MIN_SPECIAL_CHAR_COUNT:-}" count_re='^(0|[1-9][0-9]{0,3})$'
     local classes_ready=0 days_ready=0 length_ready=0 over=0 enforced_digits enforced_letters enforced_symbols below=0
     local result="MANUAL" status="수동진단" evidence=""
     local summary="기관의 최대 사용 일수와 최소 비밀번호 길이, 대상 MySQL 조회 권한을 확인하세요."
-    if stats=$(mysql_item_rows); then
+    if mysql_item_rows stats; then
         mysql_rows_ready=1
         IFS=$'\t' read -r total unlimited longest policy length digits letters symbols entries external <<< "$stats"
         evidence="- 활성 비밀번호 계정: ${total}개"$'\n'"- 사용 기간 무제한: ${unlimited}개"
@@ -120,6 +120,13 @@ diagnose() {
         evidence+=$'\n'"- 최소 길이: ${length}"$'\n'"- 숫자 최소 개수: ${digits}개"
         evidence+=$'\n'"- 대·소문자 각각 최소 개수: ${letters}개"$'\n'"- 특수문자 최소 개수: ${symbols}개"
         evidence+=$'\n'"- 외부 인증 계정 수: ${external:-미확인}"
+        if [[ "$max_days" =~ ^[1-9][0-9]{0,4}$ ]]; then evidence+=$'\n'"- 기관 최대 사용 기간: ${max_days}일"; fi
+        mysql_details evidence "계정" "SELECT CONCAT(User, '@', Host, ': ', plugin, ', 사용 기간 ',
+                IF(plugin IN ('auth_socket','unix_socket','mysql_no_login'), '해당 없음 (비밀번호를 쓰지 않음)',
+                   IF(plugin NOT IN ('caching_sha2_password','sha256_password','mysql_native_password'), '외부 인증 정책 확인 필요',
+                      IF(COALESCE(password_lifetime, @@GLOBAL.default_password_lifetime) = 0, '무제한',
+                         CONCAT(COALESCE(password_lifetime, @@GLOBAL.default_password_lifetime), '일')))))
+            FROM mysql.user WHERE account_locked = 'N' ORDER BY User, Host"
         if (( total > 0 )); then
             if [[ "$max_days" =~ ^[1-9][0-9]{0,4}$ ]]; then days_ready=1; fi
             if [[ "$min_length" =~ ^[1-9][0-9]{0,3}$ ]]; then length_ready=1; fi

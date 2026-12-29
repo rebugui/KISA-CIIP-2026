@@ -110,9 +110,10 @@ catalog_save_result() {
         fi
     fi
     if [[ ( "$4" == GOOD || ( "$4" == N/A && ( "$1" == D-13 || "${DBMS_PRODUCT:-}:$1" == ORACLE:D-12 ) ) ) ]] && declare -F dbms_unchecked_targets >/dev/null; then
+        # The first line goes to the summary; later "- " lines name the targets.
         gap=$(dbms_unchecked_targets "$1") || gap='점검하지 않은 다른 대상의 존재 여부를 확인하지 못했습니다.'
         if [[ -n "$gap" ]]; then
-            set -- "$1" "$2" 수동진단 MANUAL "$5 $gap" "${@:6}"
+            set -- "$1" "$2" 수동진단 MANUAL "$5 ${gap%%$'\n'*}" "${6}${6:+$'\n'}- 확인하지 못한 범위: $gap" "${@:7}"
         fi
     fi
     if [[ "$4" != MANUAL || -n "${gap:-}" ]]; then

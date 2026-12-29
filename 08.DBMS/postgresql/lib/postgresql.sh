@@ -13,7 +13,7 @@ pg_scope_read() {
 }
 
 dbms_unchecked_targets() {
-    local rows line database="" extra=0
+    local rows line database="" extra=0 extra_names="" display
     # D-07 scans every server process.
     case "$1" in D-07) return 0 ;; esac
     if [[ -z "$CIIP_PG_GIVEN_TARGET" && "${DB_HOST:-localhost}" == localhost && "${DB_PORT:-5432}" == 5432 ]]; then
@@ -47,10 +47,15 @@ dbms_unchecked_targets() {
                 [[ "$line" == CIIP:ADMIN:* ]] || continue
                 LC_ALL=C awk -v name="${line#CIIP:ADMIN:}" 'NR == 1 { sub(/^\357\273\277/, "") }
                     { sub(/\r$/, "") } $0 == name { found=1 } END { exit !found }' \
-                    "${CIIP_POSTGRES_APPROVED_SUPERUSERS:-/dev/null}" 2>/dev/null || extra=$((extra + 1))
+                    "${CIIP_POSTGRES_APPROVED_SUPERUSERS:-/dev/null}" 2>/dev/null || {
+                    extra=$((extra + 1))
+                    ciip_display_name display "${line#CIIP:ADMIN:}"
+                    extra_names+=$'\n'"- 추가 승인 확인 역할: $display"
+                }
             done <<< "$rows"
             if (( extra )); then
                 printf '승인 목록에 없는 CREATEROLE·BYPASSRLS 역할 또는 슈퍼유저 역할 구성원이 %s개 있습니다.' "$extra"
+                printf '%s' "$extra_names"
             fi ;;
     esac
     if [[ -n "$database" ]]; then
@@ -100,6 +105,7 @@ catalog_field_guide() {
     case "$1" in
         ACCOUNT_USAGE_EVIDENCE) echo '계정 이름과 사용 구분(INDIVIDUAL, SHARED, NON_INTERACTIVE, UNKNOWN)을 탭으로 구분' ;;
         AUDIT_TABLES) echo '검토할 감사 테이블을 schema.table 형식의 쉼표 구분 목록 한 줄로 입력' ;;
+        APPROVED_OBJECT_OWNERS) echo 'DB 관리자 또는 응용 프로그램 관리자로 승인한 PostgreSQL 역할 이름만 한 줄에 하나씩 입력' ;;
         PASSWORD_MAX_DAYS) echo '기관 정책에서 승인한 최대 사용 일수 숫자 한 줄' ;;
         REQUIRED_LOG_STATEMENT) echo '기관이 승인한 log_statement 값을 한 줄로 입력' ;;
         *) echo '기관이 승인한 PostgreSQL 역할 이름을 한 줄에 하나씩 입력' ;;
@@ -224,6 +230,7 @@ pg_scan_read() {
 
 scan_postgresql_catalogs() {
     local query="$1" pattern="$2" zero="$3" databases database state
+    local details="" display
     local checked=0 findings=0 incomplete=0
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
@@ -251,24 +258,32 @@ scan_postgresql_catalogs() {
         while IFS= read -r database; do
             if [[ ! "$database" =~ ^CIIP:DB:([^[:cntrl:]]+)$ ]]; then
                 incomplete=$((incomplete + 1))
+                details+=$'\n- DB 목록: 확인 불가 (이름 누락 또는 형식 오류)'
                 continue
             fi
             database="${BASH_REMATCH[1]}"
+            if [[ "${4:-}" == details ]]; then ciip_display_name display "$database"; fi
             # Treat catalog names as database names, never connection strings.
             if state="$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_scan_read "$database" "$buffer" "$label" \
                 "${args[@]}" </dev/null 2>/dev/null)" &&
                 [[ "$state" =~ $pattern ]]; then
                 checked=$((checked + 1))
+                if [[ "${4:-}" == details ]]; then
+                    details+=$'\n'"- DB $display: 직접 재부여 ${BASH_REMATCH[1]}건"
+                fi
                 if [[ "$state" != "$zero" ]]; then findings=$((findings + 1)); fi
             else
+                if [[ "${4:-}" == details ]]; then details+=$'\n'"- DB $display: 확인 불가 (조회 실패 또는 결과 형식 오류)"; fi
                 incomplete=$((incomplete + 1))
             fi
         done <<< "$databases"
         if [[ -n "$buffer" ]]; then rm -f -- "$buffer" "$buffer.err" || :; fi
     else
         incomplete=1
+        details=$'\n- DB 목록: 확인 불가 (목록 조회 실패)'
     fi
     printf '%s %s %s\n' "$checked" "$findings" "$incomplete"
+    if [[ "${4:-}" == details ]]; then printf '%s' "${details#$'\n'}"; fi
 }
 
 check_postgresql_service() {
@@ -383,7 +398,7 @@ diagnose_postgresql_role_policy() {
         return 0
     fi
 
-    local roles counts total excess
+    local roles counts total excess role display role_rows=""
     local roles_query="$(pg_roles_query "$inventory")"
     command_result="- ${role_label} 목록: 확인 불가"
     inspection_summary="${role_label} 목록을 조회할 수 없습니다."
@@ -393,9 +408,18 @@ diagnose_postgresql_role_policy() {
             -c "$roles_query" 2>/dev/null); then
         if [[ "$roles" == 1:* || ( -z "$roles" && "$allow_empty" == 1 ) ]]; then
             command_result="- 승인 대조용 역할 목록: 조회 완료"
+            role_rows=$roles
         fi
         inspection_summary="${policy_variable}에 한 줄에 하나씩 승인된 ${role_label} 목록을 지정하세요."
-        if [[ -f "$policy_file" && -r "$policy_file" ]]; then
+        if [[ "$ITEM_ID" == D-20 ]]; then
+            inspection_summary="${policy_variable}에 DB 관리자 또는 응용 프로그램 관리자로 승인된 역할만 한 줄에 하나씩 지정하세요."
+        fi
+        if [[ -z "$policy_file" && -z "$roles" && "$allow_empty" == 1 ]]; then
+            command_result="- ${role_label}: 0개"
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="사용자 객체의 소유자가 모두 슈퍼유저 역할입니다."
+        elif [[ -f "$policy_file" && -r "$policy_file" ]]; then
             dbms_submission "$policy_file"
             if counts="$(LC_ALL=C awk -v allow_empty="$allow_empty" -v bom=$'\xef\xbb\xbf' '
                 FILENAME == ARGV[1] {
@@ -411,15 +435,18 @@ diagnose_postgresql_role_policy() {
                     if ($0 !~ /^1:.+$/ || $0 ~ /[[:cntrl:]]/ || $0 in seen) invalid=1
                     seen[$0]=1
                     total++
+                    names[total]=substr($0,3)
                     if (!($0 in approved)) excess++
                 }
                 END {
                     if (invalid || !policy_rows || (!total && !allow_empty)) exit 1
                     print total+0, excess+0
+                    for (i=1; i<=total; i++) print "1:" (("1:" names[i]) in approved ? "승인" : "미승인") ": " names[i]
                 }
             ' /dev/fd/3 - 3< "$policy_file" <<< "$roles")"; then
                 read -r total excess <<< "$counts"
                 command_result="- ${role_label}: ${total}개"$'\n'"- 승인 목록에 없는 역할: ${excess}개"
+                if (( total )); then role_rows=${counts#*$'\n'}; fi
                 if (( excess )); then
                     diagnosis_result="VULNERABLE"
                     status="취약"
@@ -428,6 +455,7 @@ diagnose_postgresql_role_policy() {
                     diagnosis_result="GOOD"
                     status="양호"
                     inspection_summary="확인한 ${role_label}이 모두 승인 목록에 포함됩니다."
+                    if [[ "$ITEM_ID" == D-20 ]]; then inspection_summary="확인한 ${role_label}이 모두 승인된 관리자 목록에 포함됩니다."; fi
                 fi
             else
                 inspection_summary="조회 결과와 승인 목록의 형식을 확인하고 다시 점검하세요."
@@ -435,7 +463,14 @@ diagnose_postgresql_role_policy() {
         fi
     fi
 
+    while IFS= read -r role; do
+        [[ "$role" == 1:?* ]] || continue
+        ciip_display_name display "${role#1:}"
+        command_result+=$'\n'"- $role_label: $display"
+    done <<< "$role_rows"
     if [[ "$ITEM_ID" == D-20 ]]; then
+        ciip_display_name display "$database"
+        command_result+=$'\n'"- 대상 DB: $display"
         inspection_summary+=" 선택한 데이터베이스의 판정입니다. 다른 데이터베이스는 해당 승인 목록으로 각각 점검하세요."
     fi
 
@@ -443,6 +478,24 @@ diagnose_postgresql_role_policy() {
     verify_result_saved "${ITEM_ID}"
 
     return 0
+}
+
+# Display-only queries must not reinterpret submitted catalog rows.
+pg_report_details() {
+    local label="$1" sql="$2" db="${3:-postgres}" rows line display
+    local -a args=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
+    if [[ -n "${DB_HOST:-}" ]]; then args+=(-h "$DB_HOST"); fi
+    if pg_has_submission || ! rows=$(PGDATABASE="$db" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" \
+        pg_catalog_read "$db" -XAt -w -v ON_ERROR_STOP=1 "${args[@]}" -c "$sql" </dev/null 2>/dev/null); then
+        evidence+=$'\n'"- $label: 직접 조회하지 못해 이름을 표시할 수 없음"
+    elif [[ -z "$rows" ]]; then
+        evidence+=$'\n'"- $label: 없음"
+    else
+        while IFS= read -r line; do
+            ciip_display_name display "$line"
+            evidence+=$'\n'"- $label: $display"
+        done <<< "$rows"
+    fi
 }
 
 pg_database_inventory() {

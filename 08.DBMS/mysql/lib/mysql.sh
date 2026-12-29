@@ -101,6 +101,27 @@ run_mysql_catalog() {
     dbms_client_exec "$password_name" "$stdin_sql" mysql "${options[@]}" "$@"
 }
 
+# Append display-only rows to a variable. They never change the decision.
+# mysql_details 변수명 "제목" "SQL"
+mysql_details() {
+    local _md_user="${DB_USER:-root}" _md_password="${DB_PASSWORD:-}" _md_rows _md_line _md_text=""
+    if [[ "$ITEM_ID" == D-01 ]]; then
+        _md_user="${DB_ADMIN_USER:-$_md_user}"; _md_password="${DB_ADMIN_PASS:-$_md_password}"
+    fi
+    if [[ "${mysql_display_submitted:-0}" == 1 ]] ||
+       ! _md_rows=$(run_mysql_catalog "$_md_user" "$_md_password" -e "$3" </dev/null 2>/dev/null); then
+        _md_text=$'\n'"- $2: 직접 조회하지 못해 이름을 표시할 수 없음"
+    elif [[ -z "$_md_rows" ]]; then
+        _md_text=$'\n'"- $2: 없음"
+    else
+        while IFS= read -r _md_line; do
+            ciip_display_name _md_line "$_md_line"
+            _md_text+=$'\n'"- $2: $_md_line"
+        done <<< "$_md_rows"
+    fi
+    printf -v "$1" '%s%s' "${!1}" "$_md_text"
+}
+
 mysql_account_rows_sql() {
     cat <<'SQL'
 SELECT CONCAT('CIIP:D02:COUNT:', COUNT(*), ':END')
@@ -282,6 +303,11 @@ diagnose_dbms_account_inventory() {
                 return value == "" || value ~ /[[:cntrl:]]/ ||
                     (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
             }
+            function record_name(name,kind,    approval) {
+                if (prefix !~ /^CIIP:(D02|D04|D11|D21):/) return
+                approval=(!policy_available ? "승인 미확인" : (("account:" name) in approved ? "승인" : "미승인"))
+                details[++n]=name " (" kind approval ")"
+            }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
             FILENAME == ARGV[1] {
@@ -306,6 +332,7 @@ diagnose_dbms_account_inventory() {
                 seen["account:" $0]=1
                 # D-21: 제품 기본 관리자(로컬 root)는 판정에서 제외한다.
                 if (prefix == "CIIP:D21:" && $0 ~ /^root@(localhost|127\.0\.0\.1|::1)$/) next
+                record_name($0,"검토 대상, ")
                 if (prefix == "CIIP:D21:" || !policy_available || !(("account:" $0) in approved)) review++
                 next
             }
@@ -326,6 +353,7 @@ diagnose_dbms_account_inventory() {
                 if (invalid_value($0) || key in seen) invalid=1
                 seen[key]=1
                 if (prefix == "CIIP:D21:" && $0 ~ /^root@(localhost|127\.0\.0\.1|::1)$/) { exempted++; next }
+                record_name($0,"")
                 observed++
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
@@ -344,6 +372,7 @@ diagnose_dbms_account_inventory() {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
                 print observed+0, excess+0, public_grants+0, review+0
+                for (i=1; i<=n; i++) print details[i]
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
             read -r observed excess public_grants review <<< "$counts"
@@ -385,6 +414,13 @@ diagnose_dbms_account_inventory() {
                 else
                     summary="전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다."
                 fi
+            fi
+            if [[ "$counts" == *$'\n'* ]]; then
+                local line display
+                while IFS= read -r line; do
+                    ciip_display_name display "$line"
+                    evidence+=$'\n'"- $label: $display"
+                done <<< "${counts#*$'\n'}"
             fi
         else
             summary="증적의 전체 건수, 조회 행과 승인 목록 형식을 확인하세요."
@@ -467,8 +503,9 @@ mysql_parse_item_rows() {
                 for (i=5;i<=9;i++) if (!integer($i)) bad=1
                 if ($9+0>5 || (!$1 && $3+0) || ($4=="ABSENT" && ($5+$6+$7+$8+$9)!=0)) bad=1
             } else if (code=="D10") {
-                if (split($0, parts, "[|]")!=6 || parts[1]!~/^[01]$/ || parts[2]=="" ||
-                    parts[4]!~/^[01]$/ || !integer(parts[6]) || $0 ~ /[[:cntrl:]]/) bad=1
+                fields_seen=split($0, parts, "[|]")
+                if ((fields_seen!=6 && fields_seen!=7) || parts[1]!~/^[01]$/ || parts[2]=="" ||
+                    parts[4]!~/^[01]$/ || !integer(parts[6]) || (fields_seen==7 && !integer(parts[7])) || $0 ~ /[[:cntrl:]]/) bad=1
             } else if (code=="D13") {
                 if ($0 !~ /^(Win32|Win64|Windows|Linux|FreeBSD|OpenBSD|NetBSD|SunOS|AIX|HP-UX|Darwin)$/ &&
                     $0 !~ /^(macos|osx|solaris|freebsd)[0-9]+([.][0-9]+)*$/) bad=1
@@ -505,6 +542,7 @@ mysql_read_item_export() {
 
 mysql_item_rows() {
     local code="${ITEM_ID//-/}" user="${DB_USER:-root}" password="${DB_PASSWORD:-}" query rows parsed field
+    local submitted=0
     field="CIIP_MYSQL_CATALOG_$code"
     if [[ "$code" == D01 ]]; then user="${DB_ADMIN_USER:-$user}"; password="${DB_ADMIN_PASS:-$password}"; fi
     query=$(mysql_item_sql) || return 1
@@ -524,16 +562,21 @@ mysql_item_rows() {
     fi
     if [[ -n "$rows" ]] && parsed=$(mysql_parse_item_rows "$code" <<< "$rows"); then
         if [[ -n "${mysql_catalog_workspace:-}" ]]; then : > "$mysql_catalog_workspace/asked-CATALOG_$code"; fi
-        printf '%s\n' "$parsed"
     elif [[ -n "${!field:-}" ]] && parsed=$(mysql_read_item_export "${!field}" "$code"); then
-        printf '%s\n' "$parsed"
+        submitted=1
     elif [[ -z "$rows" ]] && declare -F mysql_item_sql_basic >/dev/null &&
         rows=$(run_mysql_catalog "$user" "$password" -e "$(mysql_item_sql_basic)" </dev/null 2>/dev/null) &&
         parsed=$(mysql_parse_item_rows "$code" <<< "$rows"); then
         # 부분 조회 결과: DBA 조회 결과 요청을 막지 않도록 asked 표시를 남기지 않는다.
-        printf '%s\n' "$parsed"
+        :
     else
         return 1
+    fi
+    if (( $# )); then
+        mysql_display_submitted=$submitted
+        printf -v "$1" '%s' "$parsed"
+    else
+        printf '%s\n' "$parsed"
     fi
 }
 

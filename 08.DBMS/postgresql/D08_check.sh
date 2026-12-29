@@ -59,6 +59,13 @@ diagnose() {
         if (( unknown >= 0 )); then
             evidence="- 비밀번호가 설정된 로그인 역할: ${total}개"
             evidence+=$'\n'"- SCRAM-SHA-256: ${scram}개"$'\n'"- MD5: ${md5}개"$'\n'"- 확인 필요: ${unknown}개"
+            if (( total )); then
+                pg_report_details "신규 비밀번호의 기본 암호 방식" "SHOW password_encryption;"
+                pg_report_details "역할" "SELECT rolname || ': ' || CASE
+                    WHEN rolpassword LIKE 'SCRAM-SHA-256\$%' THEN 'SCRAM-SHA-256'
+                    WHEN rolpassword ~ '^md5[0-9a-f]{32}\$' THEN 'MD5' ELSE '확인 필요' END
+                    FROM pg_catalog.pg_authid WHERE rolcanlogin AND rolpassword IS NOT NULL ORDER BY rolname;"
+            fi
             if (( md5 )); then
                 result="VULNERABLE" status="취약"
                 summary="로그인 역할에 MD5 비밀번호 검증 형식이 남아 있습니다."

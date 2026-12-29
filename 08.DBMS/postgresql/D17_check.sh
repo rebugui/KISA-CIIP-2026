@@ -69,13 +69,15 @@ diagnose() {
     local database="${CIIP_POSTGRESQL_AUDIT_DB:-postgres}" object query state
     local result="MANUAL" status="수동진단"
     local summary="기관의 감사 테이블을 스키마.테이블 형식으로 지정하세요."
-    local checked=0 violations=0 incomplete=0 reviewed=""
+    local checked=0 violations=0 incomplete=0 reviewed="" details="" display
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
 
     if [[ "$database" =~ ^[[:alnum:]_.\ -]+$ ]]; then
         for object in "$@"; do
+            ciip_display_name display "$object"
             if [[ ! "$object" =~ ^[a-zA-Z_][a-zA-Z0-9_]{0,62}\.[a-zA-Z_][a-zA-Z0-9_]{0,62}$ ]]; then
+                details+=$'\n'"- 감사 테이블 $display: 확인 불가 (이름 형식 오류)"
                 incomplete=$((incomplete + 1))
                 continue
             fi
@@ -83,12 +85,16 @@ diagnose() {
             if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" -XAt -w -v ON_ERROR_STOP=1 \
                 "${connection[@]}" --dbname="$database" -c "$query" </dev/null 2>/dev/null)"; then
                 case "$state" in
-                    CIIP:D17:RESTRICTED:END) checked=$((checked + 1)); reviewed="${reviewed:+$reviewed, }$object"; continue ;;
+                    CIIP:D17:RESTRICTED:END)
+                        details+=$'\n'"- 감사 테이블 $display: 관리자 권한으로 제한"
+                        checked=$((checked + 1)); reviewed="${reviewed:+$reviewed, }$object"; continue ;;
                     CIIP:D17:EXCESS:END)
+                        details+=$'\n'"- 감사 테이블 $display: 비관리자 소유 또는 접근 권한 확인"
                         reviewed="${reviewed:+$reviewed, }$object"
                         checked=$((checked + 1)); violations=$((violations + 1)); continue ;;
                 esac
             fi
+            details+=$'\n'"- 감사 테이블 $display: 확인 불가 (대상 또는 권한 조회 미확인)"
             incomplete=$((incomplete + 1))
         done
     else
@@ -104,8 +110,18 @@ diagnose() {
         summary="감사 데이터베이스와 테이블 이름, 카탈로그 조회 가능 여부를 확인하세요."
     fi
     local evidence="- 확인한 감사 테이블: ${checked}개"$'\n'"- 권한 기준 위반: ${violations}개"$'\n'"- 추가 확인: ${incomplete}개"
+    ciip_display_name display "$database"
+    evidence+=$'\n'"- 대상 DB: $display$details"
     if (( checked )); then
         evidence+=$'\n'"- 확인 범위: 지정한 감사 테이블(${reviewed})만 확인"
+        # reviewed contains only the validated schema.table names above.
+        pg_report_details "감사 테이블 권한" "SELECT t.name || ', 소유자 ' || pg_catalog.pg_get_userbyid(c.relowner) ||
+            coalesce(', 역할 ' || CASE WHEN a.grantee = 0 THEN 'PUBLIC' WHEN a.grantee IS NOT NULL THEN pg_catalog.pg_get_userbyid(a.grantee) END ||
+                ' (' || string_agg(DISTINCT a.privilege_type, ', ' ORDER BY a.privilege_type) || ')', '')
+            FROM unnest(string_to_array('$reviewed', ', ')) AS t(name)
+            JOIN pg_catalog.pg_class c ON c.oid=pg_catalog.to_regclass(t.name)
+            LEFT JOIN LATERAL pg_catalog.aclexplode(c.relacl) a ON true
+            GROUP BY t.name, c.relowner, a.grantee ORDER BY 1;" "$database"
     elif [[ ! -s "${CIIP_COMMAND_LOG:-}" && ! -s "${CIIP_COMMAND_LOG:-}.reason" ]]; then
         command_none "유효한 감사 데이터베이스와 테이블 지정 필요"
     fi

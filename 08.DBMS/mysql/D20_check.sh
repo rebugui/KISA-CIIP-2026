@@ -29,9 +29,15 @@ GUIDELINE_CRITERIA_GOOD="ObjectOwner가 SYS,SYSTEM, 관리자 계정 등으로 �
 GUIDELINE_CRITERIA_BAD="ObjectOwner가 일반 사용자에게도 존재하는 경우"
 GUIDELINE_REMEDIATION="Object Owner를 SYS, SYSTEM, 관리자 계정으로 제한 설정"
 
-command_none "MySQL DEFINER만으로 소유자 승인 여부를 판단할 수 없어 기관의 승인 내역 대조 필요"
+evidence="- 대조할 자료: 객체별 관리 책임 계정과 기관의 승인 계정 목록"
+mysql_details evidence "객체와 DEFINER" "SELECT CONCAT(kind, ' ', db, '.', name, ': ', definer) FROM (
+    SELECT 'VIEW' AS kind, TABLE_SCHEMA AS db, TABLE_NAME AS name, DEFINER AS definer FROM information_schema.VIEWS
+    UNION ALL SELECT ROUTINE_TYPE, ROUTINE_SCHEMA, ROUTINE_NAME, DEFINER FROM information_schema.ROUTINES
+    UNION ALL SELECT 'TRIGGER', TRIGGER_SCHEMA, TRIGGER_NAME, DEFINER FROM information_schema.TRIGGERS
+    UNION ALL SELECT 'EVENT', EVENT_SCHEMA, EVENT_NAME, DEFINER FROM information_schema.EVENTS) AS objects
+    WHERE db NOT IN ('mysql','sys','information_schema','performance_schema') ORDER BY definer, db, name"
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" \
     "MySQL 저장 객체의 DEFINER만으로 D-20의 객체 소유자와 승인 여부를 확정할 수 없습니다. 기관의 객체 관리 기준과 승인 내역을 대조하세요." \
-    "- 미확인 자료: 대상 객체별 관리 책임 계정, 변경 권한 내역 및 기관의 승인 계정 목록" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "$evidence" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

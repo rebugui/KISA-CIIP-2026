@@ -73,11 +73,12 @@ fi
 
 diagnose() {
     local result="MANUAL" status="수동진단" summary
-    local checked findings incomplete
+    local checked findings incomplete scan
     local query="$(pg_item_query)"
 
-    read -r checked findings incomplete < <(scan_postgresql_catalogs "$query" \
-        '^CIIP:D21:(0|[1-9][0-9]{0,9}):END$' 'CIIP:D21:0:END')
+    scan=$(scan_postgresql_catalogs "$query" \
+        '^CIIP:D21:(0|[1-9][0-9]{0,9}):END$' 'CIIP:D21:0:END' details)
+    read -r checked findings incomplete <<< "$scan"
     if (( findings )); then
         result="VULNERABLE" status="취약"
         summary="일반 로그인 역할에 직접 부여된 객체 권한 재부여 옵션이 있습니다."
@@ -88,7 +89,7 @@ diagnose() {
         summary="일부 데이터베이스의 객체 권한을 확인할 수 없습니다."
     fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-        "- 확인한 데이터베이스: ${checked}개"$'\n'"- 직접 재부여 확인: ${findings}개"$'\n'"- 추가 확인: ${incomplete}개" \
+        "- 확인한 데이터베이스: ${checked}개"$'\n'"- 직접 재부여 확인: ${findings}개"$'\n'"- 추가 확인: ${incomplete}개"$'\n'"${scan#*$'\n'}" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

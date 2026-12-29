@@ -35,7 +35,8 @@ SELECT COUNT(*),
        COUNT(CASE WHEN plugin IN ('caching_sha2_password','sha256_password') THEN 1 END),
        COUNT(CASE WHEN plugin IN ('mysql_native_password','mysql_old_password') THEN 1 END)
 FROM mysql.user
-WHERE account_locked = 'N';
+-- 비밀번호를 쓰지 않는 로컬 소켓 인증과 로그인 불가 계정은 대상이 아니다.
+WHERE account_locked = 'N' AND plugin NOT IN ('auth_socket','unix_socket','mysql_no_login');
 SQL
 }
 
@@ -56,6 +57,9 @@ diagnose() {
         if (( total && unknown >= 0 )); then
             evidence="- 활성 계정: ${total}개"$'\n'"- SHA-256 이상: ${strong}개"
             evidence+=$'\n'"- 레거시 플러그인: ${weak}개"$'\n'"- 추가 확인: ${unknown}개"
+            mysql_details evidence "계정" "SELECT CONCAT(User, '@', Host, ': ', plugin,
+                IF(plugin IN ('auth_socket','unix_socket','mysql_no_login'), ' (비밀번호를 쓰지 않아 제외)', ''))
+                FROM mysql.user WHERE account_locked = 'N' ORDER BY User, Host"
             if (( weak )); then
                 result="VULNERABLE"
                 status="취약"

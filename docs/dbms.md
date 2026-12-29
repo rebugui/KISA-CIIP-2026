@@ -71,6 +71,8 @@ MySQL 계정 및 권한 점검에는 대상 인스턴스의 전체 카탈로그�
 
 `D-03`의 기관 정책 기준은 `CIIP_MYSQL_PASSWORD_MAX_DAYS`, `CIIP_MYSQL_PASSWORD_MIN_LENGTH`, `CIIP_MYSQL_PASSWORD_MIN_NUMBER_COUNT`(숫자), `CIIP_MYSQL_PASSWORD_MIN_MIXED_CASE_COUNT`(영문 대·소문자 각각), `CIIP_MYSQL_PASSWORD_MIN_SPECIAL_CHAR_COUNT`(특수문자)로 지정합니다. 요구하지 않는 문자 종류는 `0`을 입력합니다. 문자 종류 기준이 없거나 형식이 틀리면 양호를 내지 않습니다. 사용 기간이 무제한인 계정은 `CIIP_MYSQL_PASSWORD_MAX_DAYS`를 지정하면 취약, 지정하지 않으면 수동진단입니다. `LOW` 정책은 문자 종류를 검사하지 않으므로 0개로 비교합니다. `D-06`의 `CIIP_MYSQL_ACCOUNT_USAGE_EVIDENCE`에는 실제 로그인 증적에서 확인한 `사용자@호스트<TAB>사용유형`을 기록합니다. 사용 유형은 `INDIVIDUAL`, `SHARED`, `NON_INTERACTIVE`, `UNKNOWN`입니다. 증적이 필요한 항목은 해당 자료를 제공해야 양호 또는 취약을 확정할 수 있습니다.
 
+`D-14`는 `CIIP_MYSQL_CONFIG`를 지정하지 않으면 표준 위치와 실행 중인 서버의 인자에서 옵션 파일을 찾아 포함 파일까지 권한을 확인합니다. 실행 중인 서버를 찾지 못하면 양호를 내지 않습니다. `D-17`은 감사 로그 테이블에 접근할 수 있는 계정을 `CIIP_MYSQL_SYSTEM_TABLE_APPROVED_ADMINS` 목록과 비교합니다. 관리 권한이 있지만 목록에 없는 계정은 수동진단, 일반 계정은 취약입니다.
+
 MySQL 8.0.46·8.4.13에서 `D-08`은 `mysql.user`의 `User`, `plugin`, `account_locked` 열 조회로 검증했습니다. `D-05`와 `D-09`를 함께 점검할 때는 `Password_reuse_history`, `Password_reuse_time`, `User_attributes`도 사용합니다. 이 세 점검은 인증 문자열 열을 읽지 않고 판정합니다. 전체 일괄 진단에서 다른 항목은 추가 조회 권한이나 별도 증적이 필요할 수 있습니다.
 
 **MySQL 카탈로그를 DBA가 대신 조회하는 경우**
@@ -91,11 +93,15 @@ PostgreSQL Bash 스크립트의 SQL 연결에는 `DB_ADMIN_USER`, `DB_ADMIN_PASS
 
 카탈로그를 조회하는 17개 항목은 `--print-evidence-sql`로 DBA용 읽기 전용 SQL을 출력합니다. 예를 들어 `bash D04_check.sh --print-evidence-sql > d04.sql`을 실행한 뒤 DBA가 같은 서버의 `postgres` DB에서 `psql -XqAt -f d04.sql > d04.rows`로 수집합니다. D-11·18·21은 접속 가능한 모든 DB에서 수집하고, D-26은 원래 점검과 동일한 로그인 역할을 사용하세요. D-14의 파일 권한은 대상 OS에서 확인합니다.
 
+PostgreSQL `D-14`는 데이터 디렉터리의 `postmaster.pid`와 서버 시작 시각을 비교해 같은 서버에서 실행 중인지 확인합니다. 같은 서버이면 설정 파일, 데이터 디렉터리, 로그와 서버 계정의 `.psql_history` 권한을 확인합니다. 데이터 디렉터리를 읽을 수 있는 root나 서버 계정으로 실행하세요. `CIIP_POSTGRES_LOCAL_FILESYSTEM`에 1을 지정하면 비교를 생략하고, 0을 지정하면 파일을 확인하지 않습니다.
+
+PostgreSQL `D-10`은 외부 수신이면 적용 중인 `pg_hba` 규칙을 읽습니다. 원격 접속을 허용하는 규칙이 모두 IP 주소 하나씩만 지정하면 양호입니다. 대역, 호스트 이름, `all`이 있거나 형식 오류가 있는 규칙이 있으면 수동진단입니다. 파일을 바꾸고 설정을 다시 적용하지 않았거나 DBA 제출 자료를 사용한 경우도 수동진단입니다.
+
 최초 점검의 자료 요청에 파일 경로를 입력하거나 전체 출력을 붙여 넣고 마침표 하나로 마칩니다. 자산대장 또는 대상 서버의 `pg_controldata`에서 독립 확인한 `system_identifier`를 입력하세요. DNS 이름을 쓸 때는 `CIIP_POSTGRESQL_SERVER_ADDRESS`에 대조할 서버 IP를 지정합니다. 조회 범위·건수·커밋 완료 표지가 부족하면 수동진단으로 남습니다.
 
 PostgreSQL의 `D-02`에는 `CIIP_POSTGRES_APPROVED_ROLES`, `D-04`에는 `CIIP_POSTGRES_APPROVED_SUPERUSERS`로 대상 서버의 승인 역할 목록 파일을 지정합니다. 역할 이름은 카탈로그 표기와 동일하게 한 줄에 하나씩 기록합니다. 목록을 제공하지 않으면 해당 항목은 수동 확인으로 보고됩니다.
 
-`D-20`은 `CIIP_POSTGRES_DATABASE`에 지정한 데이터베이스의 사용자 관계 객체 및 루틴 소유자를 확인합니다. 기본값은 `postgres`입니다. 데이터베이스마다 실행하고 해당 데이터베이스에 적용되는 승인 소유자 목록을 `CIIP_POSTGRES_APPROVED_OBJECT_OWNERS`로 지정합니다.
+`D-20`은 `CIIP_POSTGRES_DATABASE`에 지정한 데이터베이스의 사용자 관계 객체 및 루틴 소유자를 확인합니다. 기본값은 `postgres`입니다. 데이터베이스마다 실행하고 해당 데이터베이스에 적용되는 승인 소유자 목록을 `CIIP_POSTGRES_APPROVED_OBJECT_OWNERS`로 지정합니다. 이 목록에는 DB 관리자와 응용 프로그램 관리자 역할만 적습니다. 일반 사용자 역할을 적으면 잘못된 양호가 나옵니다. 슈퍼유저가 아닌 소유자가 없으면 목록 없이도 양호입니다.
 
 SQL Server Linux의 Bash `D-14`는 단독 실행에서 주요 파일 또는 디렉터리의 절대 경로를 인수로 받습니다. 일괄 실행에서는 `CIIP_MSSQL_CONFIG`에 확인할 절대 경로 하나를 지정합니다. 지정한 경로와 상위 디렉터리의 권한을 확인하고, 심볼릭 링크를 거치면 실제 대상의 상위 경로도 확인합니다. 전체 주요 파일 목록, 소유권 또는 ACL 검토가 필요하면 수동진단으로 남습니다.
 
@@ -294,7 +300,7 @@ export CIIP_CUBRID_EVIDENCE_TARGET=target_db
 
 `CIIP_CUBRID_EVIDENCE_TARGET`에 수집기와 동일한 `database[@host]`를 지정해야 D-01·D-02·D-04·D-18이 증적을 자동 판정에 사용합니다. 변수가 비어 있거나 정확히 일치하는 대상 행이 한 개가 아니면 수동진단으로 기록합니다. 대상 행이 없는 기존 증적은 수집기로 다시 생성하세요.
 
-D-01·D-02·D-04·D-18은 각각 같은 `--collect-account-evidence` 옵션을 제공합니다. 네 항목 중 하나로 한 번 수집한 증적을 나머지 항목에도 사용할 수 있습니다. 수집기는 `db_auth`의 열 구성을 확인해 10.x·11.0, 11.2·11.3, 11.4 형식에 맞는 내장 SQL을 선택합니다.
+D-01·D-02·D-04·D-18은 각각 같은 `--collect-account-evidence` 옵션을 제공합니다. 네 항목 중 하나로 한 번 수집한 증적을 나머지 항목에도 사용할 수 있습니다. 함께 낸 항목의 내용이 서로 모순이면 수동진단으로 기록합니다. D-18에서 `PUBLIC` 권한의 객체 이름까지 보고서에 적으려면 `CIIP_CUBRID_PUBLIC_GRANTS`에 별도 TSV를 지정합니다. 첫 줄은 `CIIP-CUBRID<TAB>TARGET<TAB>대상`, 이후 각 줄은 `PUBLIC<TAB>객체명<TAB>권한명`이며 판정에는 쓰지 않습니다. 수집기는 `db_auth`의 열 구성을 확인해 10.x·11.0, 11.2·11.3, 11.4 형식에 맞는 내장 SQL을 선택합니다.
 
 - `D01_check.sh`에는 `CIIP_CUBRID_ACCOUNT_EVIDENCE`를 지정합니다. DBA로 수집한 증적에서 DBA 또는 PUBLIC 비밀번호가 미설정이면 취약으로 판정합니다. 두 계정에 비밀번호가 설정된 경우에는 초기 비밀번호 변경 이력을 확인합니다.
 - `D02_check.sh`에는 증적 파일과 함께 `CIIP_CUBRID_APPROVED_ACCOUNTS`에 일반 계정 승인 목록 파일의 경로를 지정합니다.

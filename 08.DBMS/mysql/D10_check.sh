@@ -37,7 +37,11 @@ SELECT CONCAT_WS('|', @@GLOBAL.skip_networking, @@GLOBAL.bind_address,
             WHERE PLUGIN_NAME = 'mysqlx' AND PLUGIN_STATUS = 'ACTIVE'),
     COALESCE((SELECT VARIABLE_VALUE FROM performance_schema.global_variables
               WHERE VARIABLE_NAME = 'mysqlx_bind_address'), ''),
-    (SELECT COUNT(*) FROM mysql.user WHERE account_locked = 'N' AND Host IN ('%', '')));
+    (SELECT COUNT(*) FROM mysql.user WHERE account_locked = 'N' AND Host IN ('%', '')),
+    -- localhost나 IP 하나로 제한하지 않은 활성 계정
+    (SELECT COUNT(*) FROM mysql.user WHERE account_locked = 'N' AND Host <> 'localhost'
+        AND Host NOT REGEXP '^([0-9]{1,3}[.]){3}[0-9]{1,3}$'
+        AND Host NOT REGEXP '^[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*$'));
 SQL
 }
 
@@ -62,11 +66,11 @@ local_bind() {
 }
 
 diagnose() {
-    local stats skip bind admin x_active x_bind wildcard exposure=0 admin_exposure=0 unresolved=0
+    local stats skip bind admin x_active x_bind wildcard broad exposure=0 admin_exposure=0 unresolved=0
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 MySQL의 일반·관리·X 프로토콜 리스너와 접근 정책을 확인하세요."
     if stats="$(mysql_item_rows)" &&
-        [[ "$stats" =~ ^([01])\|([^\|[:cntrl:]]+)\|([^\|[:cntrl:]]*)\|([01])\|([^\|[:cntrl:]]*)\|([0-9]{1,9})$ ]]; then
+        [[ "$stats" =~ ^([01])\|([^\|[:cntrl:]]+)\|([^\|[:cntrl:]]*)\|([01])\|([^\|[:cntrl:]]*)\|([0-9]{1,9})(\|([0-9]{1,9}))?$ ]]; then
         mysql_rows_ready=1
         skip="${BASH_REMATCH[1]}"
         bind="${BASH_REMATCH[2]}"
@@ -74,6 +78,7 @@ diagnose() {
         x_active="${BASH_REMATCH[4]}"
         x_bind="${BASH_REMATCH[5]}"
         wildcard=$((10#${BASH_REMATCH[6]}))
+        broad="${BASH_REMATCH[8]}"
         if [[ "$skip" == 0 ]] && ! local_bind "$bind"; then exposure=1; fi
         if [[ -n "$admin" ]] && ! local_bind "$admin"; then admin_exposure=1; fi
         # skip_networking closes the X Plugin TCP port as well.
@@ -88,6 +93,10 @@ diagnose() {
         evidence+=$'\n'"- 비루프백 관리 리스너 (1이면 확인됨): ${admin_exposure}"
         evidence+=$'\n'"- 리스너 추가 확인 필요 (1이면 필요): ${unresolved}"
         evidence+=$'\n'"- 모든 호스트 허용 활성 계정: ${wildcard}개"
+        if [[ -n "$broad" ]]; then evidence+=$'\n'"- 특정 IP 하나로 제한하지 않은 활성 계정: ${broad}개"; fi
+        evidence+=$'\n'"- skip_networking: ${skip}"$'\n'"- bind_address: ${bind}"$'\n'"- admin_address: ${admin:-미지정}"
+        evidence+=$'\n'"- X 플러그인 활성: ${x_active}"$'\n'"- mysqlx_bind_address: ${x_bind:-미지정}"
+        mysql_details evidence "계정과 허용 호스트" "SELECT CONCAT(User, '@', Host, IF(Host = '', ' (모든 호스트)', '')) FROM mysql.user WHERE account_locked = 'N' ORDER BY User, Host"
         if (( exposure && wildcard )); then
             result="VULNERABLE"
             status="취약"
@@ -98,6 +107,10 @@ diagnose() {
             result="GOOD"
             status="양호"
             summary="확인한 MySQL 리스너가 비활성화되어 있거나 루프백으로 제한됩니다."
+        elif (( ! unresolved )) && [[ "$broad" == 0 ]]; then
+            result="GOOD"
+            status="양호"
+            summary="모든 활성 계정의 접속 위치가 localhost 또는 지정된 IP로 제한됩니다."
         else
             summary="실제 원격 경로와 허용 호스트, 방화벽 접근 정책을 확인하세요."
         fi

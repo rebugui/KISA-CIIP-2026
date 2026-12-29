@@ -32,7 +32,7 @@ GUIDELINE_REMEDIATION="AuditTable 접근 권한을 관리자 계정으로 제한
 # 6번째 열: 감사 로그 테이블(mysql.general_log, slow_log)에 일반 계정의 접근 권한이
 # 있으면 1, 필수 역할을 해석하지 못하면 2, 없으면 0. SUPER 계정(역할 상속 포함)과
 # 내장 계정은 관리자로 본다.
-mysql_item_sql() {
+audit_access_cte() {
     cat <<'SQL'
 -- MySQL 8.x. Run with complete grant catalog visibility.
 WITH RECURSIVE m (s) AS (
@@ -71,7 +71,14 @@ WITH RECURSIVE m (s) AS (
     UNION DISTINCT
     SELECT e.TO_USER, e.TO_HOST FROM mysql.role_edges e JOIN acl
       ON BINARY e.FROM_USER = BINARY acl.User AND e.FROM_HOST = acl.Host
-), audit_access (flag) AS (
+)
+SQL
+}
+
+mysql_item_sql() {
+    audit_access_cte
+    cat <<'SQL'
+, audit_access (flag) AS (
     SELECT CASE
         WHEN NOT FIND_IN_SET('TABLE', @@GLOBAL.log_output) THEN 0
         WHEN EXISTS (SELECT 1 FROM mroles r JOIN acl a ON BINARY a.User = BINARY r.User AND a.Host = r.Host)
@@ -131,6 +138,29 @@ SELECT IF(@@GLOBAL.general_log AND NOT FIND_IN_SET('NONE', @@GLOBAL.log_output),
 SQL
 }
 
+# 감사 로그 테이블에 접근할 수 있는 활성 계정과 관리자 여부. 판정에 쓰는 조회와 같은 조건이다.
+audit_access_accounts() {
+    local rows
+    rows=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$(audit_access_cte)
+SELECT CONCAT(CASE
+        WHEN EXISTS (SELECT 1 FROM admins x WHERE BINARY x.User = BINARY u.User AND x.Host = u.Host) THEN 'ADMIN'
+        WHEN u.Create_user_priv = 'Y' OR u.Grant_priv = 'Y'
+          OR EXISTS (SELECT 1 FROM mysql.global_grants g WHERE BINARY g.User = BINARY u.User AND g.Host = u.Host) THEN 'PARTIAL'
+        ELSE 'USER' END, ':', u.User, '@', u.Host)
+FROM mysql.user u
+WHERE u.account_locked = 'N' AND (EXISTS (SELECT 1 FROM acl a WHERE BINARY a.User = BINARY u.User AND a.Host = u.Host)
+   OR EXISTS (SELECT 1 FROM mroles r JOIN acl a ON BINARY a.User = BINARY r.User AND a.Host = r.Host))
+ORDER BY u.User, u.Host" </dev/null 2>/dev/null) || return 1
+    LC_ALL=C awk '!/^(ADMIN|PARTIAL|USER):[^@]*@.*$/ { bad=1 } { print } END { exit bad+0 }' <<< "$rows"
+}
+
+approved_admin() {
+    local policy="${CIIP_MYSQL_SYSTEM_TABLE_APPROVED_ADMINS:-}"
+    [[ -f "$policy" && -r "$policy" ]] || return 1
+    LC_ALL=C CIIP_ACCOUNT="$1" awk 'NR == 1 { sub(/^\357\273\277/, "") } { sub(/\r$/, "") }
+        $0 == ENVIRON["CIIP_ACCOUNT"] { found=1 } END { exit !found }' "$policy" 2>/dev/null
+}
+
 if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
 
 # 감사 파일·테이블·외부 저장소의 실제 접근 주체를 검토한 뒤
@@ -147,12 +177,40 @@ diagnose() {
         local access="${BASH_REMATCH[6]}" review="${CIIP_MYSQL_AUDIT_ACCESS_REVIEW:-}"
         # 접근 권한이 미확인이면 DBA 조회 결과를 추가로 받을 수 있게 둔다.
         [[ "$access" == 2 ]] || mysql_rows_ready=1
-        if [[ "$access" == 1 ]]; then
+        local general="${BASH_REMATCH[1]}" plugin="${BASH_REMATCH[3]}" output="${BASH_REMATCH[4]}"
+        local accounts="" row kind name note unlisted=0 ordinary=0 approved=0
+        if [[ ",$output," == *,TABLE,* ]]; then
+            if accounts=$(audit_access_accounts); then
+                while IFS=: read -r kind name; do
+                    [[ -n "$name" ]] || continue
+                    note="일반 계정"
+                    if [[ "$kind" == ADMIN ]]; then note="관리자"
+                    elif approved_admin "$name"; then note="승인된 관리자"; approved=$((approved + 1))
+                    elif [[ "$kind" == PARTIAL ]]; then note="일부 관리 권한 보유, 승인 여부 확인 필요"; unlisted=$((unlisted + 1))
+                    else ordinary=$((ordinary + 1)); fi
+                    ciip_display_name name "$name"
+                    evidence+=$'\n'"- 감사 로그 테이블 접근 계정: $name ($note)"
+                done <<< "$accounts"
+            else
+                accounts=""
+                evidence+=$'\n- 감사 로그 테이블 접근 계정: 직접 조회하지 못해 이름을 표시할 수 없음'
+            fi
+        fi
+        if [[ "$access" == 1 && -n "$accounts" ]] && (( ! ordinary && unlisted )); then
+            review=""
+            summary="일부 관리 권한이 있는 계정이 감사 로그 테이블에 접근할 수 있습니다. 승인된 관리자인지 확인하세요."
+        elif [[ "$access" == 1 && -n "$accounts" ]] && (( ! ordinary && approved )); then
+            evidence+=$'\n- 일반 계정의 감사 로그 테이블 접근 권한: 없음 (승인된 관리자만 접근)'
+            if [[ -z "$review" ]] && (( general && ! plugin )) && [[ "$output" == TABLE ]]; then review=RESTRICTED; fi
+        elif [[ "$access" == 1 ]]; then
             review=EXPOSED
             evidence+=$'\n- 일반 계정의 감사 로그 테이블 접근 권한: 있음'
         elif [[ "$access" == 2 && "$review" != EXPOSED ]]; then
             review=""
             summary="조회로 감사 테이블 접근 권한(mandatory_roles 역할 포함)을 모두 확인하지 못해 판정할 수 없습니다."
+        elif [[ "$access" == 0 && -z "$review" && "$output" == TABLE ]] && (( general && ! plugin )); then
+            # 감사 기록이 이 테이블에만 있고 관리자만 접근할 수 있다.
+            review=RESTRICTED
         fi
         case "$review" in
             RESTRICTED)

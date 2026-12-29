@@ -72,11 +72,11 @@ if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; f
 # 설정된 모든 필수 역할과 상속 권한을 검토한 뒤
 # CIIP_MYSQL_MANDATORY_ROLE_REVIEW에 RESTRICTED 또는 PRIVILEGED를 지정합니다.
 diagnose() {
-    local configured
+    local configured mysql_display_submitted
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 MySQL 인스턴스의 mandatory_roles 설정을 확인하세요."
 
-    if configured="$(mysql_item_rows)" &&
+    if mysql_item_rows configured &&
         [[ "$configured" =~ ^[0-3]$ ]]; then
         mysql_rows_ready=1
         if [[ "$configured" == 0 ]]; then
@@ -86,6 +86,7 @@ diagnose() {
             summary="실행 중인 서버에 모든 계정에 부여되는 필수 역할이 설정돼 있지 않습니다."
         else
             evidence="- mandatory_roles: 설정 있음"
+            mysql_details evidence "필수 역할" "SELECT @@GLOBAL.mandatory_roles"
             local review="${CIIP_MYSQL_MANDATORY_ROLE_REVIEW:-}"
             if [[ "$configured" == 2 ]]; then
                 review=PRIVILEGED

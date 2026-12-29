@@ -319,7 +319,12 @@ previous_inspection() {
         done
     fi
     (( ${#files[@]} )) || return 0
-    LC_ALL=C awk -v target="$hostname" -v control="$item" -v instance="${CIIP_REPORT_INSTANCE:-}" '
+    CIIP_HISTORY_HOST="$hostname" CIIP_HISTORY_ITEM="$item" CIIP_HISTORY_INSTANCE="${CIIP_REPORT_INSTANCE:-}" LC_ALL=C awk '
+        BEGIN {
+            target = ENVIRON["CIIP_HISTORY_HOST"]
+            control = ENVIRON["CIIP_HISTORY_ITEM"]
+            instance = ENVIRON["CIIP_HISTORY_INSTANCE"]
+        }
         function field(line) {
             sub(/^ *"[^"]+": "/, "", line)
             sub(/",?$/, "", line)
@@ -535,7 +540,8 @@ ciip_report_scope() {
 # JSON 레코드 하나를 항목 블록으로 출력한다. 개별·일괄이 같은 함수를 쓴다.
 # 값은 줄 단위로 흘려보내 큰 원본 출력도 한 문자열로 이어 붙이지 않는다.
 ciip_render_item() {
-    LC_ALL=C awk -v view="${1:-report}" '
+    CIIP_RENDER_VIEW="${1:-report}" LC_ALL=C awk '
+        BEGIN { view = ENVIRON["CIIP_RENDER_VIEW"] }
         function odd_backslash(text) {
             return match(text, /\\+$/) && RLENGTH % 2
         }
@@ -652,6 +658,17 @@ ciip_show_batch_item() {
     fi
 }
 
+# Do not mistake a missing report tool for an invalid item record.
+ciip_require_batch_tools() {
+    local tool
+    for tool in awk iconv wc date mktemp "$@"; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            printf '[ERROR] 일괄 보고서 작성 불가 (%s 명령 없음)\n' "$tool" >&2
+            return 1
+        fi
+    done
+}
+
 # DBMS와 상용 웹은 수집 화면과 최종 보고서에서 같은 실패 사유를 쓴다.
 ciip_batch_error_reason() {
     if [[ ! -f "$SCRIPT_DIR/${1//-/}_check.sh" ]]; then
@@ -688,7 +705,8 @@ ciip_report_batch_text() {
 
 # 표준 입력의 "항목ID 판정" 줄로 통계와 꼬리말을 만든다.
 ciip_report_statistics() {
-    LC_ALL=C awk -v total="$1" -v finished="$(date '+%Y-%m-%d %H:%M:%S')" '
+    CIIP_STATS_TOTAL="$1" CIIP_STATS_FINISHED="$(date '+%Y-%m-%d %H:%M:%S')" LC_ALL=C awk '
+        BEGIN { total = ENVIRON["CIIP_STATS_TOTAL"]; finished = ENVIRON["CIIP_STATS_FINISHED"] }
         function list(title, key) {
             print rule; printf "%s (%d개)\n", title, count[key]; print rule
             print ids[key]
@@ -758,7 +776,8 @@ ciip_statement_status() {
 # 파일 기반 전수 보고서에서 검증이 끝난 단일 JSON 객체에 응답 상태를 기록한다.
 ciip_record_file_statement_status() {
     local directory="$1" state="$3"
-    LC_ALL=C awk -v state="$state" '
+    CIIP_STATEMENT_STATE="$state" LC_ALL=C awk '
+        BEGIN { state = ENVIRON["CIIP_STATEMENT_STATE"] }
         !written && /^[[:space:]]*\{/ {
             # 재점검 이력에서 객체 경계를 인식할 수 있도록 첫 줄을 보존한다.
             sub(/\{/, "{\n  \"operator_statement_status\": \"" state "\",")

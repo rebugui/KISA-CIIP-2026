@@ -102,6 +102,8 @@ function json_value(depth, field,    ch, key, scalar, group, closing, k, keys, s
 
 }
 BEGIN {
+    # Unix runners still pass operation=unix_record on the awk command line.
+    if (operation == "") operation=ENVIRON["CIIP_JSON_OPERATION"]
     split(ENVIRON["CIIP_ITEM_IDS"], items, " ")
     for (i in items) allowed[items[i]] = 1
     escapes["\""] = "\""; escapes["\\"] = "\\"; escapes["/"] = "/"
