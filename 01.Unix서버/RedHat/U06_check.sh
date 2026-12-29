@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-27
+# @Last Updated: 2026-12-29
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-06
@@ -48,7 +48,6 @@ diagnose() {
 
     local is_secure=false
     local check_type=""
-    local pam_output=""
     local wheel_group_output=""
 
     local group_query_output="" group_query_status=0 group_lookup_unknown=false group_query_errors=""
@@ -62,14 +61,86 @@ diagnose() {
         return "$group_query_status"
     }
 
-    # Separate enforcing rules from comments and permissive control flags.
-    if [ -r "$pam_file" ]; then
-        pam_output="$(command_exec sed 's/#.*//' "$pam_file" |
-            grep -E '^[[:space:]]*auth[[:space:]]+(required|requisite)[[:space:]]+([^[:space:]]*/)?pam_wheel[.]so([[:space:]]|$)' || true)"
-        local rule group
-        while IFS= read -r rule; do
-            [[ -n "$rule" ]] || continue
-            if [[ "$rule" =~ (^|[[:space:]])(trust|deny)($|[[:space:]]) ]]; then
+    # auth 규칙만 순서대로 따라간다. 다른 모듈의 인자는 기록하지 않는다.
+    local pam_unknown=false pam_skip=false pam_jump=0 pam_seen=false
+    read_su_pam() {
+        local file="$1" chain="$2" rows row number rule group target display
+        if [[ "$chain" == *"|${file##*/}|"* ]]; then
+            command_result+="- $file: 확인 불가 (순환 참조)$newline"
+            pam_unknown=true
+            return 0
+        fi
+        if [[ ! -f "$file" ]] || ! rows=$(command_exec awk '
+            { sub(/#.*/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+            $1 == "@include" || ($1 == "auth" && ($2 == "include" || $2 == "substack")) {
+                print NR, $0; next
+            }
+            $1 == "auth" {
+                if ($0 ~ /(^|[[:space:]\/])pam_wheel[.]so([[:space:]]|$)/) print NR, $0
+                else if ($2 == "sufficient" && $3 !~ /(^|\/)pam_rootok[.]so$/) print NR, "skip"
+                else {
+                    jump=0
+                    if ($2 ~ /^\[/) {
+                        for (i=2; i<=NF; i++) {
+                            action=$i
+                            sub(/^.*=/, "", action); sub(/\]$/, "", action)
+                            if (action == "done") { jump="skip"; break }
+                            if (action ~ /^[0-9]+$/ && action+0 > jump) jump=action+0
+                            if ($i ~ /\]$/) break
+                        }
+                    }
+                    print NR, jump
+                }
+            }
+        ' "$file" 2>/dev/null); then
+            command_result+="- $file: 확인 불가 (PAM 파일 조회 실패)$newline"
+            pam_unknown=true
+            return 0
+        fi
+        while IFS= read -r row; do
+            [[ -n "$row" ]] || continue
+            number="${row%% *}"
+            rule="${row#* }"
+            if [[ "$rule" =~ ^(@include|auth[[:space:]]+(include|substack))[[:space:]]+([[:alnum:]_.-]+)$ ]]; then
+                target="${BASH_REMATCH[3]}"
+                ciip_display_name display "$rule"
+                command_result+="- $file:$number $display$newline"
+                if [[ "$rule" =~ ^auth[[:space:]]+substack ]]; then
+                    # 바깥에서는 substack 전체가 한 규칙이고 내부 분기는 밖으로 이어지지 않는다.
+                    local previous_skip="$pam_skip" previous_jump="$pam_jump"
+                    if (( pam_jump > 0 )); then pam_skip=true; previous_jump=$((pam_jump - 1)); fi
+                    pam_jump=0
+                    read_su_pam "${pam_file%/*}/$target" "$chain${file##*/}|"
+                    pam_skip="$previous_skip"
+                    pam_jump="$previous_jump"
+                else
+                    read_su_pam "${pam_file%/*}/$target" "$chain${file##*/}|"
+                fi
+                continue
+            fi
+            # include는 펼쳐서 세며, 숫자 분기는 뒤의 auth 규칙 N개에만 적용된다.
+            local skipped="$pam_skip"
+            if (( pam_jump > 0 )); then skipped=true; pam_jump=$((pam_jump - 1)); fi
+            if [[ "$rule" == skip ]]; then
+                pam_skip=true
+                continue
+            elif [[ "$rule" =~ ^[0-9]+$ ]]; then
+                if (( rule > pam_jump )); then pam_jump=$rule; fi
+                continue
+            fi
+            ciip_display_name display "$rule"
+            command_result+="- $file:$number $display$newline"
+            if [[ ! "$rule" =~ ^auth[[:space:]]+(required|requisite)[[:space:]]+([^[:space:]]*/)?pam_wheel[.]so([[:space:]]|$) ]]; then
+                if [[ "$rule" == @include* || "$rule" =~ ^auth[[:space:]]+(include|substack|\[) ]]; then
+                    pam_unknown=true
+                fi
+                continue
+            fi
+            pam_seen=true
+            [[ ! "$rule" =~ (^|[[:space:]])(trust|deny)($|[[:space:]]) ]] || continue
+            if [[ "$skipped" == true ]]; then
+                command_result+="- $file:$number 앞의 PAM 분기로 적용 여부 확인 필요$newline"
+                pam_unknown=true
                 continue
             fi
             group="wheel"
@@ -80,9 +151,14 @@ diagnose() {
                { [[ ! "$rule" =~ (^|[[:space:]])group= ]] && lookup_su_group 0; }; then
                 is_secure=true
                 check_type="PAM"
-                break
             fi
-        done <<< "$pam_output"
+        done <<< "$rows"
+    }
+    read_su_pam "$pam_file" "|"
+    if [[ "$pam_unknown" == true ]]; then
+        is_secure=false
+    elif [[ "$pam_seen" == false ]]; then
+        command_result+="- $pam_file: 필수 pam_wheel.so 설정 없음$newline"
     fi
 
     # 2. File Permission Assessment (Alternative or Secondary)
@@ -113,35 +189,35 @@ diagnose() {
         wheel_group_output="- wheel 그룹: 확인 불가 (조회 종료코드 ${group_query_status})"
     fi
 
-    # Construct Raw Output
-    local pam_lines pam_rc=0 line
-    pam_lines=$(command_exec grep "pam_wheel.so" "$pam_file" 2>/dev/null) || pam_rc=$?
-    if (( pam_rc == 0 )); then
-        while IFS= read -r line; do
-            command_result+="- $pam_file pam_wheel.so 행: $line$newline"
-        done <<< "$pam_lines"
-    elif (( pam_rc == 1 )); then
-        command_result="- $pam_file: pam_wheel.so 설정 없음$newline"
-    else
-        command_result="- $pam_file: 확인 불가 (조회 종료코드 $pam_rc)$newline"
-    fi
     command_result+="- $su_bin: ${su_stat:-확인 불가}${newline}${wheel_group_output}${group_query_errors}"
 
-    local interactive_accounts external_accounts=""
-    interactive_accounts="$(command_exec awk -F: '
+    local interactive_accounts external_accounts="" account_rows account display
+    if account_rows="$(command_exec awk -F: '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid=1; next }
         $1 == "root" && $3+0 == 0 { root++; next }
-        $7 !~ /(^|\/)(nologin|false|sync|shutdown|halt)$/ { count++ }
-        END { if (invalid || root != 1) exit 1; print count+0 }
-    ' /etc/passwd 2>/dev/null)" || interactive_accounts=""
-    command_result+="${newline}- root 외 로컬 대화형 계정: ${interactive_accounts:-확인 불가}${interactive_accounts:+개}"
+        $7 !~ /(^|\/)(nologin|false|sync|shutdown|halt)$/ { print $1 }
+        END { if (invalid || root != 1) exit 1 }
+    ' /etc/passwd 2>/dev/null)"; then
+        interactive_accounts=0
+        local account_list=""
+        while IFS= read -r account; do
+            [[ -n "$account" ]] || continue
+            ciip_display_name display "$account"
+            account_list+="$newline  - $display"
+            interactive_accounts=$((interactive_accounts + 1))
+        done <<< "$account_rows"
+        command_result+="${newline}- root 외 로컬 대화형 계정: ${interactive_accounts}개$account_list"
+    else
+        interactive_accounts=""
+        command_result+="${newline}- root 외 로컬 대화형 계정: 확인 불가"
+    fi
 
     # 최종 판정
     if [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="su 명령어가 특정 그룹(wheel) 또는 권한 제어를 통해 제한되고 있음 ($check_type)"
-    elif [[ ! "$su_perm" =~ ^[0-7]{3,4}$ || ! -r "$pam_file" ]]; then
+        inspection_summary="su 명령어가 특정 그룹 또는 권한 제어를 통해 제한되고 있음 ($check_type)"
+    elif [[ ! "$su_perm" =~ ^[0-7]{3,4}$ || "$pam_unknown" == true ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="su 실행 파일 권한 또는 PAM 구성을 확인할 수 없습니다."

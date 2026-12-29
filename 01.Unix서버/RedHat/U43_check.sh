@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-29
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-43
@@ -45,37 +45,56 @@ diagnose() {
     local active=0 enabled=0 nisplus=0 nss="" yp_config=0 process_file process_name svc
 
     local state_rc=0 state_unknown=0
+    local running="" registered="" plus_names="" nss_lines="" yp_lines="" line display
     for svc in ypbind.service ypserv.service yppasswdd.service ypxfrd.service; do
         state_rc=0
         command_exec systemctl is-active --quiet "$svc" 2>/dev/null || state_rc=$?
         case "$state_rc" in
-            0) active=1 ;;
+            0) active=1; running+=$'\n'"  - $svc" ;;
             3|4|127) ;;
             *) if [[ -r /proc/1/comm ]]; then command_read /proc/1/comm; fi
                if [[ ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then state_unknown=1; fi ;;
         esac
-        if command_exec systemctl is-enabled --quiet "$svc" 2>/dev/null; then enabled=1; fi
+        if command_exec systemctl is-enabled --quiet "$svc" 2>/dev/null; then
+            enabled=1
+            registered+=$'\n'"  - $svc"
+        fi
     done
     if [[ -r /proc/self/comm ]]; then
         command_processes
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null; then
                 case "$process_name" in
-                    ypbind|ypserv|rpc.yppasswdd|rpc.ypxfrd|ypxfrd|rpc.ypupdated|ypupdated) active=1 ;;
-                    rpc.nisd|nisd) nisplus=1 ;;
+                    ypbind|ypserv|rpc.yppasswdd|rpc.ypxfrd|ypxfrd|rpc.ypupdated|ypupdated)
+                        active=1; running+=$'\n'"  - $process_name ($process_file)" ;;
+                    rpc.nisd|nisd) nisplus=1; plus_names+=$'\n'"  - $process_name ($process_file)" ;;
                 esac
             fi
         done
     fi
     nss="$(command_exec awk '
-        { sub(/#.*/, ""); if ($1 == "netgroup:") next; sub(/^[^:]*:/, "") }
-        { for (i=1; i<=NF; i++) if ($i == "nis") sources++ }
+        { sub(/#.*/, ""); if ($1 == "netgroup:") next; line=$0; sub(/^[^:]*:/, "") }
+        { for (i=1; i<=NF; i++) if ($i == "nis") { sources++; print NR ": " line } }
         END { print sources+0 }
     ' /etc/nsswitch.conf 2>/dev/null)" || nss=""
+    if [[ "$nss" == *$'\n'* ]]; then
+        while IFS= read -r line; do
+            ciip_display_name display "$line"
+            nss_lines+=$'\n'"  - /etc/nsswitch.conf:$display"
+        done <<< "${nss%$'\n'*}"
+        nss=${nss##*$'\n'}
+    fi
     local yp_label="기본 경로에서 파일을 찾지 못함"
     if [[ -e /etc/yp.conf || -L /etc/yp.conf ]]; then
         if [[ -f /etc/yp.conf ]]; then
-            yp_config="$(command_exec awk '{ sub(/#.*/, "") } NF { n++ } END { print n+0 }' /etc/yp.conf 2>/dev/null)" || yp_config=""
+            yp_config="$(command_exec awk '{ sub(/#.*/, "") } NF { n++; print NR ": " $0 } END { print n+0 }' /etc/yp.conf 2>/dev/null)" || yp_config=""
+            if [[ "$yp_config" == *$'\n'* ]]; then
+                while IFS= read -r line; do
+                    ciip_display_name display "$line"
+                    yp_lines+=$'\n'"  - /etc/yp.conf:$display"
+                done <<< "${yp_config%$'\n'*}"
+                yp_config=${yp_config##*$'\n'}
+            fi
         else
             yp_config=""
         fi
@@ -85,8 +104,8 @@ diagnose() {
     if (( active )); then daemon="발견"; fi
     if (( enabled )); then startup="발견"; fi
     if (( nisplus )); then plus="발견"; fi
-    command_result="- NIS 데몬 실행 근거: $daemon"$'\n'"- 기동 등록 근거: $startup"$'\n'"- NIS+ 실행 근거: $plus"
-    command_result+=$'\n'"- NSS nis 항목 수: ${nss:-확인 불가 (조회 실패)}"$'\n'"- /etc/yp.conf 설정 행 수: $yp_label"
+    command_result="- NIS 데몬 실행 근거: $daemon$running"$'\n'"- 기동 등록 근거: $startup$registered"$'\n'"- NIS+ 실행 근거: $plus$plus_names"
+    command_result+=$'\n'"- NSS nis 항목 수: ${nss:-확인 불가 (조회 실패)}$nss_lines"$'\n'"- /etc/yp.conf 설정 행 수: $yp_label$yp_lines"
     if (( active > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

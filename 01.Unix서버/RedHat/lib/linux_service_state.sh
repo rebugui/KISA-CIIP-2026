@@ -10,6 +10,7 @@ linux_service_listeners() {
         snmp) ports='161|10161' ;;
         nfs) ports=2049 ;;
         dns) ports=53 ;;
+        rpc) ports=111 ;;
         samba) ports='139|445'; protocols=tcp ;;
         *) return 1 ;;
     esac
@@ -100,6 +101,11 @@ read_linux_service_state() {
         for file in /proc/[0-9]*/comm; do
             { read -r process_name <"$file"; } 2>/dev/null || continue
             readable=$((readable + 1))
+            if [[ "$kind" == dns ]]; then
+                case "$process_name" in
+                    named-checkconf|named-checkzone|named-compilezo*|named-rrchecker|named-journalpr*) continue ;;
+                esac
+            fi
             [[ ! "$process_name" =~ ^(${daemons})$ ]] || running=$((running + 1))
             case "$process_name" in
                 xinetd) xinetd=1 ;;
@@ -361,7 +367,7 @@ linux_named_config() {
         fi
         case "$name" in
             named|named-sdb|named-pkcs11) ;;
-            named-checkconf|named-checkzone|named-rrchecker) continue ;;
+            named-checkconf|named-checkzone|named-compilezo*|named-rrchecker|named-journalpr*) continue ;;
             named[-_]*|named[0-9]*|pdns_server*|pdns_recursor|nsd|"nsd: "*|knotd|unbound|dnsmasq|coredns) return 0 ;;
             *) continue ;;
         esac

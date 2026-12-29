@@ -22,6 +22,7 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 
 source "$SCRIPT_DIR/lib/linux_report_details.sh" || exit 1
+source "${SCRIPT_DIR}/lib/linux_service_config.sh" || exit 1
 
 
 
@@ -76,6 +77,7 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="실제 FTP 서비스의 평문 로그인과 데이터 전송 차단 여부를 확인하세요."
+        judge_vsftpd_tls /etc/vsftpd/vsftpd.conf
     fi
     if (( ! found )); then command_result+=$'\n- vsftpd 설정: 기본 경로의 설정 파일 미확인'; fi
 

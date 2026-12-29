@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 source "${SCRIPT_DIR}/lib/linux_service_state.sh" || exit 1
+source "${SCRIPT_DIR}/lib/linux_service_config.sh" || exit 1
 command_log_start
 
 ITEM_ID="U-57"
@@ -122,6 +123,7 @@ diagnose() {
         apply_linux_service_state FTP
     else
         command_result+=$'\n'"$service_evidence"
+        judge_vsftpd_root /etc/vsftpd.conf /etc/vsftpd.user_list
     fi
 
     save_dual_result \

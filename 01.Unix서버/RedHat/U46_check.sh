@@ -33,6 +33,7 @@ GUIDELINE_CRITERIA_BAD="일반 사용자의 메일 서비스 실행 방지가 �
 GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 메일 서비스 사용 시 메일 서비스의 q 옵션 제한 설정"
 
 source "$SCRIPT_DIR/lib/linux_service_state.sh" || exit 1
+source "${SCRIPT_DIR}/lib/linux_mail_policy.sh" || exit 1
 
 diagnose() {
     diagnosis_result="MANUAL"
@@ -40,7 +41,15 @@ diagnose() {
     local inspection_summary="대상 메일 서버 종류와 일반 사용자의 큐 관리 권한을 확인하세요."
     local command_result=""
     local file mode evidence="" checked=0 violations=0 unknown=0
+    local service_state="" service_evidence="" product=""
+    read_linux_service_state smtp
+    if [[ "$service_state" == running ]]; then product=$(linux_mail_product) || product=""; fi
     for file in /usr/sbin/postsuper /usr/sbin/exiqgrep /usr/bin/exiqgrep; do
+        if [[ "$product" == Postfix ]]; then
+            checked=1
+            linux_postsuper_policy "$file" || unknown=1
+            break
+        fi
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && mode="$(command_exec stat -Lc '%a' -- "$file" 2>/dev/null)" &&
            [[ "$mode" =~ ^[0-7]{1,4}$ ]]; then
@@ -59,6 +68,7 @@ diagnose() {
 
     local options
     for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
+        [[ "$product" != Postfix ]] || break
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && options="$(command_exec awk '
             /^[[:space:]]*O[[:space:]]+PrivacyOptions[[:space:]]*=/ {
@@ -89,8 +99,6 @@ diagnose() {
         status="양호"
         inspection_summary="조회한 기본 경로의 메일 큐 관리 제한이 기준을 충족합니다."
     fi
-    local service_state="" service_evidence=""
-    read_linux_service_state smtp
     apply_linux_service_state SMTP
 
     save_dual_result \

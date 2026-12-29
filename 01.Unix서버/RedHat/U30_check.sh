@@ -97,6 +97,19 @@ diagnose() {
             BEGIN { for (i=1; i<ARGC; i++) pos[ARGV[i]]=i-1 }
             function emit(v) { print pos[FILENAME] ":" FNR ":" v }
             { sub(/#.*/, "") }
+            # 기본 셸의 0 보정은 독립적인 UMASK 설정 근거로 세지 않는다.
+            FILENAME == "/etc/bashrc" && /^[[:space:]]*\[ `umask` -eq 0 \] && umask 022[[:space:]]*$/ { next }
+            !guard && FILENAME == "/etc/csh.cshrc" && /^[[:space:]]*if \( `umask` == 0 \) then[[:space:]]*$/ {
+                guard=FNR
+                next
+            }
+            guard {
+                if (FILENAME == "/etc/csh.cshrc" && FNR == guard+1 && $0 ~ /^[[:space:]]*umask 022[[:space:]]*$/) next
+                if (FILENAME != "/etc/csh.cshrc" || FNR != guard+2 || $0 !~ /^[[:space:]]*endif[[:space:]]*$/)
+                    print pos["/etc/csh.cshrc"] ":" guard ":unknown"
+                guard=0
+            }
+            END { if (guard) print pos["/etc/csh.cshrc"] ":" guard ":unknown" }
             FILENAME == "/etc/login.defs" && $1 == "UMASK" {
                 emit(NF == 2 ? $2 : "unknown")
                 next

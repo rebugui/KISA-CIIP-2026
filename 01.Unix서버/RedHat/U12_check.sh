@@ -20,6 +20,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "${SCRIPT_DIR}/lib/linux_session_timeout.sh" || exit 1
+source "${SCRIPT_DIR}/lib/account_sources.sh" || exit 1
 
 ITEM_ID="U-12"
 ITEM_NAME="세션 종료 시간 설정"
@@ -41,7 +43,8 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="전역 Bash 시작 파일의 TMOUT 설정을 확인할 수 없습니다."
-    local command_result="- TMOUT: 확인 불가 (전역 Bash 시작 파일 조회 실패)" counts scope=""
+    local command_result="- TMOUT: 확인 불가 (전역 Bash 시작 파일 조회 실패)" tmout_final=""
+    local compliant=0 out_of_range=0 complex=0 ok_list="" out_list="" review_list=""
     local global_bash_compliant=false
     local files=() file
     local -a unreadable=()
@@ -63,65 +66,33 @@ diagnose() {
     elif (( ! ${#files[@]} )); then
         command_result="- 전역 Bash 시작 파일: 파일 없음"
         command_none "기본 경로에 검사할 전역 Bash 시작 파일이 없음"
-    elif (( ${#files[@]} )) &&
-       counts="$(command_exec awk '
-            # A literal assignment in a file with other commands may be conditional.
-            function finish_file() {
-                if (other_commands && (file_compliant || file_out_of_range))
-                    complex += file_compliant + file_out_of_range
-                else {
-                    compliant += file_compliant
-                    out_of_range += file_out_of_range
-                }
-                file_compliant = file_out_of_range = other_commands = 0
-            }
-            FNR == 1 { finish_file() }
-            /^[[:space:]]*(#|$)/ { next }
-            /^[[:blank:]]*export[[:blank:]]+TMOUT([[:blank:]]+#.*)?[[:blank:]]*$/ {
-                export_seen = 1
-                next
-            }
-            /^[[:blank:]]*((export|readonly)[[:blank:]]+)?TMOUT=[0-9]+([[:blank:]]+#.*)?[[:blank:]]*$/ {
-                value=$0
-                sub(/^.*TMOUT=/, "", value)
-                sub(/[^0-9].*$/, "", value)
-                if (value+0 >= 1 && value+0 <= 600) file_compliant++
-                else file_out_of_range++
-                next
-            }
-            /^[[:blank:]]*readonly[[:blank:]]+TMOUT([[:blank:]]+#.*)?[[:blank:]]*$/ &&
-                (file_compliant || file_out_of_range) { next }
-            /(^|[^[:alnum:]_])TMOUT([^[:alnum:]_]|$)/ { complex++ }
-            { other_commands = 1 }
-            END {
-                finish_file()
-                if (export_seen && !compliant && !out_of_range && !complex) complex++
-                printf "%d:%d:%d", compliant, out_of_range, complex
-            }
-       ' "${files[@]}" 2>/dev/null)" &&
-       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-        local compliant="${BASH_REMATCH[1]}" out_of_range="${BASH_REMATCH[2]}"
-        local complex="${BASH_REMATCH[3]}"
-        command_result="- TMOUT 1~600초: ${compliant}건"$'\n'"- 범위 밖: ${out_of_range}건"$'\n'"- 실행 조건 확인 필요: ${complex}건"
-        if (( complex > 0 || (compliant > 0 && out_of_range > 0) )); then
+    elif linux_tmout_counts "${files[@]}"; then
+        command_result="- TMOUT 1~600초: ${compliant}건$ok_list"
+        command_result+=$'\n'"- 범위 밖: ${out_of_range}건$out_list"
+        command_result+=$'\n'"- 다른 명령과 함께 있거나 해석이 필요한 TMOUT: ${complex}건$review_list"
+        if [[ -n "$tmout_final" ]]; then
+            command_result+=$'\n'"- 전역 파일 최종 TMOUT: ${tmout_final}초 (독립 대입 확인)"
+            inspection_summary="세션 종료 설정의 사용자별 적용 범위를 확인하세요."
+        elif (( complex > 0 || (compliant > 0 && out_of_range > 0) )); then
             inspection_summary="세션별 시작 파일의 실행 순서와 실제 TMOUT 적용값을 확인하세요."
         elif (( compliant > 0 )); then
-            global_bash_compliant=true
-            # Global literals do not establish effective policy for each user shell.
-            # readonly is not a guideline requirement or proof of complete scope.
             inspection_summary="전역 Bash 파일에는 1~600초 설정이 있으나 사용자별 실제 적용 범위와 승인 예외는 확인이 필요합니다."
-            scope="- 확인 범위: 전역 시작 파일 기준. 사용자별 재정의·실제 적용값, 외부 계정과 기관 대상 계정·셸, 승인된 모니터링 예외는 미확인"
         else
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="확인한 전역 Bash 시작 파일에 1~600초의 TMOUT 설정이 없습니다."
         fi
+        if (( compliant > 0 && complex == 0 && out_of_range == 0 )); then global_bash_compliant=true; fi
     fi
 
     # 결과 생성
     # csh 계열 로그인 계정은 TMOUT이 아니라 autologout(분)을 사용한다.
-    if [ "$global_bash_compliant" = true ]; then
-        local csh_users="" csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
+    if [[ -n "$tmout_final" ]] && (( tmout_final == 0 || tmout_final > 600 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="전역 TMOUT이 ${tmout_final}초로 1~600초 범위를 벗어납니다."
+    elif [[ "$global_bash_compliant" == true || -n "$tmout_final" ]]; then
+        local csh_users="" csh_problem="" csh_unknown=false
         if [ -r /etc/passwd ]; then
             local shell_inventory=""
             if shell_inventory=$(command_exec awk -F: '
@@ -137,55 +108,28 @@ diagnose() {
             fi
             if ! csh_users=$(command_exec awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null); then
                 command_result+=$'\n- csh 계정: 확인 불가 (/etc/passwd 조회 실패)'
+                tmout_final=""
                 [[ -n "$csh_users" ]] || csh_unknown=true
             fi
         else
             csh_unknown=true
         fi
         if [ -n "$csh_users" ]; then
-            for csh_file in /etc/csh.cshrc /etc/csh.login /etc/profile.d/*.csh; do
-                [ -e "$csh_file" ] || continue
-                if ! csh_value=$(command_exec awk '
-                    { sub(/#.*/, "") }
-                    /(^|[;)[:space:]])unset[[:space:]]+autologout/ { print "0"; next }
-                    /(^|[;)[:space:]])set[[:space:]]+autologout([[:space:]]*=|[[:space:]]|$)/ {
-                        sub(/.*set[[:space:]]+autologout[[:space:]]*=?[[:space:]]*[(]?[[:space:]]*/, "")
-                        sub(/[[:space:]);].*/, "")
-                        print ($0 == "" ? "unknown" : $0)
-                    }
-                ' "$csh_file" 2>/dev/null); then
-                    csh_unknown=true
-                    continue
-                fi
-                csh_values="${csh_values} ${csh_value}"
-            done
-            for csh_value in $csh_values; do
-                if [[ ! "$csh_value" =~ ^[0-9]+$ ]]; then
-                    csh_unknown=true
-                elif (( 10#$csh_value < 1 || 10#$csh_value > 10 )); then
-                    csh_problem="autologout ${csh_value}"
-                fi
-            done
-            [ -n "${csh_values// /}" ] || csh_problem="autologout 미설정"
             command_result+=$'\n'"- csh 계정: ${csh_users% }"
-            if [[ "$csh_unknown" == true ]]; then
-                command_result+=$'\n- autologout: 확인 불가 (설정 조회 또는 해석 실패)'
-            elif [[ -n "${csh_values// /}" ]]; then
-                command_result+=$'\n'"- autologout(분): ${csh_values//$'\n'/ }"
-            else
-                command_result+=$'\n- autologout: 설정 없음'
-            fi
+            linux_autologout /etc/csh.cshrc /etc/csh.login /etc/profile.d/*.csh
         fi
         if [ "$csh_unknown" = true ]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="csh 사용 계정 또는 autologout 설정을 확인하지 못함"
-        elif [ -n "$csh_problem" ]; then
+        elif [[ -n "$csh_problem" && "$global_bash_compliant" == true ]]; then
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="csh 로그인 계정(${csh_users% })의 자동 종료 설정이 기준(10분 이하)에 맞지 않음: ${csh_problem}"
+        elif [[ -z "$csh_problem" && -n "$tmout_final" ]]; then
+            linux_tmout_verdict /etc/passwd
         fi
-        command_result+=$'\n'"$scope"
+        command_result+=$'\n- 기관의 승인 예외와 실제 세션 적용값은 별도 확인'
     fi
 
     save_dual_result \

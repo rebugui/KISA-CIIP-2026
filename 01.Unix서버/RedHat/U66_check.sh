@@ -25,12 +25,14 @@ audit_linux_logging_evidence() {
     inspection_summary="수집 증거를 조직의 로그 기록 정책과 대조해 대상 이벤트와 저장 위치를 확인하세요."
     command_result=""
     local unit file process count modified journal
+    local units="" running="" rows row display path details
     local active=0 processes=0 missing_systemctl=""
     diagnosis_result="MANUAL"
 
     for unit in rsyslog syslog-ng sysklogd systemd-journald; do
         if command -v systemctl >/dev/null 2>&1 && command_exec systemctl is-active --quiet "$unit.service" 2>/dev/null; then
             active=$((active + 1))
+            units+=$'\n'"  - $unit.service"
         elif ! command -v systemctl >/dev/null 2>&1; then
             missing_systemctl=$'\n- systemctl: 명령 없음'
         fi
@@ -39,19 +41,29 @@ audit_linux_logging_evidence() {
     for file in /proc/[0-9]*/comm; do
         if { IFS= read -r process < "$file"; } 2>/dev/null; then
             case "$process" in
-                rsyslogd|syslog-ng|syslogd|systemd-journal) processes=$((processes + 1)) ;;
+                rsyslogd|syslog-ng|syslogd|systemd-journal)
+                    processes=$((processes + 1))
+                    running+=$'\n'"  - $process ($file)" ;;
             esac
         fi
     done
-    command_result="- 활성으로 확인된 로깅 유닛: ${active}개"$'\n'"- 확인한 표준 로깅 프로세스: ${processes}개${missing_systemctl}"
+    command_result="- 활성으로 확인된 로깅 유닛: ${active}개$units"$'\n'"- 확인한 표준 로깅 프로세스: ${processes}개$running${missing_systemctl}"
 
     for file in /etc/rsyslog.conf /etc/rsyslog.d/*.conf /etc/syslog-ng/syslog-ng.conf /etc/syslog.conf \
         /etc/systemd/journald.conf /etc/systemd/journald.conf.d/*.conf; do
         [[ -f "$file" ]] || continue
-        if count=$(command_exec awk '!/^[[:space:]]*([#;]|$)/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
-            command_result+=$'\n'"- ${file}: 주석·빈 줄 제외 ${count}행"
+        ciip_display_name path "$file"
+        if rows=$(command_exec awk '!/^[[:space:]]*([#;]|$)/ { print NR ": " $0 }' "$file" 2>/dev/null); then
+            count=0 details=""
+            while IFS= read -r row; do
+                [[ -n "$row" ]] || continue
+                ciip_display_name display "$row"
+                details+=$'\n'"  - $path:$display"
+                count=$((count + 1))
+            done <<< "$rows"
+            command_result+=$'\n'"- ${path}: 주석·빈 줄 제외 ${count}행$details"
         else
-            command_result+=$'\n'"- ${file}: 확인 불가 (조회 실패)"
+            command_result+=$'\n'"- ${path}: 확인 불가 (조회 실패)"
         fi
     done
 

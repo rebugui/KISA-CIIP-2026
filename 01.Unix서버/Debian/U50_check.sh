@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "$SCRIPT_DIR/lib/linux_service_state.sh" || exit 1
 
 ITEM_ID="U-50"
 ITEM_NAME="DNS ZoneTransfer 설정"
@@ -52,8 +53,8 @@ diagnose() {
         { read -r proc_name <"$proc_file"; } 2>/dev/null || continue
         case "$proc_name" in
             named|named-pkcs11|named-sdb) named_observed=$((named_observed + 1)) ;;
-            named-checkconf|named-checkzone|named-compilezone|named-rrchecker|named-journalprint) ;;
-            named[-_]*|named[0-9]*|pdns_server|pdns_server-*|nsd|"nsd: "*|knotd|unbound|dnsmasq)
+            named-checkconf|named-checkzone|named-compilezo*|named-rrchecker|named-journalpr*) ;;
+            named[-_]*|named[0-9]*|pdns_server|pdns_server-*|pdns_recursor|nsd|"nsd: "*|knotd|unbound|dnsmasq|coredns)
                 [[ " $other_dns " == *" $proc_name "* ]] || other_dns+="${other_dns:+ }$proc_name" ;;
         esac
     done
@@ -114,6 +115,7 @@ function effective_policy(zone, policy_name,    result) {
     if (depth == acl_depth && acl_depth > 0) {
         if (qualified) policy[acl_owner, acl_kind] = "review"
         else policy[acl_owner, acl_kind] = acl == "any;" ? "any" : acl == "none;" ? "none" : "review"
+        transfer[acl_owner] = acl_text " };"
         acl_depth = 0
     }
     delete scope[depth]
@@ -123,6 +125,8 @@ function effective_policy(zone, policy_name,    result) {
     next
 }
 acl_depth > 0 {
+    sub(/^[[:space:]]+/, "")
+    acl_text = acl_text " " $0
     token = $0
     gsub(/[[:space:]"]/, "", token)
     acl = acl token
@@ -145,11 +149,13 @@ scope[depth] == "view" && ($1 ~ /^(match-clients|match-destinations)$/ ||
     } else if (depth == 1 && $1 == "view") {
         scope[depth] = "view"
         block[depth] = "view:" ++views
+        view_name[block[depth]] = $2
         if (views > 1) restricted_view[block[depth]] = 1
     } else if ((depth == 1 || kind == "view") && $1 == "zone") {
         scope[depth] = "zone"
         block[depth] = "zone:" ++zones
         inherited[zones] = parent
+        zone_name[zones] = $2
     } else if (mode == "update" && kind == "zone" && $1 == "update-policy") {
         key_policy[parent] = 1
     } else if ((kind == "options" || kind == "view" || kind == "zone") &&
@@ -160,6 +166,8 @@ scope[depth] == "view" && ($1 ~ /^(match-clients|match-destinations)$/ ||
         acl_owner = parent
         acl_kind = $1
         acl = ""
+        acl_text = $0
+        sub(/^[[:space:]]+/, "", acl_text)
     }
     next
 }
@@ -173,6 +181,12 @@ END {
         id = "zone:" i
         type = zone_type[id]
         if (type ~ /^(forward|stub|static-stub|hint|redirect);$/) continue
+        owner = id
+        if (!(owner in transfer)) owner = inherited[i]
+        if (!(owner in transfer)) owner = "global"
+        value = (owner in transfer) ? transfer[owner] : "allow-transfer 명시 없음"
+        prefix = view_name[inherited[i]] == "" ? "" : "view " view_name[inherited[i]] " "
+        rows = rows "\n" prefix "zone " zone_name[i] " " value
         if (type !~ /^(primary|master|secondary|slave);$/) {
             review++
             continue
@@ -199,7 +213,7 @@ END {
     }
     if (mode == "update")
         print broad+0, blocked+0, keys+0, primary_review+0, forwarding_allowed+0, forwarding_blocked+0, forwarding_review+0, review+0
-    else print broad+0, blocked+0, review+0
+    else print broad+0, blocked+0, (review+0) rows
 }' 2>/dev/null)"; then
         read -r broad blocked review <<< "$counts"
         command_result="- 전송을 모두 허용하는 영역: ${broad}개"$'\n'"- 전송을 전면 차단한 영역: ${blocked}개"$'\n'"- 추가 확인이 필요한 영역: ${review}개"
@@ -229,9 +243,18 @@ END {
         status="수동진단"
         inspection_summary="현재 계정에서 named 실행 여부와 실제 적용 설정 범위를 확인할 수 없습니다(root 권한 또는 명시한 CIIP_BIND_CONFIG 필요)."
     elif [[ "$named_state" == stopped ]]; then
-        diagnosis_result="GOOD"
-        status="양호"
-        inspection_summary="실행 중인 DNS(named) 서비스가 확인되지 않습니다(남은 설정이 있으면 참고)."
+        local service_state service_evidence
+        read_linux_service_state dns
+        command_result+=$'\n'"$service_evidence"
+        if [[ "$service_state" == stopped ]]; then
+            diagnosis_result="GOOD"
+            status="양호"
+            inspection_summary="실행 중인 DNS(named) 서비스가 확인되지 않습니다(남은 설정이 있으면 참고)."
+        else
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="DNS 서비스 중지를 확인하지 못했습니다. 실행 중인 서비스와 실제 영역 전송 정책을 확인하세요."
+        fi
     fi
     if [[ "$proc_scope_available" != true ]]; then
         diagnosis_result="MANUAL"
@@ -249,6 +272,15 @@ END {
         elif [[ "$diagnosis_result" == MANUAL ]]; then
             inspection_summary+=" $other_note"
         fi
+    fi
+
+    if [[ "$diagnosis_result" == MANUAL && "${counts:-}" == *$'\n'* ]]; then
+        local row display
+        command_result+=$'\n- 영역별 전송 설정'
+        while IFS= read -r row; do
+            ciip_display_name display "$row"
+            command_result+=$'\n'"  - $display"
+        done <<< "${counts#*$'\n'}"
     fi
 
     save_dual_result \

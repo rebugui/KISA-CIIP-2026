@@ -44,7 +44,11 @@ diagnose() {
     local command_result="- GID 0 그룹 구성원: 확인 불가 (/etc/passwd 또는 /etc/group 조회 실패)" counts
     command_none "/etc/passwd 또는 /etc/group을 읽을 수 없음"
 
-    if [[ -r /etc/passwd && -r /etc/group ]] && counts="$(command_value awk -F: '
+    if [[ -r /etc/passwd && -r /etc/group ]] && counts="$(command_exec awk -F: '
+        function member(name, kind) {
+            if (!(name in members)) order[++total]=name
+            if (!seen[name,kind]++) members[name]=members[name] (members[name] ? ", " : "") kind
+        }
         FILENAME == ARGV[1] {
             if (NF != 4 || $3 !~ /^[0-9]+$/) { invalid++; next }
             if ($3 !~ /^0+$/) next
@@ -52,21 +56,26 @@ diagnose() {
             if ($1 == "root") root_group++
             count=split($4, names, ",")
             for (i=1; i<=count; i++)
-                if (names[i] != "" && names[i] != "root") members[names[i]]=1
+                if (names[i] != "" && names[i] != "root") member(names[i], "보조 그룹 " $1)
             next
         }
         NF != 7 || $4 !~ /^[0-9]+$/ { invalid++; next }
-        $4 ~ /^0+$/ && $1 != "root" { members[$1]=1 }
+        $4 ~ /^0+$/ && $1 != "root" { member($1, "기본 GID 0") }
         END {
-            for (name in members) total++
             printf "%d:%d:%d:%d", groups, root_group, total, invalid
+            for (i=1; i<=total; i++) printf "\n%s (%s)", order[i], members[order[i]]
         }
     ' <(ciip_account_list group /etc/group) <(ciip_account_list passwd /etc/passwd) 2>/dev/null)" &&
-       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+       [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local groups="${BASH_REMATCH[1]}" root_group="${BASH_REMATCH[2]}"
         local members="${BASH_REMATCH[3]}" invalid="${BASH_REMATCH[4]}"
-        command_result="- 로컬 GID 0 그룹: ${groups}개"$'\n'"- root 외 기본·보조 구성원: ${members}명"$'\n'"- 형식 오류 레코드: ${invalid}건"
+        command_result="- 로컬 GID 0 그룹: ${groups}개"$'\n'"- root 외 기본·보조 구성원: ${members}명"
         if (( members > 0 )); then
+            local entry display
+            while IFS= read -r entry; do
+                ciip_display_name display "$entry"
+                command_result+=$'\n'"  - $display"
+            done <<< "${counts#*$'\n'}"
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="로컬 GID 0 그룹에 root 외 구성원이 있습니다. 기관이 승인한 관리자인지 확인하고 불필요한 계정은 제거하세요."
@@ -75,6 +84,7 @@ diagnose() {
             status="양호"
             inspection_summary="로컬 root 그룹에 root 외 기본·보조 구성원이 없습니다."
         fi
+        command_result+=$'\n'"- 형식 오류 레코드: ${invalid}건"
     fi
 
     # 결과 저장

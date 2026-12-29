@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "${SCRIPT_DIR}/lib/linux_mail_policy.sh" || exit 1
 
 audit_linux_inet_services() {
     local names="$1" port_pattern="$2" daemon_pattern="$3"
@@ -140,6 +141,7 @@ audit_linux_inet_services() {
             fi
         done
     fi
+    local configured=$enabled
     for service in "${services[@]}"; do
         local state_rc=0
         command_exec systemctl is-active --quiet "$service.service" "$service.socket" 2>/dev/null || state_rc=$?
@@ -151,10 +153,12 @@ audit_linux_inet_services() {
     done
 
     local process_file process_name
+    banner_daemon=""
     if [[ -n "$daemon_pattern" && -r /proc/self/comm ]]; then
         command_processes
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null && [[ "$process_name" =~ $daemon_pattern ]]; then
+                if [[ -z "$banner_daemon" ]]; then banner_daemon="$process_name"; else banner_daemon=mixed; fi
                 enabled=$((enabled + 1))
             fi
         done
@@ -224,6 +228,7 @@ audit_linux_inet_services() {
     if (( xinetd_scope > 0 )); then
         command_result+=", xinetd 추가 설정 범위 확인 필요"
     fi
+    if (( configured || unresolved || xinetd_no || EUID != 0 )); then banner_daemon=""; fi
     if (( enabled > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -258,16 +263,25 @@ BANNER_WARNING_PATTERN+='|(허가|인가)(된|받은)[[:space:]]*(사용자|관�
 # Classify file evidence without exposing the message in the report.
 banner_file_status() {
     local file="$1" result
-    if [[ ! -e "$file" ]]; then
+    if [[ -L "$file" && ! -e "$file" || ! -x "${file%/*}/" ]]; then
+        printf '%s' '조회 불가'
+    elif [[ ! -e "$file" ]]; then
         printf '%s' '없음'
     elif [[ ! -f "$file" ]]; then
         printf '%s' '일반 파일 아님'
     else
-        command_exec grep -qiE "$BANNER_WARNING_PATTERN" "$file" 2>/dev/null
-        result=$?
+        result=0
+        command_exec grep -qiE "$BANNER_WARNING_PATTERN" "$file" 2>/dev/null || result=$?
         case "$result" in
             0) printf '%s' '경고 문구 확인' ;;
-            1) printf '%s' '경고 문구 확인 필요' ;;
+            1)
+                if command_exec grep -q '[^[:space:]]' "$file" 2>/dev/null; then
+                    printf '%s' '경고 문구 확인 필요'
+                elif (( $? == 1 )); then
+                    printf '%s' '없음'
+                else
+                    printf '%s' '조회 불가'
+                fi ;;
             *) printf '%s' '조회 불가' ;;
         esac
     fi
@@ -279,6 +293,7 @@ audit_banner_service() {
     audit_linux_inet_services "$@"
     if [[ "$diagnosis_result" != GOOD ]]; then
         service_checks=$((service_checks + 1))
+        service_targets=$((service_targets + 1))
     fi
     service_evidence+=$'\n'"- ${label} 서비스: ${command_result}"
 }
@@ -357,14 +372,18 @@ bind_banner_evidence() {
             unresolved=$((unresolved + 1))
         elif [[ -z "$versions" ]]; then
             missing=$((missing + 1))
-        elif ! grep -viE "$BANNER_WARNING_PATTERN" <<< "$versions" >/dev/null; then
+        elif [[ "$versions" != *$'\n'* ]] && grep -qiE "$BANNER_WARNING_PATTERN" <<< "$versions"; then
             warnings=$((warnings + 1))
         else
             other=$((other + 1))
         fi
     done
-    printf -- '- BIND 배너: 실행 %d개, 경고 문구 %d개, version 설정 없음 %d개, 문구 검토 필요 %d개, 확인 불가 %d개' \
+    if [[ "${banner_daemon:-}" == named ]] && (( count == 1 && warnings == 1 )); then
+        service_checks=$((service_checks-1))
+    fi
+    printf -v bind_line -- '- BIND 배너: 실행 %d개, 경고 문구 %d개, version 설정 없음 %d개, 문구 검토 필요 %d개, 확인 불가 %d개' \
         "$count" "$warnings" "$missing" "$other" "$unresolved"
+    if [[ $# == 0 ]]; then printf '%s' "$bind_line"; fi
 }
 
 
@@ -422,7 +441,11 @@ vsftpd_banner_evidence() {
         else
             result="사용자 지정 기동 인자 검토 필요"
         fi
-        printf '\n- vsftpd 배너: %s' "$result"
+        if [[ "$banner_daemon" == vsftpd && ( "$result" == '파일 배너 경고 문구 확인' || "$result" == '인라인 경고 문구 확인' ) ]]; then
+            service_checks=$((service_checks-1))
+            banner_daemon=""
+        fi
+        service_evidence+=$'\n'"- vsftpd 배너: $result"
     done
 }
 
@@ -494,7 +517,8 @@ sendmail_banner_evidence() {
     else
         result="문구 검토 필요"
     fi
-    printf '\n- Sendmail 배너: %s' "$result"
+    if [[ "$mail_product" == Sendmail && "$result" == '경고 문구 확인' ]]; then service_checks=$((service_checks-1)); fi
+    service_evidence+=$'\n'"- Sendmail 배너: $result"
 }
 
 # Query standard SMTP configurations without recording banner text or host names.
@@ -509,7 +533,7 @@ smtp_banner_evidence() {
                defaults=$(command_exec postconf -d -h smtpd_banner 2>/dev/null) &&
                overrides=$(command_postconf_overrides banner 2>/dev/null); then
                 if grep -qE '/smtpd_banner[[:space:]]*=' <<< "$overrides"; then
-                    printf -- '- Postfix 배너: 서비스별 smtpd_banner 재정의 검토 필요'
+                    smtp_evidence='- Postfix 배너: 서비스별 smtpd_banner 재정의 검토 필요'
                     return 0
                 fi
                 result="문구 검토 필요"
@@ -531,15 +555,16 @@ smtp_banner_evidence() {
             result="경고 문구 확인"
         fi
     fi
-    printf -- '- %s 배너: %s' "$label" "$result"
+    if [[ "$mail_product" == "$label" && "$result" == '경고 문구 확인' ]]; then service_checks=$((service_checks-1)); fi
+    smtp_evidence="- $label 배너: $result"
 }
 
 
 diagnose() {
     local status="" inspection_summary="" command_result=""
     command_none "배너 파일과 서비스 상태를 조회할 명령이 없음"
-    local service_evidence="" service_checks=0
-    local issue motd issue_net ssh_banner ssh_config ssh
+    local service_evidence="" service_checks=0 service_targets=0 banner_daemon="" bind_line="" mail_product=""
+    local issue motd issue_net ssh_banner="" ssh_config ssh ssh_empty=0
     issue=$(banner_file_status /etc/issue)
     motd=$(banner_file_status /etc/motd)
     issue_net=$(banner_file_status /etc/issue.net)
@@ -555,24 +580,30 @@ diagnose() {
     audit_banner_service Telnet 'telnet' '23' '^(telnetd|in[.]telnetd)$' telnet telnetd
     service_evidence+="$(telnet_banner_evidence)"
     audit_banner_service FTP 'ftp' '21|990' '^(vsftpd|proftpd|pure-ftpd|in[.]ftpd|ftpd)$' ftp vsftpd proftpd pure-ftpd
-    service_evidence+="$(vsftpd_banner_evidence)$(proftpd_banner_evidence)"
+    vsftpd_banner_evidence
+    service_evidence+="$(proftpd_banner_evidence)"
     audit_banner_service SMTP 'smtp|submission|smtps' '25|465|587' '^(master|sendmail|exim|exim4)$' smtp postfix exim4 sendmail
     local smtp_product smtp_evidence
+    if [[ "$banner_daemon" == master || "$banner_daemon" == sendmail ]]; then
+        mail_product=$(linux_mail_product) || mail_product=""
+    fi
     for smtp_product in Postfix Exim; do
-        smtp_evidence=$(smtp_banner_evidence "$smtp_product")
+        smtp_evidence=""
+        smtp_banner_evidence "$smtp_product"
         if [[ -n "$smtp_evidence" ]]; then
             service_evidence+=$'\n'"$smtp_evidence"
         fi
     done
-    service_evidence+="$(sendmail_banner_evidence)"
+    sendmail_banner_evidence
     audit_banner_service DNS 'domain' '53' '^(named|unbound|dnsmasq|knotd|pdns_server)$' bind9 named unbound dnsmasq knot pdns
 
-    service_evidence+=$'\n'"$(bind_banner_evidence)"
+    bind_banner_evidence collect
+    service_evidence+=$'\n'"$bind_line"
     command_result="- /etc/issue: ${issue}"$'\n'"- /etc/motd: ${motd}"$'\n'"- /etc/issue.net(Telnet): ${issue_net}"
     command_result+=$'\n'"- SSH 배너: ${ssh}${service_evidence}"
     local ssh_requires_review=0 ssh_scoped_config
-    if [[ -e /etc/ssh/sshd_config ]] || command -v sshd >/dev/null 2>&1; then
-        if [[ "$ssh" != '경고 문구 확인' ]]; then
+    if [[ -e /etc/ssh/sshd_config || -L /etc/ssh/sshd_config ]] || command -v sshd >/dev/null 2>&1; then
+        if [[ "$ssh" != '경고 문구 확인' && "$ssh_banner" != none && "$ssh" != 없음 ]]; then
             ssh_requires_review=1
         elif ! ssh_scoped_config=$(command_exec awk '
             tolower($0) ~ /^[[:space:]]*(include|match)([[:space:]=]|$)/ { scoped=1 }
@@ -580,7 +611,12 @@ diagnose() {
         ' /etc/ssh/sshd_config 2>/dev/null) || [[ "$ssh_scoped_config" != 0 ]]; then
             ssh_requires_review=1
             command_result+=$'\n'"- SSH Include·Match: 적용 범위 및 접속 조건별 배너 확인 필요"
+        elif [[ "$ssh_banner" == none || "$ssh" == 없음 ]]; then
+            ssh_empty=1
+            ssh_requires_review=1
         fi
+    else
+        ssh_empty=1
     fi
 
     if [[ "$issue" == '경고 문구 확인' && "$motd" == '경고 문구 확인' ]] &&
@@ -588,7 +624,16 @@ diagnose() {
        command -v ss >/dev/null 2>&1 && command_exec ss -H -tuln >/dev/null 2>&1; then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="표준 서버 경고 문구를 확인했습니다. 확인 범위에서 추가 서비스 경고 문구 검토 대상이 발견되지 않았습니다."
+        if (( service_targets )); then
+            inspection_summary="서버와 확인한 대상 서비스에 접근 경고 문구가 설정되어 있습니다."
+        else
+            inspection_summary="표준 서버 경고 문구를 확인했습니다. 확인 범위에서 추가 서비스 경고 문구 검토 대상이 발견되지 않았습니다."
+        fi
+    elif [[ "$issue" == 없음 && "$motd" == 없음 && "$issue_net" == 없음 ]] &&
+         (( ssh_empty && EUID == 0 && service_targets == 0 )); then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="서버의 issue·motd·issue.net과 SSH 배너에 문구가 없습니다."
     else
         diagnosis_result="MANUAL"
         status="수동진단"

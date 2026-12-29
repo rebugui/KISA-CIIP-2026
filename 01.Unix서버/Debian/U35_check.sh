@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 source "${SCRIPT_DIR}/lib/linux_service_state.sh" || exit 1
+source "${SCRIPT_DIR}/lib/linux_service_config.sh" || exit 1
 command_log_start
 
 ITEM_ID="U-35"
@@ -100,10 +101,11 @@ diagnose() {
         command_result+="- 공유 서비스 설정: 기본 경로에서 읽을 수 있는 파일 없음"
     fi
 
-    local service_state service_evidence kind all_stopped=true states=""
+    local service_state service_evidence kind all_stopped=true others_stopped=true states=""
     for kind in ftp samba nfs; do
         read_linux_service_state "$kind"
         [[ "$service_state" == stopped ]] || all_stopped=false
+        [[ "$service_state" == stopped || "$kind" == ftp ]] || others_stopped=false
         states+="- $kind"$'\n'"$service_evidence"$'\n'
     done
     command_result="$states$command_result"
@@ -111,6 +113,8 @@ diagnose() {
         diagnosis_result="N/A"
         status="N/A"
         inspection_summary="FTP, Samba, NFS의 알려진 서버 프로그램과 기본 포트 수신, 동작하는 온디맨드 기동 설정이 없어 해당 없음입니다."
+    else
+        judge_vsftpd_anonymous /etc/vsftpd.conf "$others_stopped"
     fi
 
     save_dual_result \

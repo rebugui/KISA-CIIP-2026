@@ -38,6 +38,31 @@ GUIDELINE_REMEDIATION="DNS 서비스를 사용하지 않는 경우 서비스 중
 # ============================================================================
 
 # 진단 수행
+# named-checkconf -p -x의 정규화된 최상위 주 영역에서 직접 허용한 경우만 센다.
+open_primary_zones() {
+    awk '
+        $1 ~ /^(view|include|plugin|catalog-zones|dlz|dyndb|in-view|update-policy)$/ { exit 1 }
+        $1 == "zone" && depth == 0 { zone=1; name=$2; primary=0; open_acl=0 }
+        zone && depth == 1 && $1 == "type" { primary=($2 ~ /^(primary|master);$/) }
+        $1 == "allow-update" {
+            if (!zone || depth != 1 || NF != 2 || $2 != "{") exit 1
+            if ((getline) <= 0 || NF != 1 || $1 !~ /^(any|"any"|none|"none");$/) exit 1
+            open_acl=($1 ~ /^(any|"any");$/)
+            if ((getline) <= 0 || NF != 1 || $1 != "};") exit 1
+            next
+        }
+        /[{][[:space:]]*$/ { depth++; next }
+        /^[[:space:]]*};[[:space:]]*$/ {
+            if (--depth < 0) exit 1
+            if (zone && !depth) {
+                if (primary && open_acl) { count++; names=names "\n  - " name }
+                zone=0
+            }
+        }
+        END { if (depth || zone || !count) exit 1; print count "개" names }
+    '
+}
+
 diagnose() {
 
 
@@ -73,6 +98,12 @@ diagnose() {
                 status="양호"
                 inspection_summary="실행 설정의 모든 주 영역에서 동적 업데이트가 차단되어 있습니다."
                 command_result+="- 동적 업데이트 차단 주 영역: ${primary}개 (기본 차단 포함)"$'\n'
+            elif [[ -n "$named_config" && "$file" -ef "$named_config" ]] &&
+                 primary=$(open_primary_zones <<< "$config"); then
+                diagnosis_result="VULNERABLE"
+                status="취약"
+                inspection_summary="실행 설정의 주 영역에서 모든 대상의 동적 업데이트를 허용합니다."
+                command_result+="- 동적 업데이트 전체 허용 주 영역: $primary"$'\n'
             fi
             counts="$(awk '
                 /^[[:space:]]*update-policy[[:space:]]/ { policies++ }

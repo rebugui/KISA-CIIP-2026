@@ -40,16 +40,16 @@ audit_linux_password_algorithms() {
             n = substr(option, 8)
             return option ~ /^rounds=[1-9][0-9]*$/ && length(n) <= 9 && n+0 >= 1000
         }
-        NF != 9 || $1 == "" { unknown++; next }
+        NF != 9 || $1 == "" { review[++unknown]="이름 확인 불가 (행 " NR ")"; next }
         $2 == "" || $2 ~ /^[!*]/ { next }
         {
             fields = split($2, part, /[$]/)
             method = part[2]
             digest = part[fields]
-            if (fields == 1 && valid_digest(digest, 13)) { weak++; next }
-            if (part[1] != "") { unknown++; next }
+            if (fields == 1 && valid_digest(digest, 13)) { names[++weak]=$1; next }
+            if (part[1] != "") { review[++unknown]=$1; next }
             if (method == "1" && fields == 4 && valid_salt(part[3], 8) && valid_digest(digest, 22)) {
-                weak++; next
+                names[++weak]=$1; next
             }
             if (method == "y" && fields == 5 && part[3] ~ /^[a-zA-Z0-9.\/]+$/ &&
                 part[4] !~ /[^a-zA-Z0-9.\/]/ && length(part[4]) <= 86 && valid_digest(digest, 43)) {
@@ -60,11 +60,29 @@ audit_linux_password_algorithms() {
                 approved++; next
             }
         }
-        { unknown++ }
-        END { printf "%d:%d:%d", approved, weak, unknown }
-    ' /etc/shadow 2>/dev/null)" && [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        { review[++unknown]=$1 }
+        END {
+            printf "%d:%d:%d", approved, weak, unknown
+            for (i=1; i<=weak; i++) printf "\nweak:%s", names[i]
+            for (i=1; i<=unknown; i++) printf "\nreview:%s", review[i]
+        }
+    ' /etc/shadow 2>/dev/null)" && [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local approved="${BASH_REMATCH[1]}" weak="${BASH_REMATCH[2]}" unknown="${BASH_REMATCH[3]}"
-        command_result="$settings"$'\n'"- 안전한 해시: ${approved}건"$'\n'"- 취약한 해시: ${weak}건"$'\n'"- 형식 추가 확인: ${unknown}건"
+        local kind account display weak_list="" review_list=""
+        if (( weak || unknown )); then
+            while IFS=: read -r kind account; do
+                if declare -F ciip_display_name >/dev/null; then
+                    ciip_display_name display "$account"
+                else
+                    printf -v display '%q' "$account"
+                fi
+                case "$kind" in
+                    weak) weak_list+=$'\n'"  - $display" ;;
+                    review) review_list+=$'\n'"  - $display" ;;
+                esac
+            done <<< "${counts#*$'\n'}"
+        fi
+        command_result="$settings"$'\n'"- 안전한 해시: ${approved}건"$'\n'"- 취약한 해시: ${weak}건$weak_list"$'\n'"- 형식 추가 확인: ${unknown}건$review_list"
         if (( weak )); then
             status="취약"
             diagnosis_result="VULNERABLE"

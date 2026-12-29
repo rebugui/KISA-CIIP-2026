@@ -36,11 +36,25 @@ diagnose() {
     local status="양호"
     diagnosis_result="GOOD"
     local inspection_summary="관리자 그룹에 불필요한 계정이 없습니다."
-    local command_executed="" root_members wheel_members root_rc=0 wheel_rc=0
+    local root_members wheel_members root_rc=0 wheel_rc=0 wheel_gid="" wheel_row
 
     # 1. 데이터 추출
     root_members=$(command_exec grep "^root:" /etc/group | cut -d: -f4) || root_rc=$?
-    wheel_members=$(command_exec grep "^wheel:" /etc/group | cut -d: -f4) || wheel_rc=$?
+    wheel_row=$(command_exec grep "^wheel:" /etc/group) || wheel_rc=$?
+    wheel_members=$(cut -d: -f4 <<< "$wheel_row")
+    wheel_gid=$(cut -d: -f3 <<< "$wheel_row")
+    local primary="" primary_ok=true
+    if ! primary=$(ciip_account_list passwd /etc/passwd | awk -F: -v wheel="$wheel_gid" '
+        $1 == "root" || $4 !~ /^[0-9]+$/ { next }
+        $4 ~ /^0+$/ && !($1 ":" $3 ~ /^(sync:5|shutdown:6|halt:7|operator:11)$/) {
+            print $1 " (기본 GID 0)"
+        }
+        wheel ~ /^[0-9]+$/ && wheel+0 != 0 && $4+0 == wheel+0 {
+            print $1 " (기본 그룹 wheel, GID " wheel ")"
+        }
+    '); then
+        primary_ok=false
+    fi
 
     # 2. 판정 로직: root 그룹에 root 외 계정이 있거나, wheel 그룹에 계정이 있는 경우
     # 현업 가이드에서는 관리자 외 계정 존재 시 '취약'으로 간주하고 소명을 받습니다.
@@ -62,10 +76,10 @@ diagnose() {
         status="수동진단"
         diagnosis_result="MANUAL"
         inspection_summary="관리자 그룹에 등록된 계정이 식별되었습니다. 인가된 사용자인지 수동 점검이 필요합니다. (발견: ${root_members:-root}, ${wheel_members:-wheel없음})"
-    elif [[ ! -r /etc/passwd ]] || [[ -n "$(ciip_account_list passwd /etc/passwd | awk -F: '$4 ~ /^0+$/ && $1 != "root" && !($1 ":" $3 ~ /^(sync:5|shutdown:6|halt:7|operator:11)$/) { print $1 }')" ]]; then
+    elif [[ "$primary_ok" != true || -n "$primary" ]]; then
         status="수동진단"
         diagnosis_result="MANUAL"
-        inspection_summary="기본 GID가 0인 root 외 계정이 있거나 계정 목록을 확인할 수 없습니다. 인가된 사용자인지 확인하세요."
+        inspection_summary="기본 그룹이 관리자 그룹인 계정이 있거나 계정 목록을 확인할 수 없습니다. 인가된 사용자인지 확인하세요."
     elif ! command_value grep -q "^root:" /etc/group 2>/dev/null; then
         status="수동진단"
         diagnosis_result="MANUAL"
@@ -83,7 +97,23 @@ diagnose() {
         1) wheel_note="그룹 없음" ;;
         *) wheel_note="확인 불가 (조회 실패)" ;;
     esac
-    local command_result="- root 그룹 구성원 필드: $root_note"$'\n'"- wheel 그룹 구성원 필드: $wheel_note"
+    local display entry primary_list="" primary_count=0
+    ciip_display_name display "$root_note"
+    local command_result="- root 그룹 구성원 필드(보조): $display"
+    ciip_display_name display "$wheel_note"
+    command_result+=$'\n'"- wheel 그룹 구성원 필드(보조): $display"
+    if [[ -n "$primary" ]]; then
+        while IFS= read -r entry; do
+            ciip_display_name display "$entry"
+            primary_list+=$'\n'"  - $display"
+            primary_count=$((primary_count + 1))
+        done <<< "$primary"
+    fi
+    if [[ "$primary_ok" == true ]]; then
+        command_result+=$'\n'"- 기본 그룹 확인 대상: ${primary_count}명$primary_list"
+    else
+        command_result+=$'\n'"- 기본 그룹 확인 대상: 확인 불가 (계정 조회 실패)$primary_list"
+    fi
 
     ciip_account_gate passwd group
     save_dual_result \

@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "$SCRIPT_DIR/lib/linux_service_state.sh" || exit 1
 
 ITEM_ID="U-42"
 ITEM_NAME="불필요한 RPC 서비스 비활성화"
@@ -36,6 +37,44 @@ GUIDELINE_REMEDIATION="불필요한 RPC 서비스 중지 및 비활성화 설정
 # 진단 함수
 # ============================================================================
 
+# rpcinfo 실패 자체는 중지 근거가 아니다. 별도로 실행 상태와 포트를 확인한다.
+rpc_runtime_absent() {
+    local path name init="" units unit load state rest listeners
+    (( EUID == 0 )) || return 1
+    command_processes
+    for path in /proc/[0-9]*/comm; do
+        if ! { IFS= read -r name <"$path"; } 2>/dev/null; then
+            [[ ! -d "${path%/comm}" ]] || return 1
+            continue
+        fi
+        [[ "$path" != /proc/1/comm ]] || init="$name"
+        case "$name" in
+            rpcbind|portmap|rpc.*|nfsd|mountd|statd|rquotad|rstatd|rusersd|sprayd|rwalld|rexd|cmsd|ttdbserverd)
+                command_result+=$'\n'"- RPC 프로세스: $name ($path)"
+                return 1 ;;
+        esac
+    done
+    [[ -n "$init" ]] || return 1
+    command_result+=$'\n- RPC 프로세스: 없음'
+    if [[ "$init" == systemd ]]; then
+        units=$(command_exec LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket \
+            'rpc*' 'portmap*' 'nfs-server*' 'nfs-kernel-server*' 'nfs-mountd*' 'rstat*' 'rusers*' 'rquota*' 'rwall*' 'spray*' 'rexd*' 'cmsd*' 'ttdbserver*' 2>/dev/null) || return 1
+        while read -r unit load state rest; do
+            [[ -n "$unit" ]] || continue
+            [[ "$state" == inactive || "$state" == failed ]] || return 1
+        done <<< "$units"
+        command_result+=$'\n- 활성 RPC 유닛·소켓: 없음'
+    else
+        command_result+=$'\n- RPC 유닛·소켓: systemd 미사용'
+    fi
+    listeners=$(linux_service_listeners rpc) || return 1
+    if [[ -n "$listeners" ]]; then
+        command_result+=$'\n- TCP·UDP 111 수신:\n'"$listeners"
+        return 1
+    fi
+    command_result+=$'\n- TCP·UDP 111 수신: 없음'
+}
+
 # 진단 수행
 diagnose() {
 
@@ -45,7 +84,7 @@ diagnose() {
     local inspection_summary="실제 등록된 RPC 서비스의 업무상 필요 여부를 기관 승인 목록과 대조하세요."
     local command_result=""
     local count file value rpc_output registrations="조회 불가"
-    local legacy=0 unknown=0
+    local legacy=0 unknown=0 rpc_rc=0
     local activated="" pending="" programs="" display entry
     if [[ -e /etc/inetd.conf ]]; then
         if count="$(command_exec awk '
@@ -104,6 +143,8 @@ diagnose() {
                 registrations=${registrations#*$'\n'}
             done
         fi
+    else
+        rpc_rc=$?
     fi
     command_result="- 구형 RPC 활성 설정: ${legacy}건$activated"$'\n'"- 추가 확인이 필요한 설정: ${unknown}건$pending"
     if [[ "$registrations" == "조회 불가" ]]; then
@@ -118,6 +159,11 @@ diagnose() {
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="확인한 기본 설정과 로컬 RPC 등록 정보에서 활성 서비스를 찾지 못했습니다."
+    elif (( unknown == 0 && (rpc_rc == 1 || rpc_rc == 127) )) &&
+         [[ -z "$rpc_output" ]] && rpc_runtime_absent; then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="구형 RPC 활성 설정과 RPC 실행 근거가 없고 TCP·UDP 111 포트 수신도 없습니다."
     fi
 
     save_dual_result \

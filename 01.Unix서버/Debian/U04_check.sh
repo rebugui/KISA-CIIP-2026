@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-29
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : U-04
@@ -41,20 +41,31 @@ diagnose() {
     local status="수동진단"
     local inspection_summary="/etc/passwd의 비밀번호 필드 상태를 확인할 수 없습니다."
     local command_result="- /etc/passwd 비밀번호 필드: 확인 불가 (파일 조회 또는 분류 실패)"
-    local counts
+    local counts row display empty_rows="" exposed_rows="" malformed_rows=""
 
     if counts="$(command_exec awk -F: '
-        NF != 7 || !$1 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ { malformed++; next }
+        NF != 7 || !$1 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ {
+            print "M" NR "행" (NF == 7 && $1 != "" ? " " $1 : "")
+            malformed++; next
+        }
         { total++ }
-        $2 == "" { empty++; next }
-        $2 != "x" && $2 != "*" && $2 != "!" && $2 != "!!" && $2 !~ /^\$[0-9a-z]+\$.+\$[.\/0-9A-Za-z]+$/ { exposed++ }
+        $2 == "" { print "E" $1; empty++; next }
+        $2 != "x" && $2 != "*" && $2 != "!" && $2 != "!!" && $2 !~ /^\$[0-9a-z]+\$.+\$[.\/0-9A-Za-z]+$/ { print "X" $1; exposed++ }
         END { printf "%d:%d:%d:%d", total, empty, exposed, malformed }
     ' /etc/passwd 2>/dev/null)" &&
-       [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+       [[ "${counts##*$'\n'}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local total="${BASH_REMATCH[1]}" empty="${BASH_REMATCH[2]}"
         local exposed="${BASH_REMATCH[3]}" malformed="${BASH_REMATCH[4]}"
-        printf -v command_result -- '- %s: %s\n' "계정 레코드" "${total}개" "빈 비밀번호 필드" "${empty}개" \
-            "보호 표식·해시 외 값" "${exposed}개" "형식 오류" "${malformed}개" \
+        while IFS= read -r row; do
+            ciip_display_name display "${row:1}"
+            case "$row" in
+                E*) empty_rows+=$'\n'"  - $display" ;;
+                X*) exposed_rows+=$'\n'"  - $display" ;;
+                M*) malformed_rows+=$'\n'"  - /etc/passwd:$display" ;;
+            esac
+        done <<< "$counts"
+        printf -v command_result -- '- %s: %s\n' "계정 레코드" "${total}개" "빈 비밀번호 필드" "${empty}개$empty_rows" \
+            "보호 표식·해시 외 값" "${exposed}개$exposed_rows" "형식 오류" "${malformed}개$malformed_rows" \
             "/etc/shadow" "$(if [[ -f /etc/shadow ]]; then echo 있음; else echo 없음; fi)"
         command_result="${command_result%$'\n'}"
         if (( empty || exposed )) || [[ ! -f /etc/shadow ]]; then

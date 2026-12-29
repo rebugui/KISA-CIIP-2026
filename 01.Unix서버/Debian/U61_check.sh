@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 source "${SCRIPT_DIR}/lib/linux_service_state.sh" || exit 1
+source "${SCRIPT_DIR}/lib/linux_service_config.sh" || exit 1
 command_log_start
 
 audit_unix_snmp_acl() {
@@ -225,6 +226,7 @@ diagnose() {
         apply_linux_service_state SNMP
     else
         command_result+=$'\n'"$service_evidence"
+        judge_snmp_source
     fi
 
     save_dual_result \
