@@ -59,9 +59,13 @@ diagnose_dbms_account_inventory() {
     if [[ -f "$evidence_file" && -r "$evidence_file" &&
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
         if (( policy_available )); then dbms_submission "$policy_input"; fi
-        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
-            -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
-            BEGIN { anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"] }
+        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" CIIP_PREFIX="CIIP:${evidence_id}:" CIIP_FIELD="$field" \
+            CIIP_EMPTY="$allow_empty" CIIP_POLICY="$policy_available" CIIP_BOM=$'\xef\xbb\xbf' awk '
+            BEGIN {
+                anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"]; prefix=ENVIRON["CIIP_PREFIX"]
+                field=ENVIRON["CIIP_FIELD"]; allow_empty=ENVIRON["CIIP_EMPTY"]+0
+                policy_available=ENVIRON["CIIP_POLICY"]+0; bom=ENVIRON["CIIP_BOM"]
+            }
             function invalid_value(value) {
                 return value == "" || value ~ /[[:cntrl:]]/ ||
                     (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
@@ -100,13 +104,16 @@ diagnose_dbms_account_inventory() {
                 if (invalid_value($0) || key in seen) invalid=1
                 seen[key]=1
                 observed++
+                if (!policy_available) unchecked[++unknown]=$0
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
                     if (policy_available && !(key in approved)) excess++
                 } else if (policy_available && !(key in approved) && (tolower(key) in folded)) {
                     casing++
+                    different_case[casing]=$0
                 } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
                     excess++
+                    missing[excess]=$0
                 }
                 next
             }
@@ -119,6 +126,9 @@ diagnose_dbms_account_inventory() {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
                 print observed+0, excess+0, public_grants+0, casing+0
+                for (i=1; i<=unknown; i++) print "- 승인 미확인: " unchecked[i]
+                for (i=1; i<=excess; i++) print "- 승인 목록에 없는 계정: " missing[i]
+                for (i=1; i<=casing; i++) print "- 대소문자 대조 필요: " different_case[i]
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
             read -r observed excess public_grants casing <<< "$counts"
@@ -150,6 +160,7 @@ diagnose_dbms_account_inventory() {
                     summary="전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다."
                 fi
             fi
+            if [[ "$counts" == *$'\n'* ]]; then evidence+=$'\n'"${counts#*$'\n'}"; fi
         else
             summary="증적의 전체 건수, 조회 행과 승인 목록 형식을 확인하세요."
         fi

@@ -50,15 +50,20 @@ SQL
 
 diagnose() {
     local database="${1:-${CIIP_MSSQL_DATABASE:-master}}" state evidence=""
+    local result="MANUAL" status="수동진단"
     local summary="대상 SQL Server의 권한 위임 설정을 조회할 수 없습니다."
 
     if state="$(query_mssql_catalog "$(mssql_item_sql)" "$database")" &&
        [[ "$state" =~ ^CIIP:D21:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         evidence="- 역할 외 직접 WITH GRANT OPTION 부여(서버): ${BASH_REMATCH[1]}건"$'\n'"- 역할 외 직접 WITH GRANT OPTION 부여(선택한 데이터베이스): ${BASH_REMATCH[2]}건"
-        summary="직접 부여를 승인된 위임 목록과 대조하세요. 다른 데이터베이스는 CIIP_MSSQL_DATABASE 또는 첫 번째 인수로 지정해 각각 조회하세요."
+        summary="역할 외 주체에 직접 부여한 WITH GRANT OPTION이 없습니다. 다른 데이터베이스는 CIIP_MSSQL_DATABASE 또는 첫 번째 인수로 지정해 각각 조회하세요."
+        if (( 10#${BASH_REMATCH[1]} + 10#${BASH_REMATCH[2]} > 0 )); then
+            result="VULNERABLE" status="취약"
+            summary="역할이 아닌 주체에 직접 부여한 WITH GRANT OPTION이 있습니다."
+        fi
     fi
 
-    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

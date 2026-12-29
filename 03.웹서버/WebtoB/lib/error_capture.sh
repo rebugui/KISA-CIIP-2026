@@ -5,7 +5,8 @@ vendor_error_text() {
     LC_ALL=C iconv -f UTF-8 -t UTF-8 < "$source" >/dev/null 2>&1 &&
         LC_ALL=C tr -d '\000' < "$source" | cmp -s - "$source" || return 1
     last=$(tail -c 1 "$source" | od -An -tu1) || return 1
-    LC_ALL=C awk -v bom="$strip_bom" -v newline="${last//[[:space:]]/}" '
+    LC_ALL=C CIIP_BOM="$strip_bom" CIIP_NEWLINE="${last//[[:space:]]/}" awk '
+        BEGIN { bom=ENVIRON["CIIP_BOM"]; newline=ENVIRON["CIIP_NEWLINE"] }
         NR>1 { sub(/\r$/, "", prev); printf "%s\n", prev }
         NR==1 && bom==1 { sub(/^\357\273\277/, "") }
         { prev=$0 }
@@ -39,7 +40,7 @@ vendor_error_case() {
     local code="$1" approved="$2" response="$3" is_default="$4" dir="$5" parser="$SCRIPT_DIR/lib/error_capture.awk"
     local metadata offset valid length framing coding size counts exposed partial unresolved found input
     web_snapshot "$response" "$dir/raw" || return 1
-    metadata=$(LC_ALL=C awk -v mode=frame -v expected="$code" -f "$parser" "$dir/raw") || return 1
+    metadata=$(LC_ALL=C awk -f "$parser" mode=frame "expected=$code" "$dir/raw") || return 1
     read -r offset valid length framing coding <<< "$metadata"
     size=$(wc -c < "$dir/raw") || return 1
     (( size >= offset )) || return 1
@@ -53,7 +54,7 @@ vendor_error_case() {
     input="$dir/entity"
     if [[ "$framing" == chunked ]]; then
         LC_ALL=C od -An -v -tu1 "$input" |
-            LC_ALL=C awk -v mode=chunk -f "$parser" > "$dir/dechunked" || return 1
+            LC_ALL=C awk -f "$parser" mode=chunk - > "$dir/dechunked" || return 1
         input="$dir/dechunked"
     fi
     if [[ "$coding" == gzip ]]; then
@@ -61,7 +62,7 @@ vendor_error_case() {
         input="$dir/decoded"
     fi
     vendor_error_text "$input" 0 "$dir/body" || return 1
-    found=$(LC_ALL=C awk -v mode=leak -f "$parser" "$dir/body") || return 1
+    found=$(LC_ALL=C awk -f "$parser" mode=leak "$dir/body") || return 1
     if [[ "$found" == yes ]]; then printf 'bad\n'; return; fi
     # A default page without any disclosure is not a violation by the label alone.
     [[ "$is_default" != 1 ]] || return 1

@@ -66,10 +66,16 @@ diagnose_dbms_password_baseline() {
     local result="MANUAL" status="수동진단" evidence="- 비밀번호 사용 기간 및 복잡도 정책 대조: 확인 불가"
     local summary="비밀번호 최대 사용 일수, 검증된 복잡도 함수 목록, 전체 SQL 조회 결과를 지정하세요."
 
-    if [[ "$max_days" =~ ^[1-9][0-9]{0,5}$ && -f "$snapshot" && -r "$snapshot" &&
-          -f "$functions" && -r "$functions" ]]; then
-        dbms_submission "$functions"
-        if counts="$(awk -F ':' -v max_days="$max_days" -v bom=$'\xef\xbb\xbf' '
+    local policy_ready=0
+    if [[ -f "$snapshot" && -r "$snapshot" ]]; then
+        if [[ "$max_days" =~ ^[1-9][0-9]{0,5}$ && -f "$functions" && -r "$functions" ]]; then
+            policy_ready=1
+            dbms_submission "$functions"
+        else
+            functions=/dev/null
+        fi
+        if counts="$(CIIP_MAX_DAYS="$max_days" CIIP_BOM=$'\xef\xbb\xbf' awk -F ':' '
+            BEGIN { max_days=ENVIRON["CIIP_MAX_DAYS"]; bom=ENVIRON["CIIP_BOM"] }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, "") }
@@ -98,6 +104,8 @@ diagnose_dbms_password_baseline() {
                 seen[$4]=1
                 total++
                 numeric = ($5 ~ /^[0-9]+([.][0-9]+)?$/ && $5+0 > 0)
+                days=(numeric ? $5 "일" : ($5=="UNLIMITED" ? "무제한" : "확인 불가"))
+                details[total]=$4 ", 사용 기간 " days ", 검증 함수 " $6
                 if ($5 == "UNLIMITED" || (numeric && $5+0 > max_days) ||
                     $6 ~ /^(NONE|NULL|NULL_VERIFY_FUNCTION)$/) failed++
                 else if (!numeric || !(("function:" $6) in allowed)) unknown++
@@ -105,11 +113,14 @@ diagnose_dbms_password_baseline() {
             END {
                 if (invalid || count_rows != 1 || expected != total) exit 1
                 print total, failed+0, unknown+0
+                for (i=1; i<=total; i++) print details[i]
             }
         ' /dev/fd/3 /dev/fd/4 3< "$functions" 4< "$snapshot")"; then
             read -r total failed unknown <<< "$counts"
             evidence="- 비밀번호 최대 사용 기간: ${max_days}일"$'\n'"- 대상 계정: ${total}개"$'\n'"- 정책 미충족 계정: ${failed}개"$'\n'"- 확인 필요 계정: ${unknown}개"
-            if (( failed )); then
+            if (( ! policy_ready )); then
+                evidence="- 대상 계정: ${total}개"$'\n- 기관 기준: 승인 미확인'
+            elif (( failed )); then
                 result="VULNERABLE"
                 status="취약"
                 summary="사용 기간이 기준을 넘거나 복잡도 확인 함수가 설정되지 않은 계정이 있습니다."
@@ -120,7 +131,12 @@ diagnose_dbms_password_baseline() {
             else
                 summary="유효 사용 기간 또는 복잡도 검증 함수의 실제 동작을 확인하세요."
             fi
-        else
+            local line display
+            while IFS= read -r line; do
+                ciip_display_name display "$line"
+                evidence+=$'\n'"- 계정: $display"
+            done <<< "${counts#*$'\n'}"
+        elif (( policy_ready )); then
             summary="전체 집계와 계정별 조회 행, 승인 함수 목록의 형식을 확인하세요."
         fi
     fi
@@ -145,8 +161,7 @@ GUIDELINE_REMEDIATION="기관 정책에 맞게 비밀번호 사용 기간 및 �
 diagnose() (
     local max_days="${CIIP_ORACLE_PASSWORD_POLICY_MAX_DAYS:-}"
     local functions="${CIIP_ORACLE_PASSWORD_POLICY_APPROVED_FUNCTIONS:-}" snapshot
-    if [[ "$max_days" =~ ^[1-9][0-9]{0,5}$ && -f "$functions" && -r "$functions" ]] &&
-        snapshot="$(mktemp)"; then
+    if snapshot="$(mktemp)"; then
         trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if run_oracle_sql query_password_baseline_inventory > "$snapshot"; then
             diagnose_dbms_password_baseline "$snapshot" "$max_days" "$functions"

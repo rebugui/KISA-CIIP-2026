@@ -9,6 +9,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
+source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
+source "$SCRIPT_DIR/lib/jeus.sh" || exit 1
 web_instance_scope || exit 1
 
 ITEM_ID="WEB-03"

@@ -27,9 +27,11 @@ diagnose_dbms_account_sharing() {
     local result="MANUAL" status="수동진단" evidence="- 계정 공유 여부: 확인 불가"
     local summary="동일한 DB의 전체 계정 조회 및 실제 사용 구분 증적을 지정하세요."
 
-    if [[ -f "$catalog" && -r "$catalog" && -f "$usage" && -r "$usage" ]]; then
-        dbms_submission "$usage"
-        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -F '\t' -v bom=$'\xef\xbb\xbf' '
+    if [[ ! -f "$usage" || ! -r "$usage" ]]; then usage=/dev/null; fi
+    if [[ -f "$catalog" && -r "$catalog" ]]; then
+        if [[ "$usage" != /dev/null ]]; then dbms_submission "$usage"; fi
+        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" CIIP_BOM=$'\xef\xbb\xbf' awk -F '\t' '
+            BEGIN { bom=ENVIRON["CIIP_BOM"] }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, "") }
@@ -50,6 +52,7 @@ diagnose_dbms_account_sharing() {
                     if ($0 ~ /[[:cntrl:]]/ || key in accounts) invalid=1
                     accounts[key]=1
                     total++
+                    names[total]=$0
                 } else {
                     invalid=1
                 }
@@ -62,7 +65,7 @@ diagnose_dbms_account_sharing() {
                     invalid=1
                     next
                 }
-                classified[key]=1
+                classified[key]=$2
                 if ($2 != "UNKNOWN") reviewed++
                 if ($2 == "SHARED") shared++
             }
@@ -73,11 +76,20 @@ diagnose_dbms_account_sharing() {
                     if (!(("account:" required[i]) in accounts)) exit 1
                 }
                 print total, reviewed+0, shared+0
+                for (i=1; i<=total; i++) {
+                    type=classified["account:" names[i]]
+                    if (type=="SHARED") print "- 공유 계정: " names[i]
+                    else if (type=="UNKNOWN") print "- 사용 구분 확인 필요: " names[i]
+                    else if (type=="") print "- 사용 구분 미제출: " names[i]
+                }
             }
         ' /dev/fd/3 /dev/fd/4 3< "$catalog" 4< "$usage")"; then
             read -r total reviewed shared <<< "$counts"
             evidence="- 전체 계정: ${total}개"$'\n'"- 사용 확인 계정: ${reviewed}개"$'\n'"- 공유 계정: ${shared}개"
-            if (( shared )); then
+            if [[ "$counts" == *$'\n'* ]]; then evidence+=$'\n'"${counts#*$'\n'}"; fi
+            if [[ "$usage" == /dev/null ]]; then
+                evidence+=$'\n- 사용 구분 자료: 미제공'
+            elif (( shared )); then
                 result="VULNERABLE"
                 status="취약"
                 summary="여러 사람이 같은 DB 로그인 계정을 사용하고 있습니다."
@@ -88,7 +100,7 @@ diagnose_dbms_account_sharing() {
             else
                 summary="사용 유형을 확인하지 못한 계정의 실제 접근 기록을 검토하세요."
             fi
-        else
+        elif [[ "$usage" != /dev/null ]]; then
             summary="계정 조회 오류, 증적의 범위와 행 수, 사용 유형 파일의 중복 또는 불일치를 확인하세요."
         fi
     fi
@@ -142,7 +154,7 @@ GUIDELINE_REMEDIATION="사용자별 계정 생성 및 권한 부여"
 # 사용 유형은 INDIVIDUAL, SHARED, NON_INTERACTIVE, UNKNOWN입니다.
 diagnose() (
     local usage="${CIIP_ORACLE_ACCOUNT_USAGE_EVIDENCE:-}" snapshot
-    if [[ -f "$usage" && -r "$usage" ]] && snapshot="$(mktemp)"; then
+    if snapshot="$(mktemp)"; then
         trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if run_oracle_sql query_account_usage_inventory > "$snapshot"; then
             diagnose_dbms_account_sharing "$snapshot" "$usage" ""

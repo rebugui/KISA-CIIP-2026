@@ -19,7 +19,8 @@ collect_web_processes() {
     local entry
     for entry in /proc/[0-9]*/status; do
         [[ -r "$entry" ]] || continue
-        command_exec awk -v names=" $* " '
+        command_exec CIIP_WEB_NAMES=" $* " awk '
+            BEGIN { names=ENVIRON["CIIP_WEB_NAMES"] }
             /^Name:/ {
                 name=$2
                 if (!index(names, " " name " ")) exit
@@ -44,7 +45,7 @@ diagnose_vendor_web_worker_account() {
         columns=(-o stat= -o comm=)
     fi
     local -a web_source=(ps -e -ww -o uid= "${columns[@]}")
-    if counts="$(ciip_web_filter awk -v product="$product" -v approved="$approved_uid" '
+    if counts="$(ciip_web_filter awk '
             {
                 executable=$2
                 sub(/^.*\//, "", executable)
@@ -79,15 +80,20 @@ diagnose_vendor_web_worker_account() {
                     next
                 }
                 observed++
+                workers[observed]=executable ", 유효 UID: " ($1 ~ /^[0-9]+$/ ? $1 : "확인 불가")
                 if ($1 ~ /^0+$/) root_workers++
                 else if ($1 !~ /^[0-9]+$/ || approved !~ /^[1-9][0-9]*$/ || $1 != approved)
                     other++
             }
-            END { print observed+0, root_workers+0, other+0 }
-        ' 2>/dev/null)"; then
+            END {
+                print observed+0, root_workers+0, other+0
+                for (i=1;i<=observed;i++) print "- 처리 프로세스: " workers[i]
+            }
+        ' "product=$product" "approved=$approved_uid" - 2>/dev/null)"; then
         read -r observed root_workers other <<< "$counts"
         printf -v evidence -- '- 요청 처리 프로세스: %s개\n- 유효 UID 0: %s개\n- 전용 UID 확인 필요: %s개' \
             "$observed" "$root_workers" "$other"
+        if [[ "$counts" == *$'\n'* ]]; then evidence+=$'\n'"${counts#*$'\n'}"; fi
         if (( root_workers )); then
             result="VULNERABLE"
             status="취약"

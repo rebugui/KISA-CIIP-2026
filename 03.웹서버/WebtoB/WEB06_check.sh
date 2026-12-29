@@ -15,15 +15,17 @@ source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 source "$SCRIPT_DIR/lib/webtob_input.sh" || exit 1
 
 inspect_evidence() (
+    local details=""
     local file snapshot rows counts total=0 enabled=0 partial=0 n y
     snapshot=$(mktemp -d) || return 1
     trap "$(printf 'rm -rf -- %q' "$snapshot")" EXIT
     for file in "$@"; do
-        case "$file" in *.[Jj][Ss][Oo][Nn]|*.[Yy][Aa][Mm][Ll]|*.[Yy][Mm][Ll]) partial=$((partial+1)); continue ;; esac
+        case "$file" in *.[Jj][Ss][Oo][Nn]|*.[Yy][Aa][Mm][Ll]|*.[Yy][Mm][Ll])
+            partial=$((partial+1)); webtob_input_note "$file" "http.m 형식 아님"; continue ;;
+        esac
         rows="$snapshot/rows"
         if webtob_snapshot "$file" "$snapshot/config" &&
-            LC_ALL=C awk -v keys=UPPERDIRRESTRICT -v section_filter=NODE \
-                -f "$SCRIPT_DIR/lib/webtob_text.awk" "$snapshot/config" > "$rows" &&
+            webtob_text UPPERDIRRESTRICT NODE "$snapshot/config" > "$rows" &&
             counts=$(awk -F '\t' '
                 $3=="@" { nodes++ }
                 $3=="UPPERDIRRESTRICT" {
@@ -35,11 +37,13 @@ inspect_evidence() (
             ' "$rows"); then
             read -r n y <<< "$counts"
             total=$((total+n)); enabled=$((enabled+y))
+            webtob_input_note "$file" "NODE ${n}개, UpperDirRestrict=Y ${y}개"
         else
             partial=$((partial+1))
+            webtob_input_note "$file" ""
         fi
     done
-    printf '%d %d %d\n' "$total" "$enabled" "$partial"
+    printf '%d %d %d%s\n' "$total" "$enabled" "$partial" "$details"
 )
 
 ITEM_ID="WEB-06"
@@ -71,6 +75,7 @@ if [[ $# -gt 0 ]] && scan="$(inspect_evidence "$@" 2>/dev/null)"; then
         summary="UpperDirRestrict=Y를 전체 범위에서 확인하지 못했습니다. 적용 버전과 URL Rewrite 등 대체 제한 정책을 확인하세요."
     fi
 fi
+webtob_append_details "${scan:-}"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

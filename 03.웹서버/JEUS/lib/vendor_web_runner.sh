@@ -1,5 +1,6 @@
 # Sourced by the platform runner, which supplies SCRIPT_DIR, platform and items.
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+ciip_require_batch_tools || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 workspace=$(mktemp -d) || exit 1
@@ -9,8 +10,8 @@ batch_json() {
     shift 2
     [[ -f "$input" && -r "$input" ]] || return 1
     LC_ALL=C iconv -f UTF-8 -t UTF-8 < "$input" | wc -c >/dev/null || return 1
-    LC_ALL=C CIIP_ARGV_DIR="$workspace" CIIP_ITEM_IDS="$*" \
-        awk -v operation="$operation" -f "$SCRIPT_DIR/lib/batch_json.awk" < "$input"
+    LC_ALL=C CIIP_ARGV_DIR="$workspace" CIIP_ITEM_IDS="$*" CIIP_JSON_OPERATION="$operation" \
+        awk -f "$SCRIPT_DIR/lib/batch_json.awk" < "$input"
 }
 
 if [[ -n "${CIIP_RUN_ALL_ARGUMENTS:-}" ]] &&

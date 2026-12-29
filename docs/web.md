@@ -38,7 +38,11 @@ WebtoB의 `WEB-11`은 적용 중인 설정과 함께 `--install-root`로 대상 
 
 WebtoB의 `WEB-12`와 `WEB-17`도 JSON·YAML 설정 사본을 받습니다. `WEB-17`의 `CIIP_WEBTOB_APPROVED_ALIASES`에는 별칭 이름, URL 경로, 실제 경로를 탭으로 구분해 한 줄에 하나씩 지정합니다.
 
-WebtoB의 `WEB-20`은 TLS 리스너의 JSON·YAML 설정 사본을 플랫폼 내부 awk로 읽습니다. 인증서를 확인할 때 OpenSSL을 사용하며, 핸드셰이크를 검증할 수 없으면 수동진단으로 기록합니다. TLS가 활성화된 구성의 양호 판정에는 설정 포트와 일치하는 루프백 핸드셰이크 증적을 제공해야 합니다. 설정에 가상 호스트 이름이나 별칭이 있으면 선언된 이름별로 해당 포트의 핸드셰이크를 확인합니다.
+WebtoB 5는 `CIIP_WEBTOB_CONFIG`와 인수를 모두 생략하면 `WEBTOBDIR/config/http.m`을 읽습니다. JEUS는 `CIIP_JEUS_SECURITY_DIR`을 생략하면 `JEUS_HOME`에 도메인이 하나일 때만 그 도메인의 `security/SYSTEM_DOMAIN`을 사용합니다. 도메인이 여러 개면 직접 지정합니다.
+
+WebtoB 5의 `WEB-16`, `WEB-20`, `WEB-21`, `WEB-22`는 `http.m`의 모든 `*NODE`와 `*VHOST`를 확인합니다. 설정을 모두 확인했으면 응답 자료 없이도 양호 또는 취약으로 판정합니다. 응답 자료를 함께 제출했을 때 응답에 노출이 있으면 취약이고, 응답과 설정이 다르면 수동진단입니다. `WEB-08`은 `LimitRequestBody=0`처럼 제한 없음을 명시한 설정을 취약으로 판정합니다.
+
+WebtoB의 `WEB-20`은 TLS 리스너의 JSON·YAML 설정 사본을 플랫폼 내부 awk로 읽습니다. 인증서를 확인할 때 OpenSSL을 사용하며, 핸드셰이크를 검증할 수 없으면 수동진단으로 기록합니다. 모든 리스너가 TLS이고 인증서와 키가 지정돼 있으면 연결을 확인하지 않아도 양호입니다. 평문 리스너가 함께 있으면 모든 평문 호스트의 HTTPS 전환을 확인해야 양호입니다. 루프백 주소에서만 받는 평문 리스너는 앞단의 TLS를 확인하도록 수동진단으로 기록합니다. 핸드셰이크 정보를 지정하면 설정 포트와 일치하는 연결도 확인합니다. 설정에 가상 호스트 이름이나 별칭이 있으면 선언된 이름별로 해당 포트의 핸드셰이크를 확인합니다.
 
 WebtoB의 `WEB-06`은 WebtoB 5 `http.m` 사본을 사용합니다. KISA의 WebtoB 예시에는 `N`이 적혀 있지만 TmaxSoft의 WebtoB 5 문서는 `UpperDirRestrict=Y`를 제한 활성화 값으로 정의합니다. `N`, 미설정, 기타 버전은 URL Rewrite 등 실제 적용 정책을 확인하도록 수동 보고합니다.
 

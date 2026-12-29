@@ -200,6 +200,9 @@ inspect_listener_policy() (
             }
             if (!total) { print "MANUAL", 0; return }
             print ((scope != "ipv6" && ("4:" in networks)) || (scope != "ipv4" && ("6:" in networks)) ? "VULNERABLE" : (("4:" in networks) || ("6:" in networks) ? "MANUAL" : "GOOD")), total
+            if (external_count) {
+                for (i=1; i<=external_count; i++) print "- LSNR_INVITED_IP_FILE 주소: " external_lines[i]
+            } else print "- LSNR_INVITED_IP=" invited
         }
     ' "${copies[@]}"
 )

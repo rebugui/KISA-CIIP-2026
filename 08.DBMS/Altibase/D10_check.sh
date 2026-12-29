@@ -170,6 +170,7 @@ inspect_listener_policy() (
             key=family_prefix(addr, prefix)
             if (key == "") return 0
             net[++total]=key
+            rules[total]=line
             action[total]=operation
             return 1
         }
@@ -217,6 +218,7 @@ inspect_listener_policy() (
             ordered = verdict(0)
             prioritized = verdict(1)
             print (order == "first-match" ? ordered : (order == "permit-priority" ? prioritized : (ordered == prioritized ? ordered : "MANUAL"))), total+0, (lengths["4:"] == "" ? "-" : lengths["4:"]), (lengths["6:"] == "" ? "-" : lengths["6:"])
+            for (i=1; i<=total; i++) print "- ACCESS_LIST=" rules[i]
         }
     ' "${copies[@]}"
 )
@@ -239,6 +241,7 @@ diagnose_dbms_access_policy() {
         scan="$(inspect_listener_policy "${CIIP_D10_ADDRESS_FAMILY:-}" "$@" 2>/dev/null)"; then
         read -r result count permit4 permit6 <<< "$scan"
         evidence="- 확인한 IP 규칙: ${count}개"
+        if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
         case "$result" in
             GOOD)
                 status="양호"

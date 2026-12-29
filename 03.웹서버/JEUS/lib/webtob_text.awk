@@ -28,7 +28,13 @@ function token(value, quoted,   upper) {
     if (quoted || !section || value !~ /^[A-Za-z0-9_.-]+$/) invalid()
     pending=value
 }
-BEGIN { OFS="\t"; n=split(keys,items,","); for (i=1;i<=n;i++) wanted[items[i]]=1 }
+BEGIN {
+    if (keys=="") {
+        keys=ENVIRON["CIIP_WEBTOB_KEYS"]
+        section_filter=ENVIRON["CIIP_WEBTOB_SECTION"]
+    }
+    OFS="\t"; n=split(keys,items,","); for (i=1;i<=n;i++) wanted[items[i]]=1
+}
 {
     line=$0
     if (NR==1) sub(/^\357\273\277/,"",line)

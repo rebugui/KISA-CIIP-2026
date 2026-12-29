@@ -1,6 +1,7 @@
 #!/bin/bash
 # Altibase 점검에서만 쓰는 증적 수집, 입력 및 재평가.
 source "$SCRIPT_DIR/lib/results.sh" || return 1
+source "$SCRIPT_DIR/lib/inventory_display.sh" || return 1
 unset CIIP_SKIP_PREVIEW CIIP_INPUT_ENDED
 CIIP_INPUT_ENDED=0
 
@@ -64,7 +65,8 @@ altibase_scope_marker() {
 }
 
 altibase_extract_scoped() {
-    LC_ALL=C awk -v marker="$(altibase_scope_marker)" '
+    CIIP_MARKER="$(altibase_scope_marker)" LC_ALL=C awk '
+        BEGIN { marker=ENVIRON["CIIP_MARKER"] }
         { sub(/\r$/, ""); line=$0; sub(/^[[:blank:]]+/, "", line); sub(/[[:blank:]]+$/, "", line) }
         {
             # iSQL exports can carry a UTF-8 BOM. Inspect every marker even after file concatenation.
@@ -262,8 +264,8 @@ altibase_collect() {
 # 구간이 모두 한 번씩 순서대로 나타날 때에만 항목별로 표시한다.
 altibase_split_session() {
     local directory="$1" sequence="$2" sql="$3" output="$4"
-    LC_ALL=C awk -v ids="$sequence" -v dir="$directory" '
-        BEGIN { n=split(ids, id, " ") }
+    CIIP_IDS="$sequence" CIIP_DIR="$directory" LC_ALL=C awk '
+        BEGIN { dir=ENVIRON["CIIP_DIR"]; n=split(ENVIRON["CIIP_IDS"], id, " ") }
         FNR==1 {
             if (NR!=1 && (active || done!=n)) exit 1
             active=done=0
@@ -333,7 +335,8 @@ altibase_auto_catalog() (
             env ISQL_CONNECTION=TCP "$client" -s 127.0.0.1 -port "$port" -silent /nolog \
             3< <(printf 'CONNECT %s/"%s";\n' "$user" "$password"; cat "$1") 2>/dev/null |
             ( ulimit -f 16384 || exit 1
-              LC_ALL=C awk -v login="$user" '
+              CIIP_LOGIN="$user" LC_ALL=C awk '
+                BEGIN { login=ENVIRON["CIIP_LOGIN"] }
                 match(toupper($0), "(^|[[:space:]>])CONNECT[[:blank:]]+" toupper(login) "/") {
                     prefix=substr($0,1,RSTART+RLENGTH-1)
                     tail=substr($0,RSTART+RLENGTH)
@@ -399,7 +402,8 @@ altibase_auto_catalog() (
     done
     altibase_private_query "$sql" "$output" || return 0
     # Keep separately delimited query results when the account lacks one catalog grant.
-    awk -v target="$(altibase_scope_marker)" '
+    CIIP_MARKER="$(altibase_scope_marker)" awk '
+        BEGIN { target=ENVIRON["CIIP_MARKER"] }
         { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
         /^CIIP:BEGIN:/ { queries=1 }
         /\[ERR-/ && !queries { bad=1 }
@@ -407,7 +411,8 @@ altibase_auto_catalog() (
         END { if (bad || seen != 1) exit 1 }
     ' "$output" || return 0
     for (( i=0; i<${#ids[@]}; i++ )); do
-        if awk -v id="${ids[i]}" -v prefix="CIIP:${prefixes[i]}:" '
+        if CIIP_ID="${ids[i]}" CIIP_PREFIX="CIIP:${prefixes[i]}:" awk '
+            BEGIN { id=ENVIRON["CIIP_ID"]; prefix=ENVIRON["CIIP_PREFIX"] }
             { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
             $0 == "CIIP:BEGIN:" id { started++; active=1; next }
             $0 == "CIIP:END:" id { ended++; active=0; next }
@@ -513,6 +518,9 @@ altibase_prepare_record() {
                 count=$(LC_ALL=C awk '/^[[:blank:]]*CIIP:/ { n++ } END { print n+0 }' < "${!var}") || continue
                 altibase_record[5]+="${altibase_record[5]:+$'\n'}- $field 증적 표식: ${count}행"
             done
+            case "$ITEM_ID" in
+                D-02|D-06) altibase_record[5]+="${altibase_record[5]:+$'\n'}- 계정 자료 대조: 확인 불가" ;;
+            esac
         fi
         if [[ -f "$scratch/rejected-$ITEM_ID" || "${CIIP_ALTIBASE_SCOPE_REJECTED:-0}" == 1 ]]; then
             altibase_record[4]+=" 입력 파일의 대상·포트 또는 조회 오류를 확인하고 증적을 다시 수집하세요."
@@ -533,9 +541,12 @@ altibase_prepare_record() {
 
 altibase_inventory_counts() {
     local anchor="$1" evidence_id="$2" field="$3" allow_empty="$4" policy_available="$5" policy_input="$6" evidence_file="$7"
-    CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
-            -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
+    CIIP_DBMS_REQUIRED_ANCHORS="$anchor" CIIP_PREFIX="CIIP:${evidence_id}:" CIIP_FIELD="$field" \
+        CIIP_ALLOW_EMPTY="$allow_empty" CIIP_HAS_POLICY="$policy_available" awk '
             BEGIN {
+                prefix=ENVIRON["CIIP_PREFIX"]; field=ENVIRON["CIIP_FIELD"]
+                allow_empty=ENVIRON["CIIP_ALLOW_EMPTY"]+0; policy_available=ENVIRON["CIIP_HAS_POLICY"]+0
+                bom="\357\273\277"
                 anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"]
                 needs_approval=(prefix ~ /^CIIP:(D11|D17|D20):/)
                 # Accounts the guide itself excludes from these reviews.
@@ -583,6 +594,7 @@ altibase_inventory_counts() {
                 seen[key]=1
                 if ($0 in builtin) { exempted++; next }
                 observed++
+                if (prefix=="CIIP:D21:") direct[observed]=$0
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
                     if (policy_available && !(key in approved)) excess++
@@ -590,6 +602,7 @@ altibase_inventory_counts() {
                     next
                 } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
                     excess++
+                    missing[excess]=$0
                 }
                 next
             }
@@ -602,6 +615,17 @@ altibase_inventory_counts() {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
                 print observed+0, excess+0, public_grants+0
+                if (prefix=="CIIP:D21:") {
+                    for (i=1; i<=observed; i++)
+                        print "- 직접 부여 대상: " direct[i] (policy_available ? "" : " (승인 미확인)")
+                    exit
+                }
+                label=(field=="GRANT" ? "권한 부여" : "계정")
+                if (prefix=="CIIP:D11:") label="시스템 테이블 접근 주체"
+                if (prefix=="CIIP:D17:") label="감사 저장소 접근 주체"
+                if (prefix=="CIIP:D20:") label="객체 소유자"
+                for (i=1; i<=excess; i++) if (i in missing)
+                    print "- 승인 목록에 없는 " label ": " missing[i]
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file"
 }

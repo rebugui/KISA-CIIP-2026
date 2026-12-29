@@ -50,7 +50,8 @@ diagnose_dbms_password_baseline() {
 
     if [[ "$max_days" =~ ^[1-9][0-9]{0,5}$ && -f "$snapshot" && -r "$snapshot" &&
           -f "$functions" && -r "$functions" ]]; then
-        if counts="$(awk -F ':' -v max_days="$max_days" -v bom=$'\xef\xbb\xbf' '
+        if counts="$(CIIP_DAYS="$max_days" awk -F ':' '
+            BEGIN { max_days=ENVIRON["CIIP_DAYS"]; bom="\357\273\277" }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, "") }
@@ -106,6 +107,7 @@ diagnose_dbms_password_baseline() {
         fi
     fi
 
+    inventory_display "$snapshot" D03 "계정" "$max_days"
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \

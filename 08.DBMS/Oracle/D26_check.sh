@@ -97,13 +97,15 @@ diagnose() {
     if [[ -f "$baseline" && -r "$baseline" ]] &&
        output="$(run_oracle_sql query_audit_policy_inventory || run_oracle_sql query_audit_policy_inventory_121)"; then
         dbms_submission "$baseline"
-        if counts="$(awk -v prefix="CIIP:D26:" -v bom=$'\xef\xbb\xbf' '
+        if counts="$(CIIP_BOM=$'\xef\xbb\xbf' awk '
+            BEGIN { prefix="CIIP:D26:"; bom=ENVIRON["CIIP_BOM"] }
             FILENAME == ARGV[1] {
                 if (FNR == 1 && index($0, bom) == 1) $0=substr($0, length(bom)+1)
                 sub(/\r$/, "")
                 if ($0 !~ /^[[:alnum:]_$# ]+\|[[:alnum:]_$# ]+\|(YES|NO)\|(YES|NO)$/ ||
                     $0 ~ /\|NO\|NO$/ || $0 in needed) invalid=1
                 needed[$0]=1
+                ordered[++n]=$0
                 next
             }
             index($0, prefix) == 1 {
@@ -130,13 +132,14 @@ diagnose() {
             }
             END {
                 if (invalid || count != 1 || mode_count != 1 || observed+0 != expected) exit 1
-                for (rule in needed) {
+                for (i=1; i<=n; i++) {
+                    rule=ordered[i]
                     required++
                     split(rule, fields, "[|]")
                     key=fields[1] SUBSEP fields[2]
                     if ((fields[3] == "YES" && !(key in success)) ||
                         (fields[4] == "YES" && !(key in failure))) {
-                        missing++
+                        missing_rules[++missing]=rule
                         if (key in narrow) review++
                     }
                 }
@@ -144,11 +147,13 @@ diagnose() {
                 # Mixed mode (MODE 0) may satisfy a rule through traditional auditing.
                 if (missing && (mode != 1 || review == missing)) exit 1
                 print required, missing+0
+                for (i=1; i<=missing; i++) print "- 불일치 감사 규칙: " missing_rules[i]
             }
         ' /dev/fd/3 /dev/fd/4 3< "$baseline" 4<<< "$output")"; then
             read -r required missing <<< "$counts"
             evidence="- 기관 필수 통합 감사 규칙: ${required}개"$'\n'"- 일치하지 않는 규칙: ${missing}개"
             if (( missing )); then
+                evidence+=$'\n'"${counts#*$'\n'}"
                 result="VULNERABLE" status="취약"
                 summary="기관이 지정한 통합 감사 규칙 일부가 전체 사용자에게 적용되지 않습니다."
             else

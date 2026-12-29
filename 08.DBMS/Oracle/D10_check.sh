@@ -49,17 +49,33 @@ diagnose() {
             {
                 line=tolower($0)
                 total++
+                rest=$0
+                before=found
+                while (match(tolower(rest), /\(host=[^()]+\)\(port=[0-9]+\)|\(protocol=ipc\)/)) {
+                    part=substr(rest,RSTART,RLENGTH)
+                    addresses[++found]=(tolower(part)=="(protocol=ipc)" ? "IPC" : part)
+                    rest=substr(rest,RSTART+RLENGTH)
+                }
+                if (before==found) unknown++
                 if (line ~ /^[[:space:]]*\(description=\(address=\(protocol=ipc\)\(key=[^()]+\)\)\)[[:space:]]*$/ ||
                     line ~ /^[[:space:]]*\(description=\(address=\(protocol=tcps?\)\(host=(127[.]0[.]0[.]1|::1)\)\(port=[0-9]+\)\)\)[[:space:]]*$/) local_count++
             }
             END {
                 if (sections != 1 || closed != 1 || !total) exit 1
-                print total, local_count+0
+                print total, local_count+0, found+0, unknown+0
+                for (i=1; i<=found; i++) print addresses[i]
             }
         ' <<< "$output")"; then
-            local total local_count
-            read -r total local_count <<< "$endpoints"
-            evidence="- 리스너: ${listener}"$'\n'"- 접속 주소: ${total}개"$'\n'"- 루프백 또는 IPC 주소: ${local_count}개"
+            local total local_count found unknown address display
+            read -r total local_count found unknown <<< "$endpoints"
+            evidence="- 리스너: ${listener}"$'\n'"- 접속 주소: ${found}개"$'\n'"- 판정 대상: ${total}행 (루프백 또는 IPC로 확인: ${local_count}행)"
+            if (( unknown )); then
+                evidence+=$'\n'"- 주소 형식 확인 필요: ${unknown}행"
+            fi
+            while (( found )) && IFS= read -r address; do
+                ciip_display_name display "$address"
+                evidence+=$'\n'"- 리스너 주소: $display"
+            done <<< "${endpoints#*$'\n'}"
             if (( total == local_count )); then
                 result="GOOD" status="양호"
                 summary="지정한 Oracle 리스너가 루프백 또는 로컬 IPC에서만 접속을 수신합니다."

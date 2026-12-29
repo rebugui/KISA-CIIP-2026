@@ -34,7 +34,8 @@ GUIDELINE_REMEDIATION="주요 파일 및 로그 파일에 대한 권한을 관�
 oracle_require_local_host
 
 diagnose() {
-    local -a checked_paths=()
+    local -a checked_paths=() path_state=()
+    local path_details=""
     local listener="${CIIP_ORACLE_LISTENER:-LISTENER}"
     local output config log alias oracle_owner="" binary setting="UNKNOWN"
     local start_date start_epoch="" config_epoch="" config_age="시작 시각 비교 불가"
@@ -44,9 +45,9 @@ diagnose() {
 
     if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
        output="$(oracle_listener_status "$listener" 2>/dev/null)"; then
-        alias="$(sed -nE 's/^Alias[[:blank:]]+([^[:space:]]+)[[:space:]]*$/\1/p' <<< "$output")"
-        config="$(sed -nE 's/^Listener Parameter File[[:blank:]]+(\/.*)$/\1/p' <<< "$output")"
-        log="$(sed -nE 's/^Listener Log File[[:blank:]]+(\/.*)$/\1/p' <<< "$output")"
+        alias="$(sed -n 's/^Alias[[:blank:]][[:blank:]]*\([^[:space:]][^[:space:]]*\)[[:space:]]*$/\1/p' <<< "$output")"
+        config="$(sed -n 's/^Listener Parameter File[[:blank:]][[:blank:]]*\(\/.*\)$/\1/p' <<< "$output")"
+        log="$(sed -n 's/^Listener Log File[[:blank:]][[:blank:]]*\(\/.*\)$/\1/p' <<< "$output")"
         alias="$(printf '%s' "$alias" | tr '[:lower:]' '[:upper:]')"
         if [[ "$alias" == "$(printf '%s' "$listener" | tr '[:lower:]' '[:upper:]')" &&
               "$config" == /* && ! "$config" =~ [[:cntrl:]] && -f "$config" && -r "$config" ]]; then
@@ -59,10 +60,11 @@ diagnose() {
             if [[ "$log" == /* && -f "$log" ]]; then
                 check_path "$log"
             else
+                oracle_unverified_path "리스너 로그 파일" "$log"
                 uncertain=$((uncertain + 1))
             fi
-            setting="$(ciip_exec_with_display "" " < $(command_quote "$config")" LC_ALL=C awk -v name="$listener" '
-                BEGIN { key="ADMIN_RESTRICTIONS_" toupper(name) }
+            setting="$(ciip_exec_with_display "" " < $(command_quote "$config")" LC_ALL=C CIIP_LISTENER="$listener" awk '
+                BEGIN { key="ADMIN_RESTRICTIONS_" toupper(ENVIRON["CIIP_LISTENER"]) }
                 {
                     sub(/#.*/, "")
                     line=toupper($0)
@@ -85,7 +87,7 @@ diagnose() {
                     else print "OFF"
                 }
             ' < "$config")" || setting="UNKNOWN"
-            start_date="$(sed -nE 's/^Start Date[[:blank:]]+([0-9]{2}-[A-Z]{3}-[0-9]{4} [0-9]{2}:[0-9]{2}:[0-9]{2})[[:blank:]]*$/\1/p' <<< "$output")"
+            start_date="$(sed -n 's/^Start Date[[:blank:]][[:blank:]]*\([0-9]\{2\}-[A-Z]\{3\}-[0-9]\{4\} [0-9]\{2\}:[0-9]\{2\}:[0-9]\{2\}\)[[:blank:]]*$/\1/p' <<< "$output")"
             if [[ -n "$start_date" ]]; then
                 start_epoch="$(command_exec LC_ALL=C date -d "$start_date" +%s 2>/dev/null ||
                                command_exec LC_ALL=C date -j -f '%d-%b-%Y %H:%M:%S' "$start_date" +%s 2>/dev/null)" || start_epoch=""
@@ -110,8 +112,12 @@ diagnose() {
             else
                 summary="리스너 관리 변경 제한과 설정·로그·trace 경로의 실제 수정 권한을 함께 확인하세요."
             fi
+        else
+            oracle_unverified_path "리스너 설정 파일" "$config"
+            oracle_unverified_path "리스너 로그 파일" "$log"
         fi
     fi
+    evidence+="$path_details"
     if ! command -v lsnrctl >/dev/null 2>&1; then evidence+=$'\n- lsnrctl: 명령 없음'; fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

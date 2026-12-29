@@ -73,10 +73,10 @@ ciip_web_filter() {
 ciip_web_process_filter() {
     local product="$1" mode="$2" pattern="$3"
     if [[ "$mode" != instance || "$product" == Tomcat ]]; then
-        ciip_web_filter awk -v mode="$mode" -v pattern="$pattern" 'length($0) {seen=1} match($0,pattern) {print substr($0,RSTART,RLENGTH)} END {if (mode=="state" && !seen) exit 1}'
+        ciip_web_filter awk 'length($0) {seen=1} match($0,pattern) {print substr($0,RSTART,RLENGTH)} END {if (mode=="state" && !seen) exit 1}' "mode=$mode" "pattern=$pattern" -
         return
     fi
-    ciip_web_filter awk -v product="$product" -v pattern="$pattern" '
+    ciip_web_filter awk '
         product=="Apache" {
             if ($1 !~ /(^|\/)(httpd|apache2)([.](prefork|worker|event))?:?$/) {
                 if (match($0,pattern)) print substr($0,RSTART,RLENGTH)
@@ -96,7 +96,7 @@ ciip_web_process_filter() {
             for(i=5;i<=NF;i++) if ($i ~ /^-[pc]/ || $(i-1)=="-c" || $(i-1)=="-p") printf " %s",$i
             print ""
         }
-    '
+    ' "product=$product" "pattern=$pattern" -
 }
 
 ciip_web_ps() {
@@ -194,7 +194,7 @@ ciip_web_proc_scan() {
         [[ -r "$entry" ]] || continue
         line="$(LC_ALL=C tr '\0' ' ' < "$entry" 2>/dev/null)" || continue
         printf '%s\n' "$line"
-    done | LC_ALL=C awk -v pattern="$1" "$2"
+    done | LC_ALL=C awk "$2" "pattern=$1" -
 }
 
 ciip_web_proc_state() {
@@ -205,7 +205,7 @@ ciip_web_proc_state() {
     if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
         command_quote "$1" pattern_arg
         command_quote "$filter" filter_arg
-        shown="for entry in /proc/[0-9]*/cmdline; do [[ -r \"\$entry\" ]] || continue; line=\"\$(LC_ALL=C tr '\0' ' ' < \"\$entry\" 2>/dev/null)\" || continue; printf '%s\n' \"\$line\"; done | LC_ALL=C awk -v pattern=$pattern_arg $filter_arg"
+        shown="for entry in /proc/[0-9]*/cmdline; do [[ -r \"\$entry\" ]] || continue; line=\"\$(LC_ALL=C tr '\0' ' ' < \"\$entry\" 2>/dev/null)\" || continue; printf '%s\n' \"\$line\"; done | LC_ALL=C awk $filter_arg pattern=$pattern_arg -"
     fi
     ciip_web_output "$shown" ciip_web_proc_scan "$1" "$filter"
 }

@@ -42,7 +42,8 @@ diagnose_dbms_account_sharing() {
     local summary="동일한 DB의 전체 계정 조회 및 실제 사용 구분 증적을 지정하세요."
 
     if [[ -f "$catalog" && -r "$catalog" && -f "$usage" && -r "$usage" ]]; then
-        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -F '\t' -v bom=$'\xef\xbb\xbf' '
+        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -F '\t' '
+            BEGIN { bom="\357\273\277" }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, "") }
@@ -63,6 +64,7 @@ diagnose_dbms_account_sharing() {
                     if ($0 ~ /[[:cntrl:]]/ || key in accounts) invalid=1
                     accounts[key]=1
                     total++
+                    names[total]=$0
                 } else {
                     invalid=1
                 }
@@ -75,7 +77,7 @@ diagnose_dbms_account_sharing() {
                     invalid=1
                     next
                 }
-                classified[key]=1
+                classified[key]=$2
                 if ($2 != "UNKNOWN") reviewed++
                 if ($2 == "SHARED") shared++
             }
@@ -86,10 +88,17 @@ diagnose_dbms_account_sharing() {
                     if (!(("account:" required[i]) in accounts)) exit 1
                 }
                 print total, reviewed+0, shared+0
+                for (i=1; i<=total; i++) {
+                    type=classified["account:" names[i]]
+                    if (type=="SHARED") print "- 공유 계정: " names[i]
+                    else if (type=="UNKNOWN") print "- 사용 구분 확인 필요: " names[i]
+                    else if (type=="") print "- 사용 구분 미제출: " names[i]
+                }
             }
         ' /dev/fd/3 /dev/fd/4 3< "$catalog" 4< "$usage")"; then
             read -r total reviewed shared <<< "$counts"
             printf -v evidence -- '- 전체 계정: %s개\n- 사용 확인: %s개\n- 공유 계정: %s개' "$total" "$reviewed" "$shared"
+            if [[ "$counts" == *$'\n'* ]]; then evidence+=$'\n'"${counts#*$'\n'}"; fi
             if (( shared )); then
                 result="VULNERABLE"
                 status="취약"
@@ -106,6 +115,7 @@ diagnose_dbms_account_sharing() {
         fi
     fi
 
+    if [[ -z "${total:-}" ]]; then inventory_display "$catalog" D02 "계정 (사용 구분 미확인)"; fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

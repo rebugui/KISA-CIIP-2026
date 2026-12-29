@@ -56,6 +56,9 @@ diagnose() {
        [[ "$state" =~ ^CIIP:D18:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         evidence="- public 직접 부여 사용자 개체·열: ${BASH_REMATCH[1]}건"$'\n'"- public 직접 부여 스키마: ${BASH_REMATCH[2]}건"
         evidence+=$'\n'"- public 직접 부여 데이터베이스(CONNECT 제외): ${BASH_REMATCH[3]}건"
+        local display
+        ciip_display_name display "$database"
+        evidence+=$'\n'"- 대상 DB: $display"
         summary="선택한 데이터베이스의 public 권한을 기관 승인 목록과 대조하세요. 다른 데이터베이스는 CIIP_MSSQL_DATABASE 또는 첫 번째 인수로 지정해 조회하세요."
     fi
 

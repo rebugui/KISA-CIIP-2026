@@ -30,6 +30,7 @@ diagnose_dbms_access_policy() {
         scan="$(inspect_listener_policy "${CIIP_D10_ADDRESS_FAMILY:-}" "$@" 2>/dev/null)"; then
         read -r result count <<< "$scan"
         evidence="- 확인한 IP 규칙: ${count}개"
+        if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
         case "$result" in
             GOOD)
                 status="양호"

@@ -25,6 +25,10 @@ GUIDELINE_REMEDIATION="웹 서버의 경로를 별도의 경로로 변경 및 �
 
 # 적용 중인 http.m 또는 JSON·YAML과 설치 루트(--install-root PATH)를 지정합니다.
 # 승인된 운영 DocumentRoot를 --approved-root PATH로 반복 지정합니다.
+if [[ $# == 0 && -n "${CIIP_WEBTOB_CONFIG:-}" ]]; then
+    set -- "$CIIP_WEBTOB_CONFIG"
+fi
+
 result="MANUAL"
 status="수동진단"
 summary="현재 서비스 설정, 설치 루트, 승인된 문서 루트 경로를 확인하세요."
@@ -42,6 +46,7 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     evidence+=$'\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     summary+=" http.m은 내장 판독기를 사용합니다. JSON·YAML의 구조나 판독 도구를 확인할 수 없으면 적용된 설정 사본을 직접 대조하세요."
 fi
+webtob_append_details "$scan"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

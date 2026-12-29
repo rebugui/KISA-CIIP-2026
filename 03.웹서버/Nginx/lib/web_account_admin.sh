@@ -71,7 +71,7 @@ web_account_admin_state() {
     for candidate in /etc/sudoers /usr/local/etc/sudoers; do
         [[ ! -e "$candidate" ]] || { file="$candidate"; break; }
     done
-    names="$(command_exec awk -F: -v uid="$uid" '$3 == uid { print $1 }' "$passwd")" && [[ -n "$names" ]] || return 2
+    names="$(command_exec awk -F: '$3 == uid { print $1 }' "uid=$uid" "$passwd")" && [[ -n "$names" ]] || return 2
     if [[ -e "$nss" ]]; then
         [[ -r "$nss" ]] || return 2
         command_exec awk '{ sub(/#.*/, "") } /^[ \t]*sudoers[ \t]*:/ { sub(/^[^:]*:/, ""); for (i=1; i<=NF; i++) if ($i != "files") exit 1 }' "$nss" || return 2
@@ -82,7 +82,8 @@ web_account_admin_state() {
         command_exec awk '$1 == "Plugin" && !(NF == 3 && $2 ~ /^sudoers_(policy|io|audit)$/ && $3 ~ /(^|\/)sudoers\.so$/) { exit 1 }' "$conf" || return 2
     fi
     for name in $names; do
-        pairs="$(command_exec awk -F: -v name="$name" '
+        pairs="$(command_exec CIIP_WEB_NAME="$name" awk -F: '
+            BEGIN { name=ENVIRON["CIIP_WEB_NAME"] }
             FILENAME == ARGV[1] { if ($1 == name) primary[$4]=1; next }
             {
                 member = ($3 in primary); n = split($4, list, ",")

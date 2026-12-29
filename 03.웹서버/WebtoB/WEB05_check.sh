@@ -35,7 +35,7 @@ evidence="- CGI 설정: 확인 불가"
 command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(webtob_handler CGI "${CIIP_WEBTOB_CGI_SCOPE:-}" "$@" 2>/dev/null)"; then
     read -r result checked active candidates incomplete <<< "$scan"
-    printf -v evidence -- '- 확인한 설정: %s개\n- 처리 서버 연결: %s개\n- 관련 선언: %s개\n- 확인 필요: %s개' \
+    printf -v evidence -- '- 확인한 설정 파일: %s개\n- 처리 서버 연결이 있는 설정 파일: %s개\n- 관련 선언이 있는 설정 파일: %s개\n- 확인 필요: %s개' \
         "$checked" "$active" "$candidates" "$incomplete"
     case "${CIIP_WEBTOB_CGI_SCOPE:-}" in
         RESTRICTED|UNRESTRICTED) evidence+=$'\n'"- CGI 범위 담당자 입력: ${CIIP_WEBTOB_CGI_SCOPE}" ;;
@@ -49,6 +49,7 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     evidence+=$'\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     summary+=" 적용된 설정 사본과 점검 범위를 대조하세요."
 fi
+webtob_append_details "$scan"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

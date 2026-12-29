@@ -58,7 +58,8 @@ diagnose_dbms_public_grants() {
     local summary="대상 DB의 전체 카탈로그에서 public_grant_inventory.sql을 읽기 전용으로 실행하고 증적을 지정하세요."
 
     if [[ -f "$snapshot" && -r "$snapshot" ]]; then
-        if counts="$(awk -F ':' -v allow_admin_count="$allow_admin_count" -v bom=$'\xef\xbb\xbf' '
+        if counts="$(CIIP_ALLOW="$allow_admin_count" CIIP_BOM=$'\xef\xbb\xbf' awk -F ':' '
+            BEGIN { allow_admin_count=ENVIRON["CIIP_ALLOW"]; bom=ENVIRON["CIIP_BOM"] }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, ""); sub(/^[[:blank:]]+/, ""); sub(/[[:blank:]]+$/, "") }

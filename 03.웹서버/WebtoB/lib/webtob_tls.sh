@@ -27,6 +27,7 @@ webtob_tls_handshake() (
 )
 
 webtob_tls_inspect() (
+    local details=""
     umask 077
     local dir path format host port ca="" loopback=127.0.0.1 verified=0 enabled=0 disabled=0 unknown=0
     local check="$SCRIPT_DIR/lib/webtob_tls.awk" keys=SSLFLAG,SSLNAME,PORT,LISTEN,HOSTNAME,HOSTALIAS,CERTIFICATEFILE,CERTIFICATEKEYFILE
@@ -49,27 +50,32 @@ webtob_tls_inspect() (
     case "$loopback" in
         ::1|0:0:0:0:0:0:0:1) loopback=::1 ;;
         127.*) [[ "$loopback" =~ ^127\.[0-9.]+$ ]] || return 1
-               printf '%s\t1\n' "$loopback" | LC_ALL=C awk -v mode=endpoints -f "$SCRIPT_DIR/lib/webtob_structure.awk" -f "$check" >/dev/null || return 1 ;;
+               printf '%s\t1\n' "$loopback" | LC_ALL=C awk -f "$SCRIPT_DIR/lib/webtob_structure.awk" -f "$check" mode=endpoints - >/dev/null || return 1 ;;
         *) return 1 ;;
     esac
     for path in "${paths[@]}"; do
-        if ! webtob_snapshot "$path" "$dir/config"; then echo unknown >> "$dir/listeners"; continue; fi
+        if ! webtob_snapshot "$path" "$dir/config"; then
+            echo unknown >> "$dir/listeners"; webtob_input_note "$path" ""; continue
+        fi
         format=$(webtob_format "$path" "$dir/config")
         case "$format" in
             text)
-                if ! LC_ALL=C awk -v keys="$keys" -f "$SCRIPT_DIR/lib/webtob_text.awk" "$dir/config" > "$dir/entries"; then
-                    echo unknown >> "$dir/listeners"; continue
+                if ! webtob_text "$keys" "" "$dir/config" > "$dir/entries"; then
+                    echo unknown >> "$dir/listeners"; webtob_input_note "$path" "설정 해석 불가"; continue
                 fi ;;
             json|yaml) cp -- "$dir/config" "$dir/entries" ;;
-            *) echo unknown >> "$dir/listeners"; continue ;;
+            *) echo unknown >> "$dir/listeners"; webtob_input_note "$path" "설정 형식 확인 불가"; continue ;;
         esac
-        if LC_ALL=C awk -v mode="$format" -v loopback="$loopback" -f "$SCRIPT_DIR/lib/webtob_structure.awk" -f "$check" "$dir/entries" > "$dir/one"; then
+        if LC_ALL=C CIIP_WEBTOB_LOOPBACK="$loopback" awk -f "$SCRIPT_DIR/lib/webtob_structure.awk" -f "$check" "mode=$format" "$dir/entries" > "$dir/one"; then
             cat "$dir/one" >> "$dir/listeners"
-        else echo unknown >> "$dir/listeners"; fi
+            webtob_input_note "$path" "TLS 설정 확인 대상"
+        else
+            echo unknown >> "$dir/listeners"; webtob_input_note "$path" "TLS 설정 해석 불가"
+        fi
     done
-    read -r enabled disabled unknown <<< "$(awk '$1=="tls" || $1=="unbound" {e++} $1=="plain"{d++} $1=="unknown"{u++} END{print e+0,d+0,u+0}' "$dir/listeners")"
+    read -r enabled disabled unknown <<< "$(awk '$1=="tls" || $1=="unbound" {e++} $1=="plain" || $1=="local"{d++} $1=="unknown"{u++} END{print e+0,d+0,u+0}' "$dir/listeners")"
     if [[ -s "$dir/requested" ]]; then
-        if LC_ALL=C awk -v mode=endpoints -f "$SCRIPT_DIR/lib/webtob_structure.awk" -f "$check" "$dir/requested" > "$dir/endpoints" &&
+        if LC_ALL=C awk -f "$SCRIPT_DIR/lib/webtob_structure.awk" -f "$check" mode=endpoints "$dir/requested" > "$dir/endpoints" &&
            LC_ALL=C awk -F '\t' '
                 FILENAME==ARGV[1] { if ($1=="tls") { if ($2=="*") { if (ports[$3]++) exit 1 } else need[$2,$3]++ } else if ($1=="unbound") exit 1; next }
                 { if (need[$1,$2]>0) need[$1,$2]--; else ports[$2]-- }
@@ -85,7 +91,17 @@ webtob_tls_inspect() (
     local uncovered
     uncovered=$(awk '$1=="tls"{t[$2]=1} $1=="plainhost"{p[$2]=1} END{if (!("*" in t)) for (h in p) if (!(h in t)) n++; print n+0}' "$dir/listeners")
     local verdict=MANUAL
-    if (( disabled && !enabled && !unknown && !verified )); then verdict=VULNERABLE
-    elif (( enabled && enabled==verified && !unknown && !uncovered )); then verdict=GOOD; fi
-    printf '%s %d %d %d %d\n' "$verdict" "$enabled" "$disabled" "$verified" "$unknown"
+    if (( disabled && !enabled && !unknown && !verified )); then
+        if grep -q '^plain$' "$dir/listeners"; then verdict=VULNERABLE; fi
+    elif (( enabled && !unknown && !uncovered )); then
+        # Every plain listener must send its requests to HTTPS, whether or not TLS was tested.
+        if (( !disabled )); then verdict=GOOD
+        elif (( ${#paths[@]} == 1 )); then
+            CIIP_WEBTOB_CONFIG="${paths[0]}"
+            webtob_host_setting redirect
+            [[ "$host_verdict" != GOOD ]] || verdict=GOOD
+            details+="$host_details"
+        fi
+    fi
+    printf '%s %d %d %d %d%s\n' "$verdict" "$enabled" "$disabled" "$verified" "$unknown" "$details"
 )

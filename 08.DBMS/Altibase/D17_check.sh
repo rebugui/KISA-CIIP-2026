@@ -84,6 +84,11 @@ diagnose_dbms_account_inventory() {
         fi
     fi
 
+    if [[ -z "${observed:-}" ]]; then
+        inventory_display "$evidence_file" "$evidence_id" "$label (승인 미확인)"
+    elif [[ "$counts" == *$'\n'* ]]; then
+        evidence+=$'\n'"${counts#*$'\n'}"
+    fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "$method" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -27,8 +27,9 @@ function hostname(s,   a,n,i) {
     return tolower(s)
 }
 function reset(    k) {
+    exposed=0
     for (k in ports) delete ports[k]; for (k in hosts) delete hosts[k]; for (k in binds) delete binds[k]
-    external=0
+    external=0; remote=1
 }
 function portval(s,listen,    a,p,h,splitat) {
     if (listen) {
@@ -37,11 +38,14 @@ function portval(s,listen,    a,p,h,splitat) {
         h=(a~/^\[.*\]$/ ? ip6(substr(a,2,length(a)-2)) : ip4(a))
         if (!validport(p) || h=="" || binds[h SUBSEP (p+0)]++) return 0
         if (h!=host_ip) external=1
+        if (h !~ /^127\./ && h!="0:0:0:0:0:0:0:1") exposed=1
+        remote=exposed
     } else { p=s; if (!validport(p) || (p+0 in ports)) return 0 }
     ports[p+0]=1; return 1
 }
 function emit(flag,    h,p,has_host) {
-    if (!flag) { print "plain"; return }
+    # A plain listener bound to this host only may sit behind a TLS front end.
+    if (!flag) { print (remote ? "plain" : "local"); return }
     if (external) { print "unbound"; return }
     for (h in hosts) { has_host=1; break }
     if (!has_host) hosts["*"]=1
@@ -112,7 +116,10 @@ function webtob_emit(    c,i,p,name,s) {
         if (name!~/[^[:space:]]/ || seenname[name]!=1 || !structured(p)) print "unknown"
     }
 }
-BEGIN { FS=OFS="\t"; pos=1; host_ip=hostname(loopback) }
+BEGIN {
+    if (loopback=="") loopback=ENVIRON["CIIP_WEBTOB_LOOPBACK"]
+    FS=OFS="\t"; pos=1; host_ip=hostname(loopback)
+}
 mode=="text" {
     key=$1 SUBSEP $2
     if ($1=="NODE" || $1=="VHOST" || $1=="SSL") {

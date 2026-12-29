@@ -3,7 +3,9 @@
 # Called only inside the web_xml_facts subshell. Keep each file and reason once for the report.
 web_xml_reject() {
     if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
-        local log="$CIIP_COMMAND_LOG.xml-error" entry="${file//[[:cntrl:]]/?}: $1"
+        local log="$CIIP_COMMAND_LOG.xml-error" entry
+        ciip_display_name entry "$file"
+        entry+=": $1"
         (umask 077
          [[ ! -L "$log" ]] || exit 0
          [[ -f "$log" ]] && LC_ALL=C grep -Fqx -- "$entry" "$log" && exit 0
@@ -77,14 +79,17 @@ web_xml_facts() (
 web_servlet_transfer_limits() {
     local facts_reader="$1" download="$3" file facts result
     shift 3
-    local all="" unknown=0
+    local all="" unknown=0 shown_file
     for file in "$@"; do
         if facts=$("$facts_reader" limits "$file") &&
            [[ "${facts%%$'\n'*}" == ROOT$'\t'web-app$'\t'* && "$facts" == *$'\nLIMIT\t'* ]]; then
-            all+="FILE"$'\t'"${file//[[:cntrl:]]/?}"$'\n'"$facts"$'\n'
+            shown_file=""
+            if [[ -n "${web_evidence_details:-}" ]]; then ciip_display_name shown_file "$file"; fi
+            all+="FILE"$'\t'"$shown_file"$'\n'"$facts"$'\n'
         else unknown=$((unknown+1)); fi
     done
-    LIMIT_DETAILS="${web_evidence_details:-}" LC_ALL=C awk -F '\t' -v partial="$unknown" -v download="$download" '
+    LIMIT_DETAILS="${web_evidence_details:-}" CIIP_PARTIAL="$unknown" CIIP_DOWNLOAD="$download" LC_ALL=C awk -F '\t' '
+        BEGIN { partial=ENVIRON["CIIP_PARTIAL"]; download=ENVIRON["CIIP_DOWNLOAD"] }
         $1=="FILE" { source=$2; servlet="" }
         # An optional LIMITINFO row names the servlet of the next LIMIT row.
         $1=="LIMITINFO" { servlet=$2; gsub(/[[:cntrl:]]/, "?", servlet) }

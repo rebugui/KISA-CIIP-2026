@@ -93,7 +93,7 @@ GUIDELINE_REMEDIATION="AuditTable 접근 권한을 관리자 계정으로 제한
 
 diagnose() (
     local approval="${CIIP_ORACLE_APPROVED_AUDIT_ACCOUNTS:-}" snapshot
-    if [[ -f "$approval" && -r "$approval" ]] && snapshot="$(mktemp)"; then
+    if snapshot="$(mktemp)"; then
         trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if run_oracle_sql query_audit_access_inventory > "$snapshot"; then
             diagnose_dbms_account_inventory "$snapshot" "$approval" ""

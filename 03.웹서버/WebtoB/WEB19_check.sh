@@ -34,7 +34,7 @@ evidence="- SSI 설정: 확인 불가"
 command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(webtob_handler SSI "" "$@" 2>/dev/null)"; then
     read -r result checked active candidates incomplete <<< "$scan"
-    printf -v evidence -- '- 확인한 설정: %s개\n- 처리 서버 연결: %s개\n- 관련 선언: %s개\n- 확인 필요: %s개' \
+    printf -v evidence -- '- 확인한 설정 파일: %s개\n- 처리 서버 연결이 있는 설정 파일: %s개\n- 관련 선언이 있는 설정 파일: %s개\n- 확인 필요: %s개' \
         "$checked" "$active" "$candidates" "$incomplete"
     case "$result" in
         GOOD) status="양호"; summary="확인된 SSI 설정이 가이드의 사용 제한 기준에 부합합니다." ;;
@@ -45,6 +45,7 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     evidence+=$'\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     summary+=" WebtoB 6 JSON·YAML의 SSI 동작은 제품 버전과 적용 중인 처리기 설정을 확인하세요."
 fi
+webtob_append_details "$scan"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

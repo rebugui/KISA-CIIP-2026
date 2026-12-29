@@ -20,7 +20,7 @@ diagnose_web_config_permissions() {
     local approved_uid="$1" approved_gid="$2"
     shift 2
     local path metadata mode uid gid listing permissions ls_flags="-ld"
-    local checked=0 exposed=0 unresolved=0
+    local checked=0 exposed=0 unresolved=0 details="" shown
     local result="MANUAL" status="수동진단" evidence=""
     local summary="실제 운영에 적용된 보호 대상 설정 파일과 디렉터리를 지정하세요."
     if [[ "$(command_exec uname -s)" == Darwin ]]; then
@@ -28,21 +28,26 @@ diagnose_web_config_permissions() {
     fi
 
     for path in "$@"; do
+        ciip_display_name shown "$path"
         if [[ "$path" != /* || -L "${path%/}" || ( ! -f "$path" && ! -d "$path" ) ]] ||
             ! metadata="$(command_value stat -c '%a %u %g' "$path" 2>/dev/null ||
                           command_value stat -f '%OLp %u %g' "$path" 2>/dev/null)"; then
+            details+=$'\n'"- 경로 또는 권한 조회 불가: $shown"
             unresolved=$((unresolved + 1))
             continue
         fi
         read -r mode uid gid <<< "$metadata"
         if [[ ! "$mode" =~ ^[0-7]{1,4}$ || ! "$uid" =~ ^[0-9]+$ || ! "$gid" =~ ^[0-9]+$ ]]; then
+            details+=$'\n'"- 권한 조회 형식 확인 불가: $shown"
             unresolved=$((unresolved + 1))
             continue
         fi
         checked=$((checked + 1))
+        details+=$'\n'"- $shown (권한 $mode, UID $uid, GID $gid)"
         if (( (8#$mode & 0007) != 0 )); then
             exposed=$((exposed + 1))
         elif ! listing="$(command_value LC_ALL=C ls "$ls_flags" "$path" 2>/dev/null)"; then
+            details+=" (목록 조회 실패)"
             unresolved=$((unresolved + 1))
         else
             read -r permissions _ <<< "$listing"
@@ -59,6 +64,7 @@ diagnose_web_config_permissions() {
     if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
 
     printf -v evidence -- '- 점검 경로: %s개\n- 기타 사용자 권한 부여: %s개\n- 추가 확인: %s개' "$checked" "$exposed" "$unresolved"
+    evidence+="$details"
     if (( ! $# )); then evidence+=$'\n- 확인 범위: 보호 대상 경로 미지정'; fi
     if (( exposed )); then
         result="VULNERABLE"

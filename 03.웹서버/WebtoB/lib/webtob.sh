@@ -2,7 +2,7 @@
 source "$SCRIPT_DIR/lib/webtob_native.sh" || return 1
 
 webtob_index_text() {
-    LC_ALL=C awk -v keys=OPTIONS -f "$SCRIPT_DIR/lib/webtob_text.awk" "$1" > "$2" || return 1
+    webtob_text OPTIONS "" "$1" > "$2" || return 1
     LC_ALL=C awk -F '\t' '
         $1=="NODE" && $3=="@" { nodes++ }
         $3=="OPTIONS" && $1 ~ /^(NODE|VHOST|URI|URL|DIRECTORY)$/ {
@@ -22,8 +22,7 @@ webtob_index_text() {
 }
 
 webtob_limit_text() {
-    LC_ALL=C awk -v keys=LIMITREQUESTBODY,MAXDECHUNKSIZE -v section_filter=NODE \
-        -f "$SCRIPT_DIR/lib/webtob_text.awk" "$1" > "$2" || return 1
+    webtob_text LIMITREQUESTBODY,MAXDECHUNKSIZE NODE "$1" > "$2" || return 1
     awk -F '\t' '
         $3=="@" { nodes[$2]=1; next }
         $4 !~ /^[0-9]+$/ || length($4)>19 { exit 1 }
@@ -53,17 +52,17 @@ webtob_policy_query() {
     if [[ "$1" == hosts || "$1" == logs ]] && declare -F command_exec >/dev/null; then
         runner=(command_exec LC_ALL=C)
     fi
-    "${runner[@]}" awk -v mode="$2" -v query="$1" -v external_policy=1 \
-        -f "$SCRIPT_DIR/lib/webtob_structure.awk" -f "$SCRIPT_DIR/lib/webtob_fields.awk" \
-        -f "$SCRIPT_DIR/lib/webtob_policy.awk" "$3"
+    "${runner[@]}" awk -f "$SCRIPT_DIR/lib/webtob_structure.awk" -f "$SCRIPT_DIR/lib/webtob_fields.awk" \
+        -f "$SCRIPT_DIR/lib/webtob_policy.awk" "mode=$2" "query=$1" external_policy=1 "$3"
 }
 webtob_alias_facts() {
     local mode="$1" path="$2" tmp="$3" format
     webtob_snapshot "$path" "$tmp/config" || return 1
     format=$(webtob_format "$path" "$tmp/config")
     if [[ "$format" != text ]]; then webtob_policy_query "$mode" "$format" "$tmp/config"; return; fi
-    LC_ALL=C awk -v keys=URI,REALPATH -f "$SCRIPT_DIR/lib/webtob_text.awk" "$tmp/config" > "$tmp/rows" &&
-        LC_ALL=C awk -F '\t' -v mode="$mode" '
+    webtob_text URI,REALPATH "" "$tmp/config" > "$tmp/rows" &&
+        LC_ALL=C CIIP_ALIAS_MODE="$mode" awk -F '\t' '
+            BEGIN { mode=ENVIRON["CIIP_ALIAS_MODE"] }
             $1=="NODE" && $3=="@" {nodes++}
             $1=="ALIAS" && $3=="@" {if (seen[$2]++) exit 1}
             $1=="ALIAS" && $3=="URI" {uri[$2]=$4}
@@ -87,8 +86,9 @@ webtob_handler_facts() {
         [[ "$kind" == CGI ]] && webtob_policy_query CGI "$format" "$tmp/config"
         return
     fi
-    LC_ALL=C awk -v keys=OPTIONS,SVRTYPE,SVGNAME,MAXPROC,FORCEMIMETYPE -f "$SCRIPT_DIR/lib/webtob_text.awk" "$tmp/config" > "$tmp/rows" &&
-        LC_ALL=C awk -F '\t' -v kind="$kind" '
+    webtob_text OPTIONS,SVRTYPE,SVGNAME,MAXPROC,FORCEMIMETYPE "" "$tmp/config" > "$tmp/rows" &&
+        LC_ALL=C CIIP_HANDLER_KIND="$kind" awk -F '\t' '
+            BEGIN { kind=ENVIRON["CIIP_HANDLER_KIND"] }
           $1=="NODE" && $3=="@" {nodes++}
           ($1=="NODE" || $1=="VHOST") && $3=="@" {scopes++}
           ($1=="NODE" || $1=="VHOST") && $3=="OPTIONS" {
@@ -120,7 +120,62 @@ webtob_handler_facts() {
             print active+0,(candidate?1:0)
           }' "$tmp/rows"
 }
+# Read only the snapshot and selected fields already used by the check.
+webtob_config_details() {
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    local kind="$1" path="$2" dir="$3" format lines line
+    format=$(webtob_format "$path" "$dir/config") || format=""
+    if [[ "$format" == text ]]; then
+        lines=$(LC_ALL=C awk -F '\t' '
+            $1=="NODE" && $3=="@" { nodes[++nn]=$2 }
+            $1=="NODE" && $3=="LIMITREQUESTBODY" { body[$2]=$4 }
+            $1=="NODE" && $3=="MAXDECHUNKSIZE" { chunk[$2]=$4 }
+            $1=="ALIAS" && $3=="@" { aliases[++na]=$2 }
+            $1=="ALIAS" && $3=="URI" { uri[$2]=$4 }
+            $1=="ALIAS" && $3=="REALPATH" { path[$2]=$4 }
+            $1=="SVRGROUP" && $3=="SVRTYPE" && toupper($4)==kind { groups[++ng]=$2 }
+            $1=="SERVER" && $3=="SVGNAME" { servers[$4]=servers[$4] (length(servers[$4])?", ":"") $2 }
+            kind=="CGI" || kind=="SSI" {
+                if (($1=="URI" || $1=="EXT") && $3=="SVRTYPE" && toupper($4)==kind)
+                    print $1 " " $2 ", SvrType=" $4
+                if ($1=="DIRECTORY" && kind=="CGI" && $3=="FORCEMIMETYPE" && toupper($4)==kind)
+                    print $1 " " $2 ", ForceMimeType=" $4
+                if (($1=="NODE" || $1=="VHOST") && $3=="OPTIONS") {
+                    size=split(toupper($4),opts,/[,[:space:]]+/)
+                    for (i=1;i<=size;i++) {
+                        sub(/^[-+]/,"",opts[i])
+                        if (opts[i]==kind || opts[i]=="ALL") { print $1 " " $2 ", Options=" $4; break }
+                    }
+                }
+            }
+            kind=="methods" && $1~/^(NODE|VHOST|ACCESS)$/ && $3~/^(METHOD|METHODEXCEPT)$/ {
+                print $1 " " $2 ", " ($3=="METHOD"?"Method":"MethodExcept") "=" $4
+            }
+            END {
+                if (kind=="limit") for (i=1;i<=nn;i++) {
+                    n=nodes[i]
+                    print "NODE " n ", LimitRequestBody=" ((n in body)?body[n]:"미지정") ", MaxDechunkSize=" ((n in chunk)?chunk[n]:"미지정")
+                }
+                if (kind=="alias") for (i=1;i<=na;i++) {
+                    n=aliases[i]; print "별칭 " n ": " uri[n] " → 실제 경로: " path[n]
+                }
+                for (i=1;i<=ng;i++) {
+                    n=groups[i]; print kind " 그룹 " n ", 서버: " ((n in servers)?servers[n]:"연결 없음")
+                }
+            }' "kind=$kind" "$dir/rows") || lines="설정 상세 확인 불가"
+    elif [[ "$format" == json || "$format" == yaml ]]; then
+        lines=$(webtob_policy_query "display_$kind" "$format" "$dir/config") || lines="설정 상세 확인 불가"
+    else
+        lines="설정 상세 확인 불가"
+    fi
+    [[ -n "$lines" ]] || return 0
+    while IFS= read -r line; do
+        webtob_input_note "$path" "${line//[[:cntrl:]]/?}"
+    done <<< "$lines"
+}
+
 webtob_handler() (
+    local details="" connection declaration
     local kind="$1" file facts a c checked=0 active=0 candidates=0 partial=0 verdict=MANUAL tmp
     shift 2
     tmp=$(mktemp -d) || return 1
@@ -129,11 +184,18 @@ webtob_handler() (
         if facts=$(webtob_handler_facts "$kind" "$file" "$tmp"); then
             read -r a c <<< "$facts"
             checked=$((checked+1)); active=$((active+a)); candidates=$((candidates+c))
-        else partial=$((partial+1)); fi
+            connection=없음; declaration=없음
+            if (( a )); then connection=있음; fi
+            if (( c )); then declaration=있음; fi
+            webtob_input_note "$file" "$kind 처리 서버 연결 $connection, 관련 선언 $declaration"
+            webtob_config_details "$kind" "$file" "$tmp"
+        else
+            partial=$((partial+1)); webtob_input_note "$file" ""
+        fi
     done
     if [[ "$kind" == SSI ]] && ((active)); then verdict=VULNERABLE
     elif ((checked && !partial && !candidates)); then verdict=GOOD; fi
-    printf '%s %d %d %d %d\n' "$verdict" "$checked" "$active" "$candidates" "$partial"
+    printf '%s %d %d %d %d%s\n' "$verdict" "$checked" "$active" "$candidates" "$partial" "$details"
 )
 
 webtob_route_facts() {
@@ -141,7 +203,7 @@ webtob_route_facts() {
     webtob_snapshot "$path" "$tmp/config" || return 1
     format=$(webtob_format "$path" "$tmp/config")
     if [[ "$format" != text ]]; then webtob_policy_query routes "$format" "$tmp/config"; return; fi
-    LC_ALL=C awk -v keys=PATHPREFIX,SERVERADDRESS -f "$SCRIPT_DIR/lib/webtob_text.awk" "$tmp/config" > "$tmp/rows" &&
+    webtob_text PATHPREFIX,SERVERADDRESS "" "$tmp/config" > "$tmp/rows" &&
         LC_ALL=C awk -F '\t' '
             $1=="NODE" && $3=="@" {nodes++}
             $1=="REVERSE_PROXY" && $3=="@" {if (names[$2]++) exit 1}
@@ -158,26 +220,34 @@ webtob_route_facts() {
 
 
 webtob_methods() (
+    local details=""
     local file format states state disabled=0 enabled=0 unknown=0 verdict=MANUAL tmp
     tmp=$(mktemp -d) || return 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     for file in "$@"; do
-        if ! webtob_snapshot "$file" "$tmp/config"; then unknown=$((unknown+1)); continue; fi
+        if ! webtob_snapshot "$file" "$tmp/config"; then
+            unknown=$((unknown+1)); webtob_input_note "$file" ""; continue
+        fi
         format=$(webtob_format "$file" "$tmp/config")
         if [[ "$format" == text ]]; then
-            if ! LC_ALL=C awk -v keys=METHOD,METHODEXCEPT,ACCESSNAME -f "$SCRIPT_DIR/lib/webtob_text.awk" "$tmp/config" > "$tmp/rows" ||
-               ! states=$(LC_ALL=C awk -F '\t' -f "$SCRIPT_DIR/lib/webtob_methods.awk" "$tmp/rows"); then unknown=$((unknown+1)); continue; fi
-        elif ! states=$(webtob_policy_query methods "$format" "$tmp/config"); then unknown=$((unknown+1)); continue; fi
+            if ! webtob_text METHOD,METHODEXCEPT,ACCESSNAME "" "$tmp/config" > "$tmp/rows" ||
+               ! states=$(LC_ALL=C awk -F '\t' -f "$SCRIPT_DIR/lib/webtob_methods.awk" "$tmp/rows"); then
+                unknown=$((unknown+1)); webtob_input_note "$file" "메서드 해석 불가"; continue
+            fi
+        elif ! states=$(webtob_policy_query methods "$format" "$tmp/config"); then
+            unknown=$((unknown+1)); webtob_input_note "$file" "메서드 해석 불가"; continue
+        fi
+        webtob_config_details methods "$file" "$tmp"
         while IFS= read -r state; do
             case "$state" in
                 DISABLED) disabled=$((disabled+1));;
-                ENABLED) enabled=$((enabled+1));;
-                *) unknown=$((unknown+1));;
+                ENABLED) enabled=$((enabled+1)); webtob_input_note "$file" "WebDAV 메서드 허용" ;;
+                *) unknown=$((unknown+1)); webtob_input_note "$file" "WebDAV 설정 확인 불가" ;;
             esac
         done <<< "$states"
     done
     if ((enabled)); then verdict=VULNERABLE; elif ((disabled && !unknown)); then verdict=GOOD; fi
-    printf '%s %d %d %d\n' "$verdict" "$disabled" "$enabled" "$unknown"
+    printf '%s %d %d %d%s\n' "$verdict" "$disabled" "$enabled" "$unknown" "$details"
 )
 
 # Existence checks only: what else is served that the reviewed evidence does not cover.
@@ -185,7 +255,7 @@ webtob_collect() {
     if declare -F command_exec >/dev/null; then
         command_exec LC_ALL=C "$@"
     else
-        LC_ALL=C "$@"
+        env LC_ALL=C "$@"
     fi
 }
 
@@ -209,8 +279,8 @@ webtob_other_hosts() {
         (( count > 1 && count > supplied ))
         return
     fi
-    rows="$(webtob_collect awk -v keys=HOSTNAME -v section_filter=VHOST -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)" || return 0
-    count="$(awk -F '\t' '$3=="@" {n++} END {print n+0}' <<< "$rows")"
+    rows="$(webtob_collect CIIP_WEBTOB_KEYS=HOSTNAME CIIP_WEBTOB_SECTION= awk -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)" || return 0
+    count="$(awk -F '\t' '($1=="NODE" || $1=="VHOST") && $3=="@" {n++} END {print n+0}' <<< "$rows")"
     (( count > 1 && count > supplied ))
 }
 
@@ -241,7 +311,7 @@ web_log_other_targets() {
         ! webtob_policy_query logs "$format" "$config" >/dev/null 2>&1
         return
     fi
-    rows="$(webtob_collect awk -v keys=FILENAME -v section_filter=LOGGING -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)" || return 0
+    rows="$(webtob_collect CIIP_WEBTOB_KEYS=FILENAME CIIP_WEBTOB_SECTION=LOGGING awk -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)" || return 0
     while IFS= read -r value; do
         [[ -n "$value" ]] || continue
         [[ "$value" == /* ]] || return 0
@@ -253,5 +323,70 @@ web_log_other_targets() {
         done
         (( known )) || return 0
     done < <(awk -F '\t' '$3=="FILENAME" {print $4}' <<< "$rows")
+    return 1
+}
+
+webtob_rewrite_states() {
+    local rows="$1" base="$2" value path state seen=$'\n'
+    while IFS= read -r value; do
+        [[ -n "$value" && "$seen" != *$'\n'"$value"$'\n'* ]] || continue
+        seen+="$value"$'\n'; state=unknown; path="$value"
+        [[ "$path" == /* ]] || path="${base%/}/$path"
+        if [[ "$path" == /* && -f "$path" && -r "$path" ]]; then
+            state="$(webtob_collect awk -f "$SCRIPT_DIR/lib/webtob_rewrite.awk" "$path" 2>/dev/null)" || state=unknown
+        fi
+        printf '%s=%s\n' "$state" "$value"
+    done < <(awk -F '\t' '$3=="URLREWRITECONFIG" {print $4}' <<< "$rows")
+}
+
+# Sets host_verdict and host_details from the NODE and VHOST settings of CIIP_WEBTOB_CONFIG.
+webtob_host_setting() {
+    local shown_config
+    local scope="$1" codes="${2:-404 500}" config="${CIIP_WEBTOB_CONFIG:-}" format rows base states="" scan
+    host_verdict=MANUAL host_details=""
+    if [[ -z "$config" ]]; then host_details=$'\n- http.m 설정: 미지정 (CIIP_WEBTOB_CONFIG 또는 WEBTOBDIR)'; return; fi
+    format="$(webtob_format "$config" "$config" 2>/dev/null)" || format=""
+    ciip_display_name shown_config "$config"
+    if [[ "$format" != text ]]; then
+        host_details=$'\n'"- $shown_config: 읽을 수 없거나 http.m 형식이 아님"; return
+    fi
+    if ! rows="$(webtob_collect CIIP_WEBTOB_KEYS=SERVERTOKENS,ERRORDOCUMENT,STATUS,URL,SSLFLAG,URLREWRITE,URLREWRITECONFIG,WEBTOBDIR,PORT,LISTEN \
+        CIIP_WEBTOB_SECTION= awk -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)"; then
+        host_details=$'\n'"- $shown_config: 설정 해석 불가"; return
+    fi
+    if [[ "$scope" == redirect ]]; then
+        # Relative paths belong to one NODE. Several installations cannot be told apart here.
+        base="$(awk -F '\t' '$1=="NODE" && $3=="@" {n++} $1=="NODE" && $3=="WEBTOBDIR" {d=$4} END {if (n==1) print d}' <<< "$rows")"
+        states="$(webtob_rewrite_states "$rows" "$base")"
+    fi
+    if ! scan="$(LC_ALL=C CIIP_WEBTOB_SCOPE="$scope" CIIP_WEBTOB_CODES="$codes" CIIP_WEBTOB_STATES="$states" \
+        awk -f "$SCRIPT_DIR/lib/webtob_hosts.awk" <<< "$rows")"; then
+        host_details=$'\n'"- $shown_config: NODE 설정 확인 불가"; return
+    fi
+    host_verdict="${scan##*$'\t'}"
+    host_details=$'\n'"- 설정 파일: $shown_config"$'\n'"${scan%$'\n'*}"
+}
+
+# Combine the file settings with a judged response, as the other web servers do.
+# host_basis: file when the settings decide the result, conflict when the response disagrees.
+webtob_with_response() {
+    local response="$1" supplied="$2"
+    host_basis=""
+    if [[ "$response" == VULNERABLE ]]; then result=VULNERABLE
+    elif [[ "$host_verdict" == VULNERABLE && "$response" == GOOD ]]; then result=MANUAL host_basis=conflict
+    elif [[ "$host_verdict" == VULNERABLE ]]; then result=VULNERABLE host_basis="file"
+    elif [[ "$host_verdict" == GOOD && -z "$supplied" ]]; then result=GOOD host_basis="file"
+    else result="$response"; fi
+    case "$result" in GOOD) status="양호" ;; VULNERABLE) status="취약" ;; *) result=MANUAL status="수동진단" ;; esac
+}
+
+# True when a NODE sets LimitRequestBody to 0. An absent setting is not a decision to allow any size.
+webtob_upload_unlimited() {
+    local file
+    for file in "$@"; do
+        [[ -f "$file" && -r "$file" && "$(webtob_format "$file" "$file" 2>/dev/null)" == text ]] || continue
+        webtob_text LIMITREQUESTBODY NODE "$file" 2>/dev/null |
+            awk -F '\t' '$3=="LIMITREQUESTBODY" && $4 ~ /^0+$/ {found=1} END {exit !found}' && return 0
+    done
     return 1
 }

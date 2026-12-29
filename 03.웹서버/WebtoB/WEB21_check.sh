@@ -52,7 +52,18 @@ diagnose_http_redirect() {
         esac
     fi
 
-    if [[ "$result" == GOOD ]] && webtob_other_hosts; then
+    webtob_host_setting redirect
+    webtob_with_response "$result" "$host"
+    evidence+="$host_details"
+    if [[ "$host_basis" == file ]]; then
+        case "$result" in
+            GOOD) summary="http.m의 모든 HTTP NODE와 VHOST가 HTTPS로 전환하도록 설정돼 있습니다." ;;
+            VULNERABLE) summary="http.m에 HTTPS로 전환하는 HTTP NODE나 VHOST가 없습니다." ;;
+        esac
+    elif [[ "$host_basis" == conflict ]]; then
+        summary="선택한 HTTP 경로는 HTTPS로 전환하지만 http.m에 전환 설정이 없습니다. 전환하는 위치와 적용 범위를 확인하세요."
+    fi
+    if [[ "$result" == GOOD && "$host_verdict" != GOOD ]] && webtob_other_hosts; then
         evidence+=$'\n- 확인 범위: 전체 가상 호스트의 응답 확인 불가'
         result="MANUAL" status="수동진단"
         summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."

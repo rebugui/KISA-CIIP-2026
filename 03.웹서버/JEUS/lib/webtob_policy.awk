@@ -178,9 +178,43 @@ function inspect_methods(    destination,service,directory,access,list,p,i,n,s,v
     if (override_count && not_disabled) { print "UNKNOWN"; return }
     for (i=1;i<=refs;i++) print seen_methods[i]
 }
+# Display fields from the validated snapshot, independently of the verdict.
+function display_config(    node,list,i,j,p,k,values,field,entry) {
+    node=SUBSEP "node"
+    if (query=="display_limit") {
+        k=node SUBSEP "limit_request_body_size"
+        print "NODE " val[node,"name"] ", limit_request_body_size=" ((k in typ)?val[k]:"미지정")
+    } else if (query=="display_alias") {
+        list=SUBSEP "alias" SUBSEP "alias_list"
+        for (i=1;i<=count[list];i++) {
+            p=list SUBSEP i
+            print "별칭 선언 " val[p,"name"] ": " val[p,"url"] " → 실제 경로: " val[p,"real_path"]
+        }
+    } else if (query=="display_CGI") {
+        list=SUBSEP "destination" SUBSEP "fcgi" SUBSEP "fcgi_group"
+        for (i=1;i<=count[list];i++) {
+            p=list SUBSEP i; k=p SUBSEP "fcgi_server"
+            for (j=1;j<=count[k];j++) print "FCGI 그룹 " val[p,"name"] ", 서버: " val[k,j,"name"]
+        }
+    } else if (query=="display_methods") {
+        list=SUBSEP "access" SUBSEP "access_list"
+        for (i=1;i<=count[list];i++) {
+            p=list SUBSEP i
+            if (!textvalue(p SUBSEP "name")) continue
+            for (field=1;field<=2;field++) {
+                entry=(field==1?"method_whitelist":"method_blacklist")
+                k=p SUBSEP entry; values=""
+                for (j=1;j<=count[k];j++) if (textvalue(k SUBSEP j))
+                    values=values (length(values)?", ":"") val[k,j]
+                if (length(values)) print "NODE " val[node,"name"] ", ACCESS " val[p,"name"] ", " entry "=" values
+            }
+        }
+    }
+}
 END {
     if (bad) exit 1
-    if (query=="active_alias" || query=="aliases") inspect_aliases()
+    if (query ~ /^display_/) display_config()
+    else if (query=="active_alias" || query=="aliases") inspect_aliases()
     else if (query=="routes") inspect_routes()
     else if (query=="hosts") inspect_hosts()
     else if (query=="logs") inspect_logs()

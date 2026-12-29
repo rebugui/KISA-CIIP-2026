@@ -1,7 +1,20 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform">
+<xsl:stylesheet version="1.0" xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:str="http://exslt.org/strings">
   <xsl:output method="text" encoding="UTF-8"/>
   <xsl:param name="mode"/>
+  <xsl:template name="display-field">
+    <xsl:param name="value"/>
+    <xsl:choose>
+      <xsl:when test="function-available('str:replace')">
+        <xsl:variable name="escaped" select="str:replace(string($value), '\', '\\')"/>
+        <xsl:variable name="line" select="str:replace(str:replace(str:replace($escaped, '&#9;', '\t'), '&#10;', '\n'), '&#13;', '\r')"/>
+        <xsl:value-of select="str:replace(str:replace(str:replace($line, '&#x85;', '\u0085'), '&#x2028;', '\u2028'), '&#x2029;', '\u2029')"/>
+      </xsl:when>
+      <xsl:otherwise>
+        <xsl:value-of select="translate(string($value), '&#9;&#10;&#13;&#x85;&#x2028;&#x2029;', '      ')"/>
+      </xsl:otherwise>
+    </xsl:choose>
+  </xsl:template>
   <xsl:template name="invalid"><xsl:message terminate="yes">Unsupported descriptor</xsl:message></xsl:template>
   <xsl:template match="/">
     <xsl:variable name="r" select="local-name(/*)"/>
@@ -72,12 +85,25 @@
               <xsl:call-template name="invalid"/>
             </xsl:if>
             <xsl:value-of select="number(boolean($aliases))"/>
+            <xsl:for-each select="$aliases">
+              <xsl:text>&#10;  - 별칭: </xsl:text>
+              <xsl:call-template name="display-field"><xsl:with-param name="value" select="*[local-name()='alias-name']"/></xsl:call-template>
+              <xsl:text> → 실제 경로: </xsl:text>
+              <xsl:call-template name="display-field"><xsl:with-param name="value" select="*[local-name()='real-path']"/></xsl:call-template>
+            </xsl:for-each>
           </xsl:otherwise>
         </xsl:choose>
       </xsl:when>
       <xsl:when test="$mode='proxy'">
         <xsl:if test="$r!='web-app'"><xsl:call-template name="invalid"/></xsl:if>
-        <xsl:value-of select="count(/*/*[local-name()='servlet' and namespace-uri()=$ns]/*[local-name()='servlet-class' and namespace-uri()=$ns and contains(translate(.,'PROXY','proxy'),'proxy')])"/>
+        <xsl:variable name="proxies" select="/*/*[local-name()='servlet' and namespace-uri()=$ns]/*[local-name()='servlet-class' and namespace-uri()=$ns and contains(translate(.,'PROXY','proxy'),'proxy')]"/>
+        <xsl:value-of select="count($proxies)"/>
+        <xsl:for-each select="$proxies">
+          <xsl:text>&#10;  - 프록시 후보 서블릿: </xsl:text>
+          <xsl:call-template name="display-field"><xsl:with-param name="value" select="../*[local-name()='servlet-name' and namespace-uri()=$ns]"/></xsl:call-template>
+          <xsl:text>, 클래스: </xsl:text>
+          <xsl:call-template name="display-field"><xsl:with-param name="value" select="."/></xsl:call-template>
+        </xsl:for-each>
       </xsl:when>
       <xsl:when test="$mode='mappings'">
         <xsl:if test="not($r='web-app' or $r='web-fragment') or

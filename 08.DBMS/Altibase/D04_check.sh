@@ -96,6 +96,7 @@ diagnose_dbms_account_inventory() {
                 fi
                 summary="카탈로그 조회 결과에서 PUBLIC의 객체 권한 재부여를 확인했습니다."
             elif (( excess )); then
+                if [[ "$counts" == *$'\n'* ]]; then evidence+=$'\n'"${counts#*$'\n'}"; fi
                 result="VULNERABLE"
                 status="취약"
                 summary="카탈로그 조회 결과에 승인 목록에 없는 ${label} 기록이 있습니다."
@@ -113,6 +114,7 @@ diagnose_dbms_account_inventory() {
         fi
     fi
 
+    if [[ -z "${observed:-}" ]]; then inventory_display "$evidence_file" D04ADMIN "권한 부여 (승인 미확인)"; fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -41,7 +41,10 @@ if [[ "${CIIP_JEUS_ADMIN_CONSOLE:-}" == DISABLED ]]; then
     summary="도메인에서 관리 콘솔을 비활성화한 설정과 실제 배포·접근 상태를 대조하세요."
 elif scan="$(jeus_accounts names "$descriptor" "$admins" 2>/dev/null)"; then
     read -r result observed weak <<< "$scan"
-    printf -v evidence -- '- 관리자: %s개\n- 기본·일반적인 이름: %s개' "$observed" "$weak"
+    if [[ "$observed" != 0 ]]; then
+        printf -v evidence -- '- 관리자: %s개\n- 기본·일반적인 이름: %s개' "$observed" "$weak"
+    fi
+    if [[ -n "$descriptor" ]]; then jeus_append_details "$scan"; fi
     if [[ "$result" == MANUAL ]]; then
         evidence+=$'\n- 확인 범위: 운영 보안 도메인과 관리자 권한 목록 대조 필요'
     fi

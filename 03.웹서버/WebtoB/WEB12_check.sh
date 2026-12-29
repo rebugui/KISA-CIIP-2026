@@ -15,6 +15,7 @@ source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 source "$SCRIPT_DIR/lib/webtob.sh" || exit 1
 
 inspect_evidence() (
+    local details=""
     shift
     local file value checked=0 enabled=0 partial=0 roots=0 links=0 unavailable=0 verdict=MANUAL tmp
     tmp=$(mktemp -d) || exit 1
@@ -25,18 +26,26 @@ inspect_evidence() (
         if [[ "$1" == --document-root ]]; then
             (( $# >= 2 )) || return 1
             file="$2"; shift 2
+            webtob_input_note "$file" "지정한 서비스 루트"
             if [[ -L "$file" ]]; then links=$((links+1)); unavailable=$((unavailable+1))
             elif [[ "$file" != /* || ! -d "$file" || "$file" == / ]] ||
-                 ! command_exec find "$file" -type l -print0 > "$tmp/links" 2>/dev/null; then unavailable=$((unavailable+1))
+                 ! command_exec find "$file" -type l -print0 > "$tmp/links" 2>/dev/null; then
+                unavailable=$((unavailable+1)); webtob_input_note "$file" "링크 조회 불가"
             else
                 roots=$((roots+1))
                 scanned_roots+=("${file%/}")
-                while IFS= read -r -d '' value; do links=$((links+1)); done < "$tmp/links"
+                while IFS= read -r -d '' value; do
+                    links=$((links+1)); webtob_input_note "$value" "링크"
+                done < "$tmp/links"
             fi
         else
             if value=$(webtob_alias_facts active_alias "$1" "$tmp") && [[ "$value" =~ ^[01]$ ]]; then
                 checked=$((checked+1)); enabled=$((enabled+value)); configs+=("$1")
-            else partial=$((partial+1)); fi
+                if (( value )); then webtob_input_note "$1" "별칭 사용"; fi
+                webtob_config_details alias "$1" "$tmp"
+            else
+                partial=$((partial+1)); webtob_input_note "$1" ""
+            fi
             shift
         fi
     done
@@ -52,15 +61,16 @@ inspect_evidence() (
         for file in ${configs[@]+"${configs[@]}"}; do
             webtob_snapshot "$file" "$tmp/config" && format=$(webtob_format "$file" "$tmp/config") || { verdict=MANUAL; break; }
             if [[ "$format" == text ]]; then
-                LC_ALL=C awk -v keys=DOCROOT -f "$SCRIPT_DIR/lib/webtob_text.awk" "$tmp/config" > "$tmp/found" || { verdict=MANUAL; break; }
-                awk -F '\t' -v fallback="$default_root" '
+                webtob_text DOCROOT "" "$tmp/config" > "$tmp/found" || { verdict=MANUAL; break; }
+                CIIP_WEB_ROOT="$default_root" awk -F '\t' '
+                    BEGIN { fallback=ENVIRON["CIIP_WEB_ROOT"] }
                     { print }
                     $1=="NODE" && $3=="@" { nodes[$2]=1 }
                     $1=="NODE" && $3=="DOCROOT" { set[$2]=1 }
                     END { for (n in nodes) if (!(n in set)) print "NODE\t" n "\tDOCROOT\t" fallback }' "$tmp/found" > "$tmp/rows"
             else
                 webtob_query roots "$format" "$tmp/config" > "$tmp/roots" || { verdict=MANUAL; break; }
-                awk -v fallback="$default_root" '{print "VHOST\t-\tDOCROOT\t" ($0=="docs" ? fallback : $0)}' "$tmp/roots" > "$tmp/rows"
+                CIIP_WEB_ROOT="$default_root" awk '{print "VHOST\t-\tDOCROOT\t" ($0=="docs" ? ENVIRON["CIIP_WEB_ROOT"] : $0)}' "$tmp/roots" > "$tmp/rows"
             fi
             while IFS= read -r value; do
                 matched=0
@@ -71,7 +81,7 @@ inspect_evidence() (
             done < <(awk -F '\t' '$3=="DOCROOT" {sub(/\/$/,"",$4); print $4}' "$tmp/rows")
         done
     fi
-    printf '%s %d %d %d %d %d %d\n' "$verdict" "$checked" "$enabled" "$partial" "$roots" "$links" "$unavailable"
+    printf '%s %d %d %d %d %d %d%s\n' "$verdict" "$checked" "$enabled" "$partial" "$roots" "$links" "$unavailable" "$details"
 )
 
 ITEM_ID="WEB-12"
@@ -113,6 +123,7 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     evidence+=$'\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     summary+=" 적용된 설정 사본과 점검 범위를 대조하세요."
 fi
+webtob_append_details "${scan:-}"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

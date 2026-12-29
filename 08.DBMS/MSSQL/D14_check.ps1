@@ -100,6 +100,11 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
         }
     }
 
+    # General groups must not change the main files. 0x10000 and up are delete, permission and ownership changes.
+    $generalSids = @('S-1-1-0', 'S-1-5-4', 'S-1-5-7', 'S-1-5-11', 'S-1-5-32-545', 'S-1-5-32-546')
+    $generalNames = @('Everyone', 'BUILTIN\Users', 'BUILTIN\Guests', 'NT AUTHORITY\Authenticated Users',
+        'NT AUTHORITY\INTERACTIVE', 'NT AUTHORITY\ANONYMOUS LOGON')
+    $violations = @()
     $checkedPaths = @{}
     foreach ($path in $paths) {
         try {
@@ -117,15 +122,39 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
             try {
                 $acl = Invoke-CiipCommand { Get-Acl -LiteralPath $candidate -ErrorAction Stop } -Display "Get-Acl -LiteralPath $(ConvertTo-CiipArgument $candidate) -ErrorAction Stop"
                 $resultDetails += "- ${candidate} 소유자: $($acl.Owner)"
+                # Creating a folder inside the parent directory does not change the files being checked.
+                $changeMask = [long]0x500D0042
+                if ($candidate -eq $item.FullName) { $changeMask = $changeMask -bor 4 }
+                $writers = @()
+                $denied = $false
                 foreach ($rule in $acl.Access) {
+                    $inheritOnly = ("$($rule.PropagationFlags)" -split ',\s*') -contains 'InheritOnly'
+                    if (!$inheritOnly -and ([long][Security.AccessControl.FileSystemRights]$rule.FileSystemRights -band $changeMask)) {
+                        if ("$($rule.AccessControlType)" -eq 'Deny') { $denied = $true }
+                        else {
+                            $sid = "$($rule.IdentityReference)"
+                            try { $sid = $rule.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value } catch { }
+                            if ($sid -in $generalSids -or $sid -in $generalNames -or $sid -match '\AS-1-5-21-[0-9-]+-51[34]\z') {
+                                $writers += "$($rule.IdentityReference)"
+                            }
+                        }
+                    }
                     $inheritance = if ($rule.IsInherited) { '상속' } else { '직접 설정' }
                     $resultDetails += "- $($rule.IdentityReference): $($rule.AccessControlType), $($rule.FileSystemRights), $inheritance"
                 }
+                # A deny rule can cancel the permission, so only undisputed rules decide the result.
+                if ($writers.Count -and !$denied) { $violations += "- 일반 사용자 수정 가능: ${candidate} ($(($writers | Select-Object -Unique) -join ', '))" }
             }
             catch {
                 $resultDetails += "- ACL 조회 실패: $candidate"
             }
         }
+    }
+    if ($violations.Count) {
+        $diagnosis_result = 'VULNERABLE'
+        $status = '취약'
+        $inspection_summary = "SQL Server 주요 파일 또는 디렉터리 $($violations.Count)곳에 일반 사용자의 수정 권한이 있습니다."
+        $resultDetails = $violations + $resultDetails
     }
     if ($paths.Count -eq 0) {
         $resultDetails += '- SQL Server 주요 파일 경로: 확인 불가'

@@ -9,9 +9,42 @@ esac
 # Missing rows still require the DBA prompt even when the report contains
 # a failed sqlcmd invocation. Only the pre-format facts used to suppress it.
 mssql_no_rows='- SQL 조회 결과: 확인 불가'
+# Names behind the counts of a direct query. They are shown only and never change the result.
+mssql_item_names() {
+    local sql rows line display label
+    sql=$(LC_ALL=C awk '{ sub(/\r$/,"") } $0=="-- END " c {on=0} on {print} $0=="-- BEGIN " c {on=1}' \
+        c="${1//-/} NAMES" "$SCRIPT_DIR/lib/mssql_catalog.sql") && [[ -n "$sql" ]] || return 1
+    rows=$(mssql_live_query "$sql" "$mssql_database") || return 1
+    case "$1" in
+        D-03|D-05|D-09) label="해당 계정" ;;
+        D-08) label="위반 또는 확인 필요 계정" ;;
+        D-10) label="수신 주소" ;;
+        D-20) label="개체와 소유자" ;;
+        *) label="부여된 권한" ;;
+    esac
+    while IFS= read -r line; do
+        line="${line%$'\r'}"
+        [[ "$line" == CIIP:NAME:*:END ]] || continue
+        line="${line#CIIP:NAME:}"
+        ciip_display_name display "${line%:END}"
+        printf '\n- %s: %s' "$label" "$display"
+    done <<< "$rows"
+}
+
 mssql_save_result() {
-    local facts="$6"
+    local facts="$6" names
     if [[ -z "$facts" ]]; then facts="$mssql_no_rows"; fi
+    case "$1" in
+        D-03|D-05|D-08|D-09|D-10|D-11|D-17|D-18|D-20|D-21|D-24)
+            if [[ "$facts" != "$mssql_no_rows" && "$facts" != *"확인 불가"* ]]; then
+                if [[ -s "${CIIP_COMMAND_LOG:-}.submissions" ]]; then
+                    facts+=$'\n- 상세 이름: 이름은 제출 자료에 없음 (집계만 제공)'
+                elif [[ "$4" != GOOD ]]; then
+                    if names=$(mssql_item_names "$1"); then facts+="$names"
+                    else facts+=$'\n- 상세 이름: 조회하지 못함'; fi
+                fi
+            fi ;;
+    esac
     if ! command -v sqlcmd >/dev/null 2>&1; then facts+=$'\n- sqlcmd: 명령 없음'; fi
     catalog_save_result "${@:1:5}" "$facts" "" "${@:8}"
 }
@@ -52,9 +85,11 @@ dbms_target || return 1
 
 # A batch can override the selected database for each of these four items.
 # Encode its name so history comparisons preserve whitespace, quotes and UTF-8.
+mssql_database=master
 case "${BASH_SOURCE[1]##*/}" in
     D18_check.sh|D20_check.sh|D21_check.sh|D26_check.sh)
-        CIIP_REPORT_INSTANCE="db-$(printf '%s' "${1:-${CIIP_MSSQL_DATABASE:-master}}" | od -An -v -tx1 | tr -d '[:space:]')"
+        mssql_database="${1:-${CIIP_MSSQL_DATABASE:-master}}"
+        CIIP_REPORT_INSTANCE="db-$(printf '%s' "$mssql_database" | od -An -v -tx1 | tr -d '[:space:]')"
         ;;
     *) CIIP_REPORT_INSTANCE=server ;;
 esac
@@ -88,7 +123,7 @@ dbms_unchecked_targets() {
         if [[ -n "$rows" ]]; then printf '%s' "$rows"; return 0; fi
     fi
     case "$1" in
-        D-01|D-04|D-08|D-16|D-23|D-25)
+        D-01|D-04|D-08|D-16|D-23|D-24|D-25)
             local field
             field="CIIP_MSSQL_CATALOG_$(mssql_catalog_code "$1")"
             [[ -n "${!field:-}" ]] || return 0
@@ -192,7 +227,11 @@ mssql_read_export() {
         expected_db=$(printf %s "$database" | iconv -f UTF-8 -t UTF-16LE | od -An -v -tx1 | tr -d '[:space:]') || return 1
         [[ -n "$expected_db" ]] || return 1
     fi
-    LC_ALL=C awk -v code="$code" -v machine="$machine" -v ip="$ip" -v port="${DB_PORT:-1433}" -v db="$expected_db" '
+    LC_ALL=C CIIP_CODE="$code" CIIP_MACHINE="$machine" CIIP_IP="$ip" CIIP_PORT="${DB_PORT:-1433}" CIIP_DB="$expected_db" awk '
+        BEGIN {
+            code=ENVIRON["CIIP_CODE"]; machine=ENVIRON["CIIP_MACHINE"]; ip=ENVIRON["CIIP_IP"]
+            port=ENVIRON["CIIP_PORT"]; db=ENVIRON["CIIP_DB"]
+        }
         function value(prefix,    token) {
             token="CIIP:MSSQL:" prefix ":"
             if (index($0,token)!=1 || $0 !~ /:END$/) { bad=1; return "" }

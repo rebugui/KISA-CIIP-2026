@@ -42,6 +42,7 @@ web_record_request() (
     trap "$(printf 'rm -f -- %q' "$copy")" EXIT
     if [[ "$url" == *'?'* ]]; then target="${url%%\?*}?(쿼리 생략)"; fi
     program='
+        BEGIN { method=ENVIRON["CIIP_HTTP_METHOD"] }
         { sub(/\r$/, "") }
         /^HTTP\/[0-9.]+ [0-9][0-9][0-9]( |$)/ {print; next}
         method=="OPTIONS" && tolower($0) ~ /^dav:/ {print; next}
@@ -68,7 +69,7 @@ web_record_request() (
             }
         }'
     for arg in "${request[@]}" "$target"; do shown+="$(command_quote "$arg") "; done
-    shown+="| tee $(command_quote "$copy") | LC_ALL=C awk -v method=$method $(command_quote "$program")"
+    shown+="| tee $(command_quote "$copy") | LC_ALL=C CIIP_HTTP_METHOD=$(command_quote "$method") awk $(command_quote "$program")"
     ciip_web_output "$shown" web_filter_request >/dev/null || rc=$?
     (( rc == 0 )) || return "$rc"
     cat -- "$copy" || { [[ $? == 141 ]] || ciip_web_failure; }
@@ -76,7 +77,7 @@ web_record_request() (
 
 web_filter_request() {
     local -a codes
-    "${request[@]}" "$url" | tee "$copy" | LC_ALL=C awk -v method="$method" "$program" &&
+    "${request[@]}" "$url" | tee "$copy" | LC_ALL=C CIIP_HTTP_METHOD="$method" awk "$program" &&
         codes=("${PIPESTATUS[@]}") || codes=("${PIPESTATUS[@]}")
     (( codes[1] == 0 && codes[2] == 0 )) || { ciip_web_failure; return 125; }
     return "${codes[0]}"
@@ -84,7 +85,8 @@ web_filter_request() {
 
 # A status and headers from the last complete final response.
 web_response_field() {
-    LC_ALL=C awk -v field="$1" '
+    LC_ALL=C CIIP_HTTP_FIELD="$1" awk '
+        BEGIN { field=ENVIRON["CIIP_HTTP_FIELD"] }
         { sub(/\r$/, "") }
         /^HTTP\/1\.[01] [0-9][0-9][0-9]([[:space:]]|$)/ {
             if ($2 < 200 && ++interim > 16) invalid = 1
@@ -131,7 +133,8 @@ web_tls() {
 
 # Compare redirect origins without resolving names or contacting Location.
 web_redirect_target() {
-    LC_ALL=C awk -v expected="$1" -v expected_port="$2" '
+    LC_ALL=C CIIP_HTTP_HOST="$1" CIIP_HTTP_PORT="$2" awk '
+        BEGIN { expected=ENVIRON["CIIP_HTTP_HOST"]; expected_port=ENVIRON["CIIP_HTTP_PORT"] }
         function ipv6_part(s,    n,i,g,parts,out,j,ip,bytes) {
             if (!length(s)) return ""
             n=split(s,parts,":")
@@ -247,7 +250,8 @@ web_snapshot() {
     size=$(wc -c < "$2") && (( size <= 8388608 )) || return 1
     # Approved templates and vendor configuration snapshots are not HTTP.
     if [[ -n "${CIIP_COMMAND_LOG:-}" && ( "${3:-}" == headers || "${2##*/}" == raw || "${2##*/}" == response ) ]]; then
-        command_exec LC_ALL=C awk -v mode="${3:-response}" '
+        command_exec LC_ALL=C CIIP_HTTP_MODE="${3:-response}" awk '
+            BEGIN { mode=ENVIRON["CIIP_HTTP_MODE"] }
             NR==1 { sub(/^\357\273\277/, "") }
             { sub(/\r$/, "") }
             !block {
@@ -369,7 +373,8 @@ web_headers() (
 # Keep unsupported encodings and ambiguous framing for manual examination.
 web_http_body() {
     local file="$1" expected="$2" target="$3" offset size length details
-    details=$(LC_ALL=C awk -v expected="$expected" '
+    details=$(LC_ALL=C CIIP_HTTP_STATUS="$expected" awk '
+        BEGIN { expected=ENVIRON["CIIP_HTTP_STATUS"] }
         {
             bytes+=length($0)+1
             sub(/\r$/, "")
@@ -413,7 +418,8 @@ web_index() (
             web_http_body "$tmp/response" 200 "$tmp/body" || continue
         # Process plain HTML tags only. Embedded documents, scripts, comments
         # and quoted markup need a full HTML interpreter and human review.
-        if LC_ALL=C awk -v marker="$marker" -v product="$product" '
+        if LC_ALL=C CIIP_HTTP_MARKER="$marker" CIIP_HTTP_PRODUCT="$product" awk '
+            BEGIN { marker=ENVIRON["CIIP_HTTP_MARKER"]; product=ENVIRON["CIIP_HTTP_PRODUCT"] }
             { body = body $0 "\n"; if (length(body)>262144) { oversized=1; exit } }
             END {
                 lower = tolower(body)

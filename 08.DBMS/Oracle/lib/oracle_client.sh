@@ -15,7 +15,8 @@ oracle_batch_evidence() {
     [[ ", $ids, " == *", D-${code#D}, "* ]] || return 0
     IFS= read -r rc < "$dir/status" || return 0
     output="$dir/$code.out"
-    if [[ "$rc" == 0 ]] && LC_ALL=C awk -v wanted="$code" -v out="$output" '
+    if [[ "$rc" == 0 ]] && LC_ALL=C CIIP_WANTED="$code" CIIP_OUT="$output" awk '
+        BEGIN { wanted=ENVIRON["CIIP_WANTED"]; out=ENVIRON["CIIP_OUT"] }
         NR==FNR {
             if ($0 ~ /^PROMPT CIIP:FIELD:CATALOG_D[0-9][0-9]:END$/) {
                 id=substr($0,length($0)-6,3)
@@ -46,7 +47,8 @@ oracle_batch_evidence() {
             if (active || length(target) || bad) exit 1
         }
     ' "$dir/sql" "$dir/output"; then
-        sql=$(LC_ALL=C awk -v wanted="$code" '
+        sql=$(LC_ALL=C CIIP_WANTED="$code" awk '
+            BEGIN { wanted=ENVIRON["CIIP_WANTED"] }
             /^WHENEVER SQLERROR CONTINUE$/ { body=1; block="" }
             !body { print; next }
             { block=block $0 "\n" }

@@ -57,9 +57,13 @@ diagnose_dbms_account_inventory() {
     if [[ -f "$evidence_file" && -r "$evidence_file" &&
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
         if (( policy_available )); then dbms_submission "$policy_input"; fi
-        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
-            -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
-            BEGIN { anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"] }
+        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" CIIP_PREFIX="CIIP:${evidence_id}:" CIIP_FIELD="$field" \
+            CIIP_EMPTY="$allow_empty" CIIP_POLICY="$policy_available" CIIP_BOM=$'\xef\xbb\xbf' awk '
+            BEGIN {
+                anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"]; prefix=ENVIRON["CIIP_PREFIX"]
+                field=ENVIRON["CIIP_FIELD"]; allow_empty=ENVIRON["CIIP_EMPTY"]+0
+                policy_available=ENVIRON["CIIP_POLICY"]+0; bom=ENVIRON["CIIP_BOM"]
+            }
             function invalid_value(value) {
                 return value == "" || value ~ /[[:cntrl:]]/ ||
                     (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
@@ -98,13 +102,16 @@ diagnose_dbms_account_inventory() {
                 if (invalid_value($0) || key in seen) invalid=1
                 seen[key]=1
                 observed++
+                names[observed]=$0
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
                     if (policy_available && !(key in approved)) excess++
                 } else if (policy_available && !(key in approved) && (tolower(key) in folded)) {
+                    review[observed]="대소문자 대조 필요"
                     casing++
                 } else if (policy_available && !(key in approved) &&
                            $0 ~ /[|]ROLE:(serveradmin|setupadmin|processadmin|diskadmin|dbcreator|bulkadmin)$/) {
+                    review[observed]="추가 검토 고정 서버 역할"
                     review_roles++
                 } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
                     excess++
@@ -120,6 +127,12 @@ diagnose_dbms_account_inventory() {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
                 print observed+0, excess+0, public_grants+0, casing+0, review_roles+0
+                for (i=1; i<=observed; i++) {
+                    key="account:" names[i]
+                    state=(!policy_available ? "승인 미확인" : (key in approved ? "승인" : "승인 목록 불일치"))
+                    if (i in review) state=review[i]
+                    print "- " state ": " names[i]
+                }
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
             read -r observed excess public_grants casing review_roles <<< "$counts"
@@ -150,6 +163,13 @@ diagnose_dbms_account_inventory() {
                 else
                     summary="전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다."
                 fi
+            fi
+            if (( observed )); then
+                local line display
+                while IFS= read -r line; do
+                    ciip_display_name display "$line"
+                    evidence+=$'\n'"$display"
+                done <<< "${counts#*$'\n'}"
             fi
         else
             summary="증적의 전체 건수, 조회 행과 승인 목록 형식을 확인하세요."

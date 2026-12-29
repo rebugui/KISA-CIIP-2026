@@ -15,6 +15,7 @@ source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 source "$SCRIPT_DIR/lib/webtob.sh" || exit 1
 
 inspect_evidence() (
+    local details=""
     local tmp path states active unresolved checked=0 enabled=0 partial=0 verdict=MANUAL
     tmp=$(mktemp -d) || return 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
@@ -22,10 +23,14 @@ inspect_evidence() (
         if states=$(webtob_file_facts index "$path" "$tmp"); then
             read -r active unresolved <<< "$states"
             enabled=$((enabled+active)); partial=$((partial+unresolved)); checked=$((checked+1-unresolved))
-        else partial=$((partial+1)); fi
+            if (( unresolved )); then webtob_input_note "$path" "리스팅 설정 확인 불가"
+            elif (( active )); then webtob_input_note "$path" "리스팅 허용"; fi
+        else
+            partial=$((partial+1)); webtob_input_note "$path" ""
+        fi
     done
     if ((enabled)); then verdict=VULNERABLE; elif ((checked && !partial)); then verdict=GOOD; fi
-    printf '%s %d %d %d\n' "$verdict" "$checked" "$enabled" "$partial"
+    printf '%s %d %d %d%s\n' "$verdict" "$checked" "$enabled" "$partial" "$details"
 )
 
 ITEM_ID="WEB-04"
@@ -66,6 +71,7 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     evidence+=$'\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     summary+=" http.m은 내장 판독기를 사용합니다. JSON·YAML의 구조나 판독 도구를 확인할 수 없으면 적용된 설정 사본을 직접 대조하세요."
 fi
+webtob_append_details "${scan:-}"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

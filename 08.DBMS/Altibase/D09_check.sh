@@ -36,7 +36,8 @@ diagnose_dbms_password_policy() {
     local summary="대상 DB에서 ${inventory}을 읽기 전용으로 실행하고 전체 조회 결과를 지정하세요."
 
     if [[ -f "$snapshot" && -r "$snapshot" ]]; then
-        if stats="$(awk -F ':' -v item="${ITEM_ID//-/}" -v bom=$'\xef\xbb\xbf' '
+        if stats="$(CIIP_ITEM="${ITEM_ID//-/}" awk -F ':' '
+            BEGIN { item=ENVIRON["CIIP_ITEM"]; bom="\357\273\277" }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, ""); sub(/^[[:blank:]]+/, ""); sub(/[[:blank:]]+$/, "") }
@@ -72,6 +73,7 @@ diagnose_dbms_password_policy() {
         fi
     fi
 
+    if [[ -n "${total:-}" ]]; then evidence+=$'\n- 계정 명세: 이름은 제출 자료에 없음'; fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

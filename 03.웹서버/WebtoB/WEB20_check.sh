@@ -12,7 +12,7 @@ source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
-source "$SCRIPT_DIR/lib/webtob_input.sh" || exit 1
+source "$SCRIPT_DIR/lib/webtob.sh" || exit 1
 source "$SCRIPT_DIR/lib/webtob_tls.sh" || exit 1
 
 ITEM_ID="WEB-20"
@@ -40,10 +40,13 @@ if scan="$(webtob_tls_inspect "$@" 2>/dev/null)"; then
     printf -v evidence -- '- TLS 설정: %s개\n- TLS 미설정: %s개\n- 인증서 검증 연결: %s개\n- 확인 필요: %s개' \
         "$enabled" "$disabled" "$verified" "$unknown"
     case "$result" in
-        GOOD) status="양호"; summary="설정된 TLS 서비스의 인증서와 연결을 확인했습니다." ;;
+        GOOD)
+            status="양호"; summary="설정된 TLS 서비스의 인증서와 연결을 확인했습니다."
+            if (( ! verified )); then summary="모든 서비스가 인증서를 지정한 TLS를 사용하거나 HTTPS로 전환하도록 설정돼 있습니다. 실제 연결은 확인하지 않았습니다."; fi ;;
         VULNERABLE) status="취약"; summary="제공된 운영 설정에 활성화된 TLS 리스너가 없습니다." ;;
     esac
 fi
+webtob_append_details "$scan"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

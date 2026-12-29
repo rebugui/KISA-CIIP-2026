@@ -81,7 +81,13 @@ try {
     if (!$env:CIIP_MSSQL_APPROVED_ADMIN_GRANTS) {
         $rows = @(Get-CiipMssqlRows $ITEM_ID master $inventoryQuery)
         $complete = @($rows | Where-Object { "$($_.TotalGrants)" -cne "$($rows.Count)" -or !$_.AccountName -or !$_.GrantKind }).Count -eq 0
-        if ($complete -and $rows.Count) { $command_result = "- 관리자 권한: $($rows.Count)건`n- 승인 목록: 확인 불가" }
+        if ($complete -and $rows.Count) {
+            $command_result = "- 관리자 권한: $($rows.Count)건`n- 승인 목록: 확인 불가"
+            foreach ($row in $rows) {
+                $name = "$($row.AccountName)|$($row.GrantKind)" -replace '[\p{Cc}\p{Zl}\p{Zp}]',' '
+                $command_result += "`n- 승인 미확인: $name"
+            }
+        }
     }
     $policy = Get-CiipMssqlPolicy $ITEM_ID 'APPROVED_ADMIN_GRANTS'
     if ($null -ne $policy) {
@@ -99,6 +105,7 @@ try {
         $folded = [System.Collections.Generic.HashSet[string]]::new($approved, [StringComparer]::OrdinalIgnoreCase)
         $unapproved = 0
         $review = 0
+        $details = [System.Text.StringBuilder]::new()
         foreach ($row in $rows) {
             $key = "$($row.AccountName)|$($row.GrantKind)"
             if ("$($row.TotalGrants)" -cne "$($rows.Count)" -or
@@ -106,17 +113,26 @@ try {
                 -not $grants.Add($key)) {
                 throw "Invalid SQL Server administrator grant inventory."
             }
-            if (-not $approved.Contains($key)) {
-                # The guide names sysadmin; other fixed roles and case-only differences need review.
-                if ($folded.Contains($key) -or
-                    "$($row.GrantKind)" -cmatch '\AROLE:(?:serveradmin|setupadmin|processadmin|diskadmin|dbcreator|bulkadmin)\z') { $review++ }
-                else { $unapproved++ }
+            if ($approved.Contains($key)) { $state = '승인' }
+            elseif ($folded.Contains($key)) {
+                $state = '대소문자 대조 필요'
+                $review++
             }
+            elseif ("$($row.GrantKind)" -cmatch '\AROLE:(?:serveradmin|setupadmin|processadmin|diskadmin|dbcreator|bulkadmin)\z') {
+                $state = '추가 검토 고정 서버 역할'
+                $review++
+            }
+            else {
+                $state = '승인 목록 불일치'
+                $unapproved++
+            }
+            $null = $details.Append("`n- ${state}: $key")
         }
         if ($grants.Count -eq 0) {
             throw "SQL Server administrator grant inventory is incomplete."
         }
         $command_result = "- 관리자 권한: $($grants.Count)건`n- 미승인 권한: ${unapproved}건"
+        $command_result += $details.ToString()
         if ($unapproved -gt 0) {
             $diagnosis_result = "VULNERABLE"
             $status = "취약"

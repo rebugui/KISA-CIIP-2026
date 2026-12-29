@@ -181,7 +181,11 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
             SELECT object_id FROM sys.system_objects
             WHERE type = 'X' AND (name LIKE 'xp[_]reg%' OR name LIKE 'xp[_]instance[_]reg%')
         )
-        SELECT CONCAT('CIIP:D24:', (SELECT COUNT(*) FROM registry), ':', COUNT(*), ':END')
+        SELECT CONCAT('CIIP:D24:', (SELECT COUNT(*) FROM registry), ':', COUNT(*), ':',
+            (SELECT COUNT(*) FROM sys.database_permissions
+             WHERE state IN ('G','W') AND permission_name IN ('EXECUTE','CONTROL')
+                AND (class = 0 OR (class = 3 AND major_id = SCHEMA_ID(N'sys')))
+                AND grantee_principal_id IN (DATABASE_PRINCIPAL_ID(N'guest'), DATABASE_PRINCIPAL_ID(N'public'))), ':END')
         FROM registry
         JOIN sys.database_permissions AS permission ON permission.major_id = registry.object_id
         WHERE permission.class = 1 AND permission.permission_name = 'EXECUTE'
@@ -212,3 +216,106 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
         FROM sys.server_audits AS audit
         LEFT JOIN sys.dm_server_audit_status AS runtime ON runtime.audit_id = audit.audit_id;
 -- END D26
+
+-- Report display only: the names behind the counts above. They never change a result.
+
+-- BEGIN D03 NAMES
+SELECT CONCAT('CIIP:NAME:', name, ' (is_policy_checked=', CONVERT(int, is_policy_checked), ', is_expiration_checked=',
+    CONVERT(int, is_expiration_checked), '):END') AS Line
+FROM sys.sql_logins WHERE is_disabled = 0 AND (is_policy_checked = 0 OR is_expiration_checked = 0);
+-- END D03 NAMES
+
+-- BEGIN D05 NAMES
+SELECT CONCAT('CIIP:NAME:', name, ' (is_policy_checked=0):END') AS Line
+FROM sys.sql_logins WHERE is_disabled = 0 AND is_policy_checked = 0;
+-- END D05 NAMES
+
+-- BEGIN D09 NAMES
+SELECT CONCAT('CIIP:NAME:', name, ' (is_policy_checked=0):END') AS Line
+FROM sys.sql_logins WHERE is_disabled = 0 AND is_policy_checked = 0;
+-- END D09 NAMES
+
+-- BEGIN D08 NAMES
+-- Only the format version, never the verifier.
+SELECT CONCAT('CIIP:NAME:', name, ' (version ', CONVERT(int, SUBSTRING(password_hash,1,1)), '):END') AS Line
+FROM sys.sql_logins WHERE is_disabled = 0 AND (password_hash IS NULL OR SUBSTRING(password_hash,1,1) NOT IN (0x02,0x03));
+-- END D08 NAMES
+
+-- BEGIN D10 NAMES
+SELECT CONCAT('CIIP:NAME:', ip_address, ' port ', port, ':END') AS Line
+FROM sys.dm_tcp_listener_states WHERE type = 0 AND state = 0;
+-- END D10 NAMES
+
+-- BEGIN D11 NAMES
+WITH grants AS (
+    SELECT principal.name COLLATE DATABASE_DEFAULT AS grantee,
+        permission.permission_name COLLATE DATABASE_DEFAULT AS granted, object.name COLLATE DATABASE_DEFAULT AS object_name
+    FROM sys.database_permissions AS permission
+    JOIN sys.database_principals AS principal ON principal.principal_id = permission.grantee_principal_id
+    JOIN sys.system_objects AS object ON object.object_id = permission.major_id
+    WHERE permission.class = 1 AND permission.state IN ('G', 'W')
+        AND permission.permission_name IN ('SELECT', 'EXECUTE') AND object.schema_id = SCHEMA_ID('sys')
+)
+-- public holds thousands of default grants, so only its totals are listed.
+SELECT CONCAT('CIIP:NAME:', grantee, ' ', granted, ' (', COUNT(*), '):END') AS Line FROM grants WHERE grantee = 'public' GROUP BY grantee, granted
+UNION ALL
+SELECT CONCAT('CIIP:NAME:', grantee, ' ', granted, ' sys.', object_name, ':END') FROM grants WHERE grantee <> 'public';
+-- END D11 NAMES
+
+-- BEGIN D17 NAMES
+SELECT CONCAT('CIIP:NAME:', principal.name COLLATE DATABASE_DEFAULT, ' ', permission.permission_name COLLATE DATABASE_DEFAULT, ':END') AS Line
+FROM sys.server_permissions AS permission
+JOIN sys.server_principals AS principal ON principal.principal_id = permission.grantee_principal_id
+WHERE permission.class = 100 AND permission.state IN ('G','W')
+    AND permission.permission_name IN ('VIEW SERVER SECURITY AUDIT', 'CONTROL SERVER', 'ALTER ANY SERVER AUDIT');
+-- END D17 NAMES
+
+-- BEGIN D18 NAMES
+SELECT CONCAT('CIIP:NAME:', permission.permission_name COLLATE DATABASE_DEFAULT, ' ',
+    CASE permission.class WHEN 1 THEN CONCAT(SCHEMA_NAME(object.schema_id), '.', object.name)
+        WHEN 3 THEN CONCAT('SCHEMA ', SCHEMA_NAME(permission.major_id)) ELSE 'DATABASE' END COLLATE DATABASE_DEFAULT, ':END') AS Line
+FROM sys.database_permissions AS permission
+LEFT JOIN sys.objects AS object ON permission.class = 1 AND object.object_id = permission.major_id
+WHERE permission.state IN ('G','W') AND permission.grantee_principal_id = DATABASE_PRINCIPAL_ID(N'public')
+    AND ((permission.class = 1 AND object.is_ms_shipped = 0) OR permission.class = 3
+        OR (permission.class = 0 AND permission.permission_name <> 'CONNECT'));
+-- END D18 NAMES
+
+-- BEGIN D20 NAMES
+SELECT CONCAT('CIIP:NAME:', schema_owner.name, '.', object.name, ' (',
+    USER_NAME(COALESCE(object.principal_id, schema_owner.principal_id)), '):END') AS Line
+FROM sys.objects AS object
+JOIN sys.schemas AS schema_owner ON schema_owner.schema_id = object.schema_id
+WHERE object.is_ms_shipped = 0
+    AND COALESCE(object.principal_id, schema_owner.principal_id) <> DATABASE_PRINCIPAL_ID(N'dbo');
+-- END D20 NAMES
+
+-- BEGIN D21 NAMES
+SELECT CONCAT('CIIP:NAME:', grantee.name COLLATE DATABASE_DEFAULT, ' ', permission.permission_name COLLATE DATABASE_DEFAULT, ' (server):END') AS Line
+FROM sys.server_permissions AS permission
+JOIN sys.server_principals AS grantee ON grantee.principal_id = permission.grantee_principal_id
+WHERE permission.state = 'W' AND grantee.type <> 'R'
+UNION ALL
+SELECT CONCAT('CIIP:NAME:', grantee.name COLLATE DATABASE_DEFAULT, ' ', permission.permission_name COLLATE DATABASE_DEFAULT, ' ',
+    CASE permission.class WHEN 1 THEN CONCAT(OBJECT_SCHEMA_NAME(permission.major_id), '.', OBJECT_NAME(permission.major_id))
+        WHEN 3 THEN CONCAT('SCHEMA ', SCHEMA_NAME(permission.major_id)) ELSE permission.class_desc END COLLATE DATABASE_DEFAULT, ':END')
+FROM sys.database_permissions AS permission
+JOIN sys.database_principals AS grantee ON grantee.principal_id = permission.grantee_principal_id
+WHERE permission.state = 'W' AND grantee.type <> 'R';
+-- END D21 NAMES
+
+-- BEGIN D24 NAMES
+SELECT CONCAT('CIIP:NAME:', USER_NAME(grantee_principal_id), ' ', permission_name COLLATE DATABASE_DEFAULT,
+    CASE class WHEN 0 THEN ' DATABASE' ELSE ' SCHEMA sys' END, ':END') AS Line
+FROM sys.database_permissions
+WHERE state IN ('G','W') AND permission_name IN ('EXECUTE','CONTROL')
+    AND (class = 0 OR (class = 3 AND major_id = SCHEMA_ID(N'sys')))
+    AND grantee_principal_id IN (DATABASE_PRINCIPAL_ID(N'guest'), DATABASE_PRINCIPAL_ID(N'public'))
+UNION ALL
+SELECT CONCAT('CIIP:NAME:', USER_NAME(permission.grantee_principal_id), ' EXECUTE sys.', object.name, ':END')
+FROM sys.system_objects AS object
+JOIN sys.database_permissions AS permission ON permission.class = 1 AND permission.major_id = object.object_id
+WHERE object.type = 'X' AND (object.name LIKE 'xp[_]reg%' OR object.name LIKE 'xp[_]instance[_]reg%')
+    AND permission.permission_name = 'EXECUTE' AND permission.state IN ('G','W')
+    AND permission.grantee_principal_id IN (DATABASE_PRINCIPAL_ID(N'guest'), DATABASE_PRINCIPAL_ID(N'public'));
+-- END D24 NAMES

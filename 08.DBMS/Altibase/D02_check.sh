@@ -69,6 +69,7 @@ diagnose_dbms_account_inventory() {
         if counts="$(altibase_inventory_counts "$anchor" "$evidence_id" "$field" "$allow_empty" "$policy_available" "$policy_input" "$evidence_file")"; then
             read -r observed excess public_grants <<< "$counts"
             printf -v evidence -- '- 확인한 %s: %s건\n- 승인 목록에 없는 항목: %s건' "$label" "$observed" "$excess"
+            if [[ "$counts" == *$'\n'* ]]; then evidence+=$'\n'"${counts#*$'\n'}"; fi
             if (( public_grants )); then
                 result="VULNERABLE"
                 status="취약"
@@ -95,6 +96,7 @@ diagnose_dbms_account_inventory() {
         fi
     fi
 
+    if [[ -z "${observed:-}" ]]; then inventory_display "$evidence_file" D02 "계정 (승인 미확인)"; fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

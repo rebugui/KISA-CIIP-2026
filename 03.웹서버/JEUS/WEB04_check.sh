@@ -56,6 +56,7 @@ fi
 if [[ -n "${checked:-}" && "${checked:-0}" != 0 ]]; then
     evidence+=$'\n- 확인 범위: 지정한 배포 서술자만 점검했습니다. 지정하지 않은 애플리케이션의 설정은 점검하지 않았습니다.'
 fi
+jeus_append_details "${scan:-}"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

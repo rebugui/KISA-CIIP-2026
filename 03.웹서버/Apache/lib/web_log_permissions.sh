@@ -41,7 +41,8 @@ web_log_group_member_state() {
     declare -F ciip_external_account_source >/dev/null || return 2
     ! ciip_external_account_source passwd || return 2
     ! ciip_external_account_source group || return 2
-    command_exec awk -F: -v gid="$gid" -v approved="$approved_uid" '
+    command_exec CIIP_LOG_GID="$gid" CIIP_LOG_UID="$approved_uid" awk -F: '
+        BEGIN { gid=ENVIRON["CIIP_LOG_GID"]; approved=ENVIRON["CIIP_LOG_UID"] }
         FILENAME == ARGV[1] {
             uid[$1]=$3
             if ($4 == gid && $3 != 0 && $3 != approved) other=1
@@ -67,7 +68,7 @@ web_log_path_needs_acl_review() {
 }
 
 inspect_web_log_ancestors() {
-    local child="$1" parent mode
+    local child="$1" parent mode shown_parent
     while [[ "$child" != / ]]; do
         parent="${child%/*}"
         parent="${parent:-/}"
@@ -75,7 +76,8 @@ inspect_web_log_ancestors() {
             incomplete=1
         elif (( (8#$mode & 01003) == 0003 )); then
             parent_unsafe=$((parent_unsafe + 1))
-            [[ "$parent_paths" == *" [$parent]"* ]] || parent_paths+=" [$parent]"
+            ciip_display_name shown_parent "$parent"
+            [[ "$parent_paths" == *" [$shown_parent]"* ]] || parent_paths+=" [$shown_parent]"
         else
             web_log_owner_is_approved "$parent" || owner_unknown=$((owner_unknown+1))
             if web_log_path_needs_acl_review "$parent"; then acl_unknown=$((acl_unknown+1)); fi
@@ -114,7 +116,7 @@ diagnose_web_log_permissions() {
     local files=0 directories=0 unsafe=0 parent_unsafe=0 incomplete=0
     local group_write_unknown=0 members gid
     if [[ -z "${CIIP_COMMAND_LOG:-}" ]] && declare -F command_log_start >/dev/null; then command_log_start; fi
-    local parent_paths="" unsafe_paths="" unread_paths=""
+    local parent_paths="" unsafe_paths="" unread_paths="" shown_entry
     case "$variable" in
         CIIP_JEUS_LOG_DIR|CIIP_WEBTOB_LOG_DIR)
             directory_mask=05027
@@ -171,7 +173,8 @@ diagnose_web_log_permissions() {
             fi
             if ! mode="$(read_web_log_mode "$entry")"; then
                 metadata_errors=$((metadata_errors+1))
-                unread_paths+=$'\n'"  - ${entry//[[:cntrl:]]/?}"
+                ciip_display_name shown_entry "$entry"
+                unread_paths+=$'\n'"  - $shown_entry"
                 continue
             fi
             # WebtoB 파일의 초과가 그룹 쓰기뿐이면 그룹에 다른 구성원이 없을 때만 허용한다.
@@ -187,7 +190,8 @@ diagnose_web_log_permissions() {
             fi
             if (( (8#$mode & disallowed) != 0 )); then
                 unsafe=$((unsafe+1))
-                unsafe_paths+=$'\n'"  - ${entry//[[:cntrl:]]/?} (권한 $mode)"
+                ciip_display_name shown_entry "$entry"
+                unsafe_paths+=$'\n'"  - $shown_entry (권한 $mode)"
             fi
             web_log_owner_is_approved "$entry" || owner_unknown=$((owner_unknown+1))
             if (( (8#$mode & 0070) != 0 )) && ! web_log_group_is_approved "$entry"; then

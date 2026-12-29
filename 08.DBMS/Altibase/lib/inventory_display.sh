@@ -1,0 +1,47 @@
+#!/bin/bash
+# 대상 표식을 확인하고 분리한 자료만 읽는다. 표시 결과는 판정 입력으로 쓰지 않는다.
+inventory_display() {
+    local file="$1" code="$2" label="$3" details="" days="${4:-}"
+    [[ -f "$file" && -r "$file" ]] || return 0
+    [[ "$days" =~ ^[1-9][0-9]{0,5}$ ]] || days=""
+    details=$(CIIP_ROW_CODE="$code" CIIP_ROW_LABEL="$label" CIIP_ROW_DAYS="$days" LC_ALL=C awk '
+        BEGIN {
+            code=ENVIRON["CIIP_ROW_CODE"]
+            label=ENVIRON["CIIP_ROW_LABEL"]
+            days=ENVIRON["CIIP_ROW_DAYS"]
+            prefix="CIIP:" code ":" (code=="D04ADMIN" ? "GRANT" : "ACCOUNT") ":"
+        }
+        NR==1 { sub(/^\357\273\277/, "") }
+        { sub(/^[[:blank:]]+/, ""); sub(/[[:space:]]+$/, "") }
+        /^([[]ERR-|TB[RS]-[0-9]+)/ { bad=1; next }
+        index($0,"CIIP:" code ":COUNT:")==1 && /:COUNT:(0|[1-9][0-9]*):END$/ {
+            counts++
+            split($0,fields,":")
+            expected=fields[4]+0
+            next
+        }
+        code=="D03" && /^CIIP:D03:CASE_SENSITIVE:[01]:END$/ { next }
+        index($0,prefix)==1 && /:END$/ {
+            value=substr($0,length(prefix)+1)
+            sub(/:END$/, "", value)
+            if (!length(value) || value ~ /[[:cntrl:]]/ || seen[value]++) { bad=1; next }
+            if (code=="D04ADMIN" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/) { bad=1; next }
+            if (code=="D03") {
+                if (split(value,p,":")!=3 || !length(p[1]) || !length(p[2]) || !length(p[3])) { bad=1; next }
+                life=p[2]
+                if (life ~ /^[0-9]+([.][0-9]+)?$/) life=life "일"
+                value=p[1] ", 사용 기간 " life ", 검증 함수 " p[3]
+            }
+            rows[++names]=value
+            next
+        }
+        $0=="CIIP:" code || index($0,"CIIP:" code ":")==1 { bad=1 }
+        END {
+            if (bad || counts!=1 || (names && names!=expected)) exit
+            for (i=1; i<=names; i++) print "- " label ": " rows[i]
+            if (code=="D03" && days!="") print "- 최대 사용 기간 기준: " days "일"
+            if (expected && !names) print "- " label ": 이름은 제출 자료에 없음"
+        }
+    ' < "$file") || details="- $label: 상세 표시 확인 불가"
+    if [[ -n "$details" ]]; then evidence+="${evidence:+$'\n'}$details"; fi
+}

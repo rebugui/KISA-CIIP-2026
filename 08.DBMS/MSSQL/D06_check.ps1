@@ -78,11 +78,13 @@ try {
     if (!($env:CIIP_MSSQL_ACCOUNT_USAGE_EVIDENCE)) {
         $accounts = Get-MssqlActiveLoginNames
         $command_result = "- 활성 계정: $($accounts.Count)개`n- 사용 유형 자료: 확인 불가"
+        foreach ($name in $accounts) { $command_result += "`n- 사용 구분 미제출: $name" }
     }
     $policy = Get-CiipMssqlPolicy $ITEM_ID 'ACCOUNT_USAGE_EVIDENCE'
     if ($null -ne $policy) {
         if (!$accounts) { $accounts = Get-MssqlActiveLoginNames }
         $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $details = [System.Collections.Generic.List[string]]::new()
         $reviewed = $shared = 0
         foreach ($line in $policy.Lines) {
             $fields = $line.Split([char]9)
@@ -92,9 +94,17 @@ try {
                 throw "Invalid SQL Server account usage evidence."
             }
             if ($fields[1] -cne 'UNKNOWN') { $reviewed++ }
-            if ($fields[1] -ceq 'SHARED') { $shared++ }
+            if ($fields[1] -ceq 'SHARED') {
+                $shared++
+                $details.Add("- 공유 계정: $($fields[0])")
+            }
+            elseif ($fields[1] -ceq 'UNKNOWN') { $details.Add("- 사용 구분 확인 필요: $($fields[0])") }
         }
         $command_result = "- 활성 계정: $($accounts.Count)개`n- 사용 확인: ${reviewed}개`n- 공유 계정: ${shared}개"
+        foreach ($name in $accounts) {
+            if (!$seen.Contains($name)) { $details.Add("- 사용 구분 미제출: $name") }
+        }
+        if ($details.Count) { $command_result += "`n" + ($details -join "`n") }
         if ($shared -gt 0) {
             $diagnosis_result = "VULNERABLE"
             $status = "취약"

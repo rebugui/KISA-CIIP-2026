@@ -86,7 +86,8 @@ diagnose_dbms_password_policy() {
     local summary="대상 DB에서 ${inventory}을 읽기 전용으로 실행하고 전체 조회 결과를 지정하세요."
 
     if [[ -f "$snapshot" && -r "$snapshot" ]]; then
-        if stats="$(awk -F ':' -v item="${ITEM_ID//-/}" -v bom=$'\xef\xbb\xbf' '
+        if stats="$(CIIP_CODE="${ITEM_ID//-/}" CIIP_BOM=$'\xef\xbb\xbf' awk -F ':' '
+            BEGIN { item=ENVIRON["CIIP_CODE"]; bom=ENVIRON["CIIP_BOM"] }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, ""); sub(/^[[:blank:]]+/, ""); sub(/[[:blank:]]+$/, "") }

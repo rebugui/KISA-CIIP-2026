@@ -90,7 +90,9 @@ GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 �
 oracle_require_local_host
 
 diagnose() {
-    local -a checked_paths=()
+    local -a checked_paths=() path_state=()
+    local catalog_checked=0
+    local path_details=""
     local home="${ORACLE_HOME:-}" admin="${TNS_ADMIN:-}" oracle_owner=""
     local result="MANUAL" status="수동진단"
     local summary="Oracle 서버에서 설치 및 네트워크 설정 경로와 파일 권한을 확인하세요."
@@ -109,11 +111,12 @@ diagnose() {
         local listener="${CIIP_ORACLE_LISTENER:-LISTENER}" listener_file=""
         if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
            output="$(oracle_listener_status "$listener" 2>/dev/null)"; then
-            listener_file="$(sed -nE 's/^Listener Parameter File[[:blank:]]+(\/.*)$/\1/p' <<< "$output")"
+            listener_file="$(sed -n 's/^Listener Parameter File[[:blank:]][[:blank:]]*\(\/.*\)$/\1/p' <<< "$output")"
         fi
         if [[ -f "$listener_file" ]]; then
             check_path "$listener_file"
         else
+            oracle_unverified_path "리스너 설정 파일" "$listener_file"
             uncertain=$((uncertain + 1))
         fi
         for path in "$admin"/*.ora "$home"/dbs/init*.ora; do
@@ -150,8 +153,9 @@ diagnose() {
                         other_home="${path%/dbs/*}"
                     fi
                     if [[ -f "$path" ]]; then
-                        check_path "$path"
+                        check_path "$path" catalog
                     else
+                        oracle_unverified_path "카탈로그 파일 ($kind)" "$path"
                         uncertain=$((uncertain + 1))
                     fi
                 fi
@@ -163,6 +167,7 @@ diagnose() {
                     password=1
                     check_path "$path"
                 else
+                    oracle_unverified_path "암호 파일" "$path"
                     uncertain=$((uncertain + 1))
                 fi
             fi
@@ -181,13 +186,14 @@ diagnose() {
             summary+=" 접속 DB의 파일이 다른 설치 홈(${other_home})에 있습니다. ORACLE_HOME(${home})을 접속 DB의 홈으로 지정해 확인하세요."
         fi
     fi
-    local evidence="- 권한 조회 성공: ${checked}건"$'\n'"- 조회한 경로 중 공개 쓰기: ${writable}건"$'\n'"- 추가 확인: ${uncertain}건"$'\n'"- 확인한 카탈로그 파일: ${seen}개"
+    local evidence="- 권한 조회 성공: ${checked}건"$'\n'"- 조회한 경로 중 공개 쓰기: ${writable}건"$'\n'"- 추가 확인: ${uncertain}건"$'\n'"- 카탈로그 수신: ${seen}행"$'\n'"- 확인한 카탈로그 파일: ${catalog_checked}개"
     if [[ "$home" != /* || "$home" == / || ! -d "$home" ]]; then
         evidence="- ORACLE_HOME: 유효한 설치 디렉터리 확인 불가"
         command_none "Oracle 설치 디렉터리 확인 불가"
     elif ! command -v lsnrctl >/dev/null 2>&1; then
         evidence+=$'\n- lsnrctl: 명령 없음'
     fi
+    evidence+="$path_details"
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

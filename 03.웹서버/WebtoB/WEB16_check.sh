@@ -28,15 +28,26 @@ status="수동진단"
 summary="정상 응답과 오류 응답의 운영 헤더를 가상 호스트별로 확인하세요."
 evidence="- 응답 헤더: 확인 불가"
 command_none "저장 응답 파일 없음 또는 읽기 불가"
-if scan="$(web_headers "$@" 2>/dev/null)"; then
+if scan="$(web_evidence_details=1 web_headers "$@" 2>/dev/null)"; then
     read -r result checked exposed incomplete <<< "$scan"
     printf -v evidence -- '- 확인한 증적: %s개\n- 서버 정보 노출: %s건\n- 확인 필요: %s개' "$checked" "$exposed" "$incomplete"
+    if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
     case "$result" in
         GOOD) status="양호"; summary="제공된 정상 및 오류 헤더에서 버전이나 운영체제 정보가 보이지 않습니다." ;;
         VULNERABLE) status="취약"; summary="응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다." ;;
     esac
 fi
-if [[ "$result" == GOOD ]] && webtob_other_hosts "$#"; then
+webtob_host_setting tokens
+webtob_with_response "$result" "$*"
+evidence+="$host_details"
+if [[ "$host_basis $result" == "file GOOD" ]]; then
+    summary="http.m의 모든 NODE와 VHOST가 제품명만 표시하거나 Server 헤더를 보내지 않도록 설정돼 있습니다."
+elif [[ "$host_basis" == file ]]; then
+    summary="http.m의 ServerTokens가 서버 버전이나 운영체제 정보를 표시하도록 설정돼 있습니다."
+elif [[ "$host_basis" == conflict ]]; then
+    summary="제출한 응답에는 정보 노출이 없지만 http.m의 ServerTokens 설정과 다릅니다. 설정 적용 여부를 확인하세요."
+fi
+if [[ "$result" == GOOD && "$host_verdict" != GOOD ]] && webtob_other_hosts "$#"; then
     evidence+=$'\n- 확인 범위: 전체 가상 호스트의 응답 확인 불가'
     result="MANUAL" status="수동진단"
     summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."

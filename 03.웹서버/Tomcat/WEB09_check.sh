@@ -34,7 +34,7 @@ diagnose_vendor_web_worker_account() {
         columns=(-o stat= -o comm=)
     fi
     local -a web_source=(ps -e -ww -o uid= "${columns[@]}")
-    if counts="$(ciip_web_filter awk -v product="$product" -v approved="$approved_uid" '
+    if counts="$(ciip_web_filter awk '
             {
                 executable=$2
                 sub(/^.*\//, "", executable)
@@ -81,7 +81,7 @@ diagnose_vendor_web_worker_account() {
                 print observed+0, root_workers+0, other+0, root_jsvc+0
                 for (i=1;i<=observed;i++) if (i in lines) print lines[i]
             }
-        ' 2>/dev/null)"; then
+        ' "product=$product" "approved=$approved_uid" - 2>/dev/null)"; then
         read -r observed root_workers other root_jsvc <<< "$counts"
         if [[ "$counts" == *$'\n'* ]]; then details=$'\n'"${counts#*$'\n'}"; fi
         # A root jsvc whose own child is also jsvc is the controller, not a request worker.

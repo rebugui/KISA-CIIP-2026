@@ -41,7 +41,28 @@ if scan="$(vendor_error_pages "$@" 2>/dev/null)"; then
         VULNERABLE) status="취약"; summary="오류 응답에 제품 기본 페이지 또는 내부 정보 노출이 확인됐습니다." ;;
     esac
 fi
-if [[ "$result" == GOOD ]] && webtob_other_hosts; then
+codes="404 500"
+if [[ "${1:-}" == --required ]]; then
+    codes=""
+    for code in "${@:2}"; do
+        [[ "$code" =~ ^[45][0-9][0-9]$ ]] || break
+        codes+="${codes:+ }$code"
+    done
+fi
+supplied="$*"
+if [[ "$supplied" == "--required $codes" ]]; then supplied=""; fi
+webtob_host_setting errors "$codes"
+webtob_with_response "$result" "$supplied"
+evidence+="$host_details"
+if [[ "$host_basis" == file ]]; then
+    case "$result" in
+        GOOD) summary="http.m의 모든 NODE와 VHOST가 필수 오류 코드의 페이지를 지정합니다." ;;
+        VULNERABLE) summary="http.m의 NODE와 VHOST에 오류 페이지가 지정돼 있지 않습니다." ;;
+    esac
+elif [[ "$host_basis" == conflict ]]; then
+    summary="제출한 응답은 승인된 페이지지만 http.m에 오류 페이지 설정이 없습니다. 응답을 만드는 위치와 적용 범위를 확인하세요."
+fi
+if [[ "$result" == GOOD && "$host_verdict" != GOOD ]] && webtob_other_hosts; then
     evidence+=$'\n- 확인 범위: 전체 가상 호스트의 응답 확인 불가'
     result="MANUAL" status="수동진단"
     summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."

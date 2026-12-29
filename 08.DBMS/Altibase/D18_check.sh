@@ -33,7 +33,8 @@ diagnose_dbms_public_grants() {
     local summary="대상 DB의 전체 카탈로그에서 D18_check.sh --print-sql 출력 SQL을 읽기 전용으로 실행하고 증적을 지정하세요."
 
     if [[ -f "$snapshot" && -r "$snapshot" ]]; then
-        if counts="$(awk -F ':' -v allow_admin_count="$allow_admin_count" -v bom=$'\xef\xbb\xbf' '
+        if counts="$(CIIP_ALLOW_ADMIN="$allow_admin_count" awk -F ':' '
+            BEGIN { allow_admin_count=ENVIRON["CIIP_ALLOW_ADMIN"]+0; bom="\357\273\277" }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, ""); sub(/^[[:blank:]]+/, ""); sub(/[[:blank:]]+$/, "") }
@@ -67,6 +68,7 @@ diagnose_dbms_public_grants() {
             summary="D-18 집계의 형식과 조회 성공 여부를 확인하세요."
         fi
     fi
+    if [[ -n "${total:-}" ]]; then evidence+=$'\n- PUBLIC 권한 명세: 이름은 제출 자료에 없음'; fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

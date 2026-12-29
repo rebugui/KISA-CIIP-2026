@@ -39,7 +39,11 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
             SELECT object_id FROM sys.system_objects
             WHERE type = 'X' AND (name LIKE 'xp[_]reg%' OR name LIKE 'xp[_]instance[_]reg%')
         )
-        SELECT CONCAT('CIIP:D24:', (SELECT COUNT(*) FROM registry), ':', COUNT(*), ':END')
+        SELECT CONCAT('CIIP:D24:', (SELECT COUNT(*) FROM registry), ':', COUNT(*), ':',
+            (SELECT COUNT(*) FROM sys.database_permissions
+             WHERE state IN ('G','W') AND permission_name IN ('EXECUTE','CONTROL')
+                AND (class = 0 OR (class = 3 AND major_id = SCHEMA_ID(N'sys')))
+                AND grantee_principal_id IN (DATABASE_PRINCIPAL_ID(N'guest'), DATABASE_PRINCIPAL_ID(N'public'))), ':END')
         FROM registry
         JOIN sys.database_permissions AS permission ON permission.major_id = registry.object_id
         WHERE permission.class = 1 AND permission.permission_name = 'EXECUTE'
@@ -49,15 +53,24 @@ SQL
 }
 
 diagnose() {
-    local state evidence=""
+    local state evidence="" result="MANUAL" status="수동진단"
     local summary="master의 레지스트리 관련 시스템 확장 저장 프로시저와 권한을 조회할 수 없습니다."
 
     if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
-       [[ "$state" =~ ^CIIP:D24:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
+       [[ "$state" =~ ^CIIP:D24:([0-9]{1,9}):([0-9]{1,9})(:([0-9]{1,9}))?:END$ ]]; then
+        local direct=$((10#${BASH_REMATCH[2]})) procedures=$((10#${BASH_REMATCH[1]})) scoped="${BASH_REMATCH[4]}"
         evidence="- master 레지스트리 관련 확장 저장 프로시저: ${BASH_REMATCH[1]}개"$'\n'"- guest·public 직접 실행 권한: ${BASH_REMATCH[2]}건"
+        [[ -z "$scoped" ]] || evidence+=$'\n'"- guest·public 스키마·데이터베이스 단위 실행 권한: ${scoped}건"
         summary="제한 대상 프로시저 목록을 검토하고 guest·public의 직접 및 상속 실행 권한을 확인하세요."
+        if (( direct > 0 )); then
+            result="VULNERABLE" status="취약"
+            summary="레지스트리 관련 시스템 확장 저장 프로시저의 실행 권한을 guest 또는 public에 부여했습니다."
+        elif (( procedures > 0 )) && [[ -n "$scoped" ]] && (( 10#$scoped == 0 )); then
+            result="GOOD" status="양호"
+            summary="레지스트리 관련 시스템 확장 저장 프로시저의 실행 권한을 guest와 public에 부여하지 않았습니다."
+        fi
     fi
-    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

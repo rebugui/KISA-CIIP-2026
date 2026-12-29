@@ -78,6 +78,9 @@ try {
     if (!($env:CIIP_MSSQL_APPROVED_LOGINS -or $env:CIIP_MSSQL_APPROVED_ACCOUNTS)) {
         $accounts = Get-MssqlActiveLoginNames
         $command_result = "- 전체 활성 계정: $($accounts.Count)개`n- 승인 목록: 확인 불가"
+        foreach ($name in $accounts) {
+            $command_result += "`n- 승인 미확인: $name"
+        }
     }
     $policy = Get-CiipMssqlPolicy $ITEM_ID 'APPROVED_LOGINS'
     if ($null -ne $policy) {
@@ -94,6 +97,10 @@ try {
         $unapproved = @($accounts | Where-Object { -not $folded.Contains($_) }).Count
         $casing = @($accounts | Where-Object { -not $approved.Contains($_) -and $folded.Contains($_) }).Count
         $command_result = "- 전체 활성 계정: $($accounts.Count)개`n- 미승인 계정: ${unapproved}개"
+        foreach ($name in $accounts) {
+            if (!$folded.Contains($name)) { $command_result += "`n- 승인 목록에 없는 계정: $name" }
+            elseif (!$approved.Contains($name)) { $command_result += "`n- 대소문자 대조 필요: $name" }
+        }
         if ($unapproved -gt 0) {
             $diagnosis_result = "VULNERABLE"
             $status = "취약"

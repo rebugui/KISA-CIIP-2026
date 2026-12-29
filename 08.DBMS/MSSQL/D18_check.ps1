@@ -72,6 +72,7 @@ try {
         $counts = @($row.ObjectGrants, $row.SchemaGrants, $row.DatabaseGrants)
         if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0) {
             $command_result = @(
+                "- 대상 DB: $($database -replace '[\p{Cc}\p{Zl}\p{Zp}]',' ')"
                 "- public 직접 부여 사용자 개체·열: $($row.ObjectGrants)건"
                 "- public 직접 부여 스키마: $($row.SchemaGrants)건"
                 "- public 직접 부여 데이터베이스(CONNECT 제외): $($row.DatabaseGrants)건"

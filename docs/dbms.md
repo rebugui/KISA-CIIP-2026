@@ -107,6 +107,10 @@ SQL Server Linux의 Bash `D-14`는 단독 실행에서 주요 파일 또는 디�
 
 SQL Server Bash·PowerShell의 `D-20`과 `D-21`은 일괄 실행 전에 `CIIP_MSSQL_DATABASE`로 대상 데이터베이스를 지정합니다. 개별 실행에서는 첫 번째 인수가 우선하며, 둘 다 생략하면 `master`를 확인합니다. 승인 정책이 다른 데이터베이스는 각각 실행합니다.
 
+SQL Server `D-21`은 역할이 아닌 주체에 직접 부여한 `WITH GRANT OPTION`이 한 건이라도 있으면 취약입니다. `D-24`는 `master`의 레지스트리 관련 확장 저장 프로시저 실행 권한이 `guest`나 `public`에 있으면 취약이고, 스키마·데이터베이스 단위 권한까지 0건이면 양호입니다. SQL Server는 기본으로 `xp_regread` 같은 일부 프로시저를 `public`에 허용하므로 가이드대로 회수하지 않은 설치는 취약으로 나옵니다. DBA 제출 자료만으로는 양호로 판정하지 않습니다.
+
+Windows PowerShell `D-14`는 주요 파일이나 그 폴더에 `Everyone`, `Users`, `Authenticated Users` 같은 일반 그룹의 수정 권한이 있으면 취약으로 판정합니다. 거부 규칙이 함께 있거나 일반 그룹의 수정 권한이 없으면 나머지 계정을 확인하도록 수동진단으로 기록합니다.
+
 Altibase와 Tibero의 `D-25`는 각각 `ALTIBASE_HOME`과 `TB_HOME` 아래의 설치 빌드를 조회합니다. Tibero는 대상 인스턴스의 `TB_SID`도 지정합니다. 실행 중인 DB의 빌드와 일치하는지 확인하고 벤더 보안 권고와 대조합니다.
 
 Altibase에서는 승인된 읽기 전용 세션에서 D-25 입력 화면의 대상 확인 SQL과 `bash D25_check.sh --print-sql`로 출력한 빌드 조회 SQL을 차례로 실행합니다. 대상 확인 행과 빌드가 모두 포함된 출력 파일을 `CIIP_ALTIBASE_RUNNING_BUILD_EVIDENCE`로 지정할 수 있습니다. D-25가 설치 빌드와 실행 빌드를 각각 기록하고 일치 여부를 표시합니다. 증적을 수집한 세션과 설치 경로가 같은 인스턴스를 가리키는지 확인한 뒤, 공급사 보안 권고와 패치 이력을 대조합니다.
@@ -201,6 +205,10 @@ bash ./08.DBMS_MSSQL_run_all.sh
 Oracle은 `08.DBMS/Oracle/` 폴더를 내부 `lib/`와 함께 복사합니다. `bash D02_check.sh`로 한 항목을, `bash 08.DBMS_Oracle_run_all.sh`로 26개 항목을 점검합니다. 카탈로그 조회에는 SQL*Plus와 대상 서비스의 조회 권한이 필요합니다. 조회할 뷰와 판정에 필요한 열은 각 항목의 `--print-sql`로 확인할 수 있습니다. 예를 들어 `bash D25_check.sh --print-sql`은 실행 버전과 SQL 패치 이력을 확인하는 두 질의를 출력합니다.
 
 SQL*Plus로 자동 조회할 수 없으면 `bash D01_check.sh --print-evidence-sql > d01.sql`로 해당 항목의 증적 SQL을 만듭니다. 점검에 지정한 호스트·포트·서비스명으로 연결한 DBA 세션에서 `SPOOL d01.txt`, `@d01.sql`, `SPOOL OFF`를 실행하세요. 자료 요청에 파일의 절대 경로를 입력하거나 첫 표식부터 완료 표식까지 붙여 넣고 한 줄에 `.`을 입력합니다. 접속 주소·서비스·항목·완료 표식과 SYS 소유 뷰를 사용한 조회 형식을 확인합니다. 구형 제출본에서 조회 출처를 확인할 수 없으면 최신 항목 스크립트로 증적을 다시 수집하세요. 승인 문서를 생략하거나 설명만 제공하면 추가 확인이 필요한 항목은 수동진단으로 남습니다.
+
+SQL Server와 Oracle에 직접 접속해 점검하면 건수만으로 판정하는 항목도 해당 계정, 권한, 주소를 한 번 더 조회해 현황에 적습니다. 이 조회는 판정에 영향을 주지 않으며, 실패하면 `상세 이름: 조회하지 못함`으로 적습니다. DBA 제출 자료를 사용하면 추가로 조회하지 않습니다.
+
+Oracle `D-17`과 `D-20`은 조회한 계정이 `SYS`, `SYSTEM` 같은 Oracle 기본 관리자 계정뿐이면 승인 목록 없이도 양호로 판정합니다. 다른 계정이 있으면 승인 목록과 대조합니다.
 
 Oracle `D-12`는 실행 중인 리스너의 버전과 인증 방식을 함께 확인합니다. [KISA 상세가이드](https://www.kisa.or.kr/2060204/form?lang_type=KO&postSeq=22) 636쪽은 12c Release 2 이후를 적용 제외로 설명합니다. [Oracle의 12c Release 1 변경 내역](https://docs.oracle.com/en/database/oracle/oracle-database/18/upgrd/behavior-changes-oracle-database-12c-121.html)은 12.1부터 리스너 비밀번호 기능 지원이 종료됐다고 명시합니다. 이 프로젝트는 12.1도 로컬 OS 인증이 확인되면 `N/A`로 기록합니다. 12.1 점검 시 두 문서의 기준 차이와 기관의 적용 결정을 별도 검토 기록에 남기세요.
 

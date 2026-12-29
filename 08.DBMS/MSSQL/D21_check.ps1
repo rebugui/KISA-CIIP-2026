@@ -77,7 +77,12 @@ try {
         $counts = "$($row.ServerGrants):$($row.DatabaseGrants)"
         if ($counts -match '\A[0-9]{1,9}:[0-9]{1,9}\z') {
             $command_result = "- 역할 외 직접 WITH GRANT OPTION 부여(서버): $($row.ServerGrants)건`n- 역할 외 직접 WITH GRANT OPTION 부여(선택한 데이터베이스): $($row.DatabaseGrants)건"
-            $inspection_summary = "서버와 선택한 데이터베이스($Database)의 직접 부여를 기관 승인 목록과 대조하세요. 다른 데이터베이스는 -Database 또는 CIIP_MSSQL_DATABASE로 지정하세요."
+            $inspection_summary = "서버와 선택한 데이터베이스($Database)에 역할 외 주체로 직접 부여한 WITH GRANT OPTION이 없습니다. 다른 데이터베이스는 -Database 또는 CIIP_MSSQL_DATABASE로 지정하세요."
+            if ([int]$row.ServerGrants + [int]$row.DatabaseGrants -gt 0) {
+                $diagnosis_result = 'VULNERABLE'
+                $status = '취약'
+                $inspection_summary = "역할이 아닌 주체에 직접 부여한 WITH GRANT OPTION이 있습니다."
+            }
         }
     }
 }

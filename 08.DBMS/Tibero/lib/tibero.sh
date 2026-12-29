@@ -3,6 +3,7 @@ DBMS_PRODUCT=TIBERO
 DBMS_TARGET_VAR=CIIP_TIBERO_TARGET
 DBMS_TARGET_PATTERN='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,79}$'
 source "$SCRIPT_DIR/lib/dbms_review.sh" || return 1
+source "$SCRIPT_DIR/lib/inventory_display.sh" || return 1
 
 dbms_fields() {
     case "$1" in
@@ -46,7 +47,8 @@ dbms_extract() {
     [[ -n "$DBMS_TARGET" ]] || return 1
     LC_ALL=C iconv -f UTF-8 -t UTF-8 < "$2" >/dev/null 2>&1 &&
         LC_ALL=C tr -d '\000' < "$2" | cmp -s - "$2" || return 1
-    LC_ALL=C awk -v marker="CIIP:TARGET:$DBMS_TARGET:END" '
+    CIIP_MARKER="CIIP:TARGET:$DBMS_TARGET:END" LC_ALL=C awk '
+        BEGIN { marker=ENVIRON["CIIP_MARKER"] }
         NR == 1 { sub(/^\357\273\277/, "") }
         { sub(/\r$/, ""); line=$0; sub(/^[[:blank:]]+/, "", line); sub(/[[:blank:]]+$/, "", line) }
         line ~ /^(TB[RS]-[0-9]+|\[ERR-[[:xdigit:]]+\]|ERROR:)/ { bad=1 }
@@ -144,9 +146,12 @@ save_json_result() (
 
 tibero_inventory_counts() {
     local anchor="$1" evidence_id="$2" field="$3" allow_empty="$4" policy_available="$5" policy_input="$6" evidence_file="$7"
-    CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
-            -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
+    CIIP_DBMS_REQUIRED_ANCHORS="$anchor" CIIP_PREFIX="CIIP:${evidence_id}:" CIIP_FIELD="$field" \
+        CIIP_ALLOW_EMPTY="$allow_empty" CIIP_HAS_POLICY="$policy_available" awk '
             BEGIN {
+                prefix=ENVIRON["CIIP_PREFIX"]; field=ENVIRON["CIIP_FIELD"]
+                allow_empty=ENVIRON["CIIP_ALLOW_EMPTY"]+0; policy_available=ENVIRON["CIIP_HAS_POLICY"]+0
+                bom="\357\273\277"
                 anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"]
                 needs_approval=(prefix ~ /^CIIP:(D11|D17|D20):/)
                 # Accounts the guide itself excludes from these reviews.
@@ -191,6 +196,7 @@ tibero_inventory_counts() {
                 if (invalid_value($0) || key in seen) invalid=1
                 seen[key]=1
                 observed++
+                if (prefix=="CIIP:D21:") direct[observed]=$0
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
                     if (policy_available && !(key in approved)) excess++
@@ -198,6 +204,7 @@ tibero_inventory_counts() {
                     next
                 } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
                     excess++
+                    missing[excess]=$0
                 }
                 next
             }
@@ -210,6 +217,17 @@ tibero_inventory_counts() {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
                 print observed+0, excess+0, public_grants+0
+                if (prefix=="CIIP:D21:") {
+                    for (i=1; i<=observed; i++)
+                        print "- 직접 부여 대상: " direct[i] (policy_available ? "" : " (승인 미확인)")
+                    exit
+                }
+                label=(field=="GRANT" ? "권한 부여" : "계정")
+                if (prefix=="CIIP:D11:") label="시스템 테이블 접근 주체"
+                if (prefix=="CIIP:D17:") label="감사 저장소 접근 주체"
+                if (prefix=="CIIP:D20:") label="객체 소유자"
+                for (i=1; i<=excess; i++) if (i in missing)
+                    print "- 승인 목록에 없는 " label ": " missing[i]
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file"
 }

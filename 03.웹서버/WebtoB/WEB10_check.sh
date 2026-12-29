@@ -15,6 +15,7 @@ source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 source "$SCRIPT_DIR/lib/webtob.sh" || exit 1
 
 inspect_evidence() (
+    local details="" shown
     shift
     local policy="$1" tmp file records checked=0 declared=0 excess=0 partial=0 verdict=MANUAL
     shift
@@ -23,7 +24,8 @@ inspect_evidence() (
     if [[ -n "$policy" ]] && { ! web_snapshot "$policy" "$tmp/policy" ||
         ! LC_ALL=C awk '{ sub(/\r$/,""); print }' "$tmp/policy" > "$tmp/policy.lf" || ! mv -f "$tmp/policy.lf" "$tmp/policy" ||
         ! command_exec awk -F '[|]' 'NF!=3 || !length($1) || !length($2) || !length($3) || ($1 $2 $3) ~ /[[:cntrl:]]/ { exit 1 }' "$tmp/policy"; }; then
-        echo 'MANUAL 0 0 0 1'; return
+        webtob_input_note "$policy" "승인 목록 읽기 또는 형식 확인 불가"
+        printf 'MANUAL 0 0 0 1%s\n' "$details"; return
     fi
     if [[ -n "$policy" ]]; then
         if command_exec awk '/[@?]/ {exit 1}' "$tmp/policy"; then
@@ -40,17 +42,23 @@ inspect_evidence() (
         fi
     fi
     for file in "$@"; do
-        if ! records=$(webtob_route_facts routes "$file" "$tmp"); then partial=$((partial+1)); continue; fi
+        if ! records=$(webtob_route_facts routes "$file" "$tmp"); then
+            partial=$((partial+1)); webtob_input_note "$file" ""; continue
+        fi
         checked=$((checked+1))
         [[ -n "$records" ]] || continue
         while IFS= read -r record; do
             declared=$((declared+1))
-            if [[ -n "$policy" ]] && ! grep -Fxq -- "$record" "$tmp/policy"; then excess=$((excess+1)); fi
+            shown="${record//[[:cntrl:]]/?}"
+            if [[ "$shown" == *[@?]* ]]; then shown="사용자 정보 또는 쿼리 생략"; fi
+            if [[ -n "$policy" ]] && ! grep -Fxq -- "$record" "$tmp/policy"; then
+                excess=$((excess+1)); webtob_input_note "$file" "미승인 프록시 경로 $shown"
+            elif [[ -z "$policy" ]]; then webtob_input_note "$file" "프록시 후보 $shown"; fi
         done <<< "$records"
     done
     if ((excess)); then verdict=VULNERABLE
     elif ((checked && !partial)) && { ((!declared)) || [[ -n "$policy" ]]; }; then verdict=GOOD; fi
-    printf '%s %d %d %d %d\n' "$verdict" "$checked" "$declared" "$excess" "$partial"
+    printf '%s %d %d %d %d%s\n' "$verdict" "$checked" "$declared" "$excess" "$partial" "$details"
 )
 
 ITEM_ID="WEB-10"
@@ -63,6 +71,10 @@ GUIDELINE_REMEDIATION="불필요한 Proxy 설정 존재 여부 점검 및 제한
 
 # 운영 WebtoB 설정을 지정합니다. CIIP_WEBTOB_APPROVED_PROXY_ROUTES에
 # 이름|경로|서버주소 형식의 승인 목록 파일을 지정합니다.
+
+if [[ $# == 0 && -n "${CIIP_WEBTOB_CONFIG:-}" ]]; then
+    set -- "$CIIP_WEBTOB_CONFIG"
+fi
 
 result="MANUAL"
 status="수동진단"
@@ -82,6 +94,7 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     evidence+=$'\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     summary+=" 적용된 설정 사본과 점검 범위를 대조하세요."
 fi
+webtob_append_details "$scan"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

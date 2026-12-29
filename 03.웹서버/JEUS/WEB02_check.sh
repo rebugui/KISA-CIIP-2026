@@ -35,8 +35,11 @@ evidence="- 비밀번호 저장 방식: 확인 불가"
 command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(jeus_accounts passwords "$descriptor" "$admins" 2>/dev/null)"; then
     read -r result strong weak unknown <<< "$scan"
-    printf -v evidence -- '- SHA-256 이상 저장 표시: %s개\n- 취약한 저장 표시: %s개\n- 확인 필요: %s개' \
-        "$strong" "$weak" "$unknown"
+    if [[ "$result" != MANUAL || "$scan" == *$'\n- 관리자 '* ]]; then
+        printf -v evidence -- '- SHA-256 이상 저장 표시: %s개\n- 취약한 저장 표시: %s개\n- 확인 필요: %s개' \
+            "$strong" "$weak" "$unknown"
+    fi
+    if [[ -n "$descriptor" ]]; then jeus_append_details "$scan"; fi
     case "$result" in
         GOOD) status="양호"; summary="확인한 관리자 계정의 저장 형식이 SHA-256 이상입니다." ;;
         VULNERABLE) status="취약"; summary="관리자 비밀번호에 평문 또는 가이드 기준에 미달하는 저장 방식이 확인됐습니다." ;;

@@ -33,16 +33,20 @@ GUIDELINE_CRITERIA_BAD="주요 설정 파일 및 디렉터리의 권한 설정 �
 GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 변경"
 
 inspect_path_chain() {
-    local candidate="$1" seen mode
+    local candidate="$1" seen mode display octal
     while :; do
         for seen in ${checked_paths[@]+"${checked_paths[@]}"}; do
             [[ "$candidate" != "$seen" ]] || return 0
         done
         checked_paths+=("$candidate")
+        ciip_display_name display "$candidate"
         if ! mode="$(command_exec stat -Lc '%a' -- "$candidate" 2>/dev/null)" ||
            [[ ! "$mode" =~ ^[0-7]{1,4}$ ]]; then
+            details+=$'\n'"- 경로 $display: 권한 확인 불가"
             unavailable=$((unavailable + 1))
         else
+            printf -v octal '%04o' "$((8#$mode))"
+            details+=$'\n'"- 경로 $display: $octal"
             checked=$((checked + 1))
             if { [[ -d "$candidate" ]] && (( (8#$mode & 01003) == 0003 )); } ||
                { [[ ! -d "$candidate" ]] && (( 8#$mode & 0002 )); }; then
@@ -56,7 +60,7 @@ inspect_path_chain() {
 }
 
 diagnose() {
-    local path resolved checked=0 writable=0 unavailable=0 evidence=""
+    local path resolved checked=0 writable=0 unavailable=0 evidence="" details="" display
     local -a checked_paths=()
     local result="MANUAL" status="수동진단"
     local summary="대상 SQL Server의 주요 파일과 디렉터리를 확인하세요. Linux 대상 호스트에서 확인한 경로를 인수로 전달하거나 Windows 대상 호스트의 파일과 레지스트리 ACL을 검토하세요."
@@ -67,6 +71,8 @@ diagnose() {
     for path in "$@"; do
         if [[ "$path" != /* || "$path" =~ [[:cntrl:]] || ! ( -f "$path" || -d "$path" ) ]] ||
            ! resolved="$(command_exec realpath -e -- "$path" 2>/dev/null)" || [[ "$resolved" =~ [[:cntrl:]] ]]; then
+            ciip_display_name display "$path"
+            details+=$'\n'"- 경로 $display: 실제 경로 확인 불가"
             unavailable=$((unavailable + 1))
             continue
         fi
@@ -80,6 +86,7 @@ diagnose() {
 
     if (( $# )); then
         evidence="- 지정 경로 및 상위 디렉터리 권한 조회 성공: ${checked}건"$'\n'"- 조회한 경로 중 기타 사용자 쓰기 권한 위반: ${writable}건"$'\n'"- 조회 불가: ${unavailable}건"
+        evidence+="$details"
         command_none "조회 가능한 절대경로 없음"
         summary="주요 파일 목록의 완전성, 파일 소유자와 그룹 구성원, 상위 디렉터리 권한 및 ACL을 확인하세요."
         if (( writable )); then

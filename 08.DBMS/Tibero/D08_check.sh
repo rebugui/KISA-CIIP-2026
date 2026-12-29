@@ -46,7 +46,8 @@ diagnose() {
     local summary="대상 인스턴스에서 D08_check.sh --print-sql 출력 SQL을 읽기 전용으로 실행하고 CIIP 집계를 지정하세요."
 
     if [[ -f "$snapshot" && -r "$snapshot" ]]; then
-        if stats="$(awk -F ':' -v bom=$'\xef\xbb\xbf' '
+        if stats="$(awk -F ':' '
+            BEGIN { bom="\357\273\277" }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, ""); sub(/^[[:blank:]]+/, ""); sub(/[[:blank:]]+$/, "") }
@@ -75,6 +76,7 @@ diagnose() {
             if (( counts )); then
                 printf -v evidence '%s\n- 전체 계정: %s개\n- SHA-256 저장 표시: %s개\n- 기타 저장 표시: %s개' \
                     "$evidence" "$total" "$shadow" "$other"
+                evidence+=$'\n- 계정 명세: 이름은 제출 자료에 없음'
             else
                 evidence+=$'\n- 계정 집계: 미수집'
             fi

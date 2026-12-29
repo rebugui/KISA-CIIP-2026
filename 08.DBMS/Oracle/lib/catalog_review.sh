@@ -17,10 +17,10 @@ dbms_other_processes() {
         return 0
     fi
     list=$(command_exec LC_ALL=C UNIX95=1 ps -e -o pid= -o ppid= -o comm= 2>/dev/null) || return 1
-    count=$(LC_ALL=C awk -v pattern="$pattern" '
+    count=$(LC_ALL=C awk '
         { name=$3; sub(/.*\//, "", name); if (name ~ pattern) parent[$1]=$2 }
         END { for (pid in parent) if (!(parent[pid] in parent)) found++; print found+0 }
-    ' <<< "$list") || return 1
+    ' pattern="$pattern" - <<< "$list") || return 1
     if (( count > 1 )); then
         printf '점검하지 않은 다른 %s이(가) 실행 중입니다(%s개). 대상을 각각 지정해 확인하세요.' "$label" "$count"
     fi

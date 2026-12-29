@@ -54,6 +54,25 @@ function Get-CiipMssqlEvidenceSql([string]$ItemId) {
         "`nSELECT 'CIIP:MSSQL:${code}:END';"
 }
 
+# Names behind the counts of a direct query. They are shown only and never change the result.
+function Get-CiipMssqlNames([string]$ItemId) {
+    $code = $ItemId.Replace('-', '')
+    $source = [IO.File]::ReadAllText((Join-Path $CiipMssqlLibrary 'mssql_catalog.sql')).Replace("`r`n", "`n")
+    $body = [regex]::Match($source, "(?ms)^-- BEGIN $code NAMES\n(.+?)\n-- END $code NAMES$")
+    if (!$body.Success) { throw '이름 조회문을 찾을 수 없습니다.' }
+    if ($env:DB_HOST -or $env:DB_PORT) { $target = Get-CiipMssqlTarget; $server = "tcp:$($target.Name),$($target.Port)" }
+    else { $server = Get-CiipMssqlLocalInstance }
+    $label = switch ($ItemId) {
+        { $_ -in @('D-03','D-05','D-09') } { '해당 계정'; break }
+        'D-08' { '위반 또는 확인 필요 계정'; break }
+        'D-10' { '수신 주소'; break }
+        default { '부여된 권한' }
+    }
+    foreach ($row in @(Invoke-CiipMssqlSql $server $script:CiipMssqlDatabase $body.Groups[1].Value)) {
+        if ("$($row.Line)" -cmatch '(?s)\ACIIP:NAME:(.+):END\z') { "- ${label}: $($Matches[1] -replace '[\p{Cc}\p{Zl}\p{Zp}]', ' ')" }
+    }
+}
+
 function Get-CiipMssqlTarget {
     $name = $env:DB_HOST
     if (!$name) { $name = 'localhost' }
@@ -195,10 +214,12 @@ function ConvertFrom-CiipMssqlExport([string[]]$Lines, [string]$Code, [string]$D
         D10='Total Wildcard'; D11='Total Broad'; D16='Mode Disabled Policy'
         D17='AuditReaders ServerControllers AuditEditors RoleGrants'; D18='ObjectGrants SchemaGrants DatabaseGrants'
         D20='CatalogTotal NonDbo'; D21='ServerGrants DatabaseGrants'; D23='Enabled PublicExecute'
-        D24='Procedures DirectGrants'; D26='Total Enabled Started ServerSpecs DatabaseSpecs Filtered'
+        D24='Procedures DirectGrants ScopedGrants'; D26='Total Enabled Started ServerSpecs DatabaseSpecs Filtered'
     }
     if (!$columns.ContainsKey($Code)) { throw '지원하지 않는 DBA 자료' }
     $names = $columns[$Code].Split(' '); $values = $value.Split(':')
+    # D-24 material collected with the earlier SQL has no scoped count.
+    if ($Code -eq 'D24' -and $values.Count -eq 2) { $names = $names[0..1] }
     if ($values.Count -ne $names.Count) { throw '집계 열 수 불일치' }
     $row = [ordered]@{}
     for ($i=0; $i -lt $names.Count; $i++) {
@@ -330,6 +351,7 @@ function Initialize-CiipMssqlReport([string]$Database) {
         catch { $server = 'local:unresolved' }
     }
     $script:CiipReportTarget = "$server/$Database"
+    $script:CiipMssqlDatabase = $Database
     # Short path components keep Windows PowerShell 5.1 below MAX_PATH for ordinary installations.
     $sha = [Security.Cryptography.SHA256]::Create()
     try {
@@ -355,7 +377,7 @@ function Save-CiipMssqlResult {
     $gap = $null
     if ($FinalResult -eq 'GOOD' -and $ItemId -ne 'D-07') {
         if ($script:CiipMssqlSubmitted -and $ItemId -in @('D-02','D-06')) { $gap = 'DBA 제출 자료만으로는 다른 데이터베이스를 확인할 수 없습니다.' }
-        if ($script:CiipMssqlSubmitted -and $ItemId -in @('D-01','D-04','D-08','D-16','D-23','D-25')) {
+        if ($script:CiipMssqlSubmitted -and $ItemId -in @('D-01','D-04','D-08','D-16','D-23','D-24','D-25')) {
             $gap = 'DBA 제출 자료만으로는 양호로 판정하지 않습니다. 점검기가 DB에서 직접 조회한 결과가 필요합니다.'
         }
         try {
@@ -394,6 +416,17 @@ function Save-CiipMssqlResult {
     }
     if ([string]::IsNullOrWhiteSpace($PSBoundParameters['CommandResult'])) {
         $PSBoundParameters['CommandResult'] = '- 점검 자료: 확인 불가'
+    }
+    if (!$script:CiipMssqlSubmitted -and $PSBoundParameters['FinalResult'] -ne 'GOOD' -and
+        $PSBoundParameters['CommandResult'] -notmatch '확인 불가' -and
+        $ItemId -in @('D-03','D-05','D-08','D-09','D-10','D-11','D-17','D-18','D-21','D-24')) {
+        try { $names = @(Get-CiipMssqlNames $ItemId) } catch { $names = @('- 상세 이름: 조회하지 못함') }
+        if ($names.Count) { $PSBoundParameters['CommandResult'] += "`n" + ($names -join "`n") }
+    }
+    if ($script:CiipMssqlSubmitted -and $ItemId -in @(
+        'D-03','D-05','D-08','D-09','D-10','D-11','D-17','D-18','D-20','D-21','D-24'
+    )) {
+        $PSBoundParameters['CommandResult'] += "`n- 집계만 제출됨. 이름은 제출 자료에 없음"
     }
     foreach ($source in $script:CiipMssqlSources) {
         $PSBoundParameters['CommandResult'] += "`n- 제출 자료: $source"

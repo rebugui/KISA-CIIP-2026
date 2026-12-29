@@ -25,7 +25,7 @@ source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
 diagnose_web_upload_directory() {
-    local upload="$1" document_root="$2" mode
+    local upload="$1" document_root="$2" mode shown_upload shown_root
     local result="MANUAL" status="수동진단" evidence=""
     local summary="적용 중인 업로드 경로와 웹 문서 루트의 절대 경로를 지정하세요."
 
@@ -54,6 +54,14 @@ diagnose_web_upload_directory() {
         else
             evidence=$'- 업로드 경로: 문서 루트와 분리됨\n- 업로드 디렉터리 모드: 확인 불가'
         fi
+        ciip_display_name shown_upload "$upload"
+        ciip_display_name shown_root "$document_root"
+        evidence+=$'\n'"- 업로드 디렉터리: $shown_upload"$'\n'"- 문서 루트: $shown_root"
+    else
+        ciip_display_name shown_upload "$1"
+        ciip_display_name shown_root "$2"
+        if [[ -n "$1" ]]; then evidence+=$'\n'"- 지정한 업로드 경로: $shown_upload"; fi
+        if [[ -n "$2" ]]; then evidence+=$'\n'"- 지정한 문서 루트: $shown_root"; fi
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \

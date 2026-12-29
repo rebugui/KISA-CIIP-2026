@@ -29,7 +29,8 @@ diagnose_dbms_account_sharing() {
     if [[ ! -f "$usage" || ! -r "$usage" ]]; then usage=/dev/null; fi
     if [[ -f "$catalog" && -r "$catalog" ]]; then
         if [[ "$usage" != /dev/null ]]; then dbms_submission "$usage"; fi
-        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -F '\t' -v bom=$'\xef\xbb\xbf' '
+        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" CIIP_BOM=$'\xef\xbb\xbf' awk -F '\t' '
+            BEGIN { bom=ENVIRON["CIIP_BOM"] }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, "") }
@@ -50,6 +51,7 @@ diagnose_dbms_account_sharing() {
                     if ($0 ~ /[[:cntrl:]]/ || key in accounts) invalid=1
                     accounts[key]=1
                     total++
+                    names[total]=$0
                 } else {
                     invalid=1
                 }
@@ -62,7 +64,7 @@ diagnose_dbms_account_sharing() {
                     invalid=1
                     next
                 }
-                classified[key]=1
+                classified[key]=$2
                 if ($2 != "UNKNOWN") reviewed++
                 if ($2 == "SHARED") shared++
             }
@@ -73,10 +75,17 @@ diagnose_dbms_account_sharing() {
                     if (!(("account:" required[i]) in accounts)) exit 1
                 }
                 print total, reviewed+0, shared+0
+                for (i=1; i<=total; i++) {
+                    type=classified["account:" names[i]]
+                    if (type=="SHARED") print "- 공유 계정: " names[i]
+                    else if (type=="UNKNOWN") print "- 사용 구분 확인 필요: " names[i]
+                    else if (type=="") print "- 사용 구분 미제출: " names[i]
+                }
             }
         ' /dev/fd/3 /dev/fd/4 3< "$catalog" 4< "$usage")"; then
             read -r total reviewed shared <<< "$counts"
             evidence="- 활성 계정: ${total}개"$'\n'"- 사용 확인 계정: ${reviewed}개"$'\n'"- 공유 계정: ${shared}개"
+            if [[ "$counts" == *$'\n'* ]]; then evidence+=$'\n'"${counts#*$'\n'}"; fi
             if (( shared )); then
                 result="VULNERABLE"
                 status="취약"

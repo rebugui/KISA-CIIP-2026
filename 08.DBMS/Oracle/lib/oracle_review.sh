@@ -108,7 +108,8 @@ oracle_read_evidence() {
     fi
     [[ "$row" != D06 ]] || row=D02
     ORACLE_DOC_TARGET="$DBMS_TARGET" ORACLE_DOC_FIELD="$field" ORACLE_DOC_ROW="$row" \
-    LC_ALL=C awk -v needs_source="$needs_source" -v mode="$mode" -v service="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" '
+    ORACLE_NEEDS_SOURCE="$needs_source" ORACLE_READ_MODE="$mode" ORACLE_READ_SERVICE="${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" LC_ALL=C awk '
+        BEGIN { needs_source=ENVIRON["ORACLE_NEEDS_SOURCE"]; mode=ENVIRON["ORACLE_READ_MODE"]; service=ENVIRON["ORACLE_READ_SERVICE"] }
         { sub(/\r$/, ""); if ($0 ~ /^[[:space:]]*$/) next; line++ }
         line == 1 { if ($0 != "CIIP:TARGET:" ENVIRON["ORACLE_DOC_TARGET"] ":END") exit 1; next }
         line == 2 { if ($0 != "CIIP:FIELD:" ENVIRON["ORACLE_DOC_FIELD"] ":END") exit 1; next }
@@ -217,6 +218,114 @@ dbms_unchecked_targets() {
     esac
 }
 
+# Names behind the counts of a direct query. They are shown only and never change the result.
+oracle_names_sql() {
+    printf 'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767\n'
+    case "$oracle_names_item" in
+        D-01) cat <<'ORACLE_SQL'
+SELECT 'CIIP:NAME:' || d.username || ' (' || NVL(u.account_status, 'UNKNOWN') || '):END'
+FROM sys.dba_users_with_defpwd d LEFT JOIN sys.dba_users u ON u.username = d.username
+WHERE u.account_status IS NULL OR NOT REGEXP_LIKE(u.account_status, '(^| & )LOCKED( & |$)')
+ORDER BY d.username;
+ORACLE_SQL
+            ;;
+        D-05|D-09) cat <<'ORACLE_SQL'
+WITH limits AS (
+    SELECT profile,
+           MAX(CASE WHEN resource_name = 'PASSWORD_REUSE_TIME' THEN limit END) AS reuse_time,
+           MAX(CASE WHEN resource_name = 'PASSWORD_REUSE_MAX' THEN limit END) AS reuse_max,
+           MAX(CASE WHEN resource_name = 'FAILED_LOGIN_ATTEMPTS' THEN limit END) AS attempts,
+           MAX(CASE WHEN resource_name = 'PASSWORD_LOCK_TIME' THEN limit END) AS lock_time
+    FROM sys.dba_profiles WHERE resource_type = 'PASSWORD' GROUP BY profile
+), settings AS (
+    SELECT u.username, u.profile, u.authentication_type AS auth,
+           CASE WHEN p.reuse_time = 'DEFAULT' THEN d.reuse_time ELSE p.reuse_time END AS reuse_time,
+           CASE WHEN p.reuse_max = 'DEFAULT' THEN d.reuse_max ELSE p.reuse_max END AS reuse_max,
+           CASE WHEN p.attempts = 'DEFAULT' THEN d.attempts ELSE p.attempts END AS attempts,
+           CASE WHEN p.lock_time = 'DEFAULT' THEN d.lock_time ELSE p.lock_time END AS lock_time
+    FROM sys.dba_users u
+    LEFT JOIN limits p ON p.profile = u.profile
+    LEFT JOIN limits d ON d.profile = 'DEFAULT'
+    WHERE u.account_status NOT LIKE '%LOCKED%' OR u.account_status LIKE '%LOCKED(TIMED)%'
+)
+ORACLE_SQL
+            if [[ "$oracle_names_item" == D-05 ]]; then cat <<'ORACLE_SQL'
+SELECT 'CIIP:NAME:' || username || ' (PROFILE=' || profile || ', AUTHENTICATION_TYPE=' || auth ||
+       ', PASSWORD_REUSE_TIME=' || reuse_time || ', PASSWORD_REUSE_MAX=' || reuse_max || '):END'
+FROM settings
+WHERE auth <> 'NONE' AND CASE
+    WHEN auth = 'PASSWORD'
+     AND ((REGEXP_LIKE(reuse_max, '^[0-9]+$') AND REGEXP_LIKE(reuse_max, '[1-9]'))
+          OR (REGEXP_LIKE(reuse_time, '^[0-9]*([.,][0-9]+)?$') AND REGEXP_LIKE(reuse_time, '[1-9]')))
+     AND (reuse_time = 'UNLIMITED' OR REGEXP_LIKE(reuse_time, '^([0-9]+([.,][0-9]+)?|[.,][0-9]+)$'))
+     AND (reuse_max = 'UNLIMITED' OR REGEXP_LIKE(reuse_max, '^[0-9]+$')) THEN 1 END IS NULL
+ORDER BY username;
+ORACLE_SQL
+            else cat <<'ORACLE_SQL'
+SELECT 'CIIP:NAME:' || username || ' (PROFILE=' || profile || ', FAILED_LOGIN_ATTEMPTS=' || attempts ||
+       ', PASSWORD_LOCK_TIME=' || lock_time || '):END'
+FROM settings
+WHERE auth = 'PASSWORD' AND CASE
+    WHEN REGEXP_LIKE(TRIM(attempts), '^[1-9][0-9]*$')
+     AND (lock_time = 'UNLIMITED' OR
+          REGEXP_LIKE(TRIM(lock_time), '^([1-9][0-9]*([.,][0-9]+)?|0?[.,][0-9]*[1-9][0-9]*)$')) THEN 1 END IS NULL
+ORDER BY username;
+ORACLE_SQL
+            fi ;;
+        D-08) cat <<'ORACLE_SQL'
+SELECT 'CIIP:NAME:' || username || ' (PASSWORD_VERSIONS=' || TRIM(password_versions) || '):END'
+FROM sys.dba_users
+WHERE authentication_type = 'PASSWORD' AND NVL(TRIM(password_versions), '-') <> '12C'
+  AND (account_status NOT LIKE '%LOCKED%' OR account_status LIKE '%LOCKED(TIMED)%')
+ORDER BY username;
+ORACLE_SQL
+            ;;
+        D-11)
+            # The same rows as the count, so the exclusions stay in one place.
+            query_system_object_grants | awk '
+                /^SELECT .CIIP:D11:. [|][|] COUNT/ {
+                    print "SELECT \047CIIP:NAME:\047 || grantee || \047 \047 || privilege || \047 \047 || owner || \047.\047 || table_name || \047:END\047"; next }
+                /^UNION ALL/ { print ";"; exit }
+                !/^SET / { print }' ;;
+        D-18) cat <<'ORACLE_SQL'
+SELECT DISTINCT 'CIIP:NAME:' || granted_role || ' (' || grantee || '):END'
+FROM sys.dba_role_privs START WITH grantee = 'PUBLIC' CONNECT BY NOCYCLE PRIOR granted_role = grantee;
+ORACLE_SQL
+            ;;
+        D-19) cat <<'ORACLE_SQL'
+SELECT 'CIIP:NAME:' || p.inst_id || ' ' || p.name || '=' || p.value || ':END'
+FROM sys.gv_$system_parameter p
+WHERE p.name IN ('os_roles', 'remote_os_roles', 'remote_os_authent') ORDER BY p.inst_id, p.name;
+ORACLE_SQL
+            ;;
+        D-25) cat <<'ORACLE_SQL'
+SELECT 'CIIP:NAME:' || patch_id || ' ' || action || ' ' || status || ' ' || TO_CHAR(action_time, 'YYYY-MM-DD') || ':END'
+FROM sys.dba_registry_sqlpatch ORDER BY action_time;
+ORACLE_SQL
+            ;;
+    esac
+}
+
+oracle_item_names() {
+    local oracle_names_item="$1" rows line display label
+    rows=$(run_oracle_live_sql oracle_names_sql) || return 1
+    case "$1" in
+        D-11) label="부여된 권한" ;;
+        D-18) label="PUBLIC에 부여된 역할(부여 대상)" ;;
+        D-19) label="인스턴스별 설정" ;;
+        D-25) label="SQL 패치 이력" ;;
+        # The rows show each value, so an unconfirmed account is not mistaken for a violation.
+        *) label="위반 또는 확인 필요 계정" ;;
+    esac
+    while IFS= read -r line; do
+        line="${line%"${line##*[![:space:]]}"}"
+        [[ "$line" == CIIP:NAME:*:END ]] || continue
+        line="${line#CIIP:NAME:}"
+        ciip_display_name display "${line%:END}"
+        printf '\n- %s: %s' "$label" "$display"
+    done <<< "$rows"
+}
+
 oracle_save_result() {
     if [[ "$4" == MANUAL && -z "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]] &&
        oracle_catalog_item "$1" && ! is_runall_mode; then
@@ -240,6 +349,18 @@ oracle_save_result() {
     local -a record=("$@")
     local field="CATALOG_${1//-/}" var="CIIP_ORACLE_CATALOG_${1//-/}" file count
     file=${!var:-}
+    case "$1" in
+        D-01|D-05|D-08|D-09|D-11|D-18|D-19|D-25)
+            if [[ -n "$file" && -s "${CIIP_COMMAND_LOG:-}.submissions" ]] &&
+               grep -Fxq "제출 자료: $file" "${CIIP_COMMAND_LOG}.submissions" &&
+               [[ "${record[5]}" != *"확인 불가"* ]]; then
+                record[5]+=$'\n- 집계만 제출됨. 이름은 제출 자료에 없음'
+            elif [[ "$4" != GOOD && -n "${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}" && "${record[5]}" != *"확인 불가"* ]]; then
+                local names
+                if names=$(oracle_item_names "$1"); then record[5]+="$names"
+                else record[5]+=$'\n- 상세 이름: 조회하지 못함'; fi
+            fi ;;
+    esac
     if [[ -f "$file" && -r "$file" && ! -L "$file" ]] && oracle_needs_source_header "$field" &&
        count=$(oracle_read_evidence "$field" "$file" legacy-count); then
         record[5]+="${record[5]:+$'\n'}- 구형 DBA 자료: $DBMS_TARGET / $field / ${count}행 (조회 출처 미확인)"
@@ -301,7 +422,7 @@ oracle_require_local_host() {
 }
 
 diagnose_dbms_account_inventory() {
-    local evidence_file="$1" policy_file="$2" counts observed excess public_grants
+    local evidence_file="$1" policy_file="$2" counts observed excess public_grants legacy others
     local evidence_id="${5:-${ITEM_ID//-/}}"
     local policy_input="$policy_file" policy_available=1
     local field="ACCOUNT" anchor="SYS" label="계정" allow_empty=0
@@ -327,6 +448,12 @@ diagnose_dbms_account_inventory() {
             policy_available=0
         fi
     fi
+    local display_only=0
+    if (( policy_available )) && [[ ! -f "$policy_input" || ! -r "$policy_input" ]]; then
+        policy_input=/dev/null
+        policy_available=0
+        display_only=1
+    fi
     anchor="${3-$anchor}"
     local result="MANUAL" status="수동진단" evidence="- ${label} 대조: 확인 불가"
     local summary="같은 대상 DB의 전체 ${label} 조회 증적과 승인 목록을 지정하세요."
@@ -334,9 +461,12 @@ diagnose_dbms_account_inventory() {
     if [[ -f "$evidence_file" && -r "$evidence_file" &&
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
         if (( policy_available )); then dbms_submission "$policy_input"; fi
-        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
-            -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
+        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" CIIP_PREFIX="CIIP:${evidence_id}:" CIIP_FIELD="$field" \
+            CIIP_EMPTY="$allow_empty" CIIP_POLICY="$policy_available" CIIP_BOM=$'\xef\xbb\xbf' awk '
             BEGIN {
+                prefix=ENVIRON["CIIP_PREFIX"]; field=ENVIRON["CIIP_FIELD"]
+                allow_empty=ENVIRON["CIIP_EMPTY"]+0; policy_available=ENVIRON["CIIP_POLICY"]+0
+                bom=ENVIRON["CIIP_BOM"]
                 anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"]
                 needs_approval=(prefix ~ /^CIIP:(D02|D04|D17|D20):/)
                 exempt_admin=(prefix ~ /^CIIP:(D17|D20):/)
@@ -378,10 +508,13 @@ diagnose_dbms_account_inventory() {
                 if (invalid_value($0) || key in seen) invalid=1
                 seen[key]=1
                 observed++
+                names[observed]=$0
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
                     if (policy_available && !(key in approved)) excess++
-                } else if (exempt_admin && ($0 == "SYS" || $0 == "SYSTEM" || (prefix == "CIIP:D20:" && $0 == "PUBLIC"))) {
+                } else if (exempt_admin && ($0 == "SYS" || $0 == "SYSTEM" || (prefix == "CIIP:D20:" && $0 == "PUBLIC") ||
+                    (prefix == "CIIP:D17:" && $0 == "AUDSYS"))) {
+                    excluded[observed]=1; administrators++
                     next
                 } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
                     excess++
@@ -391,20 +524,34 @@ diagnose_dbms_account_inventory() {
             /^LEGACY:END$/ { legacy=1; next }
             { invalid=1 }
             END {
-                if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants && prefix != "CIIP:D21:")) exit 1
+                if (invalid || count_seen != 1 || inventory_size != observed) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0, legacy+0
+                print observed+0, excess+0, public_grants+0, legacy+0, observed-administrators
+                for (i=1; i<=observed; i++) {
+                    state=(("account:" names[i]) in approved ? "승인" : "미승인")
+                    if (excluded[i]) state="대조 제외"
+                    if (!policy_available) state="승인 미확인"
+                    if (prefix=="CIIP:D02:" && state=="미승인") print "- 승인 목록에 없는 계정: " names[i]
+                    else print "- " state ": " names[i]
+                }
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
-            read -r observed excess public_grants legacy <<< "$counts"
+            read -r observed excess public_grants legacy others <<< "$counts"
             evidence="- 확인한 ${label}: ${observed}건"
             if (( policy_available )); then evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"; fi
             # D-21: 직접 부여는 승인 목록에 있어도 취약 (ROLE 경유는 조회에서 제외).
-            if [[ "$ITEM_ID" == D-21 ]] && (( observed && (public_grants || !legacy) )); then
+            if (( display_only && observed && others == 0 )); then
+                # SYS and SYSTEM are the administrators the guide names, and AUDSYS only holds the audit tables.
+                result="GOOD"
+                status="양호"
+                summary="확인한 ${label} ${observed}건이 모두 Oracle 기본 관리자 계정입니다."
+            elif (( display_only )); then
+                evidence+=$'\n- 기관 승인 목록: 미제공'
+            elif [[ "$ITEM_ID" == D-21 ]] && (( observed && (public_grants || !legacy) )); then
                 result="VULNERABLE"
                 status="취약"
                 evidence="- 확인한 ${label}: ${observed}건"
@@ -440,7 +587,14 @@ diagnose_dbms_account_inventory() {
                     summary="전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다."
                 fi
             fi
-        else
+            if [[ "$counts" == *$'\n'* ]]; then
+                local line display
+                while IFS= read -r line; do
+                    ciip_display_name display "$line"
+                    evidence+=$'\n'"$display"
+                done <<< "${counts#*$'\n'}"
+            fi
+        elif (( ! display_only )); then
             summary="증적의 전체 건수, 조회 행과 승인 목록 형식을 확인하세요."
         fi
     fi
@@ -451,22 +605,46 @@ diagnose_dbms_account_inventory() {
     verify_result_saved "$ITEM_ID"
 }
 
+oracle_unverified_path() {
+    local display
+    ciip_display_name display "${2:-경로 미수신}"
+    path_details+=$'\n'"- $1: $display (확인 불가)"
+}
+
 check_path_mode() {
-    local path="$1" metadata mode owner prior key
+    local path="$1" metadata mode owner prior key display octal index=0
     key="$(command_exec realpath "$path" 2>/dev/null)" || key="$path"
     for prior in ${checked_paths[@]+"${checked_paths[@]}"}; do
-        [[ "$prior" != "$key" ]] || return 0
+        if [[ "$prior" == "$key" ]]; then
+            # A catalog file may already have been checked under the installation home.
+            if [[ "${2:-}" == catalog && "${path_state[index]:-}" == verified ]]; then
+                path_state[index]=counted
+                catalog_checked=$((catalog_checked + 1))
+            fi
+            return 0
+        fi
+        index=$((index + 1))
     done
     checked_paths+=("$key")
+    ciip_display_name display "$path"
     if ! metadata="$(command_exec stat -Lc '%a %u' -- "$path" 2>/dev/null ||
                      command_exec stat -Lf '%Op %u' "$path" 2>/dev/null)" ||
        [[ ! "$metadata" =~ ^([0-7]{1,6})[[:blank:]]([0-9]+)$ ]]; then
+        path_details+=$'\n'"- 경로 $display: 권한·소유자 확인 불가"
         uncertain=$((uncertain + 1))
         return
     fi
     mode=$((8#${BASH_REMATCH[1]} & 07777))
     owner="${BASH_REMATCH[2]}"
+    printf -v octal '%04o' "$mode"
+    path_details+=$'\n'"- 경로 $display: $octal (UID $owner)"
     checked=$((checked + 1))
+    if [[ "${2:-}" == catalog ]]; then
+        path_state[index]=counted
+        catalog_checked=$((catalog_checked + 1))
+    else
+        path_state[index]=verified
+    fi
     # Directory entries require both write and search access to modify.
     if { [[ -d "$path" ]] && (( (mode & 01003) == 0003 )); } ||
        { [[ ! -d "$path" ]] && (( mode & 0002 )); }; then
@@ -477,13 +655,15 @@ check_path_mode() {
 }
 
 check_path() {
-    local path="$1" resolved parent
+    local path="$1" resolved parent display
     if [[ "$path" != /* || "$path" =~ [[:cntrl:]] ]] ||
        ! resolved="$(command_exec realpath "$path" 2>/dev/null)" || [[ ! -e "$resolved" ]]; then
+        ciip_display_name display "$path"
+        path_details+=$'\n'"- 경로 $display: 실제 경로 확인 불가"
         uncertain=$((uncertain + 1))
         return
     fi
-    check_path_mode "$resolved"
+    check_path_mode "$resolved" "${2:-}"
     for parent in "${path%/*}" "${resolved%/*}"; do
         while [[ -n "$parent" ]]; do
             check_path_mode "$parent"
@@ -517,7 +697,8 @@ dbms_auto_catalog() {
         field="CATALOG_${control//-/}"; var="CIIP_ORACLE_$field"
         [[ -z "${!var:-}" ]] || continue
         file="$directory/native-$field"
-        LC_ALL=C awk -v start="CIIP:FIELD:$field:END" -v finish="CIIP:COMPLETE:${control//-/}:END" '
+        LC_ALL=C CIIP_START="CIIP:FIELD:$field:END" CIIP_FINISH="CIIP:COMPLETE:${control//-/}:END" awk '
+            BEGIN { start=ENVIRON["CIIP_START"]; finish=ENVIRON["CIIP_FINISH"] }
             /^CIIP:TARGET:/ { header=$0; active=0; next }
             $0 == start { print header; active=1 }
             active { print }
