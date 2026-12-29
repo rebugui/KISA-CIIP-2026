@@ -102,7 +102,7 @@ diagnose_dbms_service_account() {
 cubrid_target_pid() {
     local database=$1 home=${CUBRID:-} servers
     [[ "$home" == /* && "$home" != / && -x "$home/bin/cubrid" ]] || return 1
-    servers=$(command_exec LC_ALL=C ciip_bounded_check 10 "$home/bin/cubrid" server status 2>/dev/null) || return 1
+    servers=$(command_exec LC_ALL=C "$home/bin/cubrid" server status 2>/dev/null) || return 1
     command_exec LC_ALL=C awk -v target="$database" '
         /^[[:space:]]*$/ { next }
         /^[[:space:]]*@[[:space:]]+cubrid[[:space:]]+server[[:space:]]+status[[:space:]]*$/ { next }

@@ -8,38 +8,148 @@ declare -F command_exec >/dev/null || command_exec() (
     "$@"
 )
 
+# Process titles and systemd displays lose argument boundaries. Accept only
+# an exact executable and known switches that never consume a value.
+ciip_sshd_same_file() {
+    [[ "$2" == /* && "$2" != *[[:space:]]* && "$2" -ef "$1" ]]
+}
+
+ciip_sshd_default_args() {
+    local binary="$1" args="$2" flag
+    ciip_sshd_same_file "$binary" "${args%% *}" || return 1
+    args=${args#"${args%% *}"}
+    while [[ -n "$args" ]]; do
+        args=${args# }
+        flag=${args%% *}
+        case "$flag" in -D|-e|-d|-dd|-ddd|-q|-4|-6|-i) ;; *) return 1 ;; esac
+        args=${args#"$flag"}
+    done
+}
+
+ciip_sshd_socket_default() {
+    local binary="$1" socket service launch executable found=false
+    for socket in ssh.socket sshd.socket; do
+        command_exec systemctl is-active --quiet "$socket" 2>/dev/null || continue
+        service=$(command_exec systemctl show -p Triggers "$socket" 2>/dev/null) || return 1
+        case "$service" in Triggers=ssh.service|Triggers=sshd.service) ;; *) return 1 ;; esac
+        launch=$(command_exec systemctl show -p ExecStart "${service#Triggers=}" 2>/dev/null) || return 1
+        [[ "$launch" == "ExecStart={ path="*" ; argv[]="*" ; "* && "$launch" != *$'\n'* && "$launch" != *'} {'* ]] || return 1
+        executable=${launch#*"path="}
+        ciip_sshd_same_file "$binary" "${executable%% ; *}" || return 1
+        launch=${launch#*"argv[]="}
+        ciip_sshd_default_args "$binary" "${launch%% ; *}" || return 1
+        found=true
+    done
+    [[ "$found" == true ]]
+}
+
+# sshd -T resolves the actual value. Inspect only the directives that can
+# make that value connection-dependent, without logging the file contents.
+ciip_sshd_scope_file() {
+    local file="$1" depth="$2" directives line pattern path in_match=false
+    local -a matches=()
+    (( depth <= 16 )) && [[ -f "$file" && -r "$file" ]] || return 1
+    for path in ${stack[@]+"${stack[@]}"}; do
+        [[ ! "$path" -ef "$file" ]] || return 1
+    done
+    local -a stack=(${stack[@]+"${stack[@]}"} "$file")
+    directives=$(command_exec LC_ALL=C awk '
+        {
+            sub(/^[ \t]+/, "")
+            key=tolower($0); sub(/[ \t=\r].*/, "", key)
+            if (key=="match") {print "M"; next}
+            if (key=="permitrootlogin") {print "P"; next}
+            if (key!="include") next
+            sub(/^[^ \t=]+[ \t]*=?[ \t]*/, "")
+            word=""; quote=""
+            for (i=1; i<=length; i++) {
+                c=substr($0,i,1)
+                if (c=="\\") {if (++i>length) exit 1; word=word substr($0,i,1)}
+                else if (quote!="") {if(c==quote) quote=""; else word=word c}
+                else if (c=="\"" || c=="\047") quote=c
+                else if (c=="#" && word=="") break
+                else if (c ~ /[ \t\r]/) {if(word!="") print "I" word; word=""}
+                else word=word c
+            }
+            if (quote!="") exit 1
+            if (word!="") print "I" word
+        }' "$file" 2>/dev/null) || return 1
+    while IFS= read -r line; do
+        case "$line" in
+            M) in_match=true ;;
+            P) [[ "$in_match" == false ]] || return 1 ;;
+            I*)
+                [[ "$in_match" == false ]] || return 1
+                pattern=${line#I}
+                [[ "$pattern" == /* ]] || pattern="/etc/ssh/$pattern"
+                # Empty IFS keeps spaces within paths. Expansion is globbing only.
+                IFS=''
+                matches=( $pattern )
+                IFS=$' \t\n'
+                if [[ -z "${matches[0]:-}" ]]; then
+                    [[ "$pattern" == *[\*\?\[]* ]] || return 1
+                    continue
+                fi
+                for path in "${matches[@]}"; do
+                    ciip_sshd_scope_file "$path" "$((depth+1))" || return 1
+                done ;;
+        esac
+    done <<< "$directives"
+}
+
+ciip_sshd_scope() (
+    local IFS=$' \t\n'
+    local -a stack=()
+    shopt -s nullglob
+    shopt -u failglob
+    ciip_sshd_scope_file "$1" 0
+)
+
 ciip_linux_sshd_policy() {
     local default_config="$1" binary proc arg title config output value scoped unknown=false
-    local found=false allowed=false token option i config_seen option_tokens
+    local found=false allowed=false token option i config_seen option_tokens instance
     local -a argv=() options=()
     shift
     ciip_ssh_verdict=MANUAL
     ciip_ssh_evidence=$'- SSH 확인 범위: 실행 인수와 현재 설정 파일 (실행 후 설정 변경 여부 별도 확인)\n'
     binary=$(type -P sshd) || binary=''
-    if [[ "$binary" != /* || ! -x "$binary" || "$#" == 0 ]]; then
+    if [[ "$binary" != /* || "$binary" == *[[:space:]]* || ! -x "$binary" ]]; then
         ciip_ssh_evidence+=$'- 실행 중인 sshd: 확인 불가 (바이너리·설정 범위)\n'
         return 0
     fi
+    if (( $# == 0 )); then
+        if [[ "${ssh_socket_only:-false}" == true ]] && ciip_sshd_socket_default "$binary"; then
+            set -- socket
+        else
+            ciip_ssh_evidence+=$'- 실행 중인 sshd: 확인 불가 (바이너리·설정 범위)\n'
+            return 0
+        fi
+    fi
     for proc in "$@"; do
         argv=(); options=(); config="$default_config"; config_seen=false; option_tokens=0
-        if [[ ! "$proc/exe" -ef "$binary" ]]; then
+        instance="sshd PID ${proc##*/}"
+        if [[ "$proc" == socket ]]; then
+            instance="sshd 소켓 유닛"
+            argv=("$binary")
+        elif [[ ! "$proc/exe" -ef "$binary" ]]; then
             unknown=true
             ciip_ssh_evidence+="- sshd PID ${proc##*/}: 실행 파일 또는 인수 조회 불가"$'\n'
             continue
-        fi
-        command_read -0 "$proc/cmdline"
-        if [[ ! -r "$proc/cmdline" ]]; then
-            unknown=true
-            ciip_ssh_evidence+="- sshd PID ${proc##*/}: 실행 파일 또는 인수 조회 불가"$'\n'
-            continue
-        fi
-        arg=''
-        if ! { while IFS= read -r -d '' arg; do
-            [[ -z "$arg" ]] || argv+=("$arg")
-        done < "$proc/cmdline"; } 2>/dev/null || [[ -n "$arg" ]]; then
-            unknown=true
-            ciip_ssh_evidence+="- sshd PID ${proc##*/}: 인수 읽기 실패 또는 마지막 NUL 경계 누락"$'\n'
-            continue
+        else
+            command_read -0 "$proc/cmdline"
+            if [[ ! -r "$proc/cmdline" ]]; then
+                unknown=true
+                ciip_ssh_evidence+="- $instance: 실행 파일 또는 인수 조회 불가"$'\n'
+                continue
+            fi
+            arg=''
+            if ! { while IFS= read -r -d '' arg; do
+                [[ -z "$arg" ]] || argv+=("$arg")
+            done < "$proc/cmdline"; } 2>/dev/null || [[ -n "$arg" ]]; then
+                unknown=true
+                ciip_ssh_evidence+="- $instance: 인수 읽기 실패 또는 마지막 NUL 경계 누락"$'\n'
+                continue
+            fi
         fi
         if [[ -n "${argv[0]:-}" ]] && (( ${#argv[@]} == 1 )) && [[ "${argv[0]}" == 'sshd: '* ]]; then
             title=${argv[0]#sshd: }
@@ -47,13 +157,16 @@ ciip_linux_sshd_policy() {
             if [[ "$title" =~ ^[^[:space:]]+@[^[:space:]]+$ || "$title" =~ ^[^[:space:]]+[[:space:]]\[(priv|net|preauth)\]$ ]]; then
                 continue
             fi
-            # setproctitle destroys argv boundaries. A path may contain tokens such
-            # as " -D" which cannot be distinguished from another option here.
-            unknown=true
-            ciip_ssh_evidence+="- sshd PID ${proc##*/}: 재작성된 프로세스 제목이라 원래 실행 인수 경계 확인 불가"$'\n'
-            continue
+            if [[ "$title" =~ [[:space:]]\[listener\]([[:space:]][0-9]+[[:space:]]of[[:space:]][0-9]+-[0-9]+[[:space:]]startups)?$ ]] &&
+               ciip_sshd_default_args "$binary" "${title%%" [listener]"*}"; then
+                argv=("$binary")
+            else
+                unknown=true
+                ciip_ssh_evidence+="- sshd PID ${proc##*/}: 재작성된 프로세스 제목이라 원래 실행 인수 경계 확인 불가"$'\n'
+                continue
+            fi
         fi
-        if [[ -z "${argv[0]:-}" ]] || [[ "${argv[0]}" != "$binary" && "${argv[0]}" != sshd ]]; then
+        if [[ "${argv[0]:-}" != sshd ]] && ! ciip_sshd_same_file "$binary" "${argv[0]:-}"; then
             unknown=true; continue
         fi
         scoped=false
@@ -80,17 +193,17 @@ ciip_linux_sshd_policy() {
         done
         if [[ "$scoped" == true || "$config" != /* || ! -f "$config" || ! -r "$config" ]]; then
             unknown=true
-            ciip_ssh_evidence+="- sshd PID ${proc##*/}: 설정 경로·인수 범위 확인 필요"$'\n'
+            ciip_ssh_evidence+="- $instance: 설정 경로·인수 범위 확인 필요"$'\n'
             continue
         fi
-        if ! scoped=$(command_exec awk 'tolower($0) ~ /^[[:space:]]*(include|match)([[:space:]=]|$)/ {scope=1} END {print scope+0}' "$config" 2>/dev/null) || [[ "$scoped" != 0 ]]; then
+        if ! ciip_sshd_scope "$config"; then
             unknown=true
-            ciip_ssh_evidence+="- sshd PID ${proc##*/}: Include·Match 또는 설정 읽기 범위 확인 필요"$'\n'
+            ciip_ssh_evidence+="- $instance: Include·Match 또는 설정 읽기 범위 확인 필요"$'\n'
             continue
         fi
-        if ! output=$(command_exec ciip_bounded_check 10 "$binary" -T -f "$config" ${options[@]+"${options[@]}"} 2>/dev/null); then
+        if ! output=$(command_exec "$binary" -T -f "$config" ${options[@]+"${options[@]}"} </dev/null 2>/dev/null); then
             unknown=true
-            ciip_ssh_evidence+="- sshd PID ${proc##*/}: 실효 설정 조회 실패"$'\n'
+            ciip_ssh_evidence+="- $instance: 실효 설정 조회 실패"$'\n'
             continue
         fi
         value=$(awk '$1=="permitrootlogin" {n++;value=$2} END {if(n==1)print value}' <<< "$output")
@@ -99,8 +212,8 @@ ciip_linux_sshd_policy() {
             yes|prohibit-password|without-password|forced-commands-only) found=true; allowed=true ;;
             *) unknown=true ;;
         esac
-        ciip_ssh_evidence+="- sshd PID ${proc##*/} 설정 파일: ${config}"$'\n'
-        ciip_ssh_evidence+="- sshd PID ${proc##*/} 실효 설정: PermitRootLogin ${value:-확인 불가}, 실행 -o 옵션 ${option_tokens}개 토큰"$'\n'
+        ciip_ssh_evidence+="- $instance 설정 파일: ${config}"$'\n'
+        ciip_ssh_evidence+="- $instance 실효 설정: PermitRootLogin ${value:-확인 불가}, 실행 -o 옵션 ${option_tokens}개 토큰"$'\n'
     done
     if [[ "$allowed" == true ]]; then
         ciip_ssh_verdict=VULNERABLE

@@ -74,7 +74,7 @@ diagnose() {
             unknown=$((unknown + 1))
         fi
     done
-    if rpc_output="$(command_exec LC_ALL=C timeout 5 rpcinfo -p 2>/dev/null)"; then
+    if rpc_output="$(command_exec LC_ALL=C rpcinfo -p 2>/dev/null)"; then
         if ! registrations="$(awk '
             NR == 1 && $1 == "program" && $2 == "vers" && $3 == "proto" && $4 == "port" { header=1; next }
             NF == 0 { next }

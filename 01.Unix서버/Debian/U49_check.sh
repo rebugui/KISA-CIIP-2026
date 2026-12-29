@@ -58,14 +58,20 @@ diagnose() {
             fi
         fi
     done
+    local proc_error=false exe_error=false
+    [[ -r /proc/1/comm && -r /proc && -x /proc ]] || proc_error=true
     command_processes
     for proc_dir in /proc/[0-9]*; do
-        if { read -r process_name <"$proc_dir/comm"; } 2>/dev/null &&
-           [[ "$process_name" == named ]]; then
-            running=$((running + 1))
-            if [[ "$proc_dir/exe" -ef /usr/sbin/named ]]; then
-                matched=$((matched + 1))
-            fi
+        if ! { read -r process_name <"$proc_dir/comm"; } 2>/dev/null || [[ -z "$process_name" ]]; then
+            [[ ! -d "$proc_dir" ]] || proc_error=true
+            continue
+        fi
+        [[ "$process_name" == named ]] || continue
+        running=$((running + 1))
+        if [[ "$proc_dir/exe" -ef /usr/sbin/named ]]; then
+            matched=$((matched + 1))
+        elif [[ ! -e "$proc_dir/exe" ]]; then
+            exe_error=true
         fi
     done
     if ! command -v dpkg-query >/dev/null 2>&1; then
@@ -75,7 +81,13 @@ diagnose() {
     else
         command_result="- 설치된 DNS 패키지: ${count}개"$'\n'"${packages}"
     fi
-    command_result+="- 실행 중인 named: ${running}개 (/usr/sbin/named와 일치 ${matched}개)"
+    if [[ "$proc_error" == true ]]; then
+        command_result+="- 실행 중인 named: 확인 불가 (/proc 프로세스 이름 조회 실패)"
+    elif [[ "$exe_error" == true ]]; then
+        command_result+="- 실행 중인 named: ${running}개 (/usr/sbin/named와 일치 여부 확인 불가, 실행 파일 조회 실패)"
+    else
+        command_result+="- 실행 중인 named: ${running}개 (/usr/sbin/named와 일치 ${matched}개)"
+    fi
 
     save_dual_result \
         "${ITEM_ID}" \

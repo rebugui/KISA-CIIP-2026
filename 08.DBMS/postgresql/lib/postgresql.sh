@@ -165,7 +165,7 @@ prompt_postgresql_connection() {
     if pg_has_submission; then return 0; fi
 
     if [[ -n "${CIIP_POSTGRESQL_SYSTEM_IDENTIFIER:-}" || ! -t 0 ]]; then
-        PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" dbms_client_exec PGPASSWORD "" PGCONNECT_TIMEOUT=3 command psql -XAtw \
+        PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" dbms_client_exec PGPASSWORD "" ${PGCONNECT_TIMEOUT:+"PGCONNECT_TIMEOUT=$PGCONNECT_TIMEOUT"} command psql -XAtw \
             -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres -c "SELECT 1;" </dev/null >/dev/null 2>&1
         return
     fi

@@ -16,12 +16,6 @@ web_instance_scope || exit 1
 diagnose_web_patch_evidence() {
     local product="$1" home="$2" command="$3" option="$4"
     local output line tail candidate evidence=""
-    local -a launcher=()
-    if command -v timeout >/dev/null 2>&1; then
-        launcher=(timeout -k 1 8)
-    elif command -v gtimeout >/dev/null 2>&1; then
-        launcher=(gtimeout -k 1 8)
-    fi
     local summary="대상 제품의 설치 경로를 지정하고 버전 조회 명령이 실행 가능한지 확인하세요."
     local product_pattern="$product"
     if [[ "$product" == WebtoB ]]; then product_pattern="[Ww][Ee][Bb][Tt][Oo][Bb]"; fi
@@ -32,7 +26,7 @@ diagnose_web_patch_evidence() {
 
     command_none "설치 경로 미지정 또는 실행 파일 없음"
     if [[ "$home" == /* && "$home" != / && -x "${home%/}/bin/$command" ]] &&
-        output="$(command_exec LC_ALL=C ${launcher[@]+"${launcher[@]}"} "${home%/}/bin/$command" "$option" </dev/null 2>/dev/null)"; then
+        output="$(command_exec LC_ALL=C "${home%/}/bin/$command" "$option" </dev/null 2>/dev/null)"; then
         while IFS= read -r line; do
             if [[ "$product" == WebtoB && "$line" =~ $webtob_label ]]; then
                 line="${line#"${BASH_REMATCH[0]}"}"

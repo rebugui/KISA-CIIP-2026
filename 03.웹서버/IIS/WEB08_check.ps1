@@ -40,8 +40,8 @@ $status = '수동진단'
 $summary = '사이트 설정과 실제 업로드·다운로드 경로의 제한값 및 기관 허용 한도를 대조하세요.'
 $commandExecuted = ''
 $evidence = @(
-    if ($upload -eq 'UNKNOWN') { '- 업로드 제한: 확인 불가' } else { "- 담당자 제출(CIIP_IIS_UPLOAD_STATE): $upload" }
-    if ($download -eq 'UNKNOWN') { '- 다운로드 제한: 확인 불가' } else { "- 담당자 제출(CIIP_IIS_DOWNLOAD_STATE): $download" }
+    if ($upload -eq 'UNKNOWN') { '- 업로드 제한: 확인 불가 (제출값 누락 또는 형식 오류)' } else { "- 담당자 제출(CIIP_IIS_UPLOAD_STATE): $upload" }
+    if ($download -eq 'UNKNOWN') { '- 다운로드 제한: 확인 불가 (제출값 누락 또는 형식 오류)' } else { "- 담당자 제출(CIIP_IIS_DOWNLOAD_STATE): $download" }
 )
 $manager = $null
 $complete = $false
@@ -56,8 +56,7 @@ try {
     }
     Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
     $count = 0
-    $sites = $manager.Sites
-    Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+    $sites = Read-CiipIisSites $manager
     foreach ($site in $sites) {
         $apps = $site.Applications
         Add-CiipCommandResult -Display '$site.Applications' -Value $apps -Fields Path
@@ -88,17 +87,18 @@ try {
             Add-CiipCommandResult -Display $query -Value (Format-CiipValue $asp)
             $scope = "$($site.Name)$($app.Path)"
             $length = Invoke-CiipCommand { $request.GetAttributeValue('maxAllowedContentLength') }
-            $evidence += "- $scope maxAllowedContentLength: $(if ($null -eq $length) {'확인 불가'} else {$length})"
+            $evidence += "- $scope maxAllowedContentLength: $(if ($null -eq $length -or [string]::IsNullOrWhiteSpace([string]$length)) {'확인 불가 (속성값 없음)'} else {$length})"
             $entity = Invoke-CiipCommand { $asp.GetAttributeValue('maxRequestEntityAllowed') }
-            $evidence += "- $scope maxRequestEntityAllowed: $(if ($null -eq $entity) {'확인 불가'} else {$entity})"
+            $evidence += "- $scope maxRequestEntityAllowed: $(if ($null -eq $entity -or [string]::IsNullOrWhiteSpace([string]$entity)) {'확인 불가 (속성값 없음)'} else {$entity})"
             $buffer = Invoke-CiipCommand { $asp.GetAttributeValue('bufferingLimit') }
-            $evidence += "- $scope bufferingLimit: $(if ($null -eq $buffer) {'확인 불가'} else {$buffer})"
+            $evidence += "- $scope bufferingLimit: $(if ($null -eq $buffer -or [string]::IsNullOrWhiteSpace([string]$buffer)) {'확인 불가 (속성값 없음)'} else {$buffer})"
             $count++
         }
     }
     $complete = $count -gt 0
+    if (!$complete) { $evidence += '- IIS 설정: 확인 불가 (조회된 애플리케이션 없음)' }
 } catch {
-    $evidence += "- IIS 설정: 조회 실패 ($($_.Exception.GetType().Name))"
+    $evidence += "- IIS 설정: 확인 불가 (조회 실패, $($_.Exception.GetType().Name))"
 } finally {
     if ($manager) { $manager.Dispose() }
 }

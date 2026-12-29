@@ -35,7 +35,7 @@ if (-not (Test-RunallMode)) {
 }
 
 $commandExecuted = '실행 없음: 도메인 가입 여부 조회 전 중단'
-$tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("ciip-w49-" + [guid]::NewGuid() + ".inf")
+$tempFile = Join-Path $script:CiipWorkspace.Path ("ciip-w49-" + [guid]::NewGuid() + ".inf")
 try {
     $computer = if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
         Invoke-CiipCommand { Get-CimInstance Win32_ComputerSystem -ErrorAction Stop } -Fields PartOfDomain
@@ -43,7 +43,7 @@ try {
         Invoke-CiipCommand { Get-WmiObject Win32_ComputerSystem -ErrorAction Stop } -Fields PartOfDomain
     }
     if ($computer.PartOfDomain -isnot [bool]) { throw '도메인 가입 여부 확인 필요' }
-    $exportArgs = @('/export', '/cfg', $tempFile, '/areas', 'USER_RIGHTS', '/quiet')
+    $exportArgs = @('/export', '/cfg', $tempFile, '/areas', 'USER_RIGHTS', '/log', "$tempFile.log", '/quiet')
     if ($computer.PartOfDomain) {
         $exportArgs += '/mergedpolicy'
     }
@@ -93,7 +93,7 @@ try {
     $status = '수동진단'
     $commandOutput = '- SeRemoteShutdownPrivilege: 확인 불가'
 } finally {
-    Remove-Item -LiteralPath $tempFile -ErrorAction SilentlyContinue
+    Stop-CiipWorkspace
 }
 
 # 2. lib를 통한 결과 저장

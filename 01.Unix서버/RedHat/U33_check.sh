@@ -20,7 +20,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 
-source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
 source "$SCRIPT_DIR/lib/hidden_files.sh" || exit 1
 
 ITEM_ID="U-33"

@@ -177,6 +177,8 @@ function Get-RunallCheckResult {
     $reason = "스크립트 누락"
     if (Test-Path -LiteralPath $Path -PathType Leaf) {
         $reason = "스크립트 실행 실패"
+        # 자식이 결과 저장 전에 중단돼도 이 호출에서 만든 폴더만 정리한다.
+        $ciipBatchGuard = @{Workspace=$null}
         try {
             $output = @(& $Path @CheckArguments 2>&1)
             if ($?) {
@@ -209,6 +211,9 @@ function Get-RunallCheckResult {
             }
         }
         catch { }
+        finally {
+            if ($ciipBatchGuard.Workspace) { Stop-CiipWorkspace $ciipBatchGuard.Workspace }
+        }
     }
     return @{
         item_id = $ItemId

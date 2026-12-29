@@ -143,7 +143,7 @@ GUIDELINE_REMEDIATION="사용자별 계정 생성 및 권한 부여"
 diagnose() (
     local usage="${CIIP_ORACLE_ACCOUNT_USAGE_EVIDENCE:-}" snapshot
     if [[ -f "$usage" && -r "$usage" ]] && snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
+        trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if run_oracle_sql query_account_usage_inventory > "$snapshot"; then
             diagnose_dbms_account_sharing "$snapshot" "$usage" ""
             return

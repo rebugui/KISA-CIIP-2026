@@ -1,6 +1,105 @@
 #!/bin/bash
 # 점검 결과의 JSON·텍스트 출력과 전수 실행 집계
 
+if ! declare -F ciip_tmp_init >/dev/null; then
+    unset CIIP_TMP_RUN CIIP_TMP_OWNER
+fi
+ciip_owner_mode() {
+    [[ -d "$1" && ! -L "$1" && -O "$1" ]] &&
+        [[ "$(LC_ALL=C command -p ls -ld "$1" 2>/dev/null)" == drwx------* ]]
+}
+
+ciip_private_dir() {
+    [[ -d "$1" && ! -L "$1" && -w "$1" && -x "$1" ]] || return 1
+    (( CIIP_TMP_FIXED_MODE )) || ciip_owner_mode "$1"
+}
+
+ciip_tmp_prepare_root() {
+    local root="$CIIP_TMP_ROOT" probe="$CIIP_TMP_ROOT/probe.$$.$RANDOM$RANDOM"
+    [[ -d "$root" && ! -L "$root" && -w "$root" && -x "$root" ]] || return 1
+    ciip_owner_mode "$root" && return 0
+    if [[ -O "$root" ]]; then
+        command -p chmod 700 "$root" 2>/dev/null || :
+        ciip_owner_mode "$root" && return 0
+    fi
+    # Check a directory we just created. A foreign or permissive existing
+    # directory alone is never evidence of fixed mount permissions.
+    (umask 077; command -p mkdir "$probe") 2>/dev/null || return 1
+    command -p chmod 700 "$probe" 2>/dev/null || :
+    if ! ciip_owner_mode "$probe" && [[ -d "$probe" && ! -L "$probe" &&
+          ( -O "$root" || ! -O "$probe" ) ]]; then
+        CIIP_TMP_FIXED_MODE=1
+    fi
+    command -p rmdir "$probe" 2>/dev/null || return 1
+    (( CIIP_TMP_FIXED_MODE )) || return 1
+    printf '%s\n' '파일 시스템에서 소유자 전용 권한을 적용할 수 없습니다. 임시 파일은 보고서와 같은 수준으로 보호됩니다.' >&2
+}
+
+ciip_tmp_cleanup() {
+    [[ "${CIIP_TMP_OWNER:-}" == "$$:$BASH_SUBSHELL" ]] || return 0
+    if [[ -n "${CIIP_TMP_RUN:-}" && "$CIIP_TMP_RUN" == "$CIIP_TMP_ROOT"/run.* &&
+          ! -L "$CIIP_TMP_ROOT" && ! -L "${CIIP_TMP_ROOT%/*}" ]]; then
+        command -p rm -rf -- "$CIIP_TMP_RUN" || :
+        CIIP_TMP_RUN=""
+        command -p rmdir "$CIIP_TMP_ROOT" 2>/dev/null || :
+        if (( CIIP_TMP_NEW_RESULTS )); then command -p rmdir "${CIIP_TMP_ROOT%/*}" 2>/dev/null || :; fi
+    fi
+}
+
+ciip_tmp_init() {
+    local base="${SCRIPT_DIR:-$PWD}" parent part rest candidate attempt
+    [[ "$base" == /* ]] || base="$PWD/$base"
+    CIIP_TMP_ROOT="${base%/}/results/tmp"
+    CIIP_TMP_RUN=""
+    CIIP_TMP_OWNER="$$:$BASH_SUBSHELL"
+    CIIP_TMP_FAILED=1
+    CIIP_TMP_NEW_RESULTS=0
+    CIIP_TMP_FIXED_MODE=0
+    export TMPDIR=/dev/null
+    [[ ! -L "$base/results" ]] || return 1
+    if [[ ! -d "$base/results" ]] && (umask 077; command -p mkdir "$base/results") 2>/dev/null; then
+        CIIP_TMP_NEW_RESULTS=1
+    fi
+    [[ ! -L "$base/results" && -d "$base/results" && -w "$base/results" && -x "$base/results" ]] || return 1
+    if [[ -d "$CIIP_TMP_ROOT" && ! -L "$CIIP_TMP_ROOT" && ! -O "$CIIP_TMP_ROOT" &&
+          "${CIIP_COMMAND_PARENT:-}" != "$CIIP_TMP_ROOT"/run.* ]]; then
+        CIIP_TMP_ROOT="$CIIP_TMP_ROOT-$EUID"
+    fi
+    for attempt in 1 2 3; do
+        (umask 077; command -p mkdir "$CIIP_TMP_ROOT") 2>/dev/null || :
+        ciip_tmp_prepare_root || continue
+        parent="$CIIP_TMP_ROOT"
+        # Validate every component, including intermediate batch directories.
+        if [[ "${CIIP_COMMAND_PARENT:-}" == "$parent"/run.* ]]; then
+            rest="${CIIP_COMMAND_PARENT#"$parent"/}/"
+            while [[ -n "$rest" ]]; do
+                part="${rest%%/*}"; rest="${rest#*/}"
+                if [[ ! "$part" =~ ^(run|item)\.[0-9]+\.[0-9]+$ ]] || ! ciip_private_dir "$parent/$part"; then
+                    parent="$CIIP_TMP_ROOT"
+                    break
+                fi
+                parent="$parent/$part"
+            done
+        fi
+        candidate="$parent/run.$$.$RANDOM$RANDOM"
+        if (umask 077; command -p mkdir "$candidate") 2>/dev/null && ciip_private_dir "$candidate"; then
+            CIIP_TMP_RUN=$candidate
+            export TMPDIR="$candidate" CIIP_COMMAND_PARENT="$candidate"
+            CIIP_TMP_FAILED=0
+            return 0
+        fi
+    done
+    return 1
+}
+
+if [[ -z "${CIIP_TMP_RUN:-}" || "${CIIP_TMP_OWNER:-}" != "$$:$BASH_SUBSHELL" ]]; then
+    ciip_tmp_init || printf '%s\n' '임시 저장 폴더를 준비할 수 없습니다. results 폴더 권한을 확인하세요.' >&2
+    trap 'ciip_tmp_cleanup' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+fi
+
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/evidence.sh" || return 1
 
 LAST_SAVED_ITEM_ID=""
@@ -615,7 +714,7 @@ ciip_record_batch_statements() {
 # 수집 중에는 블록을 하나씩 덧붙여 두고, 질문이 끝나면 응답과 실패 항목을 넣어 다시 쓴다.
 ciip_rewrite_batch_text() {
     [[ -n "${TXT_FILE:-}" && -f "${TXT_FILE:-}" ]] || return 0
-    local record id failed=0 part="${TXT_FILE}.part"
+    local record id failed=0 part="$TMPDIR/report.$RANDOM$RANDOM.part"
     local -a failures=(${FAILED_ITEMS[@]+"${FAILED_ITEMS[@]}"})
     (
         set -o pipefail
@@ -654,6 +753,11 @@ save_dual_result() {
     local service_state="" service_state_json=""
     if [[ -f "${SCRIPT_DIR:-.}/lib/web_service_state.sh" ]] && source "${SCRIPT_DIR:-.}/lib/web_service_state.sh"; then
         service_state=$(ciip_web_state) || service_state=""
+    fi
+    if (( CIIP_TMP_FAILED )); then
+        set -- "$1" "$2" "수동진단" MANUAL \
+            "임시 저장 공간을 준비하지 못해 조회 결과를 확인하지 못했습니다." \
+            "- 조회 결과: 확인 불가 (임시 저장 실패)" "실행 명령 기록 불가" "${@:8}"
     fi
     # A script that records its commands reports them instead of a fixed label.
     if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
@@ -955,27 +1059,49 @@ create_runall_aggregated_results() {
 CIIP_COMMAND_LOG=""
 CIIP_COMMAND_DIR=""
 CIIP_COMMAND_OWNER=""
-# The timeout kills the item, so its EXIT trap cannot remove its log. Own
-# the enclosing directory here, outside the bounded process group.
-ciip_bounded_item() (
-    local _item_base="${1:-${TMPDIR:-/tmp}}" _item_dir="" _item_pending=0
-    shift
-    [[ "$_item_base" == /* ]] || _item_base="$PWD/$_item_base"
-    unset CIIP_COMMAND_PARENT
+# A runner must wait in its own shell so a signal to the runner alone can
+# interrupt wait. Only the one background job gets a separate process group.
+ciip_run_item() {
+    local _item_dir="$TMPDIR/item.$$.$RANDOM$RANDOM" _item_pending=0 _item_pid="" _item_rc=0
+    local _item_monitor=0
+    [[ $- != *m* ]] || _item_monitor=1
+    (umask 077; command -p mkdir "$_item_dir") && ciip_private_dir "$_item_dir" || return 125
     trap '_item_pending=130' INT
     trap '_item_pending=143' TERM
     trap '_item_pending=129' HUP
-    _item_dir="${_item_base%/}/ciip-item.$$.$RANDOM$RANDOM"
-    if (umask 077; mkdir "$_item_dir") 2>/dev/null; then
-        trap 'if [[ -d "$_item_dir" && -O "$_item_dir" && ! -L "$_item_dir" ]]; then rm -rf -- "$_item_dir"; fi' EXIT
-        export CIIP_COMMAND_PARENT="$_item_dir"
-    fi
+    {
+        set -m
+        (set +m; export CIIP_COMMAND_PARENT="$_item_dir" TMPDIR="$_item_dir"; "$@") </dev/null &
+        _item_pid=$!
+        (( _item_monitor )) || set +m
+        if (( !_item_pending )); then wait "$_item_pid" || _item_rc=$?; fi
+        if (( _item_pending )); then
+            kill -KILL -- "-$_item_pid" 2>/dev/null || :
+            wait "$_item_pid" 2>/dev/null || :
+        fi
+    } 2>/dev/null
+    command -p rm -rf -- "$_item_dir" || :
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP
     (( !_item_pending )) || exit "$_item_pending"
-    ciip_bounded_check "$@"
-)
+    return "$_item_rc"
+}
+
+ciip_unix_script() {
+    UNIX_RUNALL_MODE=1 bash "$@" </dev/null 2>&1
+}
+
+ciip_unix_record() {
+    local output="$TMPDIR/item-output"
+    ciip_run_item ciip_unix_script "$@" > "$output" || return $?
+    json_output=$(awk '
+        done {next}
+        /^[{]/ {depth++}
+        depth {print}
+        depth && /^[}]/ {if (--depth == 0) done=1}
+    ' "$output")
+}
 
 # Report `command` field and raw output: what actually ran. Collectors often run inside
 # $(...), so private temporary files carry the record back to the caller.
@@ -983,30 +1109,28 @@ ciip_bounded_item() (
 #   $CIIP_COMMAND_LOG.text  commands with their unedited output, in run order
 #   $CIIP_COMMAND_LOG.raw   present once a collector recorded its output
 command_log_start() {
-    local base="${TMPDIR:-/tmp}" dir="" prefix previous pending=0
+    local dir="" prefix previous pending=0
     local old_int old_term old_hup
     command_log_clear
     CIIP_COMMAND_LOG=""
-    if [[ "${CIIP_COMMAND_PARENT:-}" == /*/ciip-item.* && -d "$CIIP_COMMAND_PARENT" &&
-          ! -L "$CIIP_COMMAND_PARENT" && -O "$CIIP_COMMAND_PARENT" ]] &&
-       [[ "$(LC_ALL=C ls -ld "$CIIP_COMMAND_PARENT" 2>/dev/null)" == drwx------* ]]; then
-        base="$CIIP_COMMAND_PARENT"
-    fi
-    [[ "$base" == /* ]] || base="$PWD/$base"
-    prefix="${base%/}/ciip-command.$$.$RANDOM$RANDOM"
+    (( !CIIP_TMP_FAILED )) || return 0
+    # A caller may change TMPDIR after sourcing this file. Keep creation and
+    # cleanup anchored to the same private directory.
+    export TMPDIR="$CIIP_TMP_RUN"
+    prefix="$CIIP_TMP_RUN/ciip-command.$$.$RANDOM$RANDOM"
     # Defer interruption until the directory returned by mktemp has an owner.
     old_int=$(trap -p INT); old_term=$(trap -p TERM); old_hup=$(trap -p HUP)
     trap 'pending=130' INT
     trap 'pending=143' TERM
     trap 'pending=129' HUP
     if ! dir=$(umask 077; mktemp -d "$prefix.XXXXXXXX" 2>/dev/null) ||
-       [[ "$dir" != "$prefix."???????? || ! -d "$dir" || -L "$dir" || ! -O "$dir" ]]; then
+       [[ "$dir" != "$prefix."???????? ]] || ! ciip_private_dir "$dir"; then
         # AIX may lack mktemp and HP-UX may only print a name. Never adopt it.
         dir="$prefix.$RANDOM$RANDOM"
-        (umask 077; mkdir "$dir") 2>/dev/null || dir=""
+        (umask 077; command -p mkdir "$dir") 2>/dev/null && ciip_private_dir "$dir" || dir=""
     fi
     if [[ -n "$dir" ]]; then
-        CIIP_COMMAND_OWNER=".owner.$$.$RANDOM$RANDOM"
+        CIIP_COMMAND_OWNER="owner.$$.$RANDOM$RANDOM"
         if (umask 077; set -C; : > "$dir/$CIIP_COMMAND_OWNER") 2>/dev/null; then
             CIIP_COMMAND_DIR=$dir
             CIIP_COMMAND_LOG="$dir/log"
@@ -1020,9 +1144,10 @@ command_log_start() {
                 if { exec 8<> "$dir/log.gate"; } 2>/dev/null; then printf . >&8; fi
             fi
         else
-            rmdir "$dir" 2>/dev/null || :
+            command -p rmdir "$dir" 2>/dev/null || :
         fi
     fi
+    [[ -n "$CIIP_COMMAND_LOG" ]] || CIIP_TMP_FAILED=1
     previous=$(trap -p EXIT)
     if [[ "$previous" != *ciip_finish_command_log* ]]; then
         # Decode only Bash's own quoted trap declaration, never a path or command argument.
@@ -1045,15 +1170,16 @@ command_log_start() {
 
 ciip_finish_command_log() {
     command_log_clear
+    ciip_tmp_cleanup
     return "$1"
 }
 
 command_log_clear() {
     local dir="${CIIP_COMMAND_DIR:-}" owner="${CIIP_COMMAND_OWNER:-}"
-    if [[ "$dir" == /*/ciip-command.$$.* && -d "$dir" && ! -L "$dir" && -O "$dir" &&
-          "$owner" == .owner.$$.* && -f "$dir/$owner" && ! -L "$dir/$owner" ]]; then
+    if [[ "$dir" == "$CIIP_TMP_RUN"/ciip-command.$$.* &&
+          "$owner" == owner.$$.* && -f "$dir/$owner" && ! -L "$dir/$owner" ]] && ciip_private_dir "$dir"; then
         if [[ -p "$dir/log.gate" && "$dir/log.gate" -ef /proc/self/fd/8 ]]; then exec 8>&-; fi
-        rm -rf -- "$dir" || return 0
+        command -p rm -rf -- "$dir" || return 0
     fi
     CIIP_COMMAND_LOG=""
     CIIP_COMMAND_DIR=""
@@ -1063,8 +1189,8 @@ command_log_clear() {
 # Losing the preallocated marker also signals failure on a full filesystem.
 command_log_failed() {
     [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
-    mv -f -- "$CIIP_COMMAND_LOG.ok" "$CIIP_COMMAND_LOG.failed" 2>/dev/null ||
-        { rm -f -- "$CIIP_COMMAND_LOG.ok" || :; (umask 077; : >> "$CIIP_COMMAND_LOG.failed") 2>/dev/null || :; }
+    command -p mv -f -- "$CIIP_COMMAND_LOG.ok" "$CIIP_COMMAND_LOG.failed" 2>/dev/null ||
+        { command -p rm -f -- "$CIIP_COMMAND_LOG.ok" || :; (umask 077; : >> "$CIIP_COMMAND_LOG.failed") 2>/dev/null || :; }
 }
 
 # Process substitutions can write concurrently. Create a regular lock file
@@ -1091,7 +1217,7 @@ command_log_unlock() {
     if [[ -p "$CIIP_COMMAND_LOG.gate" && "$CIIP_COMMAND_LOG.gate" -ef /proc/self/fd/8 ]]; then
         printf . >&8 || :
     else
-        rm -f -- "$CIIP_COMMAND_LOG.lock" || :
+        command -p rm -f -- "$CIIP_COMMAND_LOG.lock" || :
     fi
 }
 
@@ -1146,7 +1272,7 @@ command_raw() {
 
 # command_exec [NAME=value ...] command args...
 # Run a collector, pass its stdout and exit status through, and record both with the
-# arguments it received. A ciip_bounded_check prefix is run but not shown.
+# arguments it received.
 command_exec() {
     ciip_exec_with_display "" "" "$@"
 }
@@ -1155,7 +1281,7 @@ command_exec() {
 # Short text only. Use command_exec for NUL bytes or large output. A final
 # sentinel prevents command substitution from discarding trailing newlines.
 command_value() {
-    local _cv_label="" _cv_arg _cv_q _cv_value _cv_rc=0 _cv_skip=0
+    local _cv_label="" _cv_arg _cv_q _cv_value _cv_rc=0
     local -a _cv_env=()
     while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do
         command_quote "${1#*=}" _cv_q
@@ -1168,8 +1294,7 @@ command_value() {
         "$@"
         return
     fi
-    [[ "$1" != ciip_bounded_check ]] || _cv_skip=2
-    for _cv_arg in "${@:_cv_skip+1}"; do
+    for _cv_arg in "$@"; do
         command_quote "$_cv_arg" _cv_q
         _cv_label+="$_cv_q "
     done
@@ -1221,7 +1346,7 @@ command_pipeline() {
 ciip_capture_command() {
     local _cx_label="$1" _cx_prefix="$2" _cx_suffix="$3"
     shift 3
-    local _cx_shown="" _cx_arg _cx_out="" _cx_rc=0 _cx_skip=0 _cx_quoted
+    local _cx_shown="" _cx_arg _cx_out="" _cx_rc=0 _cx_quoted
     local -a _cx_env=() _cx_status=()
     while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do
         command_quote "${1#*=}" _cx_quoted
@@ -1229,7 +1354,6 @@ ciip_capture_command() {
         _cx_env+=("$1")
         shift
     done
-    [[ "$1" != ciip_bounded_check ]] || _cx_skip=2
     if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
         _cx_out="$CIIP_COMMAND_LOG.${BASHPID:-$$}.$RANDOM$RANDOM"
         if ! (umask 077; set -C; : > "$_cx_out" && : > "$_cx_out.err") 2>/dev/null; then
@@ -1243,7 +1367,7 @@ ciip_capture_command() {
         return
     fi
     if [[ -z "$_cx_label" ]]; then
-        for _cx_arg in "${@:_cx_skip+1}"; do
+        for _cx_arg in "$@"; do
             command_quote "$_cx_arg" _cx_quoted
             _cx_shown+="$_cx_quoted "
         done
@@ -1255,12 +1379,12 @@ ciip_capture_command() {
         _cx_status=("${PIPESTATUS[@]}") || _cx_status=("${PIPESTATUS[@]}")
     _cx_rc=${_cx_status[0]}
     if (( _cx_status[1] != 0 )); then
-        rm -f -- "$_cx_out" "$_cx_out.err" || :
+        command -p rm -f -- "$_cx_out" "$_cx_out.err" || :
         command_log_failed
         return 125
     fi
     ciip_replay_output "$_cx_label" "$_cx_out" "$_cx_rc" || _cx_rc=$?
-    rm -f -- "$_cx_out" "$_cx_out.err" || :
+    command -p rm -f -- "$_cx_out" "$_cx_out.err" || :
     return "$_cx_rc"
 }
 
@@ -1290,37 +1414,10 @@ ciip_replay_output() {
     return "$_cx_rc"
 }
 
-command_ps_probe() {
-    local rc=0
-    ps -ef >/dev/null 2>&1 || rc=$?
-    command_raw 'ps -ef >/dev/null' /dev/null "$rc"
-    return "$rc"
-}
-
-ciip_ps_match() {
-    case "$1" in
-        Solaris) ps -ef 2>/dev/null | grep "$2" ;;
-        HP-UX) ps -ef 2>/dev/null | grep -E "$2" | grep -v grep ;;
-        AIX) ps -ef 2>/dev/null | grep -E "$2" | grep -v grep | head -1 ;;
-    esac
-}
-
-command_ps_match() {
-    local pattern label
-    pattern=$(command_quote "$2")
-    case "$1" in
-        Solaris) label="ps -ef | grep $pattern" ;;
-        HP-UX) label="ps -ef | grep -E $pattern | grep -v grep" ;;
-        AIX) label="ps -ef | grep -E $pattern | grep -v grep | head -1" ;;
-        *) return 2 ;;
-    esac
-    command_pipeline "$label" ciip_ps_match "$@"
-}
-
 ciip_postconf_filter() (
     set -o pipefail
     if [[ "$1" == banner ]]; then
-        timeout 10 postconf -P 2>/dev/null | awk "$2"
+        postconf -P 2>/dev/null | awk "$2"
     else
         LC_ALL=C postconf -P 2>/dev/null | awk "$2"
     fi
@@ -1331,10 +1428,10 @@ command_postconf_overrides() {
     case "$1" in
         relay) filter='/^[^[:space:]\/=]+\/[^[:space:]\/=]+\/(smtpd_relay_restrictions|smtpd_recipient_restrictions|mynetworks|relay_domains)[[:space:]]*=/' ;;
         vrfy) filter='/^[^[:space:]\/=]+\/[^[:space:]\/=]+\/disable_vrfy_command[[:space:]]*=/' ;;
-        banner) prefix="timeout 10"; filter='/\/smtpd_banner[[:space:]]*=/' ;;
+        banner) prefix=""; filter='/\/smtpd_banner[[:space:]]*=/' ;;
         *) return 2 ;;
     esac
-    command_pipeline "$prefix postconf -P | awk $(command_quote "$filter")" ciip_postconf_filter "$1" "$filter"
+    command_pipeline "${prefix:+$prefix }postconf -P | awk $(command_quote "$filter")" ciip_postconf_filter "$1" "$filter"
 }
 
 # command_read [-0] <file>
@@ -1351,7 +1448,7 @@ command_read() {
         _cr_status=("${PIPESTATUS[@]}") || _cr_status=("${PIPESTATUS[@]}")
     (( _cr_status[1] == 0 )) || command_log_failed
     command_raw "cat -- $(command_quote "$1")" "$_cr_out" "${_cr_status[0]}"
-    rm -f -- "$_cr_out" || true
+    command -p rm -f -- "$_cr_out" || true
 }
 
 # command_processes [proc root] [comm|stat]
@@ -1367,7 +1464,7 @@ command_processes() {
         _cp_rc=0
     done >> "$_cp_out"
     command_raw "for _cp_file in $(command_quote "$_cp_root")/[0-9]*/$(command_quote "$_cp_entry"); do { IFS= read -r _cp_name < \"\$_cp_file\"; } 2>/dev/null || continue; printf '%s: %s\\n' \"\$_cp_file\" \"\$_cp_name\"; _cp_rc=0; done" "$_cp_out" "$_cp_rc"
-    rm -f -- "$_cp_out" || true
+    command -p rm -f -- "$_cp_out" || true
 }
 
 # Say why a branch had nothing to run. Ignored when a command was recorded.

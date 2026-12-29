@@ -140,7 +140,7 @@ GUIDELINE_REMEDIATION="PASSWORD _REUSE _TIME, PASSWORD _REUSE _MAX 파라미터 
 diagnose() (
     local snapshot
     if snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
+        trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if run_oracle_sql query_password_reuse_inventory > "$snapshot"; then
             diagnose_dbms_password_policy "$snapshot" "이 항목의 비밀번호 재사용 조회문" "비밀번호 재사용 제한"
             return

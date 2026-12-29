@@ -169,9 +169,13 @@ audit_linux_inet_services() {
         done
     fi
 
-    local ports=0
+    local ports=0 port_error=""
     if listeners="$(command_exec ss -H -tuln 2>/dev/null)"; then
-        ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '!(tcp_only && $1 ~ /^udp/) && $5 ~ (":(" ports ")$") { n++ } END { print n+0 }' <<< "$listeners")"
+        if ! ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '!(tcp_only && $1 ~ /^udp/) && $5 ~ (":(" ports ")$") { n++ } END { print n+0 }' <<< "$listeners")" || [[ ! "$ports" =~ ^[0-9]+$ ]]; then
+            ports=0
+            port_error="확인 불가 (ss 출력 집계 실패)"
+            unresolved=$((unresolved + 1))
+        fi
     elif [[ -r /proc/net/tcp && -r /proc/net/udp ]]; then
         local -a tables=(/proc/net/tcp /proc/net/udp)
         for file in /proc/net/tcp6 /proc/net/udp6; do
@@ -195,9 +199,11 @@ audit_linux_inet_services() {
             END { print n+0 }
         ' "${tables[@]}" 2>/dev/null)"; then
             ports=0
+            port_error="확인 불가 (ss 및 /proc/net 조회 실패)"
             unresolved=$((unresolved + 1))
         fi
     else
+        port_error="확인 불가 (ss 실패, /proc/net 접근 불가)"
         unresolved=$((unresolved + 1))
     fi
     # 중지된 xinetd의 telnet 설정은 서비스를 제공하지 않는다. 확인할 수 없으면 수동진단.
@@ -209,7 +215,7 @@ audit_linux_inet_services() {
         fi
     fi
     command_result="- 대상 서비스: ${services[*]}"$'\n'"- 활성 근거: ${enabled}건"$'\n'"- 확인이 필요한 설정: ${unresolved}건"
-    command_result+=$'\n'"- 기본 포트(${port_pattern//|/, }) 수신: ${ports}건"
+    command_result+=$'\n'"- 기본 포트(${port_pattern//|/, }) 수신: ${port_error:-${ports}건}"
     if (( directory_unresolved )); then
         command_result+=$'\n'"- /etc/xinetd.d: 확인 불가 (경로 접근 실패, 디렉터리 검색 권한과 설정 파일 확인 필요)"
     fi

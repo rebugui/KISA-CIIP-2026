@@ -26,12 +26,6 @@ source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 diagnose_dbms_patch_evidence() {
     local product="$1" home="$2" command="$3" pattern="$4"
     local output line evidence="" running_snapshot="${5:-}" running_build=""
-    local -a launcher=()
-    if command -v timeout >/dev/null 2>&1; then
-        launcher=(timeout -k 1 8)
-    elif command -v gtimeout >/dev/null 2>&1; then
-        launcher=(gtimeout -k 1 8)
-    fi
     local summary="${product} 설치 경로와 버전 조회 명령의 실행 가능 여부를 확인하세요."
 
     local availability=""
@@ -41,7 +35,7 @@ diagnose_dbms_patch_evidence() {
         availability="- $command: 실행 불가"
     fi
     if [[ "$home" == /* && "$home" != / && -x "${home%/}/bin/$command" ]] &&
-        output="$(command_exec LC_ALL=C ${launcher[@]+"${launcher[@]}"} "${home%/}/bin/$command" -v </dev/null 2>/dev/null)"; then
+        output="$(command_exec LC_ALL=C "${home%/}/bin/$command" -v </dev/null 2>/dev/null)"; then
         while IFS= read -r line; do
             if [[ "$line" =~ $pattern ]]; then
                 if [[ -n "$evidence" && "$evidence" != "${BASH_REMATCH[1]}" ]]; then

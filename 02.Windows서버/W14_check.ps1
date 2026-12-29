@@ -39,7 +39,8 @@ $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '실제 원격 로그온 권한, 관리자 분리 및 계정별 업무 필요성을 확인하십시오.'
 $commandExecuted = '실행 없음: 그룹 조회 전 중단'
-$policy = Join-Path ([IO.Path]::GetTempPath()) (([guid]::NewGuid().ToString('N')) + '.inf')
+try {
+$policy = Join-Path $script:CiipWorkspace.Path (([guid]::NewGuid().ToString('N')) + '.inf')
 try {
     $group = Invoke-CiipCommand { Get-LocalGroup -SID 'S-1-5-32-555' -ErrorAction Stop }
     $groupName = if ($group.Name) { $group.Name } else { [string]$group }
@@ -69,8 +70,6 @@ try {
     }
 } catch {
     $commandOutput = '- 원격 로그온 권한: 확인 불가'
-} finally {
-    Remove-Item -LiteralPath $policy,"$policy.log" -Force -ErrorAction SilentlyContinue
 }
 
 if ($env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW -in 'APPROVED','UNNECESSARY') {
@@ -99,6 +98,7 @@ if ($rdpState -eq 'Stopped') {
     $summary = '원격 데스크톱 서비스(TermService)의 상태를 확정할 수 없습니다. 서비스 상태와 설정 점검 결과를 확인하세요.'
 }
 $commandOutput = "$commandOutput`n$rdpEvidence"
+} finally { Stop-CiipWorkspace }
 
 # 2. lib를 통한 결과 저장
 $purpose = "비인가자의 원격 터미널 접속을 제한하기 위함"

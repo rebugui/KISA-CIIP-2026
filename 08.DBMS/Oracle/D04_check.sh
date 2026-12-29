@@ -83,7 +83,7 @@ diagnose() (
         verify_result_saved "$ITEM_ID"
         return 0
     fi
-    trap 'rm -f -- "$snapshot"' EXIT
+    trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
     if run_oracle_sql query_admin_grant_inventory > "$snapshot"; then
         format="$(awk '
             /^[[:space:]]*$/ { next }

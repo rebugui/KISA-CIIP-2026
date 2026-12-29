@@ -151,7 +151,6 @@ postgresql_instance_owner() {
     local query
     IFS= read -r -d '' query <<'SQL' || :
 BEGIN READ ONLY;
-SET LOCAL statement_timeout = '4s';
 SELECT pg_backend_pid() AS ciip_backend \gset
 \setenv CIIP_D07_BACKEND :ciip_backend
 \! LC_ALL=C ps -p "$CIIP_D07_BACKEND" -o ppid= -o comm= 2>/dev/null || LC_ALL=C awk '$1=="PPid:" {p=$2} $1=="Name:" {n=$2} END {if (!p || !n) exit 1; print p,n}' "/proc/$CIIP_D07_BACKEND/status"
@@ -163,7 +162,7 @@ WHERE current_setting('data_directory') !~ '[[:cntrl:]]'
   AND (:'expected_ip' = '' OR inet_server_addr() = NULLIF(:'expected_ip','')::inet);
 COMMIT;
 SQL
-    output=$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" dbms_client_exec PGPASSWORD "${query%$'\n'}" PGCONNECT_TIMEOUT=3 command psql -XqAtw \
+    output=$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" dbms_client_exec PGPASSWORD "${query%$'\n'}" ${PGCONNECT_TIMEOUT:+"PGCONNECT_TIMEOUT=$PGCONNECT_TIMEOUT"} command psql -XqAtw \
         -h "$host" -p "$port" -d "$database" -U "${DB_ADMIN_USER:-${PGUSER:-postgres}}" \
         -F $'\t' -v ON_ERROR_STOP=1 -v "expected_ip=${CIIP_POSTGRESQL_SERVER_ADDRESS:-}" 2>/dev/null <<< "${query%$'\n'}") || return 1
     [[ "$output" == *$'\n'* && "${output#*$'\n'}" != *$'\n'* ]] || return 1

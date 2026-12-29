@@ -119,6 +119,7 @@ function Read-IisSsiState($manager, $siteName, $url, $ssiModules) {
 $checked = 0
 $active = 0
 $unknown = 0
+$configError = $null
 $manager = $null
 try {
     $commandExecuted = '실행 없음: IIS 구성 조회 전 중단'
@@ -146,8 +147,7 @@ try {
     try { $hostLocations = $hostConfig.GetLocationPaths() }
     catch { Add-CiipCommandResult -Display '$hostConfig.GetLocationPaths()' -Errors $_; throw }
     Add-CiipCommandResult -Display '$hostConfig.GetLocationPaths()' -Value $hostLocations
-    $sites = $manager.Sites
-    Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+    $sites = Read-CiipIisSites $manager
     foreach ($site in $sites) {
         $locations = @{}
         $prefix = $site.Name + '/'
@@ -173,6 +173,7 @@ try {
         $inspected = @{}
         while ($pending.Count) {
             $entry = $pending.Pop()
+            if (Test-CiipTemporaryPath $entry.Physical) { continue }
             $url = $entry.Url.TrimEnd('/')
             if (-not $url) { $url='/' }
             try {
@@ -219,7 +220,7 @@ try {
             } catch { $unknown++ }
         }
     }
-} catch { $unknown++ }
+} catch { $unknown++; $configError = $_.Exception.GetType().Name }
 finally { if ($manager) { $manager.Dispose() } }
 if ($active) {
     $finalResult='VULNERABLE'; $status='취약'; $summary='IIS 경로에 SSI 요청을 처리하는 유효한 모듈 매핑이 있습니다.'
@@ -228,7 +229,14 @@ if ($active) {
 } else {
     $finalResult='MANUAL'; $status='수동진단'; $summary='사이트·응용 프로그램의 처리기 매핑 순서, 유효 모듈 및 조회하지 못한 설정을 확인하세요.'
 }
-$commandOutput="- IIS 구성 경로: ${checked}개`n- 활성 SSI 매핑 경로: ${active}개`n- 추가 확인: ${unknown}건"
+$commandOutput = @(
+    if (!$checked -and $unknown) { '- IIS 구성 경로: 확인 불가 (구성 조회 미완료)' }
+    else { "- IIS 구성 경로: ${checked}개" }
+    if (!$active -and $unknown) { '- 활성 SSI 매핑 경로: 확인 불가 (처리기 또는 경로 확인 필요)' }
+    else { "- 활성 SSI 매핑 경로: ${active}개" }
+    "- 추가 확인: ${unknown}건"
+    if ($configError) { "- IIS 구성: 확인 불가 ($configError)" }
+) -join "`n"
 
 # 2. lib를 통한 결과 저장
 $purpose = '웹 서비스 내 SSI 사용을 제한하여 불법적인 데이터 접근을 차단하여 웹 서버의 보안을 강화하기 위함'

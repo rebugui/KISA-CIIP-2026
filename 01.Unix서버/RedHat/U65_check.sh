@@ -49,7 +49,7 @@ audit_linux_time_sync() {
     done
 
     if command -v chronyc >/dev/null 2>&1; then
-        if sources=$(command_exec LC_ALL=C timeout 5 chronyc -n sources 2>/dev/null); then
+        if sources=$(command_exec LC_ALL=C chronyc -n sources 2>/dev/null); then
             selected=$(awk '$1 ~ /^[=^]\*$/ { n++ } END { print n+0 }' <<< "$sources")
             command_result+=$'\n'"- Chrony가 선택한 네트워크 소스: ${selected}개"
         else
@@ -60,7 +60,7 @@ audit_linux_time_sync() {
     fi
 
     if command -v ntpq >/dev/null 2>&1; then
-        if sources=$(command_exec LC_ALL=C timeout 5 ntpq -pn 127.0.0.1 2>/dev/null); then
+        if sources=$(command_exec LC_ALL=C ntpq -pn 127.0.0.1 2>/dev/null); then
             selected=$(awk '/^\*[^[:space:]]/ && $1 !~ /^\*127[.]127[.]/ { n++ }
                 END { print n+0 }' <<< "$sources")
             command_result+=$'\n'"- 선택된 NTP 피어: ${selected}개"
@@ -72,7 +72,7 @@ audit_linux_time_sync() {
     fi
 
     if command -v timedatectl >/dev/null 2>&1; then
-        if daemon=$(command_exec timeout 5 timedatectl show --property=NTPSynchronized --value 2>/dev/null); then
+        if daemon=$(command_exec timedatectl show --property=NTPSynchronized --value 2>/dev/null); then
             case "$daemon" in
                 yes|no) command_result+=$'\n'"- 시스템 동기화 상태(NTPSynchronized): $daemon" ;;
                 *) command_result+=$'\n'"- 시스템 동기화 상태: 확인 불가 (응답 형식 미확인)" ;;

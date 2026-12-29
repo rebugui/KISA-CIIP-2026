@@ -45,7 +45,7 @@ summary="대상 DB 서버의 운영체제를 확인한 뒤 Windows의 ODBC/OLE D
 evidence="- 대상 서버 운영체제: 확인 불가"
 query="$(pg_item_query)"
 host="${DB_HOST:-${PGHOST:-localhost}}"
-if version=$(PGCONNECT_TIMEOUT=5 PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" \
+if version=$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" \
     pg_catalog_read postgres -XAtw -v ON_ERROR_STOP=1 -h "$host" -p "${DB_PORT:-5432}" -U "${DB_ADMIN_USER:-postgres}" \
         -d postgres -c "$query" </dev/null 2>/dev/null) && [[ "$version" != *[[:cntrl:]]* ]]; then
     # The build triplet identifies the server. Compiler and package names can mention other OSes.

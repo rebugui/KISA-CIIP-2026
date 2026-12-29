@@ -85,8 +85,11 @@ diagnose() {
         command_none "계정 파일을 읽을 수 없고 보호 저장소 파일도 확인되지 않음"
     fi
     if [ -f "$shadow_file" ]; then
-        command_exec ls -l "$shadow_file" >/dev/null 2>&1
-        command_result+="${newline}- $shadow_file: 파일 있음"
+        if command_exec ls -l "$shadow_file" >/dev/null 2>&1; then
+            command_result+="${newline}- $shadow_file: 파일 있음"
+        else
+            command_result+="${newline}- $shadow_file: 파일 있음, 상세 정보 확인 불가 (ls 조회 실패)"
+        fi
     else
         command_result+="${newline}- $shadow_file: 파일 없음 또는 접근 불가"
     fi

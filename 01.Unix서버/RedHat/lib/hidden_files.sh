@@ -85,6 +85,10 @@ hidden_inventory() {
             unknown) unknown=$((unknown+1)); continue ;;
         esac
         expression=("$mount" -xdev)
+        if [[ -n "${CIIP_TMP_ROOT:-}" && "$CIIP_TMP_ROOT" == "${mount%/}/"* ]]; then
+            pattern="${CIIP_TMP_ROOT//\*/\\*}"; pattern="${pattern//\?/\\?}"; pattern="${pattern//\[/\\[}"
+            expression+=(-path "$pattern" -prune -o)
+        fi
         # Explicit pruning also covers same-device binds and automount boundaries.
         for other in "${points[@]}"; do
             [[ "$other" != "$mount" && "$other" == "${mount%/}/"* ]] || continue
@@ -115,14 +119,13 @@ hidden_inventory() {
 }
 
 audit_local_hidden_files() {
-    local values rc os scanned remote virtual unknown errors files dirs links
+    local values os scanned remote virtual unknown errors files dirs links
     diagnosis_result=MANUAL; status=수동진단
     inspection_summary="마운트 목록과 접근 권한을 확인하고 로컬 파일시스템의 숨김 항목 용도를 검토하세요."
     command_executed=""  # RedHat and Solaris still pass this; the recorded commands are used.
     command_result=$'- 숨김 항목 집계: 확인 불가 (마운트 범위 또는 검색 결과 미확인)\n- 확인 범위: 로컬 파일시스템 (네트워크·자동 마운트 및 가상 파일시스템 제외)'
     os="$(command_exec uname -s)" || return 0
-    export CIIP_COMMAND_LOG
-    if values="$(ciip_bounded_check 90 bash "$SCRIPT_DIR/lib/hidden_files.sh" "$os" 2>/dev/null)"; then
+    if values="$(set -o pipefail; hidden_inventory "$os" 2>/dev/null)"; then
         [[ "$values" =~ ^[0-9]+(\ [0-9]+){7}$ ]] || return 0
         read -r scanned remote virtual unknown errors files dirs links <<< "$values"
         printf -v command_result -- '- %s: %s개\n' "숨김 파일" "$files" "숨김 디렉터리" "$dirs" "숨김 링크" "$links" \
@@ -133,9 +136,6 @@ audit_local_hidden_files() {
             diagnosis_result=GOOD; status=양호
             inspection_summary="확인한 로컬 파일시스템 전체에서 숨김 파일·디렉터리·링크를 찾지 못했습니다."
         fi
-    else
-        rc=$?
-        case "$rc" in 124|137) command_result+=$'\n- 검색 시간 제한: 90초 초과' ;; esac
     fi
     return 0
 }

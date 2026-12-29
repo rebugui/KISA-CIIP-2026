@@ -80,7 +80,7 @@ ORACLE_SYSDBA="${ORACLE_SYSDBA:-sys as sysdba}"
 diagnose() (
     local approval="${CIIP_ORACLE_APPROVED_OBJECT_OWNERS:-}" snapshot
     if [[ -f "$approval" && -r "$approval" ]] && snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
+        trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if run_oracle_sql query_object_owner_inventory > "$snapshot"; then
             diagnose_dbms_account_inventory "$snapshot" "$approval" ""
             return

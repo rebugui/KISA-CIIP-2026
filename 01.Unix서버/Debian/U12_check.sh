@@ -134,7 +134,10 @@ diagnose() {
                 command_result+=$'\n'"- 로컬 계정 셸(참고): 확인 불가 (/etc/passwd 조회 실패)"
                 csh_unknown=true
             fi
-            csh_users=$(command_exec awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
+            if ! csh_users=$(command_exec awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null); then
+                command_result+=$'\n- csh 로그인 계정: 확인 불가 (/etc/passwd 조회 실패)'
+                [[ -n "$csh_users" ]] || csh_unknown=true
+            fi
         else
             csh_unknown=true
         fi
@@ -163,7 +166,13 @@ diagnose() {
                 fi
             done
             [ -n "${csh_values// /}" ] || csh_problem="autologout 미설정"
-            csh_values="${csh_values# }"
+            if [[ "$csh_unknown" == true ]]; then
+                csh_values="확인 불가 (설정 조회 또는 해석 실패)"
+            elif [[ -z "${csh_values// /}" ]]; then
+                csh_values="설정 없음"
+            else
+                csh_values="${csh_values# }"
+            fi
             command_result+=$'\n'"- csh 로그인 계정: ${csh_users% }"$'\n'"- autologout: ${csh_values:-설정 없음}"
         fi
         if [ "$csh_unknown" = true ]; then

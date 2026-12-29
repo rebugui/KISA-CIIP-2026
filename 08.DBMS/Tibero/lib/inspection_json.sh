@@ -153,7 +153,7 @@ process_item_json() {
 # Publish only complete UTF-8 inspection records with the expected ID and verdict.
 write_inspection_json() (
     local path="$1" item_id="$2" temporary cleanup
-    temporary=$(mktemp "${path}.XXXXXX") || return 1
+    temporary=$(mktemp "$TMPDIR/inspection.XXXXXX") || return 1
     # Bash 3.2 can unwind local variables before the EXIT trap on an error.
     printf -v cleanup 'rm -f -- %q' "$temporary"
     trap "$cleanup" EXIT

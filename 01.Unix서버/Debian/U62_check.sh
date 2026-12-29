@@ -169,9 +169,13 @@ audit_linux_inet_services() {
         done
     fi
 
-    local ports=0
+    local ports=0 port_error=""
     if listeners="$(command_exec ss -H -tuln 2>/dev/null)"; then
-        ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '!(tcp_only && $1 ~ /^udp/) && $5 ~ (":(" ports ")$") { n++ } END { print n+0 }' <<< "$listeners")"
+        if ! ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '!(tcp_only && $1 ~ /^udp/) && $5 ~ (":(" ports ")$") { n++ } END { print n+0 }' <<< "$listeners")" || [[ ! "$ports" =~ ^[0-9]+$ ]]; then
+            ports=0
+            port_error="확인 불가 (ss 출력 집계 실패)"
+            unresolved=$((unresolved + 1))
+        fi
     elif [[ -r /proc/net/tcp && -r /proc/net/udp ]]; then
         local -a tables=(/proc/net/tcp /proc/net/udp)
         for file in /proc/net/tcp6 /proc/net/udp6; do
@@ -195,9 +199,11 @@ audit_linux_inet_services() {
             END { print n+0 }
         ' "${tables[@]}" 2>/dev/null)"; then
             ports=0
+            port_error="확인 불가 (ss 및 /proc/net 조회 실패)"
             unresolved=$((unresolved + 1))
         fi
     else
+        port_error="확인 불가 (ss 실패, /proc/net 접근 불가)"
         unresolved=$((unresolved + 1))
     fi
     # 중지된 xinetd의 telnet 설정은 서비스를 제공하지 않는다. 확인할 수 없으면 수동진단.
@@ -208,7 +214,7 @@ audit_linux_inet_services() {
             unresolved=$((unresolved + xinetd_no))
         fi
     fi
-    command_result="활성 근거 ${enabled}건, 확인이 필요한 설정 ${unresolved}건, 기본 포트(${port_pattern//|/, }) 수신 ${ports}건"
+    command_result="활성 근거 ${enabled}건, 확인이 필요한 설정 ${unresolved}건, 기본 포트(${port_pattern//|/, }) 수신 ${port_error:-${ports}건}"
     if (( directory_unresolved )); then
         command_result+=", /etc/xinetd.d 확인 불가"
     fi
@@ -343,7 +349,7 @@ bind_banner_evidence() {
             esac
         done
         if [[ "$config" != /* || ! -f "$config" ]] ||
-           ! versions=$(set -o pipefail; command_exec timeout 10 named-checkconf -p -x "$config" 2>/dev/null |
+           ! versions=$(set -o pipefail; command_exec named-checkconf -p -x "$config" 2>/dev/null |
                awk '$1 == "version" { print }' 2>/dev/null); then
             unresolved=$((unresolved + 1))
         elif [[ -z "$versions" ]]; then
@@ -496,8 +502,8 @@ smtp_banner_evidence() {
     case "$label" in
         Postfix)
             command -v postconf >/dev/null 2>&1 || return 0
-            if banner=$(command_exec timeout 10 postconf -h smtpd_banner 2>/dev/null) &&
-               defaults=$(command_exec timeout 10 postconf -d -h smtpd_banner 2>/dev/null) &&
+            if banner=$(command_exec postconf -h smtpd_banner 2>/dev/null) &&
+               defaults=$(command_exec postconf -d -h smtpd_banner 2>/dev/null) &&
                overrides=$(command_postconf_overrides banner 2>/dev/null); then
                 if grep -qE '/smtpd_banner[[:space:]]*=' <<< "$overrides"; then
                     printf -- '- Postfix 배너: 서비스별 smtpd_banner 재정의 검토 필요'
@@ -509,7 +515,7 @@ smtp_banner_evidence() {
         Exim)
             command -v exim4 >/dev/null 2>&1 || return 0
             defaults='$smtp_active_hostname ESMTP Exim $version_number $tod_full'
-            if banner=$(command_exec timeout 10 exim4 -bP smtp_banner 2>/dev/null) && [[ "$banner" == 'smtp_banner = '* ]]; then
+            if banner=$(command_exec exim4 -bP smtp_banner 2>/dev/null) && [[ "$banner" == 'smtp_banner = '* ]]; then
                 banner=${banner#smtp_banner = }
                 result="문구 검토 필요"
             fi

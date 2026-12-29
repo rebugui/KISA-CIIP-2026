@@ -33,8 +33,9 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "IIS 사이트 및 가상 디렉터리의 실제 경로를 확인하고, 웹 루트 아래 링크와 별칭의 접근 범위를 검토하세요."
-$commandExecuted = '실행 없음: 점검할 물리 경로 없음'
-$commandOutput = "- 점검할 물리 경로: 없음"
+$missingPath = $false
+$commandExecuted = '실행 없음: 경로 미지정, IIS 자동 조회 환경 아님'
+$commandOutput = "- 점검할 물리 경로: 확인 불가 (경로 미지정, IIS 자동 조회 환경 아님)"
 
 if (-not $PhysicalRoot -and $env:OS -eq "Windows_NT" -and $env:windir) {
     $manager = $null
@@ -48,27 +49,30 @@ if (-not $PhysicalRoot -and $env:OS -eq "Windows_NT" -and $env:windir) {
             throw
         }
         Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
-        $sites = $manager.Sites
-        Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+        $sites = Read-CiipIisSites $manager
         $discovered = foreach ($site in $sites) {
             $apps = $site.Applications
+            if ($null -eq $apps) { $missingPath = $true }
             Add-CiipCommandResult -Display '$site.Applications' -Value $apps -Fields Path
             foreach ($application in $apps) {
                 $dirs = $application.VirtualDirectories
+                if ($null -eq $dirs) { $missingPath = $true }
                 Add-CiipCommandResult -Display '$application.VirtualDirectories' -Value $dirs -Fields PhysicalPath
                 foreach ($directory in $dirs) {
                     if ($directory.PhysicalPath) {
                         [Environment]::ExpandEnvironmentVariables($directory.PhysicalPath)
-                    }
+                    } else { $missingPath = $true }
                 }
             }
         }
         $PhysicalRoot = @($discovered | Sort-Object -Unique)
-        if (-not $PhysicalRoot) {
+        if ($missingPath -and !$PhysicalRoot) {
+            $commandOutput = "- IIS 설정의 물리 경로: 확인 불가 (애플리케이션 또는 가상 디렉터리 정보 누락)"
+        } elseif (-not $PhysicalRoot) {
             $commandOutput = "- IIS 설정의 물리 경로: 없음"
         }
     } catch {
-        $commandOutput = "- IIS 사이트와 가상 디렉터리의 물리 경로: 조회 실패 ($($_.Exception.GetType().Name))"
+        $commandOutput = "- IIS 사이트와 가상 디렉터리의 물리 경로: 확인 불가 (조회 실패, $($_.Exception.GetType().Name))"
     } finally {
         if ($manager) { $manager.Dispose() }
     }
@@ -95,6 +99,7 @@ if ($PhysicalRoot) {
                     continue
                 }
             } catch {
+                Add-CiipCommandResult -Display "[System.IO.DriveInfo]::new($(ConvertTo-CiipArgument $path.Substring(0, 2))).DriveType" -Errors $_
                 $unreadable++
                 continue
             }
@@ -103,6 +108,7 @@ if ($PhysicalRoot) {
         $pending.Push($path)
         while ($pending.Count -gt 0) {
             $current = $pending.Pop()
+            if (Test-CiipTemporaryPath $current) { continue }
             try {
                 $directory = Invoke-CiipCommand { Get-Item -LiteralPath $current -Force } `
                     -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $current) -Force" -Fields FullName,Attributes,PSIsContainer
@@ -130,9 +136,12 @@ if ($PhysicalRoot) {
         }
     }
     $commandOutput = @(
+        if ($missingPath) { '- 일부 경로: 확인 불가 (애플리케이션 또는 가상 디렉터리 정보 누락)' }
         "- 지정 경로: $($PhysicalRoot.Count)개"
-        "- 바로가기 확장자 파일: ${shortcuts}개"
-        "- 재분석 지점: ${links}개"
+        if (($unreadable -or $nonLocal) -and !$shortcuts) { '- 바로가기 확장자 파일: 확인 불가 (경로 검색 미완료)' }
+        else { "- 바로가기 확장자 파일: ${shortcuts}개" }
+        if (($unreadable -or $nonLocal) -and !$links) { '- 재분석 지점: 확인 불가 (경로 검색 미완료)' }
+        else { "- 재분석 지점: ${links}개" }
         "- 조회 실패: ${unreadable}개"
         "- 별도 확인 경로: ${nonLocal}개"
     ) -join "`n"

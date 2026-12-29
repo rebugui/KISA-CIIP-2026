@@ -148,15 +148,15 @@ function Test-IisChildErrorScope([string]$physicalPath) {
         }
         $pending = New-Object 'System.Collections.Generic.Stack[string]'
         # 판정 시간에 보고서 서식 처리 시간을 포함하지 않는다.
+        if (Test-CiipTemporaryPath $root.FullName) { return 'MANUAL: 점검 임시 폴더 제외' }
         $pending.Push($root.FullName)
         $visited = 0
-        $deadline = [DateTime]::UtcNow.AddSeconds(3)
         while ($pending.Count) {
-            if ([DateTime]::UtcNow -gt $deadline) { return 'MANUAL: 하위 오류 설정 검색 시간 초과' }
             $directory = $pending.Pop()
             $scan = @{Folder=$directory; Entries=[Collections.Generic.List[string]]::new(); Attributes=[Collections.Generic.List[object]]::new()}
             $scans.Add($scan)
             foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($directory)) {
+                if (Test-CiipTemporaryPath $child) { continue }
                 $scan.Entries.Add($child)
                 $visited++
                 if ($visited -gt 5000) { return 'MANUAL: 하위 오류 설정 검색 범위 초과' }
@@ -261,6 +261,7 @@ try {
         }
     }
 } catch { Add-Observation 'IIS' "MANUAL: 사이트 조회 실패 ($($_.Exception.GetType().Name))" }
+finally { Stop-CiipWorkspace }
 $finalResult = 'GOOD'
 $status = '양호'
 $summary = '조회한 사이트와 애플리케이션의 기본 및 상태별 오류 응답에 정적 안내 문구를 확인했습니다.'

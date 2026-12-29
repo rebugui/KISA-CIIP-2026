@@ -8,7 +8,7 @@ dbms_batch_log_clear() {
 # Product libraries can start a log and reject the target before loading the runner.
 if [[ "${0##*/}" == *_run_all.sh ]]; then
     unset CIIP_COMMAND_LOG
-    trap 'dbms_batch_log_clear' EXIT
+    trap 'dbms_batch_log_clear; ciip_tmp_cleanup' EXIT
     trap 'exit 130' INT
     trap 'exit 143' TERM
 fi
@@ -200,7 +200,7 @@ dbms_run() (
     if ! is_runall_mode && [[ "${dbms_record[3]}" == MANUAL ]]; then
         dbms_ask_target "$ITEM_ID"
         scratch=$(mktemp -d) || return 1
-        trap 'rm -rf -- "$scratch"' EXIT
+        trap "$(printf 'rm -rf -- %q' "$scratch")" EXIT
         dbms_auto_catalog "$scratch" "$ITEM_ID"
         dbms_apply_input "$ITEM_ID" "$scratch"
         dbms_check "$@"

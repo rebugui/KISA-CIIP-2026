@@ -33,11 +33,7 @@ $evidence = New-Object 'System.Collections.Generic.List[string]'
 $checked = 0
 $allowedCount = @{ '.asa' = 0; '.asax' = 0 }
 $unverified = 0
-$timeout = 120
-if ($env:CIIP_IIS_WEB13_TIMEOUT_SECONDS -match '^\d{1,9}$') {
-    $timeout = [int]$env:CIIP_IIS_WEB13_TIMEOUT_SECONDS
-}
-# 제한 시간에는 조회만 수행한다. 각 명령의 결과와 오류는 실행 순서대로 한 번씩 소비한다.
+# 경로마다 기록을 비워 대규모 사이트에서도 조회 객체를 오래 보관하지 않는다.
 function Write-IisFilterLog($Records) {
     while ($Records.Count) {
         $record = $Records.Dequeue()
@@ -55,8 +51,6 @@ function Write-IisFilterLog($Records) {
 
 $records = [Collections.Generic.Queue[object]]::new()
 $query = $null
-$clock = [Diagnostics.Stopwatch]::StartNew()
-$expired = $false
 $violation = $false
 $manager = $null
 try {
@@ -69,7 +63,7 @@ try {
     $sites = $manager.Sites
     $records.Enqueue(@($query, $sites, 'sites', $null))
     $query = $null
-    :sites foreach ($site in $sites) {
+    foreach ($site in $sites) {
         $roots = @{}
         $handlersSeen = @{}
         $query = '$site.Applications'
@@ -91,11 +85,9 @@ try {
             $pending.Push(@{ Url = $url; Physical = $roots[$url]; IsRoot = $true })
         }
         while ($pending.Count) {
-            if ($timeout -gt 0 -and $clock.Elapsed.TotalSeconds -ge $timeout) {
-                $expired = $true
-                break sites
-            }
+            Write-IisFilterLog $records
             $current = $pending.Pop()
+            if (Test-CiipTemporaryPath $current.Physical) { continue }
             $path = $current.Url.TrimEnd('/')
             if (-not $path) { $path = '/' }
             $scope = "$($site.Name)$path"
@@ -212,10 +204,6 @@ try {
             try {
                 foreach ($child in $physical.EnumerateDirectories()) {
                     $children.Add($child)
-                    if ($timeout -gt 0 -and $clock.Elapsed.TotalSeconds -ge $timeout) {
-                        $expired = $true
-                        break sites
-                    }
                     $childUrl = $current.Url + $child.Name + '/'
                     if (-not $roots.ContainsKey($childUrl)) {
                         $pending.Push(@{ Url = $childUrl; Physical = $child.FullName; IsRoot = $false; ParentPolicy = $policy })
@@ -235,7 +223,10 @@ try {
     $evidence.Add("- IIS 설정: 확인 실패 ($($_.Exception.GetType().Name))")
 } finally {
     try { Write-IisFilterLog $records }
-    finally { if ($null -ne $manager) { $manager.Dispose() } }
+    finally {
+        if ($null -ne $manager) { $manager.Dispose() }
+        Stop-CiipWorkspace
+    }
 }
 
 if ($violation) {
@@ -247,14 +238,10 @@ if ($violation) {
     $status = "수동진단"
     $summary = "하위 경로별 예외, 처리기 매핑의 필요성과 실제 DB 연결 파일에 대한 일반 사용자 접근권한을 확인하십시오."
 }
-if ($expired) {
-    $evidence.Add("- 제한 시간: ${timeout}초 경과. 남은 사이트와 디렉터리는 수동 확인 필요. CIIP_IIS_WEB13_TIMEOUT_SECONDS=0으로 시간 제한 없이 다시 실행할 수 있습니다.")
-}
 $evidence.Insert(0, "- 확장자 유효 설정 확인 경로: ${checked}개")
 $evidence.Insert(1, "- .asa 허용: $($allowedCount['.asa'])개")
 $evidence.Insert(2, "- .asax 허용: $($allowedCount['.asax'])개")
 $evidence.Insert(3, "- 확인 실패: ${unverified}건")
-$evidence.Insert(4, "- 제한 시간 도달: $expired")
 $commandOutput = $evidence -join "`n"
 
 # 가이드라인 변수

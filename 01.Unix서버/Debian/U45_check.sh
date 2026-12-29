@@ -86,24 +86,36 @@ diagnose() {
         fi
         local proc_dir process_name argument exim_running=0 exim_verified=0 is_daemon
         if [[ "$exim_installed" == true ]]; then
+            local proc_error=false executable_error=false
+            [[ -r /proc/1/comm && -r /proc && -x /proc ]] || proc_error=true
             command_processes
             for proc_dir in /proc/[0-9]*; do
                 if ! { read -r process_name <"$proc_dir/comm"; } 2>/dev/null ||
-                   [[ "$process_name" != exim4 ]]; then
+                   [[ -z "$process_name" ]]; then
+                    [[ ! -d "$proc_dir" ]] || proc_error=true
                     continue
                 fi
+                [[ "$process_name" == exim4 ]] || continue
                 is_daemon=false
                 command_read -0 "$proc_dir/cmdline"
                 while IFS= read -r -d '' argument; do
                     case "$argument" in -bd|-bdf) is_daemon=true; break ;; esac
-                done 2>/dev/null <"$proc_dir/cmdline"
+                done 2>/dev/null <"$proc_dir/cmdline" || proc_error=true
                 [[ "$is_daemon" == true ]] || continue
                 exim_running=$((exim_running + 1))
                 if [[ "$proc_dir/exe" -ef /usr/sbin/exim4 ]]; then
                     exim_verified=$((exim_verified + 1))
+                elif [[ ! -e "$proc_dir/exe" ]]; then
+                    executable_error=true
                 fi
             done
-            command_result+=$'\n'"- 실행 중인 Exim SMTP 데몬: ${exim_running}개 (/usr/sbin/exim4와 일치 ${exim_verified}개)"
+            if [[ "$proc_error" == true ]]; then
+                command_result+=$'\n- 실행 중인 Exim SMTP 데몬: 확인 불가 (/proc 조회 실패)'
+            elif [[ "$executable_error" == true ]]; then
+                command_result+=$'\n'"- 실행 중인 Exim SMTP 데몬: ${exim_running}개 (실행 파일 조회 실패로 일치 여부 확인 불가)"
+            else
+                command_result+=$'\n'"- 실행 중인 Exim SMTP 데몬: ${exim_running}개 (/usr/sbin/exim4와 일치 ${exim_verified}개)"
+            fi
         fi
         if (( missing > 0 )); then
             diagnosis_result="MANUAL"

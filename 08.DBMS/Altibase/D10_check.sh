@@ -16,7 +16,7 @@ inspect_listener_policy() (
     umask 077
     local scratch
     scratch=$(mktemp -d) || return 1
-    trap 'rm -rf -- "$scratch"' EXIT
+    trap "$(printf 'rm -rf -- %q' "$scratch")" EXIT
     local -a copies=()
     for input in "$@"; do
         [[ -f "$input" && ! -L "$input" && -r "$input" ]] || { echo "MANUAL 0"; return; }

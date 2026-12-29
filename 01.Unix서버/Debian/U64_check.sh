@@ -56,7 +56,7 @@ diagnose() {
 
     if (( indices == 0 )); then
         command_result+=$'\n'"- 업데이트 후보: 확인 불가 (로컬 인덱스 없음)"
-    elif catalog=$(command_exec LC_ALL=C timeout 20 apt list --upgradable 2>/dev/null); then
+    elif catalog=$(command_exec LC_ALL=C apt list --upgradable 2>/dev/null); then
         counts=$(awk '
             $1 ~ /\// && /\[upgradable from:/ {
                 count++
@@ -69,7 +69,7 @@ diagnose() {
         command_result+=$'\n'"- 업데이트 후보: 확인 불가 (apt 조회 실패)"
     fi
 
-    if periodic=$(command_exec timeout 10 apt-config shell update APT::Periodic::Update-Package-Lists \
+    if periodic=$(command_exec apt-config shell update APT::Periodic::Update-Package-Lists \
         unattended APT::Periodic::Unattended-Upgrade 2>/dev/null); then
         if [[ -n "$periodic" ]]; then
             command_result+=$'\n'"- APT 주기 설정: 있음 (정책과 실행 이력은 별도 확인 필요)"

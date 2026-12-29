@@ -39,10 +39,10 @@ $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "도메인에 적용된 Kerberos 정책에서 컴퓨터 시계 동기화 최대 허용 오차를 확인하십시오."
 $commandExecuted = '실행 없음: 정책 내보내기 전 중단'
-$tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("ciip-w63-" + [guid]::NewGuid() + ".inf")
+$tempFile = Join-Path $script:CiipWorkspace.Path ("ciip-w63-" + [guid]::NewGuid() + ".inf")
 try {
-    $commandExecuted = "& secedit /export /cfg $(ConvertTo-CiipArgument $tempFile) /areas SECURITYPOLICY /mergedpolicy /quiet"
-    $null = Invoke-CiipCommand { & secedit /export /cfg $tempFile /areas SECURITYPOLICY /mergedpolicy /quiet } -Display $commandExecuted -Native
+    $commandExecuted = "& secedit /export /cfg $(ConvertTo-CiipArgument $tempFile) /areas SECURITYPOLICY /mergedpolicy /log $(ConvertTo-CiipArgument "$tempFile.log") /quiet"
+    $null = Invoke-CiipCommand { & secedit /export /cfg $tempFile /areas SECURITYPOLICY /mergedpolicy /log "$tempFile.log" /quiet } -Display $commandExecuted -Native
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
     $values = @()
     $inKerberos = $false
@@ -72,7 +72,7 @@ try {
 } catch {
     $commandOutput = '- MaxClockSkew: 확인 불가 (정책 조회 실패)'
 } finally {
-    Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
+    Stop-CiipWorkspace
 }
 
 # 2. lib를 통한 결과 저장

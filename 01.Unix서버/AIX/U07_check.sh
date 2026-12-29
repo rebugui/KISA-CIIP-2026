@@ -20,7 +20,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
-source "${SCRIPT_DIR}/lib/bounded_check.sh"
 
 ITEM_ID="U-07"
 ITEM_NAME="불필요한 계정 제거"
@@ -53,7 +52,7 @@ diagnose() {
     # AIX last는 GNU -s 상대일자를 지원하지 않는다. 보존된 기록의 한정 범위를 수집한다.
     local recent_login_accounts="" last_output="" last_state=missing last_counts="" last_records=0
     if command -v last >/dev/null 2>&1; then
-        if last_output=$(command_exec LC_ALL=C ciip_bounded_check 10 last -X -n 1000 2>/dev/null); then
+        if last_output=$(command_exec LC_ALL=C last -X -n 1000 </dev/null 2>/dev/null); then
             last_counts=$(awk '
                 NF == 0 || $1 ~ /^(reboot|shutdown|wtmp|date)$/ || $1 ~ /\/wtmp$/ { next }
                 $1 == "USER" && $2 ~ /^(TTY|LINE)$/ { next }
@@ -103,7 +102,7 @@ diagnose() {
             local recent="${recent_login_accounts//$newline/, }"
             last_check_output="로그인 기록 ${last_records}건${newline}- 로그인 계정: ${recent:-없음}"
             ;;
-        failed) last_check_output="last 조회 실패 또는 제한 시간 초과; 로그인 기록 건수 미확인" ;;
+        failed) last_check_output="last 조회 실패; 로그인 기록 건수 미확인" ;;
         unparsed) last_check_output="last 출력 해석 불가; 로그인 기록 건수 미확인" ;;
         *) last_check_output="last 명령어 없음; 로그인 기록 건수 미확인" ;;
     esac

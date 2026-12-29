@@ -33,6 +33,7 @@ $summary = 'CIIP_HTTP_HOST에 점검할 가상 호스트를 지정하고 리스�
 $commandExecuted = '실행 없음: CIIP_HTTP_HOST 미설정 또는 입력 형식 오류'
 $commandOutput = '- 요청: 입력 확인 필요'
 $locationDisplay = '$response.Headers.GetValues(''Location'') | Where-Object { $_ }'
+$request = $null
 $response = $null
 try {
     $name = $env:CIIP_HTTP_HOST
@@ -51,13 +52,18 @@ try {
     $request = [Net.HttpWebRequest]::Create([Uri]::new($uri, $path))
     $request.Proxy = $null
     $request.AllowAutoRedirect = $false
-    $request.Timeout = 5000
+    $request.Timeout = [Threading.Timeout]::Infinite
+    $request.ReadWriteTimeout = [Threading.Timeout]::Infinite
     $authority = [UriBuilder]::new('http', $name, $port).Uri.Authority
     $request.Host = $authority
     $commandExecuted = ''
     $query = if ($request.RequestUri.Query) { '있음 (생략)' } else { '없음' }
     $display = "GET $($request.RequestUri.GetLeftPart([UriPartial]::Path)) (Host: $authority, 요청 쿼리: $query, 리디렉션 미추적)"
-    try { $response = $request.GetResponse() } catch [Net.WebException] {
+    try {
+        $pendingResponse = $request.GetResponseAsync()
+        while (!$pendingResponse.IsCompleted) { Start-Sleep -Milliseconds 100 }
+        $response = $pendingResponse.GetAwaiter().GetResult()
+    } catch [Net.WebException] {
         $response = $_.Exception.Response
         if (-not $response) {
             Add-CiipCommandResult -Display $display -Value $null -Errors $_
@@ -137,6 +143,8 @@ try {
     $commandOutput = '- 요청: 로컬 리스너 또는 리디렉션 응답 확인 필요'
 } finally {
     if ($response) { $response.Close() }
+    elseif ($request) { $request.Abort() }
+    Stop-CiipWorkspace
 }
 
 if (!$commandExecuted) {

@@ -140,13 +140,34 @@ $commandOutput = @(
     if ($HeaderPath) { '- 표시 범위: HTTP 응답 첫 줄, Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Version, X-Runtime-Version만 표시. 쿠키, 본문, 다른 헤더는 표시하지 않음' }
     $fileFacts
 ) -join "`n"
+$needsReview = $true
+if (!$exposed -and $checked -gt 0 -and !$incomplete) {
+    try {
+        $webSites = 0
+        $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,Bindings -Nested @{Bindings=@{Collection=@{protocol=$null}}})
+        foreach ($site in $sites) {
+            $bindings = $site.Bindings.Collection
+            if ($null -eq $bindings) { throw '바인딩 목록 조회 실패' }
+            $isWeb = $false
+            foreach ($binding in $bindings) {
+                $protocol = [string]$binding.protocol
+                if ([string]::IsNullOrWhiteSpace($protocol)) { throw '프로토콜 조회 실패' }
+                if ($protocol -in 'http','https') { $isWeb = $true }
+            }
+            if ($isWeb) { $webSites++ }
+        }
+        $commandOutput += "`n- HTTP(S) 사이트: ${webSites}개"
+        $needsReview = $webSites -gt 1
+    } catch {
+        $commandOutput += "`n- HTTP(S) 사이트: 확인 불가 (사이트 또는 바인딩 조회 실패, $($_.Exception.GetType().Name))"
+    }
+}
 if ($exposed -gt 0) {
     $finalResult = "VULNERABLE"
     $status = "취약"
     $summary = "응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다."
-} elseif ($checked -gt 0 -and $incomplete -eq 0 -and
-    $(try { @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name).Count -gt 1 } catch { $true })) {
-    $summary = "여러 IIS 사이트가 있거나 사이트 목록을 확인할 수 없습니다. 사이트별 응답 헤더를 확인하세요."
+} elseif ($checked -gt 0 -and $incomplete -eq 0 -and $needsReview) {
+    $summary = "HTTP(S) 사이트가 여러 개이거나 사이트 또는 바인딩을 확인할 수 없습니다. 사이트별 응답 헤더를 확인하세요."
 } elseif ($checked -gt 0 -and $incomplete -eq 0) {
     $finalResult = "GOOD"
     $status = "양호"

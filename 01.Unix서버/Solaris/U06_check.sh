@@ -59,10 +59,12 @@ diagnose() {
 
     # 1. Wheel Group Check
     if command_exec grep -q "^wheel:" /etc/group; then
-        wheel_group_output=$(command_exec grep "^wheel:" /etc/group)
+        if ! wheel_group_output=$(command_exec grep "^wheel:" /etc/group 2>/dev/null) || [[ -z "$wheel_group_output" ]]; then
+            wheel_group_output="확인 불가 (/etc/group 재조회 실패)"
+        fi
         details="wheel 그룹 존재함"
     else
-        if [[ $? == 1 ]]; then wheel_group_output="없음"; else wheel_group_output="조회 불가"; fi
+        if [[ $? == 1 ]]; then wheel_group_output="없음"; else wheel_group_output="확인 불가 (/etc/group 조회 실패)"; fi
         details="wheel 그룹 없음"
     fi
 
@@ -71,7 +73,7 @@ diagnose() {
     
     if [ -f "$su_bin" ]; then
         local su_ls=$(command_exec ls -ld "$su_bin")
-        su_perm_output="$su_ls"
+        su_perm_output="${su_ls:-확인 불가 (권한 조회 실패)}"
 
         # Parse permissions from ls -ld output (e.g. -rwsr-x---)
         local perms=$(echo "$su_ls" | awk '{print $1}')

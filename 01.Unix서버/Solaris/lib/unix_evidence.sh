@@ -523,11 +523,6 @@ read_unix_exim_acl() {
     local exim_command="$1" option="$2" result
     local query=("$exim_command" -bP "$option")
     local pattern="^${option}[[:space:]]*=[[:space:]]*([^[:space:]].*)?$"
-    if command -v timeout >/dev/null 2>&1; then
-        query=(timeout 5 "${query[@]}")
-    elif command -v gtimeout >/dev/null 2>&1; then
-        query=(gtimeout 5 "${query[@]}")
-    fi
     if result=$(command_exec LC_ALL=C "${query[@]}" 2>/dev/null) && [[ "$result" =~ $pattern ]]; then
         if [[ -n "${BASH_REMATCH[1]-}" ]]; then
             printf '%s\n' '설정됨'
@@ -633,11 +628,6 @@ audit_unix_bind_policy() {
 
     # Read canonical policy with plugin loading suppressed and shared keys masked.
     local query=("$checker" -c -p -x "$config")
-    if command -v timeout >/dev/null 2>&1; then
-        query=(timeout 10 "${query[@]}")
-    elif command -v gtimeout >/dev/null 2>&1; then
-        query=(gtimeout 10 "${query[@]}")
-    fi
     if ! counts=$(set -o pipefail
         command_exec LC_ALL=C "${query[@]}" 2>/dev/null | LC_ALL=C awk -v mode="$mode" -f "${BASH_SOURCE[0]%/*}/bind_zone_policy.awk" 2>/dev/null
     ) || [[ ! "$counts" =~ $format ]]; then

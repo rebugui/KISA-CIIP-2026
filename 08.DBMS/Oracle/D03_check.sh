@@ -147,7 +147,7 @@ diagnose() (
     local functions="${CIIP_ORACLE_PASSWORD_POLICY_APPROVED_FUNCTIONS:-}" snapshot
     if [[ "$max_days" =~ ^[1-9][0-9]{0,5}$ && -f "$functions" && -r "$functions" ]] &&
         snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
+        trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if run_oracle_sql query_password_baseline_inventory > "$snapshot"; then
             diagnose_dbms_password_baseline "$snapshot" "$max_days" "$functions"
             return

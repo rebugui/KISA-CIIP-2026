@@ -105,17 +105,24 @@ diagnose() {
             security_output="확인 불가 (설정 조회 실패)"
         fi
         # 요약은 기존 네 항목만 사용하고 현황에는 전체 정책 조회 결과를 남긴다.
-        local min_password_length password_history_depth password_max_weeks password_min_weeks summary_settings
-        summary_settings=$(grep -E "^[\s]*(MIN_PASSWORD_LENGTH|PASSWORD_HISTORY_DEPTH|PASSWORD_MAX_WEEKS|PASSWORD_MIN_WEEKS)" <<< "$security_output" || true)
-        min_password_length=$(echo "$summary_settings" | grep "MIN_PASSWORD_LENGTH" | awk -F= '{print $2}' | tr -d ' ' || true)
-        password_history_depth=$(echo "$summary_settings" | grep "PASSWORD_HISTORY_DEPTH" | awk -F= '{print $2}' | tr -d ' ' || true)
-        password_max_weeks=$(echo "$summary_settings" | grep "PASSWORD_MAX_WEEKS" | awk -F= '{print $2}' | tr -d ' ' || true)
-        password_min_weeks=$(echo "$summary_settings" | grep "PASSWORD_MIN_WEEKS" | awk -F= '{print $2}' | tr -d ' ' || true)
-
-        config_details="${config_details} | [복잡성] MIN_PASSWORD_LENGTH=${min_password_length:-미설정}, "
-        config_details="${config_details}PASSWORD_HISTORY_DEPTH=${password_history_depth:-미설정}"
-        config_details="${config_details} | [사용 기간] PASSWORD_MAX_WEEKS=${password_max_weeks:-미설정}, "
-        config_details="${config_details}PASSWORD_MIN_WEEKS=${password_min_weeks:-미설정}"
+        if (( grep_rc > 1 )); then
+            config_details+=" | [보안 정책] 확인 불가 (설정 조회 실패)"
+        else
+            local min_password_length="" password_history_depth="" password_max_weeks="" password_min_weeks=""
+            local key value
+            while IFS='=' read -r key value; do
+                case "${key//[[:space:]]/}" in
+                    MIN_PASSWORD_LENGTH) min_password_length="${value// /}" ;;
+                    PASSWORD_HISTORY_DEPTH) password_history_depth="${value// /}" ;;
+                    PASSWORD_MAX_WEEKS) password_max_weeks="${value// /}" ;;
+                    PASSWORD_MIN_WEEKS) password_min_weeks="${value// /}" ;;
+                esac
+            done <<< "$security_output"
+            config_details="${config_details} | [복잡성] MIN_PASSWORD_LENGTH=${min_password_length:-미설정}, "
+            config_details="${config_details}PASSWORD_HISTORY_DEPTH=${password_history_depth:-미설정}"
+            config_details="${config_details} | [사용 기간] PASSWORD_MAX_WEEKS=${password_max_weeks:-미설정}, "
+            config_details="${config_details}PASSWORD_MIN_WEEKS=${password_min_weeks:-미설정}"
+        fi
 
         # 판정: MIN_PASSWORD_LENGTH >= 8
         # 주: HP-UX는 주(week) 단위로 사용 기간을 관리

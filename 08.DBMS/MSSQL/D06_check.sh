@@ -115,7 +115,7 @@ mssql_item_sql() { mssql_login_sql; }
 diagnose() (
     local usage="${CIIP_MSSQL_ACCOUNT_USAGE_EVIDENCE:-}" snapshot
     if snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
+        trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if query_mssql_catalog "$(mssql_item_sql)" > "$snapshot"; then
             diagnose_dbms_account_sharing "$snapshot" "$usage" ""
             return

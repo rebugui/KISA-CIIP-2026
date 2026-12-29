@@ -36,25 +36,49 @@ diagnose() {
     local inspection_summary="설치 및 실행 중인 DNS 서버의 패치 이력을 배포판 보안 권고와 대조하세요."
     local command_result=""
     local package version count=0 proc_dir process_name running=0 matched=0
+    local rpm_error=false proc_error=false exe_error=false
     for package in bind unbound dnsmasq pdns pdns-recursor knot; do
-        if version="$(command_exec rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' -- "$package" 2>/dev/null)" &&
-           [[ "$version" =~ ^[0-9A-Za-z.+:~_-]+$ ]]; then
+        version="$(command_exec rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' -- "$package" 2>/dev/null)" || {
+            (( $? == 1 )) || rpm_error=true
+            continue
+        }
+        if [[ "$version" =~ ^[0-9A-Za-z.+:~_-]+$ ]]; then
             count=$((count + 1))
             command_result+="- ${package} RPM 버전: ${version}"$'\n'
+        else
+            rpm_error=true
         fi
     done
+    [[ -r /proc/1/comm && -r /proc && -x /proc ]] || proc_error=true
     command_processes
     for proc_dir in /proc/[0-9]*; do
-        if { read -r process_name <"$proc_dir/comm"; } 2>/dev/null &&
-           [[ "$process_name" == named ]]; then
-            running=$((running + 1))
-            if [[ "$proc_dir/exe" -ef /usr/sbin/named ]]; then
-                matched=$((matched + 1))
-            fi
+        if ! { read -r process_name <"$proc_dir/comm"; } 2>/dev/null || [[ -z "$process_name" ]]; then
+            [[ ! -d "$proc_dir" ]] || proc_error=true
+            continue
+        fi
+        [[ "$process_name" == named ]] || continue
+        running=$((running + 1))
+        if [[ "$proc_dir/exe" -ef /usr/sbin/named ]]; then
+            matched=$((matched + 1))
+        elif [[ ! -e "$proc_dir/exe" ]]; then
+            exe_error=true
         fi
     done
-    command_result+="- 버전을 확인한 DNS 패키지: ${count}개"$'\n'"- 확인한 named 프로세스: ${running}개"
-    command_result+=$'\n'"- /usr/sbin/named와 실행 파일이 일치하는 프로세스: ${matched}개"
+    if [[ "$rpm_error" == true ]]; then
+        command_result+="- DNS 패키지: 확인 불가 (RPM 버전 조회 실패)"
+    else
+        command_result+="- 버전을 확인한 DNS 패키지: ${count}개"
+    fi
+    if [[ "$proc_error" == true ]]; then
+        command_result+=$'\n- 확인한 named 프로세스: 확인 불가 (/proc 프로세스 이름 조회 실패)'
+    else
+        command_result+=$'\n'"- 확인한 named 프로세스: ${running}개"
+        if [[ "$exe_error" == true ]]; then
+            command_result+=$'\n- /usr/sbin/named와 일치 여부: 확인 불가 (실행 파일 조회 실패)'
+        else
+            command_result+=$'\n'"- /usr/sbin/named와 실행 파일이 일치하는 프로세스: ${matched}개"
+        fi
+    fi
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

@@ -65,7 +65,7 @@ audit_linux_logging_evidence() {
     command_result+=$'\n'"- 변경 시각을 확인한 비어 있지 않은 표준 로그 파일: ${count}개"
 
     if command -v journalctl >/dev/null 2>&1; then
-        if journal=$(command_exec LC_ALL=C timeout 10 journalctl --quiet --no-pager -n 1 -o json \
+        if journal=$(command_exec LC_ALL=C journalctl --quiet --no-pager -n 1 -o json \
             --output-fields=__REALTIME_TIMESTAMP 2>/dev/null); then
             if [[ "$journal" == *'"__REALTIME_TIMESTAMP"'* ]]; then
                 command_result+=$'\n'"- 저널 기록: 조회 가능한 기록 있음"

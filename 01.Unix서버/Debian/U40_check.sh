@@ -311,7 +311,7 @@ diagnose() {
 
     local exports active_exports
     if command -v dbus-send >/dev/null 2>&1 &&
-       exports="$(command_exec LC_ALL=C dbus-send --system --print-reply --reply-timeout=2000 \
+       exports="$(command_exec LC_ALL=C dbus-send --system --print-reply \
            --dest=org.ganesha.nfsd /org/ganesha/nfsd/ExportMgr \
            org.ganesha.nfsd.exportmgr.ShowExports 2>/dev/null)" &&
        active_exports="$(awk '

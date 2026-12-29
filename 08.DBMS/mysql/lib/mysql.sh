@@ -83,7 +83,7 @@ dbms_unchecked_targets() {
 run_mysql_catalog() {
     local user="$1" password="$2" password_name="" stdin_sql=""
     shift 2
-    local -a options=(--batch --skip-column-names --connect-timeout=5
+    local -a options=(--batch --skip-column-names
         -h "${DB_HOST:-localhost}" -P "${DB_PORT:-3306}" -u "$user")
 
     if [[ -n "${DB_PORT:-}" ]]; then
@@ -195,6 +195,10 @@ dbms_record_approval() {
 
 dbms_auto_catalog() {
     export mysql_catalog_workspace="$1"
+    ciip_run_item mysql_collect_accounts "$1"
+}
+
+mysql_collect_accounts() {
     # Both checks use the same server-wide login list. A live list needs no DBA prompt.
     if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$1/mysql-accounts" 2>/dev/null &&
        mysql_parse_account_rows "$1/mysql-accounts" >/dev/null; then
@@ -206,7 +210,7 @@ with_mysql_login_inventory() (
     local policy="$1" diagnosis="$2" snapshot
     shift 2
     snapshot=$(mktemp) || return 1
-    trap 'rm -f -- "$snapshot"' EXIT
+    trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
     if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$snapshot" 2>/dev/null &&
        mysql_parse_account_rows "$snapshot" >/dev/null; then
         local mysql_account_catalog_available=1
@@ -536,7 +540,7 @@ mysql_item_rows() {
 with_mysql_item_inventory() (
     local policy="$1" anchor="$2" snapshot mysql_rows_ready
     snapshot=$(mktemp) || return 1
-    trap 'rm -f -- "$snapshot"' EXIT
+    trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
     if mysql_item_rows > "$snapshot"; then
         mysql_rows_ready=1
         diagnose_dbms_account_inventory "$snapshot" "$policy" "$anchor"

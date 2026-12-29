@@ -68,7 +68,7 @@ GUIDELINE_REMEDIATION="계정별 용도를 파악한 후 불필요한 계정 삭
 diagnose() (
     local approval="${CIIP_ORACLE_APPROVED_ACCOUNTS:-}" snapshot
     if [[ -f "$approval" && -r "$approval" ]] && snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
+        trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if run_oracle_sql query_approved_account_inventory > "$snapshot"; then
             diagnose_dbms_account_inventory "$snapshot" "$approval" ""
             return

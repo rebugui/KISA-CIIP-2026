@@ -77,7 +77,11 @@ diagnose() {
     # 실제 ls -l 명령 실행 결과 캡처
     local ls_shadow_output=""
     if [ -f "$shadow_file" ]; then
-        ls_shadow_output=$(command_exec ls -l "$shadow_file" 2>/dev/null)
+        if ! ls_shadow_output=$(command_exec ls -l "$shadow_file" 2>/dev/null); then
+            ls_shadow_output="확인 불가 (ls 조회 실패)"
+        elif [[ -z "$ls_shadow_output" ]]; then
+            ls_shadow_output="확인 불가 (ls 출력 없음)"
+        fi
     else
         ls_shadow_output="없음"
     fi

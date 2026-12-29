@@ -43,8 +43,7 @@ try {
         throw
     }
     Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
-    $sites = $manager.Sites
-    Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+    $sites = Read-CiipIisSites $manager
     foreach ($site in $sites) {
         $roots = @{}
         $applications = $site.Applications
@@ -63,6 +62,7 @@ try {
         }
         while ($pending.Count) {
             $entry = $pending.Pop()
+            if (Test-CiipTemporaryPath $entry.Physical) { continue }
             $url = $entry.Url.TrimEnd('/')
             if (-not $url) { $url = '/' }
             $scope = "$($site.Name)$url"
@@ -120,7 +120,11 @@ if ($enabled) {
     $summary = '응용 프로그램 및 가상 디렉터리 조회 결과와 하위 콘텐츠 경로의 개별 설정을 확인하십시오.'
     $status = '수동진단'
 }
-$evidence.Insert(0, "- 유효 설정 확인 경로: ${checked}개")
+if ($unverified -and !$checked) {
+    $evidence.Insert(0, '- 유효 설정 확인 경로: 확인 불가 (IIS 구성 또는 경로 조회 실패)')
+} else {
+    $evidence.Insert(0, "- 유효 설정 확인 경로: ${checked}개")
+}
 $evidence.Insert(1, "- 디렉터리 검색 허용: $(if ($enabled) {'있음'} elseif ($unverified -or !$checked) {'확인 불가'} else {'없음'})")
 $commandOutput = $evidence -join "`n"
 

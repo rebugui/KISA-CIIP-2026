@@ -21,7 +21,6 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 
-source "${SCRIPT_DIR}/lib/bounded_check.sh"
 
 audit_unix_rpc_evidence() {
     local platform="$1" inetd="$2" xinetd="$3"
@@ -90,7 +89,7 @@ audit_unix_rpc_evidence() {
         fi
     fi
 
-    if result=$(command_exec LC_ALL=C ciip_bounded_check 5 rpcinfo -p 2>/dev/null | awk '
+    if result=$(command_exec LC_ALL=C rpcinfo -p </dev/null 2>/dev/null | awk '
         $1 == "program" && $2 == "vers" && $3 == "proto" && $4 == "port" { header=1; next }
         NF == 0 { next }
         $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^(tcp|udp)6?$/ && $4 ~ /^[0-9]+$/ { seen[$1]=1; next }

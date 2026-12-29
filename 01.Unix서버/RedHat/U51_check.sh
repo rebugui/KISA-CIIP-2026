@@ -49,7 +49,7 @@ diagnose() {
     fi
     for file in "${candidates[@]}"; do
         [[ -f "$file" ]] || continue
-        if config="$(command_exec timeout 10 named-checkconf -p -x "$file" 2>/dev/null)"; then
+        if config="$(command_exec named-checkconf -p -x "$file" 2>/dev/null)"; then
             counts="$(awk '
                 /^[[:space:]]*update-policy[[:space:]]/ { policies++ }
                 /^[[:space:]]*allow-update[[:space:]]+[{]/ { collecting=1; declarations++; statement="" }

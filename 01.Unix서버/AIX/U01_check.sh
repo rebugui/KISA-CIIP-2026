@@ -52,7 +52,23 @@ diagnose() {
     local telnet_service_output="식별되지 않음"
     local newline=$'\n'
     local unverified=""
-    if ! command_ps_probe || ! command_exec netstat -an >/dev/null 2>&1; then
+    # comm은 실행 이름만 반환한다. 헤더만 있거나 이름을 읽지 못하면 미사용을 확정하지 않는다.
+    local names name seen=false names_ok=true ssh_process=false telnet_process=false
+    # 명령 치환에서 끝의 빈 행이 사라지지 않도록 표시를 붙인 뒤 줄바꿈 하나만 제거한다.
+    if names=$(command_exec LC_ALL=C ps -e -o comm 2>/dev/null && printf .); then
+        names=${names%.}
+        names=${names%$'\n'}
+        while read -r name; do
+            case "${name##*/}" in
+                CMD|COMMAND|COMM) continue ;;
+                ''|'?'|'-') names_ok=false; continue ;;
+                sshd) ssh_process=true ;;
+                telnetd|in.telnetd) telnet_process=true ;;
+            esac
+            seen=true
+        done <<< "$names"
+    fi
+    if [[ "$seen" != true ]] || ! command_exec netstat -an >/dev/null 2>&1; then
         unverified="프로세스 또는 포트 조회 실패; "
         ssh_service_output="확인 불가 (프로세스 또는 포트 조회 실패)"
         telnet_service_output="$ssh_service_output"
@@ -71,8 +87,7 @@ diagnose() {
 
     # 프로세스 확인 (최후의 수단)
     if [ "$ssh_active" = false ]; then
-        local ssh_ps=$(command_ps_match AIX "(^|[[:space:]/])sshd([[:space:]]|$)" || echo "")
-        if [ -n "$ssh_ps" ]; then
+        if [ "$ssh_process" = true ]; then
             ssh_active=true
             ssh_service_output="sshd 프로세스 확인"
         fi
@@ -91,9 +106,8 @@ diagnose() {
 
     # 프로세스 및 포트 확인 (최후의 수단)
     if [ "$telnet_active" = false ]; then
-        local telnet_ps=$(command_ps_match AIX "telnetd|in\.telnetd" || echo "")
         local telnet_port=$(command_exec netstat -an 2>/dev/null | grep "\.23 " | grep LISTEN || echo "")
-        if [ -n "$telnet_ps" ] || [ -n "$telnet_port" ]; then
+        if [ "$telnet_process" = true ] || [ -n "$telnet_port" ]; then
             telnet_active=true
             telnet_service_output="프로세스 또는 TCP 23 수신 확인"
         fi
@@ -110,6 +124,10 @@ diagnose() {
 
         command_exec lssrc -s sshd >/dev/null 2>&1 || :
         command_exec lssrc -s telnet >/dev/null 2>&1 || :
+        if [[ "$names_ok" != true && -z "$unverified" ]]; then
+            unverified="일부 프로세스 이름 확인 불가; "
+            command_result="- SSH 및 Telnet: 확인 불가 (일부 프로세스 이름 누락)"
+        fi
     else
         # ==========================================================================
         # 서비스 실행 중인 경우 상세 진단
@@ -188,6 +206,7 @@ diagnose() {
     else
         ssh_secure=true
         config_details="[SSH] 서비스 미실행 (양호)"
+        [[ "$ssh_service_output" != "확인 불가"* ]] || config_details="[SSH] $ssh_service_output"
         ssh_config_output="N/A"
     fi
 
@@ -222,6 +241,7 @@ diagnose() {
     else
         telnet_secure=true
         telnet_details="[Telnet] 서비스 미실행 (양호)"
+        [[ "$telnet_service_output" != "확인 불가"* ]] || telnet_details="[Telnet] $telnet_service_output"
         login_cfg_output="N/A"
     fi
 

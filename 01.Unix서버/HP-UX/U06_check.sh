@@ -59,7 +59,9 @@ diagnose() {
 
     # 1. Wheel Group Check
     if command_exec grep -q "^wheel:" /etc/group 2>/dev/null; then
-        wheel_group_output=$(command_exec grep "^wheel:" /etc/group 2>/dev/null)
+        if ! wheel_group_output=$(command_exec grep "^wheel:" /etc/group 2>/dev/null) || [[ -z "$wheel_group_output" ]]; then
+            wheel_group_output="확인 불가 (/etc/group 재조회 실패)"
+        fi
         details="wheel 그룹 존재함"
     elif [[ $? == 1 ]]; then
         wheel_group_output="없음"

@@ -60,13 +60,18 @@ diagnose() {
 
     # 1. Wheel Group Check
     if command_exec grep -q "^wheel:" /etc/group; then
-        wheel_group_output="- wheel 그룹: $(command_exec grep "^wheel:" /etc/group)"
+        local wheel_entry
+        if wheel_entry=$(command_exec grep "^wheel:" /etc/group 2>/dev/null) && [[ -n "$wheel_entry" ]]; then
+            wheel_group_output="- wheel 그룹: $wheel_entry"
+        else
+            wheel_group_output="- wheel 그룹: 확인 불가 (/etc/group 재조회 실패)"
+        fi
         details="wheel 그룹 존재함"
     else
         if [[ $? == 1 ]]; then
             wheel_group_output="- wheel 그룹: 설정 없음"
         else
-            wheel_group_output="- wheel 그룹: 조회 불가"
+            wheel_group_output="- wheel 그룹: 확인 불가 (/etc/group 조회 실패)"
         fi
         details="wheel 그룹 없음"
     fi

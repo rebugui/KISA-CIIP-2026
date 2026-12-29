@@ -1,12 +1,6 @@
 #!/bin/bash
 # 웹서버 점검의 인자 전달, 진술 입력, 전수 보고서 생성.
 
-source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
-
-run_bounded_check() (
-    ciip_bounded_item "$web_workspace" 30 env "$mode=1" bash "$@"
-)
-
 run_single_check() {
     local item_id="$1"
     local script_file="${SCRIPT_DIR}/${item_id//-/}_check.sh"
@@ -31,11 +25,7 @@ run_single_check() {
             arguments+=("$argument")
         done < "$arguments_dir/$item_id"
     fi
-    if [[ -n "${CIIP_RUN_ALL_ARGUMENTS:-}" || "${WEB_STRICT_BATCH:-0}" == 1 ]]; then
-        run_bounded_check "$script_file" ${arguments[@]+"${arguments[@]}"} < /dev/null > "$tmp_output" 2>/dev/null || exit_code=$?
-    else
-        env "$mode=1" bash "$script_file" ${arguments[@]+"${arguments[@]}"} < /dev/null > "$tmp_output" 2>/dev/null || exit_code=$?
-    fi
+    ciip_run_item env "$mode=1" bash "$script_file" ${arguments[@]+"${arguments[@]}"} < /dev/null > "$tmp_output" 2>/dev/null || exit_code=$?
 
 
     # 결과 JSON 파싱 (stdout 캡처에서 추출)
@@ -366,9 +356,6 @@ run_all() {
 main() {
     local arguments_dir="" status=0 REPORT_PATH=""
     web_workspace=$(mktemp -d) || return 1
-    trap 'rm -rf -- "$web_workspace"' EXIT
-    trap 'exit 130' INT
-    trap 'exit 143' TERM
     if [[ -z "${CIIP_RUN_ALL_ARGUMENTS:-}" ]]; then
         if [[ "${WEB_STRICT_BATCH:-0}" == 1 ]]; then
             run_all "$@" >&2 || status=$?

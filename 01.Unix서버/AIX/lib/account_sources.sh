@@ -98,20 +98,16 @@ ciip_hpux_nis_possible() {
 }
 
 ciip_getent() {
-    if command -v timeout >/dev/null 2>&1; then
-        command_exec LC_ALL=C timeout 30 getent "$@" 2>/dev/null
-    else
-        # Native Unix installations may not provide GNU timeout. Bound NSS
-        # lookup there too; keep partial rows and a nonzero status on failure.
-        source "${BASH_SOURCE[0]%/*}/bounded_check.sh" || return 1
-        command_exec LC_ALL=C ciip_bounded_check 30 getent "$@" 2>/dev/null
-    fi
+    command_exec LC_ALL=C getent "$@" 2>/dev/null
 }
 
 # 로컬 행과, 외부 저장소를 쓰는 Linux·Solaris에서는 getent로만 보이는 행을 출력한다.
 # 조회가 실패해도 받은 행은 점검하되 잘렸을 수 있는 마지막 행은 버린다.
 # 셋째 인자가 homes이면 외부 계정 중 홈이 로컬 파일시스템에 있는 행만 더한다. skipped이면 제외한 외부 행만 출력한다.
 ciip_account_list() {
+    # report_status 호출자는 외부 목록을 확인하지 못하면 받은 행을 유지하면서 실패를 구분한다.
+    local unavailable=0
+    [[ "${4-}" != report_status ]] || unavailable=1
     local db="$1" file="$2" scope="${3-}" listing fields=7 complete=1 awk_bin=awk
     [[ -r "$file" ]] || return 1
     [[ "$db" == group ]] && fields=4
@@ -119,9 +115,10 @@ ciip_account_list() {
     [[ "$scope" == skipped ]] || command_exec "$awk_bin" '{ print }' "$file"
     ciip_external_account_source "$db" || return 0
     case "$(command_exec uname -s)" in Linux|SunOS) ;; *) return 0 ;; esac
-    command -v getent >/dev/null 2>&1 || return 0
+    command -v getent >/dev/null 2>&1 || return "$unavailable"
     listing="$(ciip_getent "$db")" || complete=0
-    [[ -n "$listing" ]] || return 0
+    [[ -n "$listing" ]] || return "$unavailable"
+    (( complete == 0 )) || unavailable=0
     local rows
     rows="$(printf '%s\n' "$listing" | "$awk_bin" -F: -v fields="$fields" -v complete="$complete" '
         function emit(row,    part, id) {
@@ -134,11 +131,12 @@ ciip_account_list() {
         { held = $0 }
         END { if (complete && held != "") emit(held) }
     ' "$file" -)"
-    [[ -n "$rows" ]] || return 0
+    [[ -n "$rows" ]] || return "$unavailable"
     case "$scope" in
         homes|skipped) ciip_filter_local_homes "$scope" <<< "$rows" ;;
         *) printf '%s\n' "$rows" ;;
-    esac
+    esac || return $?
+    return "$unavailable"
 }
 
 ciip_read_link() {

@@ -66,18 +66,9 @@ run_single_check() {
     fi
 
     local exit_code=0 json_output="" final_result="" summary="" item_name=""
-    json_output=$(
-        set -o pipefail
-        export UNIX_RUNALL_MODE=1
-        if [[ "$item_id" == U-14 ]]; then export CIIP_U14_SESSION_PATH="$RUNNER_SESSION_PATH"; fi
-        if [[ "$item_id" != U-25 ]]; then set --; fi
-        bash "$script_file" "$@" </dev/null 2>&1 | awk '
-            done {next}
-            /^[{]/ {depth++}
-            depth {print}
-            depth && /^[}]/ {if (--depth == 0) done=1}
-        '
-    ) || exit_code=$?
+    if [[ "$item_id" == U-14 ]]; then local -x CIIP_U14_SESSION_PATH="$RUNNER_SESSION_PATH"; fi
+    if [[ "$item_id" != U-25 ]]; then set --; fi
+    ciip_unix_record "$script_file" "$@" || exit_code=$?
 
     if [ "$exit_code" -eq 0 ]; then
         LC_ALL=C CIIP_ITEM_IDS="$item_id" awk -v operation=unix_record \

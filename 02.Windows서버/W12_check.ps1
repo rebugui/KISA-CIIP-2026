@@ -40,9 +40,9 @@ if (-not (Test-RunallMode)) {
 $tempFile = $null
 $commandExecuted = '실행 없음: 정책 내보내기 전 중단'
 try {
-    $tempFile = Join-Path $env:TEMP ("ciip-w12-" + [guid]::NewGuid() + ".inf")
-    Invoke-CiipCommand { secedit /export /cfg $tempFile 2>&1 } -Native `
-        -Display "secedit /export /cfg $(ConvertTo-CiipArgument $tempFile) 2>&1" | Out-Null
+    $tempFile = Join-Path $script:CiipWorkspace.Path ("ciip-w12-" + [guid]::NewGuid() + ".inf")
+    Invoke-CiipCommand { secedit /export /cfg $tempFile /log "$tempFile.log" 2>&1 } -Native `
+        -Display "secedit /export /cfg $(ConvertTo-CiipArgument $tempFile) /log $(ConvertTo-CiipArgument "$tempFile.log") 2>&1" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "보안 정책 내보내기에 실패했습니다 (종료 코드 $LASTEXITCODE)." }
     if (-not (Test-Path -LiteralPath $tempFile -PathType Leaf)) { throw '내보낸 정책 파일이 없습니다.' }
 
@@ -79,7 +79,7 @@ try {
     $commandOutput = '- LSAAnonymousNameLookup: 확인 불가'
 } finally {
     # 이번 실행에서 만든 임시 파일만 삭제한다.
-    if ($tempFile) { Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue }
+    Stop-CiipWorkspace
 }
 
 # 2. lib를 통한 결과 저장

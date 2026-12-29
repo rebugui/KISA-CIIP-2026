@@ -111,7 +111,7 @@ GUIDELINE_REMEDIATION="DBA 계정의 Role 설정에서 Public 그룹 권한 취�
 diagnose() (
     local snapshot
     if snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
+        trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if run_oracle_sql query_public_grant_inventory > "$snapshot"; then
             diagnose_dbms_public_grants "$snapshot"
             return

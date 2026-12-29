@@ -9,7 +9,6 @@ altibase_target || exit 1
 platform=Altibase
 items=(D-01 D-02 D-03 D-04 D-05 D-06 D-07 D-09 D-10 D-11 D-17 D-18 D-20 D-21 D-25 D-26)
 
-source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
 
 process_item_json() {
     local operation="$1" path="$2" directory="$3"
@@ -180,9 +179,6 @@ process_item_json() {
 }
 
 workspace=$(mktemp -d)
-trap 'rm -rf -- "$workspace"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 if [[ -n "${CIIP_RUN_ALL_ARGUMENTS:-}" ]] &&
     ! process_item_json arguments "$CIIP_RUN_ALL_ARGUMENTS" "$workspace" "${items[@]}"; then
     echo "Invalid CIIP_RUN_ALL_ARGUMENTS: use an object of item IDs to argument lists." >&2
@@ -197,16 +193,16 @@ run_item() (
     fi
     if [[ -e "$workspace/rejected-$id" ]]; then export CIIP_ALTIBASE_SCOPE_REJECTED=1; fi
     altibase_apply_input "$id" "$workspace" forward
-    ciip_bounded_item "$workspace" 30 env DBMS_RUNALL_MODE=1 bash "$SCRIPT_DIR/$script" ${args[@]+"${args[@]}"} </dev/null
+    env DBMS_RUNALL_MODE=1 bash "$SCRIPT_DIR/$script" ${args[@]+"${args[@]}"} </dev/null
 )
 
 altibase_import "$workspace" "${items[@]}"
-altibase_auto_catalog "$workspace" "${items[@]}"
+ciip_run_item altibase_auto_catalog "$workspace" "${items[@]}"
 
 # Finish every automatic check before asking for any DBA or interview evidence.
 for id in "${items[@]}"; do
     status=0
-    run_item "$id" > "$workspace/auto-$id" 2>/dev/null || status=$?
+    ciip_run_item run_item "$id" > "$workspace/auto-$id" 2>/dev/null || status=$?
     printf '%s\n' "$status" > "$workspace/status-$id"
     if (( status == 0 )) && process_item_json record "$workspace/auto-$id" "$workspace" "$id" &&
        [[ "$(cat "$workspace/verdict")" == MANUAL ]]; then
@@ -219,7 +215,7 @@ for id in "${items[@]}"; do
 done
 if [[ "$original_target" != "${CIIP_ALTIBASE_TARGET:-}" ]]; then
     altibase_import "$workspace" "${items[@]}"
-    altibase_auto_catalog "$workspace" "${items[@]}"
+    ciip_run_item altibase_auto_catalog "$workspace" "${items[@]}"
 fi
 for id in "${items[@]}"; do
     if [[ -f "$workspace/manual-$id" && ! -f "$workspace/eof" ]]; then
@@ -229,10 +225,10 @@ done
 
 final_item() {
     local id="$1" field status
-    if [[ "$original_target" != "${CIIP_ALTIBASE_TARGET:-}" ]]; then run_item "$id"; return; fi
+    if [[ "$original_target" != "${CIIP_ALTIBASE_TARGET:-}" ]]; then ciip_run_item run_item "$id"; return; fi
     for field in $(altibase_fields "$id"); do
         if [[ -f "$workspace/$field" && -f "$workspace/manual-$id" ]]; then
-            run_item "$id"
+            ciip_run_item run_item "$id"
             return
         fi
     done
@@ -295,7 +291,6 @@ for id in "${items[@]}"; do
     else
         status=$?
         reason="exit status $status"
-        [[ "$status" != 137 && "$status" != 124 ]] || reason="timed out"
     fi
     if [[ -n "$reason" ]]; then
         if (( errors )); then printf ',\n' >> "$workspace/errors"; fi
@@ -313,12 +308,12 @@ report_dir="$SCRIPT_DIR/$RESULT_DIR_BASE/${stamp%_*}"
 mkdir -p "$report_dir"
 # Reserve a unique basename for overlapping runs in the same second.
 while :; do
-    marker=$(mktemp "$report_dir/${host//[^A-Za-z0-9_.-]/_}_DBMS_${platform}_all_results_${stamp}_XXXXXX")
-    if [[ ! -e "$marker.txt" && ! -e "$marker.json" ]]; then break; fi
+    marker=$(mktemp "$CIIP_TMP_ROOT/${host//[^A-Za-z0-9_.-]/_}_DBMS_${platform}_all_results_${stamp}_XXXXXX")
+    base="$report_dir/${marker##*/}"
+    if [[ ! -e "$base.txt" && ! -e "$base.json" ]]; then break; fi
     rm -f -- "$marker"
 done
-base=$marker
-trap 'rm -rf -- "$workspace"; rm -f -- "$marker" "$marker.text-tmp"' EXIT
+trap 'rm -f -- "$marker" "$marker.text-tmp"; ciip_tmp_cleanup' EXIT
 {
     printf '{"category":"DBMS","platform":"%s","runtime":"sh","total_items":%d,\n' "$platform" "${#items[@]}"
     printf '"good_items":%d,"vulnerable_items":%d,"manual_items":%d,"not_applicable_items":%d,"error_items":%d,\n' "$good" "$vulnerable" "$manual" "$excluded" "$errors"

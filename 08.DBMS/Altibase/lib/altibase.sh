@@ -1,7 +1,6 @@
 #!/bin/bash
 # Altibase 점검에서만 쓰는 증적 수집, 입력 및 재평가.
 source "$SCRIPT_DIR/lib/results.sh" || return 1
-source "$SCRIPT_DIR/lib/bounded_check.sh" || return 1
 
 altibase_target() {
     if [[ -n "${CIIP_ALTIBASE_TARGET:-}" ]]; then
@@ -322,7 +321,7 @@ altibase_auto_catalog() (
         local rc=0 log row j
         set -o pipefail
         # 접속문이 되돌아와도 비밀번호가 임시 파일에 쓰이지 않게 한다.
-        ciip_bounded_check 20 bash -c 'ulimit -f 16384 || exit 1; exec "$@" <&3 3<&-' _ \
+        bash -c 'ulimit -f 16384 || exit 1; exec "$@" <&3 3<&-' _ \
             env ISQL_CONNECTION=TCP "$client" -s 127.0.0.1 -port "$port" -silent /nolog \
             3< <(printf 'CONNECT %s/"%s";\n' "$user" "$password"; cat "$1") 2>/dev/null |
             ( ulimit -f 16384 || exit 1
@@ -440,7 +439,7 @@ altibase_run() (
         : > "$CIIP_COMMAND_LOG.raw"
     fi
     scratch=$(mktemp -d) || return 1
-    trap 'command_log_clear; rm -rf -- "$scratch"' EXIT
+    trap "$(printf 'command_log_clear; rm -rf -- %q' "$scratch")" EXIT
     # 상위 일괄 실행이 넘긴 직접 조회 표시는 유지한다.
     local inherited_live="${CIIP_ALTIBASE_D21_LIVE:-}"
     adopted_target="${CIIP_ALTIBASE_TARGET:-}"

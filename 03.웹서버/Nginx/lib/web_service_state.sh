@@ -40,7 +40,7 @@ ciip_web_output() (
     set -o pipefail
     if [[ -z "${CIIP_COMMAND_LOG:-}" ]]; then "$@"; return; fi
     tmp=$(ciip_web_temp) || return 125
-    trap 'rm -f -- "$tmp"' EXIT
+    trap "$(printf 'command -p rm -f -- %q' "$tmp")" EXIT
     local -a codes
     "$@" | cat > "$tmp" && codes=("${PIPESTATUS[@]}") || codes=("${PIPESTATUS[@]}")
     (( codes[1] == 0 )) || { ciip_web_failure; return 125; }
@@ -155,7 +155,7 @@ ciip_web_state() {
     fi
     if (( ! found )); then
         printf '%s' "프로세스 조회에 실패해 ${name} 실행 여부를 확인하지 못했습니다."
-    elif ! grep -Eq "$pattern" <<< "$processes"; then
+    elif ! command -p grep -Eq "$pattern" <<< "$processes"; then
         printf '%s' "점검을 실행한 서버에서 ${name} 프로세스가 확인되지 않았습니다(중지 상태로 보임). 판정은 설정·증적 기준입니다."
     fi
     return 0

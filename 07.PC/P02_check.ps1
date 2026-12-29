@@ -36,11 +36,12 @@ if (-not (Test-RunallMode)) {
 
 # 1. Run diagnostic
 $commandExecuted = '실행 없음: 정책 내보내기 전 중단'
-$tempFile = Join-Path ([IO.Path]::GetTempPath()) ("ciip-pc02-" + [guid]::NewGuid() + ".inf")
+try {
+$tempFile = Join-Path $script:CiipWorkspace.Path ("ciip-pc02-" + [guid]::NewGuid() + ".inf")
 $values = @{}
 try {
-    $commandExecuted = "& secedit /export /mergedpolicy /cfg $(ConvertTo-CiipArgument $tempFile) /areas SECURITYPOLICY /quiet"
-    $null = Invoke-CiipCommand { & secedit /export /mergedpolicy /cfg $tempFile /areas SECURITYPOLICY /quiet } -Display $commandExecuted -Native
+    $commandExecuted = "& secedit /export /mergedpolicy /cfg $(ConvertTo-CiipArgument $tempFile) /areas SECURITYPOLICY /log $(ConvertTo-CiipArgument "$tempFile.log") /quiet"
+    $null = Invoke-CiipCommand { & secedit /export /mergedpolicy /cfg $tempFile /areas SECURITYPOLICY /log "$tempFile.log" /quiet } -Display $commandExecuted -Native
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
     $inSystemAccess = $false
     $readCommand = "Get-Content -LiteralPath $(ConvertTo-CiipArgument $tempFile) -ErrorAction Stop"
@@ -57,8 +58,6 @@ try {
 } catch {
     $commandOutput = '- 병합된 보안 정책: 확인 불가'
     $values = @{}
-} finally {
-    Remove-Item -LiteralPath $tempFile -ErrorAction SilentlyContinue
 }
 if (-not $values.ContainsKey('MinimumPasswordLength')) {
     try {
@@ -70,6 +69,7 @@ if (-not $values.ContainsKey('MinimumPasswordLength')) {
         }
     } catch { $commandOutput += "`n- 최소 암호 길이 보조 조회: 확인 불가" }
 }
+} finally { Stop-CiipWorkspace }
 $length = 0
 $hasLength = [int]::TryParse($values.MinimumPasswordLength, [ref]$length) -and $length -ge 0
 $commandOutput += "`n- 최소 암호 길이: $(if ($hasLength) { "${length}자" } else { '확인 불가' })"

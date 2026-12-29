@@ -56,7 +56,7 @@ diagnose() {
     fi
     local exim_command
     if exim_command="$(command -v exim4 || command -v exim)"; then
-        if setting="$(command_exec timeout 5 "$exim_command" -bP acl_smtp_rcpt 2>/dev/null)" &&
+        if setting="$(command_exec "$exim_command" -bP acl_smtp_rcpt 2>/dev/null)" &&
            [[ "$setting" =~ ^acl_smtp_rcpt[[:space:]]*=[[:space:]]*([^[:space:]].*)?$ ]]; then
             if [[ -n "${BASH_REMATCH[1]}" ]]; then
                 command_result+="- Exim 수신자 ACL(acl_smtp_rcpt): 설정됨"$'\n'

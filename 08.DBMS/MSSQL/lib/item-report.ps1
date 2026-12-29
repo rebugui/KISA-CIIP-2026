@@ -4,6 +4,9 @@ $OutputEncoding = [System.Text.Encoding]::UTF8
 # 결과 디렉토리 기본 경로
 $SCRIPT:RESULT_DIR_BASE = "results"
 $script:CiipCommands = $null
+$script:CiipItemRoot = $SCRIPT_DIR
+$script:CiipWorkspace = $null
+$script:CiipWorkspaceFailed = $false
 $SCRIPT:CiipReportTarget = $null
 $SCRIPT:CiipHistoryDirectory = "results"
 $SCRIPT:DATE_SUFFIX = (Get-Date).ToString("yyyyMMdd")
@@ -28,8 +31,14 @@ function Get-PreviousInspectionId {
     if ([string]::IsNullOrEmpty($CiipHistoryDirectory)) { return }
     $resultDir = Join-Path $Directory $CiipHistoryDirectory
     if (-not (Test-Path -LiteralPath $resultDir)) { return }
-    $files = Get-ChildItem -LiteralPath $resultDir -Recurse -File -Filter '*.json' |
-        Sort-Object LastWriteTimeUtc, Name -Descending
+    if ([IO.File]::GetAttributes($resultDir) -band [IO.FileAttributes]::ReparsePoint) { return }
+    $files = @(
+        Microsoft.PowerShell.Management\Get-ChildItem -LiteralPath $resultDir -File -Filter '*.json'
+        foreach ($folder in (Microsoft.PowerShell.Management\Get-ChildItem -LiteralPath $resultDir -Directory)) {
+            if ($folder.Name -eq 'tmp' -or $folder.Name -like 'tmp-*' -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+            Microsoft.PowerShell.Management\Get-ChildItem -LiteralPath $folder.FullName -Recurse -File -Filter '*.json'
+        }
+    ) | Sort-Object LastWriteTimeUtc, Name -Descending
     # 복사한 이전 보고서의 수정 시간이 최신이어도 이력의 마지막 기록을 우선한다.
     $candidates = [Collections.Generic.List[string]]::new()
     $referenced = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
@@ -64,6 +73,11 @@ function New-ResultFilePath {
     $platformDir = Join-Path $ScriptDir "$RESULT_DIR_BASE\$DATE_SUFFIX"
     $hostname = Get-Hostname
 
+    $resultsRoot = [IO.Path]::Combine($ScriptDir, 'results')
+    if ([IO.Directory]::Exists($resultsRoot) -and
+        ([IO.File]::GetAttributes($resultsRoot) -band [IO.FileAttributes]::ReparsePoint)) {
+        throw '결과 폴더 연결 경로는 사용할 수 없습니다.'
+    }
     # 날짜별 폴더 생성 (results/YYYYMMDD/ 구조)
     if (-not (Test-Path -LiteralPath $platformDir)) {
         New-CiipReportDirectory -Path $platformDir
@@ -269,7 +283,7 @@ function Save-DualResult {
 
     # Preserve the legacy fallback for items that have not opted into command logging.
     $logging = $null -ne $script:CiipCommands
-    if ($ItemId -like 'WEB-*' -and $env:OS -eq 'Windows_NT') {
+    if (!$script:CiipWorkspaceFailed -and $ItemId -like 'WEB-*' -and $env:OS -eq 'Windows_NT') {
         try {
             if ($logging) {
                 $webService = Invoke-CiipCommand { Get-Service -Name W3SVC -ErrorAction Stop }
@@ -280,6 +294,7 @@ function Save-DualResult {
             $CommandResult += "`n- 서비스 상태: W3SVC $($webService.Status)"
         } catch { $CommandResult += "`n- 서비스 상태: W3SVC 확인 불가" }
     }
+    Stop-CiipWorkspace
     if ($logging) {
         if ($script:CiipCommands.Count) {
             $CommandExecuted = $script:CiipCommands -join "`n"

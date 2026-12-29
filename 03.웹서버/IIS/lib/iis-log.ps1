@@ -151,6 +151,7 @@ function Measure-IisLogPermissions($Scope) {
             $foundFile = $false
             while ($pending.Count -gt 0) {
                 $entry = $pending.Pop()
+                if (Test-CiipTemporaryPath $entry.FullName) { continue }
                 if (([int]$entry.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
                     $state.Unknown++
                     continue

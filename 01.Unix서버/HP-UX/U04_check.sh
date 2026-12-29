@@ -83,7 +83,13 @@ diagnose() {
     if [ "$is_trusted" = true ]; then
         command_result="- Trusted Mode: /tcb/files/auth 디렉터리 있음"
     elif [ "$shadow_exists" = true ]; then
-        command_result="- /etc/shadow: $(command_exec ls -l /etc/shadow 2>/dev/null)"
+        local shadow_info
+        if ! shadow_info=$(command_exec ls -l /etc/shadow 2>/dev/null); then
+            shadow_info="확인 불가 (ls 조회 실패)"
+        elif [[ -z "$shadow_info" ]]; then
+            shadow_info="확인 불가 (ls 출력 없음)"
+        fi
+        command_result="- /etc/shadow: $shadow_info"
     else
         command_result="- 비밀번호 저장소: /tcb/files/auth 및 /etc/shadow 없음"
     fi

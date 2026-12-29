@@ -67,7 +67,7 @@ mssql_live_query() {
     fi
     local host="${DB_HOST:-localhost}" port="${DB_PORT:-1433}"
     local password="${DB_PASSWORD:-${SQLCMDPASSWORD:-}}"
-    local -a client=(sqlcmd -S "tcp:$host,$port" -d "$database" -b -l 5 -t 15 -h -1 -W)
+    local -a client=(sqlcmd -S "tcp:$host,$port" -d "$database" -b -l 0 -h -1 -W)
     if [[ -n "${DB_USER:-}" ]]; then
         client+=(-U "$DB_USER")
     else

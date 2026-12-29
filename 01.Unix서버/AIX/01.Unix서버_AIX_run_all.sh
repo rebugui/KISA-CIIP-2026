@@ -60,16 +60,7 @@ run_single_check() {
     fi
 
     local exit_code=0 json_output="" final_result="" summary="" item_name=""
-    json_output=$(
-        set -o pipefail
-        export UNIX_RUNALL_MODE=1
-        bash "$script_file" </dev/null 2>&1 | awk '
-            done {next}
-            /^[{]/ {depth++}
-            depth {print}
-            depth && /^[}]/ {if (--depth == 0) done=1}
-        '
-    ) || exit_code=$?
+    ciip_unix_record "$script_file" || exit_code=$?
 
     if [ "$exit_code" -eq 0 ]; then
         LC_ALL=C CIIP_ITEM_IDS="$item_id" awk -v operation=unix_record \

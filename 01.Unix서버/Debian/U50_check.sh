@@ -102,7 +102,7 @@ diagnose() {
     if [[ "$proc_scope_available" == true ]] &&
         { [[ -z "$other_dns" ]] || (( named_observed > 0 )); } &&
         (( ${#candidates[@]} == 1 )) &&
-        counts="$(command_exec timeout 10 named-checkconf -p -x "${candidates[0]}" 2>/dev/null |
+        counts="$(command_exec named-checkconf -p -x "${candidates[0]}" 2>/dev/null |
             awk '# Read canonical named-checkconf output. Treat complex ACLs as needing review.
 function effective_policy(zone, policy_name,    result) {
     result = policy["zone:" zone, policy_name]

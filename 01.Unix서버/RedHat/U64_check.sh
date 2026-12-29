@@ -39,7 +39,7 @@ diagnose() {
 
     kernel=$(command_exec uname -r 2>/dev/null || true)
     command_result="- 실행 커널: ${kernel:-확인 불가 (커널 버전 미확인)}"
-    if security=$(command_exec LC_ALL=C timeout 20 "${dnf_query[@]}" --setopt='*.skip_if_unavailable=False' \
+    if security=$(command_exec LC_ALL=C "${dnf_query[@]}" --setopt='*.skip_if_unavailable=False' \
         updateinfo list --updates --security 2>/dev/null); then
         security=$(awk '$1 ~ /^[[:alnum:]_-]+:[0-9]+$/ { seen[$1]=1 }
             END { for (id in seen) count++; print count+0 }' <<< "$security")
@@ -48,7 +48,7 @@ diagnose() {
         command_result+=$'\n'"- 보안 권고 후보: 확인 불가 (DNF 로컬 캐시 또는 명령 확인 필요)"
     fi
 
-    if history=$(command_exec LC_ALL=C timeout 10 "${dnf_query[@]}" history list 2>/dev/null); then
+    if history=$(command_exec LC_ALL=C "${dnf_query[@]}" history list 2>/dev/null); then
         latest=$(awk -F'|' '
             $1 ~ /^[[:space:]]*[0-9]+[[:space:]]*$/ &&
             $4 ~ /(^|[[:space:],])(Upgrade|U)([[:space:],]|$)/ {

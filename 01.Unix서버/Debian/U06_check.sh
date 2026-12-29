@@ -158,12 +158,17 @@ diagnose() {
         inspection_summary="su 실행 파일의 소유자와 실행 권한을 가진 그룹의 승인 범위를 확인하세요."
     elif [[ "$interactive_accounts" == 0 && "${CIIP_UNIX_SU_ROOT_ONLY:-}" == 1 ]] &&
         ciip_external_account_source passwd; then
-        external_accounts="$(ciip_account_list passwd /etc/passwd | awk -F: '
+        local external_failed=false
+        external_accounts="$(ciip_account_list passwd /etc/passwd "" report_status | awk -F: '
             NF == 7 && $1 != "" && !($1 == "root" && $3+0 == 0) && $7 !~ /(^|\/)(nologin|false|sync|shutdown|halt)$/ { count++ }
             END { print count+0 }
-        ')" || external_accounts=0
+        ')" || external_failed=true
         command_result+="${newline}- 담당자 값 불일치: CIIP_UNIX_SU_ROOT_ONLY=1이지만 외부 계정 저장소 사용 또는 확인 불가"
-        command_result+="${newline}- getent로 확인한 외부 대화형 계정: ${external_accounts}개"
+        if [[ "$external_failed" == true ]]; then
+            command_result+="${newline}- getent로 확인한 외부 대화형 계정: 확인 불가 (조회 실패 또는 빈 응답)"
+        else
+            command_result+="${newline}- getent로 확인한 외부 대화형 계정: ${external_accounts}개"
+        fi
         if (( external_accounts > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -184,7 +189,7 @@ diagnose() {
     elif [[ "$group_lookup_unknown" == true ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
-        inspection_summary="su 제한에 필요한 그룹 조회가 실패하거나 시간 제한을 초과했습니다. PAM 적용 그룹을 직접 확인하세요."
+        inspection_summary="su 제한에 필요한 그룹을 조회하지 못했습니다. PAM 적용 그룹을 직접 확인하세요."
     else
         diagnosis_result="VULNERABLE"
         status="취약"

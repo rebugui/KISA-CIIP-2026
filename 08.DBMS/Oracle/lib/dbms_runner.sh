@@ -1,10 +1,11 @@
 #!/bin/bash
 # Aggregate the product roster and review missing evidence after automatic checks.
 dbms_batch_cleanup() {
-    trap '' INT TERM
+    trap '' INT TERM HUP
     dbms_batch_log_clear
     if [[ -n "$workspace" ]]; then rm -rf -- "$workspace"; fi
     if [[ -n "$marker" ]]; then rm -f -- "$marker" "$marker.text-tmp"; fi
+    ciip_tmp_cleanup
 }
 
 workspace=""
@@ -12,13 +13,14 @@ marker=""
 trap 'dbms_batch_cleanup' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
+trap 'exit 129' HUP
 
 # Bash may dispatch TERM before it assigns the output of mktemp.
 dbms_batch_reserve() {
     local pending=0 status=0
     trap 'pending=130' INT
     trap 'pending=143' TERM
+    trap 'pending=129' HUP
     if [[ "$1" == -d ]]; then
         workspace=$(mktemp -d) || status=$?
     else
@@ -26,6 +28,7 @@ dbms_batch_reserve() {
     fi
     trap 'exit 130' INT
     trap 'exit 143' TERM
+    trap 'exit 129' HUP
     if (( pending )); then exit "$pending"; fi
     return "$status"
 }
@@ -212,7 +215,7 @@ run_item() (
         while IFS= read -r -d '' arg; do args+=("$arg"); done < "$workspace/$id"
     fi
     dbms_apply_input "$id" "$workspace"
-    ciip_bounded_item "$workspace" 30 env DBMS_RUNALL_MODE=1 bash "$SCRIPT_DIR/$script" ${args[@]+"${args[@]}"} </dev/null
+    env DBMS_RUNALL_MODE=1 bash "$SCRIPT_DIR/$script" ${args[@]+"${args[@]}"} </dev/null
 )
 
 dbms_auto_catalog "$workspace" "${items[@]}"
@@ -223,7 +226,7 @@ run_automatic_checks() {
     for id in "${items[@]}"; do
         rm -f -- "$workspace/manual-$id"
         status=0
-        run_item "$id" > "$workspace/auto-$id" 2>/dev/null || status=$?
+        ciip_run_item run_item "$id" > "$workspace/auto-$id" 2>/dev/null || status=$?
         printf '%s\n' "$status" > "$workspace/status-$id"
         if (( status == 0 )) && process_item_json record "$workspace/auto-$id" "$workspace" "$id" &&
            [[ "$(cat "$workspace/verdict")" == MANUAL ]]; then
@@ -250,7 +253,7 @@ final_item() {
     local id="$1" field status
     for field in $(dbms_fields "$id"); do
         if [[ -f "$workspace/$field" && -f "$workspace/manual-$id" ]]; then
-            run_item "$id"
+            ciip_run_item run_item "$id"
             return
         fi
     done
@@ -313,7 +316,6 @@ for id in "${items[@]}"; do
     else
         status=$?
         reason="exit status $status"
-        [[ "$status" != 137 && "$status" != 124 ]] || reason="timed out"
     fi
     if [[ -n "$reason" ]]; then
         printf '%s ERROR %s\n' "$id" "$reason" >&2
@@ -332,11 +334,11 @@ report_dir="$SCRIPT_DIR/$RESULT_DIR_BASE/${stamp%_*}"
 mkdir -p "$report_dir"
 # Reserve a unique basename for overlapping runs in the same second.
 while :; do
-    dbms_batch_reserve "$report_dir/${host//[^A-Za-z0-9_.-]/_}_DBMS_${platform}_all_results_${stamp}_XXXXXX"
-    if [[ ! -e "$marker.txt" && ! -e "$marker.json" ]]; then break; fi
+    dbms_batch_reserve "$CIIP_TMP_ROOT/${host//[^A-Za-z0-9_.-]/_}_DBMS_${platform}_all_results_${stamp}_XXXXXX"
+    base="$report_dir/${marker##*/}"
+    if [[ ! -e "$base.txt" && ! -e "$base.json" ]]; then break; fi
     rm -f -- "$marker"
 done
-base=$marker
 {
     printf '{"category":"DBMS","platform":"%s","runtime":"sh","total_items":%d,\n' "$platform" "${#items[@]}"
     printf '"good_items":%d,"vulnerable_items":%d,"manual_items":%d,"not_applicable_items":%d,"error_items":%d,\n' "$good" "$vulnerable" "$manual" "$excluded" "$errors"

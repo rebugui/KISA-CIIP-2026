@@ -128,7 +128,7 @@ diagnose() (
     local query="$(pg_item_query)"
 
     if [[ -f "$usage" && -r "$usage" ]] && snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
+        trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         dbms_submission "$usage"
         if PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
             "${connection[@]}" -d postgres -c "$query" </dev/null >"$snapshot" 2>/dev/null; then

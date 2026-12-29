@@ -1,12 +1,8 @@
 # Sourced by the platform runner, which supplies SCRIPT_DIR, platform and items.
-source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 workspace=$(mktemp -d) || exit 1
-trap 'rm -rf -- "$workspace"' EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
 
 batch_json() {
     local operation="$1" input="$2"
@@ -29,15 +25,7 @@ run_item() (
     if [[ -f "$workspace/$id" ]]; then
         while IFS= read -r -d '' argument; do arguments+=("$argument"); done < "$workspace/$id"
     fi
-    rm -f -- "$workspace/child-status"
-    ciip_bounded_item "$workspace" 30 env WS_RUNALL_MODE=1 bash -c '
-        status_file=$1
-        shift
-        bash "$@"
-        status=$?
-        printf "%s\\n" "$status" > "$status_file"
-        exit "$status"
-    ' bash "$workspace/child-status" "$SCRIPT_DIR/${id//-/}_check.sh" ${arguments[@]+"${arguments[@]}"} </dev/null
+    env WS_RUNALL_MODE=1 bash "$SCRIPT_DIR/${id//-/}_check.sh" ${arguments[@]+"${arguments[@]}"} </dev/null
 )
 
 good=0 vulnerable=0 manual=0 excluded=0 errors=0
@@ -49,9 +37,8 @@ good=0 vulnerable=0 manual=0 excluded=0 errors=0
 for id in "${items[@]}"; do
     [[ -f "$SCRIPT_DIR/${id//-/}_check.sh" ]] || continue
     failure=0
-    run_item "$id" > "$workspace/auto-$id" 2>/dev/null || failure=$?
+    ciip_run_item run_item "$id" > "$workspace/auto-$id" 2>/dev/null || failure=$?
     printf '%s\n' "$failure" > "$workspace/status-$id"
-    if [[ -s "$workspace/child-status" ]]; then : > "$workspace/exited-$id"; fi
 done
 
 CIIP_INPUT_ENDED=0
@@ -96,12 +83,7 @@ for id in "${items[@]}"; do
             esac
         fi
     else
-        case "$failure" in
-            137|124)
-                if [[ -f "$workspace/exited-$id" ]]; then reason="exit status $failure"
-                else reason="timed out"; fi ;;
-            *) reason="exit status $failure" ;;
-        esac
+        reason="exit status $failure"
     fi
     if [[ -n "$reason" ]]; then
         if (( errors )); then printf ',\n' >> "$workspace/errors"; fi
@@ -135,15 +117,16 @@ mkdir -p -- "$out"
 for ((attempt=0; attempt<64; attempt++)); do
     printf -v suffix '%06d' "$(( (RANDOM * 32768 + RANDOM) % 1000000 ))"
     base="$out/${label}_WS_${platform}_all_results_${stamp}_${suffix}"
-    if ! mkdir -- "$base.lock" 2>/dev/null; then
-        [[ -e "$base.lock" ]] || exit 1
+    lock="$CIIP_TMP_ROOT/${base##*/}.lock"
+    if ! mkdir -- "$lock" 2>/dev/null; then
+        [[ -e "$lock" ]] || exit 1
         continue
     fi
     if [[ ! -e "$base.txt" && ! -e "$base.json" ]]; then break; fi
-    rmdir -- "$base.lock"
+    rmdir -- "$lock"
 done
 (( attempt < 64 )) || exit 1
-trap 'rm -rf -- "$workspace" "$base.lock"' EXIT
+trap 'rm -rf -- "$lock"; ciip_tmp_cleanup' EXIT
 {
     printf '{"category":"WS","platform":"%s","runtime":"sh","total_items":%d,\n' "$platform" "${#items[@]}"
     printf '"good_items":%d,"vulnerable_items":%d,"manual_items":%d,"not_applicable_items":%d,"error_items":%d,\n' \
@@ -155,9 +138,9 @@ trap 'rm -rf -- "$workspace" "$base.lock"' EXIT
     printf '],\n"execution_errors":['
     cat "$workspace/errors"
     printf ']\n}\n'
-} > "$base.lock/report.json"
-ciip_report_batch_text 웹서버 "$platform" "${#items[@]}" "$workspace/blocks" "$workspace/verdicts" > "$base.lock/report.txt"
-mv "$base.lock/report.txt" "$base.txt"
-if ! mv "$base.lock/report.json" "$base.json"; then rm -f -- "$base.txt"; exit 1; fi
+} > "$lock/report.json"
+ciip_report_batch_text 웹서버 "$platform" "${#items[@]}" "$workspace/blocks" "$workspace/verdicts" > "$lock/report.txt"
+mv "$lock/report.txt" "$base.txt"
+if ! mv "$lock/report.json" "$base.json"; then rm -f -- "$base.txt"; exit 1; fi
 printf '%s.json\n' "$base"
 (( errors == 0 ))

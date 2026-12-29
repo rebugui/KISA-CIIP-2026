@@ -15,7 +15,7 @@ inspect_listener_policy() (
     umask 077
     local scratch
     scratch=$(mktemp -d) || return 1
-    trap 'rm -rf -- "$scratch"' EXIT
+    trap "$(printf 'rm -rf -- %q' "$scratch")" EXIT
     local -a copies=()
     local kind shown filter
     local keys=$'^(\357\273\277)?[[:space:]]*(LSNR_INVITED_IP|LSNR_DENIED_IP|ACCESS_LIST|INCLUDE)'

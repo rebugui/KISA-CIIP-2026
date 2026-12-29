@@ -50,7 +50,7 @@ diagnose() {
     local exim_command
     if exim_command="$(command -v exim4 || command -v exim)"; then
         for option in acl_smtp_expn acl_smtp_vrfy; do
-            if setting="$(command_exec timeout 5 "$exim_command" -bP "$option" 2>/dev/null)" &&
+            if setting="$(command_exec "$exim_command" -bP "$option" 2>/dev/null)" &&
                [[ "$setting" =~ ^${option}[[:space:]]*=[[:space:]]*([^[:space:]].*)?$ ]]; then
                 if [[ -n "${BASH_REMATCH[1]}" ]]; then
                     command_result+="- Exim ${option}: 설정됨"$'\n'

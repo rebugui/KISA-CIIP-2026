@@ -60,12 +60,15 @@ function Get-IisBindingEvidence($Binding) {
         $request.Method = 'HEAD'
         $request.Proxy = $null
         $request.AllowAutoRedirect = $false
-        $request.Timeout = 4000
+        $request.Timeout = [Threading.Timeout]::Infinite
+        $request.ReadWriteTimeout = [Threading.Timeout]::Infinite
         $request.Host = [UriBuilder]::new('http',$serverName,$endpoint.Port).Uri.Authority
         $response = $null
         try {
-            $display = "`$request.GetResponse() (HTTP HEAD $uri, Host: $($request.Host))"
-            $response = $request.GetResponse()
+            $display = "`$request.GetResponseAsync().GetAwaiter().GetResult() (HTTP HEAD $uri, Host: $($request.Host))"
+            $pendingResponse = $request.GetResponseAsync()
+            while (!$pendingResponse.IsCompleted) { Start-Sleep -Milliseconds 100 }
+            $response = $pendingResponse.GetAwaiter().GetResult()
             Add-CiipCommandResult -Display $display -Value @('(표시 속성: StatusCode)', "StatusCode: $([int]$response.StatusCode)")
             if ([int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 300) { return 'PLAINTEXT' }
         } catch {
@@ -73,7 +76,7 @@ function Get-IisBindingEvidence($Binding) {
             $failure = if ($cause -is [Net.WebException] -and $cause.Status -eq 'Timeout') { 'TimeoutException' } else { $cause.GetType().Name }
             Add-CiipCommandResult -Display $display -Value "(오류: $failure)"
             throw
-        } finally { if ($response) { $response.Close() } }
+        } finally { if ($response) { $response.Close() } else { $request.Abort() } }
         return 'UNKNOWN'
     }
 
@@ -110,7 +113,6 @@ function Get-IisBindingEvidence($Binding) {
 function Get-IisTlsPeerEvidence([ipaddress]$Address,[int]$Port,[string]$ServerName,[string]$Pin) {
     $client = [Net.Sockets.TcpClient]::new($Address.AddressFamily)
     $ssl = $null
-    $connect = $null
     $peer = @{Errors=-1; Fingerprint=$null}
     # Bind the verifier to this socket and only accept the certificate selected by IIS.
     $verify = {
@@ -120,17 +122,12 @@ function Get-IisTlsPeerEvidence([ipaddress]$Address,[int]$Port,[string]$ServerNa
         return ($null -ne $certificate -and $peer.Fingerprint -eq $Pin)
     }.GetNewClosure()
     try {
-        $display = "`$client.BeginConnect($(ConvertTo-CiipArgument $Address.ToString()),$Port,`$null,`$null)"
-        $connect = $client.BeginConnect($Address,$Port,$null,$null)
-        if (-not $connect.AsyncWaitHandle.WaitOne(4000)) {
-            Add-CiipCommandResult -Display $display -Value '(오류: TimeoutException)'
-            return 'UNKNOWN'
-        }
-        $client.EndConnect($connect)
+        $display = "`$client.ConnectAsync($(ConvertTo-CiipArgument $Address.ToString()),$Port).GetAwaiter().GetResult()"
+        $pendingConnection = $client.ConnectAsync($Address,$Port)
+        while (!$pendingConnection.IsCompleted) { Start-Sleep -Milliseconds 100 }
+        $null = $pendingConnection.GetAwaiter().GetResult()
         Add-CiipCommandResult -Display $display -Value '연결 성공'
         $display = "`$ssl.AuthenticateAsClient($(ConvertTo-CiipArgument $ServerName),`$null,[Security.Authentication.SslProtocols]::None,`$false) (TLS ${Address}:$Port SNI=$ServerName)"
-        $client.ReceiveTimeout = 5000
-        $client.SendTimeout = 5000
         $ssl = [Net.Security.SslStream]::new($client.GetStream(),$false,$verify)
         $ssl.AuthenticateAsClient($ServerName,$null,[Security.Authentication.SslProtocols]::None,$false)
         Add-CiipCommandResult -Display $display -Value @(
@@ -156,7 +153,6 @@ function Get-IisTlsPeerEvidence([ipaddress]$Address,[int]$Port,[string]$ServerNa
     } finally {
         if ($ssl) { $ssl.Dispose() }
         $client.Close()
-        if ($connect) { $connect.AsyncWaitHandle.Close() }
     }
     return 'UNKNOWN'
 }
@@ -222,12 +218,14 @@ try {
         throw
     }
     Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
-    $sites = $manager.Sites
-    Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+    $sites = Read-CiipIisSites $manager
     $check = Measure-IisTransport $sites $SiteName
 } catch {
-    $check = @{Sites=0; Verified=0; CertReview=0; Plain=0; Unknown=1; Result='MANUAL'}
-} finally { if ($manager) { $manager.Dispose() } }
+    $check = @{Failure=$_.Exception.GetType().Name; Sites=0; Verified=0; CertReview=0; Plain=0; Unknown=1; Result='MANUAL'}
+} finally {
+    if ($manager) { $manager.Dispose() }
+    Stop-CiipWorkspace
+}
 $commandExecuted = '실행 없음: IIS 바인딩 조회 전 중단'
 $finalResult = $check.Result
 $status = @{GOOD='양호'; VULNERABLE='취약'; MANUAL='수동진단'}[$finalResult]
@@ -239,10 +237,15 @@ $summary = switch ($finalResult) {
 $scope = if ($SiteName) { $SiteName } else { '전체 서버' }
 $commandOutput = @(
     "- 범위: $scope"
-    "- 사이트: $($check.Sites)개"
-    "- 등록 인증서와 TLS 일치: $($check.Verified)건"
-    "- 인증서 이름·신뢰 정책 별도 확인: $($check.CertReview)건"
-    "- HTTPS 없이 HTTP 정상 응답: $($check.Plain)개 사이트"
+    if (!$check.Sites -and $check.Unknown) { '- 사이트: 확인 불가 (사이트 목록 또는 이름 조회 실패)' }
+    else { "- 사이트: $($check.Sites)개" }
+    if ($check.Failure) { "- IIS 구성: 확인 불가 ($($check.Failure))" }
+    if ($check.Unknown -and !$check.Verified) { '- 등록 인증서와 TLS 일치: 확인 불가 (바인딩 또는 연결 확인 미완료)' }
+    else { "- 등록 인증서와 TLS 일치: $($check.Verified)건" }
+    if ($check.Unknown -and !$check.CertReview) { '- 인증서 이름·신뢰 정책 별도 확인: 확인 불가 (TLS 확인 미완료)' }
+    else { "- 인증서 이름·신뢰 정책 별도 확인: $($check.CertReview)건" }
+    if ($check.Unknown -and !$check.Plain) { '- HTTPS 없이 HTTP 정상 응답: 확인 불가 (바인딩 또는 응답 확인 미완료)' }
+    else { "- HTTPS 없이 HTTP 정상 응답: $($check.Plain)개 사이트" }
     "- 추가 확인: $($check.Unknown)건"
 ) -join "`n"
 

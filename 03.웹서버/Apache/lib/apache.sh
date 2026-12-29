@@ -214,15 +214,14 @@ web_log_other_targets() {
 # 0 when per-directory proxy rules exist, or their tree cannot be inspected safely.
 # Detection is a review request: AllowOverride and business need remain separate.
 apache_htaccess_proxy() (
-    local pattern="$1" files file root snapshot bytes count=0 started=$SECONDS result
+    local pattern="$1" files file root snapshot bytes count=0 result
     local -a list=()
     if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
     while IFS= read -r file; do [[ -z "$file" ]] || list+=("$file"); done <<< "$files"
     (( ${#list[@]} )) || return 0
-    source "$SCRIPT_DIR/lib/bounded_check.sh" || return 0
     source "$SCRIPT_DIR/lib/web_service_state.sh" || return 0
     snapshot=$(ciip_web_temp) || return 0
-    trap 'rm -f -- "$snapshot"' EXIT
+    trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
     while IFS= read -r root; do
         if [[ "$root" == \"* ]]; then
             root="${root#\"}"; root="${root%%\"*}"
@@ -231,12 +230,12 @@ apache_htaccess_proxy() (
         fi
         [[ "$root" == /* && ! -L "$root" && -d "$root" && -r "$root" && -x "$root" ]] || return 0
         # Never follow links outside the selected tree. A link or failed traversal needs review.
-        command_exec ciip_bounded_check 5 find "$root" \( -type l -o -name .htaccess \) -print0 > "$snapshot" 2>/dev/null || return 0
+        command_exec find "$root" \( -type l -o -name .htaccess \) -print0 > "$snapshot" 2>/dev/null || return 0
         bytes=$(wc -c < "$snapshot") || return 0
         (( bytes <= 1048576 )) || return 0
         while IFS= read -r -d '' file; do
             count=$((count+1))
-            (( count <= 256 && SECONDS - started <= 10 )) || return 0
+            (( count <= 256 )) || return 0
             [[ ! -L "$file" && -f "$file" && -r "$file" ]] || return 0
             local rc=0 size_out
             if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then

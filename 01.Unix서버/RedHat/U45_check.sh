@@ -48,8 +48,13 @@ diagnose() {
     local missing_tools=""
     if command -v sendmail &>/dev/null; then
         mail_installed=true
-        sendmail_cmd_output=$(command_exec sendmail -d0.4 -bv < /dev/null 2>&1 || echo "Command failed")
-        mail_version=$(echo "$sendmail_cmd_output" | grep "Version" | head -1 || echo "제품·버전 확인 안 됨")
+        mail_version="확인 불가 (버전 응답 없음)"
+        sendmail_cmd_output=$(command_exec sendmail -d0.4 -bv </dev/null 2>/dev/null) ||
+            mail_version="확인 불가 (sendmail 조회 실패)"
+        # 수신자 없이 실행하면 버전을 출력한 뒤에도 실패로 종료할 수 있다.
+        if [[ "$sendmail_cmd_output" =~ (^|$'\n')Version[[:blank:]]+([0-9][^[:space:]]*) ]]; then
+            mail_version="Version ${BASH_REMATCH[2]}"
+        fi
         mail_info+="- sendmail 명령 응답: ${mail_version}${newline}"
     else
         missing_tools+="${newline}- sendmail: 명령 없음"
@@ -58,8 +63,12 @@ diagnose() {
     # 2) Postfix 확인
     if command -v postconf &>/dev/null; then
         mail_installed=true
-        postconf_cmd_output=$(command_exec postconf mail_version 2>/dev/null || echo "Command failed")
-        mail_version=$(echo "$postconf_cmd_output" | grep "mail_version" | awk '{print $3}' || echo "제품·버전 확인 안 됨")
+        mail_version="확인 불가 (버전 응답 없음)"
+        postconf_cmd_output=$(command_exec postconf mail_version 2>/dev/null) ||
+            mail_version="확인 불가 (postconf 조회 실패)"
+        if [[ "$postconf_cmd_output" =~ (^|$'\n')mail_version[[:blank:]]*=[[:blank:]]*([0-9][^[:space:]]*) ]]; then
+            mail_version="${BASH_REMATCH[2]}"
+        fi
         mail_info+="- postconf 명령 응답: ${mail_version}${newline}"
     else
         missing_tools+="${newline}- postconf: 명령 없음"
@@ -68,8 +77,12 @@ diagnose() {
     # 3) Exim 확인
     if command -v exim &>/dev/null; then
         mail_installed=true
-        exim_cmd_output=$(command_exec exim --version 2>&1 || echo "Command failed")
-        mail_version=$(echo "$exim_cmd_output" | head -1 || echo "제품·버전 확인 안 됨")
+        mail_version="확인 불가 (버전 응답 없음)"
+        exim_cmd_output=$(command_exec exim --version 2>/dev/null) ||
+            mail_version="확인 불가 (exim 조회 실패)"
+        if [[ "$exim_cmd_output" =~ (^|$'\n')(Exim[[:blank:]]+version[[:blank:]]+[0-9][^$'\n']*) ]]; then
+            mail_version="${BASH_REMATCH[2]}"
+        fi
         mail_info+="- exim 명령 응답: ${mail_version}${newline}"
     else
         missing_tools+="${newline}- exim: 명령 없음"
@@ -138,9 +151,13 @@ diagnose() {
     done
 
     if (( ${#installed[@]} > 0 )); then
-        local proc_dir executable
+        local proc_dir executable proc_error=false
+        [[ -r /proc && -x /proc && -L /proc/1/exe ]] || proc_error=true
         for proc_dir in /proc/[0-9]*; do
-            executable="$(command_exec readlink "$proc_dir/exe" 2>/dev/null)" || continue
+            executable="$(command_exec readlink "$proc_dir/exe" 2>/dev/null)" || {
+                [[ ! -L "$proc_dir/exe" ]] || proc_error=true
+                continue
+            }
             case "$executable" in
                 /usr/libexec/postfix/master) package=postfix ;;
                 /usr/sbin/sendmail.sendmail) package=sendmail ;;
@@ -154,7 +171,11 @@ diagnose() {
         done
         for package in postfix sendmail exim; do
             [[ "${installed[$package]:-}" == 1 ]] || continue
-            command_result+="${newline}- ${package} RPM 실행 파일과 일치하는 프로세스: ${matched[$package]}개"
+            if [[ "$proc_error" == true ]]; then
+                command_result+="${newline}- ${package} RPM 실행 파일과 일치하는 프로세스: 확인 불가 (/proc 실행 파일 조회 실패)"
+            else
+                command_result+="${newline}- ${package} RPM 실행 파일과 일치하는 프로세스: ${matched[$package]}개"
+            fi
         done
     fi
 

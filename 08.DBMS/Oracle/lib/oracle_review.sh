@@ -511,7 +511,7 @@ dbms_auto_catalog() {
     local oracle_batch_dir="$directory/oracle-report"
     mkdir -p "$oracle_batch_dir" || oracle_batch_dir=""
     export CIIP_ORACLE_REPORT_DIR="$oracle_batch_dir"
-    if ! run_oracle_live_sql oracle_probe_sql > "$directory/native-export"; then return 0; fi
+    if ! ciip_run_item run_oracle_live_sql oracle_probe_sql > "$directory/native-export"; then return 0; fi
     for control in "${oracle_probe_items[@]}"; do
         oracle_catalog_item "$control" || continue
         field="CATALOG_${control//-/}"; var="CIIP_ORACLE_$field"

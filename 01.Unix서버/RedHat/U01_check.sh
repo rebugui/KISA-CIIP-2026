@@ -20,7 +20,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
-source "${SCRIPT_DIR}/lib/bounded_check.sh"
 source "${SCRIPT_DIR}/lib/linux_sshd_scope.sh"
 
 ITEM_ID="U-01"
@@ -45,10 +44,13 @@ diagnose() {
     # ==========================================================================
     # 1. 서비스 실행 상태 확인
     # ==========================================================================
-    local ssh_active=false
+    local ssh_active=false ssh_socket_only=false
     local telnet_active=false
     if command -v systemctl >/dev/null; then
-        if command_exec systemctl is-active --quiet sshd.service ssh.service sshd.socket ssh.socket 2>/dev/null; then
+        if command_exec systemctl is-active --quiet sshd.service ssh.service 2>/dev/null; then
+            ssh_active=true
+        elif command_exec systemctl is-active --quiet sshd.socket ssh.socket 2>/dev/null; then
+            ssh_socket_only=true
             ssh_active=true
         fi
         if command_exec systemctl is-active --quiet telnetd.service 2>/dev/null; then

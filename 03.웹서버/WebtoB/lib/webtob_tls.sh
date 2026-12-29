@@ -1,5 +1,4 @@
 #!/bin/bash
-source "$SCRIPT_DIR/lib/bounded_check.sh" || return 1
 
 # Verify the supplied certificate name and chain while connecting exclusively to loopback.
 webtob_tls_handshake() (
@@ -17,7 +16,7 @@ webtob_tls_handshake() (
     [[ -z "$ca" ]] || flags+=(-CAfile "$ca")
     [[ "$loopback" != *:* ]] || loopback="[$loopback]"
     local rc=0 shown arg
-    ciip_bounded_check 5 openssl s_client -connect "$loopback:$port" "${flags[@]}" \
+    openssl s_client -connect "$loopback:$port" "${flags[@]}" \
         </dev/null > "$out" 2>&1 || rc=$?
     if declare -F command_raw >/dev/null; then
         shown="openssl s_client -connect $(command_quote "$loopback:$port")"
@@ -33,7 +32,7 @@ webtob_tls_inspect() (
     local check="$SCRIPT_DIR/lib/webtob_tls.awk" keys=SSLFLAG,SSLNAME,PORT,LISTEN,HOSTNAME,HOSTALIAS,CERTIFICATEFILE,CERTIFICATEKEYFILE
     local -a paths=()
     dir=$(mktemp -d) || return 1
-    trap 'rm -rf -- "$dir"' EXIT
+    trap "$(printf 'rm -rf -- %q' "$dir")" EXIT
     : > "$dir/requested"; : > "$dir/listeners"
     while (( $# )); do
         case "$1" in

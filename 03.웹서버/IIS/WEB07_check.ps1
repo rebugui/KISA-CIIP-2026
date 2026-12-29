@@ -79,8 +79,7 @@ try {
         throw
     }
     Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
-    $sites = $manager.Sites
-    Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+    $sites = Read-CiipIisSites $manager
     foreach ($site in $sites) {
         $apps = $site.Applications
         Add-CiipCommandResult -Display '$site.Applications' -Value $apps -Fields Path
@@ -93,7 +92,7 @@ try {
                 $path = [Environment]::ExpandEnvironmentVariables([string]$vdir.PhysicalPath)
                 if (-not $path -or $path -match '^[/\\]{2}|%[^%]+%' -or -not [IO.Path]::IsPathRooted($path) -or
                     ($env:OS -eq 'Windows_NT' -and $path -notmatch '^[A-Za-z]:[\\/]')) {
-                    $gaps++; Add-IisFileEvidence "로컬 물리 경로를 확인할 수 없음: $path"; continue
+                    $gaps++; Add-IisFileEvidence "로컬 물리 경로: 확인 불가 (경로 누락 또는 형식 오류)"; continue
                 }
                 if ($env:OS -eq 'Windows_NT') {
                     try { $driveType = Invoke-CiipCommand { [IO.DriveInfo]::new($path.Substring(0,3)).DriveType } `
@@ -112,6 +111,7 @@ finally { if ($manager) { $manager.Dispose() } }
 
 $stockHashes = $null
 $visited = @{}
+$readDirectories = 0
 $pending = [Collections.Generic.Stack[string]]::new()
 foreach ($path in $roots.Keys) {
     try {
@@ -126,11 +126,13 @@ foreach ($path in $roots.Keys) {
 }
 while ($pending.Count) {
     $path = $pending.Pop()
+    if (Test-CiipTemporaryPath $path) { continue }
     if ($visited.ContainsKey($path)) { continue }
     $visited[$path] = $true
     try {
         foreach ($entry in (Invoke-CiipCommand { Get-ChildItem -LiteralPath $path -Force -ErrorAction Stop } `
             -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $path) -Force -ErrorAction Stop")) {
+            if (Test-CiipTemporaryPath $entry.FullName) { continue }
             $entries++
             if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) {
                 $gaps++; Add-IisFileEvidence "연결 대상 확인 필요: $($entry.FullName)"; continue
@@ -154,6 +156,7 @@ while ($pending.Count) {
             } elseif ($entry.Name -notmatch '\.(bak|backup|old|temp|tmp)$|~$|^(test|sample|example)\.') { continue }
             $candidates++; Add-IisFileEvidence "업무 용도 확인 후보: $($entry.FullName)"
         }
+        $readDirectories++
     } catch { $gaps++; Add-IisFileEvidence "디렉터리 또는 파일 조회 불가: $path" }
 }
 # The stock sample folder counts even when no site maps it.
@@ -166,12 +169,16 @@ if ($env:SystemDrive) {
     } catch [System.Management.Automation.ItemNotFoundException] {
     } catch { $gaps++; Add-IisFileEvidence "IIS 샘플 폴더 존재 확인 불가: $sample" }
 }
+function Format-IisCount($Count) {
+    if (!$Count -and $gaps) { return '확인 불가 (구성 또는 경로 조회 미완료)' }
+    return "${Count}개"
+}
 $commandOutput = (@(
-    "- 매핑된 물리 경로: $($roots.Count)개"
-    "- 열람한 디렉터리: $($visited.Count)개"
-    "- 항목: ${entries}개"
-    "- 기본 페이지: ${confirmed}개"
-    "- 후보: ${candidates}개"
+    "- 매핑된 물리 경로: $(Format-IisCount $roots.Count)"
+    "- 열람한 디렉터리: $(Format-IisCount $readDirectories)"
+    "- 항목: $(Format-IisCount $entries)"
+    "- 기본 페이지: $(Format-IisCount $confirmed)"
+    "- 후보: $(Format-IisCount $candidates)"
     "- 미확인: ${gaps}개"
 ) + $details.ToArray()) -join "`n"
 if ($confirmed) {

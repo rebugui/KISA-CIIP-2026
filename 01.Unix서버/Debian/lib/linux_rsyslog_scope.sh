@@ -10,14 +10,11 @@ declare -F command_exec >/dev/null || command_exec() (
 declare -F command_value >/dev/null || command_value() { command_exec "$@"; }
 
 ciip_rsyslog_collect() {
-    local remaining=$((ciip_rsyslog_deadline-SECONDS))
-    ((remaining>0)) || return 124
-    ((remaining<=5)) || remaining=5
     # 단일 경로의 메타데이터만 짧은 텍스트다. 목록과 NUL 구분 출력은 파일로 기록한다.
     if [[ "$1" == stat || ( "$1" == env && "${3:-}" == ls && "${4:-}" == -ldL ) ]]; then
-        command_value ciip_bounded_check "$remaining" "$@"
+        command_value "$@"
     else
-        command_exec ciip_bounded_check "$remaining" "$@"
+        command_exec "$@"
     fi
 }
 
@@ -29,7 +26,7 @@ ciip_rsyslog_note_unknown() {
 ciip_rsyslog_walk() {
     local file="$1" depth="$2" identity size previous edges kind mode pattern parent candidate metadata listing glob_status parent_uid parent_mode parent_name
     local -a matches=()
-    if (( depth > 16 || ciip_rsyslog_count >= 128 || ciip_rsyslog_edge_count >= 256 || SECONDS >= ciip_rsyslog_deadline )); then
+    if (( depth > 16 || ciip_rsyslog_count >= 128 || ciip_rsyslog_edge_count >= 256 )); then
         ciip_rsyslog_note_unknown '포함 깊이/파일 수 상한 도달'; return 0
     fi
     if [[ ! -f "$file" ]] || ! identity=$(ciip_rsyslog_collect stat -Lc '%d:%i' -- "$file" 2>/dev/null); then
@@ -70,8 +67,8 @@ ciip_rsyslog_walk() {
     else
         while IFS=$'\t' read -r kind mode pattern; do
             [[ -n "$kind" ]] || continue
-            if ((ciip_rsyslog_edge_count>=256 || SECONDS>=ciip_rsyslog_deadline));then
-                ciip_rsyslog_note_unknown '포함 edge/전체 시간 상한 도달';break
+            if ((ciip_rsyslog_edge_count>=256));then
+                ciip_rsyslog_note_unknown '포함 경로 수 상한 도달';break
             fi
             ciip_rsyslog_edge_count=$((ciip_rsyslog_edge_count+1))
             if [[ "$kind" != I ]]; then ciip_rsyslog_note_unknown "$file: $mode";continue;fi
@@ -94,7 +91,7 @@ ciip_rsyslog_walk() {
                 else printf '__CIIP_GLOB_STATUS_%s\0' "$?";fi
             )
             if [[ "$glob_status" != 0 ]];then
-                ciip_rsyslog_note_unknown "$pattern: glob 조회 실패/시간 초과";continue
+                ciip_rsyslog_note_unknown "$pattern: glob 조회 실패";continue
             fi
             if [[ -z "${matches[0]:-}" ]]; then
                 ciip_rsyslog_evidence+="- 포함 경로 $pattern: 일치하는 파일 없음 ($mode)"$'\n'
@@ -116,7 +113,7 @@ ciip_linux_rsyslog_scope() {
     local default_config="$1" proc_root="${2:-/proc}" binary path name state arg config i token valid edges config_seen found=false
     local -a argv=()
     ciip_rsyslog_unknown=false;ciip_rsyslog_evidence='';ciip_rsyslog_files=()
-    ciip_rsyslog_seen='';ciip_rsyslog_seen_paths=$'\n';ciip_rsyslog_stack='';ciip_rsyslog_count=0;ciip_rsyslog_edge_count=0;ciip_rsyslog_deadline=$((SECONDS+15))
+    ciip_rsyslog_seen='';ciip_rsyslog_seen_paths=$'\n';ciip_rsyslog_stack='';ciip_rsyslog_count=0;ciip_rsyslog_edge_count=0
     ciip_rsyslog_parser="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/rsyslog_literal_includes.awk"
     binary=$(type -P rsyslogd) || binary=''
     if [[ ! -r "$proc_root/self/comm" || $EUID != 0 ]]; then
@@ -124,7 +121,6 @@ ciip_linux_rsyslog_scope() {
     fi
     command_processes "$proc_root"
     for path in "$proc_root"/[0-9]*/comm; do
-        if ((SECONDS>=ciip_rsyslog_deadline));then ciip_rsyslog_note_unknown '실행 범위 전체 시간 상한 도달';break;fi
         if ! { IFS= read -r name < "$path"; } 2>/dev/null; then
             [[ ! -d "${path%/comm}" ]] || ciip_rsyslog_note_unknown '프로세스 이름 조회 실패'
             continue

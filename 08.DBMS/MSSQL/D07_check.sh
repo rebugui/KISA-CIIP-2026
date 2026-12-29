@@ -177,10 +177,9 @@ mssql_endpoint_owner() (
 diagnose_mssql_endpoint_owner() {
     local evidence result=MANUAL status=수동진단
     local summary="대상 포트의 TCP 연결을 수락한 SQL Server 프로세스와 유효 UID를 서버에서 확인하세요."
-    source "$SCRIPT_DIR/lib/bounded_check.sh" || return 1
     export -f mssql_endpoint_owner mssql_peer_inode
     # Load the deployed recorder with all dependencies. Only the parent owns cleanup.
-    if evidence="$(ciip_bounded_check 8 env SCRIPT_DIR="$SCRIPT_DIR" bash -c '
+    if evidence="$(env SCRIPT_DIR="$SCRIPT_DIR" bash -c '
         source "$SCRIPT_DIR/lib/results.sh" || exit 1
         CIIP_COMMAND_LOG=$3
         mssql_endpoint_owner "$1" "$2"

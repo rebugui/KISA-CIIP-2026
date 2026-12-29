@@ -20,7 +20,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
-source "${SCRIPT_DIR}/lib/bounded_check.sh"
 source "${SCRIPT_DIR}/lib/linux_sshd_scope.sh"
 
 ITEM_ID="U-01"
@@ -56,7 +55,7 @@ diagnose() {
     local telnet_state="식별되지 않음" # Telnet 서비스 확인 결과
 
     # SSH 서비스 실행 확인 (systemctl 또는 service 명령어 사용)
-    local ssh_checked=false
+    local ssh_checked=false ssh_socket_only=false
     local newline=$'\n'
 
     # 1. systemctl 시도 (systemd 환경)
@@ -66,6 +65,7 @@ diagnose() {
             ssh_checked=true
             ssh_state="실행 중 (systemd 서비스 활성)"
         elif command_exec systemctl is-active --quiet ssh.socket sshd.socket 2>/dev/null; then
+            ssh_socket_only=true
             ssh_active=true
             ssh_checked=true
             ssh_state="실행 중 (systemd 수신 소켓 활성)"

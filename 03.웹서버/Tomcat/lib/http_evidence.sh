@@ -25,7 +25,7 @@ web_local_request() {
     if [[ "$method" == HEAD ]]; then flags+=(--head); else flags+=(-X "$method"); fi
     # Connection metadata only. Certificate authenticity is assessed separately.
     if [[ "$scheme" == https ]]; then flags+=(--insecure); fi
-    local -a request=(curl -q --silent --globoff --noproxy '*' --max-time 5 --max-filesize 8388608 \
+    local -a request=(curl -q --silent --globoff --noproxy '*' --max-filesize 8388608 \
         --http1.1 --connect-to "${host}:${port}:${loopback}:${port}" \
         "${flags[@]}" --dump-header - --output /dev/null --)
     local url="${scheme}://${host}:${port}${path}"
@@ -39,7 +39,7 @@ web_local_request() {
 web_record_request() (
     local copy shown="" arg target="$url" program rc=0
     copy=$(ciip_web_temp) || return 125
-    trap 'rm -f -- "$copy"' EXIT
+    trap "$(printf 'rm -f -- %q' "$copy")" EXIT
     if [[ "$url" == *'?'* ]]; then target="${url%%\?*}?(쿼리 생략)"; fi
     program='
         { sub(/\r$/, "") }
@@ -333,7 +333,7 @@ web_header_scan() {
 web_headers() (
     local path counts found partial checked=0 exposed=0 incomplete=0 verdict=MANUAL tmp
     tmp=$(umask 077; mktemp) && [[ -f "$tmp" && ! -L "$tmp" ]] || exit 1
-    trap 'rm -f -- "$tmp"' EXIT
+    trap "$(printf 'rm -f -- %q' "$tmp")" EXIT
     for path in "$@"; do
         if web_snapshot "$path" "$tmp" headers && counts=$(web_header_scan "$tmp"); then
             read -r found partial _ <<< "$counts"
@@ -387,7 +387,7 @@ web_index() (
     [[ "$marker" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]] || { echo MANUAL; return; }
     shift
     tmp=$(mktemp -d) || return 1
-    trap 'rm -rf -- "$tmp"' EXIT
+    trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     for file in "$@"; do
         web_snapshot "$file" "$tmp/response" &&
             web_http_body "$tmp/response" 200 "$tmp/body" || continue
@@ -436,7 +436,7 @@ web_error_pages() (
     local -a required=(404 500) seen=()
     local code approved file mode prev unresolved count=0 bad=0 unknown=0 verdict=MANUAL tmp
     tmp=$(mktemp -d) || return 1
-    trap 'rm -rf -- "$tmp"' EXIT
+    trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     if [[ "${1:-}" == --required ]]; then
         required=(); shift
         while [[ "${1:-}" =~ ^[45][0-9]{2}$ ]]; do

@@ -135,7 +135,10 @@ diagnose() {
                 command_result+=$'\n- 로컬 passwd 셸(참고): 확인 불가 (조회 실패)'
                 csh_unknown=true
             fi
-            csh_users=$(command_exec awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
+            if ! csh_users=$(command_exec awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null); then
+                command_result+=$'\n- csh 계정: 확인 불가 (/etc/passwd 조회 실패)'
+                [[ -n "$csh_users" ]] || csh_unknown=true
+            fi
         else
             csh_unknown=true
         fi

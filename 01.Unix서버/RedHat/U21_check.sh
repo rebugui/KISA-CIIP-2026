@@ -20,7 +20,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
-source "${SCRIPT_DIR}/lib/bounded_check.sh"
 source "${SCRIPT_DIR}/lib/linux_rsyslog_scope.sh"
 
 audit_linux_root_file() {
@@ -31,14 +30,14 @@ audit_linux_root_file() {
     command_result="- $file 소유자·권한: 확인 불가 (파일 없음 또는 조회 실패)"
     local metadata listing
     if [[ -f "$file" ]] &&
-       metadata="$(command_exec ciip_bounded_check 5 stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
+       metadata="$(command_exec stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
        [[ "$metadata" =~ ^([0-9]+):([0-7]{1,4}):([^:]+)$ ]]; then
         local owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}"
         command_result="- $file 소유자: $name (UID $owner)"$'\n'"- $file 권한: $mode"
         if { [[ "$owner" == 0 ]] || [[ "$allow_service_owners" == true && "$name" =~ ^(bin|sys)$ ]]; } && (( (8#$mode & ~(8#$allowed)) == 0 )); then
-            if ! listing="$(command_exec LC_ALL=C ciip_bounded_check 5 ls -ldL -- "$file" 2>/dev/null)" ||
+            if ! listing="$(command_exec LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
                 [[ "${listing:10:1}" != " " && "${listing:10:1}" != "." ]]; then
-                command_result+=$'\n'"- $file 확장 ACL: 확인 필요 (권한 표시 또는 ls 수집 실패·지연)"
+                command_result+=$'\n'"- $file 확장 ACL: 확인 필요 (권한 표시 또는 ls 수집 실패)"
                 inspection_summary="${file}의 유효 접근 권한을 확인하세요."
                 return 0
             fi

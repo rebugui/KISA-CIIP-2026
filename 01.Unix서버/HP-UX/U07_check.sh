@@ -19,7 +19,6 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
-source "${SCRIPT_DIR}/lib/bounded_check.sh"
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 ITEM_ID="U-07"
@@ -51,7 +50,7 @@ diagnose() {
     # HP-UX last의 행 제한은 -number 형식이다. 보존된 기록의 한정 범위만 수집한다.
     local recent_login_accounts="" last_output="" last_state=missing last_counts="" last_records=0
     if command -v last >/dev/null 2>&1; then
-        if last_output=$(command_exec LC_ALL=C ciip_bounded_check 10 last -1000 2>/dev/null); then
+        if last_output=$(command_exec LC_ALL=C last -1000 </dev/null 2>/dev/null); then
             last_counts=$(awk '
                 NF == 0 || $1 ~ /^(reboot|shutdown|wtmp|wtmps|date)$/ || $1 ~ /\/wtmps?$/ { next }
                 $1 == "USER" && $2 ~ /^(TTY|LINE)$/ { next }
@@ -103,7 +102,7 @@ diagnose() {
             last_check_output="수집 범위의 로그인 기록 ${last_records}건"
             [[ -z "$recent_login_accounts" ]] || last_check_output+="${newline}- 로그인 계정: ${recent_login_accounts//$'\n'/, }"
             ;;
-        failed) last_check_output="last 조회 실패 또는 제한 시간 초과; 로그인 기록 건수 미확인" ;;
+        failed) last_check_output="last 조회 실패; 로그인 기록 건수 미확인" ;;
         unparsed) last_check_output="last 출력 해석 불가; 로그인 기록 건수 미확인" ;;
         *) last_check_output="last 명령어 없음; 로그인 기록 건수 미확인" ;;
     esac

@@ -37,10 +37,10 @@ if (-not (Test-RunallMode)) {
 
 Start-CiipCommandLog
 $commandExecuted = '실행 없음: 정책 내보내기 전 중단'
-$tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("ciip-w09-" + [guid]::NewGuid() + ".inf")
+$tempFile = Join-Path $script:CiipWorkspace.Path ("ciip-w09-" + [guid]::NewGuid() + ".inf")
 try {
-    $commandExecuted = "secedit /export /cfg $(ConvertTo-CiipArgument $tempFile) /areas SECURITYPOLICY /quiet"
-    $null = Invoke-CiipCommand { & secedit /export /cfg $tempFile /areas SECURITYPOLICY /quiet } -Native -Display $commandExecuted
+    $commandExecuted = "secedit /export /cfg $(ConvertTo-CiipArgument $tempFile) /areas SECURITYPOLICY /log $(ConvertTo-CiipArgument "$tempFile.log") /quiet"
+    $null = Invoke-CiipCommand { & secedit /export /cfg $tempFile /areas SECURITYPOLICY /log "$tempFile.log" /quiet } -Native -Display $commandExecuted
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
     $settings = @{}
     $inSystemAccess = $false
@@ -96,7 +96,7 @@ try {
     $status = '수동진단'
     $commandOutput = '- 서버 암호 정책: 확인 불가 (내보내기 또는 판독 실패)'
 } finally {
-    Remove-Item -LiteralPath $tempFile -ErrorAction SilentlyContinue
+    Stop-CiipWorkspace
 }
 
 # 2. lib를 통한 결과 저장

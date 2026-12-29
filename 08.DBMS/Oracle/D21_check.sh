@@ -90,7 +90,7 @@ diagnose() (
     local approval="${CIIP_ORACLE_APPROVED_GRANT_OPTION:-}" snapshot
     [[ -f "$approval" && -r "$approval" ]] || approval=""
     if snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
+        trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if run_oracle_sql query_grant_option_inventory > "$snapshot"; then
             diagnose_dbms_account_inventory "$snapshot" "$approval" "" 1
             return

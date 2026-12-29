@@ -3,7 +3,6 @@ DBMS_PRODUCT=CUBRID
 DBMS_TARGET_VAR=CIIP_CUBRID_EVIDENCE_TARGET
 DBMS_TARGET_PATTERN='^[A-Za-z0-9_][A-Za-z0-9_.-]*(@[A-Za-z0-9_.-]+)?$'
 source "$SCRIPT_DIR/lib/dbms_review.sh" || return 1
-source "$SCRIPT_DIR/lib/bounded_check.sh" || return 1
 if [[ "${1:-}" == --collect-account-evidence ]]; then
     CIIP_COMMAND_LOG="${CIIP_CUBRID_QUERY_LOG:-}"
 elif [[ "${1:-}" != --* ]]; then
@@ -22,7 +21,7 @@ elif [[ "${1:-}" != --* ]]; then
     esac
 fi
 
-# 시간 제한으로 수집기가 중단되면 상위 프로세스가 남은 표준출력을 기록한다.
+# 수집기가 기록을 마치기 전에 종료되면 상위 프로세스가 남은 표준출력을 기록한다.
 cubrid_query() {
     local dest="$1" shown="" arg rc=0
     local -a codes
@@ -167,7 +166,7 @@ cubrid_require_tools csql mktemp rm tr cmp awk grep cat || return 1
 
 client=(csql -C -r -u "$account" -t -N)
 work_dir=$(mktemp -d) || return 1
-trap 'rm -rf -- "$work_dir"' EXIT
+trap "$(printf 'rm -rf -- %q' "$work_dir")" EXIT
 catalog="$work_dir/catalog"
 cubrid_query "$catalog" "${client[@]}" -c "SELECT attr_name FROM db_attribute WHERE class_name = 'db_auth';" "$database" || return 1
 cubrid_has_no_nul "$catalog" || return 1
@@ -394,7 +393,11 @@ dbms_extract() {
     ' "$2"
 }
 
-dbms_auto_catalog() (
+dbms_auto_catalog() {
+    ciip_run_item cubrid_batch_accounts "$@"
+}
+
+cubrid_batch_accounts() (
     local directory="$1" account="${CIIP_CUBRID_CATALOG_USER:-}" id needed=0
     shift
     for id in "$@"; do case "$id" in D-01|D-02|D-04|D-18) needed=1 ;; esac; done
@@ -409,7 +412,7 @@ dbms_auto_catalog() (
     local rc=0
     export CIIP_CUBRID_QUERY_LOG="$directory/csql.log"
     : > "$CIIP_CUBRID_QUERY_LOG.ok" || { command_log_failed; return 125; }
-    if ciip_bounded_check 30 bash "$SCRIPT_DIR/D01_check.sh" --collect-account-evidence \
+    if bash "$SCRIPT_DIR/D01_check.sh" --collect-account-evidence \
         "$DBMS_TARGET" "$account" </dev/null > "$directory/csql-output" 2>/dev/null; then
         mv "$directory/csql-output" "$directory/ACCOUNT_EVIDENCE"
     else

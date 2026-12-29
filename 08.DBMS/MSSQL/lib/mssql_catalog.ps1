@@ -14,10 +14,10 @@ function Invoke-CiipMssqlProbe([scriptblock]$Action, [string]$Display, [string[]
 function Invoke-CiipMssqlSql([string]$Instance, [string]$DbName, [string]$Statement) {
     $display = ''
     if ($null -ne $script:CiipCommands) {
-        $display = "Invoke-Sqlcmd -ServerInstance $(ConvertTo-CiipArgument $Instance) -Database $(ConvertTo-CiipArgument $DbName) -Query $(ConvertTo-CiipArgument $Statement) -ConnectionTimeout 5 -QueryTimeout 15 -ErrorAction Stop"
+        $display = "Invoke-Sqlcmd -ServerInstance $(ConvertTo-CiipArgument $Instance) -Database $(ConvertTo-CiipArgument $DbName) -Query $(ConvertTo-CiipArgument $Statement) -ConnectionTimeout 0 -ErrorAction Stop"
     }
     Invoke-CiipMssqlProbe {
-        Invoke-Sqlcmd -ServerInstance $Instance -Database $DbName -Query $Statement -ConnectionTimeout 5 -QueryTimeout 15 -ErrorAction Stop
+        Invoke-Sqlcmd -ServerInstance $Instance -Database $DbName -Query $Statement -ConnectionTimeout 0 -ErrorAction Stop
     } $display
 }
 

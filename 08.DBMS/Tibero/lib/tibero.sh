@@ -236,7 +236,7 @@ tibero_run() (
         if [[ -z "$scratch" ]]; then
             umask 077
             scratch=$(mktemp -d) || return 1
-            trap 'command_log_clear; rm -rf -- "$scratch"' EXIT
+            trap "$(printf 'command_log_clear; rm -rf -- %q' "$scratch")" EXIT
         fi
         [[ -f "${path%/*}/source-$field" ]] || dbms_submission "$path"
         if (ulimit -f 16384; dbms_extract "$field" "$path" > "$scratch/$field") 2>/dev/null; then

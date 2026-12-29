@@ -207,7 +207,7 @@ SQL
 diagnose() (
     local approval="${CIIP_MSSQL_APPROVED_ADMIN_GRANTS:-}" snapshot
     if snapshot="$(mktemp)"; then
-        trap 'rm -f -- "$snapshot"' EXIT
+        trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
         if query_mssql_catalog "$(mssql_item_sql)" > "$snapshot"; then
             diagnose_dbms_account_inventory "$snapshot" "$approval" ""
             return

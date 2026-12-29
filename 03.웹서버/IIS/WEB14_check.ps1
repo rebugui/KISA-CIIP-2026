@@ -109,12 +109,12 @@ try {
             if ($root -isnot [IO.DirectoryInfo]) { throw '사이트 물리 경로가 디렉터리가 아님' }
             $pending = New-Object 'System.Collections.Generic.Stack[System.IO.FileSystemInfo]'
             $pending.Push($root)
-            $deadline = [DateTime]::UtcNow.AddSeconds(5)
             while ($pending.Count) {
-                if ($visited -ge 5000 -or [DateTime]::UtcNow -gt $deadline) {
-                    $unknown++; $observations.Add("MANUAL: 사이트 [$name] ACL 검색 범위 또는 시간 초과"); break
+                if ($visited -ge 5000) {
+                    $unknown++; $observations.Add("MANUAL: 사이트 [$name] ACL 검색 범위 5000개 초과"); break
                 }
                 $node = $pending.Pop()
+                if (Test-CiipTemporaryPath $node.FullName) { continue }
                 $visited++
                 if (([int]$node.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
                     $unknown++; $observations.Add("MANUAL: 사이트 [$name] 재분석 지점 $($node.FullName)"); continue
@@ -130,7 +130,7 @@ try {
                     $enumerationError = $null
                     try {
                         foreach ($child in $node.EnumerateFileSystemInfos()) {
-                            $pending.Push($child)
+                            if (!(Test-CiipTemporaryPath $child.FullName)) { $pending.Push($child) }
                             $children.Add($child)
                         }
                     } catch {
@@ -146,12 +146,13 @@ try {
     }
 } catch { $unknown++; $observations.Add("MANUAL: IIS 사이트 조회 실패 ($($_.Exception.GetType().Name))") }
 
+finally { Stop-CiipWorkspace }
 $commandOutput = @(
     "- ACL 확인 객체: ${visited}개"
     "- 파일명 검토 후보: ${candidate}개"
     "- 광범위 쓰기: ${vulnerable}개"
     "- 추가 확인: ${unknown}개"
-    "- 검색 제한: 최대 5000개, 사이트당 5초"
+    "- 검색 제한: 최대 5000개"
     foreach ($observation in $observations) {
         $observation -replace '^MANUAL:', '- 추가 확인:' -replace '^VULNERABLE:', '- 광범위 쓰기:'
     }

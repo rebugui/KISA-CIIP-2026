@@ -74,9 +74,134 @@ function ConvertTo-CiipLines([string]$Text) {
     return ($Text -replace '\r?\n', [Environment]::NewLine)
 }
 
+function New-CiipPrivateDirectory([string]$Path, $Sid, [switch]$Fresh) {
+    $ErrorActionPreference = 'Stop'
+    $dir = [IO.DirectoryInfo]::new($Path)
+    $existing = $dir.Exists
+    if ($existing -and $Fresh) { throw '이미 사용 중인 임시 폴더입니다.' }
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Unix) {
+        $mode = [IO.UnixFileMode]'UserRead,UserWrite,UserExecute'
+        [void][IO.Directory]::CreateDirectory($Path, $mode)
+        $entry = Microsoft.PowerShell.Management\Get-Item -LiteralPath $Path -Force
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw '임시 폴더 연결 경로입니다.' }
+        if ($entry.User -cne [Environment]::UserName) { throw [UnauthorizedAccessException]::new() }
+        if ([IO.File]::GetUnixFileMode($Path) -ne $mode) { throw '임시 폴더 권한 확인 실패' }
+        return
+    }
+
+    # FAT 및 일부 공유 폴더는 ACL을 지원하지 않는다. 실패한 경우에도 실제 생성과
+    # 재분석 지점 검사는 생략하지 않는다. 매 실행의 하위 디렉터리는 재사용하지 않는다.
+    if (!$existing) {
+        try {
+            $security = [Security.AccessControl.DirectorySecurity]::new()
+            $security.SetOwner($Sid)
+            $security.SetAccessRuleProtection($true, $false)
+            $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                $Sid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+            # secedit의 보안 서비스가 내보내기 파일과 로그를 쓸 수 있어야 한다.
+            $systemSid = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+            if ($Sid.Value -ne $systemSid.Value) {
+                $security.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new(
+                    $systemSid, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+            }
+            if ($PSVersionTable.PSEdition -eq 'Desktop') { $dir.Create($security) }
+            else { [IO.FileSystemAclExtensions]::Create($dir, $security) }
+        } catch { $dir.Create() }
+    }
+    $attributes = [IO.File]::GetAttributes($Path)
+    if (!($attributes -band [IO.FileAttributes]::Directory) -or
+        ($attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '임시 폴더 연결 경로입니다.' }
+    if (!$existing -or !$Sid) { return }
+    try {
+        $acl = Microsoft.PowerShell.Security\Get-Acl -LiteralPath $Path -ErrorAction Stop
+        $owner = $acl.GetOwner([Security.Principal.SecurityIdentifier])
+    } catch {
+        # ACL을 확인할 수 없는 공유 폴더에서는 기존 하위 폴더를 사용하지 않는다.
+        return
+    }
+    if ($owner -and $owner.Value -ne $Sid.Value) { throw [UnauthorizedAccessException]::new() }
+}
+
+function Start-CiipWorkspace([string]$Root) {
+    $ErrorActionPreference = 'Stop'
+    $results = [IO.Path]::Combine($Root, 'results')
+    if (![IO.Directory]::Exists($results)) { New-CiipReportDirectory $results }
+    if ([IO.File]::GetAttributes($results) -band [IO.FileAttributes]::ReparsePoint) {
+        throw '결과 폴더 연결 경로는 사용할 수 없습니다.'
+    }
+    $sid = $null
+    $account = [Environment]::UserName -replace '[^A-Za-z0-9_-]', '_'
+    if ([Environment]::OSVersion.Platform -ne [PlatformID]::Unix) {
+        try {
+            $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+            if ($sid) { $account = $sid.Value }
+        } catch { $sid = $null }
+    }
+    $base = [IO.Path]::Combine($results, 'tmp')
+    try {
+        New-CiipPrivateDirectory $base $sid
+        $work = [IO.Path]::Combine($base, [guid]::NewGuid().ToString('N'))
+        New-CiipPrivateDirectory $work $sid -Fresh
+    } catch [UnauthorizedAccessException] {
+        $base = [IO.Path]::Combine($results, "tmp-$account")
+        New-CiipPrivateDirectory $base $sid
+        $work = [IO.Path]::Combine($base, [guid]::NewGuid().ToString('N'))
+        New-CiipPrivateDirectory $work $sid -Fresh
+    }
+    $script:CiipWorkspace = @{Path=$work; Base=$base; TMP=$env:TMP; TEMP=$env:TEMP; TMPDIR=$env:TMPDIR}
+    if ($ciipBatchGuard) { $ciipBatchGuard.Workspace = $script:CiipWorkspace }
+    $env:TMP = $work
+    $env:TEMP = $work
+    $env:TMPDIR = $work
+}
+
+function Stop-CiipWorkspace($work = $script:CiipWorkspace) {
+    if (!$work) { return }
+    $script:CiipWorkspace = $null
+    if ($ciipBatchGuard) { $ciipBatchGuard.Workspace = $null }
+    $env:TMP = $work.TMP
+    $env:TEMP = $work.TEMP
+    $env:TMPDIR = $work.TMPDIR
+    try {
+        if (([IO.File]::GetAttributes($work.Base) -band [IO.FileAttributes]::ReparsePoint) -or
+            ([IO.File]::GetAttributes($work.Path) -band [IO.FileAttributes]::ReparsePoint)) { return }
+        [IO.Directory]::Delete($work.Path, $true)
+        # Delete(path) removes an empty directory only.
+        [IO.Directory]::Delete($work.Base)
+    } catch {
+        # 임시 폴더 정리 실패가 보고서 저장을 막지 않도록 한다.
+    }
+}
+
+function Test-CiipTemporaryPath([string]$Path) {
+    if (!$script:CiipWorkspace -or !$Path) { return $false }
+    $results = [IO.Path]::GetDirectoryName($script:CiipWorkspace.Base)
+    $separator = [IO.Path]::DirectorySeparatorChar
+    try { $full = [IO.Path]::GetFullPath($Path).TrimEnd($separator) }
+    catch { return $false }
+    $comparison = if ($separator -eq '\') { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+    $prefix = $results + $separator
+    if (!$full.StartsWith($prefix, $comparison)) { return $false }
+    $folder = $full.Substring($prefix.Length).Split($separator)[0]
+    return $folder -eq 'tmp' -or $folder -like 'tmp-*'
+}
+
 function Start-CiipCommandLog {
     $script:CiipCommands = [Collections.Generic.List[string]]::new()
     $script:CiipOutputs = [Collections.Generic.List[string]]::new()
+    if ($script:CiipItemRoot -and [IO.Path]::GetFileName($MyInvocation.ScriptName) -match '^(W|P|WEB|D)([0-9]{2})_check\.ps1$') {
+        $prefix = if ($Matches[1] -eq 'P') { 'PC' } else { $Matches[1] }
+        $id = "$prefix-$($Matches[2])"
+        try { Start-CiipWorkspace $script:CiipItemRoot }
+        catch {
+            $script:CiipWorkspaceFailed = $true
+            Save-DualResult -ItemId $id -ItemName $id -Status '수동진단' -FinalResult 'MANUAL' `
+                -InspectionSummary '임시 폴더를 안전하게 만들 수 없습니다. results/tmp 소유자와 권한을 확인하세요.' `
+                -CommandResult "- 임시 폴더: 확인 불가 ($($_.Exception.GetType().Name))" `
+                -CommandExecuted '실행 없음: 임시 폴더 준비 실패' -ScriptDir $script:CiipItemRoot
+            exit 0
+        }
+    }
 }
 
 function Protect-CiipText([string]$Text) {
@@ -225,6 +350,21 @@ function Add-CiipCommandResult {
     $safe = Protect-CiipText $Display
     $script:CiipCommands.Add($safe)
     $script:CiipOutputs.Add('$ ' + $safe + "`n" + ($lines -join "`n"))
+}
+
+function Read-CiipIisSites($manager) {
+    try { $sites = $manager.Sites }
+    catch {
+        Add-CiipCommandResult -Display '$manager.Sites' -Errors $_
+        throw
+    }
+    if ($null -eq $sites) {
+        Add-CiipCommandResult -Display '$manager.Sites' -Value '확인 불가 (사이트 목록이 반환되지 않음)'
+        throw 'IIS 사이트 목록 조회 실패'
+    }
+    Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+    # 빈 컬렉션도 null이 되지 않게 한 객체로 반환한다.
+    return ,$sites
 }
 
 function New-CiipTextBlock {

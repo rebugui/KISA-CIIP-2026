@@ -145,9 +145,9 @@ diagnose() {
     # csh 계열 로그인 계정은 TMOUT이 아니라 autologout(분)을 사용한다.
     if [ "$diagnosis_result" = GOOD ]; then
         local csh_users="" csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
-        if [ -r /etc/passwd ]; then
-            csh_users=$(command_exec awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
-        else
+        if [ ! -r /etc/passwd ] ||
+           ! csh_users=$(command_exec awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null); then
+            csh_users=""
             csh_unknown=true
         fi
         if [ -n "$csh_users" ]; then
@@ -177,10 +177,15 @@ diagnose() {
             [ -n "${csh_values// /}" ] || csh_problem="autologout 미설정"
             command_result+="${newline}- csh 계정: ${csh_users% }"
             local values="${csh_values//$'\n'/ }"
-            command_result+="${newline}- autologout (분): ${values:-설정 없음}"
+            if [[ "$csh_unknown" == true ]]; then
+                values="확인 불가 (설정 조회 또는 해석 실패)"
+            elif [[ -z "${values// /}" ]]; then
+                values="설정 없음"
+            fi
+            command_result+="${newline}- autologout (분): ${values# }"
         fi
         if [ "$csh_unknown" = true ]; then
-            command_result+="${newline}- csh 계정 또는 자동 종료 설정: 확인 불가"
+            [[ -n "$csh_users" ]] || command_result+="${newline}- csh 계정: 확인 불가 (/etc/passwd 조회 실패)"
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="csh 사용 계정 또는 autologout 설정을 확인하지 못함"
