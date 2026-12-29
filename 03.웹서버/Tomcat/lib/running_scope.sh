@@ -1,0 +1,353 @@
+#!/bin/bash
+# Tomcat JVM arguments are data only. Never source or execute installation files.
+tc_note() { tc_details+="${tc_details:+$'\n'}- $*"; }
+tc_unknown() { tc_partial=1; tc_note "$*: 확인 불가"; }
+
+tc_select_base() {
+    local rows row base="" logging="" count=0 uid owner="" process_uid=""
+    local -a web_source=(ps -e -ww -o uid= -o args=)
+    tc_details="" tc_partial=0 tc_running=0 tc_ambiguous=0 tc_logging=""
+    if ! rows=$(ciip_web_filter awk '
+        NF { seen=1 }
+        {
+            start=($1 ~ /^[0-9]+$/ ? 2 : 1)
+                if ($start !~ /(^|\/)java$/) next
+            b=l=""; found=bad=0
+            for(i=start+1;i<=NF;i++) {
+                if ($i=="org.apache.catalina.startup.Bootstrap") {
+                    if ($(i+1)!="stop") found=1
+                    continue
+                }
+                if ($i=="-config") bad=1
+                if ($i ~ /^-Dcatalina.base=/) {
+                    if (b!="") bad=1
+                    b=substr($i,index($i,"=")+1)
+                    if (i<NF && $(i+1) !~ /^-/ && $(i+1)!="org.apache.catalina.startup.Bootstrap") bad=1
+                }
+                if ($i ~ /^-Djava.util.logging.config.file=/) l=substr($i,index($i,"=")+1)
+            }
+                if(found) print (start==2 ? $1 : "?") "\t" (bad || b=="" ? "?" : b) "\tv" l
+        }
+        END { if(!seen) exit 1 }' 2>/dev/null); then
+        tc_ambiguous=1
+        tc_unknown 'Tomcat 프로세스 조회'
+    elif [[ -z "$rows" ]]; then
+        tc_note 'Tomcat: 실행 중이 아님'
+    else
+        tc_running=1
+        while IFS=$'\t' read -r uid row logging; do
+            count=$((count+1))
+            tc_note "실행 중인 catalina.base: $row (UID $uid)"
+            process_uid=$uid
+            tc_logging=${logging#v}
+            base=$row
+        done <<< "$rows"
+        if (( count == 1 )) && [[ "$base" == /* && "$base" != / && "$base" != *[[:cntrl:]]* ]]; then
+            if [[ "$process_uid" != 0 && "$process_uid" != "$EUID" ]]; then
+                web_source=(ls -Lnd "$base")
+                owner=$(ciip_web_filter awk 'NR==1 && $1~/^d/ && $3~/^[0-9]+$/ {print $3}' 2>/dev/null) || owner=""
+                if [[ "$process_uid" == '?' || ( "$owner" != 0 && "$owner" != "$process_uid" ) ]]; then
+                    tc_ambiguous=1
+                    tc_unknown "프로세스 UID $process_uid 및 경로 소유자 ${owner:-미확인} 일치 여부"
+                fi
+            fi
+            if (( ! tc_ambiguous )); then CATALINA_BASE=${base%/}; fi
+        else
+            tc_ambiguous=1
+            tc_unknown "인스턴스 범위 ($count개)"
+        fi
+    fi
+    tc_base=${CATALINA_BASE:-${CATALINA_HOME:-}}
+    tc_base=${tc_base%/}
+    if (( tc_ambiguous )); then tc_base=""; fi
+    if [[ "$tc_base" != /* || "$tc_base" == *[[:cntrl:]]* ]]; then
+        tc_base=""
+        tc_unknown '설정 기준 경로'
+    else
+        tc_note "설정 기준 경로: $tc_base"
+    fi
+}
+
+tc_read_server() {
+    tc_inventory=""
+    [[ -n "$tc_base" ]] || return 1
+    tc_server=$tc_base/conf/server.xml
+    if ! tc_inventory=$(tomcat_facts inventory "$tc_server") ||
+       [[ "${tc_inventory%%$'\n'*}" != ROOT$'\t'Server$'\t' ]]; then
+        tc_unknown "$tc_server"
+        tc_inventory=""
+        return 1
+    fi
+}
+
+tc_app() {
+    local dir=$1 host=$2 defaults=$3 entry
+    if [[ ! -d "$dir" || -L "$dir" || ! -r "$dir" || ! -x "$dir" || "$dir" == *[[:cntrl:]]* ]]; then
+        tc_unknown "배포 경로 $dir"
+        return
+    fi
+    tc_note "Host $host 애플리케이션: $dir"
+    tc_apps+=("$dir")
+    tc_defaults+=("$defaults")
+    case "${dir##*/}" in manager|host-manager|manager##*|host-manager##*) tc_manager=1 ;; esac
+    for entry in "$dir/META-INF" "$dir/WEB-INF" "$dir/WEB-INF/lib" "$dir/WEB-INF/classes"; do
+        if [[ -L "$entry" || ( -e "$entry" && ( ! -d "$entry" || ! -r "$entry" || ! -x "$entry" ) ) ]]; then
+            tc_unknown "$entry"
+        fi
+    done
+    for entry in "$dir"/WEB-INF/{lib,classes}/*; do
+        [[ -e "$entry" || -L "$entry" ]] || continue
+        tc_dynamic=1; break
+    done
+    entry=$dir/META-INF/context.xml
+    if [[ -e "$entry" || -L "$entry" ]]; then tc_contexts+=("$entry"); fi
+}
+
+tc_inventory_apps() {
+    local tag line engine host app xml limited directory entry file nested name external
+    local seen=0
+    tc_apps=() tc_contexts=() tc_defaults=() tc_manager=0 tc_dynamic=0 tc_default_root=0
+    tc_read_server || return 0
+    tc_contexts=("$tc_server" "$tc_base/conf/context.xml")
+    while IFS=$'\t' read -r tag line engine host app xml limited; do
+        case "$tag" in
+            REALM) tc_note "$tc_server:$line Realm: ${engine#v} resourceName=${host#v}"; continue ;;
+            DEPLOYMENT)
+                tc_unknown "$tc_server:$line 별도 Context 적용 범위"
+                tc_manager=1
+                continue ;;
+            BASE) seen=1 ;;
+            *) continue ;;
+        esac
+        engine=${engine#v}; host=${host#v}; app=${app#v}; xml=${xml#v}
+        app=${app:-webapps}
+        tc_note "$tc_server:$line Host $host appBase=$app"
+        if [[ ! "$engine" =~ ^[[:alnum:]_-]+$ || ! "$host" =~ ^[[:alnum:]_-][[:alnum:]._-]*$ ||
+              "$app$xml" == *'$'* || "$limited" != false ]]; then
+            tc_unknown "Host $host 배포 설정"
+            continue
+        fi
+        [[ "$app" == /* ]] || app=$tc_base/$app
+        directory=${xml:-conf/$engine/$host}
+        [[ "$directory" == /* ]] || directory=$tc_base/$directory
+        external=0
+        if [[ -d "$directory" && -r "$directory" && -x "$directory" && ! -L "$directory" ]]; then
+            tomcat_record_entries "$directory"
+            if [[ -e "$directory/context.xml.default" ]]; then tc_contexts+=("$directory/context.xml.default"); fi
+            for file in "$directory"/*.xml "$directory"/.*.xml; do
+                [[ -e "$file" || -L "$file" ]] || continue
+                tc_contexts+=("$file")
+                name=${file##*/}; name=${name%.xml}
+                case "$name" in manager|host-manager) tc_manager=1 ;; ROOT) external=1 ;; esac
+                if nested=$(tomcat_facts host-context "$file") && [[ "$nested" == *$'\nDEPLOY\tv'* ]]; then
+                    entry=${nested#*$'\nDEPLOY\tv'}
+                    if [[ "$entry" == *'$'* || -z "$entry" ]]; then tc_unknown "$file"; continue; fi
+                    [[ "$entry" == /* ]] || entry=$app/$entry
+                    tc_app "$entry" "$host" "$directory"
+                elif [[ ! -d "$app/$name" || "${nested%%$'\n'*}" != ROOT$'\t'Context$'\t' ]]; then
+                    tc_unknown "$file"
+                fi
+            done
+        elif [[ -n "$xml" || -e "$directory" || -L "$directory" ||
+                ( -d "${directory%/*}" && ! -x "${directory%/*}" ) || ! -x "$tc_base/conf" ]]; then
+            tc_unknown "$directory"
+            external=1
+        fi
+        if [[ ! -d "$app" || ! -x "$app" || ! -r "$app" || -L "$app" ]]; then
+            tc_unknown "$app"; continue
+        fi
+        tomcat_record_entries "$app"
+        for entry in "$app"/* "$app"/.[!.]* "$app"/..?*; do
+            [[ -e "$entry" || -L "$entry" ]] || continue
+            case "$entry" in
+                *.[Ww][Aa][Rr]) tc_unknown "WAR $entry"; continue ;;
+                */ROOT) if (( external )); then continue; fi
+                    if [[ "$app" -ef "$tc_base/webapps" && -d "$entry" && ! -L "$entry" &&
+                          "$tc_inventory" != *$'\nDEPLOYMENT'* ]]; then tc_default_root=1; fi ;;
+            esac
+            [[ -d "$entry" || -L "$entry" ]] || continue
+            tc_app "$entry" "$host" "$directory"
+        done
+    done <<< "$tc_inventory"
+    if (( ! seen )); then tc_unknown 'Host 목록'; fi
+}
+
+# Keep each application's mappings separate. Later local declarations override
+# defaults with the same servlet name or URL, never another application's.
+tc_effective_web() {
+    local mode=$1 index dir file facts records="" common="" block response unknown_count
+    local -a files
+    tc_inventory_apps
+    tc_enabled=0 tc_checked=0 tc_secure_apps=0 tc_constraints=0
+    if (( tc_dynamic )); then tc_unknown '동적 매핑 및 WEB-INF 라이브러리'; fi
+    if [[ -z "$tc_base" ]]; then return 0; fi
+    for file in "${tc_contexts[@]}"; do
+        [[ "$file" != "$tc_server" ]] || continue
+        if ! facts=$(tomcat_facts inventory "$file") || [[ "$facts" != ROOT$'\t'Context$'\t'* || "$facts" == *$'\ttrue' ]]; then
+            tc_unknown "$file 적용 범위"
+        fi
+    done
+    file=$tc_base/conf/web.xml
+    if facts=$(tomcat_facts effective-web "$file") && [[ "$facts" == ROOT$'\t'web-app$'\t'* ]]; then
+        common="SOURCE"$'\t'"$file"$'\n'"$facts"$'\n'
+        tc_checked=1
+    else tc_unknown "$file"; fi
+    if [[ -z "${tc_apps[0]:-}" ]]; then tc_unknown '배포된 앱의 적용 범위'; return 0; fi
+    for index in "${!tc_apps[@]}"; do
+        dir=${tc_apps[index]}
+        block=$common
+        files=("${tc_defaults[index]}/web.xml.default" "$dir/WEB-INF/web.xml" "$dir/WEB-INF/tomcat-web.xml")
+        for file in "${files[@]}"; do
+            if [[ ! -e "$file" && ! -L "$file" ]]; then
+                if [[ "$file" == "$dir/WEB-INF/web.xml" ]]; then
+                    tc_unknown "$file"; block=""; break
+                fi
+                continue
+            fi
+            if ! facts=$(tomcat_facts effective-web "$file") || [[ "$facts" != ROOT$'\t'web-app$'\t'* ]]; then
+                tc_unknown "$file"; block=""; break
+            fi
+            tc_checked=$((tc_checked+1))
+            block+="SOURCE"$'\t'"$file"$'\n'"$facts"$'\n'
+        done
+        [[ -n "$block" ]] || continue
+        records+="APP"$'\t'"$dir"$'\n'"$block"
+    done
+    if ! response=$(LC_ALL=C awk -F '\t' '
+        $1=="APP" { app=$2; next }
+        $1=="SOURCE" { file=$2; next }
+        $1=="DEF" {
+            key=app SUBSEP $3 SUBSEP $4
+            if ($5!="") cls[key]=$5
+            source[key]=file ":" $2
+        }
+        $1=="LISTING" {
+            key=app SUBSEP $3 SUBSEP $4
+            setting[key]=tolower($5); place[key]=file ":" $2
+        }
+        $1=="USE" {
+            key=app SUBSEP $3 SUBSEP $4
+            url=app SUBSEP $3 SUBSEP $5
+            if ($3=="filter") url=url SUBSEP $4
+            targets[url]=key; mapping[url]=file ":" $2
+        }
+        $1=="TRANSPORT" && mode=="transport" {
+            rules++
+            if ($3=="/*" && $4=="CONFIDENTIAL" && $5=="false") secure[app]=1
+            else other[app]=1
+            print "- " file ":" $2 " " app " url-pattern=" $3 " transport-guarantee=" $4
+        }
+        END {
+            for (url in targets) {
+                key=targets[url]; split(key,a,SUBSEP); split(url,b,SUBSEP)
+                type=cls[key]; dav=(type=="org.apache.catalina.servlets.WebdavServlet")
+                if (mode=="listings" && (dav || type=="org.apache.catalina.servlets.DefaultServlet")) {
+                    val=setting[key]
+                    if (val=="true") active++
+                    else if ((key in setting) && val!="false") unknown++
+                    print "- " (key in place?place[key]:source[key]) " " a[1] " " a[3] " listings=" (key in setting?val:"기본값 false") " 매핑 " mapping[url] " " b[3]
+                } else if ((mode=="dav" && dav) || (mode=="ssi" && type=="org.apache.catalina.ssi." (a[2]=="filter"?"SSIFilter":"SSIServlet"))) {
+                    active++
+                    print "- " source[key] " " a[1] " " a[3] " " type " 매핑 " mapping[url] " " b[3]
+                }
+                if (type=="" && mode!="transport") unknown++
+            }
+            for (app in secure) if (!other[app]) full++
+            print active+0,unknown+0,full+0,rules+0
+        }' mode="$mode" <<< "$records"); then
+        tc_unknown '배포 서술자 해석'; return
+    fi
+    read -r tc_enabled unknown_count tc_secure_apps tc_constraints <<< "${response##*$'\n'}"
+    if (( unknown_count )); then tc_unknown '서블릿 등록 또는 매핑'; fi
+    if [[ "$response" == *$'\n'* ]]; then tc_details+=$'\n'"${response%$'\n'*}"; fi
+}
+
+tc_mapping_result() {
+    local mode=$1 label=$2
+    tc_select_base
+    tc_effective_web "$mode"
+    result=MANUAL status=수동진단
+    summary="$label 설정의 적용 범위를 확인하세요."
+    if (( tc_enabled )); then
+        result=VULNERABLE status=취약
+        summary="$label 설정이 활성화된 매핑을 확인했습니다."
+    elif (( ! tc_partial && tc_checked )); then
+        result=GOOD status=양호
+        summary="전체 배포 서술자에 활성 $label 매핑이 없습니다."
+    elif (( ! tc_checked )) && [[ "$mode" == dav ]]; then
+        summary="WebDAV 매핑 정보를 자동 수집하지 못했습니다. $summary"
+    fi
+    evidence=$tc_details
+    if (( tc_checked )); then
+        evidence+=$'\n'"- 확인한 배포 서술자: ${tc_checked}개"
+        evidence+=$'\n'"- $label 활성: ${tc_enabled}건"
+    fi
+}
+
+tc_transport() {
+    local check=$1 facts tag line service address port ssl redirect proxy cert
+    local tls=0 plain=0 front=0 loopback=1 ports=" " redirects="" missing=0
+    tc_select_base
+    result=MANUAL status=수동진단
+    summary="실제 HTTP 및 TLS 연결 경로와 앞단 서버의 역할을 확인하세요."
+    if [[ -z "$tc_base" ]] || ! facts=$(tomcat_facts connectors "$tc_base/conf/server.xml") ||
+       [[ "$facts" != ROOT$'\t'Server$'\t'* ]]; then
+        tc_unknown 'server.xml Connector'
+        summary="server.xml의 Connector 설정을 자동 수집하지 못했습니다. $summary"
+        evidence=$tc_details
+        return
+    fi
+    while IFS=$'\t' read -r tag line service address port ssl redirect proxy cert; do
+        case "$tag" in
+            FRONT)
+                if [[ "$line" == true ]]; then front=1; fi
+                if [[ "$service" != 1 ]]; then tc_unknown '여러 Service 간 연결 관계'; fi
+                continue ;;
+            HTTP) ;;
+            *) continue ;;
+        esac
+        service=${service#v}; address=${address#v}; port=${port#v}
+        ssl=${ssl#v}; redirect=${redirect#v}
+        tc_note "$tc_base/conf/server.xml:$line Service $service Connector ${address:-*}:${port:-미지정} SSLEnabled=${ssl:-false} redirectPort=${redirect:-미지정} 인증서 설정=$cert"
+        if [[ "$proxy" == true ]]; then front=1; fi
+        case "$address" in 127.*|::1|'[::1]') ;; *) loopback=0 ;; esac
+        if [[ ! "$port" =~ ^[0-9]{1,5}$ || "$address" == *'$'* ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
+            tc_unknown 'Connector 주소 또는 포트'; continue
+        fi
+        case "$ssl" in
+            [Tt][Rr][Uu][Ee])
+                tls=$((tls+1))
+                ports+="$port "
+                if [[ "$cert" != true ]]; then tc_unknown "포트 $port 인증서"; fi ;;
+            ''|[Ff][Aa][Ll][Ss][Ee])
+                plain=$((plain+1))
+                if [[ "$redirect" =~ ^[0-9]{1,5}$ ]]; then redirects+=" $redirect"; else missing=1; fi ;;
+            *) tc_unknown 'SSLEnabled 적용값' ;;
+        esac
+    done <<< "$facts"
+    if (( loopback && plain+tls )); then front=1; fi
+    if (( front )); then tc_note '앞단 TLS 처리 가능성: 있음'; fi
+    if (( plain && ! front )) && [[ "$check" == redirect || "$tls" != 0 ]]; then
+        tc_effective_web transport
+        for redirect in $redirects; do
+            if [[ "$ports" != *" $redirect "* ]]; then missing=1; fi
+        done
+        if (( ! tc_partial && ! missing && tc_secure_apps )) && (( tc_secure_apps == ${#tc_apps[@]} )); then
+            result=GOOD status=양호
+            summary="모든 앱의 전체 경로에 CONFIDENTIAL 제약이 있으며 redirectPort가 TLS Connector와 일치합니다."
+        elif (( ! tc_partial && ! tc_constraints )); then
+            result=VULNERABLE status=취약
+            summary="HTTP Connector가 있으나 앱의 HTTPS 전환 제약이 없습니다."
+        fi
+    elif [[ "$check" == tls ]] && (( ! tc_partial )); then
+        if (( tls && ! plain )); then
+            result=GOOD status=양호
+            summary="모든 HTTP Connector에 TLS 및 인증서 설정이 있습니다."
+        elif (( plain && ! tls && ! front )); then
+            result=VULNERABLE status=취약
+            summary="일반 HTTP Connector만 있고 TLS 처리 설정이 없습니다."
+        fi
+    fi
+    tc_note '확인 범위: Connector 및 배포 설정, 실제 응답 미확인'
+    evidence=$tc_details
+}

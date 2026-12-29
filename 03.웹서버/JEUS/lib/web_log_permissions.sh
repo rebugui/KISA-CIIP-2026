@@ -114,7 +114,7 @@ diagnose_web_log_permissions() {
     local files=0 directories=0 unsafe=0 parent_unsafe=0 incomplete=0
     local group_write_unknown=0 members gid
     if [[ -z "${CIIP_COMMAND_LOG:-}" ]] && declare -F command_log_start >/dev/null; then command_log_start; fi
-    local parent_paths=""
+    local parent_paths="" unsafe_paths="" unread_paths=""
     case "$variable" in
         CIIP_JEUS_LOG_DIR|CIIP_WEBTOB_LOG_DIR)
             directory_mask=05027
@@ -171,6 +171,7 @@ diagnose_web_log_permissions() {
             fi
             if ! mode="$(read_web_log_mode "$entry")"; then
                 metadata_errors=$((metadata_errors+1))
+                unread_paths+=$'\n'"  - ${entry//[[:cntrl:]]/?}"
                 continue
             fi
             # WebtoB 파일의 초과가 그룹 쓰기뿐이면 그룹에 다른 구성원이 없을 때만 허용한다.
@@ -184,7 +185,10 @@ diagnose_web_log_permissions() {
                     2) disallowed=0; group_write_unknown=$((group_write_unknown+1)) ;;
                 esac
             fi
-            if (( (8#$mode & disallowed) != 0 )); then unsafe=$((unsafe+1)); fi
+            if (( (8#$mode & disallowed) != 0 )); then
+                unsafe=$((unsafe+1))
+                unsafe_paths+=$'\n'"  - ${entry//[[:cntrl:]]/?} (권한 $mode)"
+            fi
             web_log_owner_is_approved "$entry" || owner_unknown=$((owner_unknown+1))
             if (( (8#$mode & 0070) != 0 )) && ! web_log_group_is_approved "$entry"; then
                 group_unknown=$((group_unknown+1))
@@ -195,6 +199,9 @@ diagnose_web_log_permissions() {
             incomplete=1
         fi
     done
+
+    # An item can pass what it read from the configuration.
+    if [[ -n "${web_log_config_incomplete:-}" ]]; then incomplete=1; fi
 
     # Items define this existence check for log targets outside the reviewed directories.
     if (( scanned && ! unsafe )) && declare -F web_log_other_targets >/dev/null &&
@@ -213,6 +220,9 @@ diagnose_web_log_permissions() {
     if (( incomplete )); then evidence+=$'\n- 경로 전체 확인: 확인 불가'
     else evidence+=$'\n- 경로 전체 확인: 완료'; fi
     (( ! group_write_unknown )) || evidence+=$'\n'"- 그룹 쓰기 파일의 그룹 구성원 확인 불가: ${group_write_unknown}건"
+    [[ -z "$unsafe_paths" ]] || evidence+=$'\n'"- 권고 권한을 초과한 경로:${unsafe_paths}"
+    [[ -z "$unread_paths" ]] || evidence+=$'\n'"- 권한을 읽지 못한 경로:${unread_paths}"
+    [[ -z "${web_log_config_evidence:-}" ]] || evidence+=$'\n'"$web_log_config_evidence"
     [[ -z "$parent_paths" ]] || evidence+=$'\n'"- 해당 상위 경로:${parent_paths}"
     if (( scanned )); then
         if [[ -n "$pid_file" ]] && (( ! files )); then

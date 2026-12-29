@@ -1,182 +1,332 @@
-# Tokenize nginx -T output, including quoted and multi-line statements.
+# nginx -T prints each file once. Keep statements in file order, then expand
+# include at its point of use before resolving inherited configuration.
 function fail() { failed=1; exit 1 }
 function add_word() {
     if (in_word) words[++n]=word
     in_word=0; word=""
 }
-# Server names or log targets, for existence checks outside the inspected scope.
-function listing(boundary,    name,i,tls) {
-    name=words[1]
-    if (boundary=="}") {
-        if (n || depth<=0) fail()
-        if (depth==host_depth) {
-            # Unnamed, "_" and "localhost" servers are separate targets too.
-            if (scope=="hosts" || !listens || plain) {
-                # Each unnamed HTTP server is its own target; "hosts" merges an HTTP and TLS pair.
-                if (host=="" || host=="_") host=(scope=="plain_hosts" ? "_" (++unnamed) : "_")
-                found[host]=1
-            }
-            host_depth=0
-        }
-        delete block[depth--]
-    } else if (boundary=="{") {
-        block[++depth]=name
-        if (name=="server" && (depth==1 || (depth==2 && block[1]=="http"))) {
-            host_depth=depth; host=""; listens=plain=0
-        }
-    } else if (scope=="logs") {
-        if ((name=="access_log" || name=="error_log") && block[1]!="stream" && block[1]!="mail") found[words[2]]=1
-    } else if (host_depth && depth==host_depth) {
-        if (name=="server_name" && host=="") host=tolower(words[2])
-        if (name=="listen") {
-            listens=1; tls=0
-            for (i=3;i<=n;i++) if (words[i] ~ /^(ssl|quic)$/) tls=1
-            if (!tls) plain=1
-        }
-    }
-}
-function statement(boundary,    name,value,i,key,active) {
+function statement(boundary,    i,k) {
     add_word()
-    name=words[1]; value=tolower(words[2])
-    if (scope=="hosts" || scope=="plain_hosts" || scope=="logs") {
-        listing(boundary)
-        for (i=1;i<=n;i++) delete words[i]
-        n=0
-        return
-    }
-    if (scope=="document_paths" || scope=="document_roots") {
-        if (boundary==";" && name=="root" && block[1]!="http" && block[1]!="server") top_root=1
-        # A root outside any block can be inherited through an http-level include.
-        if (boundary==";" && name=="root" && !depth) bare_root=1
-        if (boundary==";" && name=="include") {
-            if (block[depth]=="http") http_include=1
-            server_include=1
-        }
-        # A server-level return or a "location /" handler leaves no path to the default root.
-        if (boundary=="{" && name=="location" && n==2 && words[2]=="/" && block[depth]=="server") slash=depth+1
-        if (boundary=="}" && slash && depth==slash) slash=0
-        if (boundary==";" && ((name=="return" && block[depth]=="server") ||
-            (slash && depth==slash && name ~ /^(return|root|alias|proxy_pass|fastcgi_pass|scgi_pass|uwsgi_pass|grpc_pass)$/))) server_closed=1
-        # Only a root directly in the server covers "/"; "implicit html" handles the other case.
-        if (boundary==";" && name=="root" && block[depth]=="server") own_root=1
-        if (boundary=="}" && block[depth]=="server" && block[1]!="stream" && block[1]!="mail" &&
-            !own_root && !server_closed && !(server_files && !server_root)) bare_server=1
-        if (boundary=="{" && name=="server") { server_root=server_files=server_include=server_closed=own_root=0 }
-        else if (boundary=="}" && block[depth]=="server" && server_files && !server_root) {
-            if (server_include) included_implicit=1; else plain_implicit=1
-        }
-        else if (boundary==";" && name=="root") { if (block[depth]=="http") http_root=1; else server_root=1 }
-        else if (boundary==";" && (name=="index" || name=="try_files") && block[depth]!="http") server_files=1
-    }
-    if (boundary=="}") {
-        if (n || depth<=0) fail()
-        if (scope=="autoindex" && depth==2 && block[1]=="http" && block[2]=="server") {
-            listing_servers[listing_local]++
-            listing_local=""
-        }
-        if (depth==2 && block[1]=="http" && block[2]=="server") {
-            servers++
-            if (server_off) servers_off++
-        }
-        if (scope=="http_tls" && tls_server_depth && depth==tls_server_depth) {
-            tls_servers++
-            # A plain server that only redirects every request to HTTPS serves no content.
-            if (!server_tls && !((server_redirect || root_redirect) && !other_content)) servers_without_tls++
-            tls_server_depth=0
-        }
-        delete block[depth--]
-    } else if (boundary=="{") {
-        if (!n) fail()
-        block[++depth]=name
-        if (depth==1 && name=="http") http=1
-        # nginx -T prints included server blocks as separate top-level files.
-        if (name=="server" && depth==2 && block[1]=="http") direct_http_server=1
-        if (name=="server" && depth==1) included_server=1
-        if (name=="server" && depth==2 && block[1]=="http") server_off=0
-        if (scope=="http_tls" && name=="server" && (depth==1 || (depth==2 && block[1]=="http"))) {
-            tls_server_depth=depth
-            server_tls=0; server_redirect=0; root_redirect=0; other_content=0
-        } else if (tls_server_depth && !(n==2 && name=="location" && words[2]=="/" && depth==tls_server_depth+1)) other_content=1
-        if (name=="stream" || name=="mail") ambiguous=1
-    } else {
-        if (!n) fail()
-        if (name=="include") {
-            has_include=1
-            if (block[1]=="stream" || block[1]=="mail") stream_include=1
-        }
-        # Inline stream/mail directives do not configure the HTTP service.
-        if (scope!="http_tls" && (block[1]=="stream" || block[1]=="mail")) {
-            for (i=1;i<=n;i++) delete words[i]
-            n=0
-            return
-        }
-        if (tls_server_depth) {
-            if (name=="return" && n==3 && words[2] ~ /^30[1278]$/ && words[3] ~ /^https:\/\//) {
-                if (depth==tls_server_depth) server_redirect=1; else root_redirect=1
-            } else if (name !~ /^(listen|server_name|access_log|error_log|server_tokens)$/) other_content=1
-        }
-        if (scope=="autoindex" && name=="include") listing_include=1
-        if (scope=="disable_symlinks" && name=="alias") alias_seen=1
-        if (name ~ /^(fastcgi_pass|scgi_pass|uwsgi_pass|cgi_pass|proxy_pass|grpc_pass)$/) backends++
-        if (scope=="document_paths" || scope=="document_roots") {
-            if (name=="root" || (scope=="document_paths" && name=="alias")) {
-                if (n!=2 || words[2] ~ /[[:cntrl:]]/) fail()
-                key=(scope=="document_paths" ? name "\t" : "") words[2]
-                paths[key]=1
-            }
-        } else if (scope=="http_tls") {
-            active=(name=="ssl" && n==2 && value=="on")
-            if (name=="listen") for (i=3;i<=n;i++) if (words[i] ~ /^(ssl|quic)$/) active=1
-            if (active) {
-                enabled++
-                if (tls_server_depth && depth==tls_server_depth) server_tls=1
-                else ambiguous=1
-            }
-            if (name=="ssl_reject_handshake" && value=="on") ambiguous=1
-        } else if (scope=="auth_basic") {
-            if (name=="auth_basic") { if (n==2 && words[2]=="off") disabled++; else enabled++ }
-            if (name=="auth_basic_user_file") partial++
-        } else if (name==scope || (scope=="proxy_pass" && name=="grpc_pass") || (scope=="cgi_gateway" && name ~ /^(fastcgi_pass|scgi_pass|uwsgi_pass|cgi_pass)$/)) {
-            if (scope=="disable_symlinks") {
-                if ((n==2 && words[2]=="off") || words[2]=="if_not_owner") enabled++
-                else if (n==2 && words[2]=="on") { disabled++; if (depth==1 && block[1]=="http") global_on=1 }
-                else partial++
-            } else if (scope=="client_max_body_size") {
-                if (n!=2 || value !~ /^[0-9]+[kmg]?$/) fail()
-                if (value ~ /^0+[kmg]?$/) disabled++; else enabled++
-            } else if (scope=="proxy_pass" || scope=="alias" || scope=="cgi_gateway") {
-                if (n!=2) fail()
-                enabled++
-            } else if (scope=="autoindex") {
-                if (n!=2 || value !~ /^(on|off)$/) fail()
-                if (value=="on") enabled++; else disabled++
-                if (depth==1 && block[1]=="http") listing_global=value
-                else if (depth==2 && block[1]=="http" && block[2]=="server") listing_local=value
-                else listing_other=1
-            } else if (n==2 && value=="off") {
-                disabled++
-                if (depth==2 && block[1]=="http" && block[2]=="server") server_off=1
-            }
-            else if (scope=="dav_methods") {
-                if (n<2) fail()
-                for (i=2;i<=n;i++) if (tolower(words[i]) !~ /^(put|delete|mkcol|copy|move)$/) fail()
-                enabled++
-                if (depth==1 && block[1]=="http") global_enabled++
-            } else if (n==2 && value=="on") {
-                enabled++
-                if (depth==1 && block[1]=="http") global_enabled++
-            }
-            else fail()
-        }
+    if ((boundary=="}") != (n==0)) fail()
+    k=file SUBSEP (++count[file])
+    op[k]=boundary; at[k]=file ":" start
+    name[k]=words[1]; first[k]=words[2]
+    for (i=2;i<=n;i++) {
+        val[k]=val[k] (i==2?"":" ") words[i]
+        if (i>2) args[k]=args[k] (i==3?"":" ") words[i]
     }
     for (i=1;i<=n;i++) delete words[i]
-    n=0
+    n=start=0
 }
-NR==1 && $0 !~ /^# configuration file / { fail() }
+function pattern(path,    i,c,re) {
+    re="^"
+    for (i=1;i<=length(path);i++) {
+        c=substr(path,i,1)
+        if (c=="*") re=re "[^/]*"
+        else if (c=="?") re=re "[^/]"
+        else if (c=="[") fail()
+        else re=re (index(".^$+(){}|\\",c)?"\\":"") c
+    }
+    return re "$"
+}
+function expand(f,    i,k,path,j,re,d,match_key) {
+    if (busy[f] || !(f in known)) fail()
+    busy[f]=seen[f]=1; d=depth
+    for (i=1;i<=count[f];i++) {
+        k=f SUBSEP i
+        if (name[k]=="include") {
+            path=val[k]
+            if (path !~ /^\//) path=base path
+            gsub(/\/\.\//,"/",path)
+            if (path in known) expand(path)
+            else if (path ~ /[*?]/) {
+                re=pattern(path)
+                for (j=1;j<=files;j++) if (list[j] ~ re) expand(list[j])
+            } else fail()
+        } else if (op[k]=="{") {
+            stack[++depth]=++nodes
+            parent[nodes]=stack[depth-1]+0
+            block[nodes]=name[k]; origin[nodes]=k
+            # First matching regex wins in each parent's ordered location list.
+            # Keep walking shadowed includes for dump coverage, but ignore their
+            # entire subtree when computing request handlers and inherited values.
+            if (shadow[parent[nodes]]) shadow[nodes]=1
+            else if (name[k]=="location" && first[k] ~ /^~/) {
+                re=first[k] ~ /^~\*/ ? "~*" : "~"
+                match_key=parent[nodes] SUBSEP re SUBSEP (first[k]==re ? args[k] : substr(first[k],length(re)+1))
+                if (match_key in regex_seen) shadow[nodes]=1
+                regex_seen[match_key]=1
+            }
+            if (shadow[nodes]) continue
+            if (name[k]=="http" && depth==1) http=nodes
+            if (name[k]=="server" && http && parent[nodes]==http) {
+                server[nodes]=nodes; servers++
+            } else server[nodes]=server[parent[nodes]]+0
+            if (name[k]=="location" && val[k] ~ /^(\^~ )?\/$/) covered[parent[nodes]]=1
+            if (name[k]=="if") {
+                conditional[server[nodes]]=1
+                if (tolower(val[k]) ~ /x[-_]forwarded[-_](proto|ssl|scheme)|front[-_]end[-_]https/) frontend=1
+            }
+            if (name[k] ~ /^(stream|mail)$/) other=1
+        } else if (op[k]=="}") {
+            if (depth<=d) fail()
+            depth--
+        } else {
+            j=stack[depth]+0
+            if (shadow[j]) continue
+            field[j,name[k]]=k
+            entry[j,++size[j]]=k
+            if (name[k]=="alias" || name[k]=="root") field[j,"path"]=k
+            if (name[k] ~ /^(proxy|fastcgi|grpc|scgi|uwsgi|cgi)_pass$/) gateway[j]=1
+            if (name[k]=="listen") {
+                if (args[k] ~ /(^| )(ssl|quic)( |$)/) tls[j]=1
+                else plain[j]=1
+            }
+            if (name[k]=="rewrite" || (name[k]=="return" && (first[k] ~ /^30[1278]$/ || first[k] ~ /^https?:/))) redirects[server[j]]++
+            if (name[k] ~ /^(more_set_headers|more_clear_headers|add_header_inherit|header_filter_by_lua.*)$/) header_extra=1
+            if (name[k]=="ssl_reject_handshake" && first[k]=="on") tls_unknown=1
+            if (tolower(val[k]) ~ /x[-_]forwarded[-_](proto|ssl|scheme)|front[-_]end[-_]https/ ||
+                name[k]=="real_ip_header" || (name[k]=="listen" && args[k] ~ /(^| )proxy_protocol( |$)/)) {
+                hint[k]=1
+                if (server[j] || j==http) frontend=1
+            }
+        }
+    }
+    if (depth!=d) fail()
+    busy[f]=0
+}
+function source_of(b,key) {
+    while (b && !field[b,key]) b=parent[b]
+    return b
+}
+function effective(b,key) { return field[source_of(b,key),key] }
+function clean(v) {
+    gsub(/[[:cntrl:]]/," ",v)
+    sub(/[?#].*$/,"",v)
+    sub(/\/\/[^/]*@/,"//",v)
+    if (tolower(v) ~ /(token|secret|password|api_key)=/) return "(생략)"
+    return v
+}
+function describe(b,    s,v) {
+    s=server[b]; v=val[field[s,"server_name"]]
+    return "server " (v==""?"(이름 미지정)":clean(v)) " [" at[origin[s]] "]" route[b]
+}
+function detail(b,k,key,v) {
+    print "- " describe(b) " / " (k?at[k]:at[origin[b]] " 기본값") " " key " " clean(v)
+}
+function record(kind,v) {
+    if (v=="" || v ~ /[[:cntrl:]]/) fail()
+    print kind "\t" v
+}
+function inspect_header(b,    t,i,k,h,v) {
+    t=source_of(b,"add_header")
+    for (i=1;i<=size[t];i++) {
+        k=entry[t,i]
+        if (name[k]!="add_header") continue
+        h=tolower(first[k]); v=args[k]; sub(/ always$/,"",v)
+        if (h !~ /^(server|via|x-powered-by|x-aspnet-version|x-aspnetmvc-version|x-runtime-version|x-generator)$/ && v !~ /\$nginx_version/) continue
+        detail(b,k,"add_header",first[k] " " (v ~ /\$nginx_version/?"$nginx_version":(match(v,/[0-9]+(\.[0-9]+)+/)?substr(v,RSTART,RLENGTH):"(버전 미확정)")))
+        if (v ~ /\$nginx_version/ || v ~ /[0-9]+\.[0-9]+/) bad++
+        else if (v ~ /\$/) unknown++
+    }
+    t=source_of(b,"proxy_pass_header")
+    for (i=1;i<=size[t];i++) {
+        k=entry[t,i]
+        if (name[k]=="proxy_pass_header" && tolower(first[k]) ~ /^(server|via|x-powered-by|x-.*version)$/) {
+            detail(b,k,name[k],first[k]); unknown++
+        }
+    }
+}
+function errors(b,    t,i,k,j,p,a,m,found) {
+    t=source_of(b,"error_page")
+    for (i=1;i<=size[t];i++) {
+        k=entry[t,i]; if (name[k]!="error_page") continue
+        detail(b,k,name[k],val[k])
+        m=split(val[k],a," ")
+        for (j=1;j<m;j++) if (a[j] ~ /^[0-9][0-9][0-9]$/) codes[b,a[j]]=1
+        if (a[m] ~ /\$/) unknown++
+        found++
+    }
+    if (!found) { detail(b,"","error_page","지정 없음"); missing++ }
+    else defined++
+    if (found) for (p in required) if (!codes[b,required[p]]) unknown++
+    if (gateway[b] && val[effective(b,"proxy_intercept_errors")]!="on") unknown++
+}
+function transport(b,    i,k,j,a,v,full,has_http,has_tls) {
+    has_tls=tls[b] || val[effective(b,"ssl")]=="on"
+    has_http=plain[b] || (!tls[b] && !has_tls)
+    for (i=1;i<=size[b];i++) {
+        k=entry[b,i]
+        if (name[k]=="listen") {
+            detail(b,k,"listen",val[k])
+            if (first[k] !~ /^127\.[0-9]+\.[0-9]+\.[0-9]+(:[0-9]+)?$/ && first[k] !~ /^\[::1\](:[0-9]+)?$/) external=1
+        }
+    }
+    if (!field[b,"listen"]) { external=1; detail(b,"","listen","HTTP") }
+    if (has_tls) secure++
+    if (!has_http) return
+    http_count++
+    k=field[b,"return"]
+    if (!k && children[b]==1 && covered[b]) k=field[child[b],"return"]
+    if (k && first[k] ~ /^30[1278]$/ && args[k] ~ /^https:\/\/[^/ ]+/ && !conditional[b] && redirects[b]==1) full=1
+    if (full) moved++
+    else if (conditional[b] || redirects[b] || forwarded[b]) mixed++
+    else unredirected++
+    if (!has_tls && !full) no_tls++
+}
+function inspect(b,    k,v,t,i,key,skip,x,s,j,cond) {
+    s=server[b]; if (!s) return
+    cond=uncertain[b]
+    if (scope=="plain_hosts" || scope=="hosts") {
+        if (s==b && (scope=="hosts" || plain[s] || !tls[s])) candidates++
+        return
+    }
+    if (scope=="http_tls" || scope=="redirect") {
+        if (s==b) transport(b)
+        for (i=1;i<=size[b];i++) {
+            k=entry[b,i]
+            if (name[k] ~ /^(return|rewrite)$/)
+                detail(b,k,name[k],name[k]=="return" && args[k] !~ /^https?:\/\//?first[k]:val[k])
+        }
+        return
+    }
+    if (scope ~ /^(proxy_pass|cgi_gateway|alias|mapping)$/) {
+        for (i=1;i<=size[b];i++) {
+            k=entry[b,i]; key=name[k]
+            if ((scope=="proxy_pass" && key ~ /^(grpc|proxy)_pass$/) ||
+                (scope=="alias" && key=="alias") ||
+                (scope ~ /^(cgi_gateway|mapping)$/ && key ~ /^(fastcgi|uwsgi|scgi|cgi)_pass$/) ||
+                (scope=="mapping" && key ~ /^(perl|content_by_lua_file|js_content|fastcgi_index)$/)) {
+                detail(b,k,key,first[k]); candidates++
+            }
+        }
+        return
+    }
+    if (covered[b] && scope ~ /^(disable_symlinks|client_max_body_size|password|server_tokens|errors)$/) return
+    if (scope=="auth_basic" || scope=="password") {
+        k=effective(b,"auth_basic"); v=(k?val[k]:"off")
+        if (scope=="auth_basic") detail(b,k,"auth_basic",v=="off"?"off":"활성")
+        t=effective(b,"auth_basic_user_file")
+        if (v=="off") return
+        if (scope=="password") detail(b,k,"auth_basic","활성")
+        detail(b,t,"auth_basic_user_file",t?val[t]:"미지정")
+        if (!t || val[t] ~ /\$/ || v ~ /\$/ || cond) unknown++
+        else if (scope=="password") record("file",val[t] ~ /^\//?val[t]:base val[t])
+        candidates++
+        return
+    }
+    if (scope=="document_paths") {
+        if (covered[b] || field[s,"return"] || field[b,"return"] || gateway[b]) return
+        k=effective(b,"path"); v=k?val[k]:"html"
+        detail(b,k,k?name[k]:"root",v)
+        if (cond) unknown++
+        else record(k?name[k]:"implicit",v)
+        return
+    }
+    if (scope=="errors") { if (cond) unknown++; errors(b); return }
+    k=effective(b,scope); v=k?val[k]:defaults[scope]
+    if (tolower(v)=="off" || tolower(v)=="on") v=tolower(v)
+    detail(b,k,scope,v)
+    if (cond) { unknown++; return }
+    if (scope=="disable_symlinks") {
+        if (field[b,"alias"]) { t=field[b,"alias"]; detail(b,t,"alias",val[t]); unknown++ }
+        if (v=="off" || v ~ /^if_not_owner/) bad++
+        else if (v!="on") unknown++
+    } else if (scope=="server_tokens") {
+        if (v=="on" || v=="build") bad++
+        else if (v!="off") unknown++
+        inspect_header(b)
+    } else if (scope=="client_max_body_size") {
+        if (v ~ /^0+[kKmMgG]?$/ || v=="-1") bad++
+        else if (v !~ /^[0-9]+[kKmMgG]?$/) unknown++
+    } else {
+        if (covered[b]) return
+        if (v=="on" || (scope=="dav_methods" && toupper(v) ~ /^(PUT|DELETE|COPY|MOVE|MKCOL)( |$)/)) bad++
+        else if (v!="off") unknown++
+        if (gateway[b]) unknown++
+    }
+}
+function report(    b,p,k,i,key,v) {
+    defaults["client_max_body_size"]="1m"; defaults["server_tokens"]="on"
+    defaults["disable_symlinks"]=defaults["autoindex"]=defaults["dav_methods"]=defaults["ssi"]="off"
+    split(required_list,required," ")
+    for (b=1;b<=nodes;b++) {
+        if (shadow[b]) continue
+        p=parent[b]; route[b]=route[p]
+        if (block[b]=="location") {
+            route[b]=route[b] " location " clean(val[origin[b]])
+            children[p]++; child[p]=b
+        } else if (block[b]=="if" || block[b]=="limit_except") {
+            route[b]=route[b] " " block[b] " (조건부)"
+            uncertain[b]=1
+        }
+        if (uncertain[p]) uncertain[b]=1
+        if (gateway[b]) forwarded[server[b]]=1
+    }
+    if (scope=="http_tls" || scope=="redirect") {
+        for (b=1;b<=nodes;b++) {
+            if (!server[b] && b!=http) continue
+            for (i=1;i<=size[b];i++) {
+                k=entry[b,i]
+                if (!hint[k] || name[k]=="listen") continue
+                v=tolower(val[k])
+                if (match(v,/x[-_]forwarded[-_](proto|ssl|scheme)|front[-_]end[-_]https/)) v=substr(val[k],RSTART,RLENGTH)
+                else v=first[k]
+                print "- " (server[b]?describe(b):"http") " / " at[k] " " name[k] " " clean(v)
+            }
+        }
+    }
+    if (scope=="logs") {
+        for (b=0;b<=nodes;b++) {
+            if (b && b!=http && !server[b]) continue
+            for (i=1;i<=size[b];i++) {
+                k=entry[b,i]
+                if (name[k] !~ /^(access|error)_log$/) continue
+                v=first[k]
+                if (v ~ /^syslog:/) v="syslog:"
+                print "- " at[k] " " (server[b]?describe(b):"전역") " " name[k] " " clean(v)
+                record(name[k],v)
+            }
+        }
+    } else for (b=1;b<=nodes;b++) inspect(b)
+    if (!servers) { print "- HTTP server 블록: 확인 불가 (점검 대상 미식별)"; unknown++ }
+    if (scope=="http_tls") {
+        if (other || tls_unknown || (!secure && (frontend || !external))) { unknown++; print "- TLS 적용 범위: 앞단 또는 다른 리스너 확인 필요" }
+        else if (!secure && servers) bad++
+        else if (no_tls) unknown++
+    }
+    if (scope=="redirect") {
+        if (!http_count || mixed) unknown++
+        if (unredirected) {
+            if (frontend || !external) { unknown++; print "- 앞단 TLS 종료 여부: 전달 설정 또는 루프백 리스너 확인 필요" }
+            else bad++
+        }
+    }
+    if (scope=="errors" && !defined && missing && !unknown) bad++
+    if (missing) unknown++
+    if (scope=="server_tokens" && header_extra) unknown++
+    if (scope=="auth_basic" || (candidates && scope!="password")) unknown++
+    if (scope=="client_max_body_size" || (scope=="password" && !candidates)) unknown++
+    # Count service hosts in the same dump used to judge the response.
+    if (scope=="server_tokens" || scope=="errors" || scope=="redirect") candidates=servers
+    print "result\t" (bad?"VULNERABLE":(unknown?"MANUAL":"GOOD")) "\t" candidates+0 "\t" bad+0
+}
+NR==1 && scope=="includes" { file="input"; files=1 }
+scope!="includes" && !quote && !in_word && /^# configuration file .*:$/ {
+    if (n) fail()
+    file=substr($0,22,length($0)-22)
+    if (file=="" || known[file] || file ~ /[[:cntrl:]]/) fail()
+    known[file]=1; list[++files]=file; lineno=0
+    if (files==1) { base=file; sub(/[^/]+$/,"",base) }
+    next
+}
 {
+    if (!files) fail()
+    lineno++
     line=$0 "\n"
     for (i=1;i<=length(line);i++) {
         c=substr(line,i,1)
+        if (!start && c !~ /[[:space:]]/ && c!="#") start=lineno
         if (escaped) { word=word c; escaped=0; continue }
         if (c=="\\") { word=word c; in_word=1; escaped=1; continue }
         if (quote) {
@@ -194,42 +344,15 @@ NR==1 && $0 !~ /^# configuration file / { fail() }
     }
 }
 END {
-    if (failed || !NR || depth || in_word || n || quote || escaped) exit 1
-    if (scope ~ /^(autoindex|cgi_gateway|proxy_pass|disable_symlinks|alias|dav_methods|ssi)$/ &&
-        !(http && (direct_http_server || (included_server && !stream_include)))) print "NO_HTTP_SERVER"
-    else if (scope=="autoindex" && enabled && disabled) {
-        if (listing_include || listing_other || ambiguous) print "LISTING_SCOPE_UNKNOWN"
-        else {
-            # A server without its own directive inherits the final http setting.
-            listing_servers[(listing_global=="on" ? "on" : "off")]+=listing_servers[""]
-            print listing_servers["on"]+0, listing_servers["off"]+0, backends+0
+    if (failed || !files || in_word || n || quote || escaped) exit 1
+    if (scope=="includes") {
+        for (i=1;i<=count[file];i++) {
+            k=file SUBSEP i
+            if (name[k]=="include") record("include",val[k])
         }
+        exit
     }
-    else if ((scope=="dav_methods" || scope=="ssi") && enabled && enabled==global_enabled &&
-        !has_include && servers && servers==servers_off) print 0, disabled+0, backends+0
-    else if (scope=="hosts" || scope=="plain_hosts" || scope=="logs") { for (key in found) print key }
-    else if (scope=="document_paths" || scope=="document_roots") {
-        for (key in paths) print key
-        if (scope=="document_paths" && bare_server && !http_root) print "unresolved\tserver"
-        # A server that serves files without any root uses the compiled default.
-        if ((plain_implicit || included_implicit) && !http_root) {
-            # A root in an included file may belong to a server that includes files.
-            inherited=(bare_root && http_include)
-            if ((plain_implicit && !inherited) || (included_implicit && !top_root))
-                print (scope=="document_paths" ? "implicit\t" : "") "html"
-            if (scope=="document_paths" && ((included_implicit && top_root) || (plain_implicit && inherited)))
-                print "unresolved\tinclude"
-        }
-    }
-    else if (scope=="http_tls") print enabled+0, (!http || !tls_servers || (enabled && (ambiguous || servers_without_tls))) ? 1 : 0
-    else if (scope=="disable_symlinks") {
-        verdict="MANUAL"
-        if (http && !(partial && !enabled)) {
-            if ((enabled && (global_on || !disabled)) || !(enabled || disabled || partial)) verdict="VULNERABLE"
-            else if (global_on && !(enabled || partial || alias_seen)) verdict="GOOD"
-        }
-        print verdict, enabled+0, disabled+0, partial+0
-    } else if (scope=="auth_basic") print enabled+0, disabled+0, partial+0
-    else if (scope ~ /^(ssi|autoindex|dav_methods)$/) print enabled+0, disabled+0, backends+0
-    else print enabled+0, disabled+0
+    expand(list[1])
+    for (i=1;i<=files;i++) if (!seen[list[i]]) fail()
+    report()
 }

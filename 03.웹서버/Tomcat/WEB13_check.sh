@@ -35,11 +35,9 @@ result="MANUAL"
 status="수동진단"
 summary="운영 DB 연결 설정의 소유권과 웹 경로 노출, 불필요한 스크립트 매핑을 확인하세요."
 evidence="- DB 연결 파일 권한: 확인 불가"
-if scan="$(inspect_tomcat_web_descriptors datasources "$scope" "$@" 2>/dev/null)"; then
+if scan="$(web_evidence_details=1 inspect_tomcat_web_descriptors datasources "$scope" "$@" 2>/dev/null)"; then
     read -r _ checked findings incomplete <<< "$scan"
-    evidence="- 확인한 배포 서술자: ${checked}개
-- 접근 권한 초과: ${findings}건
-- 추가 확인: ${incomplete}건"
+    tomcat_descriptor_evidence "$scan" "접근 권한 초과" 건
     if (( findings )); then
         summary="DB 연결 파일의 그룹·기타 권한이 확인되었습니다. 실제 접근 가능한 계정, 상위 경로 ACL 및 웹 노출 경로를 확인하세요."
     fi

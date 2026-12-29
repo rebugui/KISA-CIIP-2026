@@ -22,9 +22,9 @@ command_log_start
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
-
 ITEM_ID="WEB-16"
 ITEM_NAME="웹 서비스 헤더 정보 노출 제한"
+
 GUIDELINE_PURPOSE="HTTP 응답 헤더에서 웹 서버 버전 및 종류,OS 정보 등 웹 서버와 관련된 정보가 불필요하게 노출되는 것을 최소화하기 위함"
 GUIDELINE_THREAT="웹 서버 및 OS 정보가 노출될 경우 공격자에 의해 해당 버전의 알려진 취약점을 이용하여 시스템 구조와 특성 노출 및 해당 취약점을 통한 공격의 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="HTTP 응답 헤더에서 웹 서버 정보가 노출되지 않는 경우"
@@ -33,27 +33,26 @@ GUIDELINE_REMEDIATION="응답 헤더에 표시되는 정보를 최소한으로 �
 
 # 리스너 및 가상 호스트별로 정상(2xx)과 오류(4xx/5xx)의 원본 헤더 블록을
 # 빈 줄 구분을 유지한 채 한 파일로 저장한 뒤, 대상 범위의 모든 파일을 전달합니다.
-result="MANUAL"
-status="수동진단"
-summary="정상 응답과 오류 응답의 운영 헤더를 가상 호스트별로 확인하세요."
-evidence="- 응답 헤더: 확인 불가 (증적 판독 실패)"
-if scan="$(web_headers "$@" 2>/dev/null)"; then
-    read -r result checked exposed incomplete <<< "$scan"
-    evidence="- 확인한 증적: ${checked}개
+apache_collect tokens
+result="$ap_result" evidence="$ap_details"
+if (( ! $# )); then
+    evidence+=$'\n- 응답 헤더 파일: 미지정'
+elif scan="$(web_evidence_details=1 web_headers "$@" 2>/dev/null)"; then
+    read -r response checked exposed incomplete <<< "$scan"
+    evidence+="
+- 확인한 증적: ${checked}개
 - 서버 정보 노출: ${exposed}건
 - 확인 필요: ${incomplete}개"
-    if (( ! $# )); then evidence+=$'\n- 응답 헤더 파일: 미지정'; fi
-    case "$result" in
-        GOOD) status="양호"; summary="제공된 정상 및 오류 헤더에서 버전이나 운영체제 정보가 보이지 않습니다." ;;
-        VULNERABLE) status="취약"; summary="응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다." ;;
-    esac
+    if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
+    apache_with_response "$response" "$#"
+else
+    evidence+=$'\n- 응답 헤더: 확인 불가 (증적 판독 실패)'
+    apache_with_response MANUAL
 fi
-if [[ "$result" == GOOD ]] && apache_other_hosts "" "$#"; then
-    evidence+=$'\n- 확인 범위: 가상 호스트별 응답 누락 여부 확인 필요'
-    result="MANUAL" status="수동진단"
-    summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
-fi
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
-    "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
-verify_result_saved "$ITEM_ID"
+case "$result" in
+    GOOD) summary="설정과 확인한 응답에서 제품명 외의 버전이나 운영체제 정보가 표시되지 않습니다." ;;
+    VULNERABLE) summary="적용된 설정 또는 제출한 응답에서 서버 버전이나 운영체제, 실행 환경 정보가 노출됩니다." ;;
+    *) summary="가상 호스트별 정상 응답과 오류 응답의 헤더에 버전 정보가 있는지 확인하세요."
+       (( ap_complete )) || summary="Apache 설정의 일부 또는 전체를 자동 수집하지 못했습니다. $summary" ;;
+esac
+apache_save

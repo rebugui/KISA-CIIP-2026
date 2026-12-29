@@ -35,12 +35,18 @@ GUIDELINE_REMEDIATION="응답 헤더에 표시되는 정보를 최소한으로 �
 result="MANUAL"
 status="수동진단"
 summary="정상 응답과 오류 응답의 운영 헤더를 가상 호스트별로 확인하세요."
-evidence="- 응답 헤더: 확인 불가"
-if scan="$(web_headers "$@" 2>/dev/null)"; then
+evidence="- 응답 헤더: 확인 불가 (증적 판독 실패)"
+if scan="$(web_evidence_details=1 web_headers "$@" 2>/dev/null)"; then
     read -r result checked exposed incomplete <<< "$scan"
     evidence="- 확인한 증적: ${checked}개
 - 서버 정보 노출: ${exposed}건
 - 추가 확인: ${incomplete}개"
+    if (( ! $# )); then
+        evidence="- 응답 헤더: 확인 불가 (증적 미제출)"
+    elif (( ! checked )); then
+        evidence="- 응답 헤더: 확인 불가 (증적 판독 실패)"
+    fi
+    tomcat_append_details "$scan"
     case "$result" in
         GOOD) status="양호"; summary="제공된 정상 및 오류 헤더에서 버전이나 운영체제 정보가 보이지 않습니다." ;;
         VULNERABLE) status="취약"; summary="응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다." ;;
@@ -50,9 +56,7 @@ if [[ "$result" == GOOD ]] && tomcat_other_targets listeners "$#"; then
     result="MANUAL" status="수동진단"
     summary="확인하지 않은 다른 리스너·호스트·애플리케이션이 있을 수 있습니다. 대상별 응답을 확인하세요."
 fi
-if [[ -n "$CIIP_COMMAND_LOG" && -s "$CIIP_COMMAND_LOG.xml-error" ]]; then
-    evidence+=$'\n'"- XML 사전 검사: 확인 불가 ($(< "$CIIP_COMMAND_LOG.xml-error"))"
-fi
+tomcat_append_xml_errors
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -34,14 +34,15 @@ GUIDELINE_CRITERIA_BAD="웹 서비스 SSI 사용 설정이 활성화되어 있�
 GUIDELINE_REMEDIATION="웹 서비스 내 불필요한 SSI 사용 제한 설정"
 
 scope=partial
-if (( $# == 0 )); then
-    base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
-    if [[ -n "$base" ]]; then
-        shopt -s nullglob
-        set -- "$base/conf/web.xml" "$base"/webapps/*/WEB-INF/web.xml
-    fi
+if (( $# == 0 )) || tomcat_scope_matches web "$@" 2>/dev/null; then
+    source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
+    tc_mapping_result ssi SSI
+    tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
+    exit 0
 fi
-if tomcat_scope_matches web "$@" 2>/dev/null; then scope=complete; fi
 result="MANUAL"
 status="수동진단"
 summary="전체 배포 서술자와 SSI 서블릿·필터 적용 범위를 확인하세요."

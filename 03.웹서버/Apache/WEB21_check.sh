@@ -27,9 +27,10 @@ diagnose_http_redirect() {
     local host="${CIIP_HTTP_HOST:-}" port="${CIIP_HTTP_PORT:-80}"
     local path="${CIIP_HTTP_PATH:-/}" expected_host="${CIIP_HTTPS_HOST:-?$host}"
     local expected_port="${CIIP_HTTPS_PORT:-?443}" loopback="${CIIP_HTTP_LOOPBACK:-127.0.0.1}"
-    local result="MANUAL" status="수동진단" response_code scan evidence="- HTTP 접속 대상: 미지정 또는 입력 형식 오류"
+    local result="MANUAL" response_code scan evidence="- HTTP 접속 대상: 미지정 또는 입력 형식 오류"
     local summary="대상 가상 호스트와 루프백 리스너의 주소 및 포트를 확인하세요."
 
+    apache_collect redirect
     if [[ -n "$host" ]] &&
         scan="$(web_redirect "$host" "$port" \
             "$path" "$expected_host" "$expected_port" "$loopback" 2>/dev/null)"; then
@@ -44,11 +45,9 @@ diagnose_http_redirect() {
         fi
         case "$result" in
             GOOD)
-                status="양호"
                 summary="선택한 HTTP 경로에서 지정된 HTTPS 출처로 리디렉션합니다."
                 ;;
             VULNERABLE)
-                status="취약"
                 summary="선택한 HTTP 경로가 지정된 HTTPS 출처로 리디렉션하지 않습니다."
                 ;;
             MANUAL)
@@ -57,17 +56,26 @@ diagnose_http_redirect() {
         esac
     fi
 
-    if [[ "$result" == GOOD ]] && apache_other_hosts plain; then
-        result="MANUAL" status="수동진단"
-        summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
+    evidence="$ap_details"$'\n'"$evidence"
+    if [[ -z "$host" ]]; then
+        result="$ap_result"
+        case "$result" in
+            GOOD) summary="모든 HTTP 호스트가 모든 요청을 HTTPS로 전환합니다." ;;
+            VULNERABLE) summary="HTTPS로 전환하는 설정이 없는 HTTP 호스트가 있습니다." ;;
+            *) summary="표시된 전환 조건과 경로, 앞단 장비의 HTTPS 처리 여부를 확인하세요."
+               (( ap_complete )) || summary="Apache 설정의 일부 또는 전체를 자동 수집하지 못했습니다. $summary" ;;
+        esac
+    elif [[ "$result" != MANUAL ]]; then
+        apache_with_response "$result"
+        if [[ "$result" == MANUAL ]]; then
+            summary="선택한 HTTP 경로는 HTTPS로 전환하지만 다른 호스트나 설정은 확인되지 않았습니다. 호스트별 전환 설정과 응답을 확인하세요."
+        fi
+    elif [[ "$ap_result" == VULNERABLE ]]; then
+        result=VULNERABLE
+        summary="HTTPS로 전환하는 설정이 없는 HTTP 호스트가 있습니다."
     fi
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "" "$GUIDELINE_PURPOSE" \
-        "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
-        "$GUIDELINE_REMEDIATION"
-    verify_result_saved "$ITEM_ID"
+    apache_save
 }
-
 
 ITEM_ID="WEB-21"
 ITEM_NAME="HTTP 리디렉션"

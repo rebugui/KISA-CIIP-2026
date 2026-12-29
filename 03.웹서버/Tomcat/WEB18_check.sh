@@ -28,9 +28,11 @@ GUIDELINE_CRITERIA_GOOD="WebDAV 서비스를 비활성화하고 있는 경우"
 GUIDELINE_CRITERIA_BAD="WebDAV 서비스를 활성화하고 있는 경우"
 GUIDELINE_REMEDIATION="WebDAV 서비스 비활성화 설정"
 
-summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 배포된 애플리케이션의 WebdavServlet 등록·매핑과 실제 활성 여부를 확인하세요. 제품명이나 서블릿 클래스 존재만으로 사용 여부를 판정하지 마세요. 자동 수집 증적이 없어 수동 확인이 필요합니다."
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" \
-    "- WebdavServlet 등록·매핑 및 활성 여부: 확인 불가 (자동 수집 미수행)" "" \
+source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
+tc_mapping_result dav WebdavServlet
+tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
+    "$evidence" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

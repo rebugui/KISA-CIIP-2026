@@ -32,7 +32,7 @@ GUIDELINE_CRITERIA_BAD="파일 업로드 및 다운로드 용량을 제한하지
 GUIDELINE_REMEDIATION="파일 업로드 및 다운로드 용량을 허용 가능한 최소 범위로 제한하여 설정"
 
 diagnose() {
-    local download="${CIIP_NGINX_DOWNLOAD_LIMIT:-UNKNOWN}" value counts configured_limit configured_unlimited
+    local download="${CIIP_NGINX_DOWNLOAD_LIMIT:-UNKNOWN}" value
     local result="MANUAL" status="수동진단" evidence=""
     local summary="각 경로에 적용되는 업로드 크기와 다운로드 용량 제한을 확인하세요."
     local limited=0 unlimited=0 unknown=0
@@ -60,16 +60,16 @@ diagnose() {
         UNLIMITED) evidence+=$'\n- 다운로드에 대한 담당자 입력: 미제한' ;;
         *) evidence+=$'\n- 다운로드에 대한 담당자 입력: 확인 불가' ;;
     esac
-    if counts="$(scan_nginx_config client_max_body_size)"; then
-        read -r configured_limit configured_unlimited <<< "$counts"
-        evidence+=$'\n'"- client_max_body_size 제한 선언: ${configured_limit}건
-- 설정상 미제한: ${configured_unlimited}건"
-    elif ! command -v nginx >/dev/null; then
-        evidence+=$'\n- nginx: 명령 없음'
+    nginx_collect client_max_body_size || :
+    evidence+=$'\n'"$ng_details"
+    if (( ng_complete )); then evidence+=$'\n'"- 설정상 미제한: $ng_bad건"; fi
+    if [[ "$ng_result" == VULNERABLE ]]; then
+        result=VULNERABLE
+        status="취약"
+        summary="업로드 요청 본문 크기를 제한하지 않는 구역이 있습니다."
     else
-        evidence+=$'\n- client_max_body_size: 확인 불가 (설정 조회 실패)'
+        summary="업로드 제한의 적정성과 별도 다운로드 제한을 확인하세요."
     fi
-    summary="각 업로드 경로에 실제 적용된 client_max_body_size와 다운로드 경로의 용량 제한 설정·전송 기록을 확인하세요."
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

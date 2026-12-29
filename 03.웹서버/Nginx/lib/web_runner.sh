@@ -42,7 +42,7 @@ run_single_check() {
 
     if [ -n "$json_output" ]; then
         # JSON 필드 추출
-        final_result=$(printf '%s\n' "$json_output" 2>/dev/null | sed -nE 's/^[[:space:]]*"final_result":[[:space:]]*"([^"]*)".*/\1/p' | head -1 || echo "")
+        final_result=$(printf '%s\n' "$json_output" 2>/dev/null | sed -n 's/^[[:space:]]*"final_result":[[:space:]]*"\([^"]*\)".*/\1/p' | head -1 || echo "")
         # Decode with the same JSON parser; render controls visibly to retain
         # the existing one-line name/summary layout without terminal escapes.
         {
@@ -50,7 +50,7 @@ run_single_check() {
             IFS= read -r summary || :
         } < <(process_item_json console_fields "$tmp_output" "" "$item_id")
 
-        reported_id=$(sed -nE 's/^[[:space:]]*"item_id":[[:space:]]*"([^"]+)".*/\1/p' <<< "$json_output" | head -1 || :)
+        reported_id=$(sed -n 's/^[[:space:]]*"item_id":[[:space:]]*"\([^"][^"]*\)".*/\1/p' <<< "$json_output" | head -1 || :)
     fi
 
     # 결과 확인
@@ -100,7 +100,7 @@ run_single_check() {
 process_item_json() {
     local operation="$1" path="$2" directory="$3"
     shift 3
-    CIIP_ARGV_DIR="$directory" CIIP_ITEM_IDS="$*" LC_ALL=C awk -v operation="$operation" '
+    CIIP_ARGV_DIR="$directory" CIIP_ITEM_IDS="$*" CIIP_JSON_OPERATION="$operation" LC_ALL=C awk '
         function fail() { exit 1 }
         function space() { while (substr(input, pos, 1) ~ /^[ \t\r\n]$/) pos++ }
         function take(char) {
@@ -210,6 +210,7 @@ process_item_json() {
             formatted = formatted substr(input, start, pos-start)
         }
         BEGIN {
+            operation=ENVIRON["CIIP_JSON_OPERATION"]
             for (i = 1; i < 32; i++) visible_controls[sprintf("%c", i)] = sprintf("\\u%04x", i)
             visible_controls[sprintf("%c", 127)] = "\\u007f"
             visible_controls["\n"] = "\\n"; visible_controls["\r"] = "\\r"
@@ -301,7 +302,7 @@ run_all() {
     }
 
     # 진단 시작 시간
-    local start_time=$(date +%s)
+    local start_time=$SECONDS
 
     # 각 항목 진단 실행
     local current=0
@@ -324,7 +325,7 @@ run_all() {
     }
 
     # 진단 종료 시간
-    local end_time=$(date +%s)
+    local end_time=$SECONDS
     local total_duration=$((end_time - start_time))
 
     # 통합 결과 파일 생성 (result_manager.sh 함수 사용)

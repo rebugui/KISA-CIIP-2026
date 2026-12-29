@@ -38,17 +38,19 @@ resolve_root() {
 }
 
 diagnose() {
-    local policy="${CIIP_NGINX_APPROVED_ROOTS:-}" path resolved allowed match config
+    local policy="${CIIP_NGINX_APPROVED_ROOTS:-}" path resolved allowed match details=""
     local kind valid_policy=0 checked=0 violations=0 unresolved=0
     local -a roots=() approved=()
     local result="MANUAL" status="수동진단"
     local summary="가상 호스트별 실제 문서 루트와 기관의 승인 경로 목록을 확인하세요."
 
-    if config="$(scan_nginx_config document_paths)"; then
+    if nginx_collect document_paths; then
+        [[ "$ng_result" == GOOD ]] || unresolved=1
         while IFS=$'\t' read -r kind path; do
             if [[ "$kind" == unresolved ]]; then unresolved=$((unresolved + 1)); continue; fi
+            if [[ "$path" != /* && "$ng_prefix" == /* ]]; then path="${ng_prefix%/}/$path"; fi
             [[ -z "$path" ]] || roots+=("$path")
-        done <<< "$config"
+        done <<< "$ng_records"
     fi
     if [[ -f "$policy" && -r "$policy" ]]; then
         command_read "$policy"
@@ -63,7 +65,15 @@ diagnose() {
         done < "$policy"
     fi
     for path in ${roots[@]+"${roots[@]}"}; do
+        case "${path%/}" in
+            /usr/share/nginx/html|/usr/local/nginx/html|/var/www/html|"${ng_prefix:-/usr/local/nginx}/html")
+                checked=$((checked+1))
+                details+=$'\n'"- 설치 기본 루트: $path"
+                violations=$((violations+1))
+                continue ;;
+        esac
         if ! resolved="$(resolve_root "$path")"; then
+            details+=$'\n'"- 경로 확인 불가: $path"
             unresolved=$((unresolved + 1))
             continue
         fi
@@ -79,30 +89,27 @@ diagnose() {
             for allowed in "${approved[@]}"; do
                 if [[ "$resolved" == "$allowed" ]]; then match=1; break; fi
             done
-            if (( ! match )); then violations=$((violations + 1)); fi
+            if (( ! match )); then details+=$'\n'"- 미승인 경로: $resolved"; violations=$((violations + 1)); fi
         else
             unresolved=$((unresolved + 1))
         fi
     done
     if (( violations )); then
         result="VULNERABLE" status="취약"
-        summary="시스템 최상위 경로 또는 승인 목록에 없는 실제 서비스 경로가 확인되었습니다."
+        summary="설치 기본 루트, 시스템 최상위 경로 또는 승인 목록에 없는 실제 서비스 경로가 확인되었습니다."
     elif (( checked && ! unresolved )); then
         result="GOOD" status="양호"
         summary="nginx -T에서 확인한 문서 루트와 별칭의 실제 경로가 기관 승인 목록과 일치합니다."
     fi
-    local evidence="- 확인한 운영 경로: ${checked}개
+    local evidence="$ng_details$details"
+    if (( ng_complete )); then evidence+="
+- 확인한 운영 경로: ${checked}개
 - 기준 위반: ${violations}개
 - 확인 필요: ${unresolved}개
-- 제출한 경로: $#개"
+- 제출한 경로: $#개"; fi
     if ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'
     elif (( ! checked )); then evidence+=$'\n- 운영 경로: 확인 불가'; fi
     if (( ! valid_policy || ! ${#approved[@]} )); then evidence+=$'\n- 승인 경로 목록: 확인 불가 (미지정 또는 유효한 목록 없음)'; fi
-    if [[ "$result" == GOOD ]] && nginx_other_instance; then
-        evidence+=$'\n- 확인 범위: 다른 Nginx 인스턴스 확인 필요'
-        result="MANUAL" status="수동진단"
-        summary="실행 중인 다른 Nginx 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_NGINX_CONFIG로 지정해 점검하세요."
-    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "$evidence" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

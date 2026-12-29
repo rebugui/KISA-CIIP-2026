@@ -14,16 +14,13 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
-
 set -euo pipefail
 
-# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
-
 
 ITEM_ID="WEB-04"
 ITEM_NAME="웹 서비스 디렉터리 리 스팅 방지 설정"
@@ -35,67 +32,24 @@ GUIDELINE_CRITERIA_GOOD="디렉터리 리스팅이 설정되지 않은 경우"
 GUIDELINE_CRITERIA_BAD="디렉터리 리스팅이 설정된 경우"
 GUIDELINE_REMEDIATION="디렉터리 리스팅 기능 차단 설정"
 
-result="MANUAL"
-status="수동진단"
-summary="실제 Apache 설정과 디렉터리별 목록 노출을 확인하세요."
-evidence="- Apache 모듈 목록: 확인 불가 (조회 실패 또는 출력 형식 불일치)"
-options=(-M)
-config="${CIIP_APACHE_CONFIG:-}"
-if [[ -n "$config" ]]; then
-    if [[ "$config" == /* && -f "$config" && -r "$config" ]]; then
-        options+=(-f "$config")
-    else
-        options=()
-        evidence="- Apache 설정 파일: 확인 불가 (절대 경로 또는 읽기 권한 확인 필요)"
-    fi
-fi
-
-if (( ${#options[@]} )); then
-    executable="$(apache_inspection_executable)" || executable=""
-    if [[ -z "$executable" ]]; then evidence="- Apache 설정 조회 도구: 명령 없음"; fi
-    if [[ -n "$executable" ]] &&
-        modules="$(command_exec LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" &&
-        grep -Eq '^Loaded Modules:[[:blank:]]*$' <<< "$modules" &&
-        grep -Eq '^[[:blank:]]+core_module[[:blank:]]+\(static\)' <<< "$modules"; then
-        if grep -Eq '^[[:blank:]]+autoindex_module[[:blank:]]+\((static|shared)\)' <<< "$modules"; then
-            evidence="- autoindex_module: 로드됨"
-            summary="포함 설정과 디렉터리별 Options 및 .htaccess의 유효 설정을 확인하세요."
-        elif grep -Eq '^[[:blank:]]+proxy_module[[:blank:]]+\((static|shared)\)' <<< "$modules"; then
-            evidence="- autoindex_module: 미로드
-- proxy_module: 로드됨"
-            summary="프록시 경로와 백엔드 응답에서 디렉터리 목록 노출 여부를 확인하세요."
-        else
-            result="GOOD"
-            status="양호"
-            evidence="- autoindex_module: 미로드"
-            summary="조회한 Apache 설정에서 디렉터리 목록 생성 모듈이 로드되지 않습니다."
-        fi
-    fi
-fi
+apache_collect indexes
+apache_judge \
+    "확인한 모든 서비스 경로에서 디렉터리 목록 표시가 꺼져 있습니다." \
+    "디렉터리 목록 표시가 켜진 서비스 경로가 있습니다." \
+    "디렉터리별 Options와 .htaccess, 프록시로 연결된 서버의 목록 표시 여부를 확인하세요."
 
 if (( $# )); then
     # A supplied response needs positive listing evidence for a vulnerable result.
-    if scan="$(web_index "$@" 2>/dev/null)" &&
-        [[ "$scan" == VULNERABLE ]]; then
-        result="VULNERABLE"
-        status="취약"
+    if scan="$(web_index "$@" 2>/dev/null)" && [[ "$scan" == VULNERABLE ]]; then
+        result=VULNERABLE
         evidence+=$'\n- 제출 응답의 파일 목록 노출: HTTP 200 응답에서 테스트 파일 목록 확인'
         summary="수집한 디렉터리 응답에 파일 목록이 노출됩니다."
     else
-        result="MANUAL"
-        status="수동진단"
         evidence+=$'\n- 제출 응답의 파일 목록 노출: 확인 불가'
-        summary="제출한 응답에서 파일 목록 노출을 확인하지 못했습니다. 디렉터리별 목록 차단 상태를 확인하세요. 압축·분할 전송은 해제하고 완전한 HTTP 200 응답과 목록의 파일명을 제출하세요."
+        if [[ "$result" != VULNERABLE ]]; then
+            result=MANUAL
+            summary="제출한 응답에서 파일 목록 노출을 확인하지 못했습니다. 디렉터리별 목록 차단 상태를 확인하세요. 압축·분할 전송은 해제하고 완전한 HTTP 200 응답과 목록의 파일명을 제출하세요."
+        fi
     fi
 fi
-
-if [[ "$result" == GOOD ]] && apache_other_instance; then
-    evidence+=$'\n- 확인 범위: 다른 Apache 인스턴스 확인 필요'
-    result="MANUAL" status="수동진단"
-    summary="실행 중이거나 구성된 다른 Apache 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_APACHE_CONFIG로 지정해 점검하세요."
-fi
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "" "$GUIDELINE_PURPOSE" \
-    "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
-    "$GUIDELINE_REMEDIATION"
-verify_result_saved "$ITEM_ID"
+apache_save

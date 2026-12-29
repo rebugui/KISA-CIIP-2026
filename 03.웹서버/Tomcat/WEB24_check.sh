@@ -23,13 +23,19 @@ command_log_start
 source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
 
 diagnose_web_upload_directory() {
-    local upload="$1" document_root="$2" mode
-    local result="MANUAL" status="수동진단" evidence="- 업로드 경로와 문서 루트: 확인 불가 (경로 미지정 또는 접근 불가)"
+    local upload="$1" document_root="$2" mode upload_name root_name reason=""
+    local result="MANUAL" status="수동진단" evidence=""
     local summary="적용 중인 업로드 경로와 웹 문서 루트의 절대 경로를 지정하세요."
 
-    if [[ "$upload" == /* && "$document_root" == /* ]] &&
-        upload="$(web_log_directory "$upload")" &&
-        document_root="$(web_log_directory "$document_root")"; then
+    if [[ "$upload" != /* || "$document_root" != /* ]]; then
+        reason="두 경로의 절대 경로 지정 필요"
+    elif ! upload="$(web_log_directory "$upload")"; then
+        reason="업로드 경로 조회 실패"
+    elif ! document_root="$(web_log_directory "$document_root")"; then
+        reason="문서 루트 조회 실패"
+    else
+        ciip_display_name upload_name "$upload"
+        ciip_display_name root_name "$document_root"
         if [[ "$upload" == "$document_root" ||
               "$upload" == "${document_root%/}/"* ||
               "$document_root" == "${upload%/}/"* ]]; then
@@ -50,8 +56,17 @@ diagnose_web_upload_directory() {
             fi
         else
             evidence="- 업로드 경로와 문서 루트: 분리
-- 업로드 디렉터리 권한: 확인 불가"
+- 업로드 디렉터리 권한: 확인 불가 (권한 조회 실패)"
         fi
+        evidence+=$'\n'"- 업로드 경로: $upload_name
+- 문서 루트: $root_name"
+    fi
+    if [[ -n "${reason:-}" ]]; then
+        ciip_display_name upload_name "${1:-미지정}"
+        ciip_display_name root_name "${2:-미지정}"
+        evidence="- 업로드 경로와 문서 루트: 확인 불가 ($reason)
+- 입력한 업로드 경로: $upload_name
+- 입력한 문서 루트: $root_name"
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \

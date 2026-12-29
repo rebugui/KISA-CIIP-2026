@@ -20,6 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
+source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 
 ITEM_ID="WEB-22"
@@ -35,34 +36,40 @@ GUIDELINE_REMEDIATION="필수 에러 코드에 대해 일원화된 에러 페이
 # 승인된 오류 페이지 본문과 수집한 HTTP 응답(헤더 및 본문)을 비교합니다.
 # 대상 Apache 가상 호스트의 ErrorDocument 설정을 확인하고 --case CODE APPROVED RESPONSE를 반복합니다.
 # 제품 기본 페이지가 반환되는 것으로 확인된 코드는 --default CODE RESPONSE로 지정합니다.
-result="MANUAL"
-status="수동진단"
-summary="필수 오류 코드별 실제 응답과 승인된 공용 오류 페이지를 확인하세요. 압축·분할 전송을 해제한 원문을 --case에 지정하세요."
-evidence=""
-if scan="$(web_error_pages "$@" 2>/dev/null)"; then
-    read -r result required checked bad incomplete <<< "$scan"
-    evidence="- 필수 오류 코드: ${required}개
+codes="404 500"
+if [[ "${1:-}" == --required ]]; then
+    codes=""
+    for code in "${@:2}"; do
+        [[ "$code" =~ ^[45][0-9][0-9]$ ]] || break
+        codes+="${codes:+ }$code"
+    done
+fi
+apache_collect errors "${codes:-404 500}"
+result="$ap_result" response=""
+evidence="$ap_details"$'\n'"- 확인한 코드: ${codes:-확인 불가}"
+if [[ " $* " != *" --case "* && " $* " != *" --default "* ]] && (( ! $# || ${#codes} )); then
+    evidence+=$'\n- 오류 응답: 미제출'
+elif scan="$(web_evidence_details=1 web_error_pages "$@" 2>/dev/null)"; then
+    read -r response required checked bad incomplete <<< "$scan"
+    evidence+="
+- 필수 오류 코드: ${required}개
 - 승인 내용 일치: ${checked}개
 - 기본 페이지 또는 정보 노출: ${bad}건
 - 추가 확인: ${incomplete}건"
-    case "$result" in
-        GOOD) status="양호"; summary="필수 오류 응답에서 승인된 페이지 내용을 확인했습니다." ;;
-        VULNERABLE) status="취약"; summary="오류 응답에 제품 기본 페이지 또는 내부 정보 노출이 확인됐습니다." ;;
-    esac
+    if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
+    evidence+=$'\n- 확인 범위: 지정한 응답 (다른 가상 호스트·경로 미확인)'
+    if (( ! ap_complete )) && [[ "$response" == GOOD ]]; then result=GOOD
+    else apache_with_response "$response"; fi
+else
+    evidence+=$'\n- 오류 응답: 확인 불가 (입력 또는 응답 파일 확인 필요)'
+    apache_with_response MANUAL
 fi
-if [[ -n "$evidence" && ( " $* " == *" --case "* || " $* " == *" --default "* ) ]]; then
-    codes="" listing=0
-    for argument in "$@"; do
-        case "$argument" in
-            --required) listing=1 ;;
-            --*) listing=0 ;;
-            *) if (( listing )) && [[ "$argument" =~ ^[0-9]{3}$ ]]; then codes="${codes:+$codes, }$argument"; fi ;;
-        esac
-    done
-    evidence+=$'\n'"- 확인 범위: 필수 코드(${codes:-404, 500})에 지정한 응답 (다른 가상 호스트·경로 미확인)"
-fi
-[[ -n "$evidence" ]] || evidence="- 오류 응답: 확인 불가 (입력 또는 응답 파일 확인 필요)"
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
-    "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
-verify_result_saved "$ITEM_ID"
+case "$result" in
+    GOOD) if [[ "$response" == GOOD ]]; then summary="필수 오류 응답에서 승인된 페이지 내용을 확인했습니다."
+          else summary="모든 서비스 호스트에 필수 오류 코드의 페이지가 지정되어 있습니다."; fi ;;
+    VULNERABLE) if [[ "$response" == VULNERABLE ]]; then summary="오류 응답에 제품 기본 페이지 또는 내부 정보 노출이 확인됐습니다."
+                else summary="오류 페이지를 지정하지 않은 서비스 호스트가 있습니다."; fi ;;
+    *) summary="필수 오류 코드별 페이지 지정과 실제 응답을 확인하세요. 응답을 제출할 때는 압축·분할 전송을 해제한 원문을 --case에 지정하세요."
+       (( ap_complete )) || summary="Apache 설정의 일부 또는 전체를 자동 수집하지 못했습니다. $summary" ;;
+esac
+apache_save

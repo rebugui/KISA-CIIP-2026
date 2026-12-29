@@ -36,12 +36,19 @@ case "$download" in
 esac
 evidence="- 업로드 제한: 확인 불가
 - 다운로드 제한 (담당자 입력): $download_label"
-if scan="$(inspect_web_transfer_limits Tomcat UNKNOWN "$@" 2>/dev/null)"; then
+if scan="$(web_evidence_details=1 inspect_web_transfer_limits Tomcat UNKNOWN "$@" 2>/dev/null)"; then
     read -r _ limited unlimited unresolved <<< "$scan"
     evidence="- 업로드 제한: ${limited}건
 - 업로드 미제한: ${unlimited}건
 - 추가 확인: ${unresolved}건
 - 다운로드 제한 (담당자 입력): $download_label"
+    if [[ "$scan" == *$'\n'* ]]; then
+        evidence+=$'\n- multipart-config 크기 단위: 바이트'
+        tomcat_append_details "$scan"
+    else
+        evidence="- 업로드 제한: 확인 불가 (서술자 미지정 또는 유효한 multipart 설정 미확인)
+- 다운로드 제한 (담당자 입력): $download_label"
+    fi
     if (( unlimited )); then
         summary="제공된 서술자에 업로드 제한이 없는 multipart 설정이 있습니다. 실제 배포·프록시 제한 및 다운로드 정책과 대조하세요."
     fi

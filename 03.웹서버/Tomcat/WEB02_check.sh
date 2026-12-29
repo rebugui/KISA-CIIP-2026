@@ -39,16 +39,21 @@ fi
 summary="실제 관리 애플리케이션의 Realm, 계정 파일 및 CredentialHandler를 확인하세요."
 evidence=""
 if [[ -n "$account_file" ]] &&
-    inventory="$(inspect_tomcat_manager_accounts \
+    inventory="$(web_evidence_details=1 inspect_tomcat_manager_accounts \
         --password-inventory "$account_file" 2>/dev/null)"; then
     read -r accounts missing <<< "$inventory"
     evidence="- XML 관리 계정: ${accounts}건
 - 비밀번호 속성 누락 또는 빈 값: ${missing}건"
+    tomcat_append_details "$inventory"
     summary="실제 적용된 CredentialHandler와 관리 계정의 비밀번호 저장 및 복잡도 정책을 확인하세요."
 elif [[ -n "$account_file" ]]; then
     evidence="- XML 관리 계정: 확인 불가 (XML 판독 실패)"
 else
     evidence="- 계정 파일: 미지정"
+fi
+if [[ -n "$account_file" ]]; then
+    ciip_display_name display "$account_file"
+    evidence+=$'\n'"- 계정 파일: $display"
 fi
 if (( $# > 1 )); then
     if handlers="$(inspect_tomcat_manager_accounts \

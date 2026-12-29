@@ -33,21 +33,46 @@ diagnose_web_config_permissions() {
         ls_flags="-lde"
     fi
 
+    local seen="" details="" dir mask explicit=$#
+    if ! nginx_collect config_files; then
+        if (( ! explicit )) || nginx_config_unknown; then
+            unresolved=1
+        else
+            ng_details="- nginx: 명령 없음"$'\n- 실행 중인 마스터: 없음 (지정 경로만 점검)'
+        fi
+        if [[ -z "$ng_records" && -n "$ng_main" && -f "$ng_main" ]]; then ng_records=$ng_main; fi
+    fi
+    while IFS= read -r path; do
+        [[ "$path" == /* ]] || continue
+        if [[ -d "$path" ]]; then set -- "$@" "$path"; continue; fi
+        dir=${path%/*}
+        set -- "$@" "$path" "${dir:-/}"
+    done <<< "$ng_records"
     for path in "$@"; do
+        mask=0007
+        if (( explicit )); then explicit=$((explicit-1))
+        elif [[ -d "$path" ]]; then mask=0002; fi
+        [[ "$seen" != *$'\n'"$path"$'\n'* ]] || continue
+        seen+=$'\n'"$path"$'\n'
         if [[ "$path" != /* || -L "${path%/}" || ( ! -f "$path" && ! -d "$path" ) ]] ||
             ! metadata="$(command_value stat -c '%a %u %g' "$path" 2>/dev/null ||
                           command_value stat -f '%OLp %u %g' "$path" 2>/dev/null)"; then
+            details+=$'\n'"- $path: 소유자·권한 확인 불가"
             unresolved=$((unresolved + 1))
             continue
         fi
         read -r mode uid gid <<< "$metadata"
         if [[ ! "$mode" =~ ^[0-7]{1,4}$ || ! "$uid" =~ ^[0-9]+$ || ! "$gid" =~ ^[0-9]+$ ]]; then
+            details+=$'\n'"- $path: 소유자·권한 확인 불가"
             unresolved=$((unresolved + 1))
             continue
         fi
         checked=$((checked + 1))
-        if (( (8#$mode & 0007) != 0 )); then
+        details+=$'\n'"- $path: UID $uid, GID $gid, 권한 $mode"
+        if (( (8#$mode & mask) != 0 )); then
             exposed=$((exposed + 1))
+        elif (( mask==0002 && (8#$mode & 0005) )); then
+            unresolved=$((unresolved+1))
         elif ! listing="$(command_value LC_ALL=C ls "$ls_flags" "$path" 2>/dev/null)"; then
             unresolved=$((unresolved + 1))
         else
@@ -62,13 +87,13 @@ diagnose_web_config_permissions() {
         fi
     done
 
-    if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
 
-    evidence="- 점검 경로: ${checked}개
+    evidence="$ng_details$details"
+    if (( $# )); then evidence+="
+- 점검 경로: ${checked}개
 - 기타 사용자 권한 부여: ${exposed}개
-- 추가 확인: ${unresolved}건"
-    if (( ! $# )); then evidence+=$'\n- 점검 대상: 설정 경로 미지정'
-    elif (( ! exposed )) && ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'; fi
+- 추가 확인: ${unresolved}건"; fi
+    if (( ! $# )); then evidence+=$'\n- 점검 대상: 설정 경로 확인 불가'; fi
     if (( exposed )); then
         result="VULNERABLE"
         status="취약"

@@ -26,7 +26,7 @@ collect_web_processes() {
     local entry
     for entry in /proc/[0-9]*/status; do
         [[ -r "$entry" ]] || continue
-        command_exec awk -v names=" $* " '
+        command_exec awk '
             /^Name:/ {
                 name=$2
                 if (!index(names, " " name " ")) exit
@@ -37,14 +37,14 @@ collect_web_processes() {
             END {
                 if (pid && parent != "") print pid, parent, (uid == "" ? "unknown" : uid), name
             }
-        ' "$entry" 2>/dev/null || continue
+        ' "names= $* " "$entry" 2>/dev/null || continue
     done
 }
 
 diagnose_web_worker_account() {
     local product="$1" approved_uid="$2"
     shift 2
-    local processes counts workers root_workers unknown unapproved
+    local processes counts workers root_workers unknown unapproved pid worker_uid account
     local source_label="ps"
     local result="MANUAL" status="수동진단" evidence=""
     local summary="현재 프로세스 범위에서 ${product} 요청 처리 프로세스의 권한을 확인할 수 없습니다."
@@ -54,7 +54,8 @@ diagnose_web_worker_account() {
         source_label="/proc/*/status"
     fi
 
-    counts="$(awk -v names=" $* " -v approved="$approved_uid" '
+    counts="$(CIIP_WEB_NAMES=" $* " CIIP_WEB_APPROVED="$approved_uid" awk '
+        BEGIN { names=ENVIRON["CIIP_WEB_NAMES"]; approved=ENVIRON["CIIP_WEB_APPROVED"] }
         {
             name=$4
             sub(/^.*\//, "", name)
@@ -74,6 +75,8 @@ diagnose_web_worker_account() {
                 else if (approved !~ /^[1-9][0-9]*$/ || "uid:" uid[pid] != "uid:" approved) unapproved++
             }
             print workers+0, root_workers+0, unknown+0, unapproved+0
+            for (pid in command)
+                if ((parent[pid] in command) && command[parent[pid]] == command[pid]) print pid, uid[pid]
         }
     ' <<< "$processes")"
     read -r workers root_workers unknown unapproved <<< "$counts"
@@ -82,6 +85,15 @@ diagnose_web_worker_account() {
 - 유효 UID 0: ${root_workers}개
 - UID 확인 불가: ${unknown}개
 - 승인 여부 확인 필요: ${unapproved}개"
+    if (( workers )); then
+        while read -r pid worker_uid; do
+            account=""
+            if [[ "$worker_uid" =~ ^[0-9]+$ ]]; then
+                account="$(command_value id -nu "$worker_uid" 2>/dev/null)" || account=""
+            fi
+            evidence+=$'\n'"- 요청 처리 프로세스 PID $pid: UID $worker_uid, 계정 ${account:-확인 불가}"
+        done <<< "${counts#*$'\n'}"
+    fi
     if (( root_workers )); then
         result="VULNERABLE"
         status="취약"

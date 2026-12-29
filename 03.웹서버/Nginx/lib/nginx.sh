@@ -1,272 +1,271 @@
 #!/bin/bash
-# nginx -T 전체 설정에서 항목별 증적 수집.
 source "$SCRIPT_DIR/lib/web_service_state.sh" || return 1
+source "$SCRIPT_DIR/lib/web_log_permissions.sh" || return 1
 
-declare -F command_exec >/dev/null || command_exec() (
-    while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do export "$1"; shift; done
-    "$@"
-)
-
-# nginx writes build options to stderr. Keep the combined stream used by the caller.
-nginx_version_stream() {
-    nginx -V 2>&1
-}
-
-nginx_build_options() {
-    ciip_web_output "nginx -V 2>&1" nginx_version_stream
-}
-
-scan_nginx_config() {
-    local directive="$1" config_path="${CIIP_NGINX_CONFIG:-}"
-    if [[ -n "$config_path" ]]; then
-        [[ "$config_path" == /* && -f "$config_path" && -r "$config_path" ]] || return 1
+# Only retain build paths. Never log the contents of a configuration or -g.
+nginx_paths() {
+    local shown=""
+    if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
+        shown="nginx -V 2>&1 | LC_ALL=C awk $(command_quote "$nginx_build_filter")"
     fi
-    nginx_dump "$directive"
+    ciip_web_output "$shown" nginx_print_build
+}
+nginx_build_filter='/^configure arguments:/ {for(i=1;i<=NF;i++) if ($i ~ /^--(prefix|conf-path|http-log-path|error-log-path)=/) print $i}'
+nginx_print_build() {
+    nginx -V 2>&1 | LC_ALL=C awk "$nginx_build_filter"
+}
+
+nginx_note() {
+    ng_details+="$ng_sep$1"
+    ng_sep=$'\n'
+}
+
+# Check metadata before invoking the configuration loader. No argv[0] taken
+# from a process listing is ever executed.
+nginx_trusted() {
+    local path="$1" uid mode
+    [[ "$path" == /* && ! "$path" =~ [[:cntrl:]] && ! -L "$path" ]] || return 1
+    uid="$(read_web_log_owner "$path" 2>/dev/null)" || return 1
+    mode="$(read_web_log_mode "$path" 2>/dev/null)" || return 1
+    [[ "$uid" =~ ^[0-9]+$ ]] && (( !(8#$mode & 0022) )) || return 1
+    [[ "$uid" == 0 || "$uid" == "$EUID" ]] && return 0
+    if [[ "$ng_workers" == pending ]]; then
+        ng_workers="$(ciip_web_worker_uids Nginx 2>/dev/null)" || ng_workers=""
+    fi
+    [[ $'\n'"$ng_workers"$'\n' == *$'\n'"$uid"$'\n'* ]]
+}
+
+# Follow includes without evaluating file contents or loading modules. Keep the
+# paths even on refusal so WEB-14 can report unsafe configuration metadata.
+nginx_preflight() {
+    local file="$1" dir="${1%/*}" children kind pattern match
+    local -a web_source=(cat "$file")
+    [[ "$ng_checked" != *$'\n'"$file"$'\n'* ]] || return 0
+    ng_checked+=$'\n'"$file"$'\n'
+    ng_records+="${ng_records:+$'\n'}$file"
+    if [[ ! -f "$file" ]] || ! nginx_trusted "$file" || ! nginx_trusted "${dir:-/}"; then
+        nginx_note "- 설정 검사 생략: $file (파일 또는 디렉터리 소유자·쓰기 권한 확인 필요)"
+        return 1
+    fi
+    children="$(ciip_web_filter awk -f "$SCRIPT_DIR/lib/nginx_config.awk" scope=includes 2>/dev/null)" || return 1
+    while IFS=$'\t' read -r kind pattern; do
+        [[ "$kind" == include ]] || continue
+        [[ "$pattern" == /* ]] || pattern="${ng_main%/*}/$pattern"
+        dir=${pattern%/*}
+        if [[ "$dir" == *[\*\?\[]* ]] || ! nginx_trusted "${dir:-/}"; then
+            ng_records+=$'\n'"${dir:-/}"
+            nginx_note "- include 디렉터리: $dir (권한 또는 범위 확인 필요)"
+            return 1
+        fi
+        if [[ "$pattern" == *[\*\?\[]* ]]; then
+            local IFS=""
+            for match in $pattern; do
+                [[ -e "$match" || -L "$match" ]] || continue
+                nginx_preflight "$match" || return 1
+            done
+        else
+            nginx_preflight "$pattern" || return 1
+        fi
+    done <<< "$children"
+}
+
+nginx_select() {
+    local standard masters line owner binary arg value config="" prefix="" requested="${CIIP_NGINX_CONFIG:-}"
+    local ng_checked="" i main="" options="" multiple=0
+    local -a argv
+    ng_prefix="" ng_main="" ng_options=()
+    [[ -z "$requested" ]] || nginx_note "- 지정 설정: ${requested//[[:cntrl:]]/?}"
+    if ! standard="$(command -v nginx)"; then nginx_note "- nginx: 명령 없음"; return 1; fi
+    if ! masters="$(ciip_web_owned_masters Nginx 2>/dev/null)"; then
+        nginx_note "- 실행 인스턴스: 확인 불가 (프로세스 조회 실패)"
+        return 1
+    fi
+    if [[ -z "$masters" ]]; then
+        nginx_note "- Nginx: 실행 중이 아님"
+        config="$requested"
+    else
+        while read -r owner binary line; do
+            nginx_note "- 마스터 UID $owner: $binary $line"
+            if [[ "$owner" != 0 && "$owner" != "$EUID" ]]; then
+                nginx_note "- 다른 계정의 인자: 설정 실행 생략"
+                multiple=1
+                continue
+            fi
+            if [[ "$binary" != nginx && ( "$binary" != /* || ! "$binary" -ef "$standard" ) ]]; then
+                nginx_note "- 실행 파일: 표준 nginx와 일치 여부 확인 불가"
+                return 1
+            fi
+            if [[ -n "$main" ]]; then multiple=1; continue; fi
+            main="$binary"
+            [[ -n "$line" ]] || continue
+            read -r -a argv <<< "$line"
+            for ((i=0;i<${#argv[@]};i++)); do
+                arg=${argv[i]}
+                case "$arg" in
+                    -c*|-p*)
+                        value=${arg:2}
+                        if [[ -z "$value" ]]; then i=$((i+1)); value=${argv[i]:-}; fi
+                        [[ -n "$value" ]] || return 1
+                        if [[ "$arg" == -c* ]]; then config="$value"; else prefix="$value"; fi ;;
+                    *) return 1 ;;
+                esac
+            done
+        done <<< "$masters"
+        if (( multiple )); then nginx_note "- 인스턴스 범위: 단일 대상 확인 불가"; return 1; fi
+    fi
+    options="$(nginx_paths 2>/dev/null)" || options=""
+    while IFS= read -r line; do
+        case "$line" in
+            --prefix=*) ng_prefix=${line#*=} ;;
+            --conf-path=*) ng_main=${line#*=} ;;
+            --http-log-path=*) ng_access=${line#*=} ;;
+            --error-log-path=*) ng_error=${line#*=} ;;
+        esac
+    done <<< "$options"
+    if [[ -n "$prefix" ]]; then
+        nginx_trusted "${prefix%/}" || { nginx_note "- prefix: 소유자·권한 확인 필요"; return 1; }
+        ng_prefix="$prefix"; ng_options+=(-p "$prefix")
+    fi
+    if [[ -n "$config" ]]; then
+        if [[ "$config" != /* ]]; then
+            [[ -n "$main" && "$ng_prefix" == /* ]] || return 1
+            config="${ng_prefix%/}/$config"
+        fi
+        ng_main="$config"; ng_options+=(-c "$config")
+    fi
+    if [[ -n "$requested" && ( "$requested" != /* || ! "$requested" -ef "$ng_main" ) ]]; then
+        nginx_note "- 지정 설정: 읽기 불가 또는 실행 설정과 불일치"; return 1
+    fi
+    if [[ -n "$ng_main" ]]; then
+        nginx_note "- 주 설정 파일: $ng_main"
+        if [[ ! -f "$ng_main" || ! -r "$ng_main" ]]; then
+            nginx_note "- 주 설정 파일: 없음 또는 읽기 불가"; return 1
+        fi
+        if (( EUID==0 )); then nginx_preflight "$ng_main" || return 1; fi
+    fi
+}
+
+nginx_collect() {
+    local scope="$1" dump kind value rest
+    local -a web_source=(nginx -T) ng_options=()
+    ng_details="" ng_sep="" ng_records="" ng_result=MANUAL ng_complete=0 ng_bad="" ng_count=""
+    ng_workers=pending
+    ng_main="" ng_access="" ng_error="" ng_prefix=""
+    if ! nginx_select; then nginx_note "- Nginx 설정: 확인 불가 (대상 또는 권한 확인 필요)"; return 1; fi
+    ng_records=""
+    web_source+=(${ng_options[@]+"${ng_options[@]}"})
+    if [[ "$scope" == config_files ]]; then
+        if dump="$(ciip_web_filter awk '/^# configuration file .*:$/ {print substr($0,22,length($0)-22)}' 2>/dev/null)" &&
+            [[ -n "$dump" ]]; then ng_records=$dump; ng_complete=1; return 0; fi
+    elif dump="$(ciip_web_filter awk -f "$SCRIPT_DIR/lib/nginx_config.awk" "scope=$scope" "required_list=${2:-}" 2>/dev/null)"; then
+        while IFS=$'\t' read -r kind value rest; do
+            case "$kind" in
+                result) ng_result="$value"; read -r ng_count ng_bad <<< "$rest"; ng_complete=1 ;;
+                '- '*) nginx_note "$kind" ;;
+                *) ng_records+="${ng_records:+$'\n'}$kind"$'\t'"$value" ;;
+            esac
+        done <<< "$dump"
+        if (( ng_complete )); then return 0; fi
+    fi
+    nginx_note "- Nginx 설정: 확인 불가 (nginx -T 또는 분석 실패)"
+    return 1
+}
+
+nginx_config_unknown() {
+    local masters
+    command -v nginx >/dev/null 2>&1 && return 0
+    masters="$(ciip_web_owned_masters Nginx 2>/dev/null)" || return 0
+    [[ -n "$masters" ]]
+}
+
+nginx_with_response() {
+    local response="$1" supplied="${2:-1}"
+    if [[ "$response" == VULNERABLE ]]; then
+        result=VULNERABLE
+    elif [[ "$response" == GOOD ]]; then
+        if [[ "$ng_result" == GOOD ]]; then result=GOOD
+        elif [[ "$ng_result" == VULNERABLE ]]; then result=MANUAL
+        elif (( ng_complete && ng_count > 0 && ng_count <= supplied )); then result=GOOD
+        elif (( !ng_complete )) && ! nginx_config_unknown; then result=GOOD
+        else result=MANUAL; fi
+    elif [[ "$ng_result" != VULNERABLE ]]; then result=MANUAL
+    else result=VULNERABLE; fi
+}
+
+nginx_status() {
+    case "$result" in
+        GOOD) status="양호" ;;
+        VULNERABLE) status="취약" ;;
+        *) result=MANUAL; status="수동진단" ;;
+    esac
 }
 
 diagnose_nginx_feature() {
-    local directive="$1" review="${2:-}" review_label="$1"
-    [[ "$directive" != proxy_pass ]] || review_label="proxy_pass/grpc_pass"
-    local counts enabled disabled partial response
-    if [[ -z "${CIIP_COMMAND_LOG:-}" ]] && declare -F command_log_start >/dev/null; then command_log_start; fi
-    local config_path="${CIIP_NGINX_CONFIG:-}"
-    local result="MANUAL" status="수동진단" evidence="- Nginx 설정: 확인 불가 (조회 또는 분석 실패)"
-    local summary="대상 Nginx의 전체 구성과 include 파일을 확인할 수 없습니다. nginx -T를 실행할 수 있는 권한과 설정 경로를 확인하세요."
-
-    if [[ -n "$config_path" && ( "$config_path" != /* || ! -f "$config_path" || ! -r "$config_path" ) ]]; then
-        evidence="- Nginx 설정 파일: 확인 불가 (절대 경로 또는 읽기 권한 확인 필요)"
-        summary="CIIP_NGINX_CONFIG에 Nginx 서비스가 사용하는 읽을 수 있는 설정 파일의 절대 경로를 지정하세요."
-    elif counts="$(scan_nginx_config "$directive")"; then
-        if [[ "$directive" != disable_symlinks && "$counts" != NO_HTTP_SERVER && "$counts" != LISTING_SCOPE_UNKNOWN ]]; then
-            read -r enabled disabled partial <<< "$counts"
-            evidence="- $directive 활성화: ${enabled}건
-- $directive 비활성화: ${disabled}건"
-        fi
-        if [[ "$counts" == NO_HTTP_SERVER ]]; then
-            summary="점검 대상 HTTP 가상 서버를 설정에서 식별할 수 없습니다. 실제 서비스의 구성 파일과 리스너를 확인하세요."
-            evidence="- HTTP server 블록: 확인 불가 (점검 대상 미식별)"
-        elif [[ "$counts" == LISTING_SCOPE_UNKNOWN ]]; then
-            summary="디렉터리 목록 설정이 범위별로 다릅니다. 대상 경로에 적용된 설정과 실제 디렉터리 응답을 확인하세요."
-            evidence="- autoindex: on과 off 모두 확인"
-        elif [[ "$directive" == disable_symlinks ]]; then
-            read -r result enabled disabled partial <<< "$counts"
-            evidence="- 링크 허용 설정: ${enabled}건
-- 전면 차단 지시자: ${disabled}건
-- 범위 제한: ${partial}건"
-            case "$result" in
-                GOOD) status="양호"; summary="HTTP 전역에 disable_symlinks on이 설정되어 있으며 완화 설정이 확인되지 않았습니다." ;;
-                VULNERABLE) status="취약"; summary="심볼릭 링크를 허용하는 설정 또는 기본값이 적용되어 있습니다." ;;
-                *) summary="서비스 경로별 disable_symlinks의 실제 적용 범위를 확인하세요." ;;
-            esac
-        elif [[ "$directive" == http_tls ]]; then
-            evidence="- TLS 지정 설정: ${enabled}건"
-            if (( disabled )); then
-                summary="HTTP 서비스의 TLS 설정 범위를 확인할 수 없습니다. 대상 리스너와 실제 TLS 연결을 확인하세요."
-            elif (( enabled )); then
-                result="GOOD" status="양호"
-                summary="Nginx HTTP 구성에서 TLS가 활성화되어 있습니다."
-            else
-                result="VULNERABLE" status="취약"
-                summary="Nginx HTTP 구성에서 TLS 활성화 설정을 찾지 못했습니다."
-            fi
-        elif [[ "$directive" == auth_basic ]]; then
-            evidence="- 기본 인증 설정: ${enabled}건
-- 기본 인증 해제: ${disabled}건
-- 사용자 파일 설정: ${partial}건"
-            summary="보호 대상 경로별 기본 인증 또는 다른 접근 정책과 실제 비인증 응답을 확인하세요."
-        elif [[ "$directive" == cgi_gateway ]]; then
-            evidence="- CGI 계열 게이트웨이 전달 설정: ${enabled}건"
-            if (( enabled )); then
-                summary="CGI 계열 전달 설정이 있습니다. 실제 백엔드의 스크립트 실행 디렉터리와 허용 경로를 확인하세요."
-            else
-                result="GOOD" status="양호"
-                summary="읽어들인 Nginx 구성에 CGI 계열 게이트웨이 전달 설정이 없습니다."
-            fi
-        elif [[ "$review" == review ]]; then
-            evidence="- $review_label 지시자: ${enabled}건"
-            if (( enabled )); then
-                summary="$review_label 지시자가 확인되었습니다. 각 설정이 업무에 필요한지 승인 내역과 대조하세요."
-            else
-                result="GOOD" status="양호"
-                summary="읽어들인 Nginx 구성에서 $review_label 지시자가 발견되지 않았습니다."
-            fi
-        elif (( enabled )); then
-            result="VULNERABLE" status="취약"
-            summary="Nginx 구성에서 $directive 지시자가 기능을 활성화하는 값으로 설정되어 있습니다."
-        elif [[ ( "$directive" == dav_methods || "$directive" == autoindex || "$directive" == ssi ) &&
-                "${partial:-0}" != 0 ]]; then
-            evidence+=$'\n'"- 백엔드 전달 설정: ${partial}건"
-            case "$directive" in
-                autoindex) summary="프록시·게이트웨이 경로에서 백엔드가 제공하는 디렉터리 목록을 확인하세요." ;;
-                dav_methods) summary="프록시·게이트웨이 경로에서 백엔드가 제공하는 WebDAV를 확인하세요." ;;
-                ssi) summary="프록시·게이트웨이 경로에서 백엔드가 SSI를 처리하는지 확인하세요." ;;
-            esac
-        else
-            result="GOOD" status="양호"
-            if [[ "$directive" == autoindex ]]; then
-                summary="확인한 HTTP 서비스 구성에서 디렉터리 목록 표시가 비활성화되어 있습니다."
-            else
-                summary="읽어들인 Nginx 구성에서 $directive 지시자로 기능을 활성화한 설정이 없습니다. 기본값은 off입니다."
-            fi
-        fi
-    elif ! command -v nginx >/dev/null; then
-        evidence="- nginx: 명령 없음"
+    local directive="$1" response status result evidence summary
+    if [[ -z "${CIIP_COMMAND_LOG:-}" ]]; then command_log_start; fi
+    nginx_collect "$directive" || :
+    result="$ng_result"; evidence="$ng_details"
+    summary="Nginx 설정을 자동 수집하지 못했습니다. 전체 설정과 적용 범위를 확인하세요."
+    if [[ "$ng_details" == *"HTTP server 블록: 확인 불가"* ]]; then
+        summary="HTTP 서버를 식별할 수 없습니다. 대상 설정과 리스너를 확인하세요."
+    elif (( ng_complete )); then
+        case "$directive" in
+            cgi_gateway|proxy_pass|alias|mapping)
+                evidence+=$'\n'"- $directive 후보: $ng_count건"
+                summary="표시된 설정의 실행 범위와 업무상 필요 여부를 확인하세요."
+                if [[ "$result" == GOOD ]]; then summary="확인한 HTTP 구성에 $directive 설정이 없습니다."; fi ;;
+            auth_basic) evidence+=$'\n'"- 기본 인증 설정: $ng_count건"; summary="기본 인증 설정과 별도로 상위 경로 접근 통제를 확인하세요." ;;
+            http_tls)
+                case "$result" in
+                    GOOD) summary="모든 서비스에 TLS 리스너 또는 HTTPS 전환이 적용됩니다." ;;
+                    VULNERABLE) summary="HTTP 서비스에 TLS 리스너가 없습니다." ;;
+                    *) summary="호스트별 TLS 적용과 앞단의 암호화 종료 여부를 확인하세요." ;;
+                esac ;;
+            *)
+                case "$result" in
+                    VULNERABLE) summary="서비스 구역에서 허용된 기능을 확인했습니다. $directive 설정을 확인하세요." ;;
+                    GOOD) summary="확인한 HTTP 구역에서 $directive 설정으로 해당 기능이 차단되어 있습니다." ;;
+                esac ;;
+        esac
     fi
-
-
     if [[ "$directive" == autoindex ]] && (( $# >= 4 )); then
-        if response="$(web_index "${@:3}" 2>/dev/null)" &&
-            [[ "$response" == VULNERABLE ]]; then
-            result="VULNERABLE" status="취약"
+        if response="$(web_index "${@:3}" 2>/dev/null)" && [[ "$response" == VULNERABLE ]]; then
+            result=VULNERABLE
             summary="수집한 HTTP 응답에서 디렉터리 목록에 테스트 파일이 노출됩니다."
             evidence+=$'\n- 제출 응답의 파일 목록 노출: HTTP 200 응답에서 테스트 파일 목록 확인'
         else
             evidence+=$'\n- 제출 응답의 파일 목록 노출: 확인 불가'
         fi
     fi
-
     if [[ "$directive" == dav_methods && -n "${CIIP_NGINX_DAV_HOST:-}" && -n "${CIIP_NGINX_DAV_PATH:-}" ]]; then
-        if response="$(web_dav "$CIIP_NGINX_DAV_HOST" \
-            "${CIIP_NGINX_DAV_PORT:-80}" "$CIIP_NGINX_DAV_PATH" "${CIIP_HTTP_LOOPBACK:-127.0.0.1}" 2>/dev/null)" &&
-            [[ "$response" == DAV ]]; then
-            result="VULNERABLE" status="취약"
+        if response="$(web_dav "$CIIP_NGINX_DAV_HOST" "${CIIP_NGINX_DAV_PORT:-80}" "$CIIP_NGINX_DAV_PATH" "${CIIP_HTTP_LOOPBACK:-127.0.0.1}" 2>/dev/null)" && [[ "$response" == DAV ]]; then
+            result=VULNERABLE
             summary="선택한 로컬 경로의 HTTP OPTIONS 응답에서 WebDAV가 확인됐습니다."
             evidence+=$'\n- HTTP OPTIONS 응답: DAV 헤더 확인'
-        elif ! command -v curl >/dev/null; then
-            evidence+=$'\n- curl: 명령 없음'
-        else
-            evidence+=$'\n- HTTP OPTIONS 응답: DAV 헤더 미확인'
-        fi
+        elif ! command -v curl >/dev/null; then evidence+=$'\n- curl: 명령 없음'
+        else evidence+=$'\n- HTTP OPTIONS 응답: DAV 헤더 미확인'; fi
     fi
-
-    if [[ "$result" == GOOD ]] && nginx_other_instance; then
-        evidence+=$'\n- 확인 범위: 다른 Nginx 인스턴스 확인 필요'
-        result="MANUAL" status="수동진단"
-        summary="실행 중이거나 구성된 다른 Nginx 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_NGINX_CONFIG로 지정해 점검하세요."
-    fi
-
+    nginx_status
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
 
-# Existence checks only: what else is served that the inspected configuration does not cover.
-nginx_process_args() {
-    source "$SCRIPT_DIR/lib/web_service_state.sh" || return 1
-    local pattern='^(nginx:|([^[:blank:]]*/)?nginx([[:blank:]]|$))'
-    ciip_web_ps Nginx instance "$pattern" 2>/dev/null && return 0
-    local entry line found=1
-    for entry in /proc/[0-9]*/cmdline; do
-        [[ -r "$entry" ]] || continue
-        line="$(ciip_web_cmdline "$entry" Nginx instance "$pattern")" || continue
-        found=0
-        [[ -z "$line" ]] || printf '%s\n' "$line"
-    done
-    return "$found"
-}
-
-nginx_dump() {
-    local -a web_source=(nginx -T)
-    [[ -z "${CIIP_NGINX_CONFIG:-}" ]] || web_source+=(-c "$CIIP_NGINX_CONFIG")
-    case "$1" in
-        main_file) ciip_web_filter awk 'NR==1 && /^# configuration file .*:$/ {print}' 2>/dev/null ;;
-        config_files) ciip_web_filter awk '/^# configuration file .*:$/ {print}' 2>/dev/null ;;
-        *) ciip_web_filter awk -v scope="$1" -f "$SCRIPT_DIR/lib/nginx_config.awk" 2>/dev/null ;;
-    esac
-}
-
-nginx_server_present() {
-    local processes
-    processes="$(nginx_process_args)" || return 0
-    grep -Eq '^(nginx:|([^[:blank:]]*/)?nginx([[:blank:]]|$))' <<< "$processes"
-}
-
-nginx_config_unknown() {
-    command -v nginx >/dev/null 2>&1 || nginx_server_present
-}
-
-nginx_main_config() {
-    local dump line
-    dump="$(nginx_dump main_file)" || return 1
-    line="${dump%%$'\n'*}"
-    [[ "$line" == "# configuration file "*: ]] || return 1
-    line="${line#\# configuration file }"
-    printf '%s\n' "${line%:}"
-}
-
-# 0 when a running instance uses another binary or configuration, or ps fails.
-nginx_other_instance() {
-    [[ -z "${CIIP_NGINX_CONFIG:-}" ]] || return 1
-    local processes standard main="" value i
-    local -a argv
-    processes="$(nginx_process_args)" || return 0
-    while read -r -a argv; do
-        [[ "${argv[0]:-} ${argv[1]:-} ${argv[2]:-}" == "nginx: master process" ]] || continue
-        if [[ "${argv[3]:-}" == /* ]]; then
-            standard="$(command -v nginx)" || return 0
-            [[ "${argv[3]}" -ef "$standard" ]] || return 0
-        fi
-        for (( i=4; i<${#argv[@]}; i++ )); do
-            case "${argv[i]}" in
-                -p*) return 0 ;;
-                -c*)
-                    value="${argv[i]#-c}"
-                    [[ -n "$value" ]] || value="${argv[i+1]:-}"
-                    [[ -n "$main" ]] || main="$(nginx_main_config)" || return 0
-                    [[ "$value" -ef "$main" ]] || return 0 ;;
-            esac
-        done
-    done <<< "$processes"
-    return 1
-}
-
-# 0 when more than one named host is configured ("plain_hosts": HTTP hosts only), or unknown.
 nginx_other_hosts() {
-    local scope="${1:-hosts}" supplied="${2:-1}" names count
-    if ! names="$(nginx_dump "$scope")"; then
-        nginx_config_unknown
-        return
-    fi
-    count="$(grep -c . <<< "$names" || :)"
-    (( count > 1 && count > supplied ))
+    nginx_collect "${1:-hosts}" || return 0
+    (( ng_count > ${2:-1} ))
 }
 
-# 0 when a loaded configuration file is not among the reviewed paths, or unknown.
 web_main_config_missing() {
-    local dump line file path found seen=0
-    if ! dump="$(nginx_dump config_files)"; then nginx_config_unknown; return; fi
-    while IFS= read -r line; do
-        [[ "$line" == "# configuration file "*: ]] || continue
-        file="${line#\# configuration file }"; file="${file%:}"
-        seen=1 found=0
-        for path in "$@"; do [[ "$path" -ef "$file" ]] && found=1; done
-        (( found )) || return 0
-    done <<< "$dump"
-    (( ! seen ))
-}
-
-web_log_other_targets() {
-    local values value directory parent known prefix
-    declare -F web_log_directory >/dev/null || source "$SCRIPT_DIR/lib/web_log_permissions.sh" || return 0
-    if ! values="$(nginx_dump logs)"; then
-        nginx_config_unknown
-        return
-    fi
-    while IFS= read -r value; do
-        case "$value" in ''|off|stderr|syslog:*|memory:*|/dev/*) continue ;; esac
-        if [[ "$value" != /* && "$value" != *'$'* ]] && prefix="$(nginx_build_options)" &&
-            [[ "$prefix" =~ --prefix=([^[:space:]]+) ]]; then
-            value="${BASH_REMATCH[1]%/}/$value"
-        fi
-        [[ "$value" == /* && "${value%/*}" != *'$'* ]] || return 0
-        directory="$(web_log_directory "${value%/*}")" || return 0
-        known=0
-        for parent in "$@"; do
-            parent="$(web_log_directory "$parent")" || continue
-            [[ "$directory" == "$parent" || "$directory" == "$parent/"* ]] && known=1
+    local file path matched
+    nginx_collect config_files || return 0
+    while IFS= read -r file; do
+        matched=0
+        for path in "$@"; do
+            if [[ "$path" -ef "$file" ]]; then matched=1; break; fi
         done
-        (( known )) || return 0
-    done <<< "$values"
+        (( matched )) || return 0
+    done <<< "$ng_records"
     return 1
 }

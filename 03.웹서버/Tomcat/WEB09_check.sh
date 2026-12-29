@@ -25,7 +25,7 @@ source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
 
 diagnose_vendor_web_worker_account() {
     local product="$1" approved_uid="$2" counts observed root_workers other
-    local root_jsvc=0 unresolved=0 controllers
+    local root_jsvc=0 unresolved=0 controllers details=""
     local -a columns=(-o args=)
     local result="MANUAL" status="수동진단" evidence="- 요청 처리 프로세스: 확인 불가 (ps 조회 실패)"
     local summary="서비스가 구동 중인 호스트에서 실행 계정과 승인된 전용 UID를 확인하세요."
@@ -68,13 +68,22 @@ diagnose_vendor_web_worker_account() {
                     next
                 }
                 observed++
+                if (product=="Tomcat") {
+                    label=($1 !~ /^[0-9]+$/ ? "확인 불가" : $1)
+                    match_state=(approved !~ /^[1-9][0-9]*$/ ? "미지정" : ($1==approved ? "일치" : "불일치"))
+                    lines[observed]="- " (executable ~ /^jsvc/ ? "jsvc" : "JVM") " UID=" label ", 승인 UID 대조: " match_state
+                }
                 if ($1 ~ /^0+$/) { root_workers++; if (executable ~ /^jsvc/) root_jsvc++ }
                 else if ($1 !~ /^[0-9]+$/ || approved !~ /^[1-9][0-9]*$/ || $1 != approved)
                     other++
             }
-            END { print observed+0, root_workers+0, other+0, root_jsvc+0 }
+            END {
+                print observed+0, root_workers+0, other+0, root_jsvc+0
+                for (i=1;i<=observed;i++) if (i in lines) print lines[i]
+            }
         ' 2>/dev/null)"; then
         read -r observed root_workers other root_jsvc <<< "$counts"
+        if [[ "$counts" == *$'\n'* ]]; then details=$'\n'"${counts#*$'\n'}"; fi
         # A root jsvc whose own child is also jsvc is the controller, not a request worker.
         if [[ "$product" == Tomcat ]] && (( root_jsvc && observed > root_jsvc )); then
             web_source=(ps -e -ww -o pid= -o ppid= -o uid= -o args=)
@@ -87,8 +96,14 @@ diagnose_vendor_web_worker_account() {
                         for (pid in parent) if (parent[pid] in parent) master[parent[pid]]=1
                         for (pid in master) if (uid[pid] ~ /^0+$/) n++
                         print n+0
+                        for (pid in parent) if (pid ~ /^[0-9]+$/ && uid[pid] ~ /^[0-9]+$/)
+                            print "- jsvc PID=" pid ", UID=" uid[pid] ((pid in master) ? " (상위)" : "")
                     }
                 ' 2>/dev/null)"; then
+                if [[ "$controllers" == *$'\n'* ]]; then
+                    details+=$'\n'"${controllers#*$'\n'}"
+                    controllers=${controllers%%$'\n'*}
+                fi
                 observed=$((observed - controllers)) root_workers=$((root_workers - controllers))
             elif (( root_workers == root_jsvc )); then
                 unresolved=1
@@ -96,7 +111,7 @@ diagnose_vendor_web_worker_account() {
         fi
         evidence="- 요청 처리 프로세스: ${observed}개
 - 유효 UID 0: ${root_workers}개
-- 전용 UID 확인 필요: ${other}개"
+- 전용 UID 확인 필요: ${other}개$details"
         if (( unresolved )); then evidence+=$'\n- jsvc 제어 프로세스: 확인 불가'; fi
         if (( root_workers && !unresolved )); then
             result="VULNERABLE"

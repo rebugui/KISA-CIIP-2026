@@ -8,11 +8,7 @@ declare -F command_exec >/dev/null || command_exec() (
 
 declare -F command_value >/dev/null || command_value() { command_exec "$@"; }
 
-apache_main_document_root() {
-    source "$SCRIPT_DIR/lib/web_service_state.sh" || return 1
-    local -a web_source=("$@")
-    ciip_web_filter awk '/^Main DocumentRoot: / {print}'
-}
+source "$SCRIPT_DIR/lib/web_service_state.sh" || return 1
 
 apache_inspection_executable() {
     local command
@@ -23,276 +19,281 @@ apache_inspection_executable() {
     return 1
 }
 
-count_apache_directives() {
-    local files="$1" directive="$2" line path count total=0 found=0
-    local entry='^[[:blank:]]+\(([0-9]+|\*)\)[[:blank:]]+(/[^[:cntrl:]]+)$'
-    [[ "${files%%$'\n'*}" == "Included configuration files:" ]] || return 1
-    while IFS= read -r line; do
-        [[ "$line" == "Included configuration files:" ]] && continue
-        [[ "$line" =~ $entry ]] || return 1
-        path="${BASH_REMATCH[2]}"
-        [[ -f "$path" && -r "$path" ]] || return 1
-        # Apache joins a line ending in a single backslash with the next one.
-        count="$(command_value awk -v directive="$directive" '
-                     { line=pending $0; pending="" }
-                     line ~ /(^|[^\\])\\$/ { pending=substr(line,1,length(line)-1); next }
-                     tolower(line) ~ directive {n++}
-                     END { if (pending != "" && tolower(pending) ~ directive) n++; print n+0 }' "$path")" || return 1
-        total=$((total + count))
-        found=1
-    done <<< "$files"
-    (( found )) || return 1
-    printf '%s\n' "$total"
+# ap_* variables hold what one item collected:
+#   ap_details  "- ..." evidence lines      ap_result    GOOD, VULNERABLE or MANUAL
+#   ap_paths    "kind<TAB>path" rows        ap_complete  1 when everything was read
+apache_note() { ap_details+="${ap_details:+$'\n'}$1"; }
+apache_partial() { ap_unsure=1; [[ -z "${1:-}" ]] || apache_note "$1"; }
+
+apache_path_state() {
+    local uid mode
+    uid="$(command_value stat -c '%u' "$1" 2>/dev/null || command_value stat -f '%u' "$1" 2>/dev/null)" &&
+        mode="$(command_value stat -c '%a' "$1" 2>/dev/null || command_value stat -f '%OLp' "$1" 2>/dev/null)" &&
+        [[ "$uid" =~ ^[0-9]+$ && "$mode" =~ ^[0-7]+$ ]] && printf '%s %s' "$uid" "$mode"
 }
 
-scan_apache_directives() {
-    local directive="$1" config="${CIIP_APACHE_CONFIG:-}" executable files
-    local -a options=(-t -D DUMP_INCLUDES)
-    if [[ -n "$config" ]]; then
-        [[ "$config" == /* && -f "$config" && -r "$config" ]] && options+=(-f "$config") || options=()
-    fi
-    if (( ${#options[@]} )); then
-        executable="$(apache_inspection_executable)" &&
-            files="$(command_exec LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" || return 1
-        count_apache_directives "$files" "$directive"
-    else
+# "httpd -t" loads the modules named in the configuration, so an account that can
+# change the file or its directory could run code as the inspecting account.
+# strict: the path came from a process argument, which any user can choose.
+apache_config_safe() {
+    local config="$1" strict="$2" path uid mode
+    for path in "$config" "${config%/*}/"; do
+        read -r uid mode <<< "$(apache_path_state "$path")"
+        [[ -n "${mode:-}" ]] || return 1
+        (( (8#$mode & 0002) == 0 )) || return 1
+        (( strict )) || continue
+        (( (8#$mode & 0020) == 0 )) || return 1
+        [[ "$uid" == 0 || "$uid" == "$EUID" ]] ||
+            grep -Fqx -- "$uid" <<< "${ap_worker_uids:-}" || return 1
+    done
+}
+
+# Fill ap_instances with "config<TAB>root<TAB>names from -D".
+apache_select() {
+    local masters line owner binary arg value standard config root names requested="${CIIP_APACHE_CONFIG:-}"
+    local version i found=0
+    local -a argv
+    ap_instances=() ap_root="" ap_default="" ap_version=""
+    if ! ap_executable="$(apache_inspection_executable)"; then
+        apache_partial "- Apache 설정: 확인 불가 (조회 명령 apache2ctl·httpd·apachectl 없음)"
         return 1
     fi
-}
-
-# Existence checks only: what else is served that the inspected configuration does not cover.
-apache_process_args() {
-    source "$SCRIPT_DIR/lib/web_service_state.sh" || return 1
-    local pattern='^([^[:blank:]]*/)?(httpd|apache2)([.](prefork|worker|event))?([[:blank:]:]|$)'
-    ciip_web_ps Apache instance "$pattern" 2>/dev/null && return 0
-    local entry line found=1
-    for entry in /proc/[0-9]*/cmdline; do
-        [[ -r "$entry" ]] || continue
-        line="$(ciip_web_cmdline "$entry" Apache instance "$pattern")" || continue
-        found=0
-        [[ -z "$line" ]] || printf '%s\n' "$line"
-    done
-    return "$found"
-}
-
-apache_server_present() {
-    local processes
-    processes="$(apache_process_args)" || return 0
-    grep -Eq '^([^[:blank:]]*/)?(httpd|apache2)(\.(prefork|worker|event))?([[:blank:]:]|$)' <<< "$processes"
-}
-
-apache_config_files() {
-    local executable config="${CIIP_APACHE_CONFIG:-}" files line
-    local -a options=(-t -D DUMP_INCLUDES)
-    local entry='^[[:blank:]]+\(([0-9]+|\*)\)[[:blank:]]+(/[^[:cntrl:]]+)$'
-    [[ -z "$config" ]] || options+=(-f "$config")
-    executable="$(apache_inspection_executable)" || return 1
-    files="$(command_exec LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" || return 1
-    [[ "${files%%$'\n'*}" == "Included configuration files:" ]] || return 1
-    while IFS= read -r line; do
-        [[ "$line" =~ $entry ]] || continue
-        [[ -r "${BASH_REMATCH[2]}" ]] || return 1
-        printf '%s\n' "${BASH_REMATCH[2]}"
-    done <<< "$files"
-}
-
-# 0 when the configuration cannot be listed although a server is here.
-apache_config_unknown() {
-    apache_inspection_executable >/dev/null 2>&1 || apache_server_present
-}
-
-# 0 when a running instance uses another binary or configuration, or ps fails.
-apache_other_instance() {
-    [[ -z "${CIIP_APACHE_CONFIG:-}" ]] || return 1
-    local processes executable standard="" main="" name value i
-    local -a argv
-    processes="$(apache_process_args)" || return 0
-    while read -r -a argv; do
-        (( ${#argv[@]} )) || continue
-        name="${argv[0]##*/}"; name="${name%:}"
-        [[ "$name" =~ ^(httpd|apache2)(\.(prefork|worker|event))?$ ]] || continue
-        if [[ "${argv[0]}" == /* ]]; then
-            if [[ -z "$standard" ]]; then
-                executable="$(apache_inspection_executable)" || return 0
-                case "${executable##*/}" in
-                    apache2ctl) standard="${executable%/*}/apache2" ;;
-                    *) standard="${executable%/*}/httpd" ;;
-                esac
-            fi
-            [[ "${argv[0]}" -ef "$standard" ]] || return 0
+    if [[ -n "$requested" && ( "$requested" != /* || ! -f "$requested" || ! -r "$requested" ) ]]; then
+        apache_partial "- Apache 설정 파일: 확인 불가 (절대 경로 또는 읽기 권한 확인 필요)"
+        return 1
+    fi
+    local -a web_source=("$ap_executable" -V)
+    version="$(ciip_web_filter awk '/^Server version:/ { v=$3; sub(/^[^\/]*\//,"",v); print "version " v } / HTTPD_ROOT=| SERVER_CONFIG_FILE=/ { v=$0; sub(/^[^"]*"/,"",v); sub(/".*/,"",v); print ($0 ~ /HTTPD_ROOT=/ ? "root " : "config ") v }' 2>/dev/null)" || version=""
+    while read -r arg value; do
+        case "$arg" in
+            version) ap_version="$value" ;;
+            root) ap_root="${value%/}" ;;
+            config) ap_default="$value" ;;
+        esac
+    done <<< "$version"
+    if [[ -n "$ap_default" && "$ap_default" != /* && -n "$ap_root" ]]; then ap_default="$ap_root/$ap_default"; fi
+    case "${ap_executable##*/}" in
+        apache2ctl) standard="${ap_executable%/*}/apache2" ;;
+        *) standard="${ap_executable%/*}/httpd" ;;
+    esac
+    if ! masters="$(ciip_web_owned_masters Apache 2>/dev/null)"; then
+        [[ -n "$requested" ]] || apache_partial "- 실행 중인 Apache: 확인 불가 (프로세스 조회 실패)"
+        masters=""
+    elif [[ -z "$masters" ]]; then
+        apache_note "- 실행 중인 Apache: 없음 (설치된 설정으로 확인)"
+    fi
+    ap_worker_uids=""
+    if [[ -n "$masters" ]]; then ap_worker_uids="$(ciip_web_worker_uids Apache 2>/dev/null)" || ap_worker_uids=""; fi
+    while read -r owner binary line; do
+        [[ -n "$owner" ]] || continue
+        found=1
+        if [[ -z "$requested" ]]; then apache_note "- 실행 중인 Apache: UID $owner, $binary${line:+ $line}"; fi
+        config="" root="" names="" value=""
+        if [[ "$owner" != 0 && "$owner" != "$EUID" ]]; then
+            [[ -n "$requested" ]] || apache_partial "- 확인하지 못한 인스턴스: 다른 계정(UID $owner)의 실행 인자는 사용하지 않음"
+            continue
         fi
-        for (( i=1; i<${#argv[@]}; i++ )); do
-            case "${argv[i]}" in
-                -d*) return 0 ;;
-                -f*)
-                    value="${argv[i]#-f}"
-                    [[ -n "$value" ]] || value="${argv[i+1]:-}"
-                    if [[ -z "$main" ]]; then
-                        main="$(apache_config_files)" || return 0
-                        main="${main%%$'\n'*}"
-                    fi
-                    [[ "$value" -ef "$main" ]] || return 0 ;;
+        if [[ "$binary" == /* && ! "${binary%:}" -ef "$standard" ]]; then
+            [[ -n "$requested" ]] || apache_partial "- 확인하지 못한 인스턴스: 조회 도구와 다른 실행 파일 $binary"
+            continue
+        fi
+        read -r -a argv <<< "$line"
+        for (( i=0; i<${#argv[@]}; i++ )); do
+            arg="${argv[i]}" value="${arg:2}"
+            if [[ -z "$value" && "$arg" == -[dfD] ]]; then i=$((i+1)); value="${argv[i]:-}"; fi
+            case "$arg" in
+                -d*) root="${value%/}" ;;
+                -f*) config="$value" ;;
+                -D*) if [[ "$value" =~ ^[A-Za-z0-9_.:-]+$ ]]; then names+=" $value"; else config="?"; fi ;;
+                *) config="?" ;;
             esac
         done
-    done <<< "$processes"
-    return 1
-}
-
-# 0 when more than one named host is configured ("plain": HTTP hosts only), or unknown.
-apache_other_hosts() {
-    local plain="${1:-}" supplied="${2:-1}" files file count
-    local -a list=()
-    if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
-    while IFS= read -r file; do [[ -z "$file" ]] || list+=("$file"); done <<< "$files"
-    (( ${#list[@]} )) || return 0
-    count="$(command_exec awk -v plain="$plain" '
-        { line=tolower($0); sub(/^[[:blank:]]+/,"",line); split(line,word,/[[:blank:]]+/) }
-        line ~ /^<virtualhost/ { inside=1; tls=(line ~ /:443([[:blank:]>]|$)/); name=""; next }
-        line ~ /^<\/virtualhost/ {
-            if (!(plain!="" && tls)) {
-                if (name=="" || name=="_default_") name="_default_" (plain!="" ? ++unnamed : "")
-                names[name]=1
-            }
-            inside=0; next
-        }
-        inside && word[1]=="sslengine" && word[2]=="on" { tls=1 }
-        inside && word[1]=="servername" { name=word[2]; gsub(/"/,"",name); sub(/^[a-z]+:\/\//,"",name); sub(/:[0-9]+$/,"",name) }
-        END { for (n in names) c++; print c+0 }' "${list[@]}")" || return 0
-    (( count > 1 && count > supplied ))
-}
-
-# 0 when a loaded configuration file is not among the reviewed paths, or unknown.
-web_main_config_missing() {
-    local files file path found seen=0
-    if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
-    while IFS= read -r file; do
-        [[ -n "$file" ]] || continue
-        seen=1 found=0
-        for path in "$@"; do [[ "$path" -ef "$file" ]] && found=1; done
-        (( found )) || return 0
-    done <<< "$files"
-    (( ! seen ))
-}
-
-# 0 when a configured file log is outside the reviewed directories, or unknown.
-web_log_other_targets() {
-    local files file value root="" executable="" directory main parent known
-    declare -F web_log_directory >/dev/null || source "$SCRIPT_DIR/lib/web_log_permissions.sh" || return 0
-    local -a list=()
-    if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
-    main="${files%%$'\n'*}"
-    while IFS= read -r file; do [[ -z "$file" ]] || list+=("$file"); done <<< "$files"
-    (( ${#list[@]} )) || return 0
-    executable="$(apache_inspection_executable)" || return 0
-    root="$(command_exec awk 'tolower($1)=="serverroot" { v=$2; gsub(/"/,"",v) } END { print v }' "${list[@]}")" || return 0
-    [[ -n "$root" ]] || root="${main%/*}"
-    while IFS= read -r value; do
-        value="${value#\"}"; value="${value%%\"*}"
-        # A piped log's storage cannot be read from the configuration.
-        [[ "$value" != '|'* ]] || return 0
-        case "$value" in ''|syslog*|/dev/*) continue ;; esac
-        if [[ "${executable##*/}" == apache2ctl ]]; then
-            value="${value/'${APACHE_LOG_DIR}'/\/var\/log\/apache2}"
+        if [[ "$config" != "?" && -n "$config" && "$config" != /* ]]; then
+            if [[ -n "${root:-$ap_root}" ]]; then config="${root:-$ap_root}/$config"; else config="?"; fi
         fi
-        [[ "$value" != *'$'* ]] || return 0
-        [[ "$value" == /* ]] || value="$root/$value"
-        directory="$(web_log_directory "${value%/*}")" || return 0
-        known=0
-        for parent in "$@"; do
-            parent="$(web_log_directory "$parent")" || continue
-            [[ "$directory" == "$parent" || "$directory" == "$parent/"* ]] && known=1
-        done
-        (( known )) || return 0
-    done < <(command_exec awk '{ d=tolower($1) } d=="customlog" || d=="errorlog" || d=="transferlog" {
-        line=$0; sub(/^[[:blank:]]*[^[:blank:]]+[[:blank:]]+/,"",line)
-        if (line ~ /^"?[|]/) { print "|"; next }
-        if (line !~ /^"/) sub(/[[:blank:]].*/,"",line)
-        print line }' "${list[@]}")
-    return 1
+        if [[ -n "$requested" ]]; then
+            [[ "${config:-$ap_default}" -ef "$requested" ]] || continue
+            config="$requested"
+        elif [[ "$config" == "?" || ( -n "$root" && "$root" != /* ) ]]; then
+            apache_partial "- 확인하지 못한 인스턴스: 실행 인자를 해석하지 못함"
+            continue
+        fi
+        value="$config"$'\t'"$root"$'\t'"${names# }"
+        for line in ${ap_instances[@]+"${ap_instances[@]}"}; do [[ "$line" != "$value" ]] || continue 2; done
+        ap_instances+=("$value")
+    done <<< "$masters"
+    if (( ! ${#ap_instances[@]} )); then
+        if [[ -n "$requested" ]]; then ap_instances=("$requested"$'\t\t')
+        elif (( found )); then return 1
+        else ap_instances=($'\t\t'); fi
+    fi
 }
 
-# 0 when per-directory proxy rules exist, or their tree cannot be inspected safely.
-# Detection is a review request: AllowOverride and business need remain separate.
-apache_htaccess_proxy() (
-    local pattern="$1" files file root snapshot bytes count=0 result
-    local -a list=()
-    if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
-    while IFS= read -r file; do [[ -z "$file" ]] || list+=("$file"); done <<< "$files"
-    (( ${#list[@]} )) || return 0
-    source "$SCRIPT_DIR/lib/web_service_state.sh" || return 0
-    snapshot=$(ciip_web_temp) || return 0
-    trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
-    while IFS= read -r root; do
-        if [[ "$root" == \"* ]]; then
-            root="${root#\"}"; root="${root%%\"*}"
-        else
-            root="${root%%[[:blank:]]*}"
+# Read one instance. Sets one_result and appends to ap_details and ap_paths.
+apache_read_instance() {
+    local scope="$1" required="$2" config="$3" root="$4" names="$5"
+    local target name output line kind rest modules strict=0 files="" dir top tops="" access="" list
+    local logdir=""
+    local -a options=() web_source=()
+    one_result=""
+    target="${config:-${root:+$root/${ap_default#"$ap_root"/}}}"
+    target="${target:-$ap_default}"
+    if [[ -z "${CIIP_APACHE_CONFIG:-}" && -n "$config$root" ]]; then strict=1; fi
+    if [[ -n "$target" && -e "$target" ]]; then
+        if (( EUID == 0 || strict )) && ! apache_config_safe "$target" "$strict"; then
+            apache_note "- 주 설정 파일: $target"
+            apache_partial "- 설정 검사 생략: 다른 계정이 설정 파일이나 디렉터리를 바꿀 수 있어 httpd로 읽지 않음"
+            ap_paths+="config"$'\t'"$target"$'\n'
+            return 1
         fi
-        [[ "$root" == /* && ! -L "$root" && -d "$root" && -r "$root" && -x "$root" ]] || return 0
-        # Never follow links outside the selected tree. A link or failed traversal needs review.
-        command_exec find "$root" \( -type l -o -name .htaccess \) -print0 > "$snapshot" 2>/dev/null || return 0
-        bytes=$(wc -c < "$snapshot") || return 0
-        (( bytes <= 1048576 )) || return 0
-        while IFS= read -r -d '' file; do
-            count=$((count+1))
-            (( count <= 256 )) || return 0
-            [[ ! -L "$file" && -f "$file" && -r "$file" ]] || return 0
-            local rc=0 size_out
-            if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
-                size_out=$(ciip_web_temp) || return 0
-                wc -c < "$file" > "$size_out" || rc=$?
-                command_raw "wc -c < $(command_quote "$file")" "$size_out" "$rc"
-                bytes=$(< "$size_out")
-                rm -f -- "$size_out"
-                if (( rc != 0 )); then ciip_web_failure || return 0; fi
-            else
-                bytes=$(wc -c < "$file") || return 0
-            fi
-            (( bytes <= 1048576 )) || return 0
-            # The same line-continuation rule used for main Apache configuration.
-            if command_value awk -v pattern="$pattern" '
-                { line=pending $0; pending="" }
-                line ~ /(^|[^\\])\\$/ { pending=substr(line,1,length(line)-1); next }
-                tolower(line) ~ pattern { found=1 }
-                END { if (pending != "" && tolower(pending) ~ pattern) found=1; exit !found }
-            ' "$file"; then return 0
-            else
-                result=$?
-                (( result == 1 )) || return 0
-            fi
-        done < "$snapshot"
-    done < <(command_exec awk 'tolower($1)=="documentroot" { line=$0; sub(/^[[:blank:]]*[^[:blank:]]+[[:blank:]]+/,"",line); print line }' "${list[@]}")
-    return 1
-)
+    fi
+    [[ -z "$root" ]] || options+=(-d "$root")
+    for name in $names; do options+=(-D "$name"); done
+    [[ -z "$config" ]] || options+=(-f "$config")
+    web_source=("$ap_executable" -M ${options[@]+"${options[@]}"})
+    if ! modules="$(ciip_web_filter awk '$1 ~ /_module$/ { printf " %s", $1; if ($1=="core_module") ok=1 } END { print " "; exit !ok }' 2>/dev/null)"; then
+        apache_partial "- Apache 모듈 목록: 확인 불가 (조회 실패 또는 출력 형식 불일치)"
+        [[ -z "$target" ]] || ap_paths+="config"$'\t'"$target"$'\n'
+        return 1
+    fi
+    if [[ "${ap_executable##*/}" == apache2ctl ]]; then logdir=/var/log/apache2; fi
+    web_source=("$ap_executable" -t -D DUMP_INCLUDES ${options[@]+"${options[@]}"})
+    while :; do
+        if ! output="$(ciip_web_filter env "CIIP_APACHE_ACCESS_FILES=$files" awk -f "$SCRIPT_DIR/lib/apache_config.awk" \
+            "scope=$scope" "modules=$modules" "defines=$names" "root=${root:-$ap_root}" \
+            "version=$ap_version" "required=$required" "logdir=$logdir" - 2>/dev/null)"; then
+            apache_partial "- Apache 설정: 확인 불가 (설정 검사 또는 분석 실패)"
+            [[ -z "$target" ]] || ap_paths+="config"$'\t'"$target"$'\n'
+            return 1
+        fi
+        [[ -z "$files" && "$output" == *override$'\t'* ]] || break
+        case "$scope" in aliases|dav|files|roots|logs|tls) break ;; esac
+        # AllowOverride permits access files somewhere, so find and read them too.
+        access=""
+        while IFS=$'\t' read -r kind name rest; do
+            [[ "$kind" == path ]] || continue
+            case "$name" in
+                accessfile) access+="${access:+$'\n'}$rest" ;;
+                override)
+                    [[ -d "$rest" ]] || continue
+                    while IFS= read -r top; do
+                        [[ -z "$top" || ( "$rest" != "$top" && "$rest" != "${top%/}/"* ) ]] || continue 2
+                    done <<< "$tops"
+                    tops+="${tops:+$'\n'}$rest" ;;
+            esac
+        done <<< "$output"
+        [[ -n "$access" ]] || access=.htaccess
+        while IFS= read -r dir; do
+            [[ -n "$dir" ]] || continue
+            while IFS= read -r name; do
+                if [[ "$name" == */* ]] ||
+                    ! list="$(command_exec find "$dir" \( -type l -o -name "$name" \) -print 2>/dev/null)"; then
+                    apache_partial "- 재정의 파일($name): $dir 확인 불가"
+                    continue
+                fi
+                while IFS= read -r line; do
+                    [[ -n "$line" ]] || continue
+                    if [[ "${line##*/}" == $name && -f "$line" ]]; then files+="${files:+$'\n'}$line"
+                    else apache_partial "- 재정의 파일 확인 범위: 링크 $line 너머는 확인하지 않음"; fi
+                done <<< "$list"
+            done <<< "$access"
+        done <<< "$tops"
+        [[ -n "$files" ]] || break
+        files="$(LC_ALL=C sort -u <<< "$files")"
+        while IFS= read -r line; do apache_note "- 읽은 재정의 파일: $line"; done <<< "$files"
+    done
+    while IFS=$'\t' read -r kind name rest; do
+        case "$kind" in
+            result) one_result="$name" ;;
+            path) ap_paths+="$name"$'\t'"$rest"$'\n' ;;
+            '- '*)
+                [[ "$kind" != '- 설정 전체 확인: 확인 불가'* ]] || ap_unsure=1
+                apache_note "$kind" ;;
+        esac
+    done <<< "$output"
+    [[ -n "$one_result" ]]
+}
 
-# 0 when declarations introduce access-file names or URL mappings we do not collect.
-# Mapping targets may be inside or outside DocumentRoot; this does not establish proxy use.
-apache_access_scope_unknown() (
-    local files file result
-    if ! files="$(apache_config_files)"; then return 0; fi
-    [[ -n "$files" ]] || return 0
-    while IFS= read -r file; do
-        if command_value awk '
-            function inspect(line, directive, value) {
-                sub(/^[[:blank:]]*/, "", line)
-                directive=line; sub(/[[:blank:]].*/, "", directive)
-                directive=tolower(directive)
-                if (directive ~ /^(alias|aliasmatch|scriptalias|scriptaliasmatch)$/) found=1
-                if (directive == "accessfilename") {
-                    value=line; sub(/^[^[:blank:]]+[[:blank:]]*/, "", value)
-                    sub(/[[:blank:]]*$/, "", value)
-                    if (value != ".htaccess" && value != "\".htaccess\"") found=1
-                }
-            }
-            { line=pending $0; pending="" }
-            line ~ /(^|[^\\])\\$/ { pending=substr(line,1,length(line)-1); next }
-            { inspect(line) }
-            END { if (pending != "") inspect(pending); exit !found }
-        ' "$file"; then return 0
-        else
-            result=$?
-            (( result == 1 )) || return 0
-        fi
-    done <<< "$files"
-    return 1
-)
+# Collect one scope (see apache_config.awk) from every running instance, or from
+# the installed or requested configuration. A setting found in one instance is
+# VULNERABLE; GOOD needs every instance to be read completely.
+apache_collect() {
+    local scope="$1" required="${2:-}" instance config root names one_result vulnerable=0 good=1
+    local -a ap_instances=()
+    ap_details="" ap_paths="" ap_result=MANUAL ap_complete=0 ap_unsure=0
+    apache_select || good=0
+    if (( ${#ap_instances[@]} > 1 )); then apache_note "- 실행 중인 설정: ${#ap_instances[@]}개를 차례로 확인"; fi
+    for instance in ${ap_instances[@]+"${ap_instances[@]}"}; do
+        config="${instance%%$'\t'*}" names="${instance##*$'\t'}"
+        root="${instance#*$'\t'}" root="${root%$'\t'*}"
+        if ! apache_read_instance "$scope" "$required" "$config" "$root" "$names"; then good=0; continue; fi
+        case "$one_result" in
+            VULNERABLE) vulnerable=1 ;;
+            GOOD) ;;
+            *) good=0 ;;
+        esac
+    done
+    (( ap_unsure )) || ap_complete=1
+    (( ${#ap_instances[@]} )) || ap_complete=0
+    if (( vulnerable )); then ap_result=VULNERABLE
+    elif (( good && ap_complete )); then ap_result=GOOD; fi
+}
+
+# 0 when a server may be here although its configuration was not collected.
+apache_config_unknown() {
+    local masters
+    apache_inspection_executable >/dev/null 2>&1 && return 0
+    masters="$(ciip_web_owned_masters Apache 2>/dev/null)" || return 0
+    [[ -n "$masters" ]]
+}
+
+# Set result, summary and evidence from the collected configuration.
+apache_judge() {
+    result="$ap_result" evidence="$ap_details"
+    case "$result" in
+        GOOD) summary="$1" ;;
+        VULNERABLE) summary="$2" ;;
+        *) summary="$3"
+           (( ap_complete )) || summary="Apache 설정의 일부 또는 전체를 자동 수집하지 못했습니다. $3" ;;
+    esac
+}
+
+# Combine the configuration with a response the inspector supplied or requested.
+# $1: response result, $2: number of supplied hosts. The response covers one host
+# and some paths, so it cannot make up for a setting that is missing elsewhere.
+apache_with_response() {
+    local response="$1" supplied="${2:-1}" hosts="" kind value
+    # Every instance reports its own number of hosts.
+    while IFS=$'\t' read -r kind value; do
+        if [[ "$kind" == hosts ]]; then hosts=$(( ${hosts:-0} + value )); fi
+    done <<< "$ap_paths"
+    if [[ "$response" == VULNERABLE ]]; then
+        result=VULNERABLE
+    elif [[ "$response" == GOOD ]]; then
+        if [[ "$ap_result" == GOOD ]]; then result=GOOD
+        elif [[ "$ap_result" == VULNERABLE ]]; then result=MANUAL
+        elif [[ "$hosts" =~ ^[0-9]+$ ]] && (( ap_complete && hosts <= supplied )); then result=GOOD
+        elif [[ -z "$hosts" ]] && ! apache_config_unknown; then result=GOOD
+        else result=MANUAL; fi
+    elif [[ "$ap_result" != VULNERABLE ]]; then result=MANUAL; fi
+}
+
+# Unique paths of one kind, in the order found.
+apache_paths() {
+    local kind value seen=$'\n'
+    while IFS=$'\t' read -r kind value; do
+        [[ "$kind" == "$1" && "$seen" != *$'\n'"$value"$'\n'* ]] || continue
+        seen+="$value"$'\n'
+        printf '%s\n' "$value"
+    done <<< "$ap_paths"
+}
+
+# Save the result held in result, summary and evidence.
+apache_save() {
+    local status="수동진단"
+    case "$result" in GOOD) status="양호" ;; VULNERABLE) status="취약" ;; *) result=MANUAL ;; esac
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+    verify_result_saved "$ITEM_ID"
+}

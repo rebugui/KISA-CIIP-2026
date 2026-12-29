@@ -47,7 +47,7 @@ diagnose() {
 
     if tomcat_scope_matches web "$@" 2>/dev/null; then scope=complete; fi
     if command -v xsltproc >/dev/null 2>&1 &&
-        output="$(inspect_tomcat_web_descriptors cgi "${scope}" "$@")"; then
+        output="$(web_evidence_details=1 inspect_tomcat_web_descriptors cgi "${scope}" "$@")"; then
         read -r diagnosis_result checked enabled incomplete <<< "${output}"
     fi
 
@@ -67,10 +67,8 @@ diagnose() {
 
     local coverage="일부 또는 미확인" evidence
     if [[ "$scope" == complete ]]; then coverage="전체"; fi
-    evidence="- 확인한 배포 서술자: ${checked}개
-- CGI 매핑 활성: ${enabled}건
-- 추가 확인: ${incomplete}건
-- 확인 범위: $coverage"
+    tomcat_descriptor_evidence "$output" "CGI 매핑 활성" 건
+    evidence+=$'\n'"- 확인 범위: $coverage"
     tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" \
         "$summary" "$evidence" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

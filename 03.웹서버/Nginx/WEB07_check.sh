@@ -52,16 +52,16 @@ is_nginx_welcome_page() {
 diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="배포 설정 및 승인 자료를 대조해 웹 서비스 경로 목록을 지정하세요."
-    local config prefix kind root filename index candidates checked=0 default_pages=0 review=0
+    local details="" kind root filename index candidates checked=0 default_pages=0 review=0
     local -a roots=()
 
-    if config="$(scan_nginx_config document_paths)"; then
+    if nginx_collect document_paths; then
+        [[ "$ng_result" == GOOD ]] || review=1
         while IFS=$'\t' read -r kind root; do
             [[ -n "$root" ]] || continue
             if [[ "$kind" == unresolved ]]; then review=$((review + 1)); continue; fi
-            if [[ "$root" != /* && "$root" != *'$'* ]] && prefix="$(nginx_build_options)" &&
-                [[ "$prefix" =~ --prefix=([^[:space:]]+) ]]; then
-                root="${BASH_REMATCH[1]%/}/$root"
+            if [[ "$root" != /* && "$root" != *'$'* && "$ng_prefix" == /* ]]; then
+                root="${ng_prefix%/}/$root"
             fi
             if [[ "$root" != /* || "$root" == / || "$root" == *'$'* ||
                   "$root" =~ [[:cntrl:]] ]] || path_has_symlink "$root"; then
@@ -70,6 +70,7 @@ diagnose() {
             fi
             if [[ "$kind" == alias && -f "$root" ]]; then
                 checked=$((checked + 1))
+                details+=$'\n'"- 파일 별칭: $root"
                 if is_nginx_welcome_page "$root"; then
                     default_pages=$((default_pages + 1))
                 else
@@ -78,7 +79,7 @@ diagnose() {
             else
                 roots+=("$root")
             fi
-        done <<< "$config"
+        done <<< "$ng_records"
     fi
     for root in ${roots[@]+"${roots[@]}"}; do
         if [[ ! -d "$root" || ! -r "$root" || ! -x "$root" ]]; then
@@ -89,19 +90,25 @@ diagnose() {
         for filename in index.html index.nginx-debian.html; do
             index="$root/$filename"
             if [[ ! -L "$index" ]] && is_nginx_welcome_page "$index"; then
+                details+=$'\n'"- 기본 시작 페이지: $index"
                 default_pages=$((default_pages + 1))
             elif [[ -L "$index" || ( -e "$index" && ! -r "$index" ) ]]; then
                 review=$((review + 1))
             fi
         done
-        if ! candidates="$(command_exec find "$root" \( -type l -o -name '*.bak' -o -name '*.old' -o -name '*.orig' -o -name '*.swp' -o -name '*.backup' \) -print -quit 2>/dev/null)" ||
-           [[ -n "$candidates" ]]; then
+        if ! candidates="$(command_exec find "$root" \( -type l -o -name '*.bak' -o -name '*.old' -o -name '*.orig' -o -name '*.swp' -o -name '*.backup' \) -print 2>/dev/null)"; then
+            details+=$'\n'"- 검색 실패: $root"
+            review=$((review + 1))
+        elif [[ -n "$candidates" ]]; then
+            details+=$'\n'"- 백업·링크 후보 ($root):"$'\n'"$candidates"
             review=$((review + 1))
         fi
     done
-    evidence="- 조회한 경로: ${checked}개
+    evidence="$ng_details$details"
+    if (( ng_complete )); then evidence+="
+- 조회한 경로: ${checked}개
 - 기본 시작 페이지: ${default_pages}개
-- 추가 확인 경로: ${review}개"
+- 추가 확인 경로: ${review}개"; fi
     if ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'
     elif (( ! checked && ! review )); then evidence+=$'\n- 서비스 경로: 확인 불가'; fi
     if (( $# )); then evidence+=$'\n'"- 제출한 경로: $#건"; fi
@@ -109,6 +116,9 @@ diagnose() {
     if (( default_pages )); then
         result="VULNERABLE" status="취약"
         summary="웹 서비스 경로에서 Nginx 기본 시작 페이지를 확인했습니다."
+    elif (( checked && !review )); then
+        result=GOOD status="양호"
+        summary="전체 서비스 경로에서 기본 시작 페이지, 백업 및 링크 후보를 찾지 못했습니다."
     elif (( checked || review )); then
         summary="서비스 경로의 백업 파일과 링크 후보를 검토하세요. 링크 대상은 Nginx 작업자의 권한, disable_symlinks 설정 및 실제 응답으로 확인하세요."
     fi

@@ -35,27 +35,36 @@ GUIDELINE_REMEDIATION="필수 에러 코드에 대해 일원화된 에러 페이
 # 승인된 오류 페이지 본문과 수집한 HTTP 응답(헤더 및 본문)을 비교합니다.
 # 대상 server 블록의 error_page 설정을 확인하고 --case CODE APPROVED RESPONSE를 반복합니다.
 # 제품 기본 페이지가 반환되는 것으로 확인된 코드는 --default CODE RESPONSE로 지정합니다.
-result="MANUAL"
-status="수동진단"
-summary="필수 오류 코드별 실제 응답과 승인된 공용 오류 페이지를 확인하세요."
-evidence="- 오류 응답: 확인 불가 (입력 또는 응답 파일 확인 필요)"
-if scan="$(web_error_pages "$@" 2>/dev/null)"; then
-    read -r result required checked bad incomplete <<< "$scan"
-    evidence="- 필수 오류 코드: ${required}개
-- 승인 내용 일치: ${checked}개
-- 기본 페이지 또는 정보 노출: ${bad}건
-- 추가 확인: ${incomplete}건"
-    case "$result" in
-        GOOD) status="양호"; summary="필수 오류 응답에서 승인된 페이지 내용을 확인했습니다." ;;
-        VULNERABLE) status="취약"; summary="오류 응답에 제품 기본 페이지 또는 내부 정보 노출이 확인됐습니다." ;;
-    esac
+codes="404 500"
+if [[ "${1:-}" == --required ]]; then
+    codes=""
+    for code in "${@:2}"; do
+        [[ "$code" =~ ^[45][0-9][0-9]$ ]] || break
+        codes+="${codes:+ }$code"
+    done
 fi
-if [[ "$result" == GOOD ]] && ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'; fi
-if [[ "$result" == GOOD ]] && nginx_other_hosts; then
-    evidence+=$'\n- 확인 범위: 가상 호스트별 응답 누락 여부 확인 필요'
-    result="MANUAL" status="수동진단"
-    summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
+nginx_collect errors "$codes" || :
+result="$ng_result"
+evidence="$ng_details"$'\n'"- 점검 코드: ${codes:-확인 불가}"
+if (( $# )) && [[ "$*" != "--required $codes" ]]; then
+    if scan="$(web_evidence_details=1 web_error_pages "$@" 2>/dev/null)"; then
+        read -r response required checked bad incomplete <<< "$scan"
+        evidence+=$'\n'"- 승인 내용 일치: $checked개, 기본 페이지 또는 정보 노출: $bad건, 추가 확인: $incomplete건"
+        if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
+        nginx_with_response "$response"
+    else
+        evidence+=$'\n- 오류 응답: 입력 또는 판독 실패'
+        nginx_with_response MANUAL
+    fi
+else
+    evidence+=$'\n- 오류 응답: 미제출'
 fi
+nginx_status
+case "$result" in
+    GOOD) summary="확인한 설정 또는 제출 응답에서 필수 오류 코드별 별도 페이지를 확인했습니다." ;;
+    VULNERABLE) summary="오류 페이지 지정이 없거나 제출 응답에서 기본 페이지 또는 정보 노출이 확인됐습니다." ;;
+    *) summary="오류 코드별 페이지 설정과 실제 응답을 대조하세요." ;;
+esac
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

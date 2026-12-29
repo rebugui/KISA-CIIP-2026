@@ -50,6 +50,10 @@ ciip_owner_mode() {
         [[ "$(LC_ALL=C command -p ls -ld "$1" 2>/dev/null)" == drwx------* ]]
 }
 
+# Bash 3.2 leaves the shell under "set -e" when "command" fails, even before
+# "||" or in a condition. A subshell keeps that failure an ordinary status.
+ciip_system() ( command -p "$@" )
+
 ciip_private_dir() {
     [[ -d "$1" && ! -L "$1" && -w "$1" && -x "$1" ]] || return 1
     (( CIIP_TMP_FIXED_MODE )) || ciip_owner_mode "$1"
@@ -60,18 +64,18 @@ ciip_tmp_prepare_root() {
     [[ -d "$root" && ! -L "$root" && -w "$root" && -x "$root" ]] || return 1
     ciip_owner_mode "$root" && return 0
     if [[ -O "$root" ]]; then
-        command -p chmod 700 "$root" 2>/dev/null || :
+        ciip_system chmod 700 "$root" 2>/dev/null || :
         ciip_owner_mode "$root" && return 0
     fi
     # Check a directory we just created. A foreign or permissive existing
     # directory alone is never evidence of fixed mount permissions.
     (umask 077; command -p mkdir "$probe") 2>/dev/null || return 1
-    command -p chmod 700 "$probe" 2>/dev/null || :
+    ciip_system chmod 700 "$probe" 2>/dev/null || :
     if ! ciip_owner_mode "$probe" && [[ -d "$probe" && ! -L "$probe" &&
           ( -O "$root" || ! -O "$probe" ) ]]; then
         CIIP_TMP_FIXED_MODE=1
     fi
-    command -p rmdir "$probe" 2>/dev/null || return 1
+    ciip_system rmdir "$probe" 2>/dev/null || return 1
     (( CIIP_TMP_FIXED_MODE )) || return 1
     printf '%s\n' '파일 시스템에서 소유자 전용 권한을 적용할 수 없습니다. 임시 파일은 보고서와 같은 수준으로 보호됩니다.' >&2
 }
@@ -80,10 +84,10 @@ ciip_tmp_cleanup() {
     [[ "${CIIP_TMP_OWNER:-}" == "$$:$BASH_SUBSHELL" ]] || return 0
     if [[ -n "${CIIP_TMP_RUN:-}" && "$CIIP_TMP_RUN" == "$CIIP_TMP_ROOT"/run.* &&
           ! -L "$CIIP_TMP_ROOT" && ! -L "${CIIP_TMP_ROOT%/*}" ]]; then
-        command -p rm -rf -- "$CIIP_TMP_RUN" || :
+        ciip_system rm -rf -- "$CIIP_TMP_RUN" || :
         CIIP_TMP_RUN=""
-        command -p rmdir "$CIIP_TMP_ROOT" 2>/dev/null || :
-        if (( CIIP_TMP_NEW_RESULTS )); then command -p rmdir "${CIIP_TMP_ROOT%/*}" 2>/dev/null || :; fi
+        ciip_system rmdir "$CIIP_TMP_ROOT" 2>/dev/null || :
+        if (( CIIP_TMP_NEW_RESULTS )); then ciip_system rmdir "${CIIP_TMP_ROOT%/*}" 2>/dev/null || :; fi
     fi
 }
 
@@ -1191,7 +1195,7 @@ ciip_run_item() {
             wait "$_item_pid" 2>/dev/null || :
         fi
     } 2>/dev/null
-    command -p rm -rf -- "$_item_dir" || :
+    ciip_system rm -rf -- "$_item_dir" || :
     trap 'exit 130' INT
     trap 'exit 143' TERM
     trap 'exit 129' HUP
@@ -1255,7 +1259,7 @@ command_log_start() {
                 if { exec 8<> "$dir/log.gate"; } 2>/dev/null; then printf . >&8; fi
             fi
         else
-            command -p rmdir "$dir" 2>/dev/null || :
+            ciip_system rmdir "$dir" 2>/dev/null || :
         fi
     fi
     [[ -n "$CIIP_COMMAND_LOG" ]] || CIIP_TMP_FAILED=1
@@ -1290,7 +1294,7 @@ command_log_clear() {
     if [[ "$dir" == "$CIIP_TMP_RUN"/ciip-command.$$.* &&
           "$owner" == owner.$$.* && -f "$dir/$owner" && ! -L "$dir/$owner" ]] && ciip_private_dir "$dir"; then
         if [[ -p "$dir/log.gate" && "$dir/log.gate" -ef /proc/self/fd/8 ]]; then exec 8>&-; fi
-        command -p rm -rf -- "$dir" || return 0
+        ciip_system rm -rf -- "$dir" || return 0
     fi
     CIIP_COMMAND_LOG=""
     CIIP_COMMAND_DIR=""
@@ -1300,8 +1304,8 @@ command_log_clear() {
 # Losing the preallocated marker also signals failure on a full filesystem.
 command_log_failed() {
     [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
-    command -p mv -f -- "$CIIP_COMMAND_LOG.ok" "$CIIP_COMMAND_LOG.failed" 2>/dev/null ||
-        { command -p rm -f -- "$CIIP_COMMAND_LOG.ok" || :; (umask 077; : >> "$CIIP_COMMAND_LOG.failed") 2>/dev/null || :; }
+    ciip_system mv -f -- "$CIIP_COMMAND_LOG.ok" "$CIIP_COMMAND_LOG.failed" 2>/dev/null ||
+        { ciip_system rm -f -- "$CIIP_COMMAND_LOG.ok" || :; (umask 077; : >> "$CIIP_COMMAND_LOG.failed") 2>/dev/null || :; }
 }
 
 # Process substitutions can write concurrently. Create a regular lock file
@@ -1328,7 +1332,7 @@ command_log_unlock() {
     if [[ -p "$CIIP_COMMAND_LOG.gate" && "$CIIP_COMMAND_LOG.gate" -ef /proc/self/fd/8 ]]; then
         printf . >&8 || :
     else
-        command -p rm -f -- "$CIIP_COMMAND_LOG.lock" || :
+        ciip_system rm -f -- "$CIIP_COMMAND_LOG.lock" || :
     fi
 }
 
@@ -1490,12 +1494,12 @@ ciip_capture_command() {
         _cx_status=("${PIPESTATUS[@]}") || _cx_status=("${PIPESTATUS[@]}")
     _cx_rc=${_cx_status[0]}
     if (( _cx_status[1] != 0 )); then
-        command -p rm -f -- "$_cx_out" "$_cx_out.err" || :
+        ciip_system rm -f -- "$_cx_out" "$_cx_out.err" || :
         command_log_failed
         return 125
     fi
     ciip_replay_output "$_cx_label" "$_cx_out" "$_cx_rc" || _cx_rc=$?
-    command -p rm -f -- "$_cx_out" "$_cx_out.err" || :
+    ciip_system rm -f -- "$_cx_out" "$_cx_out.err" || :
     return "$_cx_rc"
 }
 
@@ -1559,7 +1563,7 @@ command_read() {
         _cr_status=("${PIPESTATUS[@]}") || _cr_status=("${PIPESTATUS[@]}")
     (( _cr_status[1] == 0 )) || command_log_failed
     command_raw "cat -- $(command_quote "$1")" "$_cr_out" "${_cr_status[0]}"
-    command -p rm -f -- "$_cr_out" || true
+    ciip_system rm -f -- "$_cr_out" || true
 }
 
 # command_processes [proc root] [comm|stat]
@@ -1575,7 +1579,7 @@ command_processes() {
         _cp_rc=0
     done >> "$_cp_out"
     command_raw "for _cp_file in $(command_quote "$_cp_root")/[0-9]*/$(command_quote "$_cp_entry"); do { IFS= read -r _cp_name < \"\$_cp_file\"; } 2>/dev/null || continue; printf '%s: %s\\n' \"\$_cp_file\" \"\$_cp_name\"; _cp_rc=0; done" "$_cp_out" "$_cp_rc"
-    command -p rm -f -- "$_cp_out" || true
+    ciip_system rm -f -- "$_cp_out" || true
 }
 
 # Say why a branch had nothing to run. Ignored when a command was recorded.

@@ -59,12 +59,23 @@ diagnose() {
         return
     fi
 
-    if (( $# == 0 )) && [[ -n "${base}" ]]; then
-        set -- "${base}/conf/web.xml"
+    local matched=1
+    if (( $# )); then
+        matched=0
+        tomcat_scope_matches web "$@" 2>/dev/null || matched=$?
+    fi
+    if (( $# == 0 || matched == 0 )); then
+        source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
+        local result
+        tc_mapping_result listings '디렉터리 리스팅'
+        tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+            "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+            "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+        verify_result_saved "$ITEM_ID"
+        show_diagnosis_complete "$ITEM_ID" "$result"
+        return
     fi
 
-    local matched=0
-    tomcat_scope_matches web "$@" 2>/dev/null || matched=$?
     if (( matched == 0 || matched == 2 )); then scope=complete; fi
     if command -v xsltproc >/dev/null 2>&1 &&
         output="$(inspect_tomcat_web_descriptors listings "${scope}" "$@")"; then

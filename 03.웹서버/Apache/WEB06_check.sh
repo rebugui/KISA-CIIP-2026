@@ -14,15 +14,12 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ===================================================================
 
-
 set -euo pipefail
 
-# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
-source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
-
+source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 ITEM_ID="WEB-06"
 ITEM_NAME="웹 서비스 상위 디렉터리 접근 제한 설정"
@@ -34,149 +31,11 @@ GUIDELINE_CRITERIA_GOOD="상위 디렉터리 접근 기능을 제거한 경우"
 GUIDELINE_CRITERIA_BAD="상위 디렉터리 접근 기능을 제거하지 않은 경우"
 GUIDELINE_REMEDIATION="상위 디렉터리 접근 기능 제거 설정"
 
-diagnose() {
-    echo "진단 항목: ${ITEM_ID} - ${ITEM_NAME}" >&2
-
-    local diagnosis_result="MANUAL"
-    local status="수동진단"
-    local inspection_summary=""
-    local command_result=""
-    local apache_conf=""
-
-    # Apache process check
-    if command -v pgrep >/dev/null; then
-        if ! command_exec pgrep -x "httpd" > /dev/null && ! command_exec pgrep -x "apache2" > /dev/null; then
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            inspection_summary="현재 프로세스 목록에서 Apache를 확인하지 못했습니다. 대상 인스턴스와 설정 파일 및 프로세스 조회 권한을 확인하세요."
-            command_result="- Apache 프로세스: pgrep에서 httpd 및 apache2 미확인"
-            # Run-all 모드 확인
-
-            # Run-all 모드 확인
-            save_dual_result \
-                "${ITEM_ID}" \
-                "${ITEM_NAME}" \
-                "${status}" \
-                "${diagnosis_result}" \
-                "${inspection_summary}" \
-                "${command_result}" \
-                "" \
-                "${GUIDELINE_PURPOSE}" \
-                "${GUIDELINE_THREAT}" \
-                "${GUIDELINE_CRITERIA_GOOD}" \
-                "${GUIDELINE_CRITERIA_BAD}" \
-                "${GUIDELINE_REMEDIATION}"
-
-            # 결과 저장 확인
-            verify_result_saved "${ITEM_ID}"
-
-            return 0
-        fi
-    else
-        command_result=$'- pgrep: 명령 없음\n'
-    fi
-
-    # Find Apache configuration file
-    local apache_conf_locations=(
-        "/etc/apache2/apache2.conf"
-        "/etc/httpd/conf/httpd.conf"
-        "/usr/local/apache2/conf/httpd.conf"
-    )
-
-    
-    for conf_file in "${apache_conf_locations[@]}"; do
-        if [ -f "${conf_file}" ]; then
-            apache_conf="${conf_file}"
-            break
-        fi
-    done
-
-    if [ -z "${apache_conf}" ]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="Apache 설정 파일을 찾을 수 없습니다. 상위 디렉터리 접근 제한 설정을 수동으로 확인하세요."
-        command_result+="- Apache 설정 파일: 기본 경로에서 찾지 못함"
-        # Run-all 모드 확인
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    # 결과 저장 확인
-    verify_result_saved "${ITEM_ID}"
-
-        return 0
-    fi
-
-    # Check for AllowOverride settings (affects .htaccess override)
-    local allowoverride_settings=""
-    allowoverride_settings=$(command_exec grep -h "AllowOverride" "${apache_conf}" /etc/apache2/sites-available/*.conf /etc/apache2/conf-available/*.conf 2>/dev/null | grep -v "^\s*#" | head -5 || true)
-
-    # Check for Directory protections
-    local directory_protections=""
-    local -a web_source=(grep -h -A2 "<Directory" "${apache_conf}" /etc/apache2/sites-available/*.conf)
-    directory_protections=$(ciip_web_filter grep -E "Require|Allow|Deny" 2>/dev/null | head -5 || true)
-
-
-    inspection_summary="Apache는 기본적으로 상위 디렉터리 접근(../, ..\\)을 차단하지만, 정확한 진단을 위해서는 수동 확인이 필요합니다."
-
-    if [ -n "${allowoverride_settings}" ]; then
-        inspection_summary="${inspection_summary} 발견된 AllowOverride 설정: ${allowoverride_settings}. "
-    fi
-
-    if [ -n "${directory_protections}" ]; then
-        inspection_summary="${inspection_summary} 발견된 접근 제어 설정: ${directory_protections}. "
-    fi
-
-    inspection_summary="${inspection_summary} 수동 확인 항목: (1) DocumentRoot 이외의 경로 접근 시 403 Forbidden 반환되는지 테스트 (2) 각 <Directory> 블록의 Require, Allow, Deny 지시어 검토 (3) AllowOverride None 설정으로 .htaccess 오버라이드 제한 (4) 웹 애플리케이션 레벨의 경로 검증 로직 확인."
-
-    command_result+="- Apache 설정 파일: $apache_conf"
-    local setting
-    while IFS= read -r setting; do
-        command_result+=$'\n'"- AllowOverride: $setting"
-    done <<< "${allowoverride_settings:-확인된 설정 없음}"
-    while IFS= read -r setting; do
-        command_result+=$'\n'"- 디렉터리 접근 제어: $setting"
-    done <<< "${directory_protections:-확인된 설정 없음}"
-    command_result+=$'\n- 확인 범위: 설정별 최대 5줄'
-
-    # Run-all 모드 확인
-    save_dual_result \
-        "${ITEM_ID}" \
-        "${ITEM_NAME}" \
-        "${status}" \
-        "${diagnosis_result}" \
-        "${inspection_summary}" \
-        "${command_result}" \
-        "" \
-        "${GUIDELINE_PURPOSE}" \
-        "${GUIDELINE_THREAT}" \
-        "${GUIDELINE_CRITERIA_GOOD}" \
-        "${GUIDELINE_CRITERIA_BAD}" \
-        "${GUIDELINE_REMEDIATION}"
-
-    # 결과 저장 확인
-    verify_result_saved "${ITEM_ID}"
-
-    return 0
-}
-
-main() {
-    show_diagnosis_start "${ITEM_ID}" "${ITEM_NAME}"
-    check_disk_space
-    diagnose
-    show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result:-UNKNOWN}"
-}
-
-if true; then
-    main "$@"
-fi
+show_diagnosis_start "$ITEM_ID" "$ITEM_NAME"
+check_disk_space
+apache_collect parent
+result=MANUAL evidence="$ap_details"
+summary="표시된 디렉터리별 접근 제어와 사용자 인증 설정을 검토하고, 문서 루트 밖의 경로와 상위 디렉터리(../) 요청이 차단되는지 확인하세요."
+(( ap_complete )) || summary="Apache 설정의 일부 또는 전체를 자동 수집하지 못했습니다. $summary"
+apache_save
+show_diagnosis_complete "$ITEM_ID" "$result"

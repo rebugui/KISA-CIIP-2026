@@ -28,9 +28,11 @@ GUIDELINE_CRITERIA_GOOD="SSL/TLS 설정이 활성화되어 있는 경우"
 GUIDELINE_CRITERIA_BAD="SSL/TLS 설정이 비활성화되어 있는 경우"
 GUIDELINE_REMEDIATION="웹 서비스 내 SSL/TLS 활성화 설정"
 
-summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 실제 서비스 경로의 TLS 연결과 인증서 검증, Connector 및 프록시 구성을 확인하세요. 앞단 프록시에서 TLS를 종료하는 구성과 Tomcat 직접 TLS 구성을 구분해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" \
-    "- SSL/TLS 활성 여부: 확인 불가 (자동 수집 미수행)" "" \
+source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
+tc_transport tls
+tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
+    "$evidence" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

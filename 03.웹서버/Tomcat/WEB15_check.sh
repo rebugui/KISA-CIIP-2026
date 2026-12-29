@@ -35,11 +35,8 @@ result="MANUAL"
 status="수동진단"
 summary="운영 web.xml 및 애플리케이션의 유효 매핑과 업무 필요성을 확인하세요."
 evidence="- 서블릿 매핑 이름: 확인 불가"
-if scan="$(inspect_tomcat_web_descriptors mappings "$scope" "$@" 2>/dev/null)"; then
-    read -r _ checked findings incomplete <<< "$scan"
-    evidence="- 확인한 배포 서술자: ${checked}개
-- 서블릿 매핑 이름: ${findings}개
-- 추가 확인: ${incomplete}건"
+if scan="$(web_evidence_details=1 inspect_tomcat_web_descriptors mappings "$scope" "$@" 2>/dev/null)"; then
+    tomcat_descriptor_evidence "$scan" "서블릿 매핑 이름" 개
     case "${CIIP_TOMCAT_MAPPING_REVIEW:-}" in
         APPROVED|UNAPPROVED) evidence+=$'\n'"- 담당자 입력: $CIIP_TOMCAT_MAPPING_REVIEW" ;;
     esac

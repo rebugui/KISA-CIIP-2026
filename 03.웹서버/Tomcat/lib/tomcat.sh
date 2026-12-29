@@ -53,7 +53,7 @@ tomcat_is_version7_file() {
 
 # Names of the applications directly under the given deployment directories.
 tomcat_app_names() {
-    local root entry name names="" count=0 unread=0
+    local root entry name names="" unread=0
     for root in "$@"; do
         [[ -d "$root" && -r "$root" && -x "$root" ]] || { unread=1; continue; }
         tomcat_record_entries "$root"
@@ -61,28 +61,42 @@ tomcat_app_names() {
             [[ -d "$entry" || ( -f "$entry" && "$entry" == *.war ) ]] || continue
             name="${entry##*/}"; name="${name%.war}"; name="${name//[^[:alnum:]._#-]/?}"
             [[ ", $names, " != *", $name, "* ]] || continue
-            count=$((count+1))
-            (( count > 20 )) || names="${names:+$names, }$name"
+            names="${names:+$names, }$name"
         done
     done
-    (( count <= 20 )) || names+=" 외 $((count-20))개"
     (( ! unread )) || names="${names:+$names, }일부 경로 확인 불가"
     printf '%s' "${names:-없음}"
 }
 
+# Detailed readers keep counts on line one for the existing verdict logic.
+tomcat_append_details() {
+    if [[ "$1" == *$'\n'* ]]; then evidence+=$'\n'"${1#*$'\n'}"; fi
+}
+
+tomcat_append_xml_errors() {
+    local reason
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && -s "$CIIP_COMMAND_LOG.xml-error" ]]; then
+        while IFS= read -r reason; do
+            evidence+=$'\n'"- XML 사전 검사: 확인 불가 ($reason)"
+        done < "$CIIP_COMMAND_LOG.xml-error"
+    fi
+}
+
 inspect_tomcat_web_descriptors() (
-    local mode="$1" scope="$2" file tmp facts permissions failed=0 checked=0
+    local mode="$1" scope="$2" file tmp facts permissions failed=0 checked=0 display
     shift 2
     tmp=$(ciip_web_temp) || return 125
     trap "$(printf 'rm -f -- %q' "$tmp")" EXIT
     for file in "$@"; do
+        display="${file//[[:cntrl:]]/?}"
+        printf 'SOURCE\t%s\n' "$display" >> "$tmp" || { ciip_web_failure; return 125; }
         if ! facts=$(tomcat_facts "$mode" "$file"); then failed=$((failed+1)); continue; fi
         case "$mode" in
             links|contexts|ldap) [[ "${facts%%$'\n'*}" =~ ^ROOT$'\t'(Server|Context)$'\t'$ ]] || { failed=$((failed+1)); continue; } ;;
             datasources) [[ "${facts%%$'\n'*}" =~ ^ROOT$'\t'(Server|Context|web-app|web-fragment)($|$'\t') ]] || { failed=$((failed+1)); continue; }
                 permissions=$(command_value stat -c %a -- "$file" 2>/dev/null || command_value stat -f %Lp "$file" 2>/dev/null) || { failed=$((failed+1)); continue; }
                 [[ "$permissions" =~ ^[0-7]{3,4}$ ]] || { failed=$((failed+1)); continue; }
-                printf 'PERM\t%d\n' "$((8#$permissions & 077))" >> "$tmp" || { ciip_web_failure; return 125; } ;;
+                printf 'PERM\t%d\t%s\n' "$((8#$permissions & 077))" "$permissions" >> "$tmp" || { ciip_web_failure; return 125; } ;;
             *) [[ "${facts%%$'\n'*}" =~ ^ROOT$'\t'(web-app|web-fragment)($|$'\t') ]] || { failed=$((failed+1)); continue; } ;;
         esac
         checked=$((checked+1))
@@ -92,15 +106,35 @@ inspect_tomcat_web_descriptors() (
         fi
         printf '%s\n' "$facts" >> "$tmp" || { ciip_web_failure; return 125; }
     done
-    LC_ALL=C awk -F '\t' -v mode="$mode" -v complete="$scope" -v checked="$checked" -v partial="$failed" '
-        BEGIN { defaults["default"]=1; cgi["cgi"]=1; complete=(complete=="complete") }
-        $1=="FILE" { file++ }
+    LC_ALL=C TC_MODE="$mode" TC_SCOPE="$scope" TC_CHECKED="$checked" TC_FAILED="$failed" TC_SHOW="${web_evidence_details:-}" awk -F '\t' '
+        function detail(text,line) { lines[++n]="- " path (line!="" ? ":" line : "") ": " text }
+        function value(s) { return s=="" ? "미지정" : s }
+        BEGIN {
+            mode=ENVIRON["TC_MODE"]; complete=(ENVIRON["TC_SCOPE"]=="complete")
+            checked=ENVIRON["TC_CHECKED"]; partial=ENVIRON["TC_FAILED"]; show=ENVIRON["TC_SHOW"]
+            defaults["default"]=1; cgi["cgi"]=1
+        }
+        show && $1=="SOURCE" {
+            if (pending) detail("확인 불가 (XML 형식 또는 권한 조회 실패)")
+            path=$2; pending=1; next
+        }
+        $1=="FILE" { file++; pending=0 }
+        show && $1=="ROOT" { detail("서술자 " $2) }
+        show && $1=="JDBC" && $2=="true" { detail("DB 리소스, 파일 권한 " perm) }
+        show && $1=="LDAPINFO" {
+            detail("JNDIRealm digest=" value($2) ", CredentialHandler algorithm=" value($3), $4)
+        }
+        show && $1=="CONTEXTINFO" { detail("Host=" value($2) ", Context path=" value($3), $4) }
+        show && $1=="URL" && $2=="servlet" {
+            detail("servlet=" value($3) ", url-pattern=" value($4), $5)
+            if (mode=="cgi") candidate[n]=$3
+        }
         $1=="LINK" { observed+=$2; partial+=$3 }
         $1=="V7" { seven=$2 }
         $1=="CTX" { if (seven) { observed+=$2; partial+=$3 } else partial+=$4 }
         $1=="OBS" { observed+=$2 }
         $1=="DIGEST" { weak+=$2 }
-        $1=="PERM" { access=$2 }
+        $1=="PERM" { access=$2; perm=$3 }
         $1=="JDBC" && $2=="true" && access { observed++ }
         $1=="COMP" && $2=="servlet" {
             if ($3!="" && $4=="org.apache.catalina.servlets.DefaultServlet") defaults[$3]=1
@@ -140,9 +174,25 @@ inspect_tomcat_web_descriptors() (
             else if (mode=="listings" && complete && (dav || (observed && !disabled && !partial))) result="VULNERABLE"
             else if (complete && checked && !observed && !partial && !unsure) result="GOOD"
             print result, checked, observed+0, partial
+            if (show && pending) detail("확인 불가 (XML 형식 또는 권한 조회 실패)")
+            for (i=1;i<=n;i++) if (!(i in candidate) || candidate[i] in cgi) print lines[i]
         }
     ' "$tmp"
 )
+
+tomcat_descriptor_evidence() {
+    local scan="$1" label="$2" unit="$3" verdict files total pending
+    read -r verdict files total pending <<< "$scan"
+    if [[ -z "$files" || "$files" == 0 ]]; then
+        evidence="- 확인한 배포 서술자: 확인 불가 (미지정 또는 판독 실패)
+- $label: 확인 불가"
+    else
+        evidence="- 확인한 배포 서술자: ${files}개
+- $label: $total$unit"
+    fi
+    if [[ -n "$pending" ]]; then evidence+=$'\n'"- 추가 확인: $pending${4:-건}"; fi
+    tomcat_append_details "$scan"
+}
 
 inspect_tomcat_manager_accounts() {
     local mode=users facts file handler_summary="" arg
@@ -159,9 +209,15 @@ inspect_tomcat_manager_accounts() {
         esac
         handler_summary+="$facts"$'\n'
     done
-    LC_ALL=C awk -F '\t' -v mode="$mode" '
+    LC_ALL=C TC_MODE="$mode" TC_SHOW="${web_evidence_details:-}" awk -F '\t' '
+        BEGIN { mode=ENVIRON["TC_MODE"]; show=ENVIRON["TC_SHOW"] }
         function is_manager(roles) { return ("," roles ",") ~ /,[ ]*(manager|manager-gui|manager-script|manager-jmx|manager-status|admin|admin-gui|admin-script)[ ]*,/ }
-        $1=="GROUP" { groups[$2]=is_manager($3) }
+        function manager_roles(s,    a,k,j,out) {
+            k=split(s,a,",")
+            for (j=1;j<=k;j++) if (is_manager(a[j])) out=out (out ? ", " : "") a[j]
+            return out
+        }
+        $1=="GROUP" { groups[$2]=is_manager($3); group_roles[$2]=$3 }
         $1=="USER" { idx++; roles[idx]=$4; memberships[idx]=$5; names[idx]=$2; default_name[idx]=(mode=="user-candidates" ? $2 ~ /^(admin|tomcat|root)$/ : $2=="true"); absent[idx]=($3!="true") }
         $1=="HANDLER" {
             if ($2!="org.apache.catalina.realm.MessageDigestCredentialHandler") unknown++
@@ -173,14 +229,21 @@ inspect_tomcat_manager_accounts() {
             if (mode=="handlers") { print modern+0, legacy+0, unknown+0; exit }
             for (i=1;i<=idx;i++) {
                 manager=is_manager(roles[i]); n=split(memberships[i],items,",")
-                for (j=1;j<=n;j++) { name=items[j]; gsub(/^ +| +$/,"",name); if (groups[name]) manager=1 }
+                effective=roles[i]
+                for (j=1;j<=n;j++) {
+                    name=items[j]; gsub(/^ +| +$/,"",name)
+                    if (groups[name]) { manager=1; effective=effective "," group_roles[name] }
+                }
                 if (manager) {
                     accounts++; missing+=absent[i]; defaults+=default_name[i]
+                    if (show && mode=="passwords")
+                        info[accounts]="- 관리 계정 " i ": 역할 " manager_roles(effective) ", 비밀번호 속성 " (absent[i] ? "누락 또는 빈 값" : "있음")
                     if (mode=="user-candidates" && default_name[i])
                         printf "Candidate name=%s roles=%s groups=%s\n", names[i], roles[i], memberships[i]
                 }
             }
             if (mode=="users") print defaults+0; else if (mode!="user-candidates") print accounts+0,missing+0
+            if (show && mode=="passwords") for (i=1;i<=accounts;i++) print info[i]
         }
     ' <<< "$handler_summary"
 }
@@ -192,18 +255,30 @@ inspect_web_transfer_limits() {
 inspect_web_proxy_routes() {
     shift 2
     local checked=0 observed=0 partial=0 file facts row connectors count result=MANUAL
+    local details="" display info
     for file in "$@"; do
+        display="${file//[[:cntrl:]]/?}"
         if facts=$(tomcat_facts proxy "$file") && [[ "${facts%%$'\n'*}" == ROOT$'\t'Server$'\t' ]]; then
-            row=${facts#*$'\n'}; IFS=$'\t' read -r _ connectors count <<< "$row"
+            row=${facts#*$'\nPROXY\t'}; IFS=$'\t' read -r connectors count <<< "$row"
             if [[ "$connectors" =~ ^[1-9][0-9]*$ && "$count" =~ ^[0-9]+$ ]]; then
+                if [[ -n "${web_evidence_details:-}" ]]; then
+                    details+=$'\n'"- $display: Connector=$connectors, 프록시 후보=$count"
+                    info=$(LC_ALL=C TC_PATH="$display" awk -F '\t' '
+                        function val(s) { return s=="" ? "미지정" : s }
+                        $1=="PROXYINFO" && NF==6 {
+                            print "- " ENVIRON["TC_PATH"] ":" $6 " Service=" val($2) ", Connector port=" val($3) ", proxyName=" val($4) ", proxyPort=" val($5)
+                        }' <<< "$facts") || info="- Connector 상세: 확인 불가"
+                    if [[ -n "$info" ]]; then details+=$'\n'"$info"; fi
+                fi
                 checked=$((checked+1)); observed=$((observed+count)); continue
             fi
         fi
+        if [[ -n "${web_evidence_details:-}" ]]; then details+=$'\n'"- $display: 확인 불가 (Server 또는 Connector 미확인)"; fi
         partial=$((partial+1))
     done
     if (( checked )) && [[ "${CIIP_TOMCAT_PROXY_REVIEW:-}" == UNAPPROVED ]]; then result=VULNERABLE
     elif (( checked && !partial )) && [[ "${CIIP_TOMCAT_PROXY_REVIEW:-}" == APPROVED ]]; then result=GOOD; fi
-    printf '%s %d %d 0 %d\n' "$result" "$checked" "$observed" "$partial"
+    printf '%s %d %d 0 %d%s\n' "$result" "$checked" "$observed" "$partial" "$details"
 }
 
 tomcat_context_path() {
@@ -275,9 +350,7 @@ tomcat_save_xml_result() {
         fi
         summary+=" XML 판독 도구가 없어 자동 확인을 생략했습니다. 대상 인스턴스의 설정을 확인하고 비밀번호를 제외한 항목별 근거를 기록하세요."
     fi
-    if [[ -n "${CIIP_COMMAND_LOG:-}" && -s "$CIIP_COMMAND_LOG.xml-error" ]]; then
-        evidence="${evidence:+$evidence$'\n'}- XML 사전 검사: 확인 불가 ($(< "$CIIP_COMMAND_LOG.xml-error"))"
-    fi
+    tomcat_append_xml_errors
     save_dual_result "$id" "$title" "$status" "$verdict" "$summary" "$evidence" "$@"
 }
 

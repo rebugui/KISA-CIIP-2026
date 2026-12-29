@@ -1,9 +1,13 @@
 #!/bin/bash
 # Read bounded XML using the platform stylesheet and system xsltproc.
-# Called only inside the web_xml_facts subshell. Keep the first failure for the report.
+# Called only inside the web_xml_facts subshell. Keep each file and reason once for the report.
 web_xml_reject() {
     if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
-        (umask 077; set -C; printf '%s\n' "$1" > "$CIIP_COMMAND_LOG.xml-error") 2>/dev/null || true
+        local log="$CIIP_COMMAND_LOG.xml-error" entry="${file//[[:cntrl:]]/?}: $1"
+        (umask 077
+         [[ ! -L "$log" ]] || exit 0
+         [[ -f "$log" ]] && LC_ALL=C grep -Fqx -- "$entry" "$log" && exit 0
+         printf '%s\n' "$entry" >> "$log") 2>/dev/null || true
     fi
     exit "${2:-1}"
 }
@@ -69,6 +73,7 @@ web_xml_facts() (
         "$stylesheet" "$tmp" 2>/dev/null
 )
 
+# With web_evidence_details=1, one "- ..." line per limit follows the counts.
 web_servlet_transfer_limits() {
     local facts_reader="$1" download="$3" file facts result
     shift 3
@@ -76,22 +81,27 @@ web_servlet_transfer_limits() {
     for file in "$@"; do
         if facts=$("$facts_reader" limits "$file") &&
            [[ "${facts%%$'\n'*}" == ROOT$'\t'web-app$'\t'* && "$facts" == *$'\nLIMIT\t'* ]]; then
-            all+="$facts"$'\n'
+            all+="FILE"$'\t'"${file//[[:cntrl:]]/?}"$'\n'"$facts"$'\n'
         else unknown=$((unknown+1)); fi
     done
-    LC_ALL=C awk -F '\t' -v partial="$unknown" -v download="$download" '
+    LIMIT_DETAILS="${web_evidence_details:-}" LC_ALL=C awk -F '\t' -v partial="$unknown" -v download="$download" '
+        $1=="FILE" { source=$2; servlet="" }
+        # An optional LIMITINFO row names the servlet of the next LIMIT row.
+        $1=="LIMITINFO" { servlet=$2; gsub(/[[:cntrl:]]/, "?", servlet) }
         $1=="LIMIT" {
             file=($2 ? $3 : "-1"); request=($4 ? $5 : "-1")
             if ($2>1 || $4>1 || file !~ /^-?[0-9]+$/ || request !~ /^-?[0-9]+$/ || length(file)>19 || length(request)>19) partial++
             else if (file+0>0) limited++
             else if (request+0>0 || file+0==0 || request+0==0) partial++
             else unlimited++
+            details=details "\n- 업로드 제한 " source (servlet=="" ? "" : " (서블릿 " servlet ")") ": max-file-size=" ($2 ? $3 : "미설정") ", max-request-size=" ($4 ? $5 : "미설정")
+            servlet=""
         }
         END {
             result="MANUAL"
             if (unlimited || download=="UNLIMITED") result="VULNERABLE"
             else if (limited && !partial && (download=="LIMITED" || download=="DISABLED")) result="GOOD"
-            print result,limited+0,unlimited+0,partial+0
+            print result,limited+0,unlimited+0,partial+0 (ENVIRON["LIMIT_DETAILS"]=="" ? "" : details)
         }
     ' <<< "$all"
 }

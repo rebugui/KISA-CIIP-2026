@@ -32,7 +32,10 @@ GUIDELINE_CRITERIA_GOOD="관리자 페이지를 사용하지 않거나, 계정 �
 GUIDELINE_CRITERIA_BAD="계정 명이 기본 계정 명으로 설정되어 있거나, 추측하기 쉬운 문자 조합으로 이루어진 계정 명을 사용하는 경우"
 GUIDELINE_REMEDIATION="기본 관리자 계정 명을 추측하기 어려운 계정 명으로 설정"
 
-base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
+tc_select_base
+tc_inventory_apps
+base=$tc_base
 account_file="${1:-}"
 if [[ -z "$account_file" && "$base" == /* ]]; then
     account_file="${base%/}/conf/tomcat-users.xml"
@@ -66,6 +69,12 @@ else
 - 관리 역할 선언: 확인 불가 (XML 판독 실패)"
 fi
 
+if (( ! tc_partial && ! tc_manager && ! tc_dynamic && $# == 0 )); then
+    result=GOOD status=양호
+    summary="확인한 모든 Host와 외부 Context에 Tomcat 관리 앱이 없습니다."
+    evidence+=$'\n- manager 및 host-manager 배포: 없음'
+fi
+evidence+=$'\n'"$tc_details"
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

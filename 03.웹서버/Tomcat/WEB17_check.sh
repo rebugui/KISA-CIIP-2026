@@ -47,11 +47,9 @@ result="MANUAL"
 status="수동진단"
 summary="활성 Context와 가상 디렉터리의 업무 필요성을 확인하세요."
 evidence="- 명시적 Context 경로: 확인 불가"
-if scan="$(inspect_tomcat_web_descriptors contexts "$scope" "$@" 2>/dev/null)"; then
+if scan="$(web_evidence_details=1 inspect_tomcat_web_descriptors contexts "$scope" "$@" 2>/dev/null)"; then
     read -r result checked contexts incomplete <<< "$scan"
-    evidence="- 확인한 배포 서술자: ${checked}개
-- 명시적 Context 경로: ${contexts}건
-- 추가 확인: ${incomplete}건"
+    tomcat_descriptor_evidence "$scan" "명시적 Context 경로" 건
     if [[ "$result" == GOOD ]]; then
         status="양호"
         summary="검토한 전체 서술자에 별도로 지정된 docBase 또는 Context 경로가 없습니다."

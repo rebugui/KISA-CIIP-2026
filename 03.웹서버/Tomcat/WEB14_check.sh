@@ -21,12 +21,27 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
 
 diagnose_web_config_permissions() {
     local approved_uid="$1" approved_gid="$2"
     shift 2
     local path metadata mode uid gid listing permissions ls_flags="-ld"
     local checked=0 exposed=0 unresolved=0
+    local auto=0 mask
+    tc_details=""
+    if (( $# == 0 )); then
+        auto=1
+        tc_select_base
+        if [[ -n "$tc_base" ]]; then
+            local conf=$tc_base/conf
+            set -- "$conf" "$conf/server.xml" "$conf/web.xml" "$conf/context.xml" "$conf/tomcat-users.xml"
+            for path in "$conf"/*.properties "$conf"/*.policy "$conf"/*/ "$conf"/*/*/ "$conf"/*/*/*.xml "$conf"/*/*/*.xml.default; do
+                [[ -e "$path" || -L "$path" ]] || continue
+                set -- "$@" "${path%/}"
+            done
+        fi
+    fi
     local result="MANUAL" status="수동진단" evidence=""
     local summary="실제 운영에 적용된 보호 대상 설정 파일과 디렉터리를 지정하세요."
     if [[ "$(command_exec uname -s)" == Darwin ]]; then
@@ -38,6 +53,7 @@ diagnose_web_config_permissions() {
             ! metadata="$(command_value stat -c '%a %u %g' "$path" 2>/dev/null ||
                           command_value stat -f '%OLp %u %g' "$path" 2>/dev/null)"; then
             unresolved=$((unresolved + 1))
+            tc_note "$path 권한: 확인 불가"
             continue
         fi
         read -r mode uid gid <<< "$metadata"
@@ -46,8 +62,13 @@ diagnose_web_config_permissions() {
             continue
         fi
         checked=$((checked + 1))
-        if (( (8#$mode & 0007) != 0 )); then
+        tc_note "$path 권한 $mode, UID $uid, GID $gid"
+        mask=0007
+        if (( auto )) && [[ -d "$path" ]]; then mask=0002; fi
+        if (( (8#$mode & mask) != 0 )); then
             exposed=$((exposed + 1))
+        elif (( (8#$mode & 0007) != 0 )) || [[ -d "$path" && ( ! -x "$path" || ! -r "$path" ) ]]; then
+            unresolved=$((unresolved + 1))
         elif ! listing="$(command_value LC_ALL=C ls "$ls_flags" "$path" 2>/dev/null)"; then
             unresolved=$((unresolved + 1))
         else
@@ -67,6 +88,7 @@ diagnose_web_config_permissions() {
     evidence="- 점검 경로: ${checked}개
 - 기타 사용자 권한 부여: ${exposed}개
 - 추가 확인: ${unresolved}개"
+    if (( ! checked )); then evidence="- 설정 경로 및 권한: 확인 불가"; fi
     if (( exposed )); then
         result="VULNERABLE"
         status="취약"
@@ -79,6 +101,7 @@ diagnose_web_config_permissions() {
         summary="설정 경로, 소유 계정, 그룹 쓰기 권한 또는 확장 ACL을 확인하세요."
     fi
 
+    if [[ -n "$tc_details" ]]; then evidence+=$'\n'"$tc_details"; fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

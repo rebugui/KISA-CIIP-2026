@@ -21,6 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/http_evidence.sh" || exit 1
+source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 ITEM_ID="WEB-20"
 ITEM_NAME="SSL/TLS 활성화"
@@ -51,16 +52,16 @@ if [[ -n "$host" ]]; then
         CIIP_HISTORY_UNSCOPED=1
     fi
 fi
+apache_collect tls
 result="MANUAL"
-status="수동진단"
 summary="로컬 HTTPS 가상 호스트와 리스너를 지정하고 TLS 적용 여부를 확인하세요."
 evidence=""
 if [[ -n "$host" ]] &&
     scan="$(web_tls "$host" "$port" "$loopback" 2>/dev/null)"; then
     read -r result evidence <<< "$scan"
     case "$result" in
-        GOOD) status="양호"; summary="선택한 로컬 가상 호스트에서 TLS 핸드셰이크에 성공했습니다." ;;
-        VULNERABLE) status="취약"; summary="선택한 TLS 리스너가 평문 HTTP로 응답했습니다." ;;
+        GOOD) summary="선택한 로컬 가상 호스트에서 TLS 핸드셰이크에 성공했습니다." ;;
+        VULNERABLE) summary="선택한 TLS 리스너가 평문 HTTP로 응답했습니다." ;;
         MANUAL) if [[ "$evidence" == HTTP* ]]; then
                     summary="평문 요청이 거부되었습니다. 해당 리스너의 TLS 설정과 클라이언트 인증서 요구 여부를 확인하세요."
                 else
@@ -77,8 +78,20 @@ case "$evidence" in
         elif ! command -v curl >/dev/null; then evidence="- curl: 명령 없음"
         else evidence="- TLS 연결: 확인 불가 (유효한 응답 미확인)"; fi ;;
 esac
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "" "$GUIDELINE_PURPOSE" \
-    "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
-    "$GUIDELINE_REMEDIATION"
-verify_result_saved "$ITEM_ID"
+if [[ -z "$host" ]]; then
+    evidence="$ap_details"$'\n'"$evidence"
+    result="$ap_result"
+    case "$result" in
+        GOOD) summary="모든 서비스 호스트가 TLS를 쓰거나 모든 요청을 HTTPS로 전환합니다." ;;
+        VULNERABLE) summary="Apache 설정에 TLS를 켠 서비스 호스트가 없습니다." ;;
+        *) summary="호스트별 TLS 적용과 앞단 장비의 TLS 처리 여부를 확인하세요."
+           (( ap_complete )) || summary="Apache 설정의 일부 또는 전체를 자동 수집하지 못했습니다. $summary" ;;
+    esac
+else
+    evidence="$ap_details"$'\n'"$evidence"
+    if [[ "$result" == GOOD && "$ap_result" == VULNERABLE ]]; then
+        result=MANUAL
+        summary="선택한 호스트의 TLS 연결은 성공했지만 Apache 설정에는 TLS를 켠 호스트가 없습니다. TLS를 처리하는 장비나 다른 서버를 확인하세요."
+    fi
+fi
+apache_save

@@ -56,11 +56,19 @@ diagnose_http_redirect() {
         esac
     fi
 
-    if [[ "$result" == GOOD ]] && ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'; fi
-    if [[ "$result" == GOOD ]] && nginx_other_hosts plain_hosts; then
-        result="MANUAL" status="수동진단"
-        summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
+    nginx_collect redirect || :
+    if [[ -z "$host" ]]; then
+        result="$ng_result"
+    else
+        nginx_with_response "$result"
     fi
+    nginx_status
+    evidence+=$'\n'"$ng_details"
+    case "$result" in
+        GOOD) summary="확인한 설정 또는 HTTP 응답에서 HTTPS 전환을 확인했습니다." ;;
+        VULNERABLE) summary="HTTPS로 전환하지 않는 HTTP 호스트가 있습니다." ;;
+        *) summary="HTTP 리스너와 호스트별 조건부 전환, 실제 응답을 확인하세요." ;;
+    esac
     if [[ -n "$host" ]]; then evidence+=$'\n- 확인 범위: 지정한 호스트의 한 경로 (다른 경로 및 가상 호스트 미확인)'; fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" \

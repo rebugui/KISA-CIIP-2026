@@ -32,27 +32,28 @@ GUIDELINE_REMEDIATION="응답 헤더에 표시되는 정보를 최소한으로 �
 
 # 리스너 및 가상 호스트별로 정상(2xx)과 오류(4xx/5xx)의 원본 헤더 블록을
 # 빈 줄 구분을 유지한 채 한 파일로 저장한 뒤, 대상 범위의 모든 파일을 전달합니다.
-result="MANUAL"
-status="수동진단"
-summary="정상 응답과 오류 응답의 운영 헤더를 가상 호스트별로 확인하세요."
-evidence="- 응답 헤더: 확인 불가 (증적 판독 실패)"
-if scan="$(web_headers "$@" 2>/dev/null)"; then
-    read -r result checked exposed incomplete <<< "$scan"
-    evidence="- 확인한 증적: ${checked}개
-- 서버 정보 노출: ${exposed}건
-- 확인 필요: ${incomplete}개"
-    if (( ! $# )); then evidence+=$'\n- 응답 헤더 파일: 미지정'; fi
-    case "$result" in
-        GOOD) status="양호"; summary="제공된 정상 및 오류 헤더에서 버전이나 운영체제 정보가 보이지 않습니다." ;;
-        VULNERABLE) status="취약"; summary="응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다." ;;
-    esac
+nginx_collect server_tokens || :
+result="$ng_result"
+evidence="$ng_details"$'\n- 앞단 서버의 헤더 변환 여부: 미확인'
+if (( $# )); then
+    if scan="$(web_evidence_details=1 web_headers "$@" 2>/dev/null)"; then
+        read -r response checked exposed incomplete <<< "$scan"
+        evidence+=$'\n'"- 확인한 증적: $checked개, 서버 정보 노출: $exposed건, 확인 필요: $incomplete개"
+        if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
+        nginx_with_response "$response" "$#"
+    else
+        evidence+=$'\n- 응답 헤더: 판독 실패'
+        nginx_with_response MANUAL
+    fi
+else
+    evidence+=$'\n- 응답 헤더 파일: 미지정'
 fi
-if [[ "$result" == GOOD ]] && ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'; fi
-if [[ "$result" == GOOD ]] && nginx_other_hosts hosts "$#"; then
-    evidence+=$'\n- 확인 범위: 가상 호스트별 응답 누락 여부 확인 필요'
-    result="MANUAL" status="수동진단"
-    summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
-fi
+nginx_status
+case "$result" in
+    GOOD) summary="확인한 설정 또는 제출 응답에서 버전 정보가 노출되지 않습니다." ;;
+    VULNERABLE) summary="적용 설정 또는 제출 응답에서 버전 정보 노출을 확인했습니다." ;;
+    *) summary="서버별 설정과 정상·오류 응답의 버전 노출 여부를 대조하세요." ;;
+esac
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

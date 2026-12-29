@@ -28,10 +28,5 @@ GUIDELINE_CRITERIA_GOOD="불필요한 스크립트 매핑이 존재하지 않는
 GUIDELINE_CRITERIA_BAD="불필요한 스크립트 매핑이 존재하는 경우"
 GUIDELINE_REMEDIATION="불필요한 스크립트 매핑 존재 여부 점검 및 제거 설정"
 
-summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 활성 핸들러·FastCGI·CGI·서블릿 등 스크립트 처리 매핑과 업무상 필요 여부를 확인하세요. 매핑이 있다는 사실만으로 취약으로 판정하지 마세요. 자동 수집 증적이 없어 수동 확인이 필요합니다."
-evidence="- 활성 스크립트 매핑: 확인 불가 (핸들러 설정 확인 필요)
-- 매핑의 업무상 필요 여부: 확인 불가 (담당자 확인 필요)"
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" "" \
-    "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
-    "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
-verify_result_saved "$ITEM_ID"
+source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
+diagnose_nginx_feature mapping

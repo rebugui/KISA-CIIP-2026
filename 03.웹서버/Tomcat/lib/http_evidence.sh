@@ -49,7 +49,7 @@ web_record_request() (
             count++
             sub(/^[^:]*:[ \t]*/, ""); sub(/[ \t]+$/, "")
             query=index($0,"?") ? "yes" : "no"
-            if ($0 ~ /[^!-~]|\\/ || !length) { kind="invalid"; next }
+            if ($0 ~ /[^!-~]|\\/ || length($0)==0) { kind="invalid"; next }
             if (match($0,/^([a-zA-Z][a-zA-Z0-9+.-]*:)?\/\//)) {
                 kind=(RLENGTH==2 ? "network" : "absolute")
                 scheme=(RLENGTH==2 ? "http" : tolower(substr($0,1,RLENGTH-3)))
@@ -93,12 +93,13 @@ web_response_field() {
         /^$/ { complete = 1; next }
         tolower(substr($0,1,index($0,":")-1)) == field {
             text = substr($0,index($0,":")+1); sub(/^[ \t]+/,"",text); sub(/[ \t]+$/,"",text)
-            value = text; count++
+            # DAV is a list header (RFC 4918), so its lines are read together.
+            value = (field == "dav" && count && value != "" ? value ", " : "") text; count++
         }
         END {
             if (invalid || !complete || status < 200 || status > 599) exit 1
             if (field == "status") print status
-            else if (count == 1) print value
+            else if (count == 1 || (field == "dav" && count)) print value
             else if (count > 1) exit 2
         }
     '
@@ -253,7 +254,7 @@ web_snapshot() {
                 if ($0 !~ /^HTTP\/(1\.[01]|[23](\.0)?) [1-5][0-9][0-9]( |$)/) exit
                 print; block=1; next
             }
-            !length { if (mode!="headers") exit; block=0; next }
+            length($0)==0 { if (mode!="headers") exit; block=0; next }
             tolower($0) ~ /^(server|via|x-powered-by|x-aspnet-version|x-aspnetmvc-version|x-runtime-version):/ { print }
         ' "$2" >/dev/null || return 1
     fi
@@ -330,19 +331,38 @@ web_header_scan() {
     ' "$1"
 }
 
+# The status line and product headers of each response, for the report.
+web_header_names() {
+    LC_ALL=C awk '
+        NR==1 { sub(/^\357\273\277/, "") }
+        { sub(/\r$/, ""); gsub(/[\001-\010\012-\037\177]/, "?") }
+        !block && /^HTTP\// { text=text (text=="" ? "" : "; ") "HTTP " $2; block=1; next }
+        length($0)==0 { block=0; next }
+        block && tolower($0) ~ /^(server|via|x-powered-by|x-aspnet-version|x-aspnetmvc-version|x-runtime-version):/ { text=text ", " $0 }
+        END { print (text=="" ? "응답 형식 확인 불가" : text) }
+    ' "$1"
+}
+
+# With web_evidence_details=1, web_headers and web_error_pages print one "- ..."
+# line per supplied response after the counts on the first line.
 web_headers() (
-    local path counts found partial checked=0 exposed=0 incomplete=0 verdict=MANUAL tmp
+    local path counts found partial checked=0 exposed=0 incomplete=0 verdict=MANUAL tmp details=""
     tmp=$(umask 077; mktemp) && [[ -f "$tmp" && ! -L "$tmp" ]] || exit 1
     trap "$(printf 'rm -f -- %q' "$tmp")" EXIT
     for path in "$@"; do
         if web_snapshot "$path" "$tmp" headers && counts=$(web_header_scan "$tmp"); then
             read -r found partial _ <<< "$counts"
             checked=$((checked+1)); exposed=$((exposed+found)); incomplete=$((incomplete+partial))
-        else incomplete=$((incomplete+1)); fi
+            details+=$'\n'"- 응답 ${path//[[:cntrl:]]/?}: $(web_header_names "$tmp")"
+        else
+            incomplete=$((incomplete+1))
+            details+=$'\n'"- 응답 ${path//[[:cntrl:]]/?}: 확인 불가 (파일을 읽지 못했거나 형식이 맞지 않음)"
+        fi
     done
     if (( exposed )); then verdict=VULNERABLE
     elif (( checked && !incomplete )); then verdict=GOOD; fi
-    printf '%s %d %d %d\n' "$verdict" "$checked" "$exposed" "$incomplete"
+    [[ -n "${web_evidence_details:-}" ]] || details=""
+    printf '%s %d %d %d%s\n' "$verdict" "$checked" "$exposed" "$incomplete" "$details"
 )
 
 # Accept bounded, complete text captures without transfer/content encodings.
@@ -434,7 +454,7 @@ web_index() (
 
 web_error_pages() (
     local -a required=(404 500) seen=()
-    local code approved file mode prev unresolved count=0 bad=0 unknown=0 verdict=MANUAL tmp
+    local code approved file mode prev unresolved count=0 bad=0 unknown=0 verdict=MANUAL tmp details="" state
     tmp=$(mktemp -d) || return 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     if [[ "${1:-}" == --required ]]; then
@@ -456,21 +476,28 @@ web_error_pages() (
         case " ${seen[*]-} " in *" $code "*) return 1 ;; esac
         seen+=("$code")
         if ! web_snapshot "$file" "$tmp/response" || ! web_http_body "$tmp/response" "$code" "$tmp/body"; then
-            unknown=$((unknown+1)); continue
+            unknown=$((unknown+1))
+            details+=$'\n'"- 오류 코드 $code: 확인 불가 (응답 파일을 읽지 못했거나 응답 코드·형식이 맞지 않음, ${file//[[:cntrl:]]/?})"
+            continue
         fi
         # Inspect completed headers before considering any supplied template.
         LC_ALL=C awk '{ print; if ($0=="" || $0=="\r") exit }' "$tmp/response" > "$tmp/headers"
         read -r prev _ unresolved <<< "$(web_header_scan "$tmp/headers")"
         if [[ "$prev" != 0 ]] ||
            LC_ALL=C grep -Eiq '(JEUS|WebtoB|nginx|Apache( Tomcat)?|Microsoft-IIS)[/ v]+[0-9]|(java|javax|jakarta|jeus)\.[[:alnum:]_.]+(Exception|Error)|at [[:alnum:]_.$]+\([[:alnum:]_.$]+\.java:[0-9]+\)|traceback \(most recent call last\):' "$tmp/body"; then
-            bad=$((bad+1))
+            bad=$((bad+1)); state="기본 페이지 또는 정보 노출"
         elif [[ "$unresolved" == 0 ]] && ! grep -Eiq 'nginx|<script|<iframe' "$tmp/body" &&
              web_snapshot "$approved" "$tmp/approved" && [[ -s "$tmp/approved" ]] && cmp -s "$tmp/approved" "$tmp/body"; then
-            count=$((count+1))
-        else unknown=$((unknown+1)); fi
+            count=$((count+1)); state="승인 내용과 일치"
+        else unknown=$((unknown+1)); state="승인 내용과 일치 여부 확인 필요"; fi
+        details+=$'\n'"- 오류 코드 $code: $state (${file//[[:cntrl:]]/?})"
     done
     unknown=$((unknown+${#required[@]}-${#seen[@]}))
+    for code in "${required[@]}"; do
+        case " ${seen[*]-} " in *" $code "*) ;; *) details+=$'\n'"- 오류 코드 $code: 응답 미제출" ;; esac
+    done
+    [[ -n "${web_evidence_details:-}" ]] || details=""
     if (( bad )); then verdict=VULNERABLE
     elif (( count == ${#required[@]} && !unknown )); then verdict=GOOD; fi
-    printf '%s %d %d %d %d\n' "$verdict" "${#required[@]}" "$count" "$bad" "$unknown"
+    printf '%s %d %d %d %d%s\n' "$verdict" "${#required[@]}" "$count" "$bad" "$unknown" "$details"
 )

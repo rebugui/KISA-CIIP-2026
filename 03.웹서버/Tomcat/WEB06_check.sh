@@ -38,13 +38,57 @@ summary="운영 Context 및 server.xml과 애플리케이션별 링크 설정의
 evidence="- 링크 허용 설정: 확인 불가"
 if scan="$(inspect_tomcat_web_descriptors links "$scope" "$@" 2>/dev/null)"; then
     read -r result checked findings incomplete <<< "$scan"
-    evidence="- 확인한 배포 서술자: ${checked}개
-- 링크 허용 설정: ${findings}건
-- 추가 확인: ${incomplete}건"
+    tomcat_descriptor_evidence "$scan" "링크 허용 설정" 건
     case "$result" in
         GOOD) status="양호"; summary="검토한 전체 Context 범위에서 상위 경로 접근을 허용하는 링크 설정이 확인되지 않았습니다." ;;
         VULNERABLE) status="취약"; summary="심볼릭 링크를 허용하는 Context 또는 Resources 설정을 확인했습니다." ;;
     esac
+fi
+
+# Keep the input used for the verdict separate from the descriptive XML rows.
+show_context_settings() {
+    local file display facts tag line kind allow aliases extra
+    for file in "$@"; do
+        ciip_display_name display "$file"
+        if ! facts=$(tomcat_facts link-details "$file" 2>/dev/null); then
+            evidence+=$'\n'"- $display: Context 판독 불가"
+            continue
+        fi
+        while IFS=$'\t' read -r tag line kind allow aliases extra; do
+            [[ "$tag" == LINKINFO ]] || continue
+            case "$allow" in
+                v) allow=미지정 ;;
+                vtrue|vfalse) allow=${allow#v} ;;
+                *) allow="확인 불가" ;;
+            esac
+            if [[ "$aliases" == v ]]; then aliases=미지정; else aliases=있음; fi
+            evidence+=$'\n'"- $display:$line $kind allowLinking=$allow, aliases=$aliases"
+            if [[ "$extra" == true ]]; then evidence+=", 추가 리소스 있음"; fi
+        done <<< "$facts"
+    done
+}
+if (( $# )); then
+    show_context_settings "$@"
+else
+    # The reference inventory must not change the base or arguments used for the verdict.
+    evidence="- 판정용 서술자: 미제출
+- 링크 허용 설정: 확인 불가 (전체 적용 범위 미확인)"
+    if context_notes=$(
+        source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
+        tc_select_base
+        if [[ -n "$tc_base" ]] && (( ! tc_ambiguous )); then
+            tc_inventory_apps
+            evidence="$tc_details"
+            show_context_settings ${tc_contexts[@]+"${tc_contexts[@]}"}
+        else
+            evidence="$tc_details"$'\n- Context: 확인 불가 (실행 범위 미확인)'
+        fi
+        printf '%s' "$evidence"
+    ); then
+        evidence+=$'\n- 자동 수집 참고 자료 (판정 제외)\n'"$context_notes"
+    else
+        evidence+=$'\n- Context 참고 자료: 확인 불가 (목록 조회 실패)'
+    fi
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

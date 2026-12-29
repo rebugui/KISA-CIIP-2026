@@ -21,9 +21,10 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
+source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 diagnose_web_upload_directory() {
-    local upload="$1" document_root="$2" mode
+    local upload="$1" document_root="$2" mode=""
     local result="MANUAL" status="수동진단" evidence="- 업로드 경로와 문서 루트: 확인 불가 (절대 경로 또는 접근 권한 확인 필요)"
     local summary="적용 중인 업로드 경로와 웹 문서 루트의 절대 경로를 지정하세요."
 
@@ -54,6 +55,19 @@ diagnose_web_upload_directory() {
         fi
     fi
 
+    if [[ -n "$1" ]]; then
+        evidence+=$'\n'"- 지정한 업로드 경로: ${upload:-$1}"
+        if [[ -z "$mode" ]]; then
+            mode="$(read_web_log_mode "${upload:-$1}" 2>/dev/null)" || mode="확인 불가"
+            evidence+=$'\n'"- 업로드 디렉터리 권한: $mode"
+        fi
+    fi
+    [[ -z "$2" ]] || evidence+=$'\n'"- 지정한 문서 루트: ${document_root:-$2}"
+    apache_collect roots
+    evidence+=$'\n'"$ap_details"
+    if [[ -z "$1$2" ]]; then
+        summary="업로드 경로를 자동 수집할 수 없습니다. 표시된 문서 루트를 참고해 적용 중인 업로드 경로와 문서 루트의 절대 경로를 지정하고 분리 여부를 확인하세요."
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

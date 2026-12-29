@@ -1,0 +1,871 @@
+# Read the output of "httpd -t -D DUMP_INCLUDES", parse the listed files in the
+# order Apache reads them, and print facts for one item. Nothing is executed.
+#
+# Operands (name=value): scope, modules (" a_module b_module "), defines
+# (" NAME NAME "), root (ServerRoot), version (such as 2.4), required (codes).
+# CIIP_APACHE_ACCESS_FILES lists the .htaccess files to read, one per line.
+#
+# Output: "result<TAB>GOOD|VULNERABLE|MANUAL", "- ..." evidence lines, and
+# "path<TAB>kind<TAB>value" rows for the caller to inspect.
+
+function trim(text) { sub(/^[ \t\r]+/, "", text); sub(/[ \t\r]+$/, "", text); return text }
+function printable(text) { gsub(/[\001-\037\177]/, "?", text); return text }
+function note(text) { if (!(text in noted)) { noted[text]=1; notes[++note_count]=printable(text) } }
+function unknown(text) { incomplete=1; if (text != "") note("- 확인하지 못한 범위: " text) }
+function row_path(kind, value) { if (!((kind SUBSEP value) in listed)) { listed[kind SUBSEP value]=1; print "path\t" kind "\t" printable(value) } }
+
+# ${NAME} comes from Define or -D. Other names stay as written.
+function resolve(text,    out, name) {
+    out=""
+    while (match(text, /\$\{[^}]*\}/)) {
+        name=substr(text, RSTART+2, RLENGTH-3)
+        out=out substr(text, 1, RSTART-1) (name in define ? define[name] : substr(text, RSTART, RLENGTH))
+        text=substr(text, RSTART+RLENGTH)
+    }
+    return out text
+}
+
+# Split like ap_getword_conf: quotes group words and a backslash keeps a quote.
+function split_words(text, out,    count, quote, word, i, char, size) {
+    split("", out); count=0; text=trim(text)
+    while (text != "") {
+        quote=substr(text, 1, 1); word=""
+        if (quote == "\"" || quote == "\047") {
+            size=length(text)
+            for (i=2; i<=size; i++) {
+                char=substr(text, i, 1)
+                if (char == "\\" && substr(text, i+1, 1) == quote) { word=word quote; i++; continue }
+                if (char == quote) break
+                word=word char
+            }
+            text=substr(text, i+1)
+        } else {
+            match(text, /^[^ \t]+/)
+            word=substr(text, 1, RLENGTH); text=substr(text, RLENGTH+1)
+        }
+        out[++count]=word; sub(/^[ \t]+/, "", text)
+    }
+    return count
+}
+
+function absolute(path) {
+    if (path ~ /^\// || path ~ /^\$\{/) return path
+    return (root == "" ? "${ServerRoot}" : root) "/" path
+}
+function no_slash(path) { while (length(path) > 1 && path ~ /\/$/) sub(/\/$/, "", path); return path }
+function under(path, top) { return top == "/" || path == top || index(path, top "/") == 1 }
+
+# Shell pattern to a regular expression; * and ? do not cross a slash.
+function glob(text,    out, i, char, size) {
+    out="^"; size=length(text)
+    for (i=1; i<=size; i++) {
+        char=substr(text, i, 1)
+        if (char == "*") out=out "[^/]*"
+        else if (char == "?") out=out "[^/]"
+        else if (char == "[" && index(substr(text, i), "]")) {
+            out=out substr(text, i, index(substr(text, i), "]")); i+=index(substr(text, i), "]")-1
+        } else if (char ~ /[.+()|^$\\{}\[]/) out=out "[" (char == "^" || char == "\\" ? "\\" : "") char "]"
+        else out=out char
+    }
+    return out
+}
+
+function load_file(path,    count, line, state) {
+    if (path in loaded) return loaded[path]
+    count=0
+    while ((state=(getline line < path)) > 0) source[path, ++count]=line
+    close(path)
+    return loaded[path]=(state < 0 ? -1 : count)
+}
+
+function module_state(name) {
+    if (name ~ /_module$/) return index(modules, " " name " ") ? 1 : 0
+    if (name == "core.c" || name == "http_core.c" || name == "mod_so.c") return 1
+    if (name ~ /^mod_.*[.]c$/) {
+        sub(/^mod_/, "", name); sub(/[.]c$/, "", name)
+        return index(modules, " " name "_module ") ? 1 : 0
+    }
+    if (name ~ /^(prefork|worker|event)[.]c$/) {
+        sub(/[.]c$/, "", name)
+        return index(modules, " mpm_" name "_module ") ? 1 : 0
+    }
+    return 2
+}
+function version_number(text,    part) { split(text, part, "."); return part[1]*1000000+part[2]*1000+part[3] }
+function version_state(op, wanted,    have, need) {
+    if (full_version == "" || wanted !~ /^[0-9]+([.][0-9]+)*$/) return 2
+    have=version_number(full_version); need=version_number(wanted)
+    if (op == "=" || op == "==") return have == need
+    if (op == ">") return have > need
+    if (op == ">=") return have >= need
+    if (op == "<") return have < need
+    if (op == "<=") return have <= need
+    return 2
+}
+# 1: applies, 0: does not apply, 2: cannot be decided from the files.
+function merged(    i, value) {
+    value=1
+    for (i=1; i<=depth; i++) {
+        if (active[i] == 0) return 0
+        if (active[i] == 2) value=2
+    }
+    return value
+}
+
+function new_section(type, argument, file, line, conditional) {
+    sections++
+    stype[sections]=type; sname[sections]=current_name; sarg[sections]=argument; sfile[sections]=file; sline[sections]=line
+    scond[sections]=conditional; sparent[sections]=section[depth]; shost[sections]=host[depth]
+    return sections
+}
+
+function include_children(node, value, optional,    pattern, wild, child, path, previous, matched) {
+    wild=(value ~ /[*?\[]/)
+    if (value ~ /\$\{/) { unknown("변수를 풀지 못한 Include " value); return }
+    if (value ~ /^\//) pattern=glob(no_slash(value))
+    else if (root != "") pattern=glob(no_slash(root) "/" no_slash(value))
+    else { pattern=glob("/" no_slash(value)); sub(/^\^/, "", pattern) }
+    previous=""; matched=0
+    while (next_child[node] <= child_count[node]) {
+        child=child_of[node, next_child[node]]; path=node_path[child]
+        if (path !~ (pattern "(/.*)?$")) break
+        # A pattern lists each file once, in order. A repeated name belongs to the next Include.
+        if (previous != "" && path <= previous) break
+        next_child[node]++; matched++; previous=path
+        walk(child)
+        if (!wild && path ~ (pattern "$")) break
+    }
+    if (!matched && !optional && !wild) unknown("Include " value " (읽은 파일 목록과 연결하지 못함)")
+}
+
+function add_row(directive, conditional, count,    i) {
+    rows++
+    rd[rows]=directive; ro[rows]=current_name; rf[rows]=current_file; rl[rows]=current_line; rc[rows]=conditional
+    rs[rows]=section[depth]; rh[rows]=host[depth]; rn[rows]=count
+    for (i=1; i<=count; i++) ra[rows, i]=word[i]
+    row_of[section[depth], ++row_count[section[depth]]]=rows
+}
+
+function open_section(line,    name, rest, count, state, negative) {
+    sub(/^</, "", line); sub(/>[ \t]*$/, "", line)
+    name=line; sub(/[ \t].*/, "", name); current_name=name; name=tolower(name)
+    rest=line; sub(/^[^ \t]+[ \t]*/, "", rest); rest=resolve(rest)
+    state=merged(); depth++
+    section[depth]=section[depth-1]; host[depth]=host[depth-1]; active[depth]=1
+    if (state == 0) return
+    count=split_words(rest, word)
+    if (name == "ifmodule") {
+        negative=(rest ~ /^!/); sub(/^![ \t]*/, "", rest)
+        active[depth]=module_state(trim(rest))
+        if (negative && active[depth] != 2) active[depth]=1-active[depth]
+    } else if (name == "ifdefine") {
+        negative=(rest ~ /^!/); sub(/^![ \t]*/, "", rest)
+        active[depth]=(trim(rest) in define) ? 1 : 0
+        if (negative) active[depth]=1-active[depth]
+    } else if (name == "ifversion") {
+        negative=(word[1] ~ /^!/); sub(/^!/, "", word[1])
+        active[depth]=(count == 1 ? version_state("=", word[1]) : version_state(word[1], word[2]))
+        if (negative && active[depth] != 2) active[depth]=1-active[depth]
+    } else if (name == "macro") active[depth]=0
+    else if (name ~ /^(if|elseif|else|iffile|ifdirective|ifsection|perl|lua)/) active[depth]=2
+    else if (name == "virtualhost") {
+        hosts++; host_line[hosts]=current_line; host_file[hosts]=current_file; host_cond[hosts]=(state == 2)
+        host_addresses[hosts]=count
+        for (negative=1; negative<=count; negative++) host_address[hosts, negative]=word[negative]
+        host_text[hosts]=rest
+        host[depth]=hosts
+        section[depth]=new_section("host", rest, current_file, current_line, state == 2)
+        host_section[hosts]=section[depth]
+    } else if (name ~ /^(directory|directorymatch|location|locationmatch|files|filesmatch|proxy|proxymatch)$/) {
+        if (word[1] == "~") { name=name "match"; word[1]=word[2]; count-- }
+        if (name == "directory") word[1]=absolute(word[1])
+        if (name == "directory" || name == "location") {
+            word[1]=no_slash(word[1])
+            if (word[1] ~ /[*?\[]/ || word[1] ~ /\$\{/) name=name "glob"
+        }
+        section[depth]=new_section(name, word[1], current_file, current_line, state == 2)
+    }
+}
+
+function entry(node, line,    directive, rest, count, state) {
+    line=trim(line)
+    if (line == "" || line ~ /^#/) return
+    if (line ~ /^<\//) { if (depth > base_depth[node]) depth--; return }
+    if (line ~ /^</) { open_section(line); return }
+    state=merged()
+    if (state == 0) return
+    directive=line; sub(/[ \t].*/, "", directive); current_name=directive; directive=tolower(directive)
+    rest=line; sub(/^[^ \t]+[ \t]*/, "", rest); rest=resolve(rest)
+    count=split_words(rest, word)
+    if (directive == "include" || directive == "includeoptional") {
+        include_children(node, word[1], directive == "includeoptional" || state == 2); return
+    }
+    if (directive == "define") {
+        if (state == 2) unknown("조건 안의 Define " word[1])
+        else define[word[1]]=(count > 1 ? word[2] : "")
+        return
+    }
+    if (directive == "undefine") { if (state == 1) delete define[word[1]]; return }
+    if (directive == "use") { unknown("Use " word[1] " (매크로)"); return }
+    if (directive == "serverroot") root=no_slash(word[1])
+    add_row(directive, state == 2, count)
+}
+
+function walk(node,    path, count, i, line, pending, first, saved_file, saved_line) {
+    path=node_path[node]
+    if (path in open_files) { unknown(path " (자기 자신을 포함)"); return }
+    count=load_file(path)
+    if (count < 0) { unknown(path " (읽기 실패)"); return }
+    open_files[path]=1; base_depth[node]=depth; pending=""; first=0
+    for (i=1; i<=count; i++) {
+        if (pending == "") first=i
+        line=pending source[path, i]; sub(/\r$/, "", line)
+        if (line ~ /(^|[^\\])\\$/) { pending=substr(line, 1, length(line)-1); continue }
+        pending=""; current_file=path; current_line=first
+        entry(node, line)
+    }
+    if (pending != "") { current_file=path; current_line=first; entry(node, pending) }
+    if (depth != base_depth[node]) { depth=base_depth[node]; unknown(path " (닫히지 않은 구역)") }
+    if (next_child[node] <= child_count[node]) unknown(path " (일부 Include 위치)")
+    delete open_files[path]
+}
+
+# ---- hosts and listeners -------------------------------------------------
+
+function split_address(text) {
+    address_ip=text; address_port=""
+    if (text ~ /^[0-9]+$/) { address_ip="*"; address_port=text; return }
+    if (text ~ /^\[/) {
+        address_ip=text; sub(/\].*/, "]", address_ip)
+        address_port=text; sub(/^[^\]]*\]:?/, "", address_port)
+    } else if (text ~ /:[0-9*]+$/) {
+        address_port=text; sub(/.*:/, "", address_port); sub(/:[0-9*]+$/, "", address_ip)
+    }
+    if (address_port == "*" || address_port == "0") address_port=""
+    if (address_ip == "_default_" || address_ip == "0.0.0.0" || address_ip == "[::]" || address_ip == "") address_ip="*"
+}
+function last_row(name, owner,    i, found) {
+    found=0
+    for (i=1; i<=rows; i++) if (rd[i] == name && rs[i] == owner) found=i
+    return found
+}
+# The directive of the host, or the one it inherits from the main server.
+function host_row(name, h,    found) {
+    found=0
+    if (h) found=last_row(name, host_section[h])
+    return found ? found : last_row(name, 0)
+}
+function build_hosts(    i, h, k, listen, covered, ports) {
+    listeners=0
+    for (i=1; i<=rows; i++) if (rd[i] == "listen") {
+        split_address(ra[i, 1]); listeners++
+        listen_ip[listeners]=address_ip; listen_port[listeners]=address_port
+        listen_tls[listeners]=(tolower(ra[i, 2]) == "https"); listen_row[listeners]=i
+        if (rc[i]) unknown("조건 안의 Listen " ra[i, 1])
+        if (address_ip !~ /^(127[.]|\[::1\]|localhost$)/) public_listener=1
+    }
+    if (!listeners) unknown("Listen 지시자 없음")
+    for (h=1; h<=hosts; h++) {
+        i=last_row("servername", host_section[h])
+        host_label[h]="VirtualHost " host_text[h] (i ? " (" ra[i, 1] ")" : "")
+        for (k=1; k<=host_addresses[h]; k++) {
+            split_address(host_address[h, k])
+            for (listen=1; listen<=listeners; listen++) {
+                if (address_port != "" && address_port != listen_port[listen]) continue
+                if (address_ip == "*" || address_ip == listen_ip[listen]) covered_by[listen]=1
+                else if (listen_ip[listen] != "*") continue
+                served[h]=1
+                if (listen_tls[listen] || listen_port[listen] == "443") host_https_port[h]=1
+                else host_http_port[h]=1
+            }
+        }
+        if (!served[h]) note("- 사용하지 않는 호스트: " host_label[h] " (맞는 Listen 없음, " host_file[h] ":" host_line[h] ")")
+        if (host_cond[h] && served[h]) unknown("조건 안의 " host_label[h])
+    }
+    host_label[0]="기본 서버"
+    for (listen=1; listen<=listeners; listen++) if (!covered_by[listen]) {
+        served[0]=1
+        if (listen_tls[listen] || listen_port[listen] == "443") host_https_port[0]=1
+        else host_http_port[0]=1
+    }
+}
+
+function where(i,    s, text) {
+    text=""
+    for (s=rs[i]; s; s=sparent[s]) {
+        if (stype[s] == "host") text=host_label[shost_of(s)] (text == "" ? "" : " > ") text
+        else if (stype[s] == "htaccess") text=text (text == "" ? "" : " ") ".htaccess"
+        else text="<" sname[s] " " sarg[s] ">" (text == "" ? "" : " > ") text
+    }
+    return text == "" ? "전체" : text
+}
+function shost_of(s) { return host_of_section[s] }
+function show(i,    text, k) {
+    text=ro[i]
+    for (k=1; k<=rn[i]; k++) text=text " " (ra[i, k] ~ /[ \t]/ || ra[i, k] == "" ? "\"" ra[i, k] "\"" : ra[i, k])
+    # Credentials in a proxy URL and shared secrets are not needed for the review.
+    while (match(text, /:\/\/[^\/@ ]+@/)) text=substr(text, 1, RSTART+2) "(계정 생략)" substr(text, RSTART+RLENGTH)
+    while (match(text, / secret=[^ ]+/)) text=substr(text, 1, RSTART) "(secret 생략)" substr(text, RSTART+RLENGTH)
+    return rf[i] ":" rl[i] " [" where(i) "] " text (rc[i] ? " (조건 안에 있어 적용 여부 확인 필요)" : "")
+}
+
+# ---- served locations ----------------------------------------------------
+
+function add_map(h, url, target, i) {
+    maps++; map_host[maps]=h; map_url[maps]=no_slash(url); map_dir[maps]=no_slash(target); map_row[maps]=i
+}
+function build_maps(    h, i, value, s, url) {
+    for (h=0; h<=hosts; h++) if (served[h]) {
+        i=host_row("documentroot", h)
+        docroot[h]=no_slash(i ? absolute(ra[i, 1]) : absolute("htdocs")); docroot_row[h]=i
+        if (docroot[h] ~ /\$\{/) unknown("변수를 풀지 못한 문서 루트 " docroot[h])
+        add_map(h, "/", docroot[h], i)
+        for (i=1; i<=rows; i++) {
+            if (rh[i] != 0 && rh[i] != h) continue
+            if (rd[i] == "alias" || rd[i] == "scriptalias" || rd[i] == "wsgiscriptalias") {
+                if (rn[i] >= 2) { url=ra[i, 1]; value=ra[i, 2] }
+                else { s=rs[i]; url=(stype[s] ~ /^location$/ ? sarg[s] : ""); value=ra[i, 1] }
+                value=absolute(value)
+                if (url == "" || value ~ /\$\{/) unknown("해석하지 못한 별칭 " rf[i] ":" rl[i])
+                else add_map(h, url, value, i)
+            } else if (rd[i] == "aliasmatch" || rd[i] == "scriptaliasmatch")
+                unknown("정규식 별칭 " rf[i] ":" rl[i])
+            else if (rd[i] == "userdir" && tolower(ra[i, 1]) != "disabled")
+                unknown("사용자 홈 디렉터리 공개 " rf[i] ":" rl[i])
+        }
+    }
+}
+function join_url(url, rest) { return url == "/" ? (rest == "" ? "/" : rest) : url rest }
+function add_point(h, url, dir, s,    key) {
+    key=h SUBSEP url SUBSEP dir
+    if (key in point_seen) return
+    point_seen[key]=1; points++
+    point_host[points]=h; point_url[points]=url; point_dir[points]=dir; point_section[points]=s
+}
+function rest_of(path, top) { return top == "/" ? (path == "/" ? "" : path) : substr(path, length(top)+1) }
+function build_points(    m, s, best, h) {
+    for (m=1; m<=maps; m++) {
+        add_point(map_host[m], map_url[m], map_dir[m], 0)
+        for (s=1; s<=sections; s++)
+            if ((stype[s] == "directory" || stype[s] == "htaccess") && (shost[s] == 0 || shost[s] == map_host[m]) &&
+                sarg[s] != map_dir[m] && under(sarg[s], map_dir[m]))
+                add_point(map_host[m], join_url(map_url[m], rest_of(sarg[s], map_dir[m])), sarg[s], s)
+    }
+    for (h=0; h<=hosts; h++) if (served[h]) for (s=1; s<=sections; s++) {
+        if (stype[s] != "location" || (shost[s] != 0 && shost[s] != h) || sarg[s] !~ /^\//) continue
+        best=0
+        for (m=1; m<=maps; m++) if (map_host[m] == h && under(sarg[s], map_url[m]) &&
+            (!best || length(map_url[m]) > length(map_url[best]))) best=m
+        if (best) add_point(h, sarg[s], join_url(map_dir[best], rest_of(sarg[s], map_url[best])), s)
+    }
+}
+# Directory sections apply from the shortest path to the longest, then in order.
+function order_directories(    s, i, k) {
+    for (s=1; s<=sections; s++) if (stype[s] ~ /^(directory|directoryglob|htaccess)$/) {
+        for (i=directories; i>0 && later(directory_order[i], s); i--) directory_order[i+1]=directory_order[i]
+        directory_order[i+1]=s; directories++
+    }
+}
+function parts(path) { return path == "/" ? 0 : gsub(/\//, "/", path) }
+function later(a, b) {
+    if (parts(sarg[a]) != parts(sarg[b])) return parts(sarg[a]) > parts(sarg[b])
+    if ((stype[a] == "htaccess") != (stype[b] == "htaccess")) return stype[a] == "htaccess"
+    return (shost[a] != 0) > (shost[b] != 0)
+}
+
+# ---- merged value of one feature at one location ---------------------------
+
+function options_value(value, i, name,    k, item, sign, all, started) {
+    started=0
+    for (k=1; k<=rn[i]; k++) {
+        item=tolower(ra[i, k]); sign=substr(item, 1, 1)
+        if (sign == "+" || sign == "-") item=substr(item, 2)
+        else { if (!started) { value=0; started=1 } sign="+" }
+        all=(item == "all" && name != "symlinksifownermatch")
+        if (item == name || all || (name == "includes" && item == "includesnoexec")) value=(sign == "+")
+    }
+    return value
+}
+function override_value(i, category,    k, item) {
+    if (tolower(ra[i, 1]) == "none") return 0
+    for (k=1; k<=rn[i]; k++) {
+        item=tolower(ra[i, k]); sub(/=.*/, "", item)
+        if (item == "all" || item == category) return 1
+    }
+    return 0
+}
+function apply(s, with_conditional,    k, i) {
+    for (k=1; k<=row_count[s]; k++) {
+        i=row_of[s, k]
+        if (rc[i] && !with_conditional) continue
+        if (feature_kind == "options" && rd[i] == "options") { result_value=options_value(result_value, i, feature); setter=i }
+        else if (feature_kind == "override" && rd[i] == "allowoverride") { result_value=override_value(i, feature); setter=i }
+        else if (feature_kind == "last" && rd[i] == feature) { result_value=tolower(ra[i, 1]); setter=i }
+    }
+}
+function value_at(p, with_conditional,    h, k, s, dir, url) {
+    h=point_host[p]; dir=point_dir[p]; url=point_url[p]
+    result_value=feature_default; setter=0
+    apply(0, with_conditional)
+    if (h) apply(host_section[h], with_conditional)
+    for (k=1; k<=directories; k++) {
+        s=directory_order[k]
+        if (shost[s] != 0 && shost[s] != h) continue
+        if (stype[s] == "directoryglob" ? dir ~ (glob(sarg[s]) "(/.*)?$") : under(dir, sarg[s]))
+            if (!(scond[s] && !with_conditional)) apply(s, with_conditional)
+    }
+    # A regular expression is not evaluated; its effect is only a possibility.
+    for (s=1; s<=sections; s++) {
+        if (shost[s] != 0 && shost[s] != h) continue
+        if (stype[s] ~ /^directorymatch/ && with_conditional) apply(s, 1)
+    }
+    if (feature_kind != "override") for (s=1; s<=sections; s++) {
+        if (shost[s] != 0 && shost[s] != h) continue
+        if (stype[s] == "location" && under(url, sarg[s])) apply(s, with_conditional)
+        else if (stype[s] ~ /^location(match|glob)/ && with_conditional) apply(s, 1)
+    }
+    return result_value
+}
+function select_feature(kind, name, initial) { feature_kind=kind; feature=name; feature_default=initial }
+function enables(i) {
+    if (feature_kind == "options" && rd[i] == "options") return options_value(0, i, feature)
+    if (feature_kind == "last" && rd[i] == feature) return is_on(tolower(ra[i, 1]))
+    return 0
+}
+function is_on(value) {
+    if (feature == "limitrequestbody") return value ~ /^0+$/
+    if (feature == "dav") return value != "" && value != "off"
+    return value == 1
+}
+# A section without the directive has the value of the location above it.
+function relevant(p,    s, k, name) {
+    s=point_section[p]; name=(feature_kind == "last" ? feature : feature_kind == "options" ? "options" : "allowoverride")
+    if (!s) return 1
+    for (k=1; k<=row_count[s]; k++) if (rd[row_of[s, k]] == name) return 1
+    return 0
+}
+# Counts of locations: on_count, off_count, maybe_count.
+function evaluate(label_on, label_off,    p, first, second, i, reached, s, m, cause) {
+    on_count=off_count=maybe_count=0
+    for (p=1; p<=points; p++) {
+        if (!relevant(p)) continue
+        first=value_at(p, 0); i=setter; second=value_at(p, 1)
+        cause=(i ? show(i) : "지정 없음 (기본값)")
+        if (is_on(first) != is_on(second)) { maybe_count++; note("- " place(p) ": 확인 필요 — " show(setter)) }
+        else if (is_on(first)) { on_count++; note("- " place(p) ": " label_on " — " cause) }
+        else { off_count++; note("- " place(p) ": " label_off " — " cause) }
+    }
+    # Enabling lines that no known location uses, such as Files sections.
+    for (i=1; i<=rows; i++) {
+        if (!enables(i) || (rh[i] != 0 && !served[rh[i]])) continue
+        s=rs[i]; reached=0
+        if (s == 0 || stype[s] == "host") reached=1
+        else if (stype[s] == "directory" || stype[s] == "htaccess") {
+            for (m=1; m<=maps; m++) if (under(sarg[s], map_dir[m]) || under(map_dir[m], sarg[s])) reached=1
+        } else if (stype[s] == "location") reached=1
+        if (reached) continue
+        if (stype[s] == "directory") note("- 서비스 경로가 아닌 구역의 설정: " show(i))
+        else { maybe_count++; note("- 적용 위치 확인 필요: " show(i)) }
+    }
+}
+function place(p) { return host_label[point_host[p]] " " point_url[p] " (" point_dir[p] ")" }
+
+# ---- .htaccess -----------------------------------------------------------
+
+function override_category(directive) {
+    if (directive == "options") return "options"
+    if (directive ~ /^(auth|require|satisfy)/) return "authconfig"
+    if (directive ~ /^(order|allow|deny)$/) return "limit"
+    if (directive ~ /^(directoryindex|index|expires|adddescription|addicon)/) return "indexes"
+    if (directive ~ /^(limitrequestbody|serversignature)$/) return "all"
+    return "fileinfo"
+}
+function scan_access_files(    list, count, i, p, category, path, dir, node, before, k, first, second) {
+    split("authconfig fileinfo indexes limit options all", category, " ")
+    for (p=1; p<=points; p++) for (k=1; k<=6; k++) {
+        select_feature("override", category[k], version < 2.3 ? 1 : 0)
+        first=value_at(p, 0); second=value_at(p, 1)
+        if (first || second) row_path("override", point_dir[p])
+    }
+    for (i=1; i<=rows; i++) {
+        if (rd[i] == "allowoverridelist" && tolower(ra[i, 1]) != "none") { note("- 재정의 허용 목록: " show(i)); unknown("AllowOverrideList로 허용한 .htaccess 지시자") }
+        if (rd[i] == "accessfilename") for (k=1; k<=rn[i]; k++) row_path("accessfile", ra[i, k])
+    }
+    count=split(ENVIRON["CIIP_APACHE_ACCESS_FILES"], list, "\n")
+    for (i=1; i<=count; i++) if (list[i] != "") {
+        path=list[i]; dir=path; sub(/\/[^\/]*$/, "", dir); if (dir == "") dir="/"
+        before=rows; depth=0; section[0]=0; host[0]=0
+        section[1]=new_section("htaccess", dir, path, 0, 0); host[1]=0; active[1]=1; depth=1
+        node=++nodes; node_path[node]=path; child_count[node]=0; next_child[node]=1
+        walk(node); depth=0
+        access_section[++access_count]=sections; access_first[access_count]=before+1; access_last[access_count]=rows
+    }
+}
+# Keep only the lines that AllowOverride permits at that directory.
+function filter_access_files(    a, i, p, k, category, any, every, seen) {
+    for (a=1; a<=access_count; a++) for (i=access_first[a]; i<=access_last[a]; i++) {
+        category=override_category(rd[i]); any=0; every=1; seen=0
+        for (p=1; p<=points; p++) if (under(sarg[access_section[a]], point_dir[p]) && point_dir[p] == nearest[access_section[a], point_host[p]]) {
+            seen=1
+            select_feature("override", category, version < 2.3 ? 1 : 0)
+            if (value_at(p, 0)) any=1; else every=0
+            if (value_at(p, 1)) any=1; else every=0
+        }
+        if (!seen || !any) { rd[i]="(허용되지 않음) " rd[i]; continue }
+        if (!every) rc[i]=1
+    }
+}
+function find_nearest(    a, p, h, s) {
+    for (a=1; a<=access_count; a++) { s=access_section[a]
+        for (p=1; p<=points; p++) { h=point_host[p]
+            if (under(sarg[s], point_dir[p]) && length(point_dir[p]) > length(nearest[s, h])) nearest[s, h]=point_dir[p] }
+    }
+}
+
+# ---- items ---------------------------------------------------------------
+
+function list_rows(pattern, title,    i, count) {
+    count=0
+    for (i=1; i<=rows; i++) if (rd[i] ~ pattern && (rh[i] == 0 || served[rh[i]])) { count++; note("- " title ": " show(i)) }
+    return count
+}
+function proxied(h,    i) {
+    for (i=1; i<=rows; i++) if ((rh[i] == 0 || rh[i] == h) && is_proxy(i)) return i
+    return 0
+}
+function is_proxy(i,    k, flags) {
+    if (rd[i] ~ /^(proxypass|proxypassmatch)$/) return ra[i, rn[i] > 1 && ra[i, 1] ~ /^[\/^~(]/ ? 2 : 1] != "!"
+    if (rd[i] ~ /^(proxypassreverse|proxyremote|proxyremotematch|balancermember|proxyexpressdbmfile|jkmount|proxypassreversecookiedomain|proxypassreversecookiepath|proxypassinherit)$/) return rd[i] !~ /cookie|inherit/
+    if (rd[i] ~ /^(proxyrequests|proxyexpressenable)$/) return tolower(ra[i, 1]) == "on"
+    if (rd[i] == "sethandler") return tolower(ra[i, 1]) ~ /^proxy:/
+    if (rd[i] == "addhandler") return tolower(ra[i, 1]) ~ /^proxy:/
+    if (rd[i] == "rewriterule") { flags=tolower(ra[i, 3]); gsub(/[\[\] ]/, "", flags); return ("," flags ",") ~ /,(p|proxy),/ }
+    return 0
+}
+function is_mapping(i,    value) {
+    value=tolower(ra[i, 1])
+    if (rd[i] == "sethandler") return value != "none" && value != "default-handler"
+    if (rd[i] == "addhandler") return value != "type-map" && value != "send-as-is"
+    if (rd[i] == "addtype") return value ~ /^application\/x-(httpd|php|perl|python|ruby)|server-parsed/
+    return rd[i] ~ /^(scriptalias|scriptaliasmatch|action|script|wsgiscriptalias|wsgiscriptaliasmatch|fcgidwrapper|fastcgiserver|fastcgiexternalserver|jkmount|jkmountfile|passengerenabled|perlhandler|perlresponsehandler|pythonhandler|luamaphandler|cgimapextension)$/
+}
+function tls_hint(    i, k, text) {
+    for (i=1; i<=rows; i++) {
+        if (rh[i] && !served[rh[i]]) continue
+        if (rd[i] ~ /^(remoteipheader|remoteipproxyprotocol)$/) return i
+        if (rd[i] ~ /^(rewritecond|setenvif|setenvifnocase|requestheader|header|if)$/) {
+            text=""; for (k=1; k<=rn[i]; k++) text=text " " tolower(ra[i, k])
+            if (text ~ /x-forwarded-(proto|ssl|scheme)|front-end-https/) return i
+        }
+    }
+    return 0
+}
+# "on", "off" or "unknown".
+function host_tls(h,    i) {
+    if (!index(modules, " ssl_module ") && !index(modules, " gnutls_module ")) return "off"
+    i=host_row("sslengine", h); if (!i) i=host_row("gnutlsenable", h)
+    tls_row=i
+    if (i && rc[i]) return "unknown"
+    if (i) return tolower(ra[i, 1]) ~ /^(on|optional)$/ ? "on" : (tolower(ra[i, 1]) == "off" ? "off" : "unknown")
+    return host_https_port[h] ? "unknown" : "off"
+}
+function everything(pattern) { return pattern ~ /^(\^|[.][*]|\^[.][*]\$?|\([.][*]\)|\^\([.][*]\)\$?|\^\/|\^\/\?|\^\/\??\(?[.][*]\)?\$?|\(\.\*\)\$|\^\$?\|\.\*)$/ }
+# 2: every request goes to HTTPS, 1: some do or a condition applies, 0: none.
+# 1 when another rule can answer some requests before the Redirect in row i.
+# mod_rewrite and mod_proxy run before mod_alias, and Redirect lines apply in
+# order with those of the virtual host first.
+function redirect_bypass(i, h,    j, k, s, target, engine) {
+    for (j=1; j<=rows; j++) if (rh[j] == h && rd[j] == "rewriteengine" && tolower(ra[j, 1]) == "on") engine=1
+    for (j=1; j<=rows; j++) {
+        if (j == i || (rh[j] != 0 && rh[j] != h)) continue
+        s=rs[j]; target=""
+        if (rd[j] ~ /^redirect(permanent|temp|match)?$/) {
+            k=1
+            if (rd[j] ~ /^redirect(match)?$/ && tolower(ra[j, 1]) ~ /^([0-9][0-9][0-9]|permanent|temp|seeother|gone)$/) k=2
+            if (k == 2 && tolower(ra[j, 1]) ~ /^(gone|4..|5..)$/) continue
+            target=(rn[j] > k ? ra[j, k+1] : ra[j, k])
+            if (tolower(target) ~ /^"?https:\/\//) continue
+            if (s != 0 && stype[s] != "host") { if (rs[i] != 0 && stype[rs[i]] != "host") return j; continue }
+            if ((rh[j] == rh[i] && j < i) || (rh[j] != 0 && rh[i] == 0)) return j
+        } else if (rd[j] == "rewriterule") {
+            if (engine && rh[j] == h && ra[j, 2] != "-" && tolower(ra[j, 2]) !~ /^https:\/\//) return j
+        } else if (rd[j] ~ /^proxypass(match)?$/ && is_proxy(j)) return j
+    }
+    return 0
+}
+function host_redirect(h,    pass, owner, i, k, first, target, best, conditions, clean, engine, text, s, flags, earlier) {
+    best=0; redirect_row=0; redirect_other=0
+    for (pass=0; pass<=1; pass++) {
+        if (pass == 1 && !h) break
+        owner=(pass ? host_section[h] : 0); conditions=0; clean=1; engine=0; earlier=0
+        for (i=1; i<=rows; i++) {
+            if (rh[i] != (pass ? h : 0)) continue
+            s=rs[i]
+            if (rd[i] == "rewriteengine" && s == owner) engine=(tolower(ra[i, 1]) == "on")
+            if (rd[i] == "rewritecond") {
+                conditions++; text=tolower(ra[i, 1] " " ra[i, 2])
+                if (text !~ /^%\{https\} (=?off|!=?on|\^off\$|!\^on\$)$/ && text !~ /^%\{server_port\} (80|\^80\$|!443|!\^443\$|!=443)$/ && text !~ /^%\{request_scheme\} (http|=http|\^http\$|!https|!=https)$/) clean=0
+                continue
+            }
+            target=""; first=1
+            if (rd[i] ~ /^redirect(permanent|temp|match)?$/) {
+                k=1
+                if (rd[i] == "redirect" || rd[i] == "redirectmatch") if (tolower(ra[i, 1]) ~ /^([0-9][0-9][0-9]|permanent|temp|seeother|gone)$/) k=2
+                if (rn[i] > k) { first=(rd[i] == "redirectmatch" ? everything(ra[i, k]) : ra[i, k] == "/"); target=ra[i, k+1] }
+                else { target=ra[i, k]; first=(stype[s] == "location" && sarg[s] == "/") }
+                if (tolower(target) !~ /^"?https:\/\//) continue
+                if (s != owner && !(stype[s] == "location" && sarg[s] == "/")) first=0
+                redirect_row=i
+                if (first && !rc[i] && !(k=redirect_bypass(i, h))) return 2
+                if (first && k) redirect_other=k
+                best=1
+            } else if (rd[i] == "rewriterule") {
+                flags=tolower(ra[i, 3])
+                if (tolower(ra[i, 2]) ~ /^https:\/\//) {
+                    # Per-directory rules see the path without its leading slash.
+                    first=(everything(ra[i, 1]) && clean && !earlier && !rc[i] && (s == owner ? engine : 0) && flags !~ /(^|[\[,])p([\],]|$)/)
+                    # Rules of the main server reach a host only with RewriteOptions Inherit.
+                    if (!pass && h) { conditions=0; clean=1; continue }
+                    redirect_row=i; if (first) return 2
+                    best=1
+                } else if (pass || !h) earlier=1  # An earlier rule can end processing for some requests.
+                conditions=0; clean=1
+            }
+        }
+    }
+    return best
+}
+function required_codes(h, wanted, count,    below, i, k, code, have, missing, any) {
+    split("", have); split("", below); any=0
+    for (i=1; i<=rows; i++) {
+        if (rd[i] != "errordocument" || (rh[i] != 0 && rh[i] != h)) continue
+        if (rs[i] != 0 && stype[rs[i]] != "host") {
+            if (!(stype[rs[i]] == "location" && sarg[rs[i]] == "/") && !(stype[rs[i]] ~ /^(directory|htaccess)$/ && under(docroot[h], sarg[rs[i]]))) {
+                any=1; if (tolower(ra[i, 2]) == "default") below[ra[i, 1]]=1
+                continue
+            }
+        }
+        if (rc[i]) { any=1; continue }
+        have[ra[i, 1]]=(tolower(ra[i, 2]) != "default")
+        if (have[ra[i, 1]]) any=1
+    }
+    missing=""
+    for (k=1; k<=count; k++) {
+        if (!have[wanted[k]]) missing=missing " " wanted[k]
+        else if (below[wanted[k]]) missing=missing " " wanted[k] "(일부 경로는 기본 페이지)"
+    }
+    missing_codes=missing
+    return missing == "" ? 2 : any
+}
+
+# 1 when the line of row i also covers the location p, 2 when only some files there.
+function reaches(i, p,    s) {
+    s=rs[i]
+    if (rh[i] != 0 && rh[i] != point_host[p]) return 0
+    if (s == 0 || stype[s] == "host") return 1
+    if (stype[s] == "directory" || stype[s] == "htaccess") return under(point_dir[p], sarg[s]) ? 1 : 0
+    if (stype[s] == "location") return under(point_url[p], sarg[s]) ? 1 : 0
+    return 2
+}
+
+function options_item(name, on, off, initial) { select_feature("options", name, initial); evaluate(on, off) }
+function finish(result) {
+    if (result == "GOOD" && incomplete) result="MANUAL"
+    print "result\t" result
+}
+
+function served_hosts(plain,    h, count) {
+    count=0
+    for (h=0; h<=hosts; h++) if (served[h] && !(plain && host_tls(h) == "on")) count++
+    return count
+}
+function report(    i, h, k, count, state, good, bad, maybe, wanted, filter, hidden, value, extra, token) {
+    note("- 주 설정 파일: " node_path[1])
+    if (scope ~ /^(tokens|errors|redirect)$/) row_path("hosts", served_hosts(scope == "redirect"))
+    if (scope == "indexes") {
+        if (!index(modules, " autoindex_module ")) { note("- autoindex_module: 미로드"); state=0 }
+        else { note("- autoindex_module: 로드됨"); options_item("indexes", "목록 표시 켜짐", "목록 표시 꺼짐", version < 2.3); state=on_count ? 2 : maybe_count ? 1 : 0 }
+        count=0; for (i=1; i<=rows; i++) if (is_proxy(i) && (!rh[i] || served[rh[i]])) { count++; note("- 프록시 전달: " show(i)) }
+        finish(state == 2 ? "VULNERABLE" : (state || count) ? "MANUAL" : "GOOD")
+    } else if (scope == "links") {
+        options_item("followsymlinks", "링크 허용", "링크 차단", 1); state=on_count ? 2 : maybe_count ? 1 : 0
+        select_feature("options", "symlinksifownermatch", 0)
+        for (i=1; i<=points; i++) if (relevant(i) && value_at(i, 1) && setter) { note("- 소유자가 같은 링크만 허용: " place(i) " — " show(setter)); if (!state) state=1 }
+        count=list_rows("^(alias|aliasmatch|scriptalias|scriptaliasmatch|userdir|wsgiscriptalias)$", "별칭")
+        finish(state == 2 ? "VULNERABLE" : (state || count) ? "MANUAL" : "GOOD")
+    } else if (scope == "ssi") {
+        if (!index(modules, " include_module ")) {
+            note("- include_module: 미로드"); count=0
+            for (i=1; i<=rows; i++) if (is_proxy(i) && (!rh[i] || served[rh[i]])) { count++; note("- 프록시 전달: " show(i)) }
+            finish(count ? "MANUAL" : "GOOD"); return
+        }
+        note("- include_module: 로드됨")
+        options_item("includes", "Includes 켜짐", "Includes 꺼짐", version < 2.3)
+        filter=0
+        for (i=1; i<=rows; i++) if (!rh[i] || served[rh[i]]) {
+            value=""; for (k=1; k<=rn[i]; k++) value=value " " tolower(ra[i, k])
+            if ((rd[i] ~ /^(addoutputfilter|setoutputfilter|addoutputfilterbytype)$/ && value ~ / ([^ ]*;)?includes(;| |$)/) ||
+                (rd[i] ~ /^(addhandler|sethandler|addtype)$/ && value ~ /server-parsed/) || (rd[i] == "xbithack" && value !~ /off/)) { note("- SSI 처리 설정: " show(i)); filters[++filter]=i }
+        }
+        if (!filter) note("- SSI 처리 설정(INCLUDES 필터, server-parsed): 없음")
+        # The filter and the option must meet at one location to process SSI.
+        select_feature("options", "includes", version < 2.3); bad=0
+        for (k=1; k<=filter; k++) for (i=1; i<=points; i++)
+            if (!rc[filters[k]] && reaches(filters[k], i) == 1 && value_at(i, 0) && value_at(i, 1)) { if (!bad++) note("- SSI를 처리하는 경로: " place(i)) }
+        finish(bad ? "VULNERABLE" : (on_count || maybe_count) ? "MANUAL" : "GOOD")
+    } else if (scope == "dav") {
+        if (!index(modules, " dav_module ")) note("- dav_module: 미로드")
+        else { note("- dav_module: 로드됨"); select_feature("last", "dav", ""); evaluate("WebDAV 켜짐", "WebDAV 꺼짐") }
+        count=0; for (i=1; i<=rows; i++) if (is_proxy(i) && (!rh[i] || served[rh[i]])) { count++; note("- 프록시 전달: " show(i)) }
+        finish(on_count ? "VULNERABLE" : (maybe_count || count) ? "MANUAL" : "GOOD")
+    } else if (scope == "limits") {
+        select_feature("last", "limitrequestbody", "")
+        for (i=1; i<=points; i++) {
+            if (!relevant(i)) continue
+            value=value_at(i, 0); k=setter; state=value_at(i, 1)
+            if (value != state) { maybe_count++; note("- " place(i) ": 확인 필요 — " show(setter)) }
+            else if (value == "") note("- " place(i) ": 업로드 제한 지정 없음 (제품 기본값)")
+            else if (is_on(value)) { on_count++; note("- " place(i) ": 업로드 크기 무제한(0) — " show(k)) }
+            else note("- " place(i) ": 업로드 " value "바이트로 제한 — " show(k))
+        }
+        list_rows("^(limitrequestbody|limitxmlrequestbody)$", "제한 설정")
+        finish(on_count ? "VULNERABLE" : "MANUAL")
+    } else if (scope == "cgi") {
+        options_item("execcgi", "ExecCGI 켜짐", "ExecCGI 꺼짐", version < 2.3)
+        count=on_count+maybe_count; bad=0
+        for (i=1; i<=rows; i++) if (!rh[i] || served[rh[i]]) {
+            value=tolower(ra[i, 1])
+            if (rd[i] ~ /^(scriptalias|scriptaliasmatch|scriptinterpretersource|action|script|fcgidwrapper|fastcgiserver)$/ ||
+                (rd[i] ~ /^(addhandler|sethandler)$/ && value ~ /cgi/) || (is_proxy(i) && show(i) ~ /(fcgi|scgi|uwsgi):/)) {
+                count++; note("- CGI 실행 설정: " show(i))
+                if (value ~ /^cgi-script$/ && !rc[i] && (rs[i] == 0 || stype[rs[i]] == "host")) handler[rh[i]]=1
+            }
+        }
+        select_feature("options", "execcgi", version < 2.3)
+        for (i=1; i<=points; i++) if (point_url[i] == "/" && point_dir[i] == docroot[point_host[i]] && value_at(i, 0) && value_at(i, 1) && (handler[0] || handler[point_host[i]])) { bad++; note("- 디렉터리 제한 없음: " place(i) " 전체에서 CGI 실행 가능") }
+        finish(bad ? "VULNERABLE" : count ? "MANUAL" : "GOOD")
+    } else if (scope == "parent") {
+        list_rows("^(allowoverride|allowoverridelist|require|order|allow|deny|satisfy|authtype|authname|authuserfile|authgroupfile|authdigestprovider|authbasicprovider)$", "설정"); finish("MANUAL")
+    } else if (scope == "proxy") {
+        count=0; for (i=1; i<=rows; i++) if (is_proxy(i) && (!rh[i] || served[rh[i]])) { count++; note("- 프록시 설정: " show(i)) }
+        note("- 프록시 지시자: " count "건"); finish(count ? "MANUAL" : "GOOD")
+    } else if (scope == "aliases") {
+        count=list_rows("^(alias|aliasmatch|scriptalias|scriptaliasmatch|wsgiscriptalias|wsgiscriptaliasmatch|userdir)$", "별칭")
+        note("- 별칭 지시자: " count "건"); finish(count ? "MANUAL" : "GOOD")
+    } else if (scope == "mappings") {
+        count=0; for (i=1; i<=rows; i++) if ((is_mapping(i) || (is_proxy(i) && show(i) ~ /(fcgi|scgi|uwsgi|ajp):/)) && (!rh[i] || served[rh[i]])) { count++; note("- 스크립트 매핑: " show(i)) }
+        note("- 활성 스크립트 매핑: " count "건"); finish(count ? "MANUAL" : "GOOD")
+    } else if (scope == "passwords") {
+        count=0
+        for (i=1; i<=rows; i++) if (!rh[i] || served[rh[i]]) {
+            if (rd[i] ~ /^(authuserfile|authdbmuserfile|authdigestfile)$/) { count++; note("- 비밀번호 파일 설정: " show(i)); row_path("password", absolute(ra[i, 1])) }
+            else if (rd[i] ~ /^(authbasicprovider|authdigestprovider|authtype|authdbduserpwquery|authldapurl|authbasicauthoritative)$/) note("- 인증 설정: " (rd[i] ~ /query|ldapurl/ ? rf[i] ":" rl[i] " [" where(i) "] " rd[i] : show(i)))
+        }
+        if (!count) note("- 비밀번호 파일 설정: 없음")
+        finish(count ? "MANUAL" : "GOOD")
+    } else if (scope == "tokens") {
+        i=0; for (k=1; k<=rows; k++) if (rd[k] == "servertokens") { i=k; if (rc[k]) unknown("조건 안의 ServerTokens") }
+        value=i ? tolower(ra[i, 1]) : "full"; hidden=(value ~ /^prod/)
+        note("- ServerTokens: " (i ? show(i) : "지정 없음 (기본값 Full, 버전과 운영체제 표시)"))
+        list_rows("^serversignature$", "ServerSignature"); extra=0
+        for (k=1; k<=rows; k++) if (!rh[k] || served[rh[k]]) {
+            token=""; for (count=1; count<=rn[k]; count++) token=token " " tolower(ra[k, count])
+            if (rd[k] == "secserversignature") { extra++; note("- Server 헤더를 바꾸는 설정: " show(k)) }
+            else if (rd[k] == "header" && token ~ / (add|append|echo|merge|set|setifempty|edit|edit[*]) / && token ~ / (server|x-powered-by|via|x-aspnet-version|x-aspnetmvc-version|x-runtime-version|x-generator) /) { extra++; note("- 제품 정보를 담을 수 있는 헤더 추가: " show(k)) }
+            else if (is_proxy(k) || is_mapping(k)) { extra++; note("- 다른 프로그램이 헤더를 추가할 수 있는 연결: " show(k)) }
+        }
+        if (modules ~ / (php[0-9]*|perl|python|wsgi|passenger)_module /) { extra++; note("- 헤더를 추가할 수 있는 실행 모듈: 로드됨") }
+        finish(!hidden && !incomplete && !secured() ? "VULNERABLE" : (!hidden || extra) ? "MANUAL" : "GOOD")
+    } else if (scope == "roots") {
+        for (h=0; h<=hosts; h++) if (served[h]) {
+            note("- 문서 루트: " host_label[h] " " docroot[h] " — " (docroot_row[h] ? rf[docroot_row[h]] ":" rl[docroot_row[h]] : "지정 없음 (제품 기본값)"))
+            row_path("root", docroot[h])
+        }
+        for (k=1; k<=maps; k++) if (map_url[k] != "/") { note("- 별칭 경로: " host_label[map_host[k]] " " map_url[k] " → " map_dir[k] " (" rf[map_row[k]] ":" rl[map_row[k]] ")"); row_path("alias", map_dir[k]) }
+        finish("GOOD")
+    } else if (scope == "tls" || scope == "redirect") {
+        good=bad=maybe=count=0; hidden=0
+        for (h=0; h<=hosts; h++) if (served[h]) {
+            state=host_tls(h)
+            if (scope == "tls") {
+                count++
+                note("- " host_label[h] ": TLS " (state == "on" ? "켜짐" : state == "off" ? "꺼짐" : "확인 필요") (tls_row ? " — " show(tls_row) : " (SSLEngine 지정 없음)"))
+                if (state == "on") { good++; hidden++; continue }
+                if (state == "unknown") { maybe++; continue }
+                k=host_redirect(h); if (k == 2) { good++; note("- " host_label[h] ": 모든 요청을 HTTPS로 전환 — " show(redirect_row)) } else bad++
+            } else {
+                if (state == "on") { note("- " host_label[h] ": HTTPS 호스트 (전환 대상 아님)"); continue }
+                if (state == "unknown") { maybe++; count++; note("- " host_label[h] ": TLS 적용 여부 확인 필요"); continue }
+                count++; k=host_redirect(h)
+                if (k == 2) { good++; note("- " host_label[h] ": 모든 요청을 HTTPS로 전환 — " show(redirect_row)) }
+                else if (k == 1) { maybe++; note("- " host_label[h] ": 조건이나 일부 경로에만 HTTPS 전환 — " show(redirect_row)); if (redirect_other) note("- 먼저 처리되는 다른 설정: " show(redirect_other)) }
+                else { bad++; note("- " host_label[h] ": HTTPS 전환 설정 없음") }
+            }
+        }
+        i=tls_hint()
+        if (i) note("- 앞단에서 TLS를 처리할 가능성: " show(i))
+        else if (listeners && !public_listener) { i=1; note("- 앞단에서 TLS를 처리할 가능성: 모든 Listen이 이 서버 안에서만 접속 가능한 주소") }
+        if (scope == "tls") finish(!hidden && !maybe && count && !i ? (incomplete ? "MANUAL" : "VULNERABLE") : (count && good == count && hidden) ? "GOOD" : "MANUAL")
+        else { if (!count) note("- HTTP 호스트: 없음"); finish(bad && !i && !incomplete ? "VULNERABLE" : (count && good == count) ? "GOOD" : "MANUAL") }
+    } else if (scope == "errors") {
+        count=split(required, wanted, " "); good=bad=maybe=0
+        list_rows("^errordocument$", "오류 페이지")
+        for (h=0; h<=hosts; h++) if (served[h]) {
+            state=required_codes(h, wanted, count)
+            if (state == 2) { good++; note("- " host_label[h] ": 필요한 코드(" required ") 모두 지정") }
+            else if (state) { maybe++; note("- " host_label[h] ": 일부만 지정, 확인하지 못한 코드:" missing_codes) }
+            else if (proxied(h)) { maybe++; note("- " host_label[h] ": 지정 없음, 연결된 다른 서버의 오류 페이지 확인 필요") }
+            else if (host_redirect(h) == 2) { maybe++; note("- " host_label[h] ": 지정 없음, 모든 요청을 HTTPS로 전환") }
+            else { bad++; note("- " host_label[h] ": 오류 페이지 지정 없음") }
+        }
+        finish(bad && !incomplete ? "VULNERABLE" : (good && !maybe && !bad) ? "GOOD" : "MANUAL")
+    } else if (scope == "files") {
+        for (i=1; i<=nodes; i++) row_path("config", node_path[i]); finish("GOOD")
+    } else if (scope == "logs") {
+        count=0
+        for (i=1; i<=rows; i++) if (rd[i] ~ /^(errorlog|customlog|transferlog|forensiclog|globallog|rewritelog|scriptlog|cookielog|jklogfile|secauditlog|secdebuglog)$/ && (!rh[i] || served[rh[i]])) {
+            value=ra[i, 1]; note("- 로그 설정: " show(i))
+            if (rd[i] == "errorlog") count++
+            if (value ~ /^[|]/ || value ~ /^(syslog|journald|systemd)/) unknown("파일이 아닌 로그 저장소 " rf[i] ":" rl[i])
+            else if (value ~ /^\/(dev|proc)\//) unknown("표준 출력 등 장치로 보내는 로그 " rf[i] ":" rl[i])
+            else row_path("log", absolute(value))
+        }
+        if (!last_row("errorlog", 0)) { note("- 로그 설정: ErrorLog 지정 없음 (제품 기본값 logs/error_log)"); row_path("log", absolute("logs/error_log")) }
+        finish("GOOD")
+    } else finish("MANUAL")
+}
+function secured(    i) { for (i=1; i<=rows; i++) if (rd[i] == "secserversignature") return 1; return 0 }
+
+BEGIN { nodes=0; depth=0; section[0]=0; host[0]=0; sections=0; hosts=0; rows=0; points=0 }
+FNR == 1 {
+    if ($0 != "Included configuration files:") { failed=1; exit 1 }
+    count=split(defines, name, " ")
+    for (i=1; i<=count; i++) define[name[i]]=""
+    if (logdir != "") define["APACHE_LOG_DIR"]=logdir
+    full_version=version; split(version, part, "."); version=part[1]+part[2]/10
+    if (part[2] > 9) version=part[1]+0.9
+    root=no_slash(root); if (root == "/") root=""
+    next
+}
+{
+    if (!match($0, /^ +\(([0-9]+|\*)\) /)) { failed=1; exit 1 }
+    path=substr($0, RLENGTH+1); level=index($0, "("); level=int((level-1)/2)
+    if (path !~ /^\//) { failed=1; exit 1 }
+    nodes++; node_path[nodes]=path; child_count[nodes]=0; next_child[nodes]=1; at[level]=nodes
+    if (level > 1) { up=at[level-1]; child_of[up, ++child_count[up]]=nodes }
+    else if (nodes > 1) { child_of[1, ++child_count[1]]=nodes }
+}
+END {
+    if (failed || !nodes) exit 1
+    walk(1)
+    for (h=1; h<=hosts; h++) host_of_section[host_section[h]]=h
+    build_hosts(); build_maps(); order_directories(); build_points()
+    scan_access_files()
+    if (access_count) {
+        find_nearest(); filter_access_files()
+        directories=0; split("", directory_order); order_directories(); build_points()
+    }
+    report()
+    if (incomplete) note("- 설정 전체 확인: 확인 불가 (위의 확인하지 못한 범위 참고)")
+    for (i=1; i<=note_count; i++) print notes[i]
+}

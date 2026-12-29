@@ -26,7 +26,7 @@ collect_web_processes() {
     local entry
     for entry in /proc/[0-9]*/status; do
         [[ -r "$entry" ]] || continue
-        command_value awk -v names=" $* " '
+        command_value awk '
             /^Name:/ {
                 name=$2
                 if (!index(names, " " name " ")) exit
@@ -37,7 +37,7 @@ collect_web_processes() {
             END {
                 if (pid && parent != "") print pid, parent, (uid == "" ? "unknown" : uid), name
             }
-        ' "$entry" 2>/dev/null || continue
+        ' "names= $* " "$entry" 2>/dev/null || continue
     done
 }
 
@@ -50,11 +50,12 @@ diagnose_web_worker_account() {
     local summary="현재 프로세스 범위에서 ${product} 요청 처리 프로세스의 권한을 확인할 수 없습니다."
 
     if ! processes="$(command_exec LC_ALL=C ps -e -o pid= -o ppid= -o uid= -o comm= 2>/dev/null)"; then
-        processes="$(collect_web_processes "$@")"
+        processes="$(collect_web_processes "$@")" || processes=""
         source_label="/proc/*/status"
     fi
 
-    counts="$(awk -v names=" $* " -v approved="$approved_uid" '
+    if ! counts="$(NG_NAMES=" $* " NG_APPROVED="$approved_uid" awk '
+        BEGIN { names=ENVIRON["NG_NAMES"]; approved=ENVIRON["NG_APPROVED"] }
         {
             name=$4
             sub(/^.*\//, "", name)
@@ -79,26 +80,41 @@ diagnose_web_worker_account() {
                 else if (approved !~ /^[1-9][0-9]*$/ || "uid:" uid[pid] != "uid:" approved) unapproved++
             }
             print workers+0, root_workers+0, unknown+0, unapproved+0
+            for (pid in command)
+                if (!(pid in master) && (parent[pid] in command)) print pid, uid[pid]
         }
-    ' <<< "$processes")"
-    read -r workers root_workers unknown unapproved <<< "$counts"
-    evidence="- 프로세스 조회 출처: $source_label
+    ' <<< "$processes")"; then counts=""; fi
+    if [[ -z "$counts" || -z "$processes" ]]; then
+        evidence="- 프로세스 조회 출처: $source_label"$'\n- 요청 처리 프로세스: 확인 불가'
+    else
+        read -r workers root_workers unknown unapproved <<< "$counts"
+        evidence="- 프로세스 조회 출처: $source_label
 - 요청 처리 프로세스: ${workers}개
 - 유효 UID 0: ${root_workers}개
 - UID 확인 불가: ${unknown}개
 - 승인 여부 확인 필요: ${unapproved}개"
-    if (( root_workers )); then
-        result="VULNERABLE"
-        status="취약"
-        summary="${product} 요청 처리 프로세스가 유효 UID 0으로 실행 중입니다."
-    elif (( workers && ! unknown && ! unapproved )); then
-        result="GOOD"
-        status="양호"
-        summary="확인한 ${product} 요청 처리 프로세스가 승인된 전용 UID로 실행 중입니다."
-    elif (( workers && unapproved )); then
-        summary="${product} 요청 처리 프로세스에 적용되는 승인된 전용 UID와 실행 계정의 권한을 확인하세요."
+        local pid worker_uid account
+        if (( workers )); then
+            while read -r pid worker_uid; do
+                account=""
+                if [[ "$worker_uid" =~ ^[0-9]+$ ]]; then
+                    account="$(command_value id -nu "$worker_uid" 2>/dev/null)" || account=""
+                fi
+                evidence+=$'\n'"- 작업자 PID $pid: UID $worker_uid, 계정 ${account:-확인 불가}"
+            done <<< "${counts#*$'\n'}"
+        fi
+        if (( root_workers )); then
+            result="VULNERABLE"
+            status="취약"
+            summary="${product} 요청 처리 프로세스가 유효 UID 0으로 실행 중입니다."
+        elif (( workers && ! unknown && ! unapproved )); then
+            result="GOOD"
+            status="양호"
+            summary="확인한 ${product} 요청 처리 프로세스가 승인된 전용 UID로 실행 중입니다."
+        elif (( workers && unapproved )); then
+            summary="${product} 요청 처리 프로세스에 적용되는 승인된 전용 UID와 실행 계정의 권한을 확인하세요."
+        fi
     fi
-
     if [[ "$result" == GOOD ]]; then
         local admin=0
         web_account_admin_state "$approved_uid" || admin=$?

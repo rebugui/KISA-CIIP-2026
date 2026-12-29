@@ -13,82 +13,13 @@
 # @Description : 웹 서비스 주요 설정 파일과 디렉터리의 접근 권한 점검
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
+
 set -euo pipefail
 
-# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
-
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
-
-diagnose_web_config_permissions() {
-    local approved_uid="$1" approved_gid="$2"
-    shift 2
-    local path metadata mode uid gid listing permissions ls_flags="-ld"
-    local checked=0 exposed=0 unresolved=0
-    local result="MANUAL" status="수동진단" evidence=""
-    local summary="실제 운영에 적용된 보호 대상 설정 파일과 디렉터리를 지정하세요."
-    if [[ "$(command_exec uname -s)" == Darwin ]]; then
-        ls_flags="-lde"
-    fi
-
-    for path in "$@"; do
-        if [[ "$path" != /* || -L "${path%/}" || ( ! -f "$path" && ! -d "$path" ) ]] ||
-            ! metadata="$(command_value stat -c '%a %u %g' "$path" 2>/dev/null ||
-                          command_value stat -f '%OLp %u %g' "$path" 2>/dev/null)"; then
-            unresolved=$((unresolved + 1))
-            continue
-        fi
-        read -r mode uid gid <<< "$metadata"
-        if [[ ! "$mode" =~ ^[0-7]{1,4}$ || ! "$uid" =~ ^[0-9]+$ || ! "$gid" =~ ^[0-9]+$ ]]; then
-            unresolved=$((unresolved + 1))
-            continue
-        fi
-        checked=$((checked + 1))
-        if (( (8#$mode & 0007) != 0 )); then
-            exposed=$((exposed + 1))
-        elif ! listing="$(command_value LC_ALL=C ls "$ls_flags" "$path" 2>/dev/null)"; then
-            unresolved=$((unresolved + 1))
-        else
-            read -r permissions _ <<< "$listing"
-            if [[ ! "$approved_uid" =~ ^[0-9]+$ || "$uid" != "$approved_uid" ||
-                  "$permissions" == *+ || "$listing" == *$'\n'* ]] ||
-                (( (8#$mode & 07020) != 0 )) ||
-                { (( (8#$mode & 0070) != 0 )) &&
-                  [[ ! "$approved_gid" =~ ^[0-9]+$ || "$gid" != "$approved_gid" ]]; }; then
-                unresolved=$((unresolved + 1))
-            fi
-        fi
-    done
-
-    if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
-
-    evidence="- 점검 경로: ${checked}개
-- 기타 사용자 권한 부여: ${exposed}개
-- 추가 확인: ${unresolved}건"
-    if (( ! $# )); then evidence+=$'\n- 점검 대상: 설정 경로 미지정'
-    elif (( ! exposed )) && ! apache_inspection_executable >/dev/null; then
-        evidence+=$'\n- Apache 설정 조회 도구: 명령 없음'
-    fi
-    if (( exposed )); then
-        result="VULNERABLE"
-        status="취약"
-        summary="보호 대상 설정 파일 또는 디렉터리에 기타 사용자 권한이 부여되어 있습니다."
-    elif (( checked && ! unresolved )); then
-        result="GOOD"
-        status="양호"
-        summary="지정한 보호 경로의 접근 권한이 승인된 소유자와 그룹으로 제한됩니다."
-    elif (( $# )); then
-        summary="설정 경로, 소유 계정, 그룹 쓰기 권한 또는 확장 ACL을 확인하세요."
-    fi
-
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
-        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
-    verify_result_saved "$ITEM_ID"
-}
-
 
 ITEM_ID="WEB-14"
 ITEM_NAME="웹 서비스 경로 내 파일의 접근 통제"
@@ -99,5 +30,74 @@ GUIDELINE_THREAT="웹 서비스 경로 파일에 비인가자가 접근 가능�
 GUIDELINE_CRITERIA_GOOD="주요 설정 파일 및 디렉터리에 불필요한 접근 권한이 부여되지 않은 경우"
 GUIDELINE_CRITERIA_BAD="주요 설정 파일 및 디렉터리에 불필요한 접근 권한이 부여된 경우"
 GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리에 불필요한 접근 권한 제거 설정"
+
+diagnose_web_config_permissions() {
+    local approved_uid="$1" approved_gid="$2"
+    shift 2
+    local path state mode uid gid listing permissions ls_flags="-ld" mask supplied=$# seen=$'\n' index=0
+    local checked=0 exposed=0 unresolved=0 details="" result summary evidence
+    if [[ "$(command_exec uname -s)" == Darwin ]]; then ls_flags="-lde"; fi
+
+    # The files Apache reads and their directories follow the supplied paths.
+    apache_collect files
+    if (( ! ap_complete )) && { (( ! supplied )) || apache_config_unknown; }; then unresolved=$((unresolved+1)); fi
+    while IFS= read -r path; do
+        [[ -z "$path" ]] || set -- "$@" "$path" "${path%/*}/"
+    done <<< "$(apache_paths config)"
+
+    for path in "$@"; do
+        index=$((index+1))
+        [[ "$seen" != *$'\n'"$path"$'\n'* ]] || continue
+        seen+="$path"$'\n'
+        if [[ "$path" != /* || -L "${path%/}" || ( ! -f "$path" && ! -d "$path" ) ]] ||
+            ! state="$(apache_path_state "$path")" ||
+            ! gid="$(command_value stat -c '%g' "$path" 2>/dev/null || command_value stat -f '%g' "$path" 2>/dev/null)" ||
+            [[ ! "$gid" =~ ^[0-9]+$ ]]; then
+            unresolved=$((unresolved+1))
+            if [[ -L "${path%/}" ]]; then details+=$'\n'"- $path: 링크이므로 원본 확인 필요"
+            else details+=$'\n'"- $path: 소유자·권한 확인 불가"; fi
+            continue
+        fi
+        read -r uid mode <<< "$state"
+        checked=$((checked+1))
+        details+=$'\n'"- $path: 소유자 UID $uid, 그룹 GID $gid, 권한 $mode"
+        # A directory found automatically is VULNERABLE only when others can write to it.
+        mask=0007
+        if (( index > supplied )) && [[ -d "$path" ]]; then mask=0002; fi
+        if (( (8#$mode & mask) != 0 )); then
+            exposed=$((exposed+1))
+            details+=" (기타 사용자 권한 있음)"
+        elif ! listing="$(command_value LC_ALL=C ls "$ls_flags" "$path" 2>/dev/null)"; then
+            unresolved=$((unresolved+1))
+        else
+            read -r permissions _ <<< "$listing"
+            if [[ ! "$approved_uid" =~ ^[0-9]+$ || "$uid" != "$approved_uid" ||
+                  "$permissions" == *+ || "$listing" == *$'\n'* ]] ||
+                (( (8#$mode & 07027) != 0 )) ||
+                { (( (8#$mode & 0070) != 0 )) &&
+                  [[ ! "$approved_gid" =~ ^[0-9]+$ || "$gid" != "$approved_gid" ]]; }; then
+                unresolved=$((unresolved+1))
+            fi
+        fi
+    done
+
+    evidence="$ap_details$details
+- 점검 경로: ${checked}개
+- 기타 사용자 권한 부여: ${exposed}개
+- 추가 확인: ${unresolved}건"
+    result=MANUAL
+    if (( exposed )); then
+        result=VULNERABLE
+        summary="Apache 설정 파일 또는 디렉터리에 기타 사용자 권한이 부여되어 있습니다."
+    elif (( checked && ! unresolved )); then
+        result=GOOD
+        summary="확인한 모든 설정 경로의 접근 권한이 승인된 소유자와 그룹으로 제한됩니다."
+    elif (( ! checked )); then
+        summary="Apache 설정 경로를 자동 수집하지 못했습니다. 실제 운영에 적용된 설정 파일과 디렉터리의 권한을 확인하세요."
+    else
+        summary="표시된 경로의 소유 계정, 그룹 권한 또는 확장 ACL을 확인하세요. 승인된 계정은 CIIP_APACHE_SERVICE_UID와 CIIP_APACHE_SERVICE_GID에 지정하세요."
+    fi
+    apache_save
+}
 
 diagnose_web_config_permissions "${CIIP_APACHE_SERVICE_UID:-}" "${CIIP_APACHE_SERVICE_GID:-}" "$@"

@@ -73,7 +73,7 @@ ciip_web_filter() {
 ciip_web_process_filter() {
     local product="$1" mode="$2" pattern="$3"
     if [[ "$mode" != instance || "$product" == Tomcat ]]; then
-        ciip_web_filter awk -v mode="$mode" -v pattern="$pattern" 'length {seen=1} match($0,pattern) {print substr($0,RSTART,RLENGTH)} END {if (mode=="state" && !seen) exit 1}'
+        ciip_web_filter awk -v mode="$mode" -v pattern="$pattern" 'length($0) {seen=1} match($0,pattern) {print substr($0,RSTART,RLENGTH)} END {if (mode=="state" && !seen) exit 1}'
         return
     fi
     ciip_web_filter awk -v product="$product" -v pattern="$pattern" '
@@ -93,7 +93,7 @@ ciip_web_process_filter() {
             }
             printf "%s %s %s",$1,$2,$3
             if (NF>=4) printf " %s",$4
-            for(i=5;i<=NF;i++) if ($i ~ /^-[pc]/ || $(i-1)=="-c") printf " %s",$i
+            for(i=5;i<=NF;i++) if ($i ~ /^-[pc]/ || $(i-1)=="-c" || $(i-1)=="-p") printf " %s",$i
             print ""
         }
     '
@@ -102,6 +102,83 @@ ciip_web_process_filter() {
 ciip_web_ps() {
     local -a web_source=(ps -e -ww -o args=)
     ciip_web_process_filter "$@"
+}
+
+# "PID PPID UID arguments" for each process, for systems without a usable ps.
+# Only processes whose status and arguments are both readable are printed.
+ciip_web_proc_list() {
+    local entry key value rest parent owner line
+    for entry in /proc/[0-9]*; do
+        parent="" owner=""
+        while read -r key value rest; do
+            case "$key" in PPid:) parent=$value ;; Uid:) owner=${rest%%[[:blank:]]*} ;; esac
+        done 2>/dev/null < "$entry/status" || continue
+        line="$(LC_ALL=C tr '\0\n' '  ' 2>/dev/null < "$entry/cmdline")" || continue
+        [[ -z "$line" ]] || printf '%s %s %s %s\n' "${entry##*/}" "$parent" "$owner" "$line"
+    done
+}
+
+ciip_web_proc_list_filter() { ciip_web_proc_list 2>/dev/null | LC_ALL=C "$@"; }
+
+# Run an awk program over "PID PPID UID arguments" from ps, or from /proc.
+ciip_web_process_owners() {
+    local program="$1" arg shown=""
+    local -a web_source=(ps -e -ww -o pid= -o ppid= -o uid= -o args=)
+    if type -P ps >/dev/null && ciip_web_filter awk "$program" "product=$2" - 2>/dev/null; then return 0; fi
+    [[ -r /proc/self/status ]] || return 1
+    if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
+        shown="$(declare -f ciip_web_proc_list); ciip_web_proc_list 2>/dev/null | LC_ALL=C"
+        for arg in awk "$program" "product=$2" -; do shown+=" $(command_quote "$arg")"; done
+    fi
+    ciip_web_output "$shown" ciip_web_proc_list_filter awk "$program" "product=$2" -
+}
+
+# Print "UID executable options" for each Apache or Nginx master, leaving out
+# queries such as "httpd -t" or "httpd -M". Any user can
+# choose the arguments of a process, so callers must check the UID before they
+# pass a configuration path to the server binary, and must never execute the
+# reported executable. Returns non-zero when the process list cannot be read.
+ciip_web_owned_masters() {
+    ciip_web_process_owners '
+        NF >= 4 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {
+            seen=1
+            if (product=="Apache") {
+                if ($4 !~ /(^|\/)(httpd|apache2)([.](prefork|worker|event))?:?$/) next
+                for (i=5;i<=NF;i++) if ($i ~ /^-[tMVvSlLhT]$/) next
+                text=$3 " " $4; first=5
+            } else if (product=="Nginx") {
+                if ($4!="nginx:" || $5!="master" || $6!="process") next
+                text=$3 " " $7; first=8
+            } else next
+            for (i=first;i<=NF;i++)
+                if ($i ~ /^-[dfpc]/ || $(i-1) ~ /^-[dfpc]$/ ||
+                    (product=="Apache" && ($i ~ /^-[CD]/ || $(i-1)=="-D"))) text=text " " $i
+            own[$1]=text; parent[$1]=$2; order[++n]=$1
+        }
+        END {
+            for (i=1;i<=n;i++) if (!(parent[order[i]] in own)) print own[order[i]]
+            if (!seen) exit 1
+        }
+    ' "$1"
+}
+
+# Print the UIDs of the workers started by a master that runs as root. Only
+# root can create such a child, so the UID is the real service account.
+ciip_web_worker_uids() {
+    ciip_web_process_owners '
+        NF >= 4 && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ {
+            seen=1
+            if (product=="Apache" ? $4 !~ /(^|\/)(httpd|apache2)([.](prefork|worker|event))?:?$/ : $4!="nginx:") next
+            uid[$1]=$3; parent[$1]=$2
+        }
+        END {
+            for (pid in uid) {
+                up=parent[pid]
+                if ((up in uid) && uid[up]==0 && uid[pid]!=0 && !(uid[pid] in shown)) { shown[uid[pid]]=1; print uid[pid] }
+            }
+            if (!seen) exit 1
+        }
+    ' "$1"
 }
 
 ciip_web_cmdline() {
@@ -155,7 +232,7 @@ ciip_web_state() {
     fi
     if (( ! found )); then
         printf '%s' "프로세스 조회에 실패해 ${name} 실행 여부를 확인하지 못했습니다."
-    elif ! command -p grep -Eq "$pattern" <<< "$processes"; then
+    elif ! (command -p grep -Eq "$pattern") <<< "$processes"; then
         printf '%s' "점검을 실행한 서버에서 ${name} 프로세스가 확인되지 않았습니다(중지 상태로 보임). 판정은 설정·증적 기준입니다."
     fi
     return 0

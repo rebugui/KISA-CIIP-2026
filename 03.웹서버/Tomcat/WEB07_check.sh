@@ -62,6 +62,7 @@ inspect_app_bases() {
     local marker="${CATALINA_HOME:-}/bin/catalina.sh"
     local shipped_root="${CATALINA_HOME:-}/webapps.dist/ROOT/index.jsp"
     local app_bases app_base path deployed_root found=0 incomplete=0
+    local details="" display requested
     local result="MANUAL" status="수동진단" evidence="- 기본 콘텐츠: 확인 불가 (CATALINA_HOME 또는 catalina.sh 확인 필요)"
     local summary="Tomcat Host의 배포 경로와 기본 샘플 및 매뉴얼을 확인하세요."
 
@@ -71,35 +72,51 @@ inspect_app_bases() {
         while IFS= read -r app_base; do
             if [[ "$app_base" == DEFAULT_CONTEXT ]]; then
                 found=$((found + 1))
+                details+=$'\n- Context: webapps.dist 기본 콘텐츠와 일치'
                 continue
             fi
+            requested="$app_base"
             if [[ "$app_base" != /* ]] ||
                 ! app_base="$(web_log_directory "$app_base")" || [[ "$app_base" == / ]]; then
                 incomplete=$((incomplete + 1))
+                ciip_display_name display "$requested"
+                if [[ "$display" == UNRESOLVED ]]; then display="Host 또는 Context 판독 실패"; fi
+                details+=$'\n'"- 배포 경로: 확인 불가 (${display:-미지정})"
                 continue
             fi
+            ciip_display_name display "$app_base"
+            details+=$'\n'"- 배포 경로: $display"
             for path in docs examples docs.war examples.war; do
                 if default_content_exists "$app_base" "$path"; then
                     found=$((found + 1))
+                    details+=$'\n'"- 기본 콘텐츠 (${path%.war}): $display/$path"
                 elif [[ $? == 2 ]]; then
                     incomplete=$((incomplete + 1))
+                    details+=$'\n'"- 기본 콘텐츠 확인 불가: $display/$path"
                 fi
             done
             deployed_root="$app_base/ROOT/index.jsp"
             if [[ -f "$shipped_root" && -f "$deployed_root" && ! -L "$shipped_root" && ! -L "$deployed_root" ]] &&
                 command_exec cmp -s -- "$shipped_root" "$deployed_root"; then
                 found=$((found + 1))
+                details+=$'\n'"- 기본 시작 페이지: $display/ROOT/index.jsp"
             elif [[ ( -e "$deployed_root" || -L "$deployed_root" ) &&
                     ( -L "$deployed_root" || -L "$shipped_root" || ! -f "$shipped_root" || ! -r "$shipped_root" || ! -r "$deployed_root" ) ]]; then
                 # Without the shipped copy the default welcome page cannot be ruled out.
                 incomplete=$((incomplete + 1))
+                details+=$'\n'"- 시작 페이지 비교 불가: $display/ROOT/index.jsp"
             elif [[ -d "$app_base/ROOT" && ! -x "$app_base/ROOT" ]] ||
                 [[ ( -e "$app_base/ROOT/RELEASE-NOTES.txt" ) && ( ! -f "$shipped_root" || ! -r "$deployed_root" || ! -r "$shipped_root" ) ]]; then
                 incomplete=$((incomplete + 1))
+                details+=$'\n'"- 시작 페이지 확인 불가: $display/ROOT"
             fi
         done <<< "$app_bases"
         evidence="- 기본 콘텐츠: ${found}건
-- 추가 확인: ${incomplete}건"
+- 추가 확인: ${incomplete}건$details"
+        if (( incomplete && ! found )); then
+            evidence="- 기본 콘텐츠: 확인 불가
+- 추가 확인: ${incomplete}건$details"
+        fi
         if (( found )); then
             result="VULNERABLE" status="취약"
             summary="Tomcat 배포 경로에 기본 샘플 또는 매뉴얼이 남아 있습니다."

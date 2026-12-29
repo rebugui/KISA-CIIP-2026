@@ -21,6 +21,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
 
 ITEM_ID="WEB-11"
 ITEM_NAME="웹 서비스 경로 설정"
@@ -38,8 +39,10 @@ resolve_root() {
 }
 
 diagnose() {
+    tc_select_base
+    tc_inventory_apps
     local policy="${CIIP_TOMCAT_APPROVED_ROOTS:-}" path resolved allowed match
-    local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" inventory valid_policy=0 checked=0 violations=0 unresolved=0
+    local base="$tc_base" inventory valid_policy=0 checked=0 violations=0 unresolved=0
     local -a roots=() approved=()
     if inventory=$(inspect_tomcat_app_bases "$base" "${CATALINA_HOME:-}" external 2>/dev/null); then
         while IFS= read -r path; do roots+=("$path"); done <<< "$inventory"
@@ -65,6 +68,7 @@ diagnose() {
             continue
         fi
         checked=$((checked + 1))
+        tc_note "확인한 배포 경로: $resolved"
         case "$resolved" in
             /)
                 violations=$((violations + 1))
@@ -76,14 +80,22 @@ diagnose() {
             for allowed in "${approved[@]}"; do
                 if [[ "$resolved" == "$allowed" ]]; then match=1; break; fi
             done
-            if (( ! match )); then violations=$((violations + 1)); fi
+            if (( ! match )); then
+                violations=$((violations + 1))
+                tc_note "미승인 경로: $resolved"
+            fi
         else
             unresolved=$((unresolved + 1))
         fi
     done
+    if (( tc_default_root )); then
+        tc_note "제품 기본 웹 루트 사용: $base/webapps/ROOT"
+        violations=$((violations + 1))
+    fi
+    if (( tc_partial )); then unresolved=$((unresolved + 1)); fi
     if (( violations )); then
         result="VULNERABLE" status="취약"
-        summary="시스템 최상위 경로 또는 승인되지 않은 문서 루트가 확인되었습니다."
+        summary="기본 웹 루트, 시스템 최상위 경로 또는 승인되지 않은 문서 루트가 확인되었습니다."
     elif (( checked && ! unresolved )); then
         result="GOOD" status="양호"
         summary="Tomcat Host에서 확인한 배포 경로가 기관 승인 목록과 일치합니다."
@@ -91,13 +103,11 @@ diagnose() {
     local evidence="- Host에서 확인한 배포 경로: ${checked}개
 - 기준 위반: ${violations}개
 - 추가 확인: ${unresolved}개"
+    if (( ! checked && ! violations )); then evidence="- 배포 경로: 확인 불가"; fi
     if [[ -n "$CIIP_COMMAND_LOG" && -s "$CIIP_COMMAND_LOG.xml-error" ]]; then
         evidence+=$'\n'"- XML 사전 검사: 확인 불가 ($(< "$CIIP_COMMAND_LOG.xml-error"))"
     fi
-    if (( checked )); then
-        evidence+=$'\n'"- 배포 경로에서 확인한 애플리케이션: $(tomcat_app_names ${roots[@]+"${roots[@]}"})
-- 확인 범위: 배포 경로의 승인 목록 포함 여부 (애플리케이션 필요 여부 제외)"
-    fi
+    evidence+=$'\n'"$tc_details"
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

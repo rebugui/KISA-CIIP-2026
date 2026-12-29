@@ -1,7 +1,13 @@
 <?xml version='1.0' encoding='utf-8'?>
-<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" version="1.0">
+<xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:saxon="http://icl.com/saxon" version="1.0">
   <xsl:output method="text" encoding="UTF-8" />
   <xsl:param name="mode" />
+  <xsl:template name="line">
+    <xsl:choose>
+      <xsl:when test="function-available('saxon:line-number')"><xsl:value-of select="saxon:line-number()"/></xsl:when>
+      <xsl:otherwise>?</xsl:otherwise>
+    </xsl:choose>
+  </xsl:template>
   <xsl:template match="/">
     <xsl:if test="//*[@*[contains(., '&#10;') or contains(., '&#13;') or contains(., '&#9;')]]">
       <xsl:message terminate="yes">Unsupported control character in XML attribute</xsl:message>
@@ -13,6 +19,70 @@
     <xsl:value-of select="namespace-uri(/*)" />
     <xsl:text>&#10;</xsl:text>
     <xsl:choose>
+      <xsl:when test="$mode='inventory'">
+        <xsl:for-each select="//Valve[contains(@className,'AccessLogValve')]">
+          <xsl:text>ACCESS&#9;</xsl:text><xsl:call-template name="line"/>
+          <xsl:value-of select="concat('&#9;v',@directory,'&#10;')"/>
+        </xsl:for-each>
+        <xsl:for-each select="/Server/Service/Engine/Host">
+          <xsl:text>BASE&#9;</xsl:text><xsl:call-template name="line"/>
+          <xsl:value-of select="concat('&#9;v',../@name,'&#9;v',@name,'&#9;v',@appBase,'&#9;v',@xmlBase,'&#9;',boolean(@deployIgnore or @deployOnStartup='false' or @deployXML='false' or @legacyAppBase),'&#10;')"/>
+        </xsl:for-each>
+        <xsl:for-each select="//Context">
+          <xsl:text>DEPLOYMENT&#9;</xsl:text><xsl:call-template name="line"/>
+          <xsl:value-of select="concat('&#9;v',ancestor::Host/@name,'&#9;v',@path,'&#9;v',@docBase,'&#9;',boolean(@altDDName or @defaultWebXml or @configFile),'&#10;')"/>
+        </xsl:for-each>
+        <xsl:for-each select="//Realm">
+          <xsl:text>REALM&#9;</xsl:text><xsl:call-template name="line"/>
+          <xsl:value-of select="concat('&#9;v',@className,'&#9;v',@resourceName,'&#9;v',@pathname,'&#10;')"/>
+        </xsl:for-each>
+        <xsl:for-each select="/Server/GlobalNamingResources/Resource[@type='org.apache.catalina.UserDatabase']">
+          <xsl:text>USERS&#9;</xsl:text><xsl:call-template name="line"/>
+          <xsl:value-of select="concat('&#9;v',@name,'&#9;v',@pathname,'&#10;')"/>
+        </xsl:for-each>
+      </xsl:when>
+      <xsl:when test="$mode='connectors'">
+        <xsl:value-of select="concat('FRONT&#9;',boolean(//Connector[contains(@protocol,'AJP')] or //Valve[contains(@className,'RemoteIpValve') or contains(@className,'SSLValve')] or //@*[translate(.,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='x-forwarded-proto' or translate(.,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='x-forwarded-ssl' or translate(.,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='front-end-https' or translate(.,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='x-forwarded-scheme']),'&#9;',count(/Server/Service),'&#10;')"/>
+        <xsl:for-each select="/Server/Service/Connector[not(contains(@protocol,'AJP'))]">
+          <xsl:text>HTTP&#9;</xsl:text><xsl:call-template name="line"/>
+          <xsl:value-of select="concat('&#9;v',../@name,'&#9;v',@address,'&#9;v',@port,'&#9;v',@SSLEnabled,'&#9;v',@redirectPort,'&#9;',boolean(@proxyPort or @scheme='https' or @secure='true'),'&#9;',boolean(@keystoreFile or @certificateFile or SSLHostConfig/Certificate),'&#10;')"/>
+        </xsl:for-each>
+      </xsl:when>
+      <xsl:when test="$mode='link-details'">
+        <xsl:for-each select="//Context | //Context/Resources">
+          <xsl:text>LINKINFO&#9;</xsl:text><xsl:call-template name="line"/>
+          <xsl:value-of select="concat('&#9;',local-name(),'&#9;v',@allowLinking,'&#9;v',@aliases,'&#9;',boolean(self::Resources and (* or @className)),'&#10;')"/>
+        </xsl:for-each>
+      </xsl:when>
+      <xsl:when test="$mode='effective-web'">
+        <xsl:for-each select="/*/*[namespace-uri()=namespace-uri(/*) and (local-name()='servlet' or local-name()='filter' or local-name()='servlet-mapping' or local-name()='filter-mapping')]">
+          <xsl:variable name="kind" select="substring-before(concat(local-name(),'-'),'-')"/>
+          <xsl:variable name="name" select="normalize-space(*[local-name()=concat($kind,'-name') and namespace-uri()=namespace-uri(/*)])"/>
+          <xsl:choose>
+            <xsl:when test="contains(local-name(),'-mapping')">
+              <xsl:for-each select="*[namespace-uri()=namespace-uri(/*) and (local-name()='url-pattern' or ($kind='filter' and local-name()='servlet-name'))]">
+                <xsl:text>USE&#9;</xsl:text><xsl:call-template name="line"/>
+                <xsl:value-of select="concat('&#9;',$kind,'&#9;',$name,'&#9;',normalize-space(.),'&#10;')"/>
+              </xsl:for-each>
+            </xsl:when>
+            <xsl:otherwise>
+              <xsl:text>DEF&#9;</xsl:text><xsl:call-template name="line"/>
+              <xsl:value-of select="concat('&#9;',$kind,'&#9;',$name,'&#9;',normalize-space(*[local-name()=concat($kind,'-class') and namespace-uri()=namespace-uri(/*)]),'&#10;')"/>
+              <xsl:for-each select="*[local-name()='init-param' and namespace-uri()=namespace-uri(/*)][normalize-space(*[local-name()='param-name'])='listings']">
+                <xsl:text>LISTING&#9;</xsl:text><xsl:call-template name="line"/>
+                <xsl:value-of select="concat('&#9;',$kind,'&#9;',$name,'&#9;',normalize-space(*[local-name()='param-value']),'&#10;')"/>
+              </xsl:for-each>
+            </xsl:otherwise>
+          </xsl:choose>
+        </xsl:for-each>
+        <xsl:for-each select="/*/*[local-name()='security-constraint' and namespace-uri()=namespace-uri(/*)]">
+          <xsl:variable name="transport" select="normalize-space(*[local-name()='user-data-constraint']/*[local-name()='transport-guarantee'])"/>
+          <xsl:for-each select="*[local-name()='web-resource-collection']/*[local-name()='url-pattern']">
+            <xsl:text>TRANSPORT&#9;</xsl:text><xsl:call-template name="line"/>
+            <xsl:value-of select="concat('&#9;',normalize-space(.),'&#9;',$transport,'&#9;',boolean(../*[starts-with(local-name(),'http-method')]),'&#10;')"/>
+          </xsl:for-each>
+        </xsl:for-each>
+      </xsl:when>
       <xsl:when test="$mode='users' or $mode='passwords' or $mode='user-candidates'">
         <xsl:for-each select="/*/*[local-name()='group' and namespace-uri()=namespace-uri(/*)]">
           <xsl:text>GROUP</xsl:text>
@@ -72,6 +142,13 @@
         <xsl:text>&#10;</xsl:text>
       </xsl:when>
       <xsl:when test="$mode='ldap'">
+        <xsl:for-each select="//Realm[@className='JNDIRealm' or substring(@className,string-length(@className)-9)='.JNDIRealm']">
+          <xsl:variable name="digest" select="normalize-space(@digest)"/>
+          <xsl:if test="not(CredentialHandler)"><xsl:value-of select="concat('LDAPINFO&#9;',$digest,'&#9;&#9;')"/><xsl:call-template name="line"/><xsl:text>&#10;</xsl:text></xsl:if>
+          <xsl:for-each select=".//CredentialHandler">
+            <xsl:value-of select="concat('LDAPINFO&#9;',$digest,'&#9;',normalize-space(@algorithm),'&#9;')"/><xsl:call-template name="line"/><xsl:text>&#10;</xsl:text>
+          </xsl:for-each>
+        </xsl:for-each>
         <xsl:text>OBS</xsl:text>
         <xsl:text>&#9;</xsl:text>
         <xsl:value-of select="count(//Realm[@className='JNDIRealm' or substring(@className,string-length(@className)-9)='.JNDIRealm'])" />
@@ -84,6 +161,9 @@
         <xsl:text>&#10;</xsl:text>
       </xsl:when>
       <xsl:when test="$mode='contexts'">
+        <xsl:for-each select="//Context[string(@docBase) or string(@path)]">
+          <xsl:value-of select="concat('CONTEXTINFO&#9;',normalize-space(ancestor::Host/@name),'&#9;',normalize-space(@path),'&#9;')"/><xsl:call-template name="line"/><xsl:text>&#10;</xsl:text>
+        </xsl:for-each>
         <xsl:text>OBS</xsl:text>
         <xsl:text>&#9;</xsl:text>
         <xsl:value-of select="count(//Context[string(@docBase) or string(@path)])" />
@@ -93,6 +173,9 @@
         <xsl:text>&#10;</xsl:text>
       </xsl:when>
       <xsl:when test="$mode='proxy'">
+        <xsl:for-each select="/Server/Service/Connector[string(@proxyName) or string(@proxyPort)]">
+          <xsl:value-of select="concat('PROXYINFO&#9;',normalize-space(../@name),'&#9;',normalize-space(@port),'&#9;',normalize-space(@proxyName),'&#9;',normalize-space(@proxyPort),'&#9;')"/><xsl:call-template name="line"/><xsl:text>&#10;</xsl:text>
+        </xsl:for-each>
         <xsl:text>PROXY</xsl:text>
         <xsl:text>&#9;</xsl:text>
         <xsl:value-of select="count(/Server/Service/Connector)" />
@@ -102,6 +185,7 @@
       </xsl:when>
       <xsl:when test="$mode='limits'">
         <xsl:for-each select="/*/*[local-name()='servlet' and namespace-uri()=namespace-uri(/*)]/*[local-name()='multipart-config' and namespace-uri()=namespace-uri(/*)]">
+          <xsl:value-of select="concat('LIMITINFO&#9;',normalize-space(../*[local-name()='servlet-name']),'&#10;')"/>
           <xsl:text>LIMIT</xsl:text>
           <xsl:text>&#9;</xsl:text>
           <xsl:value-of select="count(*[local-name()='max-file-size' and namespace-uri()=namespace-uri(/*)])" />
@@ -115,6 +199,15 @@
         </xsl:for-each>
       </xsl:when>
       <xsl:when test="$mode='listings' or $mode='cgi' or $mode='mappings' or $mode='ssi'">
+        <xsl:if test="$mode='cgi' or $mode='mappings'">
+          <xsl:for-each select="/*/*[namespace-uri()=namespace-uri(/*) and (local-name()='servlet-mapping' or local-name()='filter-mapping')]">
+            <xsl:variable name="kind" select="substring-before(local-name(),'-mapping')"/>
+            <xsl:variable name="name" select="normalize-space(*[namespace-uri()=namespace-uri(/*) and local-name()=concat($kind,'-name')])"/>
+            <xsl:for-each select="*[namespace-uri()=namespace-uri(/*) and local-name()='url-pattern']">
+              <xsl:value-of select="concat('URL&#9;',$kind,'&#9;',$name,'&#9;',normalize-space(.),'&#9;')"/><xsl:call-template name="line"/><xsl:text>&#10;</xsl:text>
+            </xsl:for-each>
+          </xsl:for-each>
+        </xsl:if>
         <xsl:for-each select="/*/*[local-name()='servlet' and namespace-uri()=namespace-uri(/*)]">
           <xsl:text>COMP</xsl:text>
           <xsl:text>&#9;</xsl:text>

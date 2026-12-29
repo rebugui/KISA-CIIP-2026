@@ -54,6 +54,13 @@ diagnose_web_upload_directory() {
         fi
     fi
 
+    if [[ -n "$1" && -n "$2" ]]; then
+        evidence+=$'\n'"- 업로드 경로: ${upload:-$1}"$'\n'"- 문서 루트: ${document_root:-$2}"
+        if [[ "$result" == VULNERABLE && -z "${mode:-}" ]]; then
+            mode="$(read_web_log_mode "$upload" 2>/dev/null)" || mode="확인 불가"
+            evidence+=$'\n'"- 업로드 디렉터리 권한: $mode"
+        fi
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

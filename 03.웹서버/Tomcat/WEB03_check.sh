@@ -20,6 +20,8 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
+source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
 
 ITEM_ID="WEB-03"
 ITEM_NAME="비밀번호 파일 권한 관리"
@@ -32,18 +34,50 @@ GUIDELINE_CRITERIA_BAD="비밀번호 파일에 권한이 600 초과로 설정된
 GUIDELINE_REMEDIATION="비밀번호 파일 권한 600 이하로 설정"
 
 diagnose() {
-    local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" candidate file="" mode evidence=""
+    tc_select_base
+    local base="$tc_base" candidate file="" mode evidence="" tag line name path ref="" chosen="" uncertain=0
+    local extra realms=0 resources=0
     local result="MANUAL" status="수동진단"
     local summary="대상 인스턴스의 CATALINA_BASE와 tomcat-users.xml 권한을 확인하세요."
     local -a candidates
-    if [[ "$base" == /* ]]; then
-        candidates=("${base%/}/conf/tomcat-users.xml")
+    if (( tc_ambiguous )); then
+        candidates=()
+    elif [[ "$base" == /* ]]; then
+        if [[ -e "$base/conf/server.xml" ]] || (( tc_running )); then
+            if tc_read_server; then
+                while IFS=$'\t' read -r tag line name path extra; do
+                    case "$tag" in
+                        REALM)
+                            tc_note "$tc_server:$line Realm: ${name#v}"
+                            case "$name" in
+                                *UserDatabaseRealm) realms=$((realms+1)); ref=${path#v}; ref=${ref:-UserDatabase} ;;
+                                *MemoryRealm) realms=$((realms+1)); chosen=${extra#v} ;;
+                                *LockOutRealm|*CombinedRealm) ;;
+                                *) uncertain=1 ;;
+                            esac ;;
+                        USERS)
+                            if [[ -n "$ref" && "${name#v}" == "$ref" ]]; then
+                                resources=$((resources+1))
+                                chosen=${path#v}
+                            fi ;;
+                    esac
+                done <<< "$tc_inventory"
+                if (( realms > 1 )) || [[ -n "$ref" && "$resources" != 1 ]]; then uncertain=1; fi
+            else uncertain=1; fi
+        fi
+        chosen=${chosen:-conf/tomcat-users.xml}
+        [[ "$chosen" == /* ]] || chosen=$base/$chosen
+        candidates=("$chosen")
+        if [[ "$chosen" == *'$'* ]] || (( uncertain )); then
+            candidates=()
+            tc_unknown '사용자 파일과 Realm 연결'
+        fi
     else
         candidates=(/etc/tomcat*/tomcat-users.xml /var/lib/tomcat*/conf/tomcat-users.xml
                     /usr/share/tomcat*/conf/tomcat-users.xml /usr/local/tomcat/conf/tomcat-users.xml)
     fi
     local others=0
-    for candidate in "${candidates[@]}"; do
+    for candidate in ${candidates[@]+"${candidates[@]}"}; do
         [[ -f "$candidate" ]] || continue
         if [[ -z "$file" ]]; then file="$candidate"
         elif [[ ! "$candidate" -ef "$file" ]]; then others=1
@@ -72,6 +106,7 @@ diagnose() {
         result="MANUAL" status="수동진단"
         summary="tomcat-users.xml이 여러 인스턴스에 있습니다. CATALINA_BASE를 지정해 인스턴스별로 점검하세요."
     fi
+    evidence+=$'\n'"$tc_details"
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -34,11 +34,39 @@ GUIDELINE_REMEDIATION="비밀번호 파일 권한 600 이하로 설정"
 show_diagnosis_start "$ITEM_ID" "$ITEM_NAME"
 check_disk_space
 
-summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 실제 인증 설정에서 참조하는 비밀번호 파일을 식별하고 소유자·접근 권한을 확인하세요. 파일 인증 미사용 여부도 설정 근거로 확인해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
-evidence="- 비밀번호 파일 사용 여부: 확인 불가 (인증 설정 확인 필요)
-- 파일 소유자 및 접근 권한: 확인 불가 (파일 경로 미확인)"
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" "" \
+source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
+result=MANUAL
+summary="활성 기본 인증과 비밀번호 파일 경로, 소유자 및 권한을 확인하세요."
+nginx_collect password || :
+if (( !ng_complete )); then summary="Nginx 설정을 자동 수집하지 못했습니다. $summary"; fi
+evidence="$ng_details"
+checked=0
+failed=0
+while IFS=$'\t' read -r kind path; do
+    [[ "$kind" == file ]] || continue
+    if [[ ! -f "$path" || -L "$path" || ! -r "$path" ]] ||
+        ! mode="$(read_web_log_mode "$path" 2>/dev/null)" ||
+        ! owner="$(read_web_log_owner "$path" 2>/dev/null)"; then
+        evidence+=$'\n'"- $path: 파일 또는 권한 확인 불가"
+        failed=1
+        continue
+    fi
+    evidence+=$'\n'"- $path: UID $owner, 권한 $mode"
+    checked=$((checked+1))
+    if (( 8#$mode & 07177 )); then
+        result=VULNERABLE
+        summary="활성 인증 파일에 0600 범위를 초과한 권한이 있습니다."
+    fi
+done <<< "$ng_records"
+if [[ "$result" != VULNERABLE && "$ng_result" == GOOD ]] && (( checked && !failed )); then
+    result=GOOD
+    summary="활성 인증 파일의 권한이 모두 0600 이하입니다."
+elif (( ng_complete && !ng_count )); then
+    evidence+=$'\n- 활성 기본 인증 파일: 없음'
+fi
+nginx_status
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"
-show_diagnosis_complete "$ITEM_ID" "MANUAL"
+show_diagnosis_complete "$ITEM_ID" "$result"

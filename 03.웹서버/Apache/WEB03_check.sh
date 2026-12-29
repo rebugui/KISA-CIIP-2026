@@ -14,14 +14,12 @@
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
-
 set -euo pipefail
 
-# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
-
+source "$SCRIPT_DIR/lib/apache.sh" || exit 1
 
 ITEM_ID="WEB-03"
 ITEM_NAME="비밀번호 파일 권한 관리"
@@ -33,14 +31,37 @@ GUIDELINE_CRITERIA_GOOD="비밀번호 파일에 권한이 600 이하로 설정�
 GUIDELINE_CRITERIA_BAD="비밀번호 파일에 권한이 600 초과로 설정된 경우"
 GUIDELINE_REMEDIATION="비밀번호 파일 권한 600 이하로 설정"
 
-show_diagnosis_start "$ITEM_ID" "$ITEM_NAME"
-check_disk_space
-
-summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 실제 인증 설정에서 참조하는 비밀번호 파일을 식별하고 소유자·접근 권한을 확인하세요. 파일 인증 미사용 여부도 설정 근거로 확인해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
-evidence="- 비밀번호 파일 사용 여부: 확인 불가 (인증 설정 확인 필요)
-- 파일 소유자 및 접근 권한: 확인 불가 (파일 경로 미확인)"
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" "" \
-    "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
-    "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
-verify_result_saved "$ITEM_ID"
-show_diagnosis_complete "$ITEM_ID" "MANUAL"
+apache_collect passwords
+result=MANUAL evidence="$ap_details"
+summary="실제 인증 설정에서 쓰는 비밀번호 파일의 소유자와 접근 권한을 확인하세요."
+(( ap_complete )) || summary="Apache 설정의 일부 또는 전체를 자동 수집하지 못했습니다. $summary"
+checked=0 exceeded=0 failed=0
+while IFS= read -r path; do
+    [[ -n "$path" ]] || continue
+    if [[ ! -f "$path" ]] || ! state="$(apache_path_state "$path")"; then
+        failed=$((failed+1))
+        evidence+=$'\n'"- 비밀번호 파일 $path: 확인 불가 (파일 없음 또는 권한 조회 실패)"
+        continue
+    fi
+    if [[ -L "$path" ]]; then
+        failed=$((failed+1))
+        evidence+=$'\n'"- 비밀번호 파일 $path: 링크이므로 원본 파일의 권한 확인 필요"
+        continue
+    fi
+    read -r owner mode <<< "$state"
+    checked=$((checked+1))
+    evidence+=$'\n'"- 비밀번호 파일 $path: 소유자 UID $owner, 권한 $mode"
+    if (( (8#$mode & 07177) != 0 )); then exceeded=$((exceeded+1)); fi
+done <<< "$(apache_paths password)"
+if (( exceeded )); then
+    result=VULNERABLE
+    summary="인증에 쓰는 비밀번호 파일에 600을 넘는 권한이 있습니다."
+elif (( checked && ! failed && ap_complete )); then
+    result=GOOD
+    summary="확인한 비밀번호 파일의 권한이 모두 600 이하입니다."
+elif (( failed )); then
+    summary="일부 비밀번호 파일의 권한을 자동 수집하지 못했습니다. 소유자와 접근 권한을 확인하세요."
+elif (( ap_complete )); then
+    summary="Apache 설정에 비밀번호 파일 지정이 없습니다. 다른 방식의 관리자 인증에 쓰는 파일이 있는지 확인하세요."
+fi
+apache_save

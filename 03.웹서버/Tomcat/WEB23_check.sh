@@ -48,11 +48,9 @@ result="MANUAL"
 status="수동진단"
 summary="활성 서버 및 애플리케이션의 Realm 설정 범위를 확인하세요."
 evidence="- LDAP Realm: 확인 불가"
-if scan="$(inspect_tomcat_web_descriptors ldap "$scope" "$@" 2>/dev/null)"; then
+if scan="$(web_evidence_details=1 inspect_tomcat_web_descriptors ldap "$scope" "$@" 2>/dev/null)"; then
     read -r result checked realms incomplete <<< "$scan"
-    evidence="- 확인한 배포 서술자: ${checked}개
-- LDAP Realm: ${realms}건
-- 추가 확인: ${incomplete}개"
+    tomcat_descriptor_evidence "$scan" "LDAP Realm" 건 개
     if [[ "$result" == GOOD ]]; then
         status="양호"
         summary="제공된 전체 배포 서술자에서 Tomcat JNDIRealm이 확인되지 않았습니다."

@@ -16,12 +16,10 @@
 
 set -euo pipefail
 
-# 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
-
 
 ITEM_ID="WEB-11"
 ITEM_NAME="웹 서비스 경로 설정"
@@ -33,24 +31,19 @@ GUIDELINE_CRITERIA_GOOD="웹 서버 경로를 기타 업무와 영역이 분리�
 GUIDELINE_CRITERIA_BAD="웹 서버 경로를 기타 업무와 영역이 분리되지 않은 경로로 설정하거나 불필요한 경로가 있는 경우"
 GUIDELINE_REMEDIATION="웹 서버의 경로를 별도의 경로로 변경 및 불필요한 경로 제거 설정"
 
-summary="주 서버와 가상 호스트의 실제 문서 루트·별칭을 업무별 승인 경로와 대조하여 영역 분리와 불필요한 경로를 확인하세요."
-evidence="- 주 DocumentRoot: 확인 불가 (실행 설정 조회 실패 또는 경로 불명확)"
-options=(-t -D DUMP_RUN_CFG)
-if [[ -n "${CIIP_APACHE_CONFIG:-}" ]]; then options+=(-f "$CIIP_APACHE_CONFIG"); fi
-if executable=$(apache_inspection_executable) &&
-    dump=$(apache_main_document_root "$executable" "${options[@]}" 2>/dev/null) &&
-    root=$(printf '%s\n' "$dump" | sed -n 's/^Main DocumentRoot: "\(\/[^"[:cntrl:]]*\)"$/\1/p') &&
-    [[ -n "$root" && "$root" != *$'\n'* ]]; then
-    evidence="- 주 DocumentRoot: $root"
-elif [[ -z "$executable" ]]; then
-    evidence="- Apache 설정 조회 도구: 명령 없음"
-fi
-if count=$(scan_apache_directives '^[[:blank:]]*documentroot[[:blank:]]+'); then
-    evidence+=$'\n'"- 포함 설정의 DocumentRoot 선언: ${count}건"
-else
-    evidence+=$'\n- 포함 설정의 DocumentRoot 선언: 확인 불가'
-fi
-
-save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL "$summary" "$evidence" "" \
-    "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
-verify_result_saved "$ITEM_ID"
+apache_collect roots
+result=MANUAL evidence="$ap_details"
+summary="표시된 문서 루트와 별칭을 업무별 승인 경로와 대조해 영역 분리와 불필요한 경로를 확인하세요."
+(( ap_complete )) || summary="Apache 설정의 일부 또는 전체를 자동 수집하지 못했습니다. $summary"
+while IFS= read -r root; do
+    [[ -n "$root" ]] || continue
+    for default in ${ap_root:+"$ap_root/htdocs"} /var/www/html /usr/local/apache2/htdocs /usr/local/apache/htdocs /srv/www/htdocs; do
+        if [[ "$root" == "$default" || ( -d "$root" && "$root" -ef "$default" ) ]]; then
+            result=VULNERABLE
+            evidence+=$'\n'"- 제품 기본 웹 루트 사용: $root"
+            summary="서비스 중인 문서 루트가 제품의 기본 경로입니다. 별도의 경로로 분리하세요."
+            break
+        fi
+    done
+done <<< "$(apache_paths root)"
+apache_save
