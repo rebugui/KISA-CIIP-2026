@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/user-item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-06"
@@ -39,71 +40,67 @@ $lines = @()
 $clientCandidate = $false
 $knownNames = 'KakaoTalk|카카오톡|LINE|Telegram|WhatsApp|Slack|Discord|Skype|Teams|Zoom|NateOn|네이트온|WeChat|微信'
 try {
-    $processes = @(Get-Process -ErrorAction Stop)
+    $processes = @(Invoke-CiipCommand { Get-Process -ErrorAction Stop })
     $clientCandidate = 'msmsgs' -in $processes.ProcessName
-    $lines += "Process 조회 완료: $($processes.Count)개; msmsgs 이름 후보=$clientCandidate"
+    $lines += "- 조회한 프로세스 수: $($processes.Count)"
+    $lines += "- msmsgs 이름 후보: $(if ($clientCandidate) { '있음' } else { '없음' })"
     foreach ($process in $processes) {
         if ($process.ProcessName -match "^(?:msmsgs|ms-teams|msteams|SkypeApp|NateOnMain|WeChatAppEx|$knownNames)$") {
-            $lines += "Process: $($process.ProcessName)"
+            $lines += "- 메신저 후보 프로세스: $($process.ProcessName)"
             if ($process.ProcessName -eq 'msmsgs') {
-                $lines += 'msmsgs 이름 후보: 프로세스 이름만으로 Windows Messenger 제품 신원을 확정하지 않음'
                 try {
                     $candidatePath = $process.Path
                     if ([string]::IsNullOrWhiteSpace($candidatePath)) {
-                        $lines += 'msmsgs 후보 실행 경로 미확인'
+                        $lines += '- msmsgs 후보 실행 경로: 확인 불가'
                     } else {
-                        $lines += "msmsgs 후보 실행 경로: $candidatePath"
+                        $lines += "- msmsgs 후보 실행 경로: $candidatePath"
                     }
-                } catch { $lines += 'msmsgs 후보 실행 경로 조회 실패' }
+                } catch { $lines += '- msmsgs 후보 실행 경로: 확인 불가 (조회 실패)' }
             }
         }
     }
-} catch { $lines += "Process query: $($_.Exception.Message)" }
+} catch { $lines += '- 프로세스 목록: 확인 불가' }
 try {
-    $commandExecuted += '; Get-Service -Name Messenger'
-    $service = Get-Service -Name Messenger -ErrorAction Stop
-    if ($service) { $lines += "Messenger service: $($service.Status)" }
-} catch { $lines += "Messenger service query: $($_.Exception.Message)" }
+    $service = Invoke-CiipCommand { Get-Service -Name Messenger -ErrorAction Stop }
+    $lines += "- Messenger 서비스: $(if ($service.Status) { $service.Status } else { '확인 불가' })"
+} catch { $lines += '- Messenger 서비스: 확인 불가' }
 try {
-    $commandExecuted += '; Get-ItemProperty -Path ''HKLM:\SOFTWARE\Policies\Microsoft\Messenger\Client'' -Name Disabled'
-    $policy = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Messenger\Client' -Name Disabled -ErrorAction Stop
-    $lines += "Disabled policy: $($policy.Disabled)"
-} catch { $lines += "Disabled policy query: $($_.Exception.Message)" }
+    $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Messenger\Client' -Name Disabled -ErrorAction Stop }
+    $lines += "- Disabled 정책: $(if ($null -ne $policy.Disabled) { $policy.Disabled } else { '확인 불가' })"
+} catch { $lines += '- Disabled 정책: 확인 불가' }
 
 $roots = @('HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\SOFTWARE')
 try {
-    $commandExecuted += '; Get-ChildItem ''Registry::HKEY_USERS'''
-    foreach ($hive in Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction Stop) {
+    foreach ($hive in Invoke-CiipCommand { Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction Stop } -Fields Name) {
         if ($hive.PSChildName -match '^S-1-(?:5-21|12-1)-[0-9-]+$') {
             $roots += "Registry::HKEY_USERS\$($hive.PSChildName)\Software"
         }
     }
-} catch { $lines += "Loaded user hives: $($_.Exception.Message)" }
+} catch { $lines += '- 로드된 사용자 하이브: 확인 불가' }
 foreach ($root in $roots) {
     try {
-        $commandExecuted += "; Get-ItemProperty -Path '$root\Microsoft\Windows\CurrentVersion\Uninstall\*'"
-        $apps = Get-ItemProperty -Path "$root\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction Stop
+        $appPath = "$root\Microsoft\Windows\CurrentVersion\Uninstall\*"
+        $query = "Get-ItemProperty -Path $(ConvertTo-CiipArgument $appPath) -ErrorAction Stop"
+        $apps = Invoke-CiipCommand { Get-ItemProperty -Path "$root\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction Stop } -Display $query -Fields DisplayName
         foreach ($app in $apps) {
             if ($app.DisplayName -match "(?<![a-z])(?:$knownNames)(?![a-z])") {
-                $lines += "Registry candidate ($root): $($app.DisplayName)"
+                $lines += "- 설치 프로그램 후보 ($root): $($app.DisplayName)"
             }
         }
-    } catch { $lines += "Uninstall query ($root): $($_.Exception.Message)" }
+    } catch { $lines += "- 설치 프로그램 ($root): 확인 불가" }
 }
 try {
-    $commandExecuted += '; Get-AppxPackage -AllUsers'
-    $packages = @(Get-AppxPackage -AllUsers -ErrorAction Stop)
-    $lines += 'Appx scope: all users'
+    $packages = @(Invoke-CiipCommand { Get-AppxPackage -AllUsers -ErrorAction Stop } -Fields Name)
+    $lines += '- Appx 조회 범위: 전체 사용자'
 } catch {
-    $lines += "Appx all users query: $($_.Exception.Message)"
+    $lines += '- Appx 전체 사용자: 확인 불가'
     try {
-        $commandExecuted += '; Get-AppxPackage'
-        $packages = @(Get-AppxPackage -ErrorAction Stop)
-        $lines += 'Appx scope: current user'
-    } catch { $packages = @(); $lines += "Appx current user query: $($_.Exception.Message)" }
+        $packages = @(Invoke-CiipCommand { Get-AppxPackage -ErrorAction Stop } -Fields Name)
+        $lines += '- Appx 조회 범위: 현재 사용자'
+    } catch { $packages = @(); $lines += '- Appx 현재 사용자: 확인 불가' }
 }
 foreach ($package in $packages) {
-    if ($package.Name -match $knownNames) { $lines += "Appx candidate: $($package.Name)" }
+    if ($package.Name -match $knownNames) { $lines += "- Appx 후보: $($package.Name)" }
 }
 
 if ($clientCandidate) {
@@ -115,7 +112,7 @@ if ($clientCandidate) {
     $status = '수동진단'
     $summary = '전체 사용자 설치 목록(미로드 프로필·휴대용 앱 포함)과 기관의 업무용 메신저 승인 증적을 대조하세요.'
 }
-$commandOutput = $lines -join "`r`n"
+$commandOutput = $lines -join "`n"
 
 # 2. 결과 저장
 $purpose = '상용 메신저 차단을 통하여 메신저를 이용한 개인 정보 및 내부 주요 정보 유출을 막기 위함'

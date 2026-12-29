@@ -80,15 +80,16 @@ diagnose() {
         [[ "$configured" =~ ^[0-3]$ ]]; then
         mysql_rows_ready=1
         if [[ "$configured" == 0 ]]; then
+            evidence="- mandatory_roles: 필수 역할 없음"
             result="GOOD"
             status="양호"
             summary="실행 중인 서버에 모든 계정에 부여되는 필수 역할이 설정돼 있지 않습니다."
         else
-            evidence="mandatory_roles 설정 있음"
+            evidence="- mandatory_roles: 설정 있음"
             local review="${CIIP_MYSQL_MANDATORY_ROLE_REVIEW:-}"
             if [[ "$configured" == 2 ]]; then
                 review=PRIVILEGED
-                evidence+=", 필수 역할(상속 포함)의 관리자 또는 mysql 스키마 권한 있음"
+                evidence+=$'\n- 필수 역할(상속 포함)의 관리자 또는 mysql 스키마 권한: 있음'
             elif [[ "$configured" == 3 && "$review" != PRIVILEGED ]]; then
                 review=UNRESOLVED
             fi
@@ -102,14 +103,14 @@ diagnose() {
 
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         if ! command -v mysql >/dev/null 2>&1; then
-            evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 서버 설정을 조회하지 못했습니다."
+            evidence="- mysql: 명령 없음"$'\n'"- mandatory_roles: 확인 불가"
         else
-            evidence="mandatory_roles 설정 여부 판정에 필요한 조회 결과를 확보하지 못했습니다."
+            evidence="- mandatory_roles: 확인 불가 (유효한 조회 결과 없음)"
         fi
     fi
 
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only MySQL mandatory role setting" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

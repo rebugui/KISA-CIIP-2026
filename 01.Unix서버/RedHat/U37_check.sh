@@ -28,16 +28,15 @@ audit_linux_root_file() {
     inspection_summary="${file}의 소유자와 권한을 확인할 수 없습니다."
     command_result=""
     local metadata listing
-    command_executed="stat -L -c '%u:%a:%U' ${file}"
     if [[ -f "$file" ]] &&
-       metadata="$(command_ran "stat -Lc %u:%a:%U -- $file"; stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
+       metadata="$(command_exec stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
        [[ "$metadata" =~ ^([0-9]+):([0-7]{1,4}):([^:]+)$ ]]; then
         local owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}"
-        command_result="${file} 소유자 UID ${owner} (${name}), 권한 ${mode}"
+        command_result="- ${file}: 소유자 UID ${owner} (${name}), 권한 ${mode}"
         if { [[ "$owner" == 0 ]] || [[ "$allow_service_owners" == true && "$name" =~ ^(bin|sys)$ ]]; } && (( (8#$mode & ~(8#$allowed)) == 0 )); then
-            if ! listing="$(command_ran "ls -ldL -- $file"; LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
+            if ! listing="$(command_exec LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
                 [[ "${listing:10:1}" != " " && "${listing:10:1}" != "." ]]; then
-                command_result+=" / 확장 ACL 또는 권한 표시 확인 필요"
+                command_result+=$'\n'"- ${file} 확장 ACL: 확인 불가 (권한 표시 확인 필요)"
                 inspection_summary="${file}의 유효 접근 권한을 확인하세요."
                 return 0
             fi
@@ -72,12 +71,13 @@ GUIDELINE_REMEDIATION="crontab 및 at 명령어 파일 권한 750 이하,cron �
 # 진단 수행
 
 diagnose() {
-    local status="" inspection_summary="" command_result="" command_executed=""
+    local status="" inspection_summary="" command_result=""
+    command_none "cron·at 기본 경로에서 권한을 조회할 일반 파일을 확인하지 못함"
     local file mode checked=0 violations=0 unknown=0 evidence=""
     if [[ ( -e /etc/cron.d || -L /etc/cron.d ) &&
           ( ! -d /etc/cron.d || ! -r /etc/cron.d || ! -x /etc/cron.d ) ]]; then
         unknown=$((unknown + 1))
-        evidence+="/etc/cron.d 디렉터리 목록 또는 검색 권한 확인 필요"$'\n'
+        evidence+="- /etc/cron.d: 확인 불가 (디렉터리 목록 또는 검색 권한 확인 필요)"$'\n'
     fi
     for file in /usr/bin/crontab /usr/bin/at /usr/bin/atq /usr/bin/atrm /usr/bin/batch /etc/crontab /etc/cron.allow /etc/cron.deny /etc/at.allow /etc/at.deny /etc/cron.d/*; do
         [[ -e "$file" || -L "$file" ]] || continue
@@ -92,7 +92,7 @@ diagnose() {
             VULNERABLE) checked=$((checked + 1)); violations=$((violations + 1)) ;;
             *) unknown=$((unknown + 1)) ;;
         esac
-        evidence+="${command_result:-$file 조회 불가}"$'\n'
+        evidence+="${command_result:-- $file: 확인 불가 (일반 파일 또는 메타데이터 미확인)}"$'\n'
     done
     # 사용자 작업 목록(spool). 디렉터리를 볼 수 없으면 확인 불가로 둔다.
     local spool
@@ -100,30 +100,28 @@ diagnose() {
         [[ -e "$spool" || -L "$spool" ]] || continue
         if [[ ! -d "$spool" || ! -r "$spool" || ! -x "$spool" ]]; then
             unknown=$((unknown + 1))
-            evidence+="$spool 디렉터리 목록 또는 검색 권한 확인 필요"$'\n'
+            evidence+="- $spool: 확인 불가 (디렉터리 목록 또는 검색 권한 확인 필요)"$'\n'
             continue
         fi
         for file in "$spool"/*; do
             [[ -f "$file" ]] || continue
-            # at 작업 파일은 실행 비트(0700)가 정상이다.
-            case "$spool" in */at|*/atjobs) mode=0700 ;; *) mode=0640 ;; esac
             # 작업 목록은 해당 사용자가 소유하는 것이 정상이므로 권한만 본다.
             local job_mode=""
-            if job_mode="$(command_ran "stat -Lc %a -- $file"; stat -Lc '%a' -- "$file" 2>/dev/null)" && [[ "$job_mode" =~ ^[0-7]{1,4}$ ]]; then
+            if job_mode="$(command_exec stat -Lc '%a' -- "$file" 2>/dev/null)" && [[ "$job_mode" =~ ^[0-7]{1,4}$ ]]; then
                 checked=$((checked + 1))
-                (( (8#$job_mode & ~(8#$mode)) == 0 )) || violations=$((violations + 1))
-                evidence+="$file 권한 $job_mode"$'\n'
+                (( (8#$job_mode & ~0640) == 0 )) || violations=$((violations + 1))
+                evidence+="- $file: 권한 $job_mode"$'\n'
             else
                 unknown=$((unknown + 1))
-                evidence+="$file 조회 불가"$'\n'
+                evidence+="- $file: 확인 불가 (권한 조회 실패)"$'\n'
             fi
         done
     done
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="cron 및 at의 기본 경로와 실제 사용 여부를 확인하세요."
-    command_result="조회 ${checked}건, 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"$'\n'"${evidence%$'\n'}"
-    command_executed="crontab 및 at 실행 파일과 관련 설정 파일의 UID·권한 조회"
+    command_result="- 조회: ${checked}건"$'\n'"- 기준 미충족: ${violations}건"$'\n'"- 확인 불가: ${unknown}건"
+    if [[ -n "$evidence" ]]; then command_result+=$'\n'"${evidence%$'\n'}"; fi
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -141,7 +139,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

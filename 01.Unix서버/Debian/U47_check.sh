@@ -43,39 +43,40 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실제 SMTP 데몬에서 허용된 발신 네트워크·인증·수신자 정책과 릴레이 거부 동작을 확인하세요."
-    local command_result="" command_executed="Postfix 릴레이 제한, Exim 수신자 ACL과 Sendmail 접근 맵 참조 조회"
+    local command_result=""
     local settings setting count file
-    command_ran "명령 존재 확인: postconf exim4 exim"
+    command_none "postconf·exim 명령과 sendmail.cf가 모두 없음"
     if command -v postconf >/dev/null 2>&1; then
-        if settings="$(command_ran "postconf -h smtpd_relay_restrictions smtpd_recipient_restrictions"; postconf -h smtpd_relay_restrictions smtpd_recipient_restrictions 2>/dev/null)"; then
+        if settings="$(command_exec postconf -h smtpd_relay_restrictions smtpd_recipient_restrictions 2>/dev/null)"; then
             count="$(awk '{ gsub(/,/, " "); for(i=1;i<=NF;i++) if ($i ~ /^(reject|defer)_unauth_destination$/) n++ } END {print n+0}' <<< "$settings")"
-            command_result+="Postfix 비인가 목적지 제한 지시자 ${count}개"$'\n'
+            command_result+="- Postfix 비인가 목적지 제한 지시자: ${count}개"$'\n'
         else
-            command_result+="Postfix 릴레이 설정 조회 불가"$'\n'
+            command_result+="- Postfix 릴레이 설정: 확인 불가 (postconf 조회 실패)"$'\n'
         fi
     fi
     local exim_command
     if exim_command="$(command -v exim4 || command -v exim)"; then
-        if setting="$(command_ran "timeout 5 $exim_command -bP acl_smtp_rcpt"; timeout 5 "$exim_command" -bP acl_smtp_rcpt 2>/dev/null)" &&
+        if setting="$(command_exec timeout 5 "$exim_command" -bP acl_smtp_rcpt 2>/dev/null)" &&
            [[ "$setting" =~ ^acl_smtp_rcpt[[:space:]]*=[[:space:]]*([^[:space:]].*)?$ ]]; then
             if [[ -n "${BASH_REMATCH[1]}" ]]; then
-                command_result+="Exim SMTP 수신자 ACL 설정됨"$'\n'
+                command_result+="- Exim 수신자 ACL(acl_smtp_rcpt): 설정됨"$'\n'
             else
-                command_result+="Exim SMTP 수신자 ACL 미설정"$'\n'
+                command_result+="- Exim 수신자 ACL(acl_smtp_rcpt): 설정 없음"$'\n'
             fi
         else
-            command_result+="Exim SMTP 수신자 ACL 조회 불가"$'\n'
+            command_result+="- Exim 수신자 ACL(acl_smtp_rcpt): 확인 불가 (exim 조회 실패)"$'\n'
         fi
     fi
-    command_ran "파일 존재 확인: /etc/mail/sendmail.cf /etc/sendmail.cf"
     for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
         [[ -f "$file" ]] || continue
-        if count="$(command_ran "awk $file"; awk '/^[[:space:]]*Kaccess[[:space:]]/ {n++} END {print n+0}' "$file" 2>/dev/null)"; then
-            command_result+="Sendmail 접근 맵 선언 ${count}개"$'\n'
+        if count="$(command_exec awk '/^[[:space:]]*Kaccess[[:space:]]/ {n++} END {print n+0}' "$file" 2>/dev/null)"; then
+            command_result+="- ${file} 접근 맵 선언: ${count}개"$'\n'
+        else
+            command_result+="- ${file}: 확인 불가 (조회 실패)"$'\n'
         fi
     done
     command_result="${command_result%$'\n'}"
-    command_result="${command_result:-기본 경로에서 메일 서버의 릴레이 설정을 조회하지 못했습니다.}"
+    command_result="${command_result:-- 메일 서버 릴레이 설정: 기본 경로에서 찾지 못함}"
 
     save_dual_result \
         "${ITEM_ID}" \
@@ -84,7 +85,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

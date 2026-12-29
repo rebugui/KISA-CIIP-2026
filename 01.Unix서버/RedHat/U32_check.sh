@@ -44,9 +44,9 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="로컬 로그인 계정의 홈 디렉터리를 모두 확인할 수 없습니다."
-    local command_result="" command_executed="/etc/passwd의 로컬 로그인 계정 홈 디렉터리 존재 여부 확인"
+    local command_result="- 로그인 계정 홈: 확인 불가 (/etc/passwd 읽기 불가)" command_executed=""
     local uid_min uid home shell checked=0 missing=0 unknown=0
-    uid_min="$(command_ran "awk (UID_MIN) /etc/login.defs"; awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
+    uid_min="$(command_exec awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
     if [[ -e /etc/login.defs && ! -r /etc/login.defs ]]; then
         unknown=$((unknown + 1))
@@ -70,13 +70,14 @@ diagnose() {
             elif [[ -d "$home" ]]; then
                 checked=$((checked + 1))
             elif [[ -e "$home" ]] || { (( EUID == 0 )) &&
-                    [[ "$(command_ran "stat -L -- $home"; LC_ALL=C stat -L -- "$home" 2>&1 >/dev/null)" =~ (No\ such\ file|Not\ a\ directory) ]]; }; then
+                    [[ "$(command_exec LC_ALL=C stat -L -- "$home" 2>&1 >/dev/null)" =~ (No\ such\ file|Not\ a\ directory) ]]; }; then
                 missing=$((missing + 1))
             else
                 unknown=$((unknown + 1))
             fi
         done < <(ciip_account_list passwd /etc/passwd homes)
-        command_result="로그인 계정 홈 존재 ${checked}건, 유효한 디렉터리 없음 ${missing}건, 확인 불가 ${unknown}건"
+        command_result="- 로그인 계정 홈 존재: ${checked}건"$'\n'"- 유효한 디렉터리 없음: ${missing}건"
+        command_result+=$'\n'"- 확인 불가: ${unknown}건"
         if (( missing > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -96,7 +97,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

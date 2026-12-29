@@ -22,7 +22,7 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 
 unix_access_ls_flags() {
-    if [[ "$(uname -s)" == AIX ]]; then
+    if [[ "$(command_exec uname -s)" == AIX ]]; then
         printf '%s\n' -eldnL
     else
         printf '%s\n' -ldnL
@@ -31,15 +31,14 @@ unix_access_ls_flags() {
 
 unix_file_has_standard_access() {
     local file="$1" ls_flags="$2" listing permissions
-    listing="$(command_ran "ls $ls_flags $file"; LC_ALL=C ls "$ls_flags" "$file" 2>/dev/null)" || return 1
+    listing="$(command_exec LC_ALL=C ls "$ls_flags" "$file" 2>/dev/null)" || return 1
     read -r permissions _ <<< "$listing"
     [[ "$permissions" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-][.-]?$ ]]
 }
 
 read_unix_file_metadata() {
     local file="$1" metadata mask uid links rest index flags=0
-    command_ran "파일 존재 확인: $file"
-    [[ -f "$file" ]] && metadata=$(command_ran "ls -ldnL $file"; LC_ALL=C ls -ldnL "$file" 2>/dev/null) || return 1
+    [[ -f "$file" ]] && metadata=$(command_exec LC_ALL=C ls -ldnL "$file" 2>/dev/null) || return 1
     read -r mask links uid rest <<< "$metadata"
     [[ "$mask" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-] && "$uid" =~ ^[0-9]+$ ]] || return 1
     for ((index=1; index<=9; index++)); do
@@ -58,18 +57,18 @@ audit_unix_root_file() {
     local owner_allowed=false
     diagnosis_result="MANUAL"
     status="수동진단"
-    command_executed="ls로 파일 UID·권한 및 확장 권한 표시 조회"
     if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
         inspection_summary="파일 소유자와 권한을 확인할 수 없습니다."
-        command_result="$file: 메타데이터 조회 불가"
+        command_none "$file 파일이 없거나 일반 파일이 아님"
+        command_result="- $file: 확인 불가 (파일이 없거나 소유자·권한 조회 실패)"
         return
     fi
 
     mode="${BASH_REMATCH[1]}" uid="${BASH_REMATCH[2]}"
-    command_result="$file: 권한 $mode, UID $uid"
+    command_result="- $file: 권한 $mode, 소유자 UID $uid"
     if [[ "$uid" == 0 ]] ||
        { [[ "$allow_service_owners" == true ]] &&
-         [[ "$uid" == "$(id -u bin 2>/dev/null)" || "$uid" == "$(id -u sys 2>/dev/null)" ]]; }; then
+         [[ "$uid" == "$(command_exec id -u bin 2>/dev/null)" || "$uid" == "$(command_exec id -u sys 2>/dev/null)" ]]; }; then
         owner_allowed=true
     fi
     if [[ "$owner_allowed" == false ]] || (( (8#$mode & ~8#$allowed) != 0 )); then
@@ -82,7 +81,7 @@ audit_unix_root_file() {
         inspection_summary="파일 소유자와 권한이 기준을 충족합니다."
     else
         inspection_summary="파일의 확장 권한 또는 메타데이터 조회 상태를 확인하세요."
-        command_result+=" / 확장 권한 또는 조회 상태 추가 확인 필요"
+        command_result+=$'\n'"- 확장 권한(ACL 등): 확인 필요 (표준 권한 표시가 아니거나 조회 실패)"
     fi
 }
 
@@ -106,7 +105,7 @@ GUIDELINE_REMEDIATION="/etc/sudoers 파일 소유자 및 권한 변경 설정"
 # 진단 수행
 
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_unix_root_file "/etc/sudoers" 0640
 
     save_dual_result \
@@ -116,7 +115,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

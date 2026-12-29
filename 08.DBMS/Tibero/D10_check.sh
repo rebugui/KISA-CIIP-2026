@@ -15,18 +15,21 @@ source "$SCRIPT_DIR/lib/listener_policy.sh" || exit 1
 # Inspect a selected, approved copy of the active DB listener configuration.
 
 diagnose_dbms_access_policy() {
-    local result="MANUAL" status="수동진단" count evidence="" scan
+    local result="MANUAL" status="수동진단" count evidence="- 설정 사본: 미지정" scan
     local summary="실행 중인 리스너의 설정 사본과 주소 체계(ipv4, ipv6, both)를 확인하고 기관 승인 주소 목록과 대조하세요."
     if (( $# > 0 )); then
-        if [[ -L "$1" ]]; then evidence="입력 경로가 심볼릭 링크입니다."
-        elif [[ ! -f "$1" || ! -r "$1" ]]; then evidence="지정한 설정 사본을 읽을 수 없습니다."
-        elif [[ "${CIIP_D10_ACTIVE_CONFIG:-0}" != 1 ]]; then evidence="설정 사본을 확인했습니다. 실행 인스턴스 적용 여부는 미확인입니다."
+        if [[ -L "$1" ]]; then evidence="- 입력 경로: 심볼릭 링크"
+        elif [[ ! -f "$1" || ! -r "$1" ]]; then evidence="- 설정 사본: 읽기 불가"
+        elif [[ "${CIIP_D10_ACTIVE_CONFIG:-0}" != 1 ]]; then
+            evidence=$'- 설정 사본: 확인\n- 실행 인스턴스 적용 여부: 미확인'
+        else
+            evidence="- 설정 판독: 확인 불가"
         fi
     fi
     if [[ $# -ge 1 && $# -le 2 && "${CIIP_D10_ACTIVE_CONFIG:-0}" == 1 ]] &&
         scan="$(inspect_listener_policy "${CIIP_D10_ADDRESS_FAMILY:-}" "$@" 2>/dev/null)"; then
         read -r result count <<< "$scan"
-        evidence="확인한 IP 규칙 ${count}개"
+        evidence="- 확인한 IP 규칙: ${count}개"
         case "$result" in
             GOOD)
                 status="양호"
@@ -37,12 +40,14 @@ diagnose_dbms_access_policy() {
                 summary="제공된 설정에서 지정 주소로만 접속을 제한하는 규칙이 적용되지 않습니다."
                 ;;
             MANUAL)
+                evidence+=$'\n- 설정 판독: 확인 불가 (구문 또는 적용 범위 확인 필요)'
                 summary="적용된 리스너의 주소 체계, 프로파일과 외부 허용 목록을 확인한 뒤 기관 승인 주소와 대조하세요."
                 ;;
         esac
+        evidence+=$'\n- 확인 범위: 접근 정책 키만 원문으로 표시. 나머지 설정 줄은 비밀번호가 있을 수 있어 표시하지 않음'
     fi
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only database access policy inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

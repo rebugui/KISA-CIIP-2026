@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-12"
@@ -34,28 +35,35 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check AutoAdminLogon registry value
-$commandExecuted = 'Get-Item -LiteralPath ''HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'' (AutoAdminLogon)'
+$commandExecuted = '실행 없음: 자동 로그인 설정 조회 전 중단'
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "AutoAdminLogon 값의 형식과 내용을 확인하십시오."
 try {
-    $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction Stop
-    $value = $key.GetValue('AutoAdminLogon', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $commandOutput = "AutoAdminLogon 값 형식 또는 내용 확인 필요"
+    $key = Invoke-CiipCommand { Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction Stop } -Fields Name,ValueCount
+    $query = '$key.GetValue(''AutoAdminLogon'', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)'
+    try {
+        $value = $key.GetValue('AutoAdminLogon', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        Add-CiipCommandResult -Display $query -Value (Format-CiipValue $value)
+    } catch {
+        Add-CiipCommandResult -Display $query -Errors $_
+        throw
+    }
+    $commandOutput = '- AutoAdminLogon: 확인 불가 (형식 또는 값 오류)'
     if ($null -eq $value -or ($value -is [string] -and $value -ceq '0')) {
         $finalResult = "GOOD"
         $status = "양호"
         $summary = "AutoAdminLogon 값이 없거나 0으로 설정됨"
-        $commandOutput = if ($null -eq $value) { 'AutoAdminLogon 없음' } else { 'AutoAdminLogon=0' }
+        $commandOutput = if ($null -eq $value) { '- AutoAdminLogon: 값 없음' } else { '- AutoAdminLogon: 0' }
     } elseif ($value -is [string] -and $value -ceq '1') {
         $finalResult = "VULNERABLE"
         $status = "취약"
         $summary = "AutoAdminLogon 값이 1로 설정됨"
-        $commandOutput = 'AutoAdminLogon=1'
+        $commandOutput = '- AutoAdminLogon: 1'
     }
 } catch {
     $summary = "Winlogon 키 조회 실패: 수동 확인 필요"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- AutoAdminLogon: 확인 불가 (조회 실패)'
 }
 
 # 2. Define guideline variables

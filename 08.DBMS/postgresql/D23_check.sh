@@ -33,8 +33,9 @@ GUIDELINE_REMEDIATION="xp_cmdshell 설정 값을 0 또는 False로 설정"
 result="N/A"
 status="N/A"
 summary="D-23의 가이드 대상은 Microsoft SQL Server의 xp_cmdshell 설정입니다."
+command_none "SQL Server xp_cmdshell 설정은 PostgreSQL에 해당하지 않음"
 
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-    "" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "- 적용 대상: SQL Server xp_cmdshell (PostgreSQL 해당 없음)" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

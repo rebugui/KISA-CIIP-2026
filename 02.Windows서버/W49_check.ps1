@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -37,22 +38,22 @@ $commandExecuted = '실행 없음: 도메인 가입 여부 조회 전 중단'
 $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("ciip-w49-" + [guid]::NewGuid() + ".inf")
 try {
     $computer = if (Get-Command Get-CimInstance -ErrorAction SilentlyContinue) {
-        $commandExecuted = 'Get-CimInstance Win32_ComputerSystem'
-        Get-CimInstance Win32_ComputerSystem -ErrorAction Stop
+        Invoke-CiipCommand { Get-CimInstance Win32_ComputerSystem -ErrorAction Stop } -Fields PartOfDomain
     } else {
-        $commandExecuted = 'Get-WmiObject Win32_ComputerSystem'
-        Get-WmiObject Win32_ComputerSystem -ErrorAction Stop
+        Invoke-CiipCommand { Get-WmiObject Win32_ComputerSystem -ErrorAction Stop } -Fields PartOfDomain
     }
     if ($computer.PartOfDomain -isnot [bool]) { throw '도메인 가입 여부 확인 필요' }
     $exportArgs = @('/export', '/cfg', $tempFile, '/areas', 'USER_RIGHTS', '/quiet')
     if ($computer.PartOfDomain) {
         $exportArgs += '/mergedpolicy'
     }
-    $commandExecuted += "; secedit $($exportArgs -join ' ')"
-    $null = & secedit @exportArgs
+    $displayArgs = @($exportArgs | ForEach-Object { ConvertTo-CiipArgument $_ })
+    $null = Invoke-CiipCommand { & secedit @exportArgs } -Display "& secedit $($displayArgs -join ' ')" -Native
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
-    $commandExecuted += "; Select-String -LiteralPath '$tempFile' (SeRemoteShutdownPrivilege)"
-    $rows = @(Select-String -LiteralPath $tempFile -Pattern '^\s*SeRemoteShutdownPrivilege\s*=\s*(.*?)\s*$')
+    $pattern = '^\s*SeRemoteShutdownPrivilege\s*=\s*(.*?)\s*$'
+    $rows = @(Invoke-CiipCommand { Select-String -LiteralPath $tempFile -Pattern $pattern } `
+        -Display "Select-String -LiteralPath $(ConvertTo-CiipArgument $tempFile) -Pattern $(ConvertTo-CiipArgument $pattern)" `
+        -Fields Path,LineNumber,Line)
     if ($rows.Count -ne 1) { throw '권한 할당 정책 행을 확인할 수 없습니다.' }
     $assignment = $rows[0].Matches[0].Groups[1].Value
     if (-not $assignment) { throw '권한 할당 목록이 비어 있습니다.' }
@@ -65,14 +66,14 @@ try {
                 $sid = New-Object System.Security.Principal.SecurityIdentifier($Matches[1])
             } else {
                 $identity = New-Object System.Security.Principal.NTAccount($account)
-                $sid = $identity.Translate([System.Security.Principal.SecurityIdentifier])
+                $sid = Invoke-CiipCommand { $identity.Translate([System.Security.Principal.SecurityIdentifier]) } -Fields Value
             }
             if ($sid.Value -ne 'S-1-5-32-544') { $other = $true }
         } catch {
             $unknown = $true
         }
     }
-    $commandOutput = "SeRemoteShutdownPrivilege = $assignment"
+    $commandOutput = "- SeRemoteShutdownPrivilege: $assignment"
     if ($other) {
         $finalResult = 'VULNERABLE'
         $summary = 'Administrators 외 계정 또는 그룹에 원격 종료 권한이 있습니다.'
@@ -90,7 +91,7 @@ try {
     $finalResult = 'MANUAL'
     $summary = '원격 종료 권한의 유효 정책을 확인하십시오.'
     $status = '수동진단'
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- SeRemoteShutdownPrivilege: 확인 불가'
 } finally {
     Remove-Item -LiteralPath $tempFile -ErrorAction SilentlyContinue
 }

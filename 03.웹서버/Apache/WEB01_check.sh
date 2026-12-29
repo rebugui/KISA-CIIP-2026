@@ -20,6 +20,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 
 
 ITEM_ID="WEB-01"
@@ -36,7 +37,9 @@ show_diagnosis_start "$ITEM_ID" "$ITEM_NAME"
 check_disk_space
 
 summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 관리자 페이지 사용 여부와 실제 관리 계정의 기본 이름·변경 이력을 확인하세요. 기본 관리 콘솔이 없는 배포와 추가 관리 애플리케이션이 있는 배포를 구분해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "" "자동 수집 미수행: 기능·설정 확인 필요" \
+evidence="- 관리자 페이지 사용 여부: 확인 불가 (담당자 확인 필요)
+- 기본 관리자 계정명 변경 여부: 확인 불가 (변경 이력 필요)"
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

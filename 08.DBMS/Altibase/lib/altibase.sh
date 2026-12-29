@@ -89,7 +89,6 @@ altibase_import() {
             unset "$var"
             # A forwarded copy already carries where the collector got it.
             if [[ ! -f "${path%/*}/source-$field" ]]; then
-                ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $path"
                 dbms_note_source "$directory/source-$field" "DBA 제출 자료 읽기: $path"
             fi
             if [[ -f "$path" && ! -L "$path" && -r "$path" ]] &&
@@ -108,6 +107,34 @@ altibase_import() {
 # What the collecting process ran or read for a field; item processes replay it.
 dbms_note_source() { printf '%s' "$2" | tr '\r\n\t' '   ' > "$1"; }
 
+dbms_submission() {
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    printf '제출 자료: %s\n' "$1" >> "$CIIP_COMMAND_LOG.submissions" || true
+}
+
+altibase_finish_log() {
+    local line reason="DB 조회나 수집 명령을 실행하지 않음"
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    while IFS= read -r line; do
+        case "$line" in
+            'DBA 제출 자료 읽기: '*) dbms_submission "${line#*: }" ;;
+            'DBA 조회 결과 붙여넣기 입력 읽기') dbms_submission 'DBA 조회 결과 붙여넣기' ;;
+        esac
+    done <<< "${CIIP_RUNNER_SOURCE:-}"
+    if [[ -s "$CIIP_COMMAND_LOG.reason" ]]; then
+        reason=$(cat -- "$CIIP_COMMAND_LOG.reason")
+    else
+        command_none "$reason"
+    fi
+    [[ -s "$CIIP_COMMAND_LOG.submissions" ]] || return 0
+    if [[ ! -s "$CIIP_COMMAND_LOG" ]]; then
+        printf '실행 없음: %s\n' "$reason" >> "$CIIP_COMMAND_LOG"
+        printf '(실행한 명령 없음: %s)\n\n' "$reason" >> "$CIIP_COMMAND_LOG.text"
+    fi
+    : >> "$CIIP_COMMAND_LOG.raw"
+    awk '!seen[$0]++' "$CIIP_COMMAND_LOG.submissions" >> "$CIIP_COMMAND_LOG.text"
+}
+
 altibase_apply_input() {
     local field var
     # 도구가 직접 조회한 D-21 자료만 0건 양호를 낼 수 있다.
@@ -117,6 +144,12 @@ altibase_apply_input() {
     fi
     for field in $(altibase_fields "$1"); do
         var="CIIP_ALTIBASE_$field"
+        if [[ "${3:-}" == forward && -f "$2/planned-$field" ]]; then
+            export CIIP_ALTIBASE_SESSION_LOG="$2/session.log"
+            if [[ -s "$2/session-$field.log.text" ]]; then
+                export CIIP_ALTIBASE_SESSION_LOG="$2/session-$field.log"
+            fi
+        fi
         if [[ -f "$2/source-$field" ]]; then
             CIIP_RUNNER_SOURCE="${CIIP_RUNNER_SOURCE:+$CIIP_RUNNER_SOURCE$'\n'}$(cat "$2/source-$field")"
             export CIIP_RUNNER_SOURCE
@@ -219,6 +252,52 @@ altibase_collect() {
     done
 }
 
+# 구간이 모두 한 번씩 순서대로 나타날 때에만 항목별로 표시한다.
+altibase_split_session() {
+    local directory="$1" sequence="$2" sql="$3" output="$4"
+    LC_ALL=C awk -v ids="$sequence" -v dir="$directory" '
+        BEGIN { n=split(ids, id, " ") }
+        FNR==1 {
+            if (NR!=1 && (active || done!=n)) exit 1
+            active=done=0
+            suffix=(FILENAME==ARGV[1] ? ".sql" : ".out")
+        }
+        {
+            key=$0
+            sub(/^[[:space:]]+/, "", key); sub(/[[:space:]]+$/, "", key)
+            if (suffix==".sql") {
+                if (key ~ /^SELECT \047CIIP:(BEGIN|END):D-[0-9]+\047 FROM DUAL;$/) {
+                    sub(/^SELECT \047/, "", key); sub(/\047 FROM DUAL;$/, "", key)
+                }
+            } else if (!active) {
+                if (key ~ /\[ERR-/ || (done && key!="" && key !~ /^CIIP:BEGIN:/)) exit 1
+                if (key ~ /^CIIP:TARGET:/) targets++
+            }
+            if (key ~ /^CIIP:BEGIN:/) {
+                if (active || done>=n || key!="CIIP:BEGIN:" id[done+1]) exit 1
+                active=done+1
+            }
+            if (active) print > (dir "/" id[active] suffix)
+            else if (!done) print > (dir "/header" suffix)
+            else if (key!="") print > (dir "/footer" suffix)
+            if (key ~ /^CIIP:END:/) {
+                if (!active || key!="CIIP:END:" id[active]) exit 1
+                done=active; active=0
+            }
+        }
+        END { if (active || done!=n || targets!=1) exit 1 }
+    ' "$sql" "$output"
+}
+
+altibase_record_query() {
+    local shown sql delimiter=SQL
+    sql=$(cat -- "$1")
+    while [[ $'\n'"$sql"$'\n' == *$'\n'"$delimiter"$'\n'* ]]; do delimiter="CIIP_$delimiter"; done
+    printf -v shown "ISQL_CONNECTION=TCP %s -s 127.0.0.1 -port %s -silent /nolog <<'%s'\nCONNECT %s/\"(비밀번호 생략)\";\n%s\n%s" \
+        "$(command_quote "$client")" "$port" "$delimiter" "$user" "$sql" "$delimiter"
+    command_raw "$shown" "$2" "$3"
+}
+
 # One authorized iSQL connection per invocation. Never put credentials on argv or in reports.
 altibase_auto_catalog() (
     local directory="$1" login="${CIIP_ALTIBASE_ISQL_LOGIN_FILE:-}" port="${CIIP_ALTIBASE_PORT:-20300}"
@@ -226,7 +305,9 @@ altibase_auto_catalog() (
     [[ -n "$login" && -n "${CIIP_ALTIBASE_TARGET:-}" ]] || return 0
     [[ -f "$login" && ! -L "$login" && -O "$login" ]] || return 0
     local mode
-    mode=$(stat -c '%a' "$login" 2>/dev/null || stat -f '%Lp' "$login" 2>/dev/null) || return 0
+    # 일괄 조회는 세션 하나를 공유한다. SQL과 출력은 환경변수로 넘기지 않는다.
+    if [[ -z "${CIIP_COMMAND_LOG:-}" ]]; then CIIP_COMMAND_LOG="$directory/session.log"; fi
+    mode=$(command_exec stat -c '%a' "$login" 2>/dev/null || command_exec stat -f '%Lp' "$login" 2>/dev/null) || return 0
     [[ "$mode" == 400 || "$mode" == 600 ]] || return 0
     [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || return 0
     local client
@@ -238,10 +319,38 @@ altibase_auto_catalog() (
     { IFS= read -r user && IFS= read -r password && ! IFS= read -r extra; } < "$login" || return 0
     [[ "$user" =~ ^[A-Za-z][A-Za-z0-9_]*$ && "$password" =~ ^[A-Za-z0-9_@%+.#!-]+$ ]] || return 0
     altibase_private_query() {
-        ! type command_ran >/dev/null 2>&1 || command_ran "isql -s 127.0.0.1 -port $port -silent /nolog 표준입력: CONNECT $user; $(cat "$1")"
+        local rc=0 log row j
+        set -o pipefail
+        # 접속문이 되돌아와도 비밀번호가 임시 파일에 쓰이지 않게 한다.
         ciip_bounded_check 20 bash -c 'ulimit -f 16384 || exit 1; exec "$@" <&3 3<&-' _ \
             env ISQL_CONNECTION=TCP "$client" -s 127.0.0.1 -port "$port" -silent /nolog \
-            3< <(printf 'CONNECT %s/"%s";\n' "$user" "$password"; cat "$1") > "$2" 2>/dev/null
+            3< <(printf 'CONNECT %s/"%s";\n' "$user" "$password"; cat "$1") 2>/dev/null |
+            ( ulimit -f 16384 || exit 1
+              LC_ALL=C awk -v login="$user" '
+                match(toupper($0), "(^|[[:space:]>])CONNECT[[:blank:]]+" toupper(login) "/") {
+                    prefix=substr($0,1,RSTART+RLENGTH-1)
+                    tail=substr($0,RSTART+RLENGTH)
+                    sub(/^("[^"]*"?|[^;[:space:]]+)/, "\"(비밀번호 생략)\"", tail)
+                    $0=prefix tail
+                }
+                { print }
+              ' ) > "$2" || rc=$?
+        if [[ "$rc" == 0 && "$1" == "$directory/queries.sql" ]] && (( ${#ids[@]} > 1 )) &&
+           altibase_split_session "$directory" "${ids[*]}" "$1" "$2"; then
+            for (( j=0; j<${#ids[@]}; j++ )); do
+                row="${ids[j]}"
+                log="$directory/session-${fields[j]}.log"
+                cp -- "$CIIP_COMMAND_LOG" "$log"
+                cp -- "$CIIP_COMMAND_LOG.text" "$log.text"
+                cat "$directory/header.sql" "$directory/$row.sql" "$directory/footer.sql" > "$directory/item.sql"
+                cat "$directory/header.out" "$directory/$row.out" > "$directory/item.out"
+                CIIP_COMMAND_LOG="$log" altibase_record_query "$directory/item.sql" "$directory/item.out" 0
+                printf '%s\n' "${ids[*]}" > "$log.ids"
+            done
+        else
+            altibase_record_query "$1" "$2" "$rc"
+        fi
+        return "$rc"
     }
     if [[ "${1:-}" == --live-scope ]]; then
         { altibase_scope_query; echo 'EXIT;'; } > "$directory/scope.sql"
@@ -279,8 +388,7 @@ altibase_auto_catalog() (
     printf 'EXIT;\n' >> "$sql"
     # Pass the login and SQL on a private descriptor, including when the worker runs in the background.
     for (( i=0; i<${#ids[@]}; i++ )); do
-        dbms_note_source "$directory/source-${fields[i]}" \
-            "isql -s 127.0.0.1 -port $port -silent /nolog 표준입력: CONNECT $user; $(bash "$SCRIPT_DIR/${ids[i]//-/}_check.sh" --print-sql)"
+        : > "$directory/source-${fields[i]}"
     done
     altibase_private_query "$sql" "$output" || return 0
     # Keep separately delimited query results when the account lacks one catalog grant.
@@ -325,9 +433,14 @@ altibase_run() (
     local scratch adopted_target statement="" interrupted=0
     umask 077
     altibase_target || return 1
-    ! type command_log_start >/dev/null 2>&1 || command_log_start
+    command_log_start
+    if is_runall_mode && [[ -n "${CIIP_ALTIBASE_SESSION_LOG:-}" && -s "$CIIP_ALTIBASE_SESSION_LOG.text" ]]; then
+        cat -- "$CIIP_ALTIBASE_SESSION_LOG" >> "$CIIP_COMMAND_LOG"
+        cat -- "$CIIP_ALTIBASE_SESSION_LOG.text" >> "$CIIP_COMMAND_LOG.text"
+        : > "$CIIP_COMMAND_LOG.raw"
+    fi
     scratch=$(mktemp -d) || return 1
-    trap 'rm -rf -- "$scratch"' EXIT
+    trap 'command_log_clear; rm -rf -- "$scratch"' EXIT
     # 상위 일괄 실행이 넘긴 직접 조회 표시는 유지한다.
     local inherited_live="${CIIP_ALTIBASE_D21_LIVE:-}"
     adopted_target="${CIIP_ALTIBASE_TARGET:-}"
@@ -359,7 +472,7 @@ altibase_run() (
                 var="CIIP_ALTIBASE_$field"
                 [[ "$field" == *_EVIDENCE && -f "${!var:-}" && -r "${!var:-}" ]] || continue
                 count=$(LC_ALL=C awk '/^[[:blank:]]*CIIP:/ { n++ } END { print n+0 }' < "${!var}") || continue
-                altibase_record[5]+="확인한 $field 증적 표식 ${count}행. "
+                altibase_record[5]+="${altibase_record[5]:+$'\n'}- $field 증적 표식: ${count}행"
             done
         fi
         if [[ -f "$scratch/rejected-$ITEM_ID" || "${CIIP_ALTIBASE_SCOPE_REJECTED:-0}" == 1 ]]; then
@@ -368,20 +481,17 @@ altibase_run() (
         altibase_record[4]+=" 후속 인터뷰에서 대상 인스턴스의 원본 조회 결과와 기관 기준을 대조하세요."
     fi
     if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then previous_inspection() { return 0; }; fi
-    if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
-        local line
-        while IFS= read -r line; do
-            [[ -z "$line" ]] || command_ran "$line"
-        done <<< "${CIIP_RUNNER_SOURCE:-}"
-        # A comparison label stays; the files it read are added after it.
-        if [[ "${altibase_record[6]}" == 대조* ]]; then
-            local reads
-            reads=$(command_report '')
-            [[ "$reads" == '실행 없음:'* ]] || altibase_record[6]+="; $reads"
-        else
-            altibase_record[6]=$(command_report 'DB 조회나 수집 명령을 실행하지 않음')
-        fi
+    altibase_finish_log
+    if is_runall_mode && [[ -n "${CIIP_ALTIBASE_SESSION_LOG:-}" && -s "$CIIP_ALTIBASE_SESSION_LOG.ids" ]]; then
+        local ids
+        IFS= read -r ids < "$CIIP_ALTIBASE_SESSION_LOG.ids"
+        altibase_record[5]+="${altibase_record[5]:+$'\n'}- 조회 방식: 한 접속에서 ${ids// /, }을 함께 조회. 이 항목의 SQL과 출력만 표시"
     fi
+    if [[ "${altibase_record[6]}" == 대조* ]]; then
+        altibase_record[5]+="${altibase_record[5]:+$'\n'}- 대조 상태: ${altibase_record[6]}"
+    fi
+    [[ -n "${altibase_record[5]}" ]] || altibase_record[5]="- 점검 증적: 확인 불가"
+    altibase_record[6]=""
     save_dual_result "${altibase_record[@]}" "$statement" "$interrupted"
     verify_result_saved "$ITEM_ID"
 )

@@ -54,12 +54,13 @@ diagnose() {
 
     if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D17:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
-        evidence="VIEW SERVER SECURITY AUDIT ${BASH_REMATCH[1]}건, CONTROL SERVER ${BASH_REMATCH[2]}건, ALTER ANY SERVER AUDIT ${BASH_REMATCH[3]}건 직접 부여 (서버 역할에 부여 ${BASH_REMATCH[4]}건 포함)"
+        evidence="- VIEW SERVER SECURITY AUDIT 직접 부여: ${BASH_REMATCH[1]}건"$'\n'"- CONTROL SERVER 직접 부여: ${BASH_REMATCH[2]}건"
+        evidence+=$'\n'"- ALTER ANY SERVER AUDIT 직접 부여: ${BASH_REMATCH[3]}건"$'\n'"- 서버 역할에 부여한 권한: ${BASH_REMATCH[4]}건"
         summary="감사 데이터 읽기·변경 권한의 직접 부여와 역할 상속, 데이터베이스 감사 사양 및 감사 저장소 접근 권한을 승인된 관리자 목록과 대조하세요."
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "read-only SQL Server audit permission inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

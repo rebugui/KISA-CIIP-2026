@@ -29,8 +29,9 @@ GUIDELINE_CRITERIA_GOOD="Windows 인증 모드를 사용하고 sa 계정이 비�
 GUIDELINE_CRITERIA_BAD="혼합 인증 모드를 사용하고, 활성화된 sa 계정에 대한 강력한 암호 정책 설정을 하지 않은 경우"
 GUIDELINE_REMEDIATION="Windows 인증 모드 사용"
 
+command_none "SQL Server의 Windows 인증 모드와 sa 계정은 MySQL에 해당하지 않음"
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
-    "Microsoft SQL Server의 Windows 인증 모드와 sa 계정 설정 항목입니다." "" "KISA D-16 applicability and evidence" \
+    "Microsoft SQL Server의 Windows 인증 모드와 sa 계정 설정 항목입니다." "- SQL Server 인증 모드: MySQL 해당 없음" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

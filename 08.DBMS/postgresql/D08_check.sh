@@ -45,7 +45,7 @@ fi
 
 diagnose() {
     local state
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 비밀번호 검증 형식: 확인 불가"
     local summary="대상 PostgreSQL 서버의 활성 비밀번호 계정 검증 형식을 확인하세요."
     local query="$(pg_item_query)"
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
@@ -57,7 +57,8 @@ diagnose() {
         local total=$((10#${BASH_REMATCH[1]})) scram=$((10#${BASH_REMATCH[2]})) md5=$((10#${BASH_REMATCH[3]}))
         local unknown=$((total - scram - md5))
         if (( unknown >= 0 )); then
-            evidence="비밀번호가 설정된 로그인 역할 ${total}개, SCRAM-SHA-256 ${scram}개, MD5 ${md5}개, 확인 필요 ${unknown}개"
+            evidence="- 비밀번호가 설정된 로그인 역할: ${total}개"
+            evidence+=$'\n'"- SCRAM-SHA-256: ${scram}개"$'\n'"- MD5: ${md5}개"$'\n'"- 확인 필요: ${unknown}개"
             if (( md5 )); then
                 result="VULNERABLE" status="취약"
                 summary="로그인 역할에 MD5 비밀번호 검증 형식이 남아 있습니다."
@@ -68,7 +69,7 @@ diagnose() {
         fi
     fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only PostgreSQL password verifier counts" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

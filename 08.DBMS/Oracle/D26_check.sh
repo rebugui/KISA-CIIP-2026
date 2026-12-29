@@ -91,11 +91,12 @@ GUIDELINE_REMEDIATION="DBMS에 대한 감사 로그 저장 정책 수립, 적용
 
 diagnose() {
     local baseline="${CIIP_ORACLE_REQUIRED_AUDIT_RULES:-}" output counts required missing
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 통합 감사 정책 대조: 확인 불가"
     local summary="기관의 감사 규칙 목록과 접근·변경·삭제 감사 정책을 확인하세요."
 
     if [[ -f "$baseline" && -r "$baseline" ]] &&
        output="$(run_oracle_sql query_audit_policy_inventory || run_oracle_sql query_audit_policy_inventory_121)"; then
+        dbms_submission "$baseline"
         if counts="$(awk -v prefix="CIIP:D26:" -v bom=$'\xef\xbb\xbf' '
             FILENAME == ARGV[1] {
                 if (FNR == 1 && index($0, bom) == 1) $0=substr($0, length(bom)+1)
@@ -146,7 +147,7 @@ diagnose() {
             }
         ' /dev/fd/3 /dev/fd/4 3< "$baseline" 4<<< "$output")"; then
             read -r required missing <<< "$counts"
-            evidence="기관 필수 통합 감사 규칙 ${required}개, 일치하지 않는 규칙 ${missing}개"
+            evidence="- 기관 필수 통합 감사 규칙: ${required}개"$'\n'"- 일치하지 않는 규칙: ${missing}개"
             if (( missing )); then
                 result="VULNERABLE" status="취약"
                 summary="기관이 지정한 통합 감사 규칙 일부가 전체 사용자에게 적용되지 않습니다."
@@ -165,11 +166,11 @@ diagnose() {
        trail="$(tr -d ' \t\r' <<< "$trail" | grep '^CIIP:D26TRAIL:')" &&
        [[ "$trail" =~ ^CIIP:D26TRAIL:(9|10|11)\.[0-9.]+\|(NONE|FALSE):END$ ]]; then
         result="VULNERABLE" status="취약"
-        evidence="Oracle ${BASH_REMATCH[1]} 버전, audit_trail=${BASH_REMATCH[2]}"
+        evidence="- Oracle 주 버전: ${BASH_REMATCH[1]}"$'\n'"- audit_trail: ${BASH_REMATCH[2]}"
         summary="audit_trail 설정으로 데이터베이스 감사 기록 저장이 꺼져 있습니다."
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only Oracle unified audit rule settings" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

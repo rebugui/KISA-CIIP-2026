@@ -22,18 +22,25 @@ inspect_listener_policy() (
         [[ -f "$input" && ! -L "$input" && -r "$input" ]] || { echo "MANUAL 0"; return; }
         dest="$scratch/input-${#copies[@]}"
         # Never follow a copied symlink. Cap the temporary file even if the source grows.
-        command_ran "설정 사본 읽기: $input"
-        bytes=$(stat -c %s -- "$input" 2>/dev/null || stat -f %z "$input" 2>/dev/null) || return 1
+        dbms_submission "$input"
+        bytes=$(command_exec stat -c %s -- "$input" 2>/dev/null ||
+                command_exec stat -f %z "$input" 2>/dev/null) || return 1
         [[ "$bytes" =~ ^[0-9]+$ ]] || return 1
         if (( bytes > 8388608 )); then echo "MANUAL 0"; return; fi
-        (ulimit -f 16384; cp -P -- "$input" "$dest") 2>/dev/null || { echo "MANUAL 0"; return; }
+        (ulimit -f 16384; command_exec cp -P -- "$input" "$dest") 2>/dev/null || { echo "MANUAL 0"; return; }
         [[ -f "$dest" && ! -L "$dest" ]] || { echo "MANUAL 0"; return; }
         bytes=$(wc -c < "$dest") || return 1
         if (( bytes > 8388608 )); then echo "MANUAL 0"; return; fi
         LC_ALL=C iconv -f UTF-8 -t UTF-8 < "$dest" 2>/dev/null | wc -c >/dev/null || { echo "MANUAL 0"; return; }
+        if (( ${#copies[@]} == 0 )); then
+            command_exec LC_ALL=C grep -Ei $'^(\357\273\277)?[[:space:]]*(ACCESS_LIST|NET_CONN_IP_STACK|LSNR_INVITED_IP|LSNR_DENIED_IP|INCLUDE)' \
+                -- "$dest" >/dev/null 2>&1 || :
+        else
+            command_read "$dest"
+        fi
         copies+=("$dest")
     done
-    CIIP_SCOPE="$scope" LC_ALL=C awk '
+    command_exec CIIP_SCOPE="$scope" LC_ALL=C awk '
         BEGIN { scope = ENVIRON["CIIP_SCOPE"]; order = ENVIRON["CIIP_ALTIBASE_ACCESS_RULE_ORDER"] }
         function trim(s) {
             sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s)
@@ -217,18 +224,21 @@ inspect_listener_policy() (
 # Inspect a selected, approved copy of the active DB listener configuration.
 
 diagnose_dbms_access_policy() {
-    local result="MANUAL" status="수동진단" count evidence="" scan permit4 permit6
+    local result="MANUAL" status="수동진단" count evidence="- 설정 사본: 미지정" scan permit4 permit6
     local summary="실행 중인 리스너의 설정 사본과 주소 체계(ipv4, ipv6, both)를 확인하고 기관 승인 주소 목록과 대조하세요."
     if (( $# > 0 )); then
-        if [[ -L "$1" ]]; then evidence="입력 경로가 심볼릭 링크입니다."
-        elif [[ ! -f "$1" || ! -r "$1" ]]; then evidence="지정한 설정 사본을 읽을 수 없습니다."
-        elif [[ "${CIIP_D10_ACTIVE_CONFIG:-0}" != 1 ]]; then evidence="설정 사본을 확인했습니다. 실행 인스턴스 적용 여부는 미확인입니다."
+        if [[ -L "$1" ]]; then evidence="- 입력 경로: 심볼릭 링크"
+        elif [[ ! -f "$1" || ! -r "$1" ]]; then evidence="- 설정 사본: 읽기 불가"
+        elif [[ "${CIIP_D10_ACTIVE_CONFIG:-0}" != 1 ]]; then
+            evidence=$'- 설정 사본: 확인\n- 실행 인스턴스 적용 여부: 미확인'
+        else
+            evidence="- 설정 판독: 확인 불가"
         fi
     fi
     if [[ $# -ge 1 && $# -le 2 && "${CIIP_D10_ACTIVE_CONFIG:-0}" == 1 ]] &&
         scan="$(inspect_listener_policy "${CIIP_D10_ADDRESS_FAMILY:-}" "$@" 2>/dev/null)"; then
         read -r result count permit4 permit6 <<< "$scan"
-        evidence="확인한 IP 규칙 ${count}개"
+        evidence="- 확인한 IP 규칙: ${count}개"
         case "$result" in
             GOOD)
                 status="양호"
@@ -239,15 +249,17 @@ diagnose_dbms_access_policy() {
                 summary="제공된 설정에서 지정 주소로만 접속을 제한하는 규칙이 적용되지 않았거나 허용 범위가 지정한 기관 기준보다 넓습니다."
                 ;;
             MANUAL)
+                evidence+=$'\n- 설정 판독: 확인 불가 (구문 또는 적용 범위 확인 필요)'
                 summary="적용된 리스너의 주소 체계, 규칙 순서와 외부 허용 목록을 확인한 뒤 기관 승인 주소와 대조하세요. 자동 판정하려면 CIIP_ALTIBASE_D10_MIN_PREFIX_IPV4(1~32), CIIP_ALTIBASE_D10_MIN_PREFIX_IPV6(1~128) 중 점검 주소 체계에 필요한 값을 지정하세요."
                 ;;
         esac
+        evidence+=$'\n- 확인 범위: 접근 정책 키만 원문으로 표시. 나머지 설정 줄은 비밀번호가 있을 수 있어 표시하지 않음'
         if [[ -n "${permit4:-}" ]]; then
             summary+=" 유효 허용 규칙의 프리픽스 길이: IPv4 ${permit4}, IPv6 ${permit6}. 적용 기준(최소 프리픽스): IPv4 ${CIIP_ALTIBASE_D10_MIN_PREFIX_IPV4:-미지정}, IPv6 ${CIIP_ALTIBASE_D10_MIN_PREFIX_IPV6:-미지정}."
         fi
     fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only database access policy inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

@@ -27,7 +27,7 @@ source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 diagnose_dbms_public_grants() {
     local snapshot="$1" allow_admin_count="${2:-1}" counts admin total
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- PUBLIC 권한: 집계 확인 불가"
     local summary="대상 DB의 전체 카탈로그에서 D18_check.sh --print-sql 출력 SQL을 읽기 전용으로 실행하고 증적을 지정하세요."
 
     if [[ -f "$snapshot" && -r "$snapshot" ]]; then
@@ -49,7 +49,7 @@ diagnose_dbms_public_grants() {
             }
         ' < "$snapshot")"; then
             read -r admin total <<< "$counts"
-            evidence="PUBLIC 보호 대상 역할 ${admin}건, 전체 점검 대상 권한 ${total}건"
+            printf -v evidence -- '- PUBLIC 보호 대상 역할: %s건\n- 전체 점검 대상 권한: %s건' "$admin" "$total"
             if (( admin )); then
                 result="VULNERABLE"
                 status="취약"
@@ -66,7 +66,7 @@ diagnose_dbms_public_grants() {
         fi
     fi
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only PUBLIC grant inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

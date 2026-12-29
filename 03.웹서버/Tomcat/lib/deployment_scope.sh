@@ -5,8 +5,7 @@ tomcat_standard_context() {
     local file="$1" status=0
     [[ -f "$file" && -r "$file" && ! -L "$file" ]] || return 1
     # A reference even inside a comment leaves this static inventory conservative.
-    ! type command_ran >/dev/null 2>&1 || command_ran "grep -Eiq (정적 배포 범위를 벗어나는 선언) $file"
-    LC_ALL=C grep -Eiq 'altDDName|docBase|legacyAppBase|PreResources|JarResources|PostResources|VirtualWebappLoader|externalRepositories|<!DOCTYPE|<!ENTITY' "$file" || status=$?
+    command_value LC_ALL=C grep -Eiq 'altDDName|docBase|legacyAppBase|PreResources|JarResources|PostResources|VirtualWebappLoader|externalRepositories|<!DOCTYPE|<!ENTITY' "$file" || status=$?
     [[ "$status" == 1 ]]
 }
 
@@ -15,7 +14,7 @@ tomcat_scope_matches() (
     local directory entry file deployed path actual managed=0 unseen=0
     shift
     [[ "$base" == /* && "$base" != / && $# -gt 0 ]] || return 1
-    base=$(cd -P -- "$base" && pwd) || return 1
+    base=$(tomcat_physical_directory "$base") || return 1
     local -a expected=()
     shopt -s nullglob dotglob
     case "$mode" in
@@ -38,12 +37,13 @@ tomcat_scope_matches() (
         app=${app:-webapps}
         [[ "$app" != /* && "$app" != *'$'* && "$app" != *[[:cntrl:]]* ]] || return 1
         deployed="$base/$app"
-        [[ "$(cd -P -- "$deployed" && pwd)" == "$deployed" && -r "$deployed" && -x "$deployed" ]] || return 1
+        [[ "$(tomcat_physical_directory "$deployed")" == "$deployed" && -r "$deployed" && -x "$deployed" ]] || return 1
         directory="$base/conf/$engine/$host"
         # An unsearchable parent hides Context files from the -e test below.
         if [[ -d "$base/conf/$engine" && ! -x "$base/conf/$engine" ]]; then unseen=1; fi
         if [[ -e "$directory" || -L "$directory" ]]; then
-            [[ "$(cd -P -- "$directory" && pwd)" == "$directory" && -r "$directory" && -x "$directory" ]] || return 1
+            [[ "$(tomcat_physical_directory "$directory")" == "$directory" && -r "$directory" && -x "$directory" ]] || return 1
+            tomcat_record_entries "$directory"
             for entry in "$directory"/*.xml; do
                 # An external context may deploy an app outside the observed appBase.
                 return 1
@@ -53,6 +53,7 @@ tomcat_scope_matches() (
             fi
             if [[ -e "$directory/$mode.xml.default" ]]; then expected+=("$directory/$mode.xml.default"); fi
         fi
+        tomcat_record_entries "$deployed"
         for entry in "$deployed"/*; do
             [[ -d "$entry" && ! -L "$entry" && -r "$entry" && -x "$entry" ]] || return 1
             for directory in "$entry/META-INF" "$entry/WEB-INF" "$entry/WEB-INF/lib" "$entry/WEB-INF/classes"; do
@@ -78,7 +79,7 @@ tomcat_scope_matches() (
     (( managed )) || return 1
     for file in "$@" "${expected[@]}"; do
         [[ "$file" == /* && -f "$file" && -r "$file" && ! -L "$file" && "$file" != *[[:cntrl:]]* &&
-            "$(cd -P -- "${file%/*}" && pwd)" == "${file%/*}" ]] || return 1
+            "$(tomcat_physical_directory "${file%/*}")" == "${file%/*}" ]] || return 1
     done
     cmp -s <(printf '%s\n' "$@" | LC_ALL=C sort -u) <(printf '%s\n' "${expected[@]}" | LC_ALL=C sort -u) || return 1
     # 2: the supplied files match, but the Context directory could not be seen.

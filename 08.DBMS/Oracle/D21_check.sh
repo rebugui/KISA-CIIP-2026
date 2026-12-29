@@ -95,6 +95,8 @@ diagnose() (
             diagnose_dbms_account_inventory "$snapshot" "$approval" "" 1
             return
         fi
+    else
+        command_none "재부여 권한 조회용 임시 파일 생성 실패"
     fi
     diagnose_dbms_account_inventory "" "$approval" ""
 )

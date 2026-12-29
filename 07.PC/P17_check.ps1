@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-17"
@@ -34,17 +35,17 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check autorun settings for removable media
-$commandExecuted = 'Get-ItemProperty HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer NoDriveTypeAutoRun'
+$commandExecuted = '실행 없음: 자동 실행 정책 조회 전 중단'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $allDrivesDisabled = $false
 try {
-    $policy = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -Name NoDriveTypeAutoRun -ErrorAction Stop
+    $policy = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -Name NoDriveTypeAutoRun -ErrorAction Stop }
     $mask = $policy.NoDriveTypeAutoRun
     $allDrivesDisabled = ($mask -is [int] -or $mask -is [uint32]) -and $mask -eq 255
-    $commandOutput = "NoDriveTypeAutoRun: $mask"
+    $commandOutput = "- NoDriveTypeAutoRun: $(if ($null -ne $mask) { $mask } else { '확인 불가' })"
 } catch {
-    $commandOutput = "NoDriveTypeAutoRun 조회 실패: $_"
+    $commandOutput = '- NoDriveTypeAutoRun: 확인 불가 (조회 실패)'
 }
 
 $summary = if ($allDrivesDisabled) {
@@ -54,7 +55,7 @@ $summary = if ($allDrivesDisabled) {
 }
 $review = $env:CIIP_PC_MEDIA_PROCEDURE_REVIEW
 if ($review -in 'ABSENT','IMPLEMENTED') {
-    $commandOutput += "`n담당자 진술(CIIP_PC_MEDIA_PROCEDURE_REVIEW): $review (절차·이행 증적 대조 필요)"
+    $commandOutput += "`n- 이동식 미디어 관리 절차(담당자 진술): $(if ($review -eq 'IMPLEMENTED') { '이행' } else { '미수립' })"
 }
 
 

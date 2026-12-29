@@ -24,6 +24,7 @@ $CATEGORY = "3.패치관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -37,18 +38,24 @@ Write-Host ""
 # 공급사가 점검 시점에 배포한 엔진과 보안 인텔리전스 버전을 입력한다.
 $expectedEngine = $env:CIIP_DEFENDER_EXPECTED_ENGINE_VERSION
 $expectedSignature = $env:CIIP_DEFENDER_EXPECTED_SIGNATURE_VERSION
-$commandExecuted = 'Get-MpComputerStatus'
+$commandExecuted = '실행 없음: 백신 상태 조회 전 중단'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '사용 중인 백신의 공급사 배포 버전 또는 망 격리 환경의 업데이트 절차를 확인하십시오.'
 try {
-    $av = Get-MpComputerStatus -ErrorAction Stop
+    $av = Invoke-CiipCommand { Get-MpComputerStatus -ErrorAction Stop } `
+        -Fields AMRunningMode,AntivirusEnabled,AMEngineVersion,AntivirusSignatureVersion
     $engine = [string]$av.AMEngineVersion
     $signature = [string]$av.AntivirusSignatureVersion
-    $out = "Defender mode=$($av.AMRunningMode), enabled=$($av.AntivirusEnabled), engine=$engine, signature=$signature"
+    $out = @(
+        "- Defender 실행 모드: $(if ($av.AMRunningMode) { $av.AMRunningMode } else { '확인 불가' })"
+        "- 백신 사용 여부: $(if ($null -eq $av.AntivirusEnabled) { '확인 불가' } elseif ($av.AntivirusEnabled) { '사용' } else { '사용 안 함' })"
+        "- 엔진 버전: $(if ($engine) { $engine } else { '확인 불가' })"
+        "- 보안 인텔리전스 버전: $(if ($signature) { $signature } else { '확인 불가' })"
+    ) -join "`n"
     $versionPattern = '^\d+\.\d+\.\d+\.\d+$'
     if ($expectedEngine -match $versionPattern -and $expectedSignature -match $versionPattern) {
-        $out += ", expected engine=$expectedEngine, expected signature=$expectedSignature"
+        $out += "`n- 공급사 엔진 기준: $expectedEngine`n- 공급사 보안 인텔리전스 기준: $expectedSignature"
         if ($av.AntivirusEnabled -eq $true -and $av.AMRunningMode -eq 'Normal' -and
             $engine -eq $expectedEngine -and $signature -eq $expectedSignature -and
             $engine -ne '0.0.0.0' -and $signature -ne '0.0.0.0') {
@@ -58,13 +65,12 @@ try {
         }
     }
 } catch {
-    $out = "Defender 상태 확인 불가: $($_.Exception.Message)"
-    $commandExecuted += '; Get-CimInstance -Namespace ''root/SecurityCenter2'' -ClassName AntiVirusProduct'
+    $out = '- Defender 상태: 확인 불가'
     try {
-        $products = @(Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop)
-        $out += "; 등록 제품: " + (($products | ForEach-Object { $_.displayName }) -join ', ')
+        $products = @(Invoke-CiipCommand { Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop } -Fields displayName)
+        $out += "`n- 등록 제품: $(if (!$products.Count) { '없음' } elseif ($products.displayName) { $products.displayName -join ', ' } else { '확인 불가' })"
     } catch {
-        $out += '; 등록 제품 목록 확인 불가'
+        $out += "`n- 등록 제품 목록: 확인 불가"
     }
 }
 

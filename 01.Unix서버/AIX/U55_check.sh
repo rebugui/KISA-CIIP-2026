@@ -28,12 +28,11 @@ audit_unix_ftp_accounts() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실제 FTP 서비스 계정과 로컬 또는 디렉터리 서비스의 로그인 셸을 확인하세요."
-    command_executed="로컬 계정 목록과 vsftpd·ProFTPD의 서비스 계정 매핑 조회"
-    command_result="로컬 계정 목록 조회 불가"
+    command_result="- 로컬 계정 목록: 조회 불가"
 
     for file in "$etc/vsftpd.conf" "$etc/vsftpd/vsftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             /^[[:space:]]*(ftp_username|guest_username|anonymous_enable|guest_enable)[[:space:]]*=/ {
                 key=$0
                 sub(/=.*/, "", key)
@@ -62,7 +61,7 @@ audit_unix_ftp_accounts() {
 
     for file in "$etc/proftpd.conf" "$etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             tolower($1) == "include" { print "?" }
             $1 ~ /^<\// {
                 if (!depth) { print "?"; next }
@@ -103,7 +102,7 @@ audit_unix_ftp_accounts() {
         fi
     done
 
-    if [[ -f "$etc/passwd" ]] && result=$(command_ran "awk $etc/passwd"; LC_ALL=C awk -F: -v configured="$configured" '
+    if [[ -f "$etc/passwd" ]] && result=$(command_exec LC_ALL=C awk -F: -v configured="$configured" '
         BEGIN {
             candidates["ftp"]=0
             candidates["anonymous"]=0
@@ -130,7 +129,7 @@ audit_unix_ftp_accounts() {
         }
     ' "$etc/passwd" 2>/dev/null); then
         read -r checked violations uncertain <<< "$result"
-        command_result="확인한 로컬 FTP 계정 ${checked}개, 제한 셸 미설정 ${violations}개, 추가 확인 ${uncertain}건"
+        printf -v command_result -- '- 확인한 로컬 FTP 계정: %s개\n- 제한 셸 미설정: %s개\n- 추가 확인: %s건' "$checked" "$violations" "$uncertain"
         if (( violations > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -164,7 +163,7 @@ GUIDELINE_REMEDIATION="FTP 서비스를 사용하지 않는 경우 서비스 중
 diagnose() {
 
 
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result command_executed=""
     audit_unix_ftp_accounts /etc
     local service_state="" service_evidence="" service_query=""
     read_unix_service_state AIX ftp /etc
@@ -178,7 +177,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

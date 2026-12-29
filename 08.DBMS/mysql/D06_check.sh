@@ -26,6 +26,7 @@ diagnose_dbms_account_sharing() {
     local summary="동일한 DB의 전체 계정 조회 및 실제 사용 구분 증적을 지정하세요."
 
     if [[ -f "$catalog" && -r "$catalog" && -f "$usage" && -r "$usage" ]]; then
+        dbms_submission "$usage"
         if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -F '\t' -v bom=$'\xef\xbb\xbf' '
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
@@ -73,7 +74,7 @@ diagnose_dbms_account_sharing() {
             }
         ' /dev/fd/3 /dev/fd/4 3< "$catalog" 4< "$usage")"; then
             read -r total reviewed shared <<< "$counts"
-            evidence="전체 계정 ${total}개, 사용 확인 ${reviewed}개, 공유 계정 ${shared}개"
+            evidence="- 전체 계정: ${total}개"$'\n'"- 사용 확인: ${reviewed}개"$'\n'"- 공유 계정: ${shared}개"
             if (( shared )); then
                 result="VULNERABLE"
                 status="취약"
@@ -92,23 +93,24 @@ diagnose_dbms_account_sharing() {
 
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         if [[ -z "$usage" ]]; then
-            evidence="사용 유형 파일 경로 미지정."
+            evidence="- 사용 유형 파일: 경로 미지정"
         elif [[ ! -f "$usage" || ! -r "$usage" ]]; then
-            evidence="사용 유형 파일 읽기 실패."
+            evidence="- 사용 유형 파일: 읽기 실패"
         elif ! command -v mysql >/dev/null 2>&1; then
-            evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 카탈로그를 조회하지 못했습니다."
+            evidence="- 카탈로그 조회: 확인 불가 (mysql 클라이언트를 PATH에서 찾을 수 없음)"
         elif [[ ! -r "$catalog" || ! -f "$catalog" ]]; then
-            evidence="카탈로그 조회 결과 파일을 확보하지 못했습니다."
+            evidence="- 카탈로그 조회 결과 파일: 미확보"
         else
-            evidence="조회된 카탈로그 행과 사용 유형 파일의 형식·건수 대조를 완료하지 못했습니다."
+            evidence="- 카탈로그 행과 사용 유형 파일: 형식·건수 대조 미완료"
         fi
     fi
 
     if [[ "${mysql_submitted_catalog:-}" == 1 ]]; then
-        evidence+="${evidence:+$'\n'}DBA 제출 계정 목록의 접속 대상, 서버 UUID, 전체 행 수를 확인했습니다."
+        evidence+="${evidence:+$'\n'}- DBA 제출 계정 목록: 접속 대상·서버 UUID·전체 행 수 확인"
     fi
+    if ! command -v mysql >/dev/null 2>&1; then evidence+=$'\n- mysql: 명령 없음'; fi
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "catalog and account usage evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

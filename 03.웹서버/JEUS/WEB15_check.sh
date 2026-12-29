@@ -28,10 +28,12 @@ GUIDELINE_REMEDIATION="불필요한 스크립트 매핑 존재 여부 점검 및
 result="MANUAL"
 status="수동진단"
 summary="실행 중인 애플리케이션의 서술자와 승인 매핑 목록을 확인하세요."
-evidence=""
+evidence="- 서블릿 매핑: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(jeus_mappings "${CIIP_JEUS_APPROVED_SERVLET_MAPPINGS:-}" "$@" 2>/dev/null)"; then
     read -r result checked total excess incomplete <<< "$scan"
-    evidence="서술자 ${checked}개, 매핑 ${total}개, 미승인 매핑 ${excess}개, 확인 불가 ${incomplete}개"
+    printf -v evidence -- '- 서술자: %s개\n- 매핑: %s개\n- 미승인 매핑: %s개\n- 확인 불가: %s개' \
+        "$checked" "$total" "$excess" "$incomplete"
     case "$result" in
         GOOD)
             if [[ "${CIIP_JEUS_MAPPING_SCOPE:-}" == complete ]]; then
@@ -46,10 +48,11 @@ if scan="$(jeus_mappings "${CIIP_JEUS_APPROVED_SERVLET_MAPPINGS:-}" "$@" 2>/dev/
     esac
 fi
 if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
-    evidence+=" 읽을 수 있는 입력 파일 $(web_readable_input_count "$@")개."
+    evidence+=$'\n- xsltproc: 명령 없음\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
+    command_none "xsltproc 명령 없음"
     summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

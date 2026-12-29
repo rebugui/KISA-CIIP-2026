@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -27,34 +28,42 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$commandExecuted = '실행 없음: IIS 조회 전 중단'
+$commandExecuted = ''
+$commandOutput = ''
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'IIS 프록시 구성과 대상 사이트의 전달 규칙 및 업무상 필요 여부를 확인하세요.'
 try {
-    Import-Module WebAdministration -ErrorAction Stop
-    $commandExecuted = 'Get-WebGlobalModule'
-    $modules = @(Get-WebGlobalModule -ErrorAction Stop)
+    try {
+        $loaded = Import-Module WebAdministration -ErrorAction Stop
+        Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $loaded
+    } catch {
+        Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $null -Errors $_
+        throw
+    }
+    $modules = @(Invoke-CiipCommand { Get-WebGlobalModule -ErrorAction Stop } -Fields Name,Image)
     $names = @($modules | ForEach-Object { [string]$_.Name })
     $arr = @($modules | Where-Object {
         $_.Name -match '^ApplicationRequestRouting(?:_x(?:64|86))?$' -or
         ($_.Image -split '[\\/]')[-1] -eq 'requestRouter.dll'
     })
-    $commandOutput = "전역 모듈 $($modules.Count)개, ARR 모듈 $($arr.Count)개"
+    $commandOutput = "- 전역 모듈: $($modules.Count)개`n- ARR 모듈: $($arr.Count)개"
     $disabled = $false
     if ($arr.Count) {
-        $commandExecuted += '; Get-WebConfigurationProperty -PSPath ''MACHINE/WEBROOT/APPHOST'' -Filter ''system.webServer/proxy'' -Name enabled'
-        $property = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/proxy' -Name enabled -ErrorAction Stop
-        $commandOutput += "`nARR proxy enabled=$($property.Value)"
+        $property = Invoke-CiipCommand { Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/proxy' -Name enabled -ErrorAction Stop } -Fields Value
+        $commandOutput += "`n- ARR proxy enabled: $(if ($null -eq $property.Value) {'확인 불가'} else {$property.Value})"
         $disabled = $property.Value -is [bool] -and !$property.Value
         if ($property.Value -is [bool] -and $property.Value) {
-            $commandExecuted += '; Get-Website'
-            foreach ($site in @(Get-Website -ErrorAction Stop)) {
-                $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location '$($site.Name)' -Filter 'system.webServer/rewrite/rules'"
-                $rules = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $site.Name -Filter 'system.webServer/rewrite/rules' -ErrorAction Stop
+            $commandOutput += "`n- 전달 대상 주소: 접속 정보가 있을 수 있어 표시하지 않음"
+            foreach ($site in @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name)) {
+                $rules = Invoke-CiipCommand { Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $site.Name -Filter 'system.webServer/rewrite/rules' -ErrorAction Stop } `
+                    -Display "Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $(ConvertTo-CiipArgument $site.Name) -Filter 'system.webServer/rewrite/rules' -ErrorAction Stop" `
+                    -Fields Collection -Nested @{Collection=@{name=$null; action=@{type=$null}}}
                 foreach ($rule in $rules.Collection) {
-                    if ($rule.action.type -eq 'Rewrite' -and $rule.action.url -match '^https?://') {
-                        $commandOutput += "`n사이트=$($site.Name) 전달 규칙=$($rule.name)"
+                    if ($rule.action.type -eq 'Rewrite') {
+                        $httpTarget = [bool]($rule.action.url -match '^https?://')
+                        Add-CiipCommandResult -Display '[bool]($rule.action.url -match ''^https?://'')' -Value $httpTarget
+                        if ($httpTarget) { $commandOutput += "`n- [$($site.Name)] 전달 규칙: $($rule.name)" }
                     }
                 }
             }
@@ -65,7 +74,10 @@ try {
         $status = '양호'
         $summary = 'IIS ARR 프록시 모듈이 미설치 상태이거나 서버 프록시 기능이 비활성입니다.'
     }
-} catch { $commandOutput += "`nIIS 프록시 조회 실패: $($_.Exception.Message)" }
+} catch {
+    if ($commandOutput) { $commandOutput += "`n" }
+    $commandOutput += "- IIS 프록시: 조회 실패 ($($_.Exception.GetType().Name))"
+}
 
 # 가이드라인 변수
 $purpose = '불필요한 Proxy 설정을 제한하여 자원 낭비 예방 및 관리의 복잡성을 감소시키며, 중간자 공격 등의 해킹 공격으로부터 시스템 관련 정보가 노출되거나 악용되는 것을 방지하기 위함'

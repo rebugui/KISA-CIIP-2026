@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-02'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 function Get-MssqlActiveLoginNames {
@@ -70,13 +71,13 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "대상 SQL Server 엔진과 전체 활성 계정 승인 목록을 확인하세요."
 $command_result = ""
-$commandExecuted = "read-only SQL Server login inventory and approval review"
+$commandExecuted = ''
 
 try {
     $accounts = $null
     if (!($env:CIIP_MSSQL_APPROVED_LOGINS -or $env:CIIP_MSSQL_APPROVED_ACCOUNTS)) {
         $accounts = Get-MssqlActiveLoginNames
-        $command_result = "확인한 활성 계정 $($accounts.Count)개. 기관 자료 APPROVED_LOGINS 필요"
+        $command_result = "- 전체 활성 계정: $($accounts.Count)개`n- 승인 목록: 확인 불가"
     }
     $policy = Get-CiipMssqlPolicy $ITEM_ID 'APPROVED_LOGINS'
     if ($null -ne $policy) {
@@ -92,7 +93,7 @@ try {
         $folded = [System.Collections.Generic.HashSet[string]]::new($approved, [StringComparer]::OrdinalIgnoreCase)
         $unapproved = @($accounts | Where-Object { -not $folded.Contains($_) }).Count
         $casing = @($accounts | Where-Object { -not $approved.Contains($_) -and $folded.Contains($_) }).Count
-        $command_result = "전체 활성 계정 $($accounts.Count)개, 미승인 계정 ${unapproved}개"
+        $command_result = "- 전체 활성 계정: $($accounts.Count)개`n- 미승인 계정: ${unapproved}개"
         if ($unapproved -gt 0) {
             $diagnosis_result = "VULNERABLE"
             $status = "취약"

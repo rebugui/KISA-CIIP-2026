@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -30,20 +31,27 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
 function Get-IisBindingEvidence($Binding) {
     $endpoint = $Binding.EndPoint
+    Add-CiipCommandResult -Display '$Binding.EndPoint' -Value ([string]$endpoint)
     if (-not $endpoint -or $endpoint.Port -lt 1) { return 'UNKNOWN' }
     $address = $endpoint.Address
     if ($address.Equals([ipaddress]::Any)) { $address = [ipaddress]::Loopback }
     elseif ($address.Equals([ipaddress]::IPv6Any)) { $address = [ipaddress]::IPv6Loopback }
     elseif (-not [ipaddress]::IsLoopback($address)) {
         $isLocal = $false
+        $addresses = [Collections.Generic.List[string]]::new()
         foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
             foreach ($ip in $nic.GetIPProperties().UnicastAddresses) {
+                $addresses.Add([string]$ip.Address)
                 if ($ip.Address.Equals($address)) { $isLocal = $true }
             }
         }
+        if (!$addresses.Count) { $addresses.Add('조회 0건') }
+        Add-CiipCommandResult -Display 'foreach ($nic in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) { $nic.GetIPProperties().UnicastAddresses.Address }' `
+            -Value (@('(표시 속성: Address)') + $addresses.ToArray())
         if (-not $isLocal) { return 'UNKNOWN' }
     }
     $serverName = [string]$Binding.Host
+    Add-CiipCommandResult -Display '$Binding.Host' -Value $serverName
     if (-not $serverName) { $serverName = $address.ToString() }
     if ([Uri]::CheckHostName($serverName) -eq 'Unknown') { return 'UNKNOWN' }
     if ($Binding.Protocol -eq 'http') {
@@ -56,25 +64,44 @@ function Get-IisBindingEvidence($Binding) {
         $request.Host = [UriBuilder]::new('http',$serverName,$endpoint.Port).Uri.Authority
         $response = $null
         try {
-            $script:iisProbes += ,"HTTP HEAD $uri (Host: $($request.Host))"
+            $display = "`$request.GetResponse() (HTTP HEAD $uri, Host: $($request.Host))"
             $response = $request.GetResponse()
+            Add-CiipCommandResult -Display $display -Value @('(표시 속성: StatusCode)', "StatusCode: $([int]$response.StatusCode)")
             if ([int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 300) { return 'PLAINTEXT' }
+        } catch {
+            $cause = $_.Exception.GetBaseException()
+            $failure = if ($cause -is [Net.WebException] -and $cause.Status -eq 'Timeout') { 'TimeoutException' } else { $cause.GetType().Name }
+            Add-CiipCommandResult -Display $display -Value "(오류: $failure)"
+            throw
         } finally { if ($response) { $response.Close() } }
         return 'UNKNOWN'
     }
 
     # Centralized certificate store bindings may not expose a local certificate hash.
-    if ($Binding.Protocol -ne 'https' -or (([int]$Binding.SslFlags -band 2) -ne 0)) { return 'UNKNOWN' }
+    if ($Binding.Protocol -ne 'https') { return 'UNKNOWN' }
+    $flags = $Binding.SslFlags
+    Add-CiipCommandResult -Display '$Binding.SslFlags' -Value $flags
+    if (([int]$flags -band 2) -ne 0) { return 'UNKNOWN' }
     $hash = $Binding.CertificateHash
+    Add-CiipCommandResult -Display '$Binding.CertificateHash' -Value $hash
     $storeName = [string]$Binding.CertificateStoreName
+    Add-CiipCommandResult -Display '$Binding.CertificateStoreName' -Value $storeName
     if (-not $hash -or -not $storeName) { return 'UNKNOWN' }
     $pin = [BitConverter]::ToString($hash).Replace('-','')
     $store = [Security.Cryptography.X509Certificates.X509Store]::new($storeName,'LocalMachine')
     try {
-        $script:iisProbes += ,"X509Store LocalMachine\$storeName Find(FindByThumbprint, $pin)"
+        $display = "[Security.Cryptography.X509Certificates.X509Store]::new($(ConvertTo-CiipArgument $storeName),'LocalMachine').Open('ReadOnly, OpenExistingOnly')"
         $store.Open([Security.Cryptography.X509Certificates.OpenFlags]'ReadOnly, OpenExistingOnly')
+        Add-CiipCommandResult -Display $display -Value '(출력 없음)'
+        $display = "`$store.Certificates.Find('FindByThumbprint',$(ConvertTo-CiipArgument $pin),`$false)"
         $certs = $store.Certificates.Find('FindByThumbprint',$pin,$false)
+        if ($certs.Count) {
+            Add-CiipCommandResult -Display $display -Value $certs -Fields Thumbprint,HasPrivateKey
+        } else { Add-CiipCommandResult -Display $display -Value '조회 0건' }
         if ($certs.Count -ne 1 -or -not $certs[0].HasPrivateKey) { return 'UNKNOWN' }
+    } catch {
+        Add-CiipCommandResult -Display $display -Value $null -Errors $_
+        throw
     } finally { $store.Close() }
 
     Get-IisTlsPeerEvidence $address $endpoint.Port $serverName $pin
@@ -84,27 +111,48 @@ function Get-IisTlsPeerEvidence([ipaddress]$Address,[int]$Port,[string]$ServerNa
     $client = [Net.Sockets.TcpClient]::new($Address.AddressFamily)
     $ssl = $null
     $connect = $null
-    $peer = @{Errors=-1}
+    $peer = @{Errors=-1; Fingerprint=$null}
     # Bind the verifier to this socket and only accept the certificate selected by IIS.
     $verify = {
         param($sender,$certificate,$chain,$policyErrors)
         $peer.Errors = [int]$policyErrors
-        return ($null -ne $certificate -and $certificate.GetCertHashString() -eq $Pin)
+        if ($null -ne $certificate) { $peer.Fingerprint = $certificate.GetCertHashString() }
+        return ($null -ne $certificate -and $peer.Fingerprint -eq $Pin)
     }.GetNewClosure()
     try {
-        $script:iisProbes += ,"TLS handshake ${Address}:$Port SNI=$ServerName"
+        $display = "`$client.BeginConnect($(ConvertTo-CiipArgument $Address.ToString()),$Port,`$null,`$null)"
         $connect = $client.BeginConnect($Address,$Port,$null,$null)
-        if (-not $connect.AsyncWaitHandle.WaitOne(4000)) { return 'UNKNOWN' }
+        if (-not $connect.AsyncWaitHandle.WaitOne(4000)) {
+            Add-CiipCommandResult -Display $display -Value '(오류: TimeoutException)'
+            return 'UNKNOWN'
+        }
         $client.EndConnect($connect)
+        Add-CiipCommandResult -Display $display -Value '연결 성공'
+        $display = "`$ssl.AuthenticateAsClient($(ConvertTo-CiipArgument $ServerName),`$null,[Security.Authentication.SslProtocols]::None,`$false) (TLS ${Address}:$Port SNI=$ServerName)"
         $client.ReceiveTimeout = 5000
         $client.SendTimeout = 5000
         $ssl = [Net.Security.SslStream]::new($client.GetStream(),$false,$verify)
         $ssl.AuthenticateAsClient($ServerName,$null,[Security.Authentication.SslProtocols]::None,$false)
+        Add-CiipCommandResult -Display $display -Value @(
+            '(표시 속성: IsAuthenticated, IsEncrypted, PolicyErrors, Thumbprint)'
+            "IsAuthenticated: $($ssl.IsAuthenticated)"
+            "IsEncrypted: $($ssl.IsEncrypted)"
+            "PolicyErrors: $($peer.Errors)"
+            "Thumbprint: $($peer.Fingerprint)"
+        )
         if ($ssl.IsAuthenticated -and $ssl.IsEncrypted -and $peer.Errors -ge 0 -and
             $ssl.RemoteCertificate.GetCertHashString() -eq $Pin) {
             if ($peer.Errors -eq 0) { return 'VERIFIED' }
             return 'TLS_CERT_REVIEW'
         }
+    } catch {
+        $cause = $_.Exception.GetBaseException()
+        $failure = if ($cause -is [Net.Sockets.SocketException] -and $cause.SocketErrorCode -eq 'TimedOut') { 'TimeoutException' } else { $cause.GetType().Name }
+        $details = @("(오류: $failure)")
+        if ($peer.Errors -ge 0) { $details += "PolicyErrors: $($peer.Errors)" }
+        if ($peer.Fingerprint) { $details += "Thumbprint: $($peer.Fingerprint)" }
+        Add-CiipCommandResult -Display $display -Value $details
+        throw
     } finally {
         if ($ssl) { $ssl.Dispose() }
         $client.Close()
@@ -122,7 +170,9 @@ function Measure-IisTransport($Sites,[string]$SiteName) {
                 if (-not $name) { throw '사이트 이름 조회 실패' }
                 if ($SiteName -and $name -ne $SiteName) { continue }
                 $result.Sites++
-                if ([string]$site.State -ne 'Started') { throw '사이트 실행 상태 확인 필요' }
+                $siteState = [string]$site.State
+                Add-CiipCommandResult -Display '$site.State' -Value $siteState
+                if ($siteState -ne 'Started') { throw '사이트 실행 상태 확인 필요' }
                 $tls = @()
                 $http = @()
                 $complete = $true
@@ -163,16 +213,22 @@ function Measure-IisTransport($Sites,[string]$SiteName) {
 $script:CiipReportTarget = if ($SiteName) { 'iis:site:' + $SiteName.ToLowerInvariant() } else { 'iis:server' }
 $manager = $null
 try {
-    Add-Type -Path (Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll') -ErrorAction Stop
-    $script:iisProbes = @()
-    $script:iisProbes += ,'(New-Object Microsoft.Web.Administration.ServerManager).Sites (Bindings)'
-    $manager = New-Object Microsoft.Web.Administration.ServerManager
-    $check = Measure-IisTransport $manager.Sites $SiteName
+    $assembly = Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll'
+    Invoke-CiipCommand { Add-Type -Path $assembly -ErrorAction Stop } -Display "Add-Type -Path $(ConvertTo-CiipArgument $assembly) -ErrorAction Stop"
+    try {
+        $manager = New-Object Microsoft.Web.Administration.ServerManager
+    } catch {
+        Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Errors $_
+        throw
+    }
+    Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
+    $sites = $manager.Sites
+    Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+    $check = Measure-IisTransport $sites $SiteName
 } catch {
     $check = @{Sites=0; Verified=0; CertReview=0; Plain=0; Unknown=1; Result='MANUAL'}
 } finally { if ($manager) { $manager.Dispose() } }
-$commandExecuted = @($script:iisProbes | Select-Object -Unique) -join '; '
-if (-not $commandExecuted) { $commandExecuted = '실행 없음: IIS 바인딩 조회 전 중단' }
+$commandExecuted = '실행 없음: IIS 바인딩 조회 전 중단'
 $finalResult = $check.Result
 $status = @{GOOD='양호'; VULNERABLE='취약'; MANUAL='수동진단'}[$finalResult]
 $summary = switch ($finalResult) {
@@ -181,7 +237,14 @@ $summary = switch ($finalResult) {
     default { '사이트 실행 상태와 바인딩, 인증서 이름·신뢰·개인 키 연결 및 실제 TLS 종단을 확인하세요.' }
 }
 $scope = if ($SiteName) { $SiteName } else { '전체 서버' }
-$commandOutput = "범위 $scope, 사이트 $($check.Sites)개, 등록 인증서와 TLS 일치 $($check.Verified)건, 인증서 이름·신뢰 정책 별도 확인 $($check.CertReview)건, HTTPS 없이 HTTP 정상 응답 $($check.Plain)개 사이트, 추가 확인 $($check.Unknown)건."
+$commandOutput = @(
+    "- 범위: $scope"
+    "- 사이트: $($check.Sites)개"
+    "- 등록 인증서와 TLS 일치: $($check.Verified)건"
+    "- 인증서 이름·신뢰 정책 별도 확인: $($check.CertReview)건"
+    "- HTTPS 없이 HTTP 정상 응답: $($check.Plain)개 사이트"
+    "- 추가 확인: $($check.Unknown)건"
+) -join "`n"
 
 # 2. lib를 통한 결과 저장
 $purpose = '서버와 클라이언트 간 통신 시 데이터의 평문 전송을 사용하지 않고 데이터가 암호화되는 SSL/TLS 인증 암호화 접속을 통해 스니핑을 통한 정보 유출의 위험을 방지하기 위함'

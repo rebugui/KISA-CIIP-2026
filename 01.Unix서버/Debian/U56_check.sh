@@ -43,20 +43,22 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실제 FTP 수신 주소와 방화벽·서버 접근 정책을 승인된 원본 IP 또는 호스트 목록과 대조하세요."
-    local command_result="" command_executed="FTP 호스트 접근 관련 설정 및 nftables 입력 훅 조회"
+    local command_result=""
     local file count rules
     for file in /etc/hosts.allow /etc/hosts.deny; do
         [[ -f "$file" ]] || continue
-        if count="$(command_ran "awk $file"; awk -F: '
+        if count="$(command_exec awk -F: '
             /^[[:space:]]*#/ { next }
             $1 ~ /(^|[[:space:],])(vsftpd|proftpd|pure-ftpd|ftpd|in[.]ftpd|ALL)([[:space:],]|$)/ { n++ }
             END { print n+0 }
         ' "$file" 2>/dev/null)"; then
-            command_result+="${file} FTP 관련 데몬 규칙 후보 ${count}행"$'\n'
+            command_result+="- ${file} FTP 관련 데몬 규칙: ${count}행"$'\n'
+        else
+            command_result+="- ${file}: 확인 불가 (조회 실패)"$'\n'
         fi
     done
     if [[ -f /etc/proftpd/proftpd.conf ]] &&
-       count="$(command_ran "awk (Limit 접근 제어) /etc/proftpd/proftpd.conf"; awk '
+       count="$(command_exec awk '
            /^[[:space:]]*#/ { next }
            {
                line=tolower($0)
@@ -76,13 +78,13 @@ diagnose() {
            END { printf "%d:%d:%d", total, allowed, denied }
        ' /etc/proftpd/proftpd.conf 2>/dev/null)" &&
        [[ "$count" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-        command_result+="ProFTPD 기본 설정의 접근 제어 지시자 ${BASH_REMATCH[1]}건, LOGIN 허용 ${BASH_REMATCH[2]}건, LOGIN 거부 ${BASH_REMATCH[3]}건"$'\n'
+        command_result+="- ProFTPD 접근 제어 지시자: ${BASH_REMATCH[1]}건 (LOGIN 허용 ${BASH_REMATCH[2]}건, LOGIN 거부 ${BASH_REMATCH[3]}건)"$'\n'
     fi
-    if rules="$(command_ran "nft list ruleset"; nft list ruleset 2>/dev/null)"; then
+    if rules="$(command_exec nft list ruleset 2>/dev/null)"; then
         count="$(awk '/^[[:space:]]*type[[:space:]].*hook[[:space:]]+input([[:space:];]|$)/ { n++ } END { print n+0 }' <<< "$rules")"
-        command_result+="nftables input 훅 선언 ${count}개"
+        command_result+="- nftables input 훅 선언: ${count}개"
     else
-        command_result+="nftables 실행 규칙 조회 불가"
+        command_result+="- nftables 실행 규칙: 확인 불가 (nft 조회 실패)"
     fi
 
     save_dual_result \
@@ -92,7 +94,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

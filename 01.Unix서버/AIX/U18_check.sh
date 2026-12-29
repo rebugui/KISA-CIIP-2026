@@ -45,17 +45,16 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="/etc/security/passwd의 소유자와 권한을 확인할 수 없습니다."
-    local command_result="저장소 경로·파일 유형 또는 소유자와 권한 조회 결과를 확인할 수 없습니다."
-    local command_executed="LC_ALL=C ls -eldn (패스워드 저장소)"
+    local command_result="- 점검 대상: ${target_file}"$'\n- 소유자·권한: 확인 불가'
 
-    command_ran "파일 존재·유형 확인: $target_file"
+    command_none "$target_file 경로에서 링크가 아닌 일반 파일을 확인하지 못함"
     if [[ -f "$target_file" && ! -L "$target_file" ]]; then
-        if metadata=$(command_ran "ls -eldn $target_file"; LC_ALL=C ls -eldn "$target_file" 2>/dev/null); then
+        if metadata=$(command_exec LC_ALL=C ls -eldn "$target_file" 2>/dev/null); then
             read -r access links owner rest <<< "$metadata"
         fi
         if [[ "$owner" =~ ^[0-9]+$ &&
               "$access" =~ ^[-d][r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]([+@.-])?$ ]]; then
-            command_result="${target_file} 소유자 UID ${owner}, 권한 ${access}"
+            command_result="- 점검 대상: ${target_file}"$'\n'"- 소유자 UID: ${owner}"$'\n'"- 권한: ${access}"
             if [[ "$owner" != 0 || "${access:2:8}" != '--------' ]]; then
                 diagnosis_result="VULNERABLE"
                 status="취약"
@@ -77,7 +76,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

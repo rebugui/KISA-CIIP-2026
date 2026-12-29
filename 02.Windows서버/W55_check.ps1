@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -34,14 +35,14 @@ if (-not (Test-RunallMode)) {
 }
 
 $policyPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Print\Providers\LanMan Print Services\Servers'
-$commandExecuted = "Get-ItemProperty $policyPath -Name AddPrinterDrivers"
+$commandExecuted = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $policyPath) -Name AddPrinterDrivers -ErrorAction Stop"
 try {
-    $policy = Get-ItemProperty -LiteralPath $policyPath -Name AddPrinterDrivers -ErrorAction Stop
+    $policy = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $policyPath -Name AddPrinterDrivers -ErrorAction Stop } -Display $commandExecuted
     $value = $policy.AddPrinterDrivers
     if ($value -isnot [int] -or $value -notin @(0, 1)) {
         throw 'AddPrinterDrivers의 DWORD 0 또는 1을 확인하십시오.'
     }
-    $commandOutput = "AddPrinterDrivers=$value"
+    $commandOutput = "- AddPrinterDrivers: $value"
     if ($value -eq 1) {
         $finalResult = 'GOOD'
         $summary = '공유 프린터 연결 시 일반 사용자의 드라이버 설치를 제한하는 정책이 사용 상태입니다.'
@@ -55,7 +56,7 @@ try {
     $finalResult = 'MANUAL'
     $summary = '프린터 드라이버 설치 제한 정책값을 확인하십시오.'
     $status = '수동진단'
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- AddPrinterDrivers: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

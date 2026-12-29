@@ -41,7 +41,6 @@ diagnose() {
     local status="미진단"
     local inspection_summary=""
     local command_result=""
-    local command_executed=""
     local newline=$'\n'
 
     # 진단 로직 구현
@@ -57,13 +56,13 @@ diagnose() {
     if [ ! -r /etc/passwd ] || [ ! -r /etc/group ]; then
         read_failed=true
     fi
-    used_gids=$(command_ran "cut -d: -f4 /etc/passwd"; cut -d: -f4 /etc/passwd 2>/dev/null | sort -u || true)
+    used_gids=$(command_exec cut -d: -f4 /etc/passwd 2>/dev/null | sort -u || true)
     local account_names
-    account_names=$(command_ran "cut -d: -f1 /etc/passwd"; cut -d: -f1 /etc/passwd 2>/dev/null || true)
+    account_names=$(command_exec cut -d: -f1 /etc/passwd 2>/dev/null || true)
 
     # 2. Check each group in /etc/group
     if [ "$read_failed" = false ]; then
-        command_ran "파일 읽기: /etc/group"
+        command_read /etc/group
         while IFS=: read -r group_name group_pass group_gid group_members || [[ -n "$group_name" ]]; do
             case "$group_name" in ''|\#*|+*|-*) continue ;; esac
 
@@ -87,22 +86,20 @@ diagnose() {
 
             if [ -n "$note" ]; then
                 orphan_groups="${orphan_groups}${group_name}(${group_gid}), "
-                raw_output="${raw_output}${group_name}:${group_pass}:${group_gid}:${group_members} (${note})${newline}"
+                raw_output+="- ${group_name} (GID ${group_gid}): ${note}${newline}"
                 ((orphan_count++)) || true
             fi
         done < /etc/group
-        command_ran "파일 읽기: /etc/group"
     fi
 
     if [ "$read_failed" = true ]; then
-        command_result="/etc/passwd 또는 /etc/group 조회 불가"
+        command_result="- 그룹 사용 현황: 확인 불가 (/etc/passwd 또는 /etc/group 조회 실패)"
     elif [ -n "$raw_output" ]; then
-        command_result="[확인 대상 그룹]${newline}${raw_output}"
+        command_result="- 확인 대상 그룹: ${orphan_count}개${newline}${raw_output%$'\n'}"
     else
-        command_result="모든 그룹이 /etc/passwd 계정의 기본 그룹으로 사용됨"
+        command_result="- 확인 대상 그룹: 0개"
     fi
 
-    command_executed="/etc/group의 각 GID를 /etc/passwd 기본 GID·계정명과 비교"
 
     if [ "$read_failed" = true ]; then
         diagnosis_result="MANUAL"
@@ -125,7 +122,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

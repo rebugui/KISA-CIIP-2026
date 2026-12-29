@@ -28,15 +28,25 @@ esac
 result="MANUAL"
 status="수동진단"
 summary="실제 업로드 설정과 다운로드 경로의 제한 여부를 확인하세요."
-evidence=""
+case "$download" in
+    LIMITED) download_label="제한" ;;
+    DISABLED) download_label="다운로드 차단" ;;
+    UNLIMITED) download_label="미제한" ;;
+    *) download_label="확인 불가" ;;
+esac
+evidence="- 업로드 제한: 확인 불가
+- 다운로드 제한 (담당자 입력): $download_label"
 if scan="$(inspect_web_transfer_limits Tomcat UNKNOWN "$@" 2>/dev/null)"; then
     read -r _ limited unlimited unresolved <<< "$scan"
-    evidence="업로드 제한 ${limited}건, 미제한 ${unlimited}건, 확인 필요 ${unresolved}건. 다운로드에 대한 담당자 입력: ${download}"
+    evidence="- 업로드 제한: ${limited}건
+- 업로드 미제한: ${unlimited}건
+- 추가 확인: ${unresolved}건
+- 다운로드 제한 (담당자 입력): $download_label"
     if (( unlimited )); then
         summary="제공된 서술자에 업로드 제한이 없는 multipart 설정이 있습니다. 실제 배포·프록시 제한 및 다운로드 정책과 대조하세요."
     fi
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

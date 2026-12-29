@@ -33,8 +33,9 @@ GUIDELINE_REMEDIATION="Listener 비밀번호 설정"
 result="N/A"
 status="N/A"
 summary="D-12의 가이드 대상은 Oracle DB의 리스너 비밀번호 설정입니다."
+command_none "Oracle 리스너 비밀번호 설정은 PostgreSQL에 해당하지 않음"
 
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-    "" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "- 적용 대상: Oracle 리스너 (PostgreSQL 해당 없음)" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

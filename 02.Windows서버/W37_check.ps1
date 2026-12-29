@@ -24,6 +24,7 @@ $CATEGORY = "2.서비스관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -39,32 +40,64 @@ $status = '수동진단'
 $summary = '작업별 업무 용도, 최근 정기 검토일과 불필요한 작업 제거 기록을 대조하세요.'
 $details = [Collections.Generic.List[string]]::new()
 $count = 0
+$pendingQuery = "New-Object -ComObject 'Schedule.Service' -ErrorAction Stop"
 try {
     $scheduler = New-Object -ComObject 'Schedule.Service' -ErrorAction Stop
-    $scheduler.Connect()
+    Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $scheduler)
+    $pendingQuery = $null
+    Invoke-CiipCommand { $scheduler.Connect() }
     $folders = [Collections.Generic.Stack[object]]::new()
-    $folders.Push($scheduler.GetFolder('\'))
+    $pendingQuery = '$scheduler.GetFolder(''\'')'
+    $rootFolder = $scheduler.GetFolder('\')
+    Add-CiipCommandResult -Display $pendingQuery -Value $rootFolder -Fields Path
+    $pendingQuery = $null
+    $folders.Push($rootFolder)
     while ($folders.Count) {
         $folder = $folders.Pop()
         try {
-            foreach ($task in $folder.GetTasks(1)) {
+            $pendingQuery = '$folder.GetTasks(1)'
+            $tasks = $folder.GetTasks(1)
+            Add-CiipCommandResult -Display $pendingQuery -Value $tasks -Fields Path,Enabled,State
+            $pendingQuery = $null
+            foreach ($task in $tasks) {
                 $count++
-                $details.Add("작업 $($task.Path), 사용=$($task.Enabled), 상태=$($task.State)")
+                $details.Add("- 작업 $count 경로: $($task.Path)")
+                $details.Add("- 작업 $count 사용 여부: $(if ($null -eq $task.Enabled) { '확인 불가' } elseif ($task.Enabled) { '사용' } else { '사용 안 함' })")
+                $details.Add("- 작업 $count 상태: $($task.State)")
                 try {
-                    foreach ($action in $task.Definition.Actions) {
-                        $label = "  동작 유형=$($action.Type)"
-                        if ($action.Type -eq 0 -and $action.Path) { $label += ", 실행 파일=$($action.Path)" }
-                        $details.Add($label)
+                    $pendingQuery = '$task.Definition.Actions'
+                    $actions = $task.Definition.Actions
+                    Add-CiipCommandResult -Display $pendingQuery -Value $actions -Fields Type,Path
+                    $pendingQuery = $null
+                    foreach ($action in $actions) {
+                        $details.Add("- 작업 $count 동작 유형: $($action.Type)")
+                        if ($action.Type -eq 0 -and $action.Path) { $details.Add("- 작업 $count 실행 파일: $($action.Path)") }
                     }
-                } catch { $details.Add('  동작 메타데이터 조회 미완료') }
+                } catch {
+                    if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_; $pendingQuery = $null }
+                    $details.Add("- 작업 $count 동작: 확인 불가")
+                }
             }
-        } catch { $details.Add("작업 목록 조회 미완료: $($folder.Path)") }
+        } catch {
+            if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_; $pendingQuery = $null }
+            $details.Add("- 작업 목록: 확인 불가 ($($folder.Path))")
+        }
         try {
-            foreach ($child in $folder.GetFolders(0)) { $folders.Push($child) }
-        } catch { $details.Add("하위 폴더 목록 조회 미완료: $($folder.Path)") }
+            $pendingQuery = '$folder.GetFolders(0)'
+            $children = $folder.GetFolders(0)
+            Add-CiipCommandResult -Display $pendingQuery -Value $children -Fields Path
+            $pendingQuery = $null
+            foreach ($child in $children) { $folders.Push($child) }
+        } catch {
+            if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_; $pendingQuery = $null }
+            $details.Add("- 하위 폴더 목록: 확인 불가 ($($folder.Path))")
+        }
     }
-} catch { $details.Add("작업 스케줄러 조회 미완료 ($($_.Exception.GetType().Name))") }
-$details.Insert(0, "현재 계정이 조회한 예약 작업 $count 개. 숨김 작업 포함, 명령 인수 생략.")
+} catch {
+    if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
+    $details.Add('- 작업 스케줄러: 확인 불가')
+}
+$details.Insert(0, "- 조회한 예약 작업: $($count)개 (숨김 작업 포함, 명령 인수 생략)")
 $out = $details -join "`n"
 
 # Define guideline variables
@@ -81,7 +114,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $out `
-    -CommandExecuted 'Schedule.Service: GetFolder, GetFolders, GetTasks(1), Definition.Actions' `
+    -CommandExecuted '실행 없음: 작업 스케줄러 조회 전 중단' `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `

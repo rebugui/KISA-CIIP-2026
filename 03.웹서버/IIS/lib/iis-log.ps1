@@ -25,7 +25,8 @@ function Get-LogSidVerdict($OwnerSid, [bool]$NullDacl, $Rules) {
 }
 
 function Get-LogAclVerdict([string]$Path) {
-    $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+    $acl = Invoke-CiipCommand { Get-Acl -LiteralPath $Path -ErrorAction Stop } `
+        -Display "Get-Acl -LiteralPath $(ConvertTo-CiipArgument $Path) -ErrorAction Stop"
     $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
     $rules = @(
         foreach ($ace in $raw.DiscretionaryAcl) {
@@ -55,23 +56,34 @@ function Resolve-IisConfiguredLogPath([string]$Value) {
 function Get-IisConfiguredLogScope([string]$SiteName) {
     $scope = @{Roots=@(); Parents=@(); Unknown=0; Commands=@()}
     $manager = $null
+    $pendingQuery = $null
     try {
         $dll = Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll'
-        Add-Type -Path $dll -ErrorAction Stop
+        Invoke-CiipCommand { Add-Type -Path $dll -ErrorAction Stop } `
+            -Display "Add-Type -Path $(ConvertTo-CiipArgument $dll) -ErrorAction Stop"
+        $pendingQuery = 'New-Object Microsoft.Web.Administration.ServerManager'
         $manager = New-Object Microsoft.Web.Administration.ServerManager
+        Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $manager)
         $scope.Commands += '(New-Object Microsoft.Web.Administration.ServerManager).GetApplicationHostConfiguration() system.applicationHost/log'
+        $pendingQuery = '$manager.GetApplicationHostConfiguration().GetSection(''system.applicationHost/log'')'
         $log = $manager.GetApplicationHostConfiguration().GetSection('system.applicationHost/log')
-        $mode = [string]$log.GetAttributeValue('centralLogFileMode')
+        Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $log)
+        $pendingQuery = $null
+        $mode = [string](Invoke-CiipCommand { $log.GetAttributeValue('centralLogFileMode') })
         if ($mode -in @('Site','0')) {
             $scope.Commands += '(New-Object Microsoft.Web.Administration.ServerManager).Sites (LogFile)'
-            foreach ($site in $manager.Sites) {
+            $pendingQuery = '$manager.Sites'
+            $sites = $manager.Sites
+            Add-CiipCommandResult -Display $pendingQuery -Value $sites -Fields Name,Id
+            $pendingQuery = $null
+            foreach ($site in $sites) {
                 if ($SiteName -and $site.Name -ne $SiteName) { continue }
                 try {
-                    $settings = $site.LogFile
+                    $settings = Invoke-CiipCommand { $site.LogFile } -Fields Enabled,LogFormat,Directory
                     if (-not $settings.Enabled -or [long]$site.Id -le 0 -or
                         [string]$settings.LogFormat -notin @('W3C','IIS','NCSA')) { throw '파일 로깅 확인 필요' }
                     if ([string]$settings.LogFormat -eq 'W3C') {
-                        $target = [string]$settings.GetAttributeValue('logTargetW3C')
+                        $target = [string](Invoke-CiipCommand { $settings.GetAttributeValue('logTargetW3C') })
                         if ($target -notmatch '(^|,\s*)File($|,)' -and $target -notin @('1','3')) { throw 'W3C 파일 대상 확인 필요' }
                     }
                     $parent = Resolve-IisConfiguredLogPath $settings.Directory
@@ -82,22 +94,32 @@ function Get-IisConfiguredLogScope([string]$SiteName) {
         } elseif ($mode -in @('CentralW3C','CentralBinary','1','2')) {
             if ($SiteName) { throw '중앙 로깅은 서버 범위에서 점검하세요.' }
             $element = if ($mode -in @('CentralW3C','2')) { 'centralW3CLogFile' } else { 'centralBinaryLogFile' }
+            $pendingQuery = '$log.GetChildElement(' + (ConvertTo-CiipArgument $element) + ')'
             $central = $log.GetChildElement($element)
-            if ($central.GetAttributeValue('enabled') -ne $true) { throw '중앙 파일 기록 확인 필요' }
-            $scope.Roots += Resolve-IisConfiguredLogPath ([string]$central.GetAttributeValue('directory'))
+            Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $central)
+            $pendingQuery = $null
+            $centralEnabled = Invoke-CiipCommand { $central.GetAttributeValue('enabled') }
+            if ($centralEnabled -ne $true) { throw '중앙 파일 기록 확인 필요' }
+            $centralDirectory = Invoke-CiipCommand { $central.GetAttributeValue('directory') }
+            $scope.Roots += Resolve-IisConfiguredLogPath ([string]$centralDirectory)
         } else { $scope.Unknown++ }
-    } catch { $scope.Unknown++ }
+    } catch {
+        if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
+        $scope.Unknown++
+    }
     finally { if ($manager) { $manager.Dispose() } }
     # HTTP.sys writes its own error log outside the site log directories.
     if (-not $SiteName -and $env:SystemRoot) {
         try {
             $scope.Commands += 'Get-ItemProperty -LiteralPath ''HKLM:\SYSTEM\CurrentControlSet\Services\HTTP\Parameters'' (ErrorLoggingDir)'
-            $parameters = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\HTTP\Parameters' -ErrorAction Stop
+            $parameters = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\HTTP\Parameters' -ErrorAction Stop } -Fields ErrorLoggingDir
             $base = [string]$parameters.ErrorLoggingDir
             if (-not $base) { $base = Join-Path $env:SystemRoot 'System32\LogFiles' }
             $httpErr = Join-Path ([Environment]::ExpandEnvironmentVariables($base)) 'HTTPERR'
             $scope.Commands += "Test-Path, Get-ChildItem -LiteralPath '$httpErr' -File"
-            if ((Test-Path -LiteralPath $httpErr) -and @(Get-ChildItem -LiteralPath $httpErr -File -Force -ErrorAction Stop).Count) {
+            if ((Invoke-CiipCommand { Test-Path -LiteralPath $httpErr } -Display "Test-Path -LiteralPath $(ConvertTo-CiipArgument $httpErr)") -and
+                @(Invoke-CiipCommand { Get-ChildItem -LiteralPath $httpErr -File -Force -ErrorAction Stop } `
+                    -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $httpErr) -File -Force -ErrorAction Stop").Count) {
                 $scope.Roots += $httpErr
             }
         } catch { $scope.Unknown++ }
@@ -113,7 +135,8 @@ function Measure-IisLogPermissions($Scope) {
     foreach ($root in @($parents + $roots)) {
         try {
             $state.Commands += "Get-Item, Get-Acl -LiteralPath '$root'"
-            $info = Get-Item -LiteralPath $root -Force -ErrorAction Stop
+            $info = Invoke-CiipCommand { Get-Item -LiteralPath $root -Force -ErrorAction Stop } `
+                -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $root) -Force -ErrorAction Stop"
             if ($info -isnot [IO.DirectoryInfo]) { throw '로그 디렉터리를 확인할 수 없습니다.' }
             for ($ancestor = $info; $null -ne $ancestor; $ancestor = $ancestor.Parent) {
                 if (([int]$ancestor.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
@@ -144,7 +167,8 @@ function Measure-IisLogPermissions($Scope) {
                 }
                 if ($entry -is [IO.DirectoryInfo] -and $tree) {
                     try {
-                        foreach ($child in (Get-ChildItem -LiteralPath $entry.FullName -Force -ErrorAction Stop)) {
+                        foreach ($child in (Invoke-CiipCommand { Get-ChildItem -LiteralPath $entry.FullName -Force -ErrorAction Stop } `
+                            -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $entry.FullName) -Force -ErrorAction Stop")) {
                             $pending.Push($child)
                         }
                     } catch { $state.Unknown++ }

@@ -24,6 +24,7 @@ $CATEGORY = "2.서비스관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -33,28 +34,33 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Get-Service -Name ''DN[S]'''
+$commandExecuted = '실행 없음: DNS 서비스 조회 전 중단'
 $evidence = @()
 $openTransfer = $false
 $unknown = $false
 try {
-    $service = Get-Service -Name 'DN[S]' -ErrorAction Stop
+    $service = Invoke-CiipCommand { Get-Service -Name 'DN[S]' -ErrorAction Stop }
     if (-not $service -or $service.Status -eq 'Stopped') {
-        $evidence += 'DNS 서비스 미설치 또는 중지'
+        $evidence += if ($service) { '- DNS 서비스: 중지' } else { '- DNS 서비스: 미설치' }
     } elseif ($service.Status -eq 'Running') {
-        Import-Module DnsServer -ErrorAction Stop
-        $commandExecuted += '; Get-DnsServerZone'
-        $zones = @(Get-DnsServerZone -ErrorAction Stop)
+        $evidence += '- DNS 서비스: 실행 중'
+        try {
+            Import-Module DnsServer -ErrorAction Stop
+            Add-CiipCommandResult -Display 'Import-Module DnsServer -ErrorAction Stop' -Value $null
+        } catch {
+            Add-CiipCommandResult -Display 'Import-Module DnsServer -ErrorAction Stop' -Errors $_
+            throw
+        }
+        $zones = @(Invoke-CiipCommand { Get-DnsServerZone -ErrorAction Stop })
         # 전송 정책 cmdlet이 없는 버전에서도 영역의 SecureSecondaries는 판정한다.
         $serverPolicies = @()
         $hasPolicy = [bool](Get-Command Get-DnsServerZoneTransferPolicy -ErrorAction SilentlyContinue)
         if ($hasPolicy) {
             try {
-                $commandExecuted += '; Get-DnsServerZoneTransferPolicy'
-                $serverPolicies = @(Get-DnsServerZoneTransferPolicy -ErrorAction Stop)
+                $serverPolicies = @(Invoke-CiipCommand { Get-DnsServerZoneTransferPolicy -ErrorAction Stop })
             } catch {
                 $unknown = $true
-                $evidence += "서버 전송 정책 조회 실패: $_"
+                $evidence += '- 서버 전송 정책: 확인 불가'
             }
         }
         foreach ($zone in $zones) {
@@ -63,23 +69,24 @@ try {
                 if (-not $zone.ZoneName -or $zone.ZoneType -notin @('Primary', 'Secondary')) {
                     throw '영역 종류 확인 필요'
                 }
-                $commandExecuted += "; Get-DnsServerZone -Name '$($zone.ZoneName)'"
-                $detail = Get-DnsServerZone -Name $zone.ZoneName -ErrorAction Stop
+                $zoneArg = ConvertTo-CiipArgument $zone.ZoneName
+                $detail = Invoke-CiipCommand { Get-DnsServerZone -Name $zone.ZoneName -ErrorAction Stop } `
+                    -Display "Get-DnsServerZone -Name $zoneArg -ErrorAction Stop"
                 $policies = @()
                 if ($hasPolicy) {
                     try {
-                        $commandExecuted += "; Get-DnsServerZoneTransferPolicy -ZoneName '$($zone.ZoneName)'"
-                        $policies = @(Get-DnsServerZoneTransferPolicy -ZoneName $zone.ZoneName -ErrorAction Stop)
+                        $policies = @(Invoke-CiipCommand { Get-DnsServerZoneTransferPolicy -ZoneName $zone.ZoneName -ErrorAction Stop } `
+                            -Display "Get-DnsServerZoneTransferPolicy -ZoneName $zoneArg -ErrorAction Stop")
                     } catch {
                         $unknown = $true
-                        $evidence += "$($zone.ZoneName) 전송 정책 조회 실패: $_"
+                        $evidence += "- $($zone.ZoneName) 전송 정책: 확인 불가"
                     }
                 }
                 $mode = [string]$detail.SecureSecondaries
-                $evidence += "$($zone.ZoneName) SecureSecondaries=$mode"
+                $evidence += "- $($zone.ZoneName) SecureSecondaries: $(if ($mode) { $mode } else { '값 없음' })"
                 if ($serverPolicies.Count -or $policies.Count) {
                     $unknown = $true
-                    $evidence += '사용자 정의 전송 정책의 적용 범위 확인 필요'
+                    $evidence += "- $($zone.ZoneName) 사용자 정의 전송 정책: 서버 $($serverPolicies.Count)개, 영역 $($policies.Count)개"
                 } elseif ($mode -eq 'TransferAnyServer') {
                     $openTransfer = $true
                 } elseif ($mode -notin @('NoTransfer', 'TransferToZoneNameServer', 'TransferToSecureServers')) {
@@ -87,24 +94,23 @@ try {
                 }
             } catch {
                 $unknown = $true
-                $evidence += "$($zone.ZoneName) 확인 필요: $_"
+                $evidence += "- DNS 영역 설정: 확인 불가 ($($zone.ZoneName))"
             }
         }
-        $evidence += "조회한 영역 수: $($zones.Count)"
+        $evidence += "- 조회한 영역 수: $($zones.Count)"
         # 가상 인스턴스는 존재만 확인한다. cmdlet이 없는 버전은 기능 자체가 없다.
         if (Get-Command Get-DnsServerVirtualizationInstance -ErrorAction SilentlyContinue) {
             try {
-                $commandExecuted += '; Get-DnsServerVirtualizationInstance'
-                $instances = @(Get-DnsServerVirtualizationInstance -ErrorAction Stop | Where-Object {
+                $instances = @(Invoke-CiipCommand { Get-DnsServerVirtualizationInstance -ErrorAction Stop } | Where-Object {
                     $_ -and $_.VirtualizationInstance -notin '.','default' -and $_.Name -notin '.','default'
                 })
                 if ($instances.Count) {
                     $unknown = $true
-                    $evidence += "점검하지 않은 DNS 가상 인스턴스 $($instances.Count)개 확인 필요"
+                    $evidence += "- 미점검 DNS 가상 인스턴스: $($instances.Count)개"
                 }
             } catch {
                 $unknown = $true
-                $evidence += "DNS 가상 인스턴스 조회 실패: $_"
+                $evidence += '- DNS 가상 인스턴스: 확인 불가'
             }
         }
     } else {
@@ -112,7 +118,7 @@ try {
     }
 } catch {
     $unknown = $true
-    $evidence += "DNS 구성 조회 실패: $_"
+    $evidence += '- DNS 구성: 확인 불가'
 }
 if ($openTransfer) {
     $finalResult = 'VULNERABLE'

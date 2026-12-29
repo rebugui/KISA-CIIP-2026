@@ -54,7 +54,7 @@ diagnose_dbms_audit_policy() {
             }
         ' < "$snapshot")"; then
             read -r storage policy <<< "$state"
-            evidence="감사 저장 상태 ${storage}, 기관 정책 적용 확인 ${policy}"
+            printf -v evidence -- '- 감사 저장 상태: %s\n- 기관 정책 적용 확인: %s' "$storage" "$policy"
             if [[ "$storage" == DISABLED || "$policy" == GAP ]]; then
                 result="VULNERABLE"
                 status="취약"
@@ -72,7 +72,7 @@ diagnose_dbms_audit_policy() {
     fi
 
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "active audit settings and institutional policy evidence" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0

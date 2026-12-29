@@ -24,6 +24,7 @@ $CATEGORY = "4.로그관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -34,19 +35,22 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check event log maximum size settings
+$commandExecuted = '실행 없음: 이벤트 로그 설정 조회 전 중단'
 try {
     $logNames = @('Application', 'System', 'Security')
     $logDetails = @()
     $violations = @()
 
     foreach ($logName in $logNames) {
-        $log = Get-WinEvent -ListLog $logName -ErrorAction SilentlyContinue
+        $log = Invoke-CiipCommand { Get-WinEvent -ListLog $logName -ErrorAction SilentlyContinue } `
+            -Display "Get-WinEvent -ListLog $(ConvertTo-CiipArgument $logName) -ErrorAction SilentlyContinue"
         if (-not $log -or $null -eq $log.MaximumSizeInBytes -or $null -eq $log.LogMode) {
-            $logDetails += "${logName}: 설정 조회 불가"
+            $logDetails += "- $logName 설정: 확인 불가"
             continue
         }
 
-        $logDetails += "${logName}: $($log.MaximumSizeInBytes) bytes, LogMode=$($log.LogMode)"
+        $logDetails += "- $logName 최대 크기: $($log.MaximumSizeInBytes)바이트"
+        $logDetails += "- $logName LogMode: $($log.LogMode)"
         if ($log.MaximumSizeInBytes -lt 10MB) {
             $violations += "${logName}: 최대 로그 크기 10,240KB 미만"
         }
@@ -62,15 +66,13 @@ try {
         $status = "수동진단"
     }
 
-    $commandExecuted = "Get-WinEvent -ListLog Application, System, Security"
     $commandOutput = $logDetails -join "`n"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-WinEvent -ListLog Application, System, Security"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 이벤트 로그 설정: 확인 불가'
 }
 
 # Define guideline variables

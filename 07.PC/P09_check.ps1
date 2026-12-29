@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/user-item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-09"
@@ -39,14 +40,13 @@ if (-not (Test-RunallMode)) {
 # Policy: HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache
 
 $commandExecuted = '실행 없음: 레지스트리 조회 전 중단'
-$queried = @()
 $gpPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache'
 $iePath = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache'
 $edgePath = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
 
 function Get-BrowserFlag([string]$Path, [string]$Name) {
-    $script:queried += "Get-ItemProperty -LiteralPath '$Path' ($Name)"; $script:commandExecuted = $script:queried -join '; '
-    try { $key = Get-ItemProperty -LiteralPath $Path -ErrorAction Stop }
+    $query = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $Path) -ErrorAction Stop"
+    try { $key = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $Path -ErrorAction Stop } -Display $query -Fields $Name }
     catch [System.Management.Automation.ItemNotFoundException] { return }
     if ($null -eq $key) { return }
     $property = $key.PSObject.Properties[$Name]
@@ -63,7 +63,7 @@ $summary = '사용 중인 브라우저에서 종료 시 캐시 삭제 설정 또
 $regOutput = ''
 try {
     foreach ($name in 'HKLM','HKCU') {
-        $drive = Get-PSDrive -Name $name -ErrorAction Stop
+        $drive = Invoke-CiipCommand { Get-PSDrive -Name $name -ErrorAction Stop } -Display "Get-PSDrive -Name $name -ErrorAction Stop" -Fields Name,Provider -Nested @{ Provider = 'Name' }
         if ($drive.Provider.Name -ne 'Registry') { throw "$name 레지스트리를 확인할 수 없습니다." }
     }
     $ie = Get-BrowserFlag $gpPath 'Persistent'
@@ -76,25 +76,26 @@ try {
         $finalResult = 'VULNERABLE'
         $status = '취약'
         $summary = 'IE의 종료 시 임시 인터넷 파일 삭제 설정이 없습니다.'
-        $regOutput += "IE 컴퓨터 정책·현재 사용자 Persistent: 설정 없음`n"
+        $regOutput += "- IE 컴퓨터 정책·현재 사용자 Persistent: 설정 없음`n"
     }
     $edge = Get-BrowserFlag $edgePath 'ClearBrowsingDataOnExit'
     $settings = @()
     if ($null -ne $ie) {
         $settings += ($ie -eq 0)
-        $regOutput += "$ieSource Persistent=$ie`n"
+        $regOutput += "- $ieSource Persistent: $ie`n"
     }
     if ($null -ne $edge) {
-        $regOutput += "Edge 정책 ClearBrowsingDataOnExit=$edge`n"
+        $regOutput += "- Edge 정책 ClearBrowsingDataOnExit: $edge`n"
     }
     $edgeEffective = $edge
     if ($edge -ne 1) {
         $cache = Get-BrowserFlag $edgePath 'ClearCachedImagesAndFilesOnExit'
         if ($null -ne $cache) {
             $edgeEffective = $cache
-            $regOutput += "Edge 정책 ClearCachedImagesAndFilesOnExit=$cache`n"
+            $regOutput += "- Edge 정책 ClearCachedImagesAndFilesOnExit: $cache`n"
         }
     }
+    if ($null -eq $edgeEffective) { $regOutput += "- Edge 종료 시 삭제 정책: 설정 없음`n" }
     if ($null -ne $edgeEffective) { $settings += ($edgeEffective -eq 1) }
     if ($null -ne $ie -and $settings.Count -gt 0 -and $settings -notcontains $false) {
         $finalResult = 'GOOD'
@@ -105,10 +106,10 @@ try {
         $status = '취약'
         $summary = 'IE에서 종료 시 임시 인터넷 파일을 보존하도록 명시적으로 설정했습니다.'
     } elseif ($null -ne $ie -and !$settings.Count) {
-        $regOutput = '해당 레지스트리에 명시적인 종료 시 삭제 설정이 없습니다.'
+        $regOutput = '- 종료 시 삭제 설정: 없음'
     }
 } catch {
-    $regOutput += "브라우저 레지스트리 조회 실패: $($_.Exception.Message)"
+    $regOutput += '- 브라우저 레지스트리: 확인 불가 (조회 실패 또는 설정값 오류)'
 }
 
 # 2. 결과 저장

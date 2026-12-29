@@ -48,12 +48,12 @@ diagnose() {
        [[ "$state" =~ ^CIIP:D10:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) wildcard=$((10#${BASH_REMATCH[2]}))
         if (( wildcard <= total )); then
-            evidence="활성 T-SQL TCP 리스너 ${total}개, 전체 인터페이스 바인딩 ${wildcard}개"
+            evidence="- 활성 T-SQL TCP 리스너: ${total}개"$'\n'"- 전체 인터페이스 바인딩: ${wildcard}개"
             summary="리스너와 연결되는 실제 경로의 호스트 방화벽 및 네트워크 정책을 승인된 원격 IP 목록과 대조하세요."
         fi
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "read-only SQL Server TCP listener state" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

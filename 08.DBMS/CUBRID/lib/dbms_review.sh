@@ -1,6 +1,18 @@
 #!/bin/bash
 source "$SCRIPT_DIR/lib/results.sh" || return 1
 
+dbms_batch_log_clear() {
+    command_log_clear
+}
+
+# Product libraries can start a log and reject the target before loading the runner.
+if [[ "${0##*/}" == *_run_all.sh ]]; then
+    unset CIIP_COMMAND_LOG
+    trap 'dbms_batch_log_clear' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+fi
+
 dbms_target() {
     local target="${!DBMS_TARGET_VAR:-}"
     if [[ "$target" =~ $DBMS_TARGET_PATTERN && ${#target} -le 160 ]]; then
@@ -30,6 +42,51 @@ dbms_input_var() {
 
 # What the collecting process ran or read for a field; item processes replay it.
 dbms_note_source() { printf '%s' "$2" | tr '\r\n\t' '   ' > "$1"; }
+
+# Only a variable name and display-safe SQL belong here, never login data.
+dbms_client_exec() {
+    local name="$1" sql="$2" prefix="" suffix="" delimiter=SQL
+    shift 2
+    if [[ -n "$name" ]]; then prefix="$name=(비밀번호 생략) "; fi
+    if [[ -n "$sql" ]]; then
+        while [[ $'\n'"$sql"$'\n' == *$'\n'"$delimiter"$'\n'* ]]; do
+            delimiter="CIIP_$delimiter"
+        done
+        suffix=" <<'$delimiter'"$'\n'"$sql"$'\n'"$delimiter"
+    fi
+    ciip_exec_with_display "$prefix" "$suffix" "$@"
+}
+
+# Keep operator-provided material separate from commands, even in a subshell.
+dbms_submission() {
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    printf '제출 자료: %s\n' "$1" >> "$CIIP_COMMAND_LOG.submissions" || true
+}
+
+dbms_finish_log() {
+    local line reason="DB 조회나 수집 명령을 실행하지 않음"
+    [[ -n "${CIIP_COMMAND_LOG:-}" && -f "$CIIP_COMMAND_LOG" ]] || return 0
+    while IFS= read -r line; do
+        case "$line" in
+            '') ;;
+            'DBA 제출 자료 읽기: '*) dbms_submission "${line#*: }" ;;
+            'DBA 조회 결과 붙여넣기 입력 읽기') dbms_submission 'DBA 조회 결과 붙여넣기' ;;
+            *) command_ran "$line" ;;
+        esac
+    done <<< "${CIIP_RUNNER_SOURCE:-}"
+    if [[ -s "$CIIP_COMMAND_LOG.reason" ]]; then
+        reason=$(cat -- "$CIIP_COMMAND_LOG.reason")
+    else
+        command_none "$reason"
+    fi
+    [[ -s "$CIIP_COMMAND_LOG.submissions" ]] || return 0
+    if [[ ! -s "$CIIP_COMMAND_LOG" ]]; then
+        printf '실행 없음: %s\n' "$reason" >> "$CIIP_COMMAND_LOG"
+        printf '(실행한 명령 없음: %s)\n\n' "$reason" >> "$CIIP_COMMAND_LOG.text"
+    fi
+    : >> "$CIIP_COMMAND_LOG.raw"
+    awk '!seen[$0]++' "$CIIP_COMMAND_LOG.submissions" >> "$CIIP_COMMAND_LOG.text"
+}
 
 dbms_apply_input() {
     local field var
@@ -103,7 +160,7 @@ dbms_collect() {
         fi
         if [[ "$line" == /* ]]; then
             [[ -f "$line" && ! -L "$line" && -r "$line" ]] || continue
-            ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $line"
+            dbms_submission "$line"
             ! type dbms_note_source >/dev/null 2>&1 || dbms_note_source "$directory/source-$field" "DBA 제출 자료 읽기: $line"
             (ulimit -f 16384; cp -P -- "$line" "$directory/input") 2>/dev/null || {
                 rm -f -- "$directory/input"; continue
@@ -112,7 +169,7 @@ dbms_collect() {
                 rm -f -- "$directory/input"; continue
             }
         else
-            ! type command_ran >/dev/null 2>&1 || command_ran "DBA 조회 결과 붙여넣기 입력 읽기"
+            dbms_submission 'DBA 조회 결과 붙여넣기'
             ! type dbms_note_source >/dev/null 2>&1 || dbms_note_source "$directory/source-$field" "DBA 조회 결과 붙여넣기 입력 읽기"
             : > "$directory/input"
             complete=1; bytes=0
@@ -161,18 +218,11 @@ dbms_run() (
     # Only a named DB can share a history with an earlier inspection on this host.
     if [[ -z "$DBMS_TARGET" ]]; then previous_inspection() { return 0; }; fi
     if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
-        local line
-        while IFS= read -r line; do
-            [[ -z "$line" ]] || command_ran "$line"
-        done <<< "${CIIP_RUNNER_SOURCE:-}"
-        # A comparison label stays; the files it read are added after it.
+        dbms_finish_log
         if [[ "${dbms_record[6]}" == 대조* ]]; then
-            local reads
-            reads=$(command_report '')
-            [[ "$reads" == '실행 없음:'* ]] || dbms_record[6]+="; $reads"
-        else
-            dbms_record[6]=$(command_report 'DB 조회나 수집 명령을 실행하지 않음')
+            dbms_record[5]+="${dbms_record[5]:+$'\n'}- 대조 상태: ${dbms_record[6]}"
         fi
+        dbms_record[6]=""
     fi
     save_dual_result "${dbms_record[@]}" "$statement" "$interrupted"
     verify_result_saved "$ITEM_ID"

@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -37,7 +38,7 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check if Administrator account name is changed
 try {
-    $admins = @(Get-LocalUser -ErrorAction Stop | Where-Object { $_.SID.Value -like "*-500" })
+    $admins = @(Invoke-CiipCommand { Get-LocalUser -ErrorAction Stop } | Where-Object { $_.SID.Value -like "*-500" })
     if ($admins.Count -ne 1 -or [string]::IsNullOrWhiteSpace($admins[0].Name)) {
         throw 'RID 500 관리자 계정을 식별할 수 없습니다.'
     }
@@ -53,18 +54,18 @@ try {
         $status = "양호"
     }
 
-    $commandExecuted = "Get-LocalUser | Where-Object { `$_.SID.Value -like '*-500' }"
-    $commandOutput = "Admin Name: $($admin.Name)"
+    $commandExecuted = ''
+    $commandOutput = "- RID 500 관리자 계정 이름: $($admin.Name)"
     if ($admin.Name -eq 'Administrator' -and $env:CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW -in @('STRONG', 'WEAK')) {
-        $commandOutput += "`n담당자 진술(CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW): $env:CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW (별도 증적 대조 필요)"
+        $commandOutput += "`n- 담당자 진술: $env:CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW (별도 증적 대조 필요)"
     }
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-LocalUser | Where-Object { `$_.SID.Value -like '*-500' }"
-    $commandOutput = "진단 실패: $_"
+    $commandExecuted = ''
+    $commandOutput = "- RID 500 관리자 계정 이름: 확인 불가"
 }
 
 # 2. lib를 통한 결과 저장

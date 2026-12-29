@@ -24,6 +24,7 @@ $CATEGORY = "3.패치관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -38,13 +39,14 @@ $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "패치 절차 문서와 주기별 벤더 권고 검토·설치 기록을 대조하세요."
 try {
-    $hotFixes = @(Get-HotFix -ErrorAction Stop | Sort-Object InstalledOn -Descending)
-    $out = "조회한 핫픽스 $($hotFixes.Count)건"
+    $hotFixes = @(Invoke-CiipCommand { Get-HotFix -ErrorAction Stop } -Fields HotFixID,InstalledOn | Sort-Object InstalledOn -Descending)
+    $out = "- 조회한 핫픽스: $($hotFixes.Count)건"
     foreach ($hotfix in ($hotFixes | Select-Object -First 5)) {
-        $out += "`n  - $($hotfix.HotFixID) 설치일: $($hotfix.InstalledOn)"
+        $installedOn = if ($hotfix.InstalledOn) { Format-CiipValue $hotfix.InstalledOn } else { '확인 불가' }
+        $out += "`n- $($hotfix.HotFixID) 설치일: $installedOn"
     }
 } catch {
-    $out = "핫픽스 조회 실패: $($_.Exception.Message)"
+    $out = '- 핫픽스 목록: 확인 불가'
 }
 
 # Define guideline variables
@@ -61,7 +63,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $out `
-    -CommandExecuted 'Get-HotFix | Sort-Object InstalledOn -Descending' `
+    -CommandExecuted '실행 없음: 핫픽스 조회 전 중단' `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `

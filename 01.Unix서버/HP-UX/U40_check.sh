@@ -40,7 +40,7 @@ audit_unix_nfs_access() {
         [[ -e "$file" || -L "$file" ]] || continue
         audit_unix_root_file "$file" 0644
         # 권한이 0644 이내이면 소유자만으로 취약 처리하지 않고 확인 대상으로 남긴다.
-        if [[ "$diagnosis_result" == VULNERABLE && "$command_result" =~ 권한\ ([0-7]{4}), ]] &&
+        if [[ "$diagnosis_result" == VULNERABLE && "$command_result" =~ 권한:\ ([0-7]{4}) ]] &&
            (( (8#${BASH_REMATCH[1]} & ~8#0644) == 0 )); then
             diagnosis_result="MANUAL"
         fi
@@ -53,7 +53,7 @@ audit_unix_nfs_access() {
     for file in "$config" ${dfstab:+"$dfstab"}; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] &&
-           result=$(command_ran "awk { sub(/#.*/, \"\") } /[^[:space:]]/ { n++ } END { print n+0 } $file"; awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
+           result=$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
             configured=$((configured + result))
         else
             unknown=$((unknown + 1))
@@ -62,21 +62,18 @@ audit_unix_nfs_access() {
 
     case "$platform" in
         AIX)
-            command_executed="NFS 설정 파일 메타데이터 및 옵션 없는 exportfs 목록 조회"
-            if result=$(command_ran "exportfs"; LC_ALL=C exportfs 2>/dev/null | awk 'NF { n++ } END { print n+0 }'); then
+            if result=$(command_exec LC_ALL=C exportfs 2>/dev/null | awk 'NF { n++ } END { print n+0 }'); then
                 live="${result}건"
             fi
             ;;
         HP-UX)
-            command_executed="NFS 설정 파일 메타데이터 및 xtab 공유 목록 조회"
             if [[ -f "$table" ]] &&
-               result=$(command_ran "awk !/^[[:space:]]*([#]|\$)/ { n++ } END { print n+0 } $table"; awk '!/^[[:space:]]*([#]|$)/ { n++ } END { print n+0 }' "$table" 2>/dev/null); then
+               result=$(command_exec awk '!/^[[:space:]]*([#]|$)/ { n++ } END { print n+0 }' "$table" 2>/dev/null); then
                 live="${result}건"
             fi
             ;;
         Solaris)
-            command_executed="dfstab·sharetab 메타데이터 및 share -F nfs 목록 조회"
-            if result=$(command_ran "share -F nfs"; LC_ALL=C share -F nfs 2>/dev/null | awk 'NF { n++ } END { print n+0 }'); then
+            if result=$(command_exec LC_ALL=C share -F nfs 2>/dev/null | awk 'NF { n++ } END { print n+0 }'); then
                 live="${result}건"
             fi
             ;;
@@ -85,7 +82,7 @@ audit_unix_nfs_access() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="설정 및 실행 공유를 승인된 디렉터리·클라이언트·권한과 대조하세요."
-    command_result="설정 선언 ${configured}건, 실행 공유 ${live}, 파일 권한 위반 ${violations}건, 설정 조회 불가 ${unknown}건"
+    printf -v command_result -- '- 설정 선언: %s건\n- 실행 공유: %s\n- 파일 권한 위반: %s건\n- 설정 조회 불가: %s건' "$configured" "$live" "$violations" "$unknown"
     if [[ -n "$reported" ]]; then
         command_result+=$'\n'"${reported%$'\n'}"
     fi
@@ -133,7 +130,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

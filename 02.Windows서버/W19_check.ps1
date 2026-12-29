@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -37,11 +38,14 @@ if (-not (Test-RunallMode)) {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'IIS 역할 사용 목적, 담당자와 승인 근거를 확인하세요.'
-$commandExecuted = 'Get-Service -Name ''W3SV[C]'',''IISADMI[N]'',''FTPSV[C]'',''MSFTPSV[C]'''
+$commandExecuted = '실행 없음: IIS 서비스 조회 전 중단'
 try {
-    $services = @(Get-Service -Name 'W3SV[C]','IISADMI[N]','FTPSV[C]','MSFTPSV[C]' -ErrorAction Stop)
-    $commandOutput = @($services | ForEach-Object { "$($_.Name): $($_.Status), 시작 유형: $($_.StartType)" }) -join "`n"
-    if ($services.Count -eq 0) { $commandOutput = 'Windows IIS 웹·FTP·관리 서비스를 찾지 못했습니다.' }
+    $services = @(Invoke-CiipCommand { Get-Service -Name 'W3SV[C]','IISADMI[N]','FTPSV[C]','MSFTPSV[C]' -ErrorAction Stop })
+    $commandOutput = @($services | ForEach-Object {
+        "- $($_.Name) 상태: $($_.Status)"
+        "- $($_.Name) 시작 유형: $($_.StartType)"
+    }) -join "`n"
+    if ($services.Count -eq 0) { $commandOutput = '- IIS 웹·FTP·관리 서비스: 없음' }
     $active = @($services | Where-Object { $_.Status -ne 'Stopped' })
     if ($active.Count -eq 0) {
         $finalResult = 'GOOD'
@@ -49,7 +53,7 @@ try {
         $summary = 'IIS 웹·FTP·관리 서비스가 설치되지 않았거나 모두 중지되어 있습니다.'
     }
 } catch {
-    $commandOutput = "IIS 서비스 목록 조회 미완료 ($($_.Exception.GetType().Name))."
+    $commandOutput = '- IIS 서비스: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

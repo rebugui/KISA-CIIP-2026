@@ -96,7 +96,8 @@ diagnose_dbms_password_baseline() {
             }
         ' /dev/fd/3 /dev/fd/4 3< "$functions" 4< "$snapshot")"; then
             read -r total failed unknown case_sensitive <<< "$counts"
-            evidence="대상 ${total}개, 정책 미충족 ${failed}개, 확인 필요 ${unknown}개, CASE_SENSITIVE_PASSWORD=${case_sensitive}"
+            printf -v evidence -- '- 대상: %s개\n- 정책 미충족: %s개\n- 확인 필요: %s개\n- CASE_SENSITIVE_PASSWORD: %s' \
+                "$total" "$failed" "$unknown" "$case_sensitive"
             if (( failed )); then
                 result="VULNERABLE"
                 status="취약"
@@ -114,7 +115,7 @@ diagnose_dbms_password_baseline() {
     fi
 
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only password lifetime and verification function evidence" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0

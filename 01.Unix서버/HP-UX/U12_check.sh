@@ -39,8 +39,7 @@ GUIDELINE_REMEDIATION="600초(10분)동안 입력이 없는 경우 접속된 Ses
 # 진단 수행
 # TMOUT 대입 행을 읽는다. 결과: 숫자(마지막 대입), "unknown"(해석 불가), 빈 값(설정 없음)
 read_tmout_setting() {
-    command_ran "awk (TMOUT 설정) $1"
-    LC_ALL=C awk '
+    command_exec LC_ALL=C awk '
         /^[ \t]*#/ { next }
         { sub(/[ \t]#.*/, "") }
         /(^|[^A-Za-z0-9_])unset[ \t]+TMOUT/ { bad=1; next }
@@ -69,7 +68,6 @@ diagnose() {
     local status="미진단"
     local inspection_summary=""
     local command_result=""
-    local command_executed=""
     local newline=$'\n'
 
     # 진단 로직 구현
@@ -121,27 +119,25 @@ diagnose() {
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="세션 타임아웃 적절히 설정됨 (${config_details})"
-        command_result="${config_details}"
-        command_executed="시스템 프로파일의 TMOUT 대입 행 조회"
     else
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="세션 타임아웃 설정 미흡 (${config_details})"
-        command_result="${config_details}"
-        command_executed="시스템 프로파일의 TMOUT 대입 행 조회"
     fi
-
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
+    command_none "/etc/profile 및 /etc/bash.bashrc 없음"
+    command_result="- TMOUT: 설정 없음"
+    if [[ -n "$tmout_source" ]]; then
+        command_result="- TMOUT: ${tmout_value}초 (${tmout_source})"
+        local settings
+        settings=$(command_exec grep 'TMOUT=' "$tmout_source" 2>/dev/null || true)
+        [[ -z "$settings" ]] || command_result+="${newline}- 설정: ${settings//$'\n'/$'\n'- 설정: }"
+    fi
 
     if [ "$read_failed" = true ]; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="시스템 프로파일을 읽지 못했거나 TMOUT 설정값을 해석할 수 없습니다. 설정을 직접 확인하세요."
-        command_result="TMOUT 설정 확인 불가"
+        command_result="- TMOUT: 확인 불가 ($candidate 읽기 또는 해석 실패)"
     fi
 
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
@@ -150,14 +146,14 @@ diagnose() {
     if [ "$diagnosis_result" = GOOD ]; then
         local csh_users="" csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
         if [ -r /etc/passwd ]; then
-            csh_users=$(command_ran "awk -F: \$7 ~ /\\/t?csh\$/ { printf \"%s \", \$1 } /etc/passwd"; awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
+            csh_users=$(command_exec awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
         else
             csh_unknown=true
         fi
         if [ -n "$csh_users" ]; then
             for csh_file in /etc/csh.cshrc /etc/csh.login; do
                 [ -e "$csh_file" ] || continue
-                if ! csh_value=$(command_ran "awk $csh_file"; awk '
+                if ! csh_value=$(command_exec awk '
                     { sub(/#.*/, "") }
                     /(^|[;)[:space:]])unset[[:space:]]+autologout/ { print "0"; next }
                     /(^|[;)[:space:]])set[[:space:]]+autologout([[:space:]]*=|[[:space:]]|$)/ {
@@ -179,9 +175,12 @@ diagnose() {
                 fi
             done
             [ -n "${csh_values// /}" ] || csh_problem="autologout 미설정"
-            command_result="${command_result}${newline}[csh 계정] ${csh_users% } / autologout:${csh_values:- 없음}"
+            command_result+="${newline}- csh 계정: ${csh_users% }"
+            local values="${csh_values//$'\n'/ }"
+            command_result+="${newline}- autologout (분): ${values:-설정 없음}"
         fi
         if [ "$csh_unknown" = true ]; then
+            command_result+="${newline}- csh 계정 또는 자동 종료 설정: 확인 불가"
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="csh 사용 계정 또는 autologout 설정을 확인하지 못함"
@@ -190,7 +189,6 @@ diagnose() {
             status="취약"
             inspection_summary="csh 로그인 계정(${csh_users% })의 자동 종료 설정이 기준(10분 이하)에 맞지 않음: ${csh_problem}"
         fi
-        command_executed+="; awk (csh 계정과 /etc/csh.cshrc·csh.login autologout)"
     fi
 
     save_dual_result \
@@ -200,7 +198,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

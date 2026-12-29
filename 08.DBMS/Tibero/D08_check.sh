@@ -42,7 +42,7 @@ GUIDELINE_REMEDIATION="SHA-256 이상의 암호화 알고리즘 적용"
 diagnose() {
     local snapshot="${CIIP_TIBERO_PASSWORD_HASH_EVIDENCE:-}"
     local stats level counts total shadow other
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 활성 해시 설정: 확인 불가"
     local summary="대상 인스턴스에서 D08_check.sh --print-sql 출력 SQL을 읽기 전용으로 실행하고 CIIP 집계를 지정하세요."
 
     if [[ -f "$snapshot" && -r "$snapshot" ]]; then
@@ -71,11 +71,12 @@ diagnose() {
             }
         ' < "$snapshot")"; then
             read -r level counts total shadow other <<< "$stats"
-            evidence="_CRYPTO_LEVEL=${level}"
+            evidence="- _CRYPTO_LEVEL: ${level}"
             if (( counts )); then
-                evidence+=", 전체 계정 ${total}개, SHA-256 저장 표시 ${shadow}개, 기타 저장 표시 ${other}개"
+                printf -v evidence '%s\n- 전체 계정: %s개\n- SHA-256 저장 표시: %s개\n- 기타 저장 표시: %s개' \
+                    "$evidence" "$total" "$shadow" "$other"
             else
-                evidence+=", 계정 집계 미수집"
+                evidence+=$'\n- 계정 집계: 미수집'
             fi
             if (( level == 0 )); then
                 result="VULNERABLE"
@@ -94,7 +95,7 @@ diagnose() {
     fi
 
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "VT_PARAMETER and DBA_USERS aggregate" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

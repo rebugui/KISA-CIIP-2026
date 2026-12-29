@@ -27,7 +27,7 @@ diagnose_http_redirect() {
     local host="${CIIP_HTTP_HOST:-}" port="${CIIP_HTTP_PORT:-80}"
     local path="${CIIP_HTTP_PATH:-/}" expected_host="${CIIP_HTTPS_HOST:-?$host}"
     local expected_port="${CIIP_HTTPS_PORT:-?443}" loopback="${CIIP_HTTP_LOOPBACK:-127.0.0.1}"
-    local result="MANUAL" status="수동진단" response_code scan evidence=""
+    local result="MANUAL" status="수동진단" response_code scan evidence="- HTTP 접속 대상: 미지정 또는 입력 형식 오류"
     local summary="대상 가상 호스트와 루프백 리스너의 주소 및 포트를 확인하세요."
 
     if [[ -n "$host" ]] &&
@@ -35,7 +35,11 @@ diagnose_http_redirect() {
             "$path" "$expected_host" "$expected_port" "$loopback" 2>/dev/null)"; then
         read -r result response_code <<< "$scan"
         if [[ "$response_code" != 0 ]]; then
-            evidence="HTTP 응답 코드 ${response_code}"
+            evidence="- HTTP 응답 코드: ${response_code}"
+        elif ! command -v curl >/dev/null; then
+            evidence="- curl: 명령 없음"
+        else
+            evidence="- HTTP 응답 코드: 확인 불가 (유효한 응답 미확인)"
         fi
         case "$result" in
             GOOD)
@@ -52,12 +56,14 @@ diagnose_http_redirect() {
         esac
     fi
 
+    if [[ "$result" == GOOD ]] && ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'; fi
     if [[ "$result" == GOOD ]] && nginx_other_hosts plain_hosts; then
         result="MANUAL" status="수동진단"
         summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
     fi
+    if [[ -n "$host" ]]; then evidence+=$'\n- 확인 범위: 지정한 호스트의 한 경로 (다른 경로 및 가상 호스트 미확인)'; fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report 'HTTP 확인 입력 없음 또는 형식 오류')" "$GUIDELINE_PURPOSE" \
+        "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
         "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

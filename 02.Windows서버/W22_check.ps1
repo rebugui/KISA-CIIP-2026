@@ -17,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -35,16 +36,20 @@ if (-not (Test-RunallMode)) {
 # Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
 function Get-OtherFtpEvidence {
     try {
-        $script:commandExecuted += '; Get-Service'
-        $running = @(Get-Service -ErrorAction Stop | Where-Object { $_.Status -eq 'Running' })
+        $running = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop } | Where-Object { $_.Status -eq 'Running' })
         $found = @($running | Where-Object {
             ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
             $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
         } | ForEach-Object { "서비스 $($_.Name)" })
         if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
-            $script:commandExecuted += '; [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() (TCP 21)'
-            $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
-            if (@($network.GetActiveTcpListeners() | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
+            try {
+                $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+            } catch {
+                Add-CiipCommandResult -Display '[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()' -Errors $_
+                throw
+            }
+            Add-CiipCommandResult -Display '[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()' -Value (Format-CiipValue $network)
+            if (@(Invoke-CiipCommand { $network.GetActiveTcpListeners() } | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
         }
         return $found
     } catch {
@@ -60,9 +65,15 @@ $commandExecuted = '실행 없음: FTP 사이트 조회 전 중단'
 $commandOutput = ""
 
 try {
-    Import-Module WebAdministration -ErrorAction Stop
-    $commandExecuted = 'Get-Website (FTP 바인딩)'
-    $ftpSites = @(Get-Website -ErrorAction Stop | Where-Object {
+    try {
+        Import-Module WebAdministration -ErrorAction Stop
+        Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $null
+    } catch {
+        Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Errors $_
+        throw
+    }
+    $ftpSites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,PhysicalPath,Bindings `
+        -Nested @{ Bindings = @{ Collection = 'Protocol' } } | Where-Object {
         $_.Bindings.Collection.Protocol -contains 'ftp'
     })
     $checked = 0
@@ -77,9 +88,10 @@ try {
         }
 
         try {
-            $commandExecuted += "; Get-Acl -LiteralPath '$ftpRoot'"
-            $acl = Get-Acl -LiteralPath $ftpRoot -ErrorAction Stop
-            $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+            $acl = Invoke-CiipCommand { Get-Acl -LiteralPath $ftpRoot -ErrorAction Stop } `
+                -Display "Get-Acl -LiteralPath $(ConvertTo-CiipArgument $ftpRoot) -ErrorAction Stop"
+            $rules = Invoke-CiipCommand { $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]) } `
+                -Nested @{ IdentityReference = 'Value' }
             $checked++
             $everyone = @($rules | Where-Object { $_.IdentityReference.Value -eq 'S-1-1-0' })
             $allows = @($everyone | Where-Object { $_.AccessControlType -eq 'Allow' })
@@ -101,7 +113,13 @@ try {
         }
     }
 
-    $commandOutput = "FTP 사이트 $($ftpSites.Count)개, ACL 확인 ${checked}개, 확인 불가 ${unreadable}개, Everyone 허용 ${everyoneAllowed}개, ACL 적용 범위 확인 필요 ${aclReview}개"
+    $commandOutput = @(
+        "- FTP 사이트: $($ftpSites.Count)개"
+        "- ACL 확인: $($checked)개"
+        "- ACL 확인 불가: $($unreadable)개"
+        "- Everyone 허용: $($everyoneAllowed)개"
+        "- ACL 적용 범위 확인 필요: $($aclReview)개"
+    ) -join "`n"
     if ($everyoneAllowed -gt 0) {
         $finalResult = "VULNERABLE"
         $status = "취약"
@@ -113,20 +131,35 @@ try {
         $broad = @()
         $manager = $null
         try {
-            Add-Type -Path (Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll') -ErrorAction Stop
+            $pendingQuery = $null
+            $assembly = Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll'
+            Invoke-CiipCommand { Add-Type -Path $assembly -ErrorAction Stop } `
+                -Display "Add-Type -Path $(ConvertTo-CiipArgument $assembly) -ErrorAction Stop"
+            $pendingQuery = 'New-Object -TypeName Microsoft.Web.Administration.ServerManager'
             $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
-            $commandExecuted += '; (New-Object Microsoft.Web.Administration.ServerManager).GetApplicationHostConfiguration()'
+            Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $manager)
+            $pendingQuery = '$manager.GetApplicationHostConfiguration()'
             $config = $manager.GetApplicationHostConfiguration()
+            Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $config)
+            $pendingQuery = $null
             $names = @($ftpSites | ForEach-Object { [string]$_.Name })
             $scopes = @($names)
-            $commandExecuted += '; ApplicationHost.config GetLocationPaths()'
-            foreach ($path in $config.GetLocationPaths()) {
+            $pendingQuery = '$config.GetLocationPaths()'
+            $locations = $config.GetLocationPaths()
+            Add-CiipCommandResult -Display $pendingQuery -Value $locations
+            $pendingQuery = $null
+            foreach ($path in $locations) {
                 if ($path -and $path.Contains('/') -and ($path.Split('/')[0] -in $names)) { $scopes += $path }
             }
             foreach ($scope in ($scopes | Sort-Object -Unique)) {
-                $commandExecuted += "; ApplicationHost.config GetSection('system.ftpServer/security/authorization', '$scope')"
+                $pendingQuery = "`$config.GetSection('system.ftpServer/security/authorization', $(ConvertTo-CiipArgument $scope))"
                 $section = $config.GetSection('system.ftpServer/security/authorization', $scope)
-                foreach ($rule in $section.GetCollection()) {
+                Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $section)
+                $pendingQuery = '$section.GetCollection()'
+                $collection = $section.GetCollection()
+                Add-CiipCommandResult -Display $pendingQuery -Value $collection -Fields accessType,users,roles,permissions
+                $pendingQuery = $null
+                foreach ($rule in $collection) {
                     if ([string]$rule['accessType'] -in @('1', 'Deny')) { continue }
                     $users = @(([string]$rule['users']).Split(',') | ForEach-Object { $_.Trim() })
                     $roles = @(([string]$rule['roles']).Split(',') | ForEach-Object { $_.Trim() })
@@ -136,12 +169,13 @@ try {
                 }
             }
         } catch {
-            $broad += "권한 부여 규칙 조회 실패: $_"
+            if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
+            $broad += '권한 부여 규칙 조회 실패'
         } finally {
             if ($null -ne $manager) { $manager.Dispose() }
         }
         if ($broad.Count) {
-            $commandOutput += "; 확인 필요한 FTP 권한 부여: $($broad -join ', ')"
+            $commandOutput += "`n- 확인 필요한 FTP 권한 부여: $($broad -join ', ')"
             $summary = "FTP 권한 부여 규칙의 모든 사용자·익명 허용 여부를 확인하십시오."
         } else {
         $finalResult = "GOOD"
@@ -150,7 +184,7 @@ try {
         }
     }
 } catch {
-    $commandOutput = "IIS 사이트 구성을 조회할 수 없습니다."
+    $commandOutput = '- IIS 사이트 구성: 확인 불가'
 }
 
 if ($finalResult -eq 'GOOD') {
@@ -159,7 +193,7 @@ if ($finalResult -eq 'GOOD') {
         $finalResult = 'MANUAL'
         $status = '수동진단'
         $summary = "Microsoft FTP 외의 FTP 서버가 실행 중이거나 실행 여부를 확인하지 못했습니다. 해당 서버의 설정을 확인하세요: $($otherFtp -join ', ')"
-        $commandOutput += "; 타사 FTP: $($otherFtp -join ', ')"
+        $commandOutput += "`n- 타사 FTP: $($otherFtp -join ', ')"
     }
 }
 # 2. lib를 통한 결과 저장

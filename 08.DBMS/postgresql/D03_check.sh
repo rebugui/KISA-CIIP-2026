@@ -46,20 +46,21 @@ fi
 
 diagnose() {
     local max_days="${CIIP_POSTGRESQL_PASSWORD_MAX_DAYS:-}" query state
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 기관의 비밀번호 최대 사용 일수: 확인 불가"
     local summary="기관의 비밀번호 최대 사용 일수와 실제 복잡도 적용 증적을 확인하세요."
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
 
     if [[ "$max_days" =~ ^[1-9][0-9]{0,4}$ ]]; then
         query="$(pg_item_query "$max_days")"
+        evidence="- 비밀번호 만료 설정: 확인 불가"
         summary="대상 서버의 계정 만료 설정을 조회할 수 있는지 확인하세요."
         if state="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
             "${connection[@]}" -d postgres -c "$query" </dev/null 2>/dev/null)" &&
             [[ "$state" =~ ^CIIP:D03:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
             local total=$((10#${BASH_REMATCH[1]})) violations=$((10#${BASH_REMATCH[2]}))
             if (( violations <= total )); then
-                evidence="비밀번호가 설정된 로그인 역할 ${total}개, 만료 기준 초과 또는 무기한 ${violations}개"
+                evidence="- 비밀번호가 설정된 로그인 역할: ${total}개"$'\n'"- 만료 기준 초과 또는 무기한: ${violations}개"
                 if (( violations )); then
                     result="VULNERABLE" status="취약"
                     summary="기관 기준보다 긴 비밀번호 잔여 기간 또는 무기한 설정을 확인했습니다."
@@ -68,9 +69,11 @@ diagnose() {
                 fi
             fi
         fi
+    else
+        command_none "유효한 기관 승인 최대 사용 일수가 지정되지 않음"
     fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only PostgreSQL password expiry settings" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

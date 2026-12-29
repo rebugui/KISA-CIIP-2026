@@ -20,6 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
 
 ITEM_ID="WEB-11"
 ITEM_NAME="웹 서비스 경로 설정"
@@ -33,7 +34,7 @@ GUIDELINE_REMEDIATION="웹 서버의 경로를 별도의 경로로 변경 및 �
 
 resolve_root() {
     [[ "$1" == /* && "$1" != *'$'* && ! "$1" =~ [[:cntrl:]] && -d "$1" ]] || return 1
-    (cd -- "$1" && pwd -P)
+    (web_log_directory "$1")
 }
 
 diagnose() {
@@ -47,7 +48,7 @@ diagnose() {
     local summary="가상 호스트별 실제 문서 루트와 기관의 승인 경로 목록을 확인하세요."
 
     if [[ -f "$policy" && -r "$policy" ]]; then
-        ! type command_ran >/dev/null 2>&1 || command_ran "승인 목록 읽기: $policy"
+        command_read "$policy"
         valid_policy=1
         while IFS= read -r path || [[ -n "$path" ]]; do
             path="${path%$'\r'}"
@@ -87,13 +88,19 @@ diagnose() {
         result="GOOD" status="양호"
         summary="Tomcat Host에서 확인한 배포 경로가 기관 승인 목록과 일치합니다."
     fi
-    local evidence="Host에서 확인한 배포 경로 ${checked}개, 기준 위반 ${violations}개, 확인 필요 ${unresolved}개"
+    local evidence="- Host에서 확인한 배포 경로: ${checked}개
+- 기준 위반: ${violations}개
+- 추가 확인: ${unresolved}개"
+    if [[ -n "$CIIP_COMMAND_LOG" && -s "$CIIP_COMMAND_LOG.xml-error" ]]; then
+        evidence+=$'\n'"- XML 사전 검사: 확인 불가 ($(< "$CIIP_COMMAND_LOG.xml-error"))"
+    fi
     if (( checked )); then
-        evidence+=" 점검 범위: server.xml 등에서 확인한 배포 경로가 승인 목록에 있는지만 점검했으며 경로 안의 애플리케이션 필요 여부는 점검하지 않았습니다. 배포 경로에서 확인한 애플리케이션: $(tomcat_app_names ${roots[@]+"${roots[@]}"})"
+        evidence+=$'\n'"- 배포 경로에서 확인한 애플리케이션: $(tomcat_app_names ${roots[@]+"${roots[@]}"})
+- 확인 범위: 배포 경로의 승인 목록 포함 여부 (애플리케이션 필요 여부 제외)"
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "$evidence" \
-        "$(command_report 'CATALINA_BASE 확인 불가 또는 server.xml 판독 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

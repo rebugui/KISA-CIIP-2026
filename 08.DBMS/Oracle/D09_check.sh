@@ -78,7 +78,7 @@ GUIDELINE_REMEDIATION="로그인 시도 횟수 제한 값 설정"
 
 diagnose() {
     local output stats total enabled disabled unknown
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 로그인 실패 후 잠금 정책: 확인 불가"
     local summary="대상 Oracle 서비스의 사용자와 프로파일을 조회할 수 있는지 확인하세요."
 
     if output="$(run_oracle_sql query_login_lock_inventory)"; then
@@ -89,7 +89,7 @@ diagnose() {
             disabled=$((10#${BASH_REMATCH[3]}))
             unknown=$((total - enabled - disabled))
             if (( total && unknown >= 0 )); then
-                evidence="활성 비밀번호 계정 ${total}개, 실패 후 잠금 적용 ${enabled}개, 잠금 정책 비활성 ${disabled}개, 확인 필요 ${unknown}개"
+                evidence="- 활성 비밀번호 계정: ${total}개"$'\n'"- 실패 후 잠금 적용 계정: ${enabled}개"$'\n'"- 잠금 정책 비활성 계정: ${disabled}개"$'\n'"- 확인 필요 계정: ${unknown}개"
                 if (( disabled )); then
                     result="VULNERABLE"
                     status="취약"
@@ -105,7 +105,7 @@ diagnose() {
         fi
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only Oracle login lock policy counts" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

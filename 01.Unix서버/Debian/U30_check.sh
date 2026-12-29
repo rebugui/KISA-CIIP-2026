@@ -44,7 +44,7 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="전역 UMASK와 대상 로그인 세션의 적용값을 확인하세요."
-    local command_result="전역 또는 계정별 시작 파일의 UMASK 설정 조회 미완료" command_executed="전역·로컬 로그인 계정의 Bash 시작 파일과 /etc/login.defs의 UMASK 항목 조회"
+    local command_result="- UMASK 설정: 확인 불가 (전역 또는 계정별 시작 파일 조회 실패)"
     local files=() file output value context uid_min uid home shell invalid=0 safe=0 weak=0
     local -A reviewed_homes=()
     if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
@@ -55,7 +55,7 @@ diagnose() {
         [[ -f "$file" ]] && files+=("$file")
     done
 
-    uid_min="$(command_ran "awk \$1 == \"UID_MIN\" && \$2 ~ /^[0-9]+\$/ { value=\$2 } END { print value } /etc/login.defs"; awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
+    uid_min="$(command_exec awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
     if [[ -r /etc/passwd ]]; then
         while IFS=: read -r _ _ uid _ _ home shell || [[ -n "$uid$home$shell" ]]; do
@@ -85,7 +85,7 @@ diagnose() {
     fi
 
     if (( ${#files[@]} )) &&
-       output="$(command_ran "awk ${files[*]}"; awk '
+       output="$(command_exec awk '
             { sub(/#.*/, "") }
             FILENAME == "/etc/login.defs" && $1 == "UMASK" {
                 if (NF == 2) print $2; else print "unknown"
@@ -114,8 +114,9 @@ diagnose() {
                 weak=$((weak + 1))
             fi
         done <<< "$output"
-        context="$(command_ran "umask"; umask)"
-        command_result="진단 프로세스 UMASK ${context}, 설정 중 그룹·기타 쓰기 차단 ${safe}건, 미차단 ${weak}건, 해석 불가 ${invalid}건"
+        context="$(command_exec umask)"
+        command_result="- 진단 프로세스 UMASK: ${context}"$'\n'"- 그룹·기타 쓰기를 차단하는 설정: ${safe}건"
+        command_result+=$'\n'"- 그룹·기타 쓰기를 차단하지 않는 설정: ${weak}건"$'\n'"- 해석하거나 확인하지 못한 설정: ${invalid}건"
         if (( invalid == 0 && weak > 0 && safe == 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -129,11 +130,12 @@ diagnose() {
 
     # 사용자 파일만으로는 다른 계정의 적용값을 알 수 없으므로 전역 설정이 있어야 양호다.
     if [[ "$diagnosis_result" == GOOD ]] &&
-       ! { command_ran "grep -E umask /etc/profile /etc/profile.d/*.sh"; grep -Eq '^[[:space:]]*umask[[:space:]]' /etc/profile /etc/profile.d/*.sh 2>/dev/null; } &&
-       ! { command_ran "grep -E UMASK /etc/login.defs"; grep -Eq '^[[:space:]]*UMASK[[:space:]]' /etc/login.defs 2>/dev/null; }; then
+       ! command_exec grep -Eq '^[[:space:]]*umask[[:space:]]' /etc/profile /etc/profile.d/*.sh 2>/dev/null &&
+       ! command_exec grep -Eq '^[[:space:]]*UMASK[[:space:]]' /etc/login.defs 2>/dev/null; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="전역 UMASK 설정이 확인되지 않아 계정별 로그인 세션의 적용값을 확인해야 합니다."
+        command_result+=$'\n'"- 전역 UMASK 설정: /etc/profile, /etc/profile.d, /etc/login.defs에서 확인되지 않음"
     fi
     ciip_account_gate --homes /etc/passwd passwd
     save_dual_result \
@@ -143,7 +145,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

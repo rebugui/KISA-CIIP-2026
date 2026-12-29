@@ -28,18 +28,17 @@ audit_linux_root_file() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="${file}의 소유자와 권한을 확인할 수 없습니다."
-    command_result=""
+    command_result="- $file 소유자·권한: 확인 불가 (파일 없음 또는 조회 실패)"
     local metadata listing
-    command_executed="stat -L -c '%u:%a:%U' ${file}"
     if [[ -f "$file" ]] &&
-       metadata="$(command_ran "stat -Lc %u:%a:%U -- $file"; ciip_bounded_check 5 stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
+       metadata="$(command_exec ciip_bounded_check 5 stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
        [[ "$metadata" =~ ^([0-9]+):([0-7]{1,4}):([^:]+)$ ]]; then
         local owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}"
-        command_result="${file} 소유자 UID ${owner} (${name}), 권한 ${mode}"
+        command_result="- $file 소유자: $name (UID $owner)"$'\n'"- $file 권한: $mode"
         if { [[ "$owner" == 0 ]] || [[ "$allow_service_owners" == true && "$name" =~ ^(bin|sys)$ ]]; } && (( (8#$mode & ~(8#$allowed)) == 0 )); then
-            if ! listing="$(command_ran "ls -ldL -- $file"; LC_ALL=C ciip_bounded_check 5 ls -ldL -- "$file" 2>/dev/null)" ||
+            if ! listing="$(command_exec LC_ALL=C ciip_bounded_check 5 ls -ldL -- "$file" 2>/dev/null)" ||
                 [[ "${listing:10:1}" != " " && "${listing:10:1}" != "." ]]; then
-                command_result+=" / 확장 ACL 또는 권한 표시·ls 수집 실패/지연 확인 필요"
+                command_result+=$'\n'"- $file 확장 ACL: 확인 필요 (권한 표시 또는 ls 수집 실패·지연)"
                 inspection_summary="${file}의 유효 접근 권한을 확인하세요."
                 return 0
             fi
@@ -74,7 +73,8 @@ GUIDELINE_REMEDIATION="/etc/(r)syslog.conf 파일 소유자 및 권한 변경 �
 # 진단 수행
 
 diagnose() {
-    local status="" inspection_summary="" command_result="" command_executed=""
+    local status="" inspection_summary="" command_result=""
+    command_none "기본 설정 파일과 rsyslogd 프로세스를 조회할 수 없음"
     local file evidence="" checked=0 failed=0 unknown=0
     for file in /etc/syslog.conf /etc/rsyslog.conf; do
         [[ -e "$file" || -L "$file" ]] || continue
@@ -104,11 +104,11 @@ diagnose() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="설정 파일 또는 실제 사용·포함 범위가 미확인입니다. 수집 근거의 누락·오류·접근 범위를 확인하세요."
-    command_executed="기본 파일 stat/ACL; 식별 rsyslogd NUL 실행 인수·현재 literal include 재귀 수집예산15초(전체상한 아님); 파일 stat/ls 각5초 및 ACL"
     command_result="${evidence%$'\n'}"
     if [[ -z "$evidence" ]]; then
-        command_result="점검 경로 /etc/syslog.conf /etc/rsyslog.conf에서 확인된 설정 파일 0개"
+        command_result="- 기본 경로에서 확인된 설정 파일: 0개"
     fi
+    command_result+=$'\n- 확인 범위: /etc/syslog.conf 및 /etc/rsyslog.conf와 식별된 rsyslogd의 현재 포함 파일 (로드 시점 별도 확인)'
     if (( failed > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -126,7 +126,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

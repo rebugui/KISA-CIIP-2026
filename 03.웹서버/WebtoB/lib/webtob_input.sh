@@ -9,6 +9,11 @@ webtob_format() {
     case "$1" in
         *.[Yy][Mm][Ll]|*.[Yy][Aa][Mm][Ll]) echo yaml ;;
         *.[Jj][Ss][Oo][Nn]) echo json ;;
-        *) LC_ALL=C awk 'NR==1 {sub(/^\357\273\277/,"")} NF { print ($0 ~ /^[[:space:]]*\{/ ? "json" : "text"); exit }' "$2" ;;
+        *)
+            local -a runner=()
+            if [[ "$1" == "$2" ]] && declare -F command_exec >/dev/null; then
+                runner=(command_exec LC_ALL=C)
+            fi
+            LC_ALL=C ${runner[@]+"${runner[@]}"} awk 'NR==1 {sub(/^\357\273\277/,"")} NF { print ($0 ~ /^[[:space:]]*\{/ ? "json" : "text"); exit }' "$2" ;;
     esac
 }

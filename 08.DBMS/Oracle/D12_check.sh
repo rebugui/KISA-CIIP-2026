@@ -33,16 +33,16 @@ oracle_require_local_host
 diagnose() {
     local listener="${CIIP_ORACLE_LISTENER:-LISTENER}"
     local output version security major
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 리스너 관리 인증: 확인 불가"
     local summary="지정한 Oracle 리스너의 버전 및 관리 인증 상태를 확인하세요."
 
     if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
-        { command_ran "lsnrctl status $listener"; output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; }; then
+        output="$(oracle_listener_status "$listener" 2>/dev/null)"; then
         version="$(awk '/^Version[[:blank:]]+TNSLSNR/{print}' <<< "$output")"
         security="$(awk '/^Security[[:blank:]]+/{sub(/^Security[[:blank:]]+/, ""); sub(/[[:space:]]+$/, ""); print}' <<< "$output")"
         if [[ "$version" =~ ^Version[[:blank:]]+TNSLSNR[^[:cntrl:]]*Version[[:blank:]]+([1-9][0-9]?)\.[0-9]+[^[:cntrl:]]*$ ]]; then
             major="${BASH_REMATCH[1]}"
-            evidence="실행 중인 리스너 주 버전: ${major}"
+            evidence="- 리스너: ${listener}"$'\n'"- 실행 중인 리스너 주 버전: ${major}"$'\n'"- 관리 인증: ${security:-확인 불가}"
             case "$security" in
                 OFF)
                     if (( major >= 12 )); then
@@ -71,8 +71,9 @@ diagnose() {
             esac
         fi
     fi
+    if ! command -v lsnrctl >/dev/null 2>&1; then evidence+=$'\n- lsnrctl: 명령 없음'; fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "lsnrctl status" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

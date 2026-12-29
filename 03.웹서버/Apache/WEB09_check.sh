@@ -26,7 +26,7 @@ collect_web_processes() {
     local entry
     for entry in /proc/[0-9]*/status; do
         [[ -r "$entry" ]] || continue
-        awk -v names=" $* " '
+        command_exec awk -v names=" $* " '
             /^Name:/ {
                 name=$2
                 if (!index(names, " " name " ")) exit
@@ -45,15 +45,13 @@ diagnose_web_worker_account() {
     local product="$1" approved_uid="$2"
     shift 2
     local processes counts workers root_workers unknown unapproved
-    local source_label="ps (PID, parent PID, effective UID and command)"
+    local source_label="ps"
     local result="MANUAL" status="수동진단" evidence=""
     local summary="현재 프로세스 범위에서 ${product} 요청 처리 프로세스의 권한을 확인할 수 없습니다."
 
-    command_ran "ps -e -o pid= -o ppid= -o uid= -o comm="
-    if ! processes="$(LC_ALL=C ps -e -o pid= -o ppid= -o uid= -o comm= 2>/dev/null)"; then
-        command_ran "awk (PID, PPID, UID, Name) /proc/*/status"
+    if ! processes="$(command_exec LC_ALL=C ps -e -o pid= -o ppid= -o uid= -o comm= 2>/dev/null)"; then
         processes="$(collect_web_processes "$@")"
-        source_label="Linux /proc process status (PID, parent PID, effective UID and name)"
+        source_label="/proc/*/status"
     fi
 
     counts="$(awk -v names=" $* " -v approved="$approved_uid" '
@@ -79,7 +77,11 @@ diagnose_web_worker_account() {
         }
     ' <<< "$processes")"
     read -r workers root_workers unknown unapproved <<< "$counts"
-    evidence="요청 처리 프로세스 ${workers}개, 유효 UID 0 ${root_workers}개, UID 확인 불가 ${unknown}개, 승인 여부 확인 필요 ${unapproved}개"
+    evidence="- 프로세스 조회 출처: $source_label
+- 요청 처리 프로세스: ${workers}개
+- 유효 UID 0: ${root_workers}개
+- UID 확인 불가: ${unknown}개
+- 승인 여부 확인 필요: ${unapproved}개"
     if (( root_workers )); then
         result="VULNERABLE"
         status="취약"
@@ -95,27 +97,26 @@ diagnose_web_worker_account() {
     if [[ "$result" == GOOD ]]; then
         local admin=0
         web_account_admin_state "$approved_uid" || admin=$?
-        evidence+=" 점검 범위: 로컬 계정·그룹·sudo 설정. doas·polkit·capabilities 등 다른 권한 경로는 확인하지 않았습니다."
-        source_label+="; /etc/passwd, /etc/group, sudoers (read only)"
         case "$admin" in
-            0) evidence+=", sudo 규칙 해당 없음" ;;
+            0) evidence+=$'\n- sudo 규칙: 해당 없음' ;;
             1)
                 result="VULNERABLE"
                 status="취약"
                 summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
-                evidence+=", sudo 전체 명령 허용"
+                evidence+=$'\n- sudo 규칙: 전체 명령 허용'
                 ;;
             *)
                 result="MANUAL"
                 status="수동진단"
                 summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
-                evidence+=", 관리자 권한 확인 불완전"
+                evidence+=$'\n- 관리자 권한: 확인 불가 (그룹 또는 sudo 권한 미확인)'
                 ;;
         esac
+        evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정 (doas·polkit·capabilities 등 미확인)'
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report '프로세스 조회 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

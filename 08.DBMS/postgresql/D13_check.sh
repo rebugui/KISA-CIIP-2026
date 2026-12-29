@@ -42,7 +42,7 @@ fi
 result="MANUAL"
 status="수동진단"
 summary="대상 DB 서버의 운영체제를 확인한 뒤 Windows의 ODBC/OLE DB 데이터 원본과 드라이버를 승인 목록과 대조하세요."
-evidence="대상 서버 운영체제를 확인하지 못했습니다."
+evidence="- 대상 서버 운영체제: 확인 불가"
 query="$(pg_item_query)"
 host="${DB_HOST:-${PGHOST:-localhost}}"
 if version=$(PGCONNECT_TIMEOUT=5 PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" \
@@ -54,12 +54,12 @@ if version=$(PGCONNECT_TIMEOUT=5 PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" 
         platform="${BASH_REMATCH[2]}"
         if [[ "$platform" =~ ^[A-Za-z0-9_]+-([A-Za-z0-9_]+-)?(linux(-(gnu[a-z0-9]*|musl[a-z0-9]*))?|darwin[0-9.]*|freebsd[0-9.]*|openbsd[0-9.]*|netbsd[0-9.]*|solaris[0-9.]*|aix[0-9.]*|hpux[0-9.]*)$ ]]; then
             result="N/A"
-            evidence="PostgreSQL 서버 빌드 플랫폼: $platform"
+            evidence="- PostgreSQL 서버 빌드 플랫폼: $platform"
         elif [[ "$platform" =~ -(mingw(32|64)|windows(-msvc)?)$ ]]; then
-            evidence="PostgreSQL 서버 빌드 플랫폼: $platform"
+            evidence="- PostgreSQL 서버 빌드 플랫폼: $platform"
         fi
     elif [[ "$version" =~ ^PostgreSQL[[:space:]][0-9.]+,[[:space:]]compiled[[:space:]]by[[:space:]]Visual[[:space:]]C\+\+[[:space:]]build[[:space:]][0-9]+,[[:space:]](32|64)-bit$ ]]; then
-        evidence="PostgreSQL 서버가 Windows용 Visual C++ 빌드를 보고했습니다."
+        evidence="- PostgreSQL 서버 빌드 플랫폼: Windows용 Visual C++"
     fi
 fi
 if [[ "$result" == "N/A" ]]; then
@@ -68,6 +68,6 @@ if [[ "$result" == "N/A" ]]; then
 fi
 
 pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$query" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

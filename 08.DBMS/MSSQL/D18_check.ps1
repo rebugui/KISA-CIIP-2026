@@ -25,6 +25,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-18'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport $Database
 
 # Parameters
@@ -49,7 +50,7 @@ $remediation = 'DBA 계정의 Role 설정에서 Public 그룹 권한 취소'
 if ([string]::IsNullOrWhiteSpace($Database)) { $Database = 'master' }
 $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
-$commandExecuted = "Get-Service (SQL Server Database Engine)"
+$commandExecuted = ""
 
 $query = @"
 IF IS_SRVROLEMEMBER('sysadmin') = 1
@@ -65,13 +66,16 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 
 try {
     $inspection_summary = "선택한 데이터베이스에서 public의 개체 권한을 조회할 수 없습니다."
-    $commandExecuted = "read-only SQL Server public grants by scope"
     $rows = @(Get-CiipMssqlRows $ITEM_ID $database $query)
     if ($rows.Count -eq 1) {
         $row = $rows[0]
         $counts = @($row.ObjectGrants, $row.SchemaGrants, $row.DatabaseGrants)
         if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0) {
-            $command_result = "public 직접 부여 사용자 개체·열 $($row.ObjectGrants)건, 스키마 $($row.SchemaGrants)건, 데이터베이스(CONNECT 제외) $($row.DatabaseGrants)건"
+            $command_result = @(
+                "- public 직접 부여 사용자 개체·열: $($row.ObjectGrants)건"
+                "- public 직접 부여 스키마: $($row.SchemaGrants)건"
+                "- public 직접 부여 데이터베이스(CONNECT 제외): $($row.DatabaseGrants)건"
+            ) -join "`n"
             $inspection_summary = "선택한 데이터베이스($database)의 public 권한을 기관 승인 목록과 대조하세요. 다른 데이터베이스는 이름을 첫 번째 인수로 전달해 각각 조회하세요."
         }
     }

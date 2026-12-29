@@ -47,18 +47,18 @@ diagnose() {
     if platform="$(query_mssql_catalog "$(mssql_item_sql)")"; then
         case "$platform" in
             CIIP:D13:Linux:END)
-                result="N/A" status="N/A" evidence="대상 SQL Server 호스트 OS: Linux"
+                result="N/A" status="N/A" evidence="- 대상 SQL Server 호스트 OS: Linux"
                 summary="가이드라인 D-13은 Windows OS에 적용됩니다. 별도 Windows 클라이언트는 해당 호스트에서 점검하세요."
                 ;;
             CIIP:D13:Windows:END)
-                evidence="대상 SQL Server 호스트 OS: Windows"
+                evidence="- 대상 SQL Server 호스트 OS: Windows"
                 summary="대상 Windows 호스트의 32비트 및 64비트 ODBC 관리자에서 사용자·시스템 DSN과 드라이버를 확인하고 OLE DB 공급자 목록을 승인된 사용 내역과 대조하세요."
                 ;;
         esac
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only SQL Server host platform query" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

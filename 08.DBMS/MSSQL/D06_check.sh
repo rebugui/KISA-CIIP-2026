@@ -28,6 +28,7 @@ diagnose_dbms_account_sharing() {
 
     if [[ ! -f "$usage" || ! -r "$usage" ]]; then usage=/dev/null; fi
     if [[ -f "$catalog" && -r "$catalog" ]]; then
+        if [[ "$usage" != /dev/null ]]; then dbms_submission "$usage"; fi
         if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -F '\t' -v bom=$'\xef\xbb\xbf' '
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
@@ -75,7 +76,7 @@ diagnose_dbms_account_sharing() {
             }
         ' /dev/fd/3 /dev/fd/4 3< "$catalog" 4< "$usage")"; then
             read -r total reviewed shared <<< "$counts"
-            evidence="전체 계정 ${total}개, 사용 확인 ${reviewed}개, 공유 계정 ${shared}개"
+            evidence="- 활성 계정: ${total}개"$'\n'"- 사용 확인 계정: ${reviewed}개"$'\n'"- 공유 계정: ${shared}개"
             if (( shared )); then
                 result="VULNERABLE"
                 status="취약"
@@ -92,8 +93,8 @@ diagnose_dbms_account_sharing() {
         fi
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "catalog and account usage evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

@@ -49,18 +49,18 @@ diagnose() {
     if state="$(query_mssql_catalog "$(mssql_item_sql)")"; then
         case "$state" in
             CIIP:D01:DISABLED:END)
-                result="GOOD" status="양호" evidence="기본 SQL 관리자 로그인 비활성"
+                result="GOOD" status="양호" evidence="- 기본 SQL 관리자 로그인: 비활성"
                 summary="기본 SQL 관리자 계정이 비활성화되어 있습니다."
                 ;;
             CIIP:D01:ACTIVE:END|CIIP:D01:ACTIVE_POLICY_OFF:END)
-                evidence="기본 SQL 관리자 로그인 활성"
-                if [[ "$state" == CIIP:D01:ACTIVE_POLICY_OFF:END ]]; then evidence+=" / 비밀번호 정책 검사 비활성"; fi
+                evidence="- 기본 SQL 관리자 로그인: 활성"
+                if [[ "$state" == CIIP:D01:ACTIVE_POLICY_OFF:END ]]; then evidence+=$'\n- 비밀번호 정책 검사: 비활성'; fi
                 summary="초기 비밀번호 변경 이력과 기본 관리자 계정 사용 정책을 확인하세요."
                 ;;
         esac
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only SQL Server default administrator login state" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

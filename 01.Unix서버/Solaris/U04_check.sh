@@ -41,7 +41,6 @@ diagnose() {
     local status="미진단"
     local inspection_summary=""
     local command_result=""
-    local command_executed=""
     local newline=$'\n'
 
     # 진단 로직 구현
@@ -62,7 +61,7 @@ diagnose() {
     # 2) Check /etc/passwd fields (Solaris: field 2 should be 'x')
     local passwd_readable=true
     [ -r "$passwd_file" ] || passwd_readable=false
-    [ "$passwd_readable" = false ] || command_ran "파일 읽기: $passwd_file"
+    [ "$passwd_readable" = false ] || command_read "$passwd_file"
     [ "$passwd_readable" = false ] || while IFS=: read -r username password uid uid_number gid gecos home shell || [[ -n "$username$password" ]]; do
         case "$username" in ''|\#*|+*|-*) continue ;; esac
         if [ "$password" != "x" ]; then
@@ -78,17 +77,20 @@ diagnose() {
     # 실제 ls -l 명령 실행 결과 캡처
     local ls_shadow_output=""
     if [ -f "$shadow_file" ]; then
-        ls_shadow_output=$(command_ran "ls -l $shadow_file"; ls -l "$shadow_file" 2>/dev/null)
+        ls_shadow_output=$(command_exec ls -l "$shadow_file" 2>/dev/null)
     else
-        ls_shadow_output="[FILE NOT FOUND: ${shadow_file}]"
+        ls_shadow_output="없음"
     fi
 
 
-    command_result="${ls_shadow_output}"
-    command_executed="계정 파일 보호 표식 및 비밀번호 저장소 확인"
-
-    if [ -n "$non_shadow_users" ]; then
-         command_result="${command_result}${newline}${newline}[Warning: Non-Shadow Users]${newline}${non_shadow_users%, }"
+    command_result="- /etc/shadow: ${ls_shadow_output}"
+    if [[ "$passwd_readable" == false ]]; then
+        command_result+="${newline}- /etc/passwd: 확인 불가 (읽기 권한 없음)"
+        command_none "/etc/passwd 읽기 권한 없음 및 /etc/shadow 없음"
+    else
+        command_result+="${newline}- 보호되지 않은 계정: ${non_shadow_users%, }"
+        [[ -n "$non_shadow_users" ]] || command_result+="없음"
+        [[ -z "$unknown_users" ]] || command_result+="${newline}- 암호화 여부 확인 불가: ${unknown_users%, }"
     fi
 
     # 최종 판정
@@ -107,7 +109,6 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="/etc/passwd 파일을 읽을 수 없어 확인하지 못함"
-        command_result="${command_result}${newline}/etc/passwd 조회 불가"
     fi
 
     # 암호화 저장은 그 자체로 양호 조건이다. 해시 형식을 알 수 없거나 조회하지 못하면 확정하지 않는다.
@@ -116,7 +117,7 @@ diagnose() {
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="/etc/passwd 비밀번호 필드의 암호화 여부를 구분할 수 없는 계정: ${unknown_users%, }"
-        elif [ "$diagnosis_result" = VULNERABLE ] && { command_ran "grep (해시·x 필드) $passwd_file"; true; } && grep '^[^:]*:[${]' "$passwd_file" >/dev/null 2>&1 && ! grep '^[^:]*:x:' "$passwd_file" >/dev/null 2>&1; then
+        elif [ "$diagnosis_result" = VULNERABLE ] && command_exec grep '^[^:]*:[${]' "$passwd_file" >/dev/null 2>&1 && ! command_exec grep '^[^:]*:x:' "$passwd_file" >/dev/null 2>&1; then
             diagnosis_result="GOOD"
             status="양호"
             inspection_summary="/etc/passwd의 비밀번호가 암호화되어 저장됨"
@@ -137,7 +138,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -25,6 +26,56 @@ $ITEM_ID = "WEB-22"
 $ITEM_NAME = "에러 페이지 관리"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
+
+function Format-IisErrorPath($Value) {
+    if ($Value -isnot [string] -or $Value -notmatch '^\s*[a-z][a-z0-9+.-]*://') { return $Value }
+    $uri = $null
+    if (![Uri]::TryCreate($Value, [UriKind]::Absolute, [ref]$uri)) { return '(주소 해석 실패, 원문 생략)' }
+    $userInfo = if ($uri.UserInfo) { '있음 (생략)' } else { '없음' }
+    $query = if ($uri.Query) { '있음 (생략)' } else { '없음' }
+    return "절대 주소 (Scheme: $($uri.Scheme), IdnHost: $($uri.IdnHost), Port: $($uri.Port), UserInfo: $userInfo, 쿼리: $query)"
+}
+
+# 판정에는 원래 IIS 개체를 전달하고 기록용 사본에서만 주소를 처리한다.
+function Read-IisErrorSection([string]$PSPath, [string]$Location) {
+    $params = @{ PSPath=$PSPath; Filter='system.webServer/httpErrors'; ErrorAction='Stop' }
+    $display = "Get-WebConfiguration -PSPath $(ConvertTo-CiipArgument $PSPath)"
+    if ($PSBoundParameters.ContainsKey('Location')) {
+        $params.Location = $Location
+        $display += " -Location $(ConvertTo-CiipArgument $Location)"
+    }
+    $display += " -Filter 'system.webServer/httpErrors' -ErrorAction Stop"
+    try { $section = Get-WebConfiguration @params }
+    catch { Add-CiipCommandResult -Display $display -Errors $_; throw }
+
+    $fields = 'errorMode','existingResponse','defaultResponseMode','defaultPath','Collection'
+    $mappingFields = 'statusCode','subStatusCode','responseMode','path','prefixLanguageFilePath'
+    try {
+        $records = foreach ($item in $section) {
+            $rules = $item.Collection
+            if ($null -ne $rules) {
+                $rules = @(foreach ($rule in $rules) {
+                    [pscustomobject]@{
+                        statusCode = $rule.statusCode
+                        subStatusCode = $rule.subStatusCode
+                        responseMode = $rule.responseMode
+                        path = Format-IisErrorPath $rule.path
+                        prefixLanguageFilePath = Format-IisErrorPath $rule.prefixLanguageFilePath
+                    }
+                })
+            }
+            [pscustomobject]@{
+                errorMode = $item.errorMode
+                existingResponse = $item.existingResponse
+                defaultResponseMode = $item.defaultResponseMode
+                defaultPath = Format-IisErrorPath $item.defaultPath
+                Collection = $rules
+            }
+        }
+        Add-CiipCommandResult -Display $display -Value $records -Fields $fields -Nested @{Collection=$mappingFields}
+    } catch { Add-CiipCommandResult -Display $display -Errors $_ }
+    return ,$section
+}
 
 # 정적 파일 본문은 출력하지 않는다. 언어별 상대 매핑의 실제 응답은 운영자가 확인한다.
 function Test-IisErrorFile($mode, [string]$path, [string]$prefix) {
@@ -40,25 +91,31 @@ function Test-IisErrorFile($mode, [string]$path, [string]$prefix) {
         return 'MANUAL: 로컬 드라이브의 일반 파일 확인 필요'
     }
     $stream = $null
+    $readDisplay = $null
     try {
-        $script:commandExecuted += "; Get-Item -LiteralPath '$path'"
-        $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        $file = Invoke-CiipCommand { Get-Item -LiteralPath $path -ErrorAction Stop } -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
         if ($file -isnot [IO.FileInfo] -or $file.Length -le 0 -or $file.Length -gt 65536) {
             return 'MANUAL: 정적 파일 형식 또는 전체 본문 검토 필요'
         }
-        if ($env:OS -eq 'Windows_NT' -and ([IO.DriveInfo]::new($file.Directory.Root.FullName)).DriveType -ne 'Fixed') {
+        if ($env:OS -eq 'Windows_NT' -and (Invoke-CiipCommand { ([IO.DriveInfo]::new($file.Directory.Root.FullName)).DriveType } -Display "([IO.DriveInfo]::new($(ConvertTo-CiipArgument $file.Directory.Root.FullName))).DriveType") -ne 'Fixed') {
             return 'MANUAL: 로컬 고정 디스크 확인 필요'
         }
         $node = $file
         while ($node) {
-            if (([int]$node.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { return 'MANUAL: 재분석 지점의 실제 대상 확인 필요' }
+            $attrs = $node.Attributes
+            Add-CiipCommandResult -Display "`$node.Attributes ($($node.FullName))" -Value $attrs
+            if (([int]$attrs -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { return 'MANUAL: 재분석 지점의 실제 대상 확인 필요' }
             if ($node -is [IO.FileInfo]) { $node = $node.Directory } else { $node = $node.Parent }
         }
-        $script:commandExecuted += "; [IO.File]::OpenRead('$($file.FullName)')"
+        $readDisplay = "[IO.File]::OpenRead($(ConvertTo-CiipArgument $file.FullName))"
         $stream = [IO.File]::OpenRead($file.FullName)
+        Add-CiipCommandResult -Display $readDisplay -Value (Format-CiipValue $stream)
+        $readDisplay = '$reader.ReadBlock($buffer, 0, 65537)'
         $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false,$true), $true)
         $buffer = New-Object 'char[]' 65537
         $count = $reader.ReadBlock($buffer,0,$buffer.Length)
+        Add-CiipCommandResult -Display $readDisplay -Value $count
+        $readDisplay = $null
         if ($count -eq $buffer.Length) { return 'MANUAL: 전체 본문 검토 필요' }
         $body = [string]::new($buffer,0,$count)
         if ($body -match 'Microsoft-IIS/[0-9]+\.[0-9]+') { return 'VULNERABLE: 오류 파일 본문에 IIS 버전 표기 확인' }
@@ -67,35 +124,44 @@ function Test-IisErrorFile($mode, [string]$path, [string]$prefix) {
             return 'GOOD: 정적 오류 파일의 일반 안내 문구 확인'
         }
         return 'MANUAL: 정적 오류 파일 본문의 중요정보 노출 여부 확인 필요'
-    } catch { return "MANUAL: 오류 파일 읽기 실패 ($($_.Exception.GetType().Name))" }
+    } catch {
+        if ($readDisplay) { Add-CiipCommandResult -Display $readDisplay -Value $null -Errors $_ }
+        return "MANUAL: 오류 파일 읽기 실패 ($($_.Exception.GetType().Name))"
+    }
     finally { if ($stream) { $stream.Dispose() } }
 }
 
 # A child web.config can replace the effective error response without creating an IIS application.
 # Keep the result manual unless every reachable child path can be inspected within a small bound.
 function Test-IisChildErrorScope([string]$physicalPath) {
+    $scans = [Collections.Generic.List[object]]::new()
+    $scan = $null
     $path = [Environment]::ExpandEnvironmentVariables($physicalPath)
     if (!$path -or ![IO.Path]::IsPathRooted($path) -or $path -match '^[/\\]{2}|%[^%]+%') {
         return 'MANUAL: 사이트 물리 경로를 로컬 절대경로로 확인할 수 없음'
     }
     try {
-        $root = Get-Item -LiteralPath $path -ErrorAction Stop
+        $root = Invoke-CiipCommand { Get-Item -LiteralPath $path -ErrorAction Stop } -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
         if ($root -isnot [IO.DirectoryInfo] -or
             ([int]$root.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
             return 'MANUAL: 사이트 물리 경로 또는 재분석 지점 확인 필요'
         }
         $pending = New-Object 'System.Collections.Generic.Stack[string]'
-        $script:commandExecuted += "; [IO.Directory]::EnumerateFileSystemEntries('$($root.FullName)') (하위 web.config 검색, 최대 5000개·3초)"
+        # 판정 시간에 보고서 서식 처리 시간을 포함하지 않는다.
         $pending.Push($root.FullName)
         $visited = 0
         $deadline = [DateTime]::UtcNow.AddSeconds(3)
         while ($pending.Count) {
             if ([DateTime]::UtcNow -gt $deadline) { return 'MANUAL: 하위 오류 설정 검색 시간 초과' }
             $directory = $pending.Pop()
+            $scan = @{Folder=$directory; Entries=[Collections.Generic.List[string]]::new(); Attributes=[Collections.Generic.List[object]]::new()}
+            $scans.Add($scan)
             foreach ($child in [IO.Directory]::EnumerateFileSystemEntries($directory)) {
+                $scan.Entries.Add($child)
                 $visited++
                 if ($visited -gt 5000) { return 'MANUAL: 하위 오류 설정 검색 범위 초과' }
                 $attributes = [IO.File]::GetAttributes($child)
+                $scan.Attributes.Add($attributes)
                 if (([int]$attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
                     return 'MANUAL: 하위 재분석 지점의 오류 응답 확인 필요'
                 }
@@ -107,17 +173,30 @@ function Test-IisChildErrorScope([string]$physicalPath) {
             }
         }
         return ''
-    } catch { return "MANUAL: 하위 오류 설정 검색 실패 ($($_.Exception.GetType().Name))" }
+    } catch {
+        if ($null -ne $scan) { $scan.Error = $_ }
+        return "MANUAL: 하위 오류 설정 검색 실패 ($($_.Exception.GetType().Name))"
+    } finally {
+        foreach ($scan in $scans) {
+            $attributeFailure = $scan.Error -and $scan.Entries.Count -gt $scan.Attributes.Count
+            $enumError = if (!$attributeFailure) { $scan.Error }
+            Add-CiipCommandResult -Display "[IO.Directory]::EnumerateFileSystemEntries($(ConvertTo-CiipArgument $scan.Folder))" -Value $scan.Entries -Errors $enumError
+            for ($i=0; $i -lt $scan.Attributes.Count; $i++) {
+                Add-CiipCommandResult -Display "[IO.File]::GetAttributes($(ConvertTo-CiipArgument $scan.Entries[$i]))" -Value $scan.Attributes[$i]
+            }
+            if ($attributeFailure) {
+                Add-CiipCommandResult -Display "[IO.File]::GetAttributes($(ConvertTo-CiipArgument $scan.Entries[-1]))" -Value $null -Errors $scan.Error
+            }
+        }
+    }
 }
 
 $observations = New-Object 'System.Collections.Generic.List[string]'
 function Add-Observation([string]$location, [string]$outcome) {
     $observations.Add("$outcome [$location]")
 }
-$commandExecuted = '실행 없음: 사이트 조회 전 중단'
 try {
-    $commandExecuted = 'Get-Website'
-    $sites = @(Get-Website -ErrorAction Stop)
+    $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,PhysicalPath)
     if (!$sites.Count) { Add-Observation 'IIS' 'MANUAL: 사이트 없음' }
     foreach ($site in $sites) {
         $name = [string]$site.Name
@@ -125,16 +204,14 @@ try {
         $childScope = Test-IisChildErrorScope ([string]$site.PhysicalPath)
         if ($childScope) { Add-Observation $name $childScope }
         try {
-            $commandExecuted += "; Get-WebVirtualDirectory -Site '$name'"
-            if (@(Get-WebVirtualDirectory -Site $name -ErrorAction Stop).Count -gt 0) {
+            if (@(Invoke-CiipCommand { Get-WebVirtualDirectory -Site $name -ErrorAction Stop } -Display "Get-WebVirtualDirectory -Site $(ConvertTo-CiipArgument $name) -ErrorAction Stop" -Fields Path).Count -gt 0) {
                 Add-Observation $name 'MANUAL: 가상 디렉터리의 유효 오류 응답 확인 필요'
             }
         } catch { Add-Observation $name "MANUAL: 가상 디렉터리 조회 실패 ($($_.Exception.GetType().Name))" }
         $locations = @($name)
         $physical = @{ $name = [string]$site.PhysicalPath }
         try {
-            $commandExecuted += "; Get-WebApplication -Site '$name'"
-            foreach ($application in @(Get-WebApplication -Site $name -ErrorAction Stop)) {
+            foreach ($application in @(Invoke-CiipCommand { Get-WebApplication -Site $name -ErrorAction Stop } -Display "Get-WebApplication -Site $(ConvertTo-CiipArgument $name) -ErrorAction Stop" -Fields Path,PhysicalPath)) {
                 if (!$application.Path) { Add-Observation $name 'MANUAL: 애플리케이션 경로 누락' }
                 elseif ($application.Path -ne '/') {
                     $locations += "$name$($application.Path)"
@@ -147,20 +224,22 @@ try {
         } catch { Add-Observation $name "MANUAL: 애플리케이션 조회 실패 ($($_.Exception.GetType().Name))" }
         foreach ($location in $locations) {
             try {
-                $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location '$location' -Filter 'system.webServer/httpErrors'"
-                $section = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/httpErrors' -ErrorAction Stop
+                $section = Read-IisErrorSection -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location
                 # A web.config of the site or application overrides applicationHost.config.
                 # An application without its own file still inherits from a parent application or the site root.
                 $inherited = $false
                 $scope = $location
                 while ($scope) {
                     $parentFolder = [Environment]::ExpandEnvironmentVariables([string]$physical[$scope])
-                    if ($parentFolder -and (Test-Path -LiteralPath (Join-Path $parentFolder 'web.config') -ErrorAction SilentlyContinue)) { $inherited = $true }
+                    if ($parentFolder) {
+                        $config = Join-Path $parentFolder 'web.config'
+                        if (Invoke-CiipCommand { Test-Path -LiteralPath $config -ErrorAction SilentlyContinue } -Display "Test-Path -LiteralPath $(ConvertTo-CiipArgument $config) -ErrorAction SilentlyContinue") { $inherited = $true }
+                    }
                     $scope = if ($scope.Length -gt $name.Length) { $scope.Substring(0, $scope.LastIndexOf('/')) } else { '' }
                 }
                 if ($inherited) {
-                    $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST/$location' -Filter 'system.webServer/httpErrors'"
-                    $section = Get-WebConfiguration -PSPath "MACHINE/WEBROOT/APPHOST/$location" -Filter 'system.webServer/httpErrors' -ErrorAction Stop
+                    $appPath = "MACHINE/WEBROOT/APPHOST/$location"
+                    $section = Read-IisErrorSection -PSPath $appPath
                 }
                 if (!$section) { Add-Observation $location 'MANUAL: httpErrors 설정 누락'; continue }
                 $mode = [string]$section.errorMode
@@ -194,7 +273,8 @@ if ($observations -match '^VULNERABLE:') {
     $status = '수동진단'
     $summary = '오류 응답의 설정 또는 본문을 확인할 수 없는 범위가 있습니다. 유효 httpErrors 설정과 외부 클라이언트에 반환된 오류 응답 본문을 대조하십시오.'
 }
-$commandOutput = $observations -join "`n"
+$commandOutput = ($observations | ForEach-Object { "- 오류 응답: $_" }) -join "`n"
+$commandOutput += "`n- 표시 범위: 민감정보 보호를 위해 오류 파일 본문과 절대 주소의 경로·사용자 정보·쿼리 값 생략"
 
 # 2. lib를 통한 결과 저장
 $purpose = '에러 페이지에서 웹 서버 버전 및 종류, OS 정보 등 웹 서버와 관련된 불필요한 정보 및 에러 코드를 통한 기술적 취약점이 노출되는 것을 최소화하기 위함'
@@ -209,7 +289,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $commandOutput `
-    -CommandExecuted $commandExecuted `
+    -CommandExecuted '' `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `

@@ -33,11 +33,11 @@ oracle_require_local_host
 diagnose() {
     local listener="${CIIP_ORACLE_LISTENER:-LISTENER}"
     local output endpoints
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 리스너 접속 주소: 확인 불가"
     local summary="지정한 Oracle 리스너의 실행 중인 접속 주소를 확인하세요."
 
     if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
-        { command_ran "lsnrctl status $listener"; output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; }; then
+        output="$(oracle_listener_status "$listener" 2>/dev/null)"; then
         if endpoints="$(awk '
             /^Listening Endpoints Summary[.]*[[:space:]]*$/ { sections++; active=1; next }
             /^Services Summary[.]*[[:space:]]*$/ || /^The listener supports no services/ {
@@ -59,7 +59,7 @@ diagnose() {
         ' <<< "$output")"; then
             local total local_count
             read -r total local_count <<< "$endpoints"
-            evidence="대상 리스너 ${listener}의 접속 주소 ${total}개 중 루프백 또는 IPC ${local_count}개"
+            evidence="- 리스너: ${listener}"$'\n'"- 접속 주소: ${total}개"$'\n'"- 루프백 또는 IPC 주소: ${local_count}개"
             if (( total == local_count )); then
                 result="GOOD" status="양호"
                 summary="지정한 Oracle 리스너가 루프백 또는 로컬 IPC에서만 접속을 수신합니다."
@@ -68,8 +68,9 @@ diagnose() {
             fi
         fi
     fi
+    if ! command -v lsnrctl >/dev/null 2>&1; then evidence+=$'\n- lsnrctl: 명령 없음'; fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "lsnrctl status" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

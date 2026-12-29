@@ -1,6 +1,19 @@
 #!/bin/bash
 # Apache 설정 및 모듈 조회.
 
+declare -F command_exec >/dev/null || command_exec() (
+    while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do export "$1"; shift; done
+    "$@"
+)
+
+declare -F command_value >/dev/null || command_value() { command_exec "$@"; }
+
+apache_main_document_root() {
+    source "$SCRIPT_DIR/lib/web_service_state.sh" || return 1
+    local -a web_source=("$@")
+    ciip_web_filter awk '/^Main DocumentRoot: / {print}'
+}
+
 apache_inspection_executable() {
     local command
     # Debian's wrapper loads its environment. RPM-based apachectl may only manage the service.
@@ -19,9 +32,8 @@ count_apache_directives() {
         [[ "$line" =~ $entry ]] || return 1
         path="${BASH_REMATCH[2]}"
         [[ -f "$path" && -r "$path" ]] || return 1
-        ! type command_ran >/dev/null 2>&1 || command_ran "awk (${directive}) $path"
         # Apache joins a line ending in a single backslash with the next one.
-        count="$(awk -v directive="$directive" '
+        count="$(command_value awk -v directive="$directive" '
                      { line=pending $0; pending="" }
                      line ~ /(^|[^\\])\\$/ { pending=substr(line,1,length(line)-1); next }
                      tolower(line) ~ directive {n++}
@@ -41,8 +53,7 @@ scan_apache_directives() {
     fi
     if (( ${#options[@]} )); then
         executable="$(apache_inspection_executable)" &&
-            { ! type command_ran >/dev/null 2>&1 || command_ran "$executable ${options[*]}"; } &&
-            files="$(LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" || return 1
+            files="$(command_exec LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" || return 1
         count_apache_directives "$files" "$directive"
     else
         return 1
@@ -51,13 +62,13 @@ scan_apache_directives() {
 
 # Existence checks only: what else is served that the inspected configuration does not cover.
 apache_process_args() {
-    ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -ww -o args="
-    LC_ALL=C ps -e -ww -o args= 2>/dev/null && return 0
+    source "$SCRIPT_DIR/lib/web_service_state.sh" || return 1
+    local pattern='^([^[:blank:]]*/)?(httpd|apache2)([.](prefork|worker|event))?([[:blank:]:]|$)'
+    ciip_web_ps Apache instance "$pattern" 2>/dev/null && return 0
     local entry line found=1
     for entry in /proc/[0-9]*/cmdline; do
         [[ -r "$entry" ]] || continue
-        ! type command_ran >/dev/null 2>&1 || command_ran "tr (프로세스 인수) /proc/*/cmdline"
-        line="$(tr '\0' ' ' < "$entry" 2>/dev/null)" || continue
+        line="$(ciip_web_cmdline "$entry" Apache instance "$pattern")" || continue
         found=0
         [[ -z "$line" ]] || printf '%s\n' "$line"
     done
@@ -76,8 +87,7 @@ apache_config_files() {
     local entry='^[[:blank:]]+\(([0-9]+|\*)\)[[:blank:]]+(/[^[:cntrl:]]+)$'
     [[ -z "$config" ]] || options+=(-f "$config")
     executable="$(apache_inspection_executable)" || return 1
-    ! type command_ran >/dev/null 2>&1 || command_ran "$executable ${options[*]}"
-    files="$(LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" || return 1
+    files="$(command_exec LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" || return 1
     [[ "${files%%$'\n'*}" == "Included configuration files:" ]] || return 1
     while IFS= read -r line; do
         [[ "$line" =~ $entry ]] || continue
@@ -135,7 +145,7 @@ apache_other_hosts() {
     if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
     while IFS= read -r file; do [[ -z "$file" ]] || list+=("$file"); done <<< "$files"
     (( ${#list[@]} )) || return 0
-    count="$(awk -v plain="$plain" '
+    count="$(command_exec awk -v plain="$plain" '
         { line=tolower($0); sub(/^[[:blank:]]+/,"",line); split(line,word,/[[:blank:]]+/) }
         line ~ /^<virtualhost/ { inside=1; tls=(line ~ /:443([[:blank:]>]|$)/); name=""; next }
         line ~ /^<\/virtualhost/ {
@@ -167,13 +177,14 @@ web_main_config_missing() {
 # 0 when a configured file log is outside the reviewed directories, or unknown.
 web_log_other_targets() {
     local files file value root="" executable="" directory main parent known
+    declare -F web_log_directory >/dev/null || source "$SCRIPT_DIR/lib/web_log_permissions.sh" || return 0
     local -a list=()
     if ! files="$(apache_config_files)"; then apache_config_unknown; return; fi
     main="${files%%$'\n'*}"
     while IFS= read -r file; do [[ -z "$file" ]] || list+=("$file"); done <<< "$files"
     (( ${#list[@]} )) || return 0
     executable="$(apache_inspection_executable)" || return 0
-    root="$(awk 'tolower($1)=="serverroot" { v=$2; gsub(/"/,"",v) } END { print v }' "${list[@]}")" || return 0
+    root="$(command_exec awk 'tolower($1)=="serverroot" { v=$2; gsub(/"/,"",v) } END { print v }' "${list[@]}")" || return 0
     [[ -n "$root" ]] || root="${main%/*}"
     while IFS= read -r value; do
         value="${value#\"}"; value="${value%%\"*}"
@@ -185,15 +196,16 @@ web_log_other_targets() {
         fi
         [[ "$value" != *'$'* ]] || return 0
         [[ "$value" == /* ]] || value="$root/$value"
-        directory="$(cd -- "${value%/*}" 2>/dev/null && pwd -P)" || return 0
+        directory="$(web_log_directory "${value%/*}")" || return 0
         known=0
         for parent in "$@"; do
-            parent="$(cd -- "$parent" 2>/dev/null && pwd -P)" || continue
+            parent="$(web_log_directory "$parent")" || continue
             [[ "$directory" == "$parent" || "$directory" == "$parent/"* ]] && known=1
         done
         (( known )) || return 0
-    done < <(awk '{ d=tolower($1) } d=="customlog" || d=="errorlog" || d=="transferlog" {
+    done < <(command_exec awk '{ d=tolower($1) } d=="customlog" || d=="errorlog" || d=="transferlog" {
         line=$0; sub(/^[[:blank:]]*[^[:blank:]]+[[:blank:]]+/,"",line)
+        if (line ~ /^"?[|]/) { print "|"; next }
         if (line !~ /^"/) sub(/[[:blank:]].*/,"",line)
         print line }' "${list[@]}")
     return 1
@@ -208,7 +220,8 @@ apache_htaccess_proxy() (
     while IFS= read -r file; do [[ -z "$file" ]] || list+=("$file"); done <<< "$files"
     (( ${#list[@]} )) || return 0
     source "$SCRIPT_DIR/lib/bounded_check.sh" || return 0
-    snapshot=$(mktemp) || return 0
+    source "$SCRIPT_DIR/lib/web_service_state.sh" || return 0
+    snapshot=$(ciip_web_temp) || return 0
     trap 'rm -f -- "$snapshot"' EXIT
     while IFS= read -r root; do
         if [[ "$root" == \"* ]]; then
@@ -218,18 +231,27 @@ apache_htaccess_proxy() (
         fi
         [[ "$root" == /* && ! -L "$root" && -d "$root" && -r "$root" && -x "$root" ]] || return 0
         # Never follow links outside the selected tree. A link or failed traversal needs review.
-        ! type command_ran >/dev/null 2>&1 || command_ran "find $root ( -type l -o -name .htaccess )"
-        ciip_bounded_check 5 find "$root" \( -type l -o -name .htaccess \) -print0 > "$snapshot" 2>/dev/null || return 0
+        command_exec ciip_bounded_check 5 find "$root" \( -type l -o -name .htaccess \) -print0 > "$snapshot" 2>/dev/null || return 0
         bytes=$(wc -c < "$snapshot") || return 0
         (( bytes <= 1048576 )) || return 0
         while IFS= read -r -d '' file; do
             count=$((count+1))
             (( count <= 256 && SECONDS - started <= 10 )) || return 0
             [[ ! -L "$file" && -f "$file" && -r "$file" ]] || return 0
-            bytes=$(wc -c < "$file") || return 0
+            local rc=0 size_out
+            if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
+                size_out=$(ciip_web_temp) || return 0
+                wc -c < "$file" > "$size_out" || rc=$?
+                command_raw "wc -c < $(command_quote "$file")" "$size_out" "$rc"
+                bytes=$(< "$size_out")
+                rm -f -- "$size_out"
+                if (( rc != 0 )); then ciip_web_failure || return 0; fi
+            else
+                bytes=$(wc -c < "$file") || return 0
+            fi
             (( bytes <= 1048576 )) || return 0
             # The same line-continuation rule used for main Apache configuration.
-            if awk -v pattern="$pattern" '
+            if command_value awk -v pattern="$pattern" '
                 { line=pending $0; pending="" }
                 line ~ /(^|[^\\])\\$/ { pending=substr(line,1,length(line)-1); next }
                 tolower(line) ~ pattern { found=1 }
@@ -240,7 +262,7 @@ apache_htaccess_proxy() (
                 (( result == 1 )) || return 0
             fi
         done < "$snapshot"
-    done < <(awk 'tolower($1)=="documentroot" { line=$0; sub(/^[[:blank:]]*[^[:blank:]]+[[:blank:]]+/,"",line); print line }' "${list[@]}")
+    done < <(command_exec awk 'tolower($1)=="documentroot" { line=$0; sub(/^[[:blank:]]*[^[:blank:]]+[[:blank:]]+/,"",line); print line }' "${list[@]}")
     return 1
 )
 
@@ -251,7 +273,7 @@ apache_access_scope_unknown() (
     if ! files="$(apache_config_files)"; then return 0; fi
     [[ -n "$files" ]] || return 0
     while IFS= read -r file; do
-        if awk '
+        if command_value awk '
             function inspect(line, directive, value) {
                 sub(/^[[:blank:]]*/, "", line)
                 directive=line; sub(/[[:blank:]].*/, "", directive)

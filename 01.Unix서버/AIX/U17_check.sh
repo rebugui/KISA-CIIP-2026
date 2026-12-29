@@ -29,11 +29,8 @@ audit_unix_startup_permissions() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="시스템 시작 스크립트의 소유자와 쓰기 권한을 모두 확인할 수 없습니다."
-    [[ "$(uname -s)" == AIX ]] && ls_flags=-eldnL
-    command_executed="시작 경로 find -xdev 및 대상의 ls $ls_flags"
-    command_result=""
+    [[ "$(command_exec uname -s)" == AIX ]] && ls_flags=-eldnL
 
-    command_ran "시작 경로 존재 확인: $*"
     for path in "$@"; do
         if [[ -d "$path" ]]; then
             roots+=("${path%/}/.")
@@ -43,11 +40,10 @@ audit_unix_startup_permissions() {
             complete=false
         fi
     done
-    command_result="시작 경로 후보 ${#roots[@]}개, 소유자·권한 집계 미확보"
+    command_result="- 시작 경로 후보: ${#roots[@]}개"$'\n- 소유자·권한 집계: 확인 불가'
     (( ${#roots[@]} > 0 )) && [[ -x "$BASH" ]] || return 0
 
-    command_ran "find ${roots[*]} -xdev (-type f -o -type d -o -type l; 항목별 ls $ls_flags)"
-    counts="$(find "${roots[@]}" -xdev \( -type f -o -type d -o -type l \) \
+    counts="$(command_exec find "${roots[@]}" -xdev \( -type f -o -type d -o -type l \) \
         \( -exec "$BASH" -c '
             ls_flags=$1
             shift
@@ -88,7 +84,15 @@ audit_unix_startup_permissions() {
         ')" || complete=false
     if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local files="${BASH_REMATCH[1]}" violations="${BASH_REMATCH[2]}" unknown="${BASH_REMATCH[3]}"
-        command_result="시작 파일 ${files}개, 기준 미충족 ${violations}개, 확인 필요 ${unknown}개, 검색 완료 ${complete}, 참고(판정 제외) 디렉터리 ${BASH_REMATCH[4]}개"
+        command_result="- 시작 파일: ${files}개"
+        command_result+=$'\n'"- 기준 미충족: ${violations}개"
+        command_result+=$'\n'"- 확인 필요: ${unknown}개"
+        command_result+=$'\n'"- 참고 디렉터리(판정 제외): ${BASH_REMATCH[4]}개"
+        if [[ "$complete" == true ]]; then
+            command_result+=$'\n- 검색 상태: 완료'
+        else
+            command_result+=$'\n- 검색 상태: 미완료'
+        fi
         if (( violations > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -121,7 +125,7 @@ GUIDELINE_REMEDIATION="시스템 시작 스크립트 파일 소유자 및 권한
 # 진단 수행
 
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_unix_startup_permissions ';' /etc/rc.d
 
     save_dual_result \
@@ -131,7 +135,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

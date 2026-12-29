@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 
 ITEM_ID="WEB-03"
 ITEM_NAME="비밀번호 파일 권한 관리"
@@ -34,7 +35,9 @@ show_diagnosis_start "$ITEM_ID" "$ITEM_NAME"
 check_disk_space
 
 summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 실제 인증 설정에서 참조하는 비밀번호 파일을 식별하고 소유자·접근 권한을 확인하세요. 파일 인증 미사용 여부도 설정 근거로 확인해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "" "자동 수집 미수행: 기능·설정 확인 필요" \
+evidence="- 비밀번호 파일 사용 여부: 확인 불가 (인증 설정 확인 필요)
+- 파일 소유자 및 접근 권한: 확인 불가 (파일 경로 미확인)"
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

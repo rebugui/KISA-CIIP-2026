@@ -25,12 +25,12 @@ cubrid_library_build() (
     local library=$1 pid=${2:-} ranges='' rows line offset value release='' numeric='' full='' release_offset=''
     local start end candidate='' magic full_offset='' scan_bytes=0
     [[ -f "$library" ]] && exec 3< "$library" || return 1
-    command_ran "od -An -N 4 -tx1 $library"
-    magic=$(od -An -N 4 -tx1 /proc/self/fd/3 2>/dev/null | tr -d '[:space:]')
+    local fd="exec 3< $(command_quote "$library"); " pattern rc=0
+    magic=$(ciip_exec_with_display "$fd" "" od -An -N 4 -tx1 /proc/self/fd/3 2>/dev/null | tr -d '[:space:]')
     [[ "$magic" == 7f454c46 ]] || return 1
     if [[ -n "$pid" ]]; then
         [[ "/proc/self/fd/3" -ef "$library" ]] && cubrid_mapping_matches "/proc/$pid" "$library" || return 1
-        ranges=$(LC_ALL=C awk -v file="$library" '
+        ranges=$(command_exec LC_ALL=C awk -v file="$library" '
             function hex(s, n,i){ n=0; for(i=1;i<=length(s);i++) n=n*16+index("0123456789abcdef",substr(s,i,1))-1; return n }
             $2 ~ /^r[-]..$/ {
                 split($1,a,"-"); start=hex($3); end=start+hex(a[2])-hex(a[1])
@@ -42,11 +42,16 @@ cubrid_library_build() (
             if (( end > scan_bytes )); then scan_bytes=$end; fi
         done <<< "$ranges"
     else
-        scan_bytes=$(stat -Lc '%s' /proc/self/fd/3 2>/dev/null) || return 1
+        scan_bytes=$(ciip_exec_with_display "$fd" "" stat -Lc '%s' /proc/self/fd/3 2>/dev/null) || return 1
     fi
     [[ "$scan_bytes" =~ ^[1-9][0-9]*$ ]] || return 1
-    command_ran "head -c $scan_bytes $library | grep -azboE (CUBRID 버전·빌드 문자열)"
-    rows=$(head -c "$scan_bytes" <&3 | LC_ALL=C grep -azboE '^CUBRID [0-9]+(\.[0-9]+){1,2}$|^([0-9]+\.){3}[0-9]+(-[[:xdigit:]]+)?$' | tr '\000' '\n') || return 1
+    pattern='^CUBRID [0-9]+(\.[0-9]+){1,2}$|^([0-9]+\.){3}[0-9]+(-[[:xdigit:]]+)?$'
+    rows=$(head -c "$scan_bytes" <&3 | LC_ALL=C grep -azboE "$pattern" | tr '\000' '\n') || rc=$?
+    if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
+        (umask 077; printf '%s' "$rows" > "$CIIP_COMMAND_LOG.build") || { command_log_failed; return 125; }
+        command_raw "${fd}head -c $scan_bytes <&3 | LC_ALL=C grep -azboE $(command_quote "$pattern") | tr '\000' '\n'" "$CIIP_COMMAND_LOG.build" "$rc"
+    fi
+    (( rc == 0 )) || return 1
     local mapped='' readable
     while IFS= read -r line; do
         offset=${line%%:*}; value=${line#*:}
@@ -90,12 +95,12 @@ cubrid_library_build() (
 cubrid_engine_soname() {
     local file=$1 tag=$2
     if command -v readelf >/dev/null; then
-        LC_ALL=C readelf -dW -- "$file" 2>/dev/null |
+        command_exec LC_ALL=C readelf -dW -- "$file" 2>/dev/null |
             awk -v tag="($tag)" '$2==tag && $NF ~ /^\[libcubrid\.so([.][0-9]+)*\]$/ {
                 name=$NF; print substr(name,2,length(name)-2)
             }'
     elif command -v objdump >/dev/null; then
-        LC_ALL=C objdump -p -- "$file" 2>/dev/null |
+        command_exec LC_ALL=C objdump -p -- "$file" 2>/dev/null |
             awk -v tag="$tag" '$1==tag && $2 ~ /^libcubrid\.so([.][0-9]+)*$/ {print $2}'
     else
         return 1
@@ -103,28 +108,26 @@ cubrid_engine_soname() {
 }
 
 cubrid_process_start() {
-    LC_ALL=C awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ && $22 ~ /^[0-9]+$/ {print $22}' "/proc/$1/stat" 2>/dev/null
+    command_exec LC_ALL=C awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ && $22 ~ /^[0-9]+$/ {print $22}' "/proc/$1/stat" 2>/dev/null
 }
 
 cubrid_running_build() {
     local home=$1 target=$2 library=$3 pids pid path ticks started boot hz stamp value build=''
     local changed modified needed soname
     pids=$(cubrid_installation_pid "$home" "$target") &&
-        boot=$(awk '$1=="btime" {print $2}' /proc/stat) && hz=$(getconf CLK_TCK) || return 1
+        boot=$(command_exec awk '$1=="btime" {print $2}' /proc/stat) && hz=$(command_exec getconf CLK_TCK) || return 1
     [[ "$boot" =~ ^[0-9]+$ && "$hz" =~ ^[1-9][0-9]*$ ]] || return 1
     while IFS= read -r pid; do
         ticks=$(cubrid_process_start "$pid"); [[ "$ticks" =~ ^[0-9]+$ ]] || return 1
-        command_ran "stat -Lc '%d:%i:%z:%y' -- $home/bin/cub_server $library"
-        stamp=$(stat -Lc '%d:%i:%z:%y' -- "$home/bin/cub_server" "$library") || return 1
+        stamp=$(command_exec stat -Lc '%d:%i:%z:%y' -- "$home/bin/cub_server" "$library") || return 1
         started=$((boot + ticks / hz))
         for path in "$home/bin/cub_server" "$library"; do
-            read -r changed modified < <(stat -Lc '%Z %Y' -- "$path" 2>/dev/null) || return 1
+            read -r changed modified < <(command_exec stat -Lc '%Z %Y' -- "$path" 2>/dev/null) || return 1
             [[ "$changed" =~ ^[0-9]+$ && "$modified" =~ ^[0-9]+$ ]] &&
                 (( changed < started && modified < started )) || return 1
         done
         # A second engine library (also a deleted or replaced one) is ambiguous.
-        command_ran "awk /proc/$pid/maps (libcubrid 매핑)"
-        path=$(LC_ALL=C awk '
+        path=$(command_exec LC_ALL=C awk '
             {for(i=1;i<=5;i++) sub(/^[^[:space:]]+[[:space:]]+/,"")}
             /\/libcubrid\.so([.][0-9]+)*([[:space:]]+\(deleted\))?$/ {seen[$0]=1}
             END {for(path in seen) print path}
@@ -136,11 +139,11 @@ cubrid_running_build() {
            "$home/lib/$soname" -ef "$library" ]] || return 1
         value=$(cubrid_library_build "$library" "$pid") || return 1
         [[ "$ticks" == "$(cubrid_process_start "$pid")" &&
-           "$stamp" == "$(stat -Lc '%d:%i:%z:%y' -- "$home/bin/cub_server" "$library")" &&
+           "$stamp" == "$(command_exec stat -Lc '%d:%i:%z:%y' -- "$home/bin/cub_server" "$library")" &&
            ( -z "$build" || "$value" == "$build" ) ]] || return 1
         build=$value
     done <<< "$pids"
-    [[ -n "$build" && "$library" == "$(realpath "$home/lib/libcubrid.so" 2>/dev/null)" &&
+    [[ -n "$build" && "$library" == "$(command_exec realpath "$home/lib/libcubrid.so" 2>/dev/null)" &&
        "$pids" == "$(cubrid_installation_pid "$home" "$target")" ]] || return 1
     printf '%s\n' "$build"
 }
@@ -150,7 +153,7 @@ diagnose() {
     local library evidence='' result=MANUAL status=수동진단
     local summary="실행 중인 대상 서버와 설치 경로의 실행 파일·엔진 라이브러리, 조회 권한 및 교체 이력을 확인하세요."
     if [[ "$home" == /* && "$home" != / ]] &&
-            library=$(command_ran "realpath $home/lib/libcubrid.so"; realpath "$home/lib/libcubrid.so" 2>/dev/null) &&
+            library=$(command_exec realpath "$home/lib/libcubrid.so" 2>/dev/null) &&
         [[ "${library%/*}" == "${home%/}/lib" && -f "$library" ]]; then
         if evidence=$(cubrid_running_build "${home%/}" "$target" "$library"); then
             if [[ -z "$target" ]] && [[ "$OSTYPE" == linux* ]] && (( EUID != 0 )) && [[ -e /proc/self/status && ! -r /proc/1/status ]]; then
@@ -165,8 +168,11 @@ diagnose() {
             evidence=$(cubrid_library_build "$library") || evidence=''
         fi
     fi
+    evidence="- 엔진 빌드: ${evidence:-확인 불가}"
+    cubrid_process_facts
+    command_none "CUBRID 설치 경로 확인 불가"
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "로컬 /proc 서버 PID·인수·설치 경로, 실행 파일과 매핑된 엔진 라이브러리의 장치·inode·빌드·변경 시각" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 }
 

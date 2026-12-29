@@ -45,12 +45,14 @@ function Get-CiipSamAclEvidence([switch]$RequireFullControl) {
         foreach ($entry in @((Split-Path $system -Parent), $system, $config, $path)) {
             $commands.Add("Get-Item -LiteralPath '$entry' -Force")
             $commandExecuted = $commands -join '; '
-            $info = Get-Item -LiteralPath $entry -Force -ErrorAction Stop
+            $info = Invoke-CiipCommand { Get-Item -LiteralPath $entry -Force -ErrorAction Stop } `
+                -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $entry) -Force -ErrorAction Stop"
             if ((([int]$info.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) -or
                 ($entry -eq $path -and $info -isnot [IO.FileInfo])) { throw '로컬 SAM 실경로 확인 필요' }
         }
         $commandExecuted += "; Get-Acl -LiteralPath '$path'"
-        $acl = Get-Acl -LiteralPath $path -ErrorAction Stop
+        $acl = Invoke-CiipCommand { Get-Acl -LiteralPath $path -ErrorAction Stop } `
+            -Display "Get-Acl -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
         $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
         $rules = @(
             foreach ($ace in $raw.DiscretionaryAcl) {
@@ -63,7 +65,7 @@ function Get-CiipSamAclEvidence([switch]$RequireFullControl) {
             }
         )
         $finalResult = Get-CiipSamPermissionResult $raw.Owner.Value ($null -eq $raw.DiscretionaryAcl) $rules -RequireFullControl:$RequireFullControl
-        $commandOutput = "SAM 소유자 SID $($raw.Owner.Value), ACE 수 $($rules.Count), 판정 $finalResult."
+        $commandOutput = "- SAM 소유자 SID: $($raw.Owner.Value)`n- ACE 수: $($rules.Count)개"
         if ($finalResult -eq 'GOOD') {
             $summary = 'SAM 파일의 접근 권한과 소유자가 SYSTEM 또는 기본 Administrators 그룹으로 제한됩니다.'
         } elseif ($finalResult -eq 'VULNERABLE') {
@@ -72,7 +74,7 @@ function Get-CiipSamAclEvidence([switch]$RequireFullControl) {
             $summary = 'SAM 소유자, 허용 및 거부 규칙의 적용 순서 또는 특수 ACE를 확인하세요.'
         }
     } catch {
-        $commandOutput = "SAM 권한 조회 미완료 ($($_.Exception.GetType().Name))."
+        $commandOutput = "- SAM 파일 접근 권한: 확인 불가 ($($_.Exception.GetType().Name))"
     }
     [pscustomobject]@{ Result=$finalResult; Summary=$summary; Output=$commandOutput; Command=$commandExecuted }
 }

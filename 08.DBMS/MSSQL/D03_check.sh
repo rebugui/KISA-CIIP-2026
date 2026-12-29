@@ -50,7 +50,7 @@ diagnose() {
         [[ "$state" =~ ^CIIP:D03:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) policy_off=$((10#${BASH_REMATCH[2]})) expiry_off=$((10#${BASH_REMATCH[3]}))
         if (( policy_off <= total && expiry_off <= total )); then
-            evidence="활성 SQL 로그인 ${total}개, 정책 검사 비활성 ${policy_off}개, 만료 검사 비활성 ${expiry_off}개"
+            evidence="- 활성 SQL 로그인: ${total}개"$'\n'"- 정책 검사 비활성: ${policy_off}개"$'\n'"- 만료 검사 비활성: ${expiry_off}개"
             if (( policy_off || expiry_off )); then
                 result="VULNERABLE" status="취약"
                 summary="비밀번호 정책 또는 만료 검사가 꺼진 활성 SQL 로그인이 있습니다."
@@ -59,8 +59,8 @@ diagnose() {
             fi
         fi
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only SQL Server login password policy flags" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

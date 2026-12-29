@@ -16,6 +16,7 @@
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -30,7 +31,7 @@ $evidence = Get-CiipSamAclEvidence
 $finalResult = $evidence.Result
 $summary = $evidence.Summary
 $commandOutput = $evidence.Output
-$commandExecuted = $evidence.Command
+$commandExecuted = if ($evidence.Command -like '실행 없음:*') { $evidence.Command } else { '' }
 $status = @{GOOD='양호'; VULNERABLE='취약'; MANUAL='수동진단'}[$finalResult]
 
 # 2. lib를 통한 결과 저장

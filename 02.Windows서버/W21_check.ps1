@@ -24,6 +24,7 @@ $CATEGORY = "2.서비스관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -36,16 +37,20 @@ if (-not (Test-RunallMode)) {
 # Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
 function Get-OtherFtpEvidence {
     try {
-        $script:commandExecuted += '; Get-Service'
-        $running = @(Get-Service -ErrorAction Stop | Where-Object { $_.Status -eq 'Running' })
+        $running = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop } | Where-Object { $_.Status -eq 'Running' })
         $found = @($running | Where-Object {
             ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
             $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
         } | ForEach-Object { "서비스 $($_.Name)" })
         if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
-            $script:commandExecuted += '; [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() (TCP 21)'
-            $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
-            if (@($network.GetActiveTcpListeners() | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
+            try {
+                $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+            } catch {
+                Add-CiipCommandResult -Display '[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()' -Errors $_
+                throw
+            }
+            Add-CiipCommandResult -Display '[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()' -Value (Format-CiipValue $network)
+            if (@(Invoke-CiipCommand { $network.GetActiveTcpListeners() } | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
         }
         return $found
     } catch {
@@ -54,36 +59,64 @@ function Get-OtherFtpEvidence {
 }
 
 function Get-FtpSslValue($Ssl, $Manager, $Name) {
-    $attribute = $Ssl.GetAttribute($Name)
+    $attribute = Invoke-CiipCommand { $Ssl.GetAttribute($Name) } -Fields Value,IsInheritedFromDefaultValue `
+        -Display "`$Ssl.GetAttribute($(ConvertTo-CiipArgument $Name))"
     if ($null -eq $attribute) { return }
     if ($attribute.IsInheritedFromDefaultValue) {
-        $defaults = $Manager.SiteDefaults.GetChildElement('ftpServer').GetChildElement('security').GetChildElement('ssl')
-        return $defaults.GetAttributeValue($Name)
+        try {
+            $defaults = $Manager.SiteDefaults.GetChildElement('ftpServer').GetChildElement('security').GetChildElement('ssl')
+        } catch {
+            Add-CiipCommandResult -Display '$Manager.SiteDefaults.GetChildElement(''ftpServer'').GetChildElement(''security'').GetChildElement(''ssl'')' -Errors $_
+            throw
+        }
+        Add-CiipCommandResult -Display '$Manager.SiteDefaults.GetChildElement(''ftpServer'').GetChildElement(''security'').GetChildElement(''ssl'')' -Value (Format-CiipValue $defaults)
+        try {
+            $defaultValue = $defaults.GetAttributeValue($Name)
+        } catch {
+            Add-CiipCommandResult -Display "`$defaults.GetAttributeValue($(ConvertTo-CiipArgument $Name))" -Errors $_
+            throw
+        }
+        Add-CiipCommandResult -Display "`$defaults.GetAttributeValue($(ConvertTo-CiipArgument $Name))" -Value $defaultValue
+        return $defaultValue
     }
     return $attribute.Value
 }
 
 $finalResult = 'MANUAL'
 $details = @()
-$commandExecuted = 'Get-Service -Name ''FTPSV[C]'',''MSFTPSV[C]'''
+$commandExecuted = '실행 없음: FTP 서비스 조회 전 중단'
 $manager = $null
 try {
-    $services = @(Get-Service -Name 'FTPSV[C]','MSFTPSV[C]' -ErrorAction Stop)
+    $services = @(Invoke-CiipCommand { Get-Service -Name 'FTPSV[C]','MSFTPSV[C]' -ErrorAction Stop })
     $uncertain = $false
     $exposed = $false
     $inspect = $false
     foreach ($svc in $services) {
-        $details += "$($svc.Name): $($svc.Status)"
+        $details += "- $($svc.Name): $($svc.Status)"
         if ($svc.Status -eq 'Stopped') { continue }
         if ($svc.Name -eq 'FTPSVC' -and $svc.Status -eq 'Running') { $inspect = $true }
         else { $uncertain = $true }
     }
-    if ($services.Count -eq 0) { $details += 'Windows 기본 FTP 서비스가 없습니다.' }
+    if ($services.Count -eq 0) { $details += '- Windows 기본 FTP 서비스: 없음' }
     if ($inspect) {
-        Add-Type -Path (Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll') -ErrorAction Stop
-        $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
-        $commandExecuted += '; (New-Object Microsoft.Web.Administration.ServerManager).Sites (Bindings)'
-        $sites = $manager.Sites
+        $assembly = Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll'
+        Invoke-CiipCommand { Add-Type -Path $assembly -ErrorAction Stop } `
+            -Display "Add-Type -Path $(ConvertTo-CiipArgument $assembly) -ErrorAction Stop"
+        try {
+            $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
+        } catch {
+            Add-CiipCommandResult -Display 'New-Object -TypeName Microsoft.Web.Administration.ServerManager' -Errors $_
+            throw
+        }
+        Add-CiipCommandResult -Display 'New-Object -TypeName Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
+        try {
+            $sites = $manager.Sites
+        } catch {
+            Add-CiipCommandResult -Display '$manager.Sites' -Errors $_
+            throw
+        }
+        Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings `
+            -Nested @{ Bindings = 'Protocol','BindingInformation' }
         if ($null -eq $sites) { throw '사이트 목록 조회 실패' }
         foreach ($site in $sites) {
             try {
@@ -100,19 +133,37 @@ try {
                     } else { $uncertain = $true }
                 }
                 if (!$ftpBinding) { continue }
-                $commandExecuted += "; Sites['$($site.Name)'] ftpServer (state)"
-                $ftp = $site.GetChildElement('ftpServer')
-                $state = [string]$ftp['state']
-                $details += "$($site.Name) FTP: $state"
+                try {
+                    $ftp = $site.GetChildElement('ftpServer')
+                } catch {
+                    Add-CiipCommandResult -Display '$site.GetChildElement(''ftpServer'')' -Errors $_
+                    throw
+                }
+                Add-CiipCommandResult -Display '$site.GetChildElement(''ftpServer'')' -Value (Format-CiipValue $ftp)
+                try {
+                    $state = [string]$ftp['state']
+                } catch {
+                    Add-CiipCommandResult -Display '$ftp[''state'']' -Errors $_
+                    throw
+                }
+                Add-CiipCommandResult -Display '$ftp[''state'']' -Value $state
+                $details += "- $($site.Name) FTP 상태: $state"
                 if ($state -in 'Stopped','3') { continue }
                 if ($state -notin 'Started','1') { $uncertain = $true; continue }
-                $commandExecuted += "; Sites['$($site.Name)'] ftpServer/security/ssl (controlChannelPolicy, dataChannelPolicy, serverCertHash)"
-                $ssl = $ftp.GetChildElement('security').GetChildElement('ssl')
+                try {
+                    $ssl = $ftp.GetChildElement('security').GetChildElement('ssl')
+                } catch {
+                    Add-CiipCommandResult -Display '$ftp.GetChildElement(''security'').GetChildElement(''ssl'')' -Errors $_
+                    throw
+                }
+                Add-CiipCommandResult -Display '$ftp.GetChildElement(''security'').GetChildElement(''ssl'')' -Value (Format-CiipValue $ssl)
                 $control = [string](Get-FtpSslValue $ssl $manager 'controlChannelPolicy')
                 $data = [string](Get-FtpSslValue $ssl $manager 'dataChannelPolicy')
                 $cert = Get-FtpSslValue $ssl $manager 'serverCertHash'
                 $hasCert = ($cert -is [byte[]] -and $cert.Length -gt 0) -or ([string]$cert -match '^[0-9a-fA-F]{40}$')
-                $details += "$($site.Name) 제어 채널: $control, 데이터 채널: $data, 인증서 지정: $hasCert"
+                $details += "- $($site.Name) 제어 채널: $control"
+                $details += "- $($site.Name) 데이터 채널: $data"
+                $details += "- $($site.Name) 인증서 지정: $(if ($hasCert) { '있음' } else { '미확인' })"
                 if ($control -in 'SslRequire','1' -and $data -in 'SslRequire','1' -and $hasCert) { continue }
                 $weakControl = $control -in 'SslAllow','0','SslRequireCredentialsOnly','2'
                 $weakData = $data -in 'SslAllow','0','SslDeny','2'
@@ -120,19 +171,19 @@ try {
                 else { $uncertain = $true }
             } catch {
                 $uncertain = $true
-                $details += "$($site.Name) FTP 구성 조회 미완료 ($($_.Exception.GetType().Name))."
+                $details += "- $($site.Name) FTP 구성: 확인 불가"
             }
         }
     }
     if ($exposed) { $finalResult = 'VULNERABLE' }
     elseif (!$uncertain) { $finalResult = 'GOOD' }
-} catch { $details += "Windows FTP 서비스 조회 미완료 ($($_.Exception.GetType().Name))." }
+} catch { $details += '- Windows FTP 서비스 또는 설정: 확인 불가' }
 finally { if ($null -ne $manager) { $manager.Dispose() } }
 if ($finalResult -eq 'GOOD') {
     $otherFtp = @(Get-OtherFtpEvidence)
     if ($otherFtp.Count) {
         $finalResult = 'MANUAL'
-        $details += "타사 FTP: $($otherFtp -join ', ')"
+        $details += "- 타사 FTP: $($otherFtp -join ', ')"
     }
 }
 $commandOutput = $details -join "`n"

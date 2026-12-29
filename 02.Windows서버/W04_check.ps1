@@ -36,8 +36,10 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check account lockout threshold
+Start-CiipCommandLog
+$commandExecuted = ''
 try {
-    $output = net accounts 2>&1 | Out-String
+    $output = Invoke-CiipCommand { net accounts 2>&1 } -Native | Out-String
     $pattern = '(?im)^[ \t]*(?:잠금 임계값|Lockout[ \t]*threshold)[ \t]*:[ \t]*(\d+|Never)[ \t]*\r?$'
     $rows = [regex]::Matches($output, $pattern)
     if ($LASTEXITCODE -eq 0 -and $rows.Count -eq 1) {
@@ -52,22 +54,20 @@ try {
             $summary = "계정 잠금 임계값이 설정되지 않았거나 5회 초과 (보안 취약, 비밀번호 추측 공격 가능성 높음)"
             $status = "취약"
         }
-        $commandOutput = "Lockout Threshold: $threshold"
+        $commandOutput = "- 계정 잠금 임계값: $value"
     } else {
         $finalResult = "MANUAL"
         $summary = "계정 잠금 임계값을 확인할 수 없어 정책 조회가 필요합니다."
         $status = "수동진단"
-        $commandOutput = "Lockout threshold not found in output"
+        $commandOutput = "- 계정 잠금 임계값: 확인 불가"
     }
 
-    $commandExecuted = "net accounts"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "net accounts"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "- 계정 잠금 임계값: 확인 불가 (조회 실패)"
 }
 
 # 2. lib를 통한 결과 저장

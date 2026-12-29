@@ -75,8 +75,8 @@ diagnose() {
         summary="일부 데이터베이스의 객체 권한을 확인할 수 없습니다."
     fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-        "확인한 데이터베이스 ${checked}개 / PUBLIC 권한 확인 ${findings}개 / 추가 확인 ${incomplete}개" \
-        "read-only PostgreSQL application table and column PUBLIC ACLs" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "- 확인한 데이터베이스: ${checked}개"$'\n'"- PUBLIC 권한 확인: ${findings}개"$'\n'"- 추가 확인: ${incomplete}개" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

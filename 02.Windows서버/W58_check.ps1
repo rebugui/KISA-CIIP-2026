@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -33,12 +34,12 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Get-CimInstance Win32_UserProfile'
+$commandExecuted = '실행 없음: 사용자 프로필 조회 전 중단'
 $paths = @()
 $unknown = @()
 $exposed = @()
 try {
-    $profiles = @(Get-CimInstance Win32_UserProfile -ErrorAction Stop | Where-Object { !$_.Special })
+    $profiles = @(Invoke-CiipCommand { Get-CimInstance Win32_UserProfile -ErrorAction Stop } -Fields Special,LocalPath | Where-Object { !$_.Special })
     foreach ($profile in $profiles) {
         if ($profile.LocalPath) { $paths += $profile.LocalPath }
         else { $unknown += '사용자 프로필 경로 미확인' }
@@ -46,25 +47,40 @@ try {
 } catch { $unknown += '프로필 목록 조회 실패' }
 
 try {
-    $commandExecuted += '; Get-CimInstance Win32_UserAccount -Filter ''LocalAccount=True'''
-    $accounts = @(Get-CimInstance Win32_UserAccount -Filter 'LocalAccount=True' -ErrorAction Stop)
+    $accounts = @(Invoke-CiipCommand { Get-CimInstance Win32_UserAccount -Filter 'LocalAccount=True' -ErrorAction Stop } -Fields Name)
     foreach ($account in $accounts) {
         try {
-            $commandExecuted += "; [ADSI]'WinNT://$env:COMPUTERNAME/$($account.Name),user' (HomeDirectory)"
+            $address = "WinNT://$env:COMPUTERNAME/$($account.Name),user"
+            $query = "[ADSI]($(ConvertTo-CiipArgument $address))"
             $user = [ADSI]("WinNT://$env:COMPUTERNAME/$($account.Name),user")
+            Add-CiipCommandResult -Display $query -Value $user -Fields Path
+            $query = '$user.RefreshCache(@(''HomeDirectory''))'
             $user.RefreshCache(@('HomeDirectory'))
+            Add-CiipCommandResult -Display $query -Value $null
+            $query = '$user.HomeDirectory.Value'
             $directory = $user.HomeDirectory.Value
+            Add-CiipCommandResult -Display $query -Value $directory
             if ($directory) { $paths += $directory }
-        } catch { $unknown += "$($account.Name) 홈 경로 조회 실패" }
+        } catch {
+            Add-CiipCommandResult -Display $query -Errors $_
+            $unknown += "$($account.Name) 홈 경로 조회 실패"
+        }
     }
 } catch { $unknown += '로컬 계정 목록 조회 실패' }
 
 foreach ($path in @($paths | Sort-Object -Unique)) {
     if ($path -notmatch '^[A-Za-z]:\\') { $unknown += $path; continue }
     try {
-        $commandExecuted += "; Get-Acl -LiteralPath '$path'"
-        $acl = Get-Acl -LiteralPath $path -ErrorAction Stop
-        $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+        $query = "Get-Acl -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
+        $acl = Invoke-CiipCommand { Get-Acl -LiteralPath $path -ErrorAction Stop } -Display $query
+        $query = '$acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])'
+        try {
+            $rules = $acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+            Add-CiipCommandResult -Display $query -Value $rules -Fields IdentityReference,AccessControlType -Nested @{ IdentityReference = 'Value' }
+        } catch {
+            Add-CiipCommandResult -Display $query -Errors $_
+            throw
+        }
         $everyone = @($rules | Where-Object { $_.IdentityReference.Value -eq 'S-1-1-0' })
         $allowed = @($everyone | Where-Object { $_.AccessControlType -eq 'Allow' })
         $denied = @($everyone | Where-Object { $_.AccessControlType -eq 'Deny' })
@@ -74,15 +90,19 @@ foreach ($path in @($paths | Sort-Object -Unique)) {
     } catch { $unknown += $path }
 }
 # AD 조회 없이 로컬에서 도메인 가입 여부만 확인한다.
-$domainState = '확인 실패'
+$domainState = '확인 불가'
 try {
-    $commandExecuted += '; Get-CimInstance Win32_ComputerSystem'
-    $partOfDomain = (Get-CimInstance Win32_ComputerSystem -ErrorAction Stop).PartOfDomain
+    $partOfDomain = (Invoke-CiipCommand { Get-CimInstance Win32_ComputerSystem -ErrorAction Stop } -Fields PartOfDomain).PartOfDomain
     if ($partOfDomain -is [bool]) {
         if ($partOfDomain) { $domainState = '가입' } else { $domainState = '미가입' }
     }
 } catch { }
-$commandOutput = "검사 대상: $($paths -join ', ') / Everyone 허용: $($exposed -join ', ') / 확인 필요: $($unknown -join ', ') / 도메인 가입: $domainState"
+$commandOutput = @(
+    "- 검사 대상: $(if ($paths.Count) { $paths -join ', ' } else { '확인 불가' })"
+    "- Everyone 허용 경로: $(if ($exposed.Count) { $exposed -join ', ' } elseif ($unknown.Count -or !$paths.Count) { '확인 불가' } else { '없음' })"
+    "- 확인 불가 항목: $(if ($unknown.Count) { $unknown -join ', ' } else { '없음' })"
+    "- 도메인 가입 상태: $domainState"
+) -join "`n"
 if ($exposed.Count) {
     $finalResult = 'VULNERABLE'
     $status = '취약'

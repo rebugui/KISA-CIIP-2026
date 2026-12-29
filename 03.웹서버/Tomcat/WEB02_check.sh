@@ -42,20 +42,27 @@ if [[ -n "$account_file" ]] &&
     inventory="$(inspect_tomcat_manager_accounts \
         --password-inventory "$account_file" 2>/dev/null)"; then
     read -r accounts missing <<< "$inventory"
-    evidence="XML 관리 계정 ${accounts}건, 비밀번호 속성 누락 또는 빈 값 ${missing}건"
+    evidence="- XML 관리 계정: ${accounts}건
+- 비밀번호 속성 누락 또는 빈 값: ${missing}건"
     summary="실제 적용된 CredentialHandler와 관리 계정의 비밀번호 저장 및 복잡도 정책을 확인하세요."
+elif [[ -n "$account_file" ]]; then
+    evidence="- XML 관리 계정: 확인 불가 (XML 판독 실패)"
+else
+    evidence="- 계정 파일: 미지정"
 fi
 if (( $# > 1 )); then
     if handlers="$(inspect_tomcat_manager_accounts \
         --handler-inventory "${@:2}" 2>/dev/null)"; then
         read -r modern legacy unknown <<< "$handlers"
-        evidence+=" CredentialHandler 선언 중 SHA-256 이상 ${modern}건, MD5·SHA-1 ${legacy}건, 기타 ${unknown}건"
+        evidence+=$'\n'"- CredentialHandler SHA-256 이상: ${modern}건
+- CredentialHandler MD5·SHA-1: ${legacy}건
+- CredentialHandler 기타: ${unknown}건"
     else
-        evidence+=" CredentialHandler 서술자 확인 실패"
+        evidence+=$'\n- CredentialHandler 서술자: 확인 불가 (XML 판독 실패)'
     fi
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-    "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "$GUIDELINE_PURPOSE" \
+    "" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
     "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

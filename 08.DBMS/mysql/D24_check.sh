@@ -29,8 +29,9 @@ GUIDELINE_CRITERIA_GOOD="제한이 필요한 시스템 확장 저장 프로 시�
 GUIDELINE_CRITERIA_BAD="제한이 필요한 시스템 확장 저장 프로 시저들이 DBA 외 guest/public에게 부여된 경우"
 GUIDELINE_REMEDIATION="guest/public에게 부여된 시스템 확장 저장 프로 시저 권한 제거"
 
+command_none "SQL Server의 레지스트리 접근 프로시저는 MySQL에 해당하지 않음"
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
-    "Microsoft SQL Server의 Registry 접근 제한 항목입니다." "" "KISA D-24 applicability and evidence" \
+    "Microsoft SQL Server의 Registry 접근 제한 항목입니다." "- SQL Server 레지스트리 프로시저: MySQL 해당 없음" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

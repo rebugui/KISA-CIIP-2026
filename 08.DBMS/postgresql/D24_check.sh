@@ -33,8 +33,9 @@ GUIDELINE_REMEDIATION="guest/public에게 부여된 시스템 확장 저장 프�
 result="N/A"
 status="N/A"
 summary="D-24의 가이드 대상은 Microsoft SQL Server의 레지스트리 프로시저 권한입니다."
+command_none "SQL Server 레지스트리 프로시저 권한은 PostgreSQL에 해당하지 않음"
 
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-    "" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "- 적용 대상: SQL Server 레지스트리 프로시저 (PostgreSQL 해당 없음)" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

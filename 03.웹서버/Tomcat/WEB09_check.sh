@@ -21,20 +21,20 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/web_account_admin.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
 
 diagnose_vendor_web_worker_account() {
-    local product="$1" approved_uid="$2" processes counts observed root_workers other
-    local root_jsvc=0 unresolved=0 tree controllers
+    local product="$1" approved_uid="$2" counts observed root_workers other
+    local root_jsvc=0 unresolved=0 controllers
     local -a columns=(-o args=)
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 요청 처리 프로세스: 확인 불가 (ps 조회 실패)"
     local summary="서비스가 구동 중인 호스트에서 실행 계정과 승인된 전용 UID를 확인하세요."
 
     if [[ "$product" == WebtoB ]]; then
         columns=(-o stat= -o comm=)
     fi
-    ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -ww -o uid= ${columns[*]}"
-    if processes="$(LC_ALL=C ps -e -ww -o uid= "${columns[@]}" 2>/dev/null)"; then
-        counts="$(awk -v product="$product" -v approved="$approved_uid" '
+    local -a web_source=(ps -e -ww -o uid= "${columns[@]}")
+    if counts="$(ciip_web_filter awk -v product="$product" -v approved="$approved_uid" '
             {
                 executable=$2
                 sub(/^.*\//, "", executable)
@@ -73,13 +73,12 @@ diagnose_vendor_web_worker_account() {
                     other++
             }
             END { print observed+0, root_workers+0, other+0, root_jsvc+0 }
-        ' <<< "$processes")"
+        ' 2>/dev/null)"; then
         read -r observed root_workers other root_jsvc <<< "$counts"
         # A root jsvc whose own child is also jsvc is the controller, not a request worker.
         if [[ "$product" == Tomcat ]] && (( root_jsvc && observed > root_jsvc )); then
-            ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -ww -o pid= -o ppid= -o uid= -o args="
-            if tree="$(LC_ALL=C ps -e -ww -o pid= -o ppid= -o uid= -o args= 2>/dev/null)"; then
-                controllers="$(awk '
+            web_source=(ps -e -ww -o pid= -o ppid= -o uid= -o args=)
+            if controllers="$(ciip_web_filter awk '
                     $4 ~ /(^|\/)jsvc[^\/]*$/ && $0 ~ / -Dcatalina[.]base=./ &&
                     $0 ~ /org[.]apache[.]catalina[.]startup[.]Bootstrap/ {
                         parent[$1]=$2; uid[$1]=$3
@@ -89,13 +88,16 @@ diagnose_vendor_web_worker_account() {
                         for (pid in master) if (uid[pid] ~ /^0+$/) n++
                         print n+0
                     }
-                ' <<< "$tree")"
+                ' 2>/dev/null)"; then
                 observed=$((observed - controllers)) root_workers=$((root_workers - controllers))
             elif (( root_workers == root_jsvc )); then
                 unresolved=1
             fi
         fi
-        evidence="요청 처리 프로세스 ${observed}개, 유효 UID 0 ${root_workers}개, 전용 UID 확인 필요 ${other}개"
+        evidence="- 요청 처리 프로세스: ${observed}개
+- 유효 UID 0: ${root_workers}개
+- 전용 UID 확인 필요: ${other}개"
+        if (( unresolved )); then evidence+=$'\n- jsvc 제어 프로세스: 확인 불가'; fi
         if (( root_workers && !unresolved )); then
             result="VULNERABLE"
             status="취약"
@@ -110,24 +112,24 @@ diagnose_vendor_web_worker_account() {
     if [[ "$result" == GOOD ]]; then
         local admin=0
         web_account_admin_state "$approved_uid" || admin=$?
-        evidence+=" 점검 범위: 로컬 계정·그룹·sudo 설정. doas·polkit·capabilities 등 다른 권한 경로는 확인하지 않았습니다."
         case "$admin" in
-            0) evidence+=", sudo 규칙 해당 없음" ;;
+            0) evidence+=$'\n- sudo 규칙: 해당 없음' ;;
             1)
                 result="VULNERABLE" status="취약"
                 summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
-                evidence+=", sudo 전체 명령 허용"
+                evidence+=$'\n- sudo 규칙: 전체 명령 허용'
                 ;;
             *)
                 result="MANUAL" status="수동진단"
                 summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
-                evidence+=", 관리자 권한 확인 불완전"
+                evidence+=$'\n- 관리자 권한: 확인 불가'
                 ;;
         esac
+        evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정 (doas·polkit·capabilities 등 제외)'
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report '프로세스 조회 전 중단')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

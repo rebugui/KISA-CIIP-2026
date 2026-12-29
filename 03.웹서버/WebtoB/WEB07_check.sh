@@ -8,6 +8,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
+source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
@@ -18,7 +19,6 @@ default_content_exists() (
     local path="$1" relative="$2" component
     local -a components entries
     IFS=/ read -r -a components <<< "$relative"
-    command_ran "test -e/-d $1/$relative"
     for component in "${components[@]}"; do
         [[ -x "$path" ]] || return 2
         path="$path/$component"
@@ -45,20 +45,22 @@ diagnose_web_default_content() {
     local path code found=0 incomplete=0
     local result="MANUAL" status="수동진단" evidence=""
     local summary="웹서버 설치 경로와 가이드의 샘플 및 매뉴얼 경로를 확인하세요."
-    [[ "$home" != /* ]] || command_ran "cd $home && pwd -P; test $home/bin/$marker $home/$installation_file"
+    command_none "설치 경로 미지정 또는 확인 불가"
     if [[ "$home" == /* ]] &&
-        home="$(cd -- "$home" 2>/dev/null && pwd -P)" &&
+        home="$(ciip_web_directory "$home" logical 2>/dev/null)" &&
         [[ "$home" != / && -f "$home/bin/$marker" && -x "$home/bin/$marker" &&
            -f "$home/$installation_file" && -r "$home/$installation_file" && -s "$home/$installation_file" ]]; then
         for path in "$@"; do
             if default_content_exists "$home" "$path"; then
                 found=$((found + 1))
-                evidence+="${path}: 기본 콘텐츠 경로에 항목 존재"$'\n'
+                evidence+="- ${path}: 기본 콘텐츠 경로에 항목 존재"$'\n'
             else
                 code=$?
                 if [[ "$code" == 2 ]]; then
                     incomplete=$((incomplete + 1))
-                    evidence+="${path}: 확인 필요"$'\n'
+                    evidence+="- ${path}: 확인 필요"$'\n'
+                else
+                    evidence+="- ${path}: 없음"$'\n'
                 fi
             fi
         done
@@ -73,10 +75,12 @@ diagnose_web_default_content() {
             status="양호"
             summary="점검한 설치 경로에서 가이드의 기본 샘플 및 매뉴얼 경로가 확인되지 않았습니다."
         fi
+    else
+        evidence="- 설치 경로: 미지정 또는 확인 불가"
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report '설치 경로 미지정 또는 확인 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

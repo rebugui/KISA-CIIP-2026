@@ -28,7 +28,7 @@ audit_unix_home_permissions() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="누락된 홈, 그룹 쓰기 권한 또는 확장 ACL의 실제 접근 권한을 확인해야 합니다."
-    command_executed="로컬 passwd 계정의 홈 디렉터리를 ls -ldnL로 조회"
+    command_none "조회 가능한 로컬 계정 파일 또는 홈 디렉터리 없음"
 
     if [[ -r "$passwd_file" ]]; then
         while IFS=: read -r user _ uid _ _ home shell || [[ -n "$user" ]]; do
@@ -42,7 +42,7 @@ audit_unix_home_permissions() {
                 Solaris:nobody:60001|Solaris:noaccess:60002|Solaris:nobody4:65534) continue ;;
             esac
             if [[ "$home" != /* || ! -d "$home" ]] ||
-               ! listing=$(command_ran "ls -ldnL $home"; LC_ALL=C ls -ldnL "$home" 2>/dev/null); then
+               ! listing=$(command_exec LC_ALL=C ls -ldnL "$home" 2>/dev/null); then
                 unknown=$((unknown + 1))
                 continue
             fi
@@ -75,7 +75,7 @@ audit_unix_home_permissions() {
         unknown=$((unknown + 1))
     fi
 
-    command_result="확인한 로그인 계정 홈 ${checked}건, 기준 미충족 ${violations}건, 추가 확인 필요 ${unknown}건"
+    printf -v command_result -- '- 확인한 로그인 계정 홈: %s건\n- 기준 미충족: %s건\n- 추가 확인 필요: %s건' "$checked" "$violations" "$unknown"
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -119,7 +119,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

@@ -49,7 +49,7 @@ diagnose() {
        [[ "$state" =~ ^CIIP:D09:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) bypass=$((10#${BASH_REMATCH[2]}))
         if (( bypass <= total )); then
-            evidence="활성 SQL 로그인 ${total}개, 비밀번호 정책 검사 비활성 ${bypass}개"
+            evidence="- 활성 SQL 로그인: ${total}개"$'\n'"- 비밀번호 정책 검사 비활성: ${bypass}개"
             if (( bypass )); then
                 result="VULNERABLE" status="취약"
                 summary="SQL Server 비밀번호 정책 검사를 적용하지 않는 활성 로그인이 있습니다."
@@ -58,8 +58,8 @@ diagnose() {
             fi
         fi
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only SQL Server login policy flags" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

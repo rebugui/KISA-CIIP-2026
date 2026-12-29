@@ -61,7 +61,8 @@ diagnose_dbms_default_accounts() {
             }
         ' < "$snapshot")"; then
             read -r total unchanged unknown missing <<< "$counts"
-            evidence="담당자 진술 형식 확인: 계정 ${total}개, UNCHANGED ${unchanged}개, UNKNOWN ${unknown}개. 행 수 일치는 원본 카탈로그 검증을 의미하지 않습니다."
+            printf -v evidence -- '- 담당자 진술 형식: 행 수 일치\n- 계정: %s개\n- UNCHANGED: %s개\n- UNKNOWN: %s개' \
+                "$total" "$unchanged" "$unknown"
             if (( missing )); then
                 summary="기본 관리자 계정 ${required_account}에 대한 진술과 원본 조회 자료를 추가 확인하세요."
             fi
@@ -78,22 +79,24 @@ diagnose_dbms_default_accounts() {
             $1 == "CIIP" && $2 == "D01" && NF == 5 && $5 == "END" &&
             $3 ~ /^(LOCKED|CHANGED|UNCHANGED|UNKNOWN)$/ &&
             $4 ~ /[^[:space:]]/ && $4 !~ /[[:cntrl:]]/ {
-                print "담당자 진술: 계정=" $4 ", 상태=" $3
+                print "- 담당자 진술: 계정=" $4 ", 상태=" $3
             }
         ' < "$snapshot"); then
             if [[ -n "$statements" ]]; then
-                [[ -n "$evidence" ]] || evidence="담당자 진술의 전체 형식·건수 검증 미완료."
+                [[ -n "$evidence" ]] || evidence="- 담당자 진술 형식: 전체 형식·건수 검증 미완료"
                 evidence+=$'\n'"$statements"
             fi
         else
-            evidence+="${evidence:+$'\n'}담당자 진술 파일 읽기 실패; 일부 출력은 완전한 진술로 사용하지 않았습니다. 파일 접근과 원본 자료를 다시 확인하세요."
+            evidence+="${evidence:+$'\n'}- 담당자 진술 파일: 읽기 실패 (부분 출력 제외)"
         fi
     fi
-    evidence+="${evidence:+$'\n'}원본 카탈로그 검증 미완료: LOCKED를 포함한 제출 상태는 담당자 진술입니다. 후속 확인: 대상 인스턴스의 계정별 ACCOUNT_STATUS 원본과 영구·일시 잠금 구분, 설치 기본 계정 목록, 비밀번호 변경 작업·승인 기록을 대조하세요. 실제 비밀번호는 기록하지 마세요."
+    [[ -n "$evidence" ]] || evidence="- 담당자 진술: 확인 불가"
+    evidence+=$'\n- 후속 확인: 대상 인스턴스의 계정별 ACCOUNT_STATUS 원본과 영구·일시 잠금 구분, 설치 기본 계정 목록, 비밀번호 변경 작업·승인 기록을 대조하세요. 실제 비밀번호는 기록하지 마세요.'
+    evidence+=$'\n- 확인 범위: LOCKED를 포함한 제출 상태는 담당자 진술이며 원본 카탈로그 검증은 미완료입니다.'
     summary+=" 제출된 상태는 담당자 진술이며 원본 카탈로그·변경 기록을 후속 대조해야 합니다."
 
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "default account status and rotation evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

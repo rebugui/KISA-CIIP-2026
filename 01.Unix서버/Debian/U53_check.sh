@@ -43,25 +43,26 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실행 중인 FTP 서비스의 접속 배너에서 제품명·버전·시스템 정보가 노출되는지 확인하세요."
-    local command_result="" command_executed="FTP 기본 설정의 배너 관련 지시자 조회"
+    local command_result=""
     local file counts
-    command_ran "파일 존재 확인: /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd/proftpd.conf"
+    command_none "기본 경로에 vsftpd·ProFTPD 설정 파일이 없음"
     for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$file" ]] || continue
-        if counts="$(command_ran "awk $file"; awk -F= '
+        if counts="$(command_exec awk -F= '
             /^[[:space:]]*#/ { next }
             $1 ~ /^[[:space:]]*ftpd_banner[[:space:]]*$/ && $2 ~ /[^[:space:]]/ { banners++ }
             $1 ~ /^[[:space:]]*banner_file[[:space:]]*$/ && $2 ~ /[^[:space:]]/ { files++ }
             END { printf "%d:%d", banners, files }
         ' "$file" 2>/dev/null)" &&
            [[ "$counts" =~ ^([0-9]+):([0-9]+)$ ]]; then
-            command_result+="${file} 사용자 지정 배너 ${BASH_REMATCH[1]}건, 배너 파일 지정 ${BASH_REMATCH[2]}건"$'\n'
+            command_result+="- ${file} 사용자 지정 배너(ftpd_banner): ${BASH_REMATCH[1]}건"$'\n'
+            command_result+="- ${file} 배너 파일 지정(banner_file): ${BASH_REMATCH[2]}건"$'\n'
         else
-            command_result+="${file} 설정 조회 불가"$'\n'
+            command_result+="- ${file}: 확인 불가 (조회 실패)"$'\n'
         fi
     done
     if [[ -f /etc/proftpd/proftpd.conf ]] &&
-       counts="$(command_ran "awk (ServerIdent) /etc/proftpd/proftpd.conf"; awk '
+       counts="$(command_exec awk '
            tolower($1) == "serverident" {
                mode=tolower($2)
                if (mode == "off") disabled++
@@ -72,10 +73,12 @@ diagnose() {
            END { printf "%d:%d:%d:%d", standard, disabled, custom, unknown }
        ' /etc/proftpd/proftpd.conf 2>/dev/null)" &&
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-        command_result+="ProFTPD ServerIdent 기본 On ${BASH_REMATCH[1]}건, Off ${BASH_REMATCH[2]}건, 사용자 지정 On ${BASH_REMATCH[3]}건, 추가 확인 ${BASH_REMATCH[4]}건"$'\n'
+        command_result+="- ProFTPD ServerIdent: 기본 문구 On ${BASH_REMATCH[1]}건, Off ${BASH_REMATCH[2]}건, 사용자 지정 On ${BASH_REMATCH[3]}건, 추가 확인 필요 ${BASH_REMATCH[4]}건"$'\n'
+    elif [[ -f /etc/proftpd/proftpd.conf ]]; then
+        command_result+="- ProFTPD ServerIdent: 확인 불가 (조회 실패)"$'\n'
     fi
     command_result="${command_result%$'\n'}"
-    command_result="${command_result:-기본 경로에서 FTP 배너 설정을 확인하지 못했습니다.}"
+    command_result="${command_result:-- FTP 배너 설정: 기본 경로에서 찾지 못함}"
 
     save_dual_result \
         "${ITEM_ID}" \
@@ -84,7 +87,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

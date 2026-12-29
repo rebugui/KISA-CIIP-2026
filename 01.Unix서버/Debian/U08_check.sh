@@ -41,10 +41,10 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="로컬 관리자 그룹의 구성원을 확인할 수 없습니다."
-    local command_result="" counts
-    local command_executed="/etc/group의 GID 0 그룹과 /etc/passwd의 기본 GID 0 계정 대조"
+    local command_result="- GID 0 그룹 구성원: 확인 불가 (/etc/passwd 또는 /etc/group 조회 실패)" counts
+    command_none "/etc/passwd 또는 /etc/group을 읽을 수 없음"
 
-    if [[ -r /etc/passwd && -r /etc/group ]] && counts="$(command_ran "awk -F: (GID 0 그룹·계정 대조, 그룹·계정 목록)"; awk -F: '
+    if [[ -r /etc/passwd && -r /etc/group ]] && counts="$(command_value awk -F: '
         FILENAME == ARGV[1] {
             if (NF != 4 || $3 !~ /^[0-9]+$/) { invalid++; next }
             if ($3 !~ /^0+$/) next
@@ -65,7 +65,7 @@ diagnose() {
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local groups="${BASH_REMATCH[1]}" root_group="${BASH_REMATCH[2]}"
         local members="${BASH_REMATCH[3]}" invalid="${BASH_REMATCH[4]}"
-        command_result="로컬 GID 0 그룹 ${groups}개, root 외 기본·보조 구성원 ${members}명, 형식 오류 ${invalid}건"
+        command_result="- 로컬 GID 0 그룹: ${groups}개"$'\n'"- root 외 기본·보조 구성원: ${members}명"$'\n'"- 형식 오류 레코드: ${invalid}건"
         if (( members > 0 )); then
             diagnosis_result="MANUAL"
             status="수동진단"
@@ -86,7 +86,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

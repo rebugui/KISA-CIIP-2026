@@ -41,7 +41,6 @@ diagnose() {
     local status="미진단"
     local inspection_summary=""
     local command_result=""
-    local command_executed=""
     local newline=$'\n'
 
     # 진단 로직 구현
@@ -62,6 +61,7 @@ diagnose() {
     fi
 
     # 2) /etc/passwd 파일의 각 사용자 비밀번호 필드(두 번째 필드) 확인
+    [ ! -r "$passwd_file" ] || command_read "$passwd_file"
     [ ! -r "$passwd_file" ] || while IFS=: read -r username password uid uid_number gid gecos home shell || [[ -n "$username$password" ]]; do
         ((total_users++)) || true
         
@@ -75,23 +75,24 @@ diagnose() {
             esac
         fi
     done < "$passwd_file"
-    [ ! -r "$passwd_file" ] || command_ran "파일 읽기: $passwd_file"
 
     # --- 명령어 실행 및 원본 출력 캡처 ---
     # 실제 ls -l 명령 실행 결과 캡처
-    local ls_shadow_output=""
-    if [ -f "$shadow_file" ]; then
-        ls_shadow_output=$(ls -l "$shadow_file" 2>/dev/null)
+    if [[ -r "$passwd_file" ]]; then
+        command_result="- $passwd_file: ${total_users}줄 확인"
     else
-        ls_shadow_output="[FILE NOT FOUND: ${shadow_file}]"
+        command_result="- $passwd_file: 읽기 불가"
+        command_none "계정 파일을 읽을 수 없고 보호 저장소 파일도 확인되지 않음"
+    fi
+    if [ -f "$shadow_file" ]; then
+        command_exec ls -l "$shadow_file" >/dev/null 2>&1
+        command_result+="${newline}- $shadow_file: 파일 있음"
+    else
+        command_result+="${newline}- $shadow_file: 파일 없음 또는 접근 불가"
     fi
 
-    
-    command_result="${ls_shadow_output}"
-    command_executed="계정 파일 보호 표식 및 비밀번호 저장소 확인"
-
     if [ -n "$non_shadow_users" ]; then
-         command_result="${command_result}${newline}${newline}[Warning: Non-Secure Users]${newline}${non_shadow_users%, }"
+        command_result+="${newline}- 보호 표식 확인 필요 계정: ${non_shadow_users%, }"
     fi
 
     # 크로스 플랫폼 참고
@@ -115,7 +116,7 @@ diagnose() {
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="/etc/passwd 비밀번호 필드의 암호화 여부를 구분할 수 없는 계정: ${unknown_users%, }"
-        elif [ "$diagnosis_result" = VULNERABLE ] && { command_ran "grep (해시·x 필드) $passwd_file"; true; } && grep '^[^:]*:[${]' "$passwd_file" >/dev/null 2>&1 && ! grep '^[^:]*:[x!]:' "$passwd_file" >/dev/null 2>&1; then
+        elif [ "$diagnosis_result" = VULNERABLE ] && command_exec grep '^[^:]*:[${]' "$passwd_file" >/dev/null 2>&1 && ! command_exec grep '^[^:]*:[x!]:' "$passwd_file" >/dev/null 2>&1; then
             diagnosis_result="GOOD"
             status="양호"
             inspection_summary="/etc/passwd의 비밀번호가 암호화되어 저장됨"
@@ -132,7 +133,7 @@ diagnose() {
     # /etc/security/passwd의 저장 값(빈 값·평문) 확인
     if [ "$diagnosis_result" = GOOD ] && [ -e "$shadow_file" ]; then
         local stored=""
-        if [ ! -r "$shadow_file" ] || ! stored=$(awk '
+        if [ ! -r "$shadow_file" ] || ! stored=$(command_exec awk '
             /^[^[:space:]:*]+:/ { user=$1; sub(/:.*/, "", user); next }
             $1 == "password" && $2 == "=" {
                 if ($3 == "") empty = empty user " "
@@ -152,7 +153,6 @@ diagnose() {
             status="수동진단"
             inspection_summary="/etc/security/passwd의 저장 값이 암호화 해시 형식이 아닌 계정: ${stored#*|}"
         fi
-        command_executed+="; awk (password 값 형식) /etc/security/passwd"
     fi
 
     # !는 보호 저장소 참조 표식이다. 동일 이름이 없으면 다른 인증명/외부 인증일 수도
@@ -160,7 +160,7 @@ diagnose() {
     if [[ "$diagnosis_result" == GOOD && -e "$shadow_file" ]]; then
         local storage_scope="" protected_count=0 unresolved_count=0
         if [[ -r "$passwd_file" && -r "$shadow_file" ]] &&
-           storage_scope=$(LC_ALL=C awk '
+           storage_scope=$(command_exec LC_ALL=C awk '
                FILENAME == ARGV[1] {
                    count=split($0, fields, ":")
                    if (count == 7 && fields[1] !~ /^[#+-]/ && fields[1] != "" && fields[2] == "!")
@@ -187,7 +187,7 @@ diagnose() {
            ' "$passwd_file" "$shadow_file" 2>/dev/null) &&
            [[ "$storage_scope" =~ ^([0-9]+):([0-9]+)$ ]]; then
             protected_count="${BASH_REMATCH[1]}" unresolved_count="${BASH_REMATCH[2]}"
-            command_result+="${newline}보호 표식(!) 계정 ${protected_count}개, 같은 이름의 저장소 stanza 미확인 ${unresolved_count}개"
+            command_result+="${newline}- 보호 표식(!) 계정: ${protected_count}개${newline}- 같은 이름의 저장소 구획 미확인: ${unresolved_count}개"
             if (( unresolved_count > 0 )); then
                 diagnosis_result="MANUAL"
                 status="수동진단"
@@ -197,9 +197,8 @@ diagnose() {
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="계정 보호 표식과 비밀번호 저장소의 대응 범위를 조회하지 못했습니다."
-            command_result+="${newline}계정·저장소 대응 범위 조회 실패"
+            command_result+="${newline}- 계정·저장소 대응 범위: 조회 실패"
         fi
-        command_executed+="; awk (보호 표식 계정과 저장소 stanza 범위 대조)"
     fi
 
     save_dual_result \
@@ -209,7 +208,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

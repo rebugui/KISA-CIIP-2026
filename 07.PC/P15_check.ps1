@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-15"
@@ -36,8 +37,11 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 try {
     # Windows 방화벽 확인
-    $command = 'Get-NetFirewallProfile -PolicyStore ActiveStore'
+    $command = '실행 없음: 방화벽 조회 전 중단'
+    $pendingQuery = 'Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction SilentlyContinue -ErrorVariable profileError'
     $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction SilentlyContinue -ErrorVariable profileError)
+    Add-CiipCommandResult -Display $pendingQuery -Value $profiles -Errors $profileError -Fields Name,Enabled
+    $pendingQuery = $null
 
     $windowsFirewallEnabled = $false
     $profileOff = $false
@@ -57,8 +61,10 @@ try {
     }
 
     # 제3자 방화벽 확인
-    $command += '; Get-WmiObject -Namespace "root\SecurityCenter2" -Class "FirewallProduct"'
+    $pendingQuery = 'Get-WmiObject -Namespace "root\SecurityCenter2" -Class "FirewallProduct" -ErrorAction SilentlyContinue -ErrorVariable thirdPartyError'
     $thirdPartyFirewall = Get-WmiObject -Namespace "root\SecurityCenter2" -Class "FirewallProduct" -ErrorAction SilentlyContinue -ErrorVariable thirdPartyError
+    Add-CiipCommandResult -Display $pendingQuery -Value $thirdPartyFirewall -Errors $thirdPartyError -Fields displayName,productState
+    $pendingQuery = $null
     $thirdPartyFirewallActive = $false
     $thirdPartyDetails = ""
     $unconfirmedFirewalls = @()
@@ -109,21 +115,29 @@ try {
         $status = "취약"
     }
 
-    $commandOutput = $profiles | ConvertTo-Json -Compress -ErrorAction SilentlyContinue
-    if ($null -eq $commandOutput) {
-        $commandOutput = "진단 실패"
+    $details = @("- 방화벽 프로필 수: $($profiles.Count)")
+    foreach ($profile in $profiles) {
+        $state = switch ([string]$profile.Enabled) {
+            'True' { '활성' }
+            'False' { '비활성' }
+            default { '확인 불가' }
+        }
+        $details += "- $(if ($profile.Name) { $profile.Name } else { '이름 미확인 프로필' }): $state"
     }
-    if ($unconfirmedFirewalls.Count -gt 0) {
-        $commandOutput += "`n활성 미확인 방화벽: $($unconfirmedFirewalls -join ', ')"
+    if ($profileError -or $profileUnknown) { $details += '- 전체 프로필 상태: 확인 불가' }
+    if ($thirdPartyError) { $details += '- 제3자 방화벽 목록: 확인 불가 (조회 실패)' }
+    elseif ($null -eq $thirdPartyFirewall) { $details += '- 제3자 방화벽 등록: 없음' }
+    foreach ($fw in $thirdPartyFirewall) {
+        $details += "- 제3자 방화벽: $(if ([string]::IsNullOrWhiteSpace($fw.displayName)) { "(이름 없음)" } else { $fw.displayName }) (productState: $(if ($null -eq $fw.productState) { '확인 불가' } else { $fw.productState }))"
     }
-    if ($profileUnknown) { $commandOutput += "`nDomain/Private/Public 프로필 목록 또는 활성 상태를 모두 확인하지 못함" }
-    if ($thirdPartyError) { $commandOutput += "`n제3자 방화벽 등록 조회 실패" }
-    if ($thirdPartyFirewallActive) { $commandOutput += "`n제3자 방화벽 등록 상태: $thirdPartyDetails" }
+    if ($thirdPartyFirewallActive) { $details += "- 제3자 방화벽 등록 상태: $thirdPartyDetails" }
+    $commandOutput = $details -join "`n"
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $($_.Exception.Message)"
+    if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
+    $commandOutput = '- 방화벽 상태: 확인 불가 (조회 실패)'
 }
 
 # 2. Define guideline variables

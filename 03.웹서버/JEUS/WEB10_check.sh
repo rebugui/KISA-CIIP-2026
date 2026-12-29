@@ -28,19 +28,21 @@ GUIDELINE_REMEDIATION="불필요한 Proxy 설정 존재 여부 점검 및 제한
 result="MANUAL"
 status="수동진단"
 summary="운영 프록시 경로와 승인 목록을 확인하세요."
-evidence=""
+evidence="- 프록시 경로: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(jeus_proxy JEUS "" "$@" 2>/dev/null)"; then
     read -r _ checked observed excess incomplete <<< "$scan"
-    evidence="설정 ${checked}개, 프록시 경로 후보 ${observed}건, 확인 불가 ${incomplete}개"
+    printf -v evidence -- '- 설정: %s개\n- 프록시 경로 후보: %s건\n- 확인 불가: %s개' "$checked" "$observed" "$incomplete"
     case "${CIIP_JEUS_PROXY_REVIEW:-}" in
-        APPROVED|UNAPPROVED) evidence+=" 담당자 입력 ${CIIP_JEUS_PROXY_REVIEW}." ;;
+        APPROVED|UNAPPROVED) evidence+=$'\n'"- 담당자 입력: ${CIIP_JEUS_PROXY_REVIEW}" ;;
     esac
 fi
 if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
-    evidence+=" 읽을 수 있는 입력 파일 $(web_readable_input_count "$@")개."
+    evidence+=$'\n- xsltproc: 명령 없음\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
+    command_none "xsltproc 명령 없음"
     summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

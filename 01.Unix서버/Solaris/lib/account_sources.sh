@@ -2,7 +2,11 @@
 # /etc/passwd·/etc/group 밖의 계정 저장소(LDAP·NIS 등) 확인. OS 계정 DB를 읽기만 한다.
 
 # results.sh가 없으면 기록하지 않는다.
-declare -F command_ran >/dev/null || command_ran() { :; }
+declare -F command_read >/dev/null || command_read() { :; }
+declare -F command_exec >/dev/null || command_exec() (
+    while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do export "$1"; shift; done
+    "$@"
+)
 
 # 0: 외부 저장소를 사용하거나 사용 여부를 확인할 수 없음. 1: 로컬 파일만 사용
 # 구형 Solaris의 awk·grep 차이를 피하려고 감지는 bash 내장 기능만 쓴다.
@@ -11,24 +15,27 @@ ciip_external_account_source() {
     file="/etc/$db"
     # NIS의 +/- 항목
     if [[ -f "$file" && -r "$file" ]]; then
+        command_read "$file"
         while IFS= read -r line || [[ -n "$line" ]]; do
             case "$line" in [+-]*) return 0 ;; esac
         done < "$file"
     fi
 
-    os="$(uname -s)"
+    os="$(command_exec uname -s)"
     if [[ "$os" == AIX ]]; then
-        command_ran "파일 읽기: $file, /etc/security/user, /etc/security/ldap/ldap.cfg"
+
         local user_conf=/etc/security/user ldap_conf=/etc/security/ldap/ldap.cfg
         local ldap_re='^[[:space:]]*ldapservers[[:space:]]*:'
         local attr_re='^[[:space:]]*(SYSTEM|registry)[[:space:]]*=(.*)$'
         [[ -f "$user_conf" && -r "$user_conf" ]] || return 0
         if [[ -f "$ldap_conf" ]]; then
             [[ -r "$ldap_conf" ]] || return 0
+            command_exec grep -E "$ldap_re" "$ldap_conf" >/dev/null 2>&1 || :
             while IFS= read -r line || [[ -n "$line" ]]; do
                 [[ "$line" =~ $ldap_re ]] && return 0
             done < "$ldap_conf"
         fi
+        command_read "$user_conf"
         while IFS= read -r line || [[ -n "$line" ]]; do
             [[ "$line" =~ $attr_re ]] || continue
             line="${BASH_REMATCH[2]//[^A-Za-z0-9_]/ }"
@@ -42,7 +49,6 @@ ciip_external_account_source() {
         return 1
     fi
 
-    command_ran "파일 읽기: $file, $conf"
 
     # 설정이 없는 HP-UX는 로컬(compat)이 기본이나 NIS 클라이언트가 실행 중이면 외부로 본다.
     if [[ ! -e "$conf" ]]; then
@@ -51,6 +57,7 @@ ciip_external_account_source() {
     fi
     [[ -f "$conf" && -r "$conf" ]] || return 0
     local entry_re="^[[:space:]]*${db}[[:space:]]*:(.*)$" action_re='^(.*)\[[^]]*\](.*)$'
+    command_read "$conf"
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%%#*}"
         [[ "$line" =~ $entry_re ]] || continue
@@ -83,7 +90,7 @@ ciip_external_account_source() {
 # 0: ypbind 실행 중이거나 프로세스 조회 실패.
 ciip_hpux_nis_possible() {
     local processes line
-    processes="$(command_ran "ps -e -o comm="; LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null)" && [[ -n "$processes" ]] || return 0
+    processes="$(command_exec LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null)" && [[ -n "$processes" ]] || return 0
     while IFS= read -r line; do
         [[ "$line" =~ (^|/)ypbind[[:space:]]*$ ]] && return 0
     done <<< "$processes"
@@ -91,14 +98,13 @@ ciip_hpux_nis_possible() {
 }
 
 ciip_getent() {
-    command_ran "getent $*"
     if command -v timeout >/dev/null 2>&1; then
-        LC_ALL=C timeout 30 getent "$@" 2>/dev/null
+        command_exec LC_ALL=C timeout 30 getent "$@" 2>/dev/null
     else
         # Native Unix installations may not provide GNU timeout. Bound NSS
         # lookup there too; keep partial rows and a nonzero status on failure.
         source "${BASH_SOURCE[0]%/*}/bounded_check.sh" || return 1
-        LC_ALL=C ciip_bounded_check 30 getent "$@" 2>/dev/null
+        command_exec LC_ALL=C ciip_bounded_check 30 getent "$@" 2>/dev/null
     fi
 }
 
@@ -110,10 +116,9 @@ ciip_account_list() {
     [[ -r "$file" ]] || return 1
     [[ "$db" == group ]] && fields=4
     [[ -x /usr/xpg4/bin/awk ]] && awk_bin=/usr/xpg4/bin/awk
-    command_ran "awk $file"
-    [[ "$scope" == skipped ]] || "$awk_bin" '{ print }' "$file"
+    [[ "$scope" == skipped ]] || command_exec "$awk_bin" '{ print }' "$file"
     ciip_external_account_source "$db" || return 0
-    case "$(uname -s)" in Linux|SunOS) ;; *) return 0 ;; esac
+    case "$(command_exec uname -s)" in Linux|SunOS) ;; *) return 0 ;; esac
     command -v getent >/dev/null 2>&1 || return 0
     listing="$(ciip_getent "$db")" || complete=0
     [[ -n "$listing" ]] || return 0
@@ -178,10 +183,10 @@ ciip_filter_local_homes() {
     local want="$1" mounts="" awk_bin=awk
     [[ -x /usr/xpg4/bin/awk ]] && awk_bin=/usr/xpg4/bin/awk
     # 출력 열: 마운트 경로, 유형
-    case "$(uname -s)" in
-        Linux) mounts="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; LC_ALL=C findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null |
+    case "$(command_exec uname -s)" in
+        Linux) mounts="$(command_exec LC_ALL=C findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null |
                    "$awk_bin" '{ print $1, $NF }')" || mounts="" ;;
-        SunOS) mounts="$(command_ran "awk /etc/mnttab"; "$awk_bin" '{ print $2, $3 }' /etc/mnttab 2>/dev/null)" || mounts="" ;;
+        SunOS) mounts="$(command_exec "$awk_bin" '{ print $2, $3 }' /etc/mnttab 2>/dev/null)" || mounts="" ;;
     esac
     CIIP_MOUNTS="$mounts" "$awk_bin" -F: '
         BEGIN {
@@ -235,7 +240,7 @@ ciip_account_gate() {
     for db in "$@"; do
         ciip_external_account_source "$db" || continue
         external=1
-        case "$(uname -s)" in
+        case "$(command_exec uname -s)" in
             Linux|SunOS)
                 if ! command -v getent >/dev/null 2>&1; then
                     state="getent 없음, 로컬 파일만 점검"
@@ -249,11 +254,11 @@ ciip_account_gate() {
                 ;;
             *) state="외부 저장소 조회 안 함, 로컬 파일만 점검" ;;
         esac
-        command_result+=$'\n'"[외부 계정 저장소 $db] $state"
+        command_result+=$'\n'"- 외부 계정 저장소($db): $state"
         if [[ -n "$homes" ]]; then
             skipped="$(ciip_account_list passwd "$homes" skipped | grep -c . || true)"
             if (( ${skipped:-0} > 0 )); then
-                command_result+=$'\n'"[외부 계정 홈] 네트워크·autofs 마운트(링크 포함)이거나 마운트·링크를 확인하지 못해 검사하지 않은 계정 ${skipped}개"
+                command_result+=$'\n'"- 검사하지 않은 외부 계정 홈: ${skipped}개 (네트워크·autofs 마운트(링크 포함)이거나 마운트·링크 확인 불가)"
                 if [[ "$diagnosis_result" == GOOD ]]; then
                     diagnosis_result="MANUAL"
                     status="수동진단"

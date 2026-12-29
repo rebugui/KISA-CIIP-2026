@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -40,12 +41,14 @@ try {
     $runningServices = @()
     $failedServices = @()
 
-    $queried = @()
+    $serviceFacts = @()
+    $commandExecuted = '실행 없음: 서비스 조회 전 중단'
     foreach ($svcName in $unnecessaryServices) {
         try {
-            $queried += "Get-Service -Name '$svcName'"
-            $commandExecuted = $queried -join '; '
-            $svc = @(Get-Service -Name $svcName -ErrorAction Stop)
+            $svc = @(Invoke-CiipCommand { Get-Service -Name $svcName -ErrorAction Stop } `
+                -Display "Get-Service -Name $(ConvertTo-CiipArgument $svcName) -ErrorAction Stop")
+            $state = if ($svc.Count -eq 1 -and $svc[0].Status) { $svc[0].Status } else { '확인 불가' }
+            $serviceFacts += "- $($svcName): $state"
             if ($svc.Count -ne 1) {
                 $failedServices += "$svcName(조회 결과 $($svc.Count)건; 상태 미확인)"
             } elseif ($svc[0].Status -eq 'Running') {
@@ -57,6 +60,9 @@ try {
             # 설치되지 않은 서비스만 제외하고, 그 밖의 오류는 조회 실패로 기록
             if ($_.FullyQualifiedErrorId -notlike 'NoServiceFoundForGivenName*') {
                 $failedServices += "$svcName($($_.Exception.Message))"
+                $serviceFacts += "- $($svcName): 확인 불가"
+            } else {
+                $serviceFacts += "- $($svcName): 미설치"
             }
         }
     }
@@ -64,9 +70,9 @@ try {
     # Print Spooler는 프린터가 있으면 필요한 서비스이므로 구동 중이면 담당자 확인
     $spoolerRunning = $false
     try {
-        $queried += "Get-Service -Name 'Spooler'"
-        $commandExecuted = $queried -join '; '
-        $spooler = @(Get-Service -Name 'Spooler' -ErrorAction Stop)
+        $spooler = @(Invoke-CiipCommand { Get-Service -Name 'Spooler' -ErrorAction Stop })
+        $state = if ($spooler.Count -eq 1 -and $spooler[0].Status) { $spooler[0].Status } else { '확인 불가' }
+        $serviceFacts += "- Spooler: $state"
         if ($spooler.Count -ne 1) {
             $failedServices += "Spooler(조회 결과 $($spooler.Count)건; 상태 미확인)"
         } elseif ($spooler[0].Status -eq 'Running') {
@@ -77,6 +83,9 @@ try {
     } catch {
         if ($_.FullyQualifiedErrorId -notlike 'NoServiceFoundForGivenName*') {
             $failedServices += "Spooler($($_.Exception.Message))"
+            $serviceFacts += '- Spooler: 확인 불가'
+        } else {
+            $serviceFacts += '- Spooler: 미설치'
         }
     }
 
@@ -84,37 +93,28 @@ try {
         $finalResult = "MANUAL"
         $summary = "서비스 상태를 조회하지 못함: 수동 확인 필요"
         $status = "수동진단"
-        $commandOutput = "Service query failed: $($failedServices -join ', ')"
     } elseif ($runningServices.Count -eq 0 -and $spoolerRunning) {
         $finalResult = "MANUAL"
         $summary = "Print Spooler 구동 중: 프린터 사용 여부를 확인하십시오"
         $status = "수동진단"
-        $commandOutput = "Running service to review: Spooler"
     } elseif ($runningServices.Count -eq 0) {
         $finalResult = "GOOD"
         $summary = "불필요한 서비스가 모두 중지됨"
         $status = "양호"
-        $commandOutput = "All unnecessary services are stopped or not installed"
     } else {
         $finalResult = "VULNERABLE"
         $runningList = $runningServices -join ', '
         $summary = "불필요한 서비스가 구동 중임: $runningList"
         $status = "취약"
-        $commandOutput = "Running unnecessary services: $runningList"
     }
 
-    if ($failedServices.Count -gt 0 -and $runningServices.Count -gt 0) {
-        $commandOutput += "`n상태 미확인: $($failedServices -join ', ')"
-    }
-    if ($spoolerRunning -and ($runningServices.Count -gt 0 -or $failedServices.Count -gt 0)) {
-        $commandOutput += "`nRunning service to review: Spooler"
-    }
+    $commandOutput = $serviceFacts -join "`n"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 서비스 상태: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

@@ -58,10 +58,10 @@ linux_local_mount_paths() {
 collect_linux_local_scan_roots() {
     local inventory path device root_device complete=true
     roots=(/)
-    if inventory="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" &&
-       [[ -n "$inventory" ]] && root_device="$(command_ran "stat -Lc %d /"; stat -Lc '%d' / 2>/dev/null)"; then
+    if inventory="$(command_exec findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" &&
+       [[ -n "$inventory" ]] && root_device="$(command_exec stat -Lc '%d' / 2>/dev/null)"; then
         while IFS= read -r -d '' path; do
-            if ! device="$(command_ran "stat -Lc %d $path"; stat -Lc '%d' -- "$path" 2>/dev/null)"; then
+            if ! device="$(command_exec stat -Lc '%d' -- "$path" 2>/dev/null)"; then
                 complete=false
             elif [[ "$device" != "$root_device" ]]; then
                 roots+=("$path")
@@ -78,8 +78,7 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="지정한 범위의 특수 권한 비트를 모두 확인할 수 없습니다."
-    local command_result="" counts root complete=true
-    local command_executed="find -xdev -type f로 SUID, SGID, sticky 비트 집계"
+    local command_result="- 특수 권한 집계: 확인 불가 (유효한 검색 경로 없음 또는 집계 실패)" counts root complete=true
 
     local -a roots=()
     if (( $# == 0 )); then
@@ -93,7 +92,7 @@ diagnose() {
         fi
     done
     if (( ${#roots[@]} )); then
-        counts="$(command_ran "find -H ${roots[*]} -xdev -type f -perm /7000 -printf %m"; find -H "${roots[@]}" -xdev -type f -perm /7000 -printf '%m\n' 2>/dev/null |
+        counts="$(command_exec find -H "${roots[@]}" -xdev -type f -perm /7000 -printf '%m\n' 2>/dev/null |
         awk '
             /^[0-7][0-7][0-7][0-7]$/ {
                 special=substr($0,1,1)
@@ -111,7 +110,14 @@ diagnose() {
     if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local suid="${BASH_REMATCH[1]}" sgid="${BASH_REMATCH[2]}"
         local sticky="${BASH_REMATCH[3]}" invalid="${BASH_REMATCH[4]}"
-        command_result="검색 경로 ${#roots[@]}개, 일반 파일 SUID ${suid}건, SGID ${sgid}건, sticky ${sticky}건, 검색 완료 ${complete}"
+        command_result="- 검색 경로: ${#roots[@]}개"$'\n'"- 일반 파일 SUID: ${suid}건"
+        command_result+=$'\n'"- 일반 파일 SGID: ${sgid}건"$'\n'"- 일반 파일 sticky: ${sticky}건"
+        command_result+=$'\n'"- 형식 오류: ${invalid}건"
+        if [[ "$complete" == true ]]; then
+            command_result+=$'\n- 검색: 완료'
+        else
+            command_result+=$'\n- 검색: 일부 실패 (확인된 결과만 집계)'
+        fi
         if [[ "$complete" == true ]] && (( invalid == 0 )); then
             if (( suid + sgid + sticky == 0 )); then
                 diagnosis_result="GOOD"
@@ -125,7 +131,7 @@ diagnose() {
 
     # 네트워크 마운트가 있거나 목록을 읽지 못하면 양호로 보지 않는다.
     local mount_list="" network_paths="" mount_note=""
-    if ! mount_list="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
+    if ! mount_list="$(command_exec findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
         mount_note="마운트 목록을 조회하지 못해 검색 범위를 확정할 수 없습니다."
     else
         network_paths="$(awk '$NF ~ /^(nfs[234]?|cifs|smbfs|smb3|ncpfs|afs|glusterfs|fuse\.glusterfs|ceph|fuse\.ceph|fuse\.sshfs|lustre|gpfs|9p|davfs|fuse\.davfs|fuse\.s3fs|beegfs)$/ { printf "%s ", $1 }' <<< "$mount_list")"
@@ -134,7 +140,7 @@ diagnose() {
         [[ -z "$network_paths" ]] || mount_note="네트워크 마운트는 검색하지 않았습니다: ${network_paths% }"
     fi
     if [[ -n "$mount_note" ]]; then
-        command_result+=$'\n'"$mount_note"
+        command_result+=$'\n'"- 확인 범위: $mount_note"
         if [[ "$diagnosis_result" == GOOD ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"
@@ -149,7 +155,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

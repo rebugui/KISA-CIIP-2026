@@ -34,9 +34,14 @@ diagnose_dbms_patch_evidence() {
     fi
     local summary="${product} 설치 경로와 버전 조회 명령의 실행 가능 여부를 확인하세요."
 
-    [[ "$home" != /* || "$home" == / || ! -x "${home%/}/bin/$command" ]] || command_ran "${home%/}/bin/$command -v"
+    local availability=""
+    if [[ "$home" != /* || "$home" == / ]]; then
+        availability="- 설치 경로: 확인 불가"
+    elif [[ ! -x "${home%/}/bin/$command" ]]; then
+        availability="- $command: 실행 불가"
+    fi
     if [[ "$home" == /* && "$home" != / && -x "${home%/}/bin/$command" ]] &&
-        output="$(LC_ALL=C ${launcher[@]+"${launcher[@]}"} "${home%/}/bin/$command" -v </dev/null 2>/dev/null)"; then
+        output="$(command_exec LC_ALL=C ${launcher[@]+"${launcher[@]}"} "${home%/}/bin/$command" -v </dev/null 2>/dev/null)"; then
         while IFS= read -r line; do
             if [[ "$line" =~ $pattern ]]; then
                 if [[ -n "$evidence" && "$evidence" != "${BASH_REMATCH[1]}" ]]; then
@@ -52,7 +57,6 @@ diagnose_dbms_patch_evidence() {
         fi
     fi
 
-    local source="$command -v"
     if [[ -n "$running_snapshot" ]]; then
         local running_pattern='^[0-9]+([.][0-9]+)+$' installed_build="$evidence"
         if [[ "$product" == Tibero ]]; then
@@ -62,7 +66,6 @@ diagnose_dbms_patch_evidence() {
                 installed_build="${BASH_REMATCH[1]}"
             fi
         fi
-        source+=" 및 실행 인스턴스의 버전 조회 증적"
         if [[ -f "$running_snapshot" && -r "$running_snapshot" ]] &&
             running_build="$(LC_ALL=C awk -F ':' -v pattern="$running_pattern" -v bom=$'\xef\xbb\xbf' '
                 FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
@@ -83,14 +86,17 @@ diagnose_dbms_patch_evidence() {
             else
                 summary="설치 빌드와 실행 빌드가 서로 다릅니다. 증적 대상과 실행 인스턴스의 설치 경로를 확인하세요."
             fi
-            evidence="설치 빌드 ${evidence:-확인 불가}"$'\n'"실행 빌드 $running_build"
         else
+            running_build=""
             summary="동일 대상에서 실행 빌드 증적을 다시 수집하고 조회 결과를 확인하세요."
         fi
     fi
 
+    evidence="- 설치 빌드: ${evidence:-확인 불가}"
+    if [[ -n "$availability" ]]; then evidence+=$'\n'"$availability"; fi
+    evidence+=$'\n'"- 실행 빌드: ${running_build:-확인 불가}"
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "$source" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

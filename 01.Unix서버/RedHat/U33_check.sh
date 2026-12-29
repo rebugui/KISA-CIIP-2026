@@ -36,11 +36,12 @@ GUIDELINE_REMEDIATION="ls -al 명령어로 숨겨진 파일 존재 파악 후 �
 
 diagnose() {
     local status inspection_summary command_result command_executed
+    command_none "운영체제 또는 마운트 정보를 확인하지 못해 숨김 파일 검색 기록이 없음"
     audit_local_hidden_files
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     

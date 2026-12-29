@@ -99,9 +99,8 @@ diagnose() {
 
     if [[ "$home" == /* && "$home" != / && -d "$home" ]]; then
         admin="${admin:-${home%/}/network/admin}"
-        command_ran "stat -Lc '%u' -- $home/bin/oracle"
-        oracle_owner="$(stat -Lc '%u' -- "$home/bin/oracle" 2>/dev/null ||
-                        stat -Lf '%u' "$home/bin/oracle" 2>/dev/null)" || oracle_owner=""
+        oracle_owner="$(command_exec stat -Lc '%u' -- "$home/bin/oracle" 2>/dev/null ||
+                        command_exec stat -Lf '%u' "$home/bin/oracle" 2>/dev/null)" || oracle_owner=""
         for path in "$home/bin/oracle" "$home/bin" "$home/lib" "$home/dbs" "$admin" "$admin/listener.ora"; do
             check_path "$path"
         done
@@ -109,7 +108,7 @@ diagnose() {
         # The running listener may read its parameter file from another directory.
         local listener="${CIIP_ORACLE_LISTENER:-LISTENER}" listener_file=""
         if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
-           { command_ran "lsnrctl status $listener"; output="$(LC_ALL=C lsnrctl status "$listener" 2>/dev/null)"; }; then
+           output="$(oracle_listener_status "$listener" 2>/dev/null)"; then
             listener_file="$(sed -nE 's/^Listener Parameter File[[:blank:]]+(\/.*)$/\1/p' <<< "$output")"
         fi
         if [[ -f "$listener_file" ]]; then
@@ -182,9 +181,15 @@ diagnose() {
             summary+=" 접속 DB의 파일이 다른 설치 홈(${other_home})에 있습니다. ORACLE_HOME(${home})을 접속 DB의 홈으로 지정해 확인하세요."
         fi
     fi
-    oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-        "권한 조회 ${checked}건, 공개 쓰기 ${writable}건, 추가 확인 ${uncertain}건, 카탈로그 파일 ${seen}개" \
-        "read-only Oracle critical file inventory, lsnrctl status and stat" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    local evidence="- 권한 조회 성공: ${checked}건"$'\n'"- 조회한 경로 중 공개 쓰기: ${writable}건"$'\n'"- 추가 확인: ${uncertain}건"$'\n'"- 확인한 카탈로그 파일: ${seen}개"
+    if [[ "$home" != /* || "$home" == / || ! -d "$home" ]]; then
+        evidence="- ORACLE_HOME: 유효한 설치 디렉터리 확인 불가"
+        command_none "Oracle 설치 디렉터리 확인 불가"
+    elif ! command -v lsnrctl >/dev/null 2>&1; then
+        evidence+=$'\n- lsnrctl: 명령 없음'
+    fi
+    oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

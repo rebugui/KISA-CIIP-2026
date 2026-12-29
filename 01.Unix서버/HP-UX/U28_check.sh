@@ -28,17 +28,17 @@ audit_unix_access_control_evidence() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="수집한 방화벽 및 TCP Wrappers 증적을 실제 수신 서비스와 기관의 허용 IP·포트 정책에 대조하세요."
-    command_executed="TCP Wrappers 설정과 제품별 활성 필터 출력 줄 수 집계"
+    command_none "TCP Wrappers 설정 파일과 사용 가능한 필터 조회 도구 없음"
     command_result=""
 
     for file in "$@"; do
         if [[ -f "$file" ]] &&
-           rules=$(command_ran "awk (주석 제외 줄 수) $file"; awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
-            command_result+="$file: 주석 제외 ${rules}줄"$'\n'
+           rules=$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
+            command_result+="- $file: 주석 제외 ${rules}줄"$'\n'
         elif [[ -e "$file" || -L "$file" ]]; then
-            command_result+="$file: 조회 불가"$'\n'
+            command_result+="- $file: 조회 불가"$'\n'
         else
-            command_result+="$file: 파일 없음"$'\n'
+            command_result+="- $file: 파일 없음"$'\n'
         fi
     done
 
@@ -76,7 +76,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

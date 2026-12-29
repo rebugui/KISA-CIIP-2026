@@ -47,10 +47,10 @@ diagnose() {
     if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D25:($pattern):END$ ]]; then
         build="${BASH_REMATCH[1]}"
-        evidence="대상 SQL Server 실행 빌드 ${build}"
+        evidence="- 대상 SQL Server 실행 빌드: ${build}"
         summary="벤더의 보안 권고를 검토하고 대상 인스턴스에 승인된 전체 빌드를 CIIP_MSSQL_APPROVED_BUILD에 지정하세요."
         if [[ "$approved" =~ ^$pattern$ ]]; then
-            evidence+=" / 기관 승인 빌드 ${approved}"
+            evidence+=$'\n'"- 기관 승인 빌드: ${approved}"
             if [[ "$build" == "$approved" ]]; then
                 result="GOOD" status="양호"
                 summary="실행 빌드가 기관의 승인 빌드와 일치합니다."
@@ -60,8 +60,8 @@ diagnose() {
         fi
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only SQL Server running build" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

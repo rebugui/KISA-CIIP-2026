@@ -43,11 +43,11 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실제 등록된 RPC 서비스의 업무상 필요 여부를 기관 승인 목록과 대조하세요."
-    local command_result="" command_executed="inetd·xinetd의 구형 RPC 설정과 로컬 rpcinfo -p 조회"
+    local command_result=""
     local count file value rpc_output registrations="조회 불가"
     local legacy=0 unknown=0
     if [[ -e /etc/inetd.conf ]]; then
-        if count="$(command_ran "awk (구형 RPC 서비스 행) /etc/inetd.conf"; awk '
+        if count="$(command_exec awk '
             /^[[:space:]]*#/ { next }
             $1 ~ /^(rpc[.])?(ttdbserverd?|rex(d|ec)?|rstatd?|rusersd?|sprayd?|rwalld?|rquotad?|cmsd)(\/.*)?$/ { n++ }
             END { print n+0 }
@@ -64,7 +64,7 @@ diagnose() {
             rex|rexd|rstatd|rusersd|sprayd|rwalld|rquotad|rpc.cmsd|rpc.ttdbserverd) ;;
             *) continue ;;
         esac
-        if value="$(command_ran "awk $file"; awk -F= '{ sub(/#.*/, "") } tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); print tolower($2) }' "$file" 2>/dev/null)"; then
+        if value="$(command_exec awk -F= '{ sub(/#.*/, "") } tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); print tolower($2) }' "$file" 2>/dev/null)"; then
             case "$value" in
                 no) legacy=$((legacy + 1)) ;;
                 yes) ;;
@@ -74,7 +74,7 @@ diagnose() {
             unknown=$((unknown + 1))
         fi
     done
-    if rpc_output="$(command_ran "timeout 5 rpcinfo -p"; LC_ALL=C timeout 5 rpcinfo -p 2>/dev/null)"; then
+    if rpc_output="$(command_exec LC_ALL=C timeout 5 rpcinfo -p 2>/dev/null)"; then
         if ! registrations="$(awk '
             NR == 1 && $1 == "program" && $2 == "vers" && $3 == "proto" && $4 == "port" { header=1; next }
             NF == 0 { next }
@@ -89,7 +89,12 @@ diagnose() {
             registrations="조회 불가"
         fi
     fi
-    command_result="구형 RPC 활성 설정 ${legacy}건, 설정 추가 확인 ${unknown}건, 등록된 RPC 프로그램 종류 ${registrations}"
+    command_result="- 구형 RPC 활성 설정: ${legacy}건"$'\n'"- 추가 확인이 필요한 설정: ${unknown}건"
+    if [[ "$registrations" == "조회 불가" ]]; then
+        command_result+=$'\n- 등록된 RPC 프로그램 종류: 확인 불가 (조회 실패 또는 응답 형식 미확인)'
+    else
+        command_result+=$'\n'"- 등록된 RPC 프로그램 종류: ${registrations}개"
+    fi
     if (( legacy > 0 )); then
         inspection_summary="구형 RPC 활성 설정이 발견됐습니다. 실제 기동 상태와 업무상 필요 여부를 확인하세요."
     elif (( unknown == 0 )) && [[ "$registrations" == 0 ]]; then
@@ -105,7 +110,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

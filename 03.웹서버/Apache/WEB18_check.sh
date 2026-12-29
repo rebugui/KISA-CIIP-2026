@@ -37,7 +37,7 @@ GUIDELINE_REMEDIATION="WebDAV 서비스 비활성화 설정"
 result="MANUAL"
 status="수동진단"
 summary="Apache의 활성 설정과 대상 경로의 WebDAV 적용 여부를 확인하세요."
-evidence=""
+evidence="- Apache 모듈 목록: 확인 불가 (조회 실패 또는 출력 형식 불일치)"
 config="${CIIP_APACHE_CONFIG:-}"
 options=(-M)
 if [[ -n "$config" ]]; then
@@ -45,26 +45,28 @@ if [[ -n "$config" ]]; then
         options+=(-f "$config")
     else
         options=()
+        evidence="- Apache 설정 파일: 확인 불가 (절대 경로 또는 읽기 권한 확인 필요)"
     fi
 fi
 
 if (( ${#options[@]} )); then
     executable="$(apache_inspection_executable)" || executable=""
-    [[ -z "$executable" ]] || command_ran "$executable ${options[*]}"
+    if [[ -z "$executable" ]]; then evidence="- Apache 설정 조회 도구: 명령 없음"; fi
     if [[ -n "$executable" ]] &&
-        modules="$(LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" &&
+        modules="$(command_exec LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" &&
         grep -Eq '^Loaded Modules:[[:blank:]]*$' <<< "$modules" &&
         grep -Eq '^[[:blank:]]+core_module[[:blank:]]+\(static\)' <<< "$modules"; then
         if grep -Eq '^[[:blank:]]+dav_module[[:blank:]]+\((static|shared)\)' <<< "$modules"; then
-            evidence="dav_module 로드됨"
+            evidence="- dav_module: 로드됨"
             summary="포함 설정과 대상 경로의 유효 DAV 설정을 확인하세요."
         elif grep -Eq '^[[:blank:]]+proxy_module[[:blank:]]+\((static|shared)\)' <<< "$modules"; then
-            evidence="dav_module 미로드, proxy_module 로드됨"
+            evidence="- dav_module: 미로드
+- proxy_module: 로드됨"
             summary="프록시 경로와 백엔드의 WebDAV 적용 여부를 확인하세요."
         else
             result="GOOD"
             status="양호"
-            evidence="dav_module 미로드"
+            evidence="- dav_module: 미로드"
             summary="조회한 Apache 설정에서 WebDAV 모듈이 로드되지 않습니다."
         fi
     fi
@@ -77,17 +79,22 @@ if [[ -n "${CIIP_APACHE_DAV_HOST:-}" && -n "${CIIP_APACHE_DAV_PATH:-}" ]] &&
     if [[ "$response" == DAV ]]; then
         result="VULNERABLE"
         status="취약"
-        evidence="HTTP OPTIONS 응답에서 DAV 헤더 확인"
+        evidence+=$'\n- HTTP OPTIONS 응답: DAV 헤더 확인'
         summary="선택한 로컬 경로에서 WebDAV가 활성화되어 있습니다."
+    elif ! command -v curl >/dev/null; then
+        evidence+=$'\n- curl: 명령 없음'
+    else
+        evidence+=$'\n- HTTP OPTIONS 응답: DAV 헤더 미확인'
     fi
 fi
 
 if [[ "$result" == GOOD ]] && apache_other_instance; then
+    evidence+=$'\n- 확인 범위: 다른 Apache 인스턴스 확인 필요'
     result="MANUAL" status="수동진단"
     summary="실행 중이거나 구성된 다른 Apache 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_APACHE_CONFIG로 지정해 점검하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report 'Apache 실행 파일 또는 설정 조회 불가')" "$GUIDELINE_PURPOSE" \
+    "" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
     "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

@@ -24,6 +24,8 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
+$commandExecuted = '실행 없음: TCP/IP 매개 변수 조회 전 중단'
 
 
 
@@ -37,7 +39,7 @@ if (-not (Test-RunallMode)) {
 try {
     $tcpipParams = $null
     try {
-        $tcpipParams = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -ErrorAction Stop
+        $tcpipParams = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -ErrorAction Stop } -Fields SynAttackProtect,EnableDeadGWDetect,KeepAliveTime,NoNameReleaseOnDemand
     } catch [System.Management.Automation.ItemNotFoundException] { }
 
     $synAttackProtect = if ($tcpipParams) { $tcpipParams.SynAttackProtect } else { 0 }
@@ -68,15 +70,16 @@ try {
         $status = "취약"
     }
 
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' (SynAttackProtect, EnableDeadGWDetect, KeepAliveTime, NoNameReleaseOnDemand)"
-    $commandOutput = "SynAttackProtect=$synAttackProtect, EnableDeadGWDetect=$enableDeadGWDetect, KeepAliveTime=$keepAliveTime, NoNameReleaseOnDemand=$noNameReleaseOnDemand"
+    $commandOutput = @(foreach ($name in 'SynAttackProtect','EnableDeadGWDetect','KeepAliveTime','NoNameReleaseOnDemand') {
+        $setting = if ($null -eq $tcpipParams.$name) { '확인 불가 (값 없음)' } else { "$($tcpipParams.$name) ($($tcpipParams.$name.GetType().Name))" }
+        "- ${name}: $setting"
+    }) -join "`n"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' (SynAttackProtect, EnableDeadGWDetect, KeepAliveTime, NoNameReleaseOnDemand)"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- TCP/IP 매개 변수: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

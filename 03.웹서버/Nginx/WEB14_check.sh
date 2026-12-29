@@ -29,15 +29,14 @@ diagnose_web_config_permissions() {
     local checked=0 exposed=0 unresolved=0
     local result="MANUAL" status="수동진단" evidence=""
     local summary="실제 운영에 적용된 보호 대상 설정 파일과 디렉터리를 지정하세요."
-    if [[ "$(uname -s)" == Darwin ]]; then
+    if [[ "$(command_exec uname -s)" == Darwin ]]; then
         ls_flags="-lde"
     fi
 
     for path in "$@"; do
-        [[ "$path" != /* || ! -e "$path" ]] || command_ran "stat -c '%a %u %g' $path"
         if [[ "$path" != /* || -L "${path%/}" || ( ! -f "$path" && ! -d "$path" ) ]] ||
-            ! metadata="$(stat -c '%a %u %g' "$path" 2>/dev/null ||
-                          stat -f '%OLp %u %g' "$path" 2>/dev/null)"; then
+            ! metadata="$(command_value stat -c '%a %u %g' "$path" 2>/dev/null ||
+                          command_value stat -f '%OLp %u %g' "$path" 2>/dev/null)"; then
             unresolved=$((unresolved + 1))
             continue
         fi
@@ -49,7 +48,7 @@ diagnose_web_config_permissions() {
         checked=$((checked + 1))
         if (( (8#$mode & 0007) != 0 )); then
             exposed=$((exposed + 1))
-        elif command_ran "ls $ls_flags $path"; ! listing="$(LC_ALL=C ls "$ls_flags" "$path" 2>/dev/null)"; then
+        elif ! listing="$(command_value LC_ALL=C ls "$ls_flags" "$path" 2>/dev/null)"; then
             unresolved=$((unresolved + 1))
         else
             read -r permissions _ <<< "$listing"
@@ -65,7 +64,11 @@ diagnose_web_config_permissions() {
 
     if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
 
-    evidence="점검 경로 ${checked}개, 기타 사용자 권한 부여 ${exposed}개, 추가 확인 ${unresolved}개"
+    evidence="- 점검 경로: ${checked}개
+- 기타 사용자 권한 부여: ${exposed}개
+- 추가 확인: ${unresolved}건"
+    if (( ! $# )); then evidence+=$'\n- 점검 대상: 설정 경로 미지정'
+    elif (( ! exposed )) && ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'; fi
     if (( exposed )); then
         result="VULNERABLE"
         status="취약"
@@ -79,7 +82,7 @@ diagnose_web_config_permissions() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report '점검할 설정 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

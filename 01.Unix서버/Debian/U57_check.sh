@@ -43,26 +43,26 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실행 중인 FTP 데몬이 root 차단 목록을 실제로 사용하는지 확인하세요."
-    local command_result="" command_executed="기본 ftpusers 파일의 활성 root 항목, vsftpd PAM 차단 규칙과 사용자 거부 목록 조회"
+    local command_result=""
     local file count observed=0
-    command_ran "파일 존재 확인: /etc 아래 ftpusers·vsftpd·proftpd 설정"
+    command_none "기본 경로에 ftpusers와 vsftpd 설정 파일이 없음"
     for file in /etc/ftpusers /etc/vsftpd/ftpusers /etc/pure-ftpd/ftpusers /etc/proftpd/ftpusers; do
         [[ -e "$file" || -L "$file" ]] || continue
         observed=$((observed + 1))
-        if [[ -f "$file" ]] && count="$(command_ran "awk $file"; awk '
+        if [[ -f "$file" ]] && count="$(command_exec awk '
             { sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
             $0 == "root" { n++ }
             END { print n+0 }
         ' "$file" 2>/dev/null)"; then
-            command_result+="${file} root 차단 항목 ${count}건"$'\n'
+            command_result+="- ${file} root 차단 항목: ${count}건"$'\n'
         else
-            command_result+="${file} 조회 불가"$'\n'
+            command_result+="- ${file}: 확인 불가 (조회 실패)"$'\n'
         fi
     done
     if (( observed == 0 )); then
-        command_result+="기본 경로의 ftpusers를 찾지 못했습니다."$'\n'
+        command_result+="- ftpusers 파일: 기본 경로에 없음"$'\n'
     fi
-    if [[ -f /etc/pam.d/vsftpd ]] && count="$(command_ran "awk (pam_listfile) /etc/pam.d/vsftpd"; awk '
+    if [[ -f /etc/pam.d/vsftpd ]] && count="$(command_exec awk '
         { sub(/#.*/, "") }
         $1 == "auth" && $2 ~ /^(required|requisite)$/ && $3 ~ /(^|\/)pam_listfile[.]so$/ {
             user=deny=file=0
@@ -75,20 +75,20 @@ diagnose() {
         }
         END { print n+0 }
     ' /etc/pam.d/vsftpd 2>/dev/null)"; then
-        command_result+="vsftpd PAM의 /etc/ftpusers 차단 규칙 ${count}건"$'\n'
+        command_result+="- vsftpd PAM의 /etc/ftpusers 차단 규칙: ${count}건"$'\n'
     fi
     local config userlist
     for config in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$config" ]] || continue
-        userlist="$(command_ran "awk $config"; awk -F= '
+        userlist="$(command_exec awk -F= '
             $1 == "userlist_enable" { enable=$2 }
             $1 == "userlist_deny" { deny=$2 }
             $1 == "userlist_file" { file=$2 }
             END { if (enable == "YES" && (deny == "" || deny == "YES") && file ~ /^\//) print file }
         ' "$config" 2>/dev/null)" || continue
         if [[ -n "$userlist" && -f "$userlist" ]] &&
-           count="$(command_ran "awk $userlist"; awk '$0 == "root" { n++ } END { print n+0 }' "$userlist" 2>/dev/null)"; then
-            command_result+="vsftpd 사용자 거부 목록의 root 항목 ${count}건"$'\n'
+           count="$(command_exec awk '$0 == "root" { n++ } END { print n+0 }' "$userlist" 2>/dev/null)"; then
+            command_result+="- vsftpd 사용자 거부 목록(${userlist})의 root 항목: ${count}건"$'\n'
         fi
     done
     command_result="${command_result%$'\n'}"
@@ -100,7 +100,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

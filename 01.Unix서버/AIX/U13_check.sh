@@ -44,8 +44,6 @@ diagnose() {
     local status="미진단"
     local inspection_summary=""
     local command_result=""
-    local command_executed=""
-    local newline=$'\n'
 
     # 진단 로직 구현
     # AIX: /etc/security/user에서 password_algorithm 확인
@@ -57,14 +55,14 @@ diagnose() {
     local pwd_attribute=""
 
     # 1) /etc/security/user 확인 (AIX 사용자 보안 설정)
-    command_ran "파일 존재 확인: /etc/security/user /etc/security/passwd"
+    command_none "/etc/security에서 조회할 비밀번호 설정 및 저장 파일 없음"
     if [ -f /etc/security/user ]; then
         # password_algorithm 확인 (AIX 6.1+)
-        pwd_algorithm=$(command_ran "grep ^password_algorithm /etc/security/user"; grep "^password_algorithm" /etc/security/user 2>/dev/null | grep -v "^#" | head -1 | awk '{print $3}' || true)
+        pwd_algorithm=$(command_exec grep "^password_algorithm" /etc/security/user 2>/dev/null | grep -v "^#" | head -1 | awk '{print $3}' || true)
 
         # 기본값 확인 (default 스탠자에서)
         if [ -z "$pwd_algorithm" ]; then
-            pwd_algorithm=$(command_ran "awk /^[^ \\t:]+:/ { d=(\$1 == \"default:\"); next } d && \$1 == \"password_algorithm\" && \$2 == \"=\" { print \$3; exit } /etc/security/user"; awk '/^[^ \t:]+:/ { d=($1 == "default:"); next } d && $1 == "password_algorithm" && $2 == "=" { print $3; exit }' /etc/security/user 2>/dev/null || true)
+            pwd_algorithm=$(command_exec awk '/^[^ \t:]+:/ { d=($1 == "default:"); next } d && $1 == "password_algorithm" && $2 == "=" { print $3; exit }' /etc/security/user 2>/dev/null || true)
         fi
 
         if [ -n "$pwd_algorithm" ]; then
@@ -91,7 +89,7 @@ diagnose() {
     # 실제 해시 값이 어떤 알고리즘인지 확인
     if [ -f /etc/security/passwd ]; then
         # root 계정의 암호 해시 확인
-        local root_hash=$(command_ran "awk /^[^ \\t:]+:/ { r=(\$1 == \"root:\"); next } r && \$1 == \"password\" && \$2 == \"=\" { print \$3; exit } /etc/security/passwd"; awk '/^[^ \t:]+:/ { r=($1 == "root:"); next } r && $1 == "password" && $2 == "=" { print $3; exit }' /etc/security/passwd 2>/dev/null | head -1 || true)
+        local root_hash=$(command_exec awk '/^[^ \t:]+:/ { r=($1 == "root:"); next } r && $1 == "password" && $2 == "=" { print $3; exit }' /etc/security/passwd 2>/dev/null | head -1 || true)
         if [ -n "$root_hash" ]; then
             # AIX 해시 형식: {SSHA512}..., {SSHA256}...
             if echo "$root_hash" | grep -qiE '^\{SSHA(512|256)\}'; then
@@ -121,21 +119,19 @@ diagnose() {
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="안전한 비밀번호 암호화 알고리즘 사용됨 (${details})"
-        command_result="${details}"
-        command_executed="grep 'password_algorithm' /etc/security/user && lsuser -a registry root"
+        command_result="- ${details}"
     else
         diagnosis_result="VULNERABLE"
         status="취약"
         if [ -z "$details" ]; then
             inspection_summary="비밀번호 암호화 알고리즘 미설정 또는 약한 알고리즘 사용"
-            local grep_raw=$(command_ran "grep password_algorithm /etc/security/user"; grep 'password_algorithm' /etc/security/user 2>/dev/null || echo "password_algorithm not found")
-            local lsuser_raw=$(command_ran "lsuser -a registry root"; lsuser -a registry root 2>/dev/null || echo "lsuser failed")
-            command_result="[Command: grep 'password_algorithm' /etc/security/user]${newline}${grep_raw}${newline}${newline}[Command: lsuser -a registry root]${newline}${lsuser_raw}"
+            command_exec grep 'password_algorithm' /etc/security/user >/dev/null 2>&1 || true
+            command_exec lsuser -a registry root >/dev/null 2>&1 || true
+            command_result="- 비밀번호 암호화: 미설정 또는 약한 알고리즘 사용"
         else
             inspection_summary="비밀번호 암호화 알고리즘 부적절 (${details})"
-            command_result="${details}"
+            command_result="- ${details/password_algorithm 미설정/password_algorithm: 미설정}"
         fi
-        command_executed="grep 'password_algorithm' /etc/security/user && cat /etc/security/passwd"
     fi
 
     # echo ""
@@ -146,7 +142,7 @@ diagnose() {
 
     local weak_accounts=""
     if [ -r /etc/security/passwd ]; then
-        weak_accounts=$(command_ran "awk /etc/security/passwd"; awk '
+        weak_accounts=$(command_exec awk '
             /^[^[:space:]:]+:/ { user=$1; sub(/:.*/, "", user); next }
             $1 == "password" && $2 == "=" {
                 if ($3 ~ /^[{]smd5[}]/ || (length($3) == 13 && $3 ~ /^[.\/0-9A-Za-z]+$/)) printf "%s ", user
@@ -157,11 +153,12 @@ diagnose() {
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="취약한 알고리즘(MD5·crypt)으로 저장된 계정: ${weak_accounts% }"
-        command_result="${inspection_summary}"
+        command_result="- ${inspection_summary}"
     elif { [ ! -r /etc/security/user ] || [ ! -r /etc/security/passwd ]; } && { [ -z "$pwd_algorithm" ] || [ "$is_secure" = true ]; }; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="/etc/security의 비밀번호 설정 또는 저장 해시를 읽을 수 없어 확인하지 못함"
+        command_result="- 비밀번호 설정 또는 저장 해시: 확인 불가"
     fi
 
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
@@ -169,15 +166,16 @@ diagnose() {
     # AIX가 새 비밀번호에 실제로 쓰는 알고리즘은 /etc/security/login.cfg usw 구획의 pwd_algorithm이다.
     if [ -e /etc/security/login.cfg ] && [ -z "$weak_accounts" ]; then
         local usw_algorithm=""
-        if [ ! -r /etc/security/login.cfg ] || ! usw_algorithm=$(command_ran "awk /etc/security/login.cfg"; awk '
+        if [ ! -r /etc/security/login.cfg ] || ! usw_algorithm=$(command_exec awk '
             /^[^[:space:]:*]+:/ { usw=($1 == "usw:"); next }
             usw && $1 == "pwd_algorithm" && $2 == "=" { print tolower($3); exit }
         ' /etc/security/login.cfg 2>/dev/null); then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="/etc/security/login.cfg를 읽을 수 없어 암호화 알고리즘을 확인하지 못함"
+            command_result="- /etc/security/login.cfg usw pwd_algorithm: 확인 불가"
         else
-            command_result="/etc/security/login.cfg usw pwd_algorithm: ${usw_algorithm:-미설정(crypt)}"
+            command_result="- /etc/security/login.cfg usw pwd_algorithm: ${usw_algorithm:-미설정(crypt)}"
             case "$usw_algorithm" in
                 ssha256|ssha512|sha256|sha512)
                     if [ -r /etc/security/passwd ]; then
@@ -188,6 +186,7 @@ diagnose() {
                         diagnosis_result="MANUAL"
                         status="수동진단"
                         inspection_summary="/etc/security/passwd를 읽을 수 없어 저장 해시를 확인하지 못함"
+                        command_result+=$'\n- 저장 해시: 확인 불가'
                     fi
                     ;;
                 ""|crypt|smd5)
@@ -202,7 +201,6 @@ diagnose() {
                     ;;
             esac
         fi
-        command_executed+="; awk (usw pwd_algorithm) /etc/security/login.cfg"
     fi
 
     save_dual_result \
@@ -212,7 +210,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

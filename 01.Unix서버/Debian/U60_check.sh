@@ -60,13 +60,11 @@ read_linux_service_state() {
             units=('snmpd*' 'snmptrapd*' 'net-snmp*')
             ;;
     esac
-    service_query="/proc 프로세스, systemctl 서비스·소켓 상태, inetd.conf·inetd.d·xinetd 설정"
-    [[ "$kind" != nfs ]] || service_query+=", /proc/fs/nfsd/threads"
 
     # 다른 계정의 프로세스가 숨겨질 수 있으므로 root만 중지를 확정한다.
     (( EUID == 0 )) || unknown=$((unknown + 1))
     if { read -r init </proc/1/comm; } 2>/dev/null; then
-        command_ran "/proc/[0-9]*/comm 읽기"
+        command_processes
         for file in /proc/[0-9]*/comm; do
             { read -r process_name <"$file"; } 2>/dev/null || continue
             readable=$((readable + 1))
@@ -80,6 +78,7 @@ read_linux_service_state() {
     (( readable > 0 )) || unknown=$((unknown + 1))
 
     if [[ "$kind" == nfs && -e /proc/fs/nfsd/threads ]]; then
+        command_read /proc/fs/nfsd/threads
         if { read -r threads </proc/fs/nfsd/threads; } 2>/dev/null && [[ "$threads" =~ ^[0-9]+$ ]]; then
             (( 10#$threads == 0 )) || running=$((running + 1))
         else
@@ -88,7 +87,7 @@ read_linux_service_state() {
     fi
 
     if [[ "$init" == systemd ]]; then
-        if states=$(command_ran "systemctl list-units --all --plain --no-legend --type=service,socket ${units[*]}"; LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
+        if states=$(command_exec LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
            result=$(awk '
                NF == 0 { next }
                $3 == "active" || $3 == "reloading" { active++; next }
@@ -116,7 +115,7 @@ read_linux_service_state() {
     fi
     for file in ${entries[@]+"${entries[@]}"}; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
+        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
             { sub(/#.*/, "") }
             NF == 0 { next }
             {
@@ -146,7 +145,7 @@ read_linux_service_state() {
     (( xinetd == 0 )) || entries=(/etc/xinetd.conf)
     # defaults의 disabled·enabled 목록을 적용한다.
     if (( xinetd )) && [[ -f /etc/xinetd.conf ]]; then
-        if result=$(command_ran "awk /etc/xinetd.conf"; LC_ALL=C awk '
+        if result=$(command_exec LC_ALL=C awk '
             { sub(/#.*/, ""); gsub(/[+]=/, " = "); gsub(/=/, " = ") }
             $1 == "defaults" { defaults=1 }
             defaults && ($1 == "disabled" || $1 == "enabled") {
@@ -166,7 +165,7 @@ read_linux_service_state() {
     fi
     for file in ${entries[@]+"${entries[@]}"}; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
+        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
             { sub(/#.*/, ""); gsub(/=/, " = ") }
             $1 == "include" { doubt++ }
             $1 == "includedir" { sub(/\/+$/, "", $2); if ($2 != standard) doubt++ }
@@ -190,26 +189,26 @@ read_linux_service_state() {
     done
     [[ -x /etc ]] || unknown=$((unknown + 1))
 
+    local state_label="확인 불가"
     service_state=unknown
     if (( running > 0 )); then
-        service_state=running
+        service_state=running state_label="실행 중"
     elif (( unknown == 0 )); then
-        service_state=stopped
+        service_state=stopped state_label="중지"
     fi
-    service_evidence="서비스 상태(${kind}): ${service_state}, 실행·온디맨드 근거 ${running}건, 조회 불가 ${unknown}건"
+    service_evidence="- 서비스 상태: ${state_label} (실행·온디맨드 근거 ${running}건, 조회 불가 ${unknown}건)"
 }
 
 # 중지가 확인되면 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.
 apply_linux_service_state() {
     local label="$1"
     command_result+=$'\n'"${service_evidence}"
-    command_executed+=" 및 ${service_query}"
     if [[ "$service_state" == stopped ]]; then
         diagnosis_result="N/A"
         status="N/A"
         inspection_summary="${label} 서비스가 실행 중이 아니고 동작하는 온디맨드 기동 설정도 없어 해당 없음입니다(중지된 inetd·xinetd에 남은 설정은 참고)."
     elif [[ "$service_state" != running ]]; then
-        command_result+=$'\n'"설정 점검 결과(참고): ${status} - ${inspection_summary}"
+        command_result+=$'\n'"- 설정 점검 결과(참고): ${status} - ${inspection_summary}"
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="${label} 서비스의 실행 상태를 확정할 수 없습니다. 서비스 상태와 설정 점검 결과를 확인하세요."
@@ -222,7 +221,7 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실제 SNMP 에이전트의 구성 범위와 인증 정책을 확인하세요."
-    local command_result="/etc/snmp/snmpd.conf의 community 정책 집계를 확보하지 못했습니다." command_executed="Net-SNMP의 기본 설정에서 community 필드의 복잡성만 집계"
+    local command_result="- community 복잡성: 확인 불가 (/etc/snmp/snmpd.conf가 없거나 조회 실패)"
     local counts local_conf=/etc/snmp/snmpd.local.conf local_unread=0
     local files=(/etc/snmp/snmpd.conf)
     if [[ -f "$local_conf" && -r "$local_conf" ]]; then
@@ -230,7 +229,7 @@ diagnose() {
     elif [[ -e "$local_conf" || -L "$local_conf" ]]; then
         local_unread=1
     fi
-    if counts="$(command_ran "awk ${files[*]}"; LC_ALL=C awk -v dialect=net '# Count policy results without emitting community values or credentials.
+    if counts="$(command_exec LC_ALL=C awk -v dialect=net '# Count policy results without emitting community values or credentials.
 /^[[:space:]]*#/ { next }
 {
     directive=tolower($1)
@@ -267,7 +266,7 @@ END { printf "%d:%d:%d", checked, weak, unresolved }' "${files[@]}" 2>/dev/null)
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local checked="${BASH_REMATCH[1]}" weak="${BASH_REMATCH[2]}" unresolved="${BASH_REMATCH[3]}"
         unresolved=$((unresolved + local_unread))
-        command_result="SNMP community 확인 ${checked}건, 복잡성 기준 미충족 ${weak}건, 추가 확인 ${unresolved}건"
+        command_result="- 확인한 SNMP community: ${checked}건"$'\n'"- 복잡성 기준 미충족: ${weak}건"$'\n'"- 추가 확인 필요: ${unresolved}건"
         if (( weak > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -279,7 +278,7 @@ END { printf "%d:%d:%d", checked, weak, unresolved }' "${files[@]}" 2>/dev/null)
         fi
     fi
 
-    local service_state="" service_evidence="" service_query=""
+    local service_state="" service_evidence=""
     read_linux_service_state snmp
     apply_linux_service_state SNMP
 
@@ -290,7 +289,7 @@ END { printf "%d:%d:%d", checked, weak, unresolved }' "${files[@]}" 2>/dev/null)
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

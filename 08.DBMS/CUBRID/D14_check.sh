@@ -20,9 +20,8 @@ GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 �
 
 read_mode() {
     local mode
-    command_ran "stat -c '%a' $1"
-    if ! mode="$(stat -c '%a' "$1" 2>/dev/null)"; then
-        mode="$(stat -f '%Op' "$1" 2>/dev/null)" || return 1
+    if ! mode="$(command_exec stat -c '%a' "$1" 2>/dev/null)"; then
+        mode="$(command_exec stat -f '%Op' "$1" 2>/dev/null)" || return 1
         [[ "$mode" =~ ^[0-7]{5,6}$ ]] || return 1
         mode="${mode: -4}"
     fi
@@ -32,8 +31,7 @@ read_mode() {
 
 read_owner() {
     local owner
-    command_ran "stat -c '%u' $1"
-    owner="$(stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1" 2>/dev/null)" || return 1
+    owner="$(command_exec stat -c '%u' "$1" 2>/dev/null || command_exec stat -f '%u' "$1" 2>/dev/null)" || return 1
     [[ "$owner" =~ ^[0-9]+$ ]] || return 1
     printf '%s' "$owner"
 }
@@ -41,8 +39,8 @@ read_owner() {
 has_uncertain_acl() {
     local listing permissions
     local flags=-ld
-    if [[ "$(uname -s)" == Darwin ]]; then flags=-lde; fi
-    listing="$(LC_ALL=C ls "$flags" "$1" 2>/dev/null)" || return 0
+    if [[ "$(command_exec uname -s)" == Darwin ]]; then flags=-lde; fi
+    listing="$(command_exec LC_ALL=C ls "$flags" "$1" 2>/dev/null)" || return 0
     read -r permissions _ <<< "$listing"
     [[ "$permissions" == *+ || "$listing" == *$'\n'* ]]
 }
@@ -54,10 +52,9 @@ other_installations() {
         printf '다른 계정의 프로세스를 볼 수 없어 다른 CUBRID 설치의 실행 여부를 확인하지 못했습니다.'
         return 0
     fi
-    command_ran "ps -e -o pid= -o comm="
-    list=$(LC_ALL=C UNIX95=1 ps -e -o pid= -o comm= 2>/dev/null) || return 1
-    list=$(LC_ALL=C awk '{ sub(/.*\//, "", $2) } $2 == "cub_master" { print $1 }' <<< "$list") || return 1
-    count=$(LC_ALL=C awk 'NF { found++ } END { print found+0 }' <<< "$list") || return 1
+    list=$(command_exec LC_ALL=C UNIX95=1 ps -e -o pid= -o comm= 2>/dev/null) || return 1
+    list=$(command_exec LC_ALL=C awk '{ sub(/.*\//, "", $2) } $2 == "cub_master" { print $1 }' <<< "$list") || return 1
+    count=$(command_exec LC_ALL=C awk 'NF { found++ } END { print found+0 }' <<< "$list") || return 1
     if (( count > 1 )); then
         printf '점검하지 않은 다른 CUBRID 설치가 실행 중입니다(cub_master %s개).' "$count"
     elif (( count == 1 )) && [[ -e /proc/self/exe && ! "/proc/$list/exe" -ef "$home/bin/cub_master" ]]; then
@@ -71,7 +68,8 @@ diagnose() {
     local component component_mode writable_component=0 unverified_component=0
     local -a paths
     local physical_home parent_mode parents_unverified=0 writable_parents=0
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 설치 경로 및 cubrid.conf 권한: 확인 불가"
+    command_none "설치 경로 또는 설정 파일 확인 불가"
     local summary="CUBRID 설치 경로와 conf/cubrid.conf의 권한을 확인하세요."
 
     home="${home%/}"
@@ -82,7 +80,7 @@ diagnose() {
           -f "$config" && ! -L "$config" ]] &&
         file_mode="$(read_mode "$config")" && dir_mode="$(read_mode "$config_dir")" &&
         home_mode="$(read_mode "$home")"; then
-        evidence="점검한 설치 경로: ${home}"$'\n'"설치 디렉터리: ${home_mode}"$'\n'"conf: ${dir_mode}"$'\n'"cubrid.conf: ${file_mode}"
+        evidence="- 점검한 설치 경로: ${home}"$'\n'"- 설치 디렉터리: ${home_mode}"$'\n'"- conf: ${dir_mode}"$'\n'"- cubrid.conf: ${file_mode}"
         if [[ ! -L "$home/bin" && -f "$server" && ! -L "$server" ]] &&
             bin_mode="$(read_mode "$home/bin")" && server_mode="$(read_mode "$server")" &&
             (( ((8#$bin_mode | 8#$server_mode) & 0022) == 0 )) &&
@@ -96,12 +94,12 @@ diagnose() {
             path="$config_dir/$component"
             [[ -e "$path" || -L "$path" ]] || continue
             if [[ -L "$path" || ! -f "$path" ]] || ! component_mode="$(read_mode "$path")"; then
-                evidence+=$'\n'"${component}: 경로 유형 또는 권한 확인 필요"
+                evidence+=$'\n'"- ${component}: 경로 유형 또는 권한 확인 필요"
                 unverified_component=1
                 continue
             fi
             paths+=("$path")
-            evidence+=$'\n'"${component}: ${component_mode}"
+            evidence+=$'\n'"- ${component}: ${component_mode}"
             if (( (8#$component_mode & 0002) != 0 )); then
                 writable_component=1
             elif (( (8#$component_mode & 0020) != 0 )); then
@@ -116,7 +114,15 @@ diagnose() {
                 acls_unverified=$((acls_unverified + 1))
             fi
         done
-        if physical_home="$(cd -P -- "$home" 2>/dev/null && pwd -P)" && [[ "$physical_home" == "$home" ]]; then
+        if physical_home="$(
+            if cd -P -- "$home" 2>/dev/null; then
+                ciip_exec_with_display "cd -P -- $(command_quote "$home") && " "" pwd -P
+            else
+                rc=$?
+                command_raw "cd -P -- $(command_quote "$home")" /dev/null "$rc"
+                exit "$rc"
+            fi
+        )" && [[ "$physical_home" == "$home" ]]; then
             path="$home"
             while [[ "$path" != / ]]; do
                 path="${path%/*}"
@@ -143,8 +149,9 @@ diagnose() {
         else
             parents_unverified=$((parents_unverified + 1))
         fi
-        evidence+=$'\n'"설치 실행 파일 UID: ${server_owner:-확인 불가}, 소유자 추가 확인: ${owners_unverified}건, ACL 추가 확인: ${acls_unverified}건"
-        evidence+=$'\n'"기타 사용자 변경 가능 상위 경로: ${writable_parents}건, 상위 경로 추가 확인: ${parents_unverified}건"
+        evidence+=$'\n'"- 설치 실행 파일 UID: ${server_owner:-확인 불가}"$'\n'"- 소유자 추가 확인: ${owners_unverified}건"
+        evidence+=$'\n'"- ACL 추가 확인: ${acls_unverified}건"$'\n'"- 기타 사용자 변경 가능 상위 경로: ${writable_parents}건"
+        evidence+=$'\n'"- 상위 경로 추가 확인: ${parents_unverified}건"
         if (( writable_component || (8#$file_mode & 0002) != 0 ||
               (8#$dir_mode & 0003) == 0003 || (8#$home_mode & 0003) == 0003 )); then
             result="VULNERABLE"
@@ -179,16 +186,17 @@ diagnose() {
     local target="${CIIP_CUBRID_EVIDENCE_TARGET:-}" pid
     if [[ -n "$target" ]]; then
         if pid="$(cubrid_installation_pid "$home" "$target")"; then
-            evidence+=$'\n'"대상 DB $target: 서버 PID $pid, 설치 디렉터리와 실행 이미지 일치"
+            evidence+=$'\n'"- 대상 DB $target: 서버 PID $pid, 설치 디렉터리와 실행 이미지 일치"
         else
             result="MANUAL"
             status="수동진단"
             summary="대상 DB의 로컬 서버 PID, 설치 디렉터리와 실행 이미지를 대조할 수 없습니다. 서비스 계정이나 프로세스 조회 권한으로 대상 호스트에서 확인하세요."
-            evidence="대상 DB와 설치 경로의 귀속을 확인할 수 없습니다."
+            evidence+=$'\n- 대상 DB와 설치 경로의 귀속: 확인 불가'
         fi
     fi
+    cubrid_process_facts
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "stat (CUBRID home, parent directories, conf, cubrid.conf, installed cubrid_broker.conf, cm.conf, cm.pass and cmdb.pass)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

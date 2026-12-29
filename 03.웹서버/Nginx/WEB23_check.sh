@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 
 ITEM_ID="WEB-23"
 ITEM_NAME="LDAP 알고리즘 적절하게 구성"
@@ -28,7 +29,9 @@ GUIDELINE_CRITERIA_BAD="LDAP 연결 인증 시 안전한 비밀번호 다이제�
 GUIDELINE_REMEDIATION="LDAP 연결 인증 시 SHA-256 이상의 알고리즘을 사용하도록 설정"
 
 summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. LDAP 또는 외부 인증 연계 사용 여부와 인증 제공자의 비밀번호 검증·저장 알고리즘을 확인하세요. TLS 전송 암호화와 비밀번호 해시 알고리즘은 별도 증적이 필요합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "" "자동 수집 미수행: 기능·설정 확인 필요" \
+evidence="- LDAP 또는 외부 인증 연계: 확인 불가 (담당자 확인 필요)
+- 비밀번호 검증·저장 알고리즘: 확인 불가 (인증 제공자 설정 확인 필요)"
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

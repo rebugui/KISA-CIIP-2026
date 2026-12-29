@@ -79,14 +79,14 @@ GUIDELINE_REMEDIATION="시스템 테이블에 일반 사용자 계정이 접근�
 
 diagnose() {
     local output count
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 가이드 점검 범위의 비인가 권한 부여: 확인 불가"
     local summary="대상 Oracle 서비스의 시스템 객체 권한을 조회할 수 있는지 확인하세요."
 
     if output="$(run_oracle_sql query_system_object_grants)"; then
         count="$(awk '/^CIIP:D11:/ && !/^CIIP:D11:LEGACY:END$/' <<< "$output")"
         if [[ "$count" =~ ^CIIP:D11:(0|[1-9][0-9]{0,14}):END$ ]]; then
             count="${BASH_REMATCH[1]}"
-            evidence="가이드 점검 범위의 비인가 권한 부여 ${count}건"
+            evidence="- 가이드 점검 범위의 비인가 권한 부여: ${count}건"
             if [[ "$count" == 0 ]]; then
                 result="GOOD" status="양호"
                 summary="가이드 점검 범위에서 비인가 계정 또는 역할에 부여된 시스템 객체 권한이 없습니다."
@@ -99,7 +99,7 @@ diagnose() {
         fi
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only Oracle system object grants inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

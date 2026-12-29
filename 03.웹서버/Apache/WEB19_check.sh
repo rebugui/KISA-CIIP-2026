@@ -34,7 +34,7 @@ GUIDELINE_REMEDIATION="웹 서비스 내 불필요한 SSI 사용 제한 설정"
 
 diagnose() {
     local result="MANUAL" status="수동진단" modules executable
-    local evidence="" source_label="Apache module inventory (-M)"
+    local evidence="- Apache 모듈 목록: 확인 불가 (조회 실패 또는 출력 형식 불일치)"
     local summary="Apache 모듈 목록을 확인할 수 없습니다."
     local config="${CIIP_APACHE_CONFIG:-}"
     local -a options=(-M)
@@ -45,37 +45,40 @@ diagnose() {
         else
             summary="CIIP_APACHE_CONFIG에 적용 중인 기본 설정 파일의 절대 경로를 지정하세요."
             options=()
+            evidence="- Apache 설정 파일: 확인 불가 (절대 경로 또는 읽기 권한 확인 필요)"
         fi
     fi
 
     if (( ${#options[@]} )); then
         executable="$(apache_inspection_executable)" || executable=""
-        [[ -z "$executable" ]] || command_ran "$executable ${options[*]}"
+        if [[ -z "$executable" ]]; then evidence="- Apache 설정 조회 도구: 명령 없음"; fi
         if [[ -n "$executable" ]] &&
-            modules="$(LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" &&
+            modules="$(command_exec LC_ALL=C "$executable" "${options[@]}" 2>/dev/null)" &&
             grep -Eq '^Loaded Modules:[[:blank:]]*$' <<< "$modules" &&
             grep -Eq '^[[:blank:]]+core_module[[:blank:]]+\(static\)' <<< "$modules"; then
             if grep -Eq '^[[:blank:]]+include_module[[:blank:]]+\((static|shared)\)' <<< "$modules"; then
-                evidence="include_module 로드됨"
+                evidence="- include_module: 로드됨"
                 summary="SSI 모듈이 로드돼 있습니다. 적용된 Options Includes 또는 IncludesNOEXEC와 INCLUDES 필터, 허용된 .htaccess 설정을 확인하세요."
             elif grep -Eq '^[[:blank:]]+proxy_module[[:blank:]]+\((static|shared)\)' <<< "$modules"; then
-                evidence="include_module 미로드, proxy_module 로드됨"
+                evidence="- include_module: 미로드
+- proxy_module: 로드됨"
                 summary="프록시 경로에서 백엔드가 SSI를 처리하는지 확인하세요."
             else
                 result="GOOD"
                 status="양호"
-                evidence="include_module 미로드"
+                evidence="- include_module: 미로드"
                 summary="조회한 Apache 설정에서 SSI를 처리하는 include_module이 로드되지 않습니다."
             fi
         fi
     fi
 
     if [[ "$result" == GOOD ]] && apache_other_instance; then
+        evidence+=$'\n- 확인 범위: 다른 Apache 인스턴스 확인 필요'
         result="MANUAL" status="수동진단"
         summary="실행 중이거나 구성된 다른 Apache 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_APACHE_CONFIG로 지정해 점검하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report 'Apache 실행 파일 또는 설정 조회 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

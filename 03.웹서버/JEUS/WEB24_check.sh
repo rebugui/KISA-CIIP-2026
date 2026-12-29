@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
+source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
@@ -28,20 +29,21 @@ diagnose_web_upload_directory() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="적용 중인 업로드 경로와 웹 문서 루트의 절대 경로를 지정하세요."
 
-    [[ "$upload" != /* || "$document_root" != /* ]] || command_ran "cd $upload && pwd -P; cd $document_root && pwd -P"
+    command_none "업로드·문서 경로 미지정 또는 확인 불가"
+    evidence="- 업로드·문서 경로: 미지정 또는 확인 불가"
     if [[ "$upload" == /* && "$document_root" == /* ]] &&
-        upload="$(cd -- "$upload" 2>/dev/null && pwd -P)" &&
-        document_root="$(cd -- "$document_root" 2>/dev/null && pwd -P)"; then
+        upload="$(ciip_web_directory "$upload" logical 2>/dev/null)" &&
+        document_root="$(ciip_web_directory "$document_root" logical 2>/dev/null)"; then
         if [[ "$upload" == "$document_root" ||
               "$upload" == "${document_root%/}/"* ||
               "$document_root" == "${upload%/}/"* ]]; then
             result="VULNERABLE"
             status="취약"
-            evidence="업로드 경로와 문서 루트가 겹침"
+            evidence="- 업로드 경로: 문서 루트와 겹침"
             summary="업로드 디렉터리가 웹 문서 루트와 분리되어 있지 않습니다."
-        elif command_ran "stat -c '%a' $upload"; mode="$(stat -c '%a' "$upload" 2>/dev/null || stat -f '%OLp' "$upload" 2>/dev/null)" &&
+        elif mode="$(command_exec stat -c '%a' "$upload" 2>/dev/null || command_exec stat -f '%OLp' "$upload" 2>/dev/null)" &&
             [[ "$mode" =~ ^[0-7]{1,4}$ ]]; then
-            evidence="문서 루트와 분리됨, 업로드 디렉터리 모드 ${mode}"
+            evidence=$'- 업로드 경로: 문서 루트와 분리됨\n'"- 업로드 디렉터리 모드: ${mode}"
             if (( (8#$mode & 0007) != 0 )); then
                 result="VULNERABLE"
                 status="취약"
@@ -49,11 +51,13 @@ diagnose_web_upload_directory() {
             else
                 summary="경로 분리와 기타 사용자 권한 제거를 확인했습니다. 웹 경로 매핑과 ACL 및 그룹 접근 권한을 확인하세요."
             fi
+        else
+            evidence=$'- 업로드 경로: 문서 루트와 분리됨\n- 업로드 디렉터리 모드: 확인 불가'
         fi
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report '업로드·문서 경로 미지정 또는 확인 불가')" "$GUIDELINE_PURPOSE" \
+        "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
         "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

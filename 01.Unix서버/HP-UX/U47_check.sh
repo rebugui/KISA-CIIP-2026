@@ -28,13 +28,12 @@ audit_unix_mail_relay() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실제 SMTP 서비스별 승인 네트워크·인증·수신자 정책과 릴레이 제한을 대조하세요."
-    command_executed="Postfix 기본 설정과 서비스별 재정의, Exim 수신자 ACL, Sendmail 접근 맵 선언 조회"
     command_result=""
 
-    command_ran "명령 존재 확인: postconf exim4 exim"
+    command_none "postconf·exim4·exim 명령과 sendmail.cf가 모두 없음"
     if command -v postconf >/dev/null 2>&1; then
         for setting in smtpd_relay_restrictions smtpd_recipient_restrictions; do
-            if result=$(command_ran "postconf -h $setting"; LC_ALL=C postconf -h "$setting" 2>/dev/null | awk '
+            if result=$(command_exec LC_ALL=C postconf -h "$setting" 2>/dev/null | awk '
                 { gsub(/,/, " ") }
                 {
                     for (i=1; i<=NF; i++) {
@@ -46,44 +45,43 @@ audit_unix_mail_relay() {
             ') && [[ "$result" =~ $counts ]]; then
                 deny="${BASH_REMATCH[1]}"
                 early="${BASH_REMATCH[2]}"
-                command_result+="Postfix ${setting} 비인가 목적지 제한 ${deny}건, 제한 앞 무조건 허용 ${early}건"$'\n'
+                command_result+="- Postfix ${setting} 비인가 목적지 제한: ${deny}건"$'\n'"- 제한 앞 무조건 허용: ${early}건"$'\n'
             else
-                command_result+="Postfix ${setting} 조회 불가"$'\n'
+                command_result+="- Postfix ${setting}: 조회 불가"$'\n'
             fi
         done
-        if result=$(command_ran "postconf -P"; LC_ALL=C postconf -P 2>/dev/null | awk '
+        if result=$(command_postconf_overrides relay 2>/dev/null | awk '
             /^[^[:space:]\/=]+\/[^[:space:]\/=]+\/(smtpd_relay_restrictions|smtpd_recipient_restrictions|mynetworks|relay_domains)[[:space:]]*=/ { count++ }
             END { print count+0 }
         '); then
-            command_result+="Postfix 서비스별 릴레이 관련 재정의 ${result}건"$'\n'
+            command_result+="- Postfix 서비스별 릴레이 관련 재정의: ${result}건"$'\n'
         else
-            command_result+="Postfix 서비스별 재정의 조회 불가"$'\n'
+            command_result+="- Postfix 서비스별 재정의: 조회 불가"$'\n'
         fi
     fi
 
     if exim_command=$(command -v exim4 || command -v exim); then
         result=$(read_unix_exim_acl "$exim_command" acl_smtp_rcpt)
-        command_result+="Exim SMTP 수신자 ACL ${result}"$'\n'
+        command_result+="- Exim SMTP 수신자 ACL: ${result}"$'\n'
     fi
 
-    command_ran "파일 존재 확인: $etc/mail/sendmail.cf $etc/sendmail.cf"
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             /^Kaccess[[:space:]]/ { maps++ }
             /^Scheck_rcpt([[:space:]]|$)/ { rules++ }
             END { printf "%d:%d", maps, rules }
         ' "$file" 2>/dev/null) && [[ "$result" =~ $counts ]]; then
             maps="${BASH_REMATCH[1]}"
             rules="${BASH_REMATCH[2]}"
-            command_result+="Sendmail 접근 맵 선언 ${maps}건, check_rcpt 규칙 집합 ${rules}건"$'\n'
+            command_result+="- Sendmail 접근 맵 선언: ${maps}건"$'\n'"- check_rcpt 규칙 집합: ${rules}건"$'\n'
         else
-            command_result+="Sendmail 기본 설정 조회 불가"$'\n'
+            command_result+="- Sendmail 기본 설정: 조회 불가"$'\n'
         fi
     done
 
     command_result="${command_result%$'\n'}"
-    command_result="${command_result:-기본 경로에서 메일 서버의 릴레이 설정을 조회하지 못했습니다.}"
+    [[ -n "$command_result" ]] || command_result="- 릴레이 설정: 확인 불가 (기본 경로에서 메일 서버 설정을 찾지 못함)"
 }
 
 
@@ -107,7 +105,7 @@ GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 
 diagnose() {
 
 
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_unix_mail_relay /etc
 
     save_dual_result \
@@ -117,7 +115,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -36,14 +37,20 @@ if (-not (Test-RunallMode)) {
 # 1. Check antivirus software installation
 try {
     $avQueryError = @()
-    $commandExecuted = "Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct'"
-    $avProducts = @(Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct' -ErrorAction SilentlyContinue -ErrorVariable avQueryError)
+    $commandExecuted = "Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct' -ErrorAction SilentlyContinue -ErrorVariable avQueryError"
+    try {
+        $avProducts = @(Get-WmiObject -Namespace 'root/SecurityCenter2' -Class 'AntiVirusProduct' -ErrorAction SilentlyContinue -ErrorVariable avQueryError)
+    } catch {
+        Add-CiipCommandResult -Display $commandExecuted -Errors $_
+        throw
+    }
+    Add-CiipCommandResult -Display $commandExecuted -Value $avProducts -Errors $avQueryError -Fields displayName
     $detectionDetails = @()
     $registrations = @($avProducts | Where-Object {
         $null -ne $_ -and $_.displayName -is [string] -and ![string]::IsNullOrWhiteSpace($_.displayName)
     })
     foreach ($av in $registrations) {
-        $detectionDetails += "WMI AntiVirusProduct 등록: $($av.displayName)"
+        $detectionDetails += "- WMI AntiVirusProduct 등록: $($av.displayName)"
     }
     if ($registrations.Count -gt 0 -and $registrations.Count -eq $avProducts.Count -and !$avQueryError) {
         $finalResult = "GOOD"
@@ -51,23 +58,22 @@ try {
         $status = "양호"
     } else {
         if ($avQueryError) {
-            $detectionDetails += "SecurityCenter2 조회 실패: $($avQueryError[0])"
+            $detectionDetails += '- SecurityCenter2: 조회 실패'
         } elseif ($avProducts.Count -eq 0) {
-            $detectionDetails += "SecurityCenter2 백신 등록 0개; 전체 제품의 설치 부재로 확정하지 않음"
+            $detectionDetails += '- SecurityCenter2: 등록 0개'
         }
         if ($registrations.Count -ne $avProducts.Count) {
-            $detectionDetails += "백신 등록 행의 제품명 또는 반환 형식 미확정"
+            $detectionDetails += '- 백신 등록 행의 제품명 또는 반환 형식: 확인 불가'
         }
         # Service names are inventory candidates, not proof of product installation.
-        $commandExecuted += '; Get-Service | Where-Object { $_.Name -like ''*anti*'' -or $_.Name -like ''*virus*'' -or $_.DisplayName -like ''*anti*'' -or $_.DisplayName -like ''*virus*'' }'
-        $avServices = @(Get-Service -ErrorAction Stop | Where-Object {
+        $avServices = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop } | Where-Object {
             $_.Name -like '*anti*' -or
             $_.Name -like '*virus*' -or
             $_.DisplayName -like '*anti*' -or
             $_.DisplayName -like '*virus*'
         })
         foreach ($svc in $avServices) {
-            $detectionDetails += "백신 후보 서비스: $($svc.Name) - $($svc.DisplayName) (상태=$($svc.Status))"
+            $detectionDetails += "- 백신 후보 서비스: $($svc.Name) - $($svc.DisplayName) (상태 $($svc.Status))"
         }
         $finalResult = "MANUAL"
         $summary = "백신 설치를 확정할 수 없어 제품 공급자의 설치·등록 증적을 대조해야 합니다. 서비스 이름이나 중지 상태만으로 설치·미설치를 확정하지 않습니다."
@@ -80,7 +86,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 백신 등록 또는 서비스 정보: 확인 불가'
 }
 
 # Define guideline variables

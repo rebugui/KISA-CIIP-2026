@@ -28,14 +28,12 @@ audit_linux_inet_services() {
     diagnosis_result="GOOD"
     status="양호"
     inspection_summary="확인한 기본 설정과 서비스 상태에서 대상 서비스가 활성화되어 있지 않습니다."
-    command_executed="inetd·xinetd 설정, systemd 서비스·소켓 상태, 데몬 이름, 로컬 수신 포트 조회"
     local service file config listeners
     local enabled=0 unresolved=0
     local inetd_enabled=0 inetd_numeric=0 xinetd_scope=0
 
-    command_ran "파일 존재 확인: /etc/inetd.conf /etc/xinetd.conf /etc/xinetd.d"
     if [[ -e /etc/inetd.conf || -L /etc/inetd.conf ]]; then
-        if [[ -f /etc/inetd.conf ]] && config="$(command_ran "awk (대상 서비스 행) /etc/inetd.conf"; awk -v names="$names" -v ports="$port_pattern" -v daemons="$daemon_pattern" '
+        if [[ -f /etc/inetd.conf ]] && config="$(command_exec awk -v names="$names" -v ports="$port_pattern" -v daemons="$daemon_pattern" '
             /^[[:space:]]*#/ { next }
             {
                 service = $1
@@ -60,7 +58,7 @@ audit_linux_inet_services() {
         fi
     fi
     if [[ -e /etc/xinetd.conf || -L /etc/xinetd.conf ]]; then
-        if [[ ! -f /etc/xinetd.conf ]] || ! xinetd_scope="$(command_ran "awk (include·service 행) /etc/xinetd.conf"; awk -v names="$names" -v standard="/etc/xinetd.d" '
+        if [[ ! -f /etc/xinetd.conf ]] || ! xinetd_scope="$(command_exec awk -v names="$names" -v standard="/etc/xinetd.d" '
             { sub(/#.*/, "") }
             $1 == "include" { n++ }
             $1 == "includedir" {
@@ -79,7 +77,7 @@ audit_linux_inet_services() {
     fi
     local xinetd_disabled=" " xinetd_no=0 xinetd_running=0 tcp_only=0
     if [[ -f /etc/xinetd.conf ]]; then
-        xinetd_disabled=" $(command_ran "awk (defaults disabled) /etc/xinetd.conf"; awk '
+        xinetd_disabled=" $(command_exec awk '
             { sub(/#.*/, "") }
             $1 == "defaults" { defaults=1 }
             defaults && $1 == "disabled" && ($2 == "=" || $2 == "+=") { for (i=3; i<=NF; i++) printf "%s ", $i }
@@ -100,7 +98,7 @@ audit_linux_inet_services() {
         for file in /etc/xinetd.d/*; do
             [[ -e "$file" || -L "$file" ]] || continue
             case "${file##*/}" in *.*|*~) continue ;; esac
-            if [[ -f "$file" ]] && config="$(command_ran "awk (service·disable 행) /etc/xinetd.d/*"; awk -v names="$names" -v base="${file##*/}" -v services="${services[*]}" '
+            if [[ -f "$file" ]] && config="$(command_exec awk -v names="$names" -v base="${file##*/}" -v services="${services[*]}" '
                 BEGIN { n=split(services, list, " "); for (i=1; i<=n; i++) listed[list[i]]=1 }
                 function wanted(name) { return name ~ ("^(" names ")$") || (name in listed) }
                 function close_block() {
@@ -144,8 +142,7 @@ audit_linux_inet_services() {
     fi
     for service in "${services[@]}"; do
         local state_rc=0
-        command_ran "systemctl is-active $service.service $service.socket"
-        systemctl is-active --quiet "$service.service" "$service.socket" 2>/dev/null || state_rc=$?
+        command_exec systemctl is-active --quiet "$service.service" "$service.socket" 2>/dev/null || state_rc=$?
         case "$state_rc" in
             0) enabled=$((enabled + 1)) ;;
             3|4|127) ;;
@@ -155,7 +152,7 @@ audit_linux_inet_services() {
 
     local process_file process_name
     if [[ -n "$daemon_pattern" && -r /proc/self/comm ]]; then
-        command_ran "/proc/*/comm 읽기"
+        command_processes
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null && [[ "$process_name" =~ $daemon_pattern ]]; then
                 enabled=$((enabled + 1))
@@ -164,7 +161,7 @@ audit_linux_inet_services() {
     fi
 
     if (( xinetd_no > 0 )) && [[ -r /proc/self/comm ]]; then
-        command_ran "/proc/*/comm 읽기"
+        command_processes
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null && [[ "$process_name" == xinetd ]]; then
                 xinetd_running=1
@@ -173,14 +170,14 @@ audit_linux_inet_services() {
     fi
 
     local ports=0
-    if listeners="$(command_ran "ss -H -tuln"; ss -H -tuln 2>/dev/null)"; then
+    if listeners="$(command_exec ss -H -tuln 2>/dev/null)"; then
         ports="$(awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '!(tcp_only && $1 ~ /^udp/) && $5 ~ (":(" ports ")$") { n++ } END { print n+0 }' <<< "$listeners")"
     elif [[ -r /proc/net/tcp && -r /proc/net/udp ]]; then
         local -a tables=(/proc/net/tcp /proc/net/udp)
         for file in /proc/net/tcp6 /proc/net/udp6; do
             [[ ! -r "$file" ]] || tables+=("$file")
         done
-        if ! ports="$(command_ran "awk (수신 포트) ${tables[*]}"; awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '
+        if ! ports="$(command_exec awk -v ports="$port_pattern" -v tcp_only="$tcp_only" '
             function hex_to_dec(value,    i, digit, sum) {
                 value=toupper(value)
                 for (i=1; i<=length(value); i++) {
@@ -211,15 +208,16 @@ audit_linux_inet_services() {
             unresolved=$((unresolved + xinetd_no))
         fi
     fi
-    command_result="대상 서비스 활성 근거 ${enabled}건, 설정 확인 필요 ${unresolved}건, 해당 기본 포트 수신 ${ports}건"
+    command_result="- 대상 서비스: ${services[*]}"$'\n'"- 활성 근거: ${enabled}건"$'\n'"- 확인이 필요한 설정: ${unresolved}건"
+    command_result+=$'\n'"- 기본 포트(${port_pattern//|/, }) 수신: ${ports}건"
     if (( directory_unresolved )); then
-        command_result+=" / /etc/xinetd.d 경로 접근 불가: 디렉터리 검색 권한과 설정 파일 확인 필요"
+        command_result+=$'\n'"- /etc/xinetd.d: 확인 불가 (경로 접근 실패, 디렉터리 검색 권한과 설정 파일 확인 필요)"
     fi
     if (( inetd_numeric > 0 )); then
-        command_result+=" / inetd 숫자 포트의 서비스 확인 필요"
+        command_result+=$'\n'"- /etc/inetd.conf 숫자 포트: ${inetd_numeric}건 (연결된 서비스 확인 필요)"
     fi
     if (( xinetd_scope > 0 )); then
-        command_result+=" / xinetd 추가 설정 범위 확인 필요"
+        command_result+=$'\n'"- xinetd 추가 설정 범위: 확인 필요 (/etc/xinetd.conf의 include 또는 대상 서비스 설정)"
     fi
     if (( enabled > 0 )); then
         diagnosis_result="VULNERABLE"
@@ -254,7 +252,7 @@ GUIDELINE_REMEDIATION="불필요한 r 계열 서비스 중지 및 비활성화 �
 
 
 diagnose() {
-    local status="" inspection_summary="" command_result="" command_executed=""
+    local status="" inspection_summary="" command_result=""
     audit_linux_inet_services 'rlogin|rsh|rexec|login|shell|exec' '512|513|514' '^(in[.])?(rlogind|rshd|rexecd)$' rlogin rsh rexec login shell exec
     if [[ "$diagnosis_result" == VULNERABLE ]]; then
         diagnosis_result="MANUAL"
@@ -265,12 +263,10 @@ diagnose() {
     # 가이드 참고의 r-command에는 rsync가 포함된다.
     if [[ "$diagnosis_result" == GOOD ]]; then
         local rsync_active=0 rsync_file
-        command_ran "systemctl is-active rsync.service rsyncd.service rsyncd.socket"
-        systemctl is-active --quiet rsync.service rsyncd.service rsyncd.socket 2>/dev/null && rsync_active=1
+        command_exec systemctl is-active --quiet rsync.service rsyncd.service rsyncd.socket 2>/dev/null && rsync_active=1
         for rsync_file in /etc/xinetd.d/* /etc/inetd.conf; do
             [[ -f "$rsync_file" && -r "$rsync_file" ]] || continue
-            command_ran "awk (rsync 설정) $rsync_file"
-            if awk '
+            if command_exec awk '
                 { sub(/#.*/, "") }
                 $1 == "service" { current=$2; next }
                 $1 ~ /^}/ { current=""; next }
@@ -279,12 +275,12 @@ diagnose() {
                 END { exit !found }
             ' "$rsync_file" 2>/dev/null; then rsync_active=1; fi
         done
+        command_result+=$'\n'"- rsync: $( (( rsync_active )) && echo '활성 (서비스 실행 또는 inetd·xinetd 설정)' || echo '활성 근거 없음')"
         if (( rsync_active )); then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="rsync 서비스가 활성 상태입니다. 업무상 필요 여부와 접근 통제를 확인하세요."
         fi
-        command_executed+="; rsync 서비스·설정 확인"
     fi
 
     save_dual_result \
@@ -294,7 +290,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

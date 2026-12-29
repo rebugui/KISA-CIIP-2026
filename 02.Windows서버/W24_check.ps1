@@ -17,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -34,9 +35,23 @@ if (-not (Test-RunallMode)) {
 
 # IIS FTP restrictions are committed at the master, site or URL location in ApplicationHost.config.
 function Get-FtpRestrictionResult {
-    param($Section)
-    $default = $Section['allowUnlisted']
-    $rules = $Section.GetCollection()
+    param($Section, [hashtable]$Facts)
+    try {
+        $default = $Section['allowUnlisted']
+    } catch {
+        Add-CiipCommandResult -Display '$Section[''allowUnlisted'']' -Errors $_
+        throw
+    }
+    Add-CiipCommandResult -Display '$Section[''allowUnlisted'']' -Value (Format-CiipValue $default)
+    try {
+        $rules = $Section.GetCollection()
+    } catch {
+        Add-CiipCommandResult -Display '$Section.GetCollection()' -Errors $_
+        throw
+    }
+    $Facts.Count = $rules.Count
+    $Facts.Access = if ($default -isnot [bool]) { '확인 불가' } elseif ($default) { '허용' } else { '차단' }
+    Add-CiipCommandResult -Display '$Section.GetCollection()' -Value $rules -Fields allowed,ipAddress,subnetMask,domainName
     if ($default -isnot [bool] -or $null -eq $rules) { return 'MANUAL' }
     $allowedHosts = 0
     foreach ($rule in $rules) {
@@ -62,16 +77,20 @@ function Get-FtpRestrictionResult {
 # Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
 function Get-OtherFtpEvidence {
     try {
-        $script:commandExecuted += '; Get-Service'
-        $running = @(Get-Service -ErrorAction Stop | Where-Object { $_.Status -eq 'Running' })
+        $running = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop } | Where-Object { $_.Status -eq 'Running' })
         $found = @($running | Where-Object {
             ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
             $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
         } | ForEach-Object { "서비스 $($_.Name)" })
         if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
-            $script:commandExecuted += '; [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() (TCP 21)'
-            $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
-            if (@($network.GetActiveTcpListeners() | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
+            try {
+                $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+            } catch {
+                Add-CiipCommandResult -Display '[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()' -Errors $_
+                throw
+            }
+            Add-CiipCommandResult -Display '[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()' -Value (Format-CiipValue $network)
+            if (@(Invoke-CiipCommand { $network.GetActiveTcpListeners() } | Where-Object { $_.Port -eq 21 }).Count) { $found += 'TCP 21 수신' }
         }
         return $found
     } catch {
@@ -87,14 +106,21 @@ $details = @()
 $exposed = @()
 $incomplete = $false
 $manager = $null
+$pendingQuery = $null
+$ruleFacts = @{}
 try {
     $dll = Join-Path $env:windir 'System32/inetsrv/Microsoft.Web.Administration.dll'
-    Add-Type -Path $dll -ErrorAction Stop
+    Invoke-CiipCommand { Add-Type -Path $dll -ErrorAction Stop } -Display "Add-Type -Path $(ConvertTo-CiipArgument $dll) -ErrorAction Stop"
+    $pendingQuery = 'New-Object -TypeName Microsoft.Web.Administration.ServerManager'
     $manager = New-Object -TypeName Microsoft.Web.Administration.ServerManager
-    $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).GetApplicationHostConfiguration()'
+    Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $manager)
+    $pendingQuery = '$manager.GetApplicationHostConfiguration()'
     $config = $manager.GetApplicationHostConfiguration()
-    $commandExecuted += '; (New-Object Microsoft.Web.Administration.ServerManager).Sites (Bindings)'
+    Add-CiipCommandResult -Display $pendingQuery -Value (Format-CiipValue $config)
+    $pendingQuery = '$manager.Sites'
     $sites = $manager.Sites
+    Add-CiipCommandResult -Display $pendingQuery -Value $sites -Fields Name,Bindings -Nested @{ Bindings = 'Protocol','BindingInformation' }
+    $pendingQuery = $null
     if ($null -eq $sites) { throw '사이트 목록 조회 실패' }
     $ftpSites = @()
     foreach ($site in $sites) {
@@ -107,48 +133,59 @@ try {
         $sectionName = 'system.ftpServer/security/ipSecurity'
         $scopes = @($ftpSites)
         try {
-            $commandExecuted += '; ApplicationHost.config GetLocationPaths()'
+            $pendingQuery = '$config.GetLocationPaths()'
             $locations = $config.GetLocationPaths()
+            Add-CiipCommandResult -Display $pendingQuery -Value $locations
+            $pendingQuery = $null
             foreach ($path in $locations) {
                 if ($path -and $path.Contains('/') -and ($path.Split('/')[0] -in $ftpSites)) { $scopes += $path }
             }
-            $commandExecuted += "; ApplicationHost.config GetSection('$sectionName')"
+            $pendingQuery = "`$config.GetSection($(ConvertTo-CiipArgument $sectionName))"
             $master = $config.GetSection($sectionName)
-            $masterVerdict = Get-FtpRestrictionResult $master
-            $details += "master: $masterVerdict, allowUnlisted=$($master['allowUnlisted'])"
+            Add-CiipCommandResult -Display $pendingQuery -Value $master -Fields OverrideModeEffective
+            $pendingQuery = $null
+            $masterVerdict = Get-FtpRestrictionResult $master $ruleFacts
+            $details += "- 마스터 미등록 IP 접근: $($ruleFacts.Access)"
             if ($masterVerdict -ne 'GOOD') { $incomplete = $true }
         } catch {
-            $details += "마스터 또는 위치 목록 조회 실패: $_"
+            if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_; $pendingQuery = $null }
+            $details += '- 마스터 또는 위치 목록: 확인 불가'
             $incomplete = $true
         }
         foreach ($scope in ($scopes | Sort-Object -Unique)) {
             try {
-                $commandExecuted += "; ApplicationHost.config GetSection('$sectionName', '$scope')"
+                $pendingQuery = "`$config.GetSection($(ConvertTo-CiipArgument $sectionName), $(ConvertTo-CiipArgument $scope))"
                 $section = $config.GetSection($sectionName, $scope)
-                $verdict = Get-FtpRestrictionResult $section
-                $details += "${scope}: $verdict, allowUnlisted=$($section['allowUnlisted']), rules=$($section.GetCollection().Count), override=$($section.OverrideModeEffective)"
+                Add-CiipCommandResult -Display $pendingQuery -Value $section -Fields OverrideModeEffective
+                $pendingQuery = $null
+                $verdict = Get-FtpRestrictionResult $section $ruleFacts
+                $details += "- $scope 미등록 IP 접근: $($ruleFacts.Access)"
+                $details += "- $scope 규칙 수: $($ruleFacts.Count)"
+                $details += "- $scope OverrideModeEffective: $($section.OverrideModeEffective)"
                 if ($verdict -eq 'VULNERABLE') { $exposed += $scope }
                 if ($verdict -eq 'MANUAL') { $incomplete = $true }
             } catch {
-                $details += "${scope}: 조회 실패: $_"
+                if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_; $pendingQuery = $null }
+                $details += "- $scope FTP 접근 제한: 확인 불가"
                 $incomplete = $true
             }
         }
     } else {
-        $details += 'IIS 사이트에서 FTP 바인딩이 발견되지 않았습니다.'
+        $details += '- IIS FTP 바인딩: 없음'
     }
     # IIS 6 방식 FTP 서비스(MSFTPSVC)는 ApplicationHost.config에 나타나지 않는다.
     try {
-        $commandExecuted += '; Get-Service -Name ''MSFTPSVC'''
-        $legacy = Get-Service -Name 'MSFTPSVC' -ErrorAction Stop
+        $legacy = Invoke-CiipCommand { Get-Service -Name 'MSFTPSVC' -ErrorAction Stop }
+        $details += "- MSFTPSVC: $(if ($legacy.Status) { $legacy.Status } else { '확인 불가' })"
         if (!$legacy -or $legacy.Status -ne 'Stopped') {
-            $details += 'MSFTPSVC 서비스가 중지 상태가 아닙니다. IIS 6 관리자의 FTP 접근 제한을 확인하십시오.'
             $incomplete = $true
         }
     } catch {
         if ($_.FullyQualifiedErrorId -notlike 'NoServiceFoundForGivenName*') {
-            $details += "MSFTPSVC 조회 실패: $_"
+            $details += '- MSFTPSVC: 확인 불가'
             $incomplete = $true
+        } else {
+            $details += '- MSFTPSVC: 미설치'
         }
     }
     if ($exposed.Count) {
@@ -161,7 +198,8 @@ try {
         $summary = if ($ftpSites.Count) { '마스터 및 모든 FTP 위치에서 미등록 IP 접근이 차단되며 개별 IPv4 허용 규칙이 확인됩니다.' } else { 'IIS 사이트에 FTP 바인딩이 없습니다.' }
     }
 } catch {
-    $details += "IIS 구성 조회 실패: $_"
+    if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
+    $details += '- IIS 구성: 확인 불가'
 } finally {
     if ($null -ne $manager) { $manager.Dispose() }
 }
@@ -171,7 +209,7 @@ if ($finalResult -eq 'GOOD') {
         $finalResult = 'MANUAL'
         $status = '수동진단'
         $summary = "Microsoft FTP 외의 FTP 서버가 실행 중이거나 실행 여부를 확인하지 못했습니다. 해당 서버의 설정을 확인하세요: $($otherFtp -join ', ')"
-        $details += "타사 FTP: $($otherFtp -join ', ')"
+        $details += "- 타사 FTP: $($otherFtp -join ', ')"
     }
 }
 $commandOutput = $details -join [Environment]::NewLine

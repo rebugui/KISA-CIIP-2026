@@ -89,7 +89,7 @@ dbms_auto_catalog() {
             var="CIIP_TIBERO_$field"
             input="$directory/$field"
             [[ -z "${!var:-}" && ! -e "$workspace/$field" && -f "$input" && ! -L "$input" && -r "$input" ]] || continue
-            ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $input"
+            dbms_submission "$input"
             ! type dbms_note_source >/dev/null 2>&1 || dbms_note_source "$workspace/source-$field" "DBA 제출 자료 읽기: $input"
             if (ulimit -f 16384; cp -P -- "$input" "$workspace/source") 2>/dev/null &&
                [[ -f "$workspace/source" && ! -L "$workspace/source" ]] &&
@@ -236,9 +236,9 @@ tibero_run() (
         if [[ -z "$scratch" ]]; then
             umask 077
             scratch=$(mktemp -d) || return 1
-            trap 'rm -rf -- "$scratch"' EXIT
+            trap 'command_log_clear; rm -rf -- "$scratch"' EXIT
         fi
-        [[ -f "${path%/*}/source-$field" ]] || { ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $path"; }
+        [[ -f "${path%/*}/source-$field" ]] || dbms_submission "$path"
         if (ulimit -f 16384; dbms_extract "$field" "$path" > "$scratch/$field") 2>/dev/null; then
             if [[ "$field" == PASSWORD_POLICY_MAX_DAYS ]]; then
                 if [[ "$(awk 'END {print NR}' "$scratch/$field")" != 1 ]] ||

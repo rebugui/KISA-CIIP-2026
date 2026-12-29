@@ -44,14 +44,14 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="기본 비밀번호 암호화 알고리즘 및 허용 목록을 확인하세요."
 
-    command_ran "명령 존재 확인: svcs"
+    command_none "조회할 SMF 명령과 읽을 수 있는 암호화 정책 파일 없음"
     if [[ -z "${CIIP_SOLARIS_CRYPT_POLICY_FILE:-}" ]] && command -v svcs >/dev/null 2>&1; then
-        state=$(command_ran "svcs -H -o state $service"; svcs -H -o state "$service" 2>/dev/null || true)
+        state=$(command_exec svcs -H -o state "$service" 2>/dev/null || true)
     fi
     if [[ -z "$state" || "$state" == disabled ]]; then
         source="$policy"
     elif [[ "$state" == online ]]; then
-        stencil=$(command_ran "svcprop -p config/etc_default_passwd/disabled $service"; svcprop -p config/etc_default_passwd/disabled "$service" 2>/dev/null || true)
+        stencil=$(command_exec svcprop -p config/etc_default_passwd/disabled "$service" 2>/dev/null || true)
         if [[ "$stencil" != true ]]; then
             source=SMF
         fi
@@ -61,11 +61,11 @@ diagnose() {
 
     if [[ "$source" == SMF ]]; then
         if [[ "$stencil" == false ]]; then
-            default=$(command_ran "svcprop -p password/crypt/default $service"; svcprop -p password/crypt/default "$service" 2>/dev/null || true)
-            allowed=$(command_ran "svcprop -p password/crypt/algorithms_allow $service"; svcprop -p password/crypt/algorithms_allow "$service" 2>/dev/null || true)
+            default=$(command_exec svcprop -p password/crypt/default "$service" 2>/dev/null || true)
+            allowed=$(command_exec svcprop -p password/crypt/algorithms_allow "$service" 2>/dev/null || true)
         fi
-    elif { command_ran "파일 존재 확인: $policy"; true; } && [[ -f "$policy" && -r "$policy" ]] &&
-        settings=$(command_ran "awk $policy"; LC_ALL=C awk '
+    elif [[ -f "$policy" && -r "$policy" ]] &&
+        settings=$(command_exec LC_ALL=C awk '
             /^[[:blank:]]*CRYPT_(DEFAULT|ALGORITHMS_ALLOW)[[:blank:]]*=/ {
                 key=$0
                 sub(/=.*/, "", key)
@@ -84,7 +84,7 @@ diagnose() {
     fi
 
     if [[ "$default" =~ ^[A-Za-z0-9_]+$ ]]; then
-        evidence="기본 알고리즘: ${default}"
+        evidence="- 기본 알고리즘: ${default}"$'\n'"- 허용 목록: ${allowed:-확인 불가}"
         case "$default" in
             1|md5|__unix__|2a|2b|2y)
                 result="VULNERABLE"
@@ -119,7 +119,7 @@ diagnose() {
         summary="환경변수로 지정한 대체 파일을 읽었습니다($policy). 실제 시스템 설정을 확인하세요."
     fi
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
-        evidence="$source 조회에서 기본 암호화 알고리즘·허용 목록의 유효값을 확보하지 못했습니다."
+        evidence="- 기본 알고리즘·허용 목록: 유효값 확인 불가"
     fi
     # 정책을 바꿔도 재설정하지 않은 계정의 해시는 남으므로 저장 값을 확인한다.
     if [[ "$result" == GOOD ]]; then
@@ -129,7 +129,7 @@ diagnose() {
                 [[ "$hash_file" == /etc/passwd ]] && hash_unknown="$hash_file"
                 continue
             fi
-            if [[ ! -r "$hash_file" ]] || ! hash_result=$(command_ran "awk $hash_file"; awk -F: '
+            if [[ ! -r "$hash_file" ]] || ! hash_result=$(command_exec awk -F: '
                 /^[#+-]/ { next }
                 $2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/) { printf "%s ", $1 }
             ' "$hash_file" 2>/dev/null); then
@@ -142,15 +142,17 @@ diagnose() {
             result="VULNERABLE"
             status="취약"
             summary="취약한 알고리즘(MD5·crypt 등)으로 저장된 계정: ${weak_names% }"
-            evidence="${evidence} / ${summary}"
+            evidence+=$'\n'"- 취약한 알고리즘 사용 계정: ${weak_names% }"
         elif [[ -n "$hash_unknown" ]]; then
             result="MANUAL"
             status="수동진단"
             summary="${hash_unknown}의 저장 해시를 확인하지 못함"
+            evidence+=$'\n'"- $hash_unknown 저장 해시: 확인 불가"
         fi
     fi
 
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "$source" \
+    evidence+=$'\n'"- 확인 범위: $source"
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

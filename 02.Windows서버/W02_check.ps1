@@ -35,16 +35,17 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-$commandExecuted = 'Get-LocalUser | Where-Object { [string]$_.SID -match ''^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-501$'' }'
+Start-CiipCommandLog
+$commandExecuted = ''
 try {
-    $accounts = @(Get-LocalUser -ErrorAction Stop | Where-Object {
+    $accounts = @(Invoke-CiipCommand { Get-LocalUser -ErrorAction Stop } | Where-Object {
         [string]$_.SID -match '^S-1-5-21-[0-9]+-[0-9]+-[0-9]+-501$'
     })
     if ($accounts.Count -ne 1 -or $accounts[0].Enabled -isnot [bool]) {
         throw 'RID 501 기본 Guest 계정 한 개와 활성 상태를 확인할 수 없습니다.'
     }
     $guest = $accounts[0]
-    $commandOutput = "RID 501: $($guest.Name), Enabled=$($guest.Enabled)"
+    $commandOutput = "- RID 501 계정 이름: $($guest.Name)`n- 계정 상태: $(if ($guest.Enabled) { '활성' } else { '비활성' })"
     if ($guest.Enabled) {
         $finalResult = "VULNERABLE"
         $summary = "기본 Guest 계정이 활성화되어 있습니다."
@@ -58,7 +59,7 @@ try {
     $finalResult = "MANUAL"
     $status = "수동진단"
     $summary = "계정 관리 도구에서 SID가 RID 501로 끝나는 기본 Guest 계정의 사용 여부를 확인하세요."
-    $commandOutput = "계정 조회 또는 상태 확인 실패: $($_.Exception.Message)"
+    $commandOutput = "- RID 501 계정 상태: 확인 불가"
 }
 
 # 2. lib를 통한 결과 저장

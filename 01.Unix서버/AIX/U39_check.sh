@@ -29,7 +29,6 @@ audit_unix_nfs_server() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="NFS 서버 실행 상태와 기관의 서비스 승인 여부를 확인하세요."
-    command_executed="NFS 서버 프로세스, 제품별 상태 및 공유 설정 조회"
 
     if result=$(count_unix_daemons 'nfsd|rpc[.]nfsd|mountd|rpc[.]mountd|ganesha[.]nfsd') && [[ "$result" =~ ^[0-9]+$ ]]; then
         active=$((active + result))
@@ -46,7 +45,7 @@ audit_unix_nfs_server() {
 
     case "$platform" in
         AIX)
-            if result=$(command_ran "lssrc -g nfs"; LC_ALL=C lssrc -g nfs 2>/dev/null | awk '
+            if result=$(command_exec LC_ALL=C lssrc -g nfs 2>/dev/null | awk '
                 $1 ~ /^(nfsd|mountd|rpc[.]mountd)$/ {
                     if ($NF == "active") active=1
                     else if ($NF == "inoperative") inactive=1
@@ -78,7 +77,7 @@ audit_unix_nfs_server() {
             fi
             ;;
         Solaris)
-            if result=$(command_ran "svcs -H -o state svc:/network/nfs/server:default"; LC_ALL=C svcs -H -o state svc:/network/nfs/server:default 2>/dev/null); then
+            if result=$(command_exec LC_ALL=C svcs -H -o state svc:/network/nfs/server:default 2>/dev/null); then
                 case "$result" in
                     online|degraded) active=$((active + 1)) ;;
                     disabled) ;;
@@ -94,7 +93,7 @@ audit_unix_nfs_server() {
     for file in "$@"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] &&
-           result="$(command_ran "awk (주석 제외 줄 수) $file"; awk '{ sub(/#.*/, "") } /[^[:space:]]/ { count++ } END { print count+0 }' "$file" 2>/dev/null)" &&
+           result="$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { count++ } END { print count+0 }' "$file" 2>/dev/null)" &&
            [[ "$result" =~ ^[0-9]+$ ]]; then
             shares=$((shares + result))
         else
@@ -104,8 +103,7 @@ audit_unix_nfs_server() {
 
     # HP-UX·Solaris는 기동 스위치·SMF 비활성이 확인되면 남은 공유 설정을 참고로만 남긴다.
     [[ "$platform" != AIX ]] || configured=$((configured + shares))
-    command_result="NFS 서버 실행 근거 ${active}건, 설정 근거 ${configured}건, 남은 공유 설정 ${shares}건, 확인 불가 ${unknown}건"
-    command_result+=", NFS 보조 데몬(statd·lockd) ${helpers}건"
+    printf -v command_result -- '- NFS 서버 실행 근거: %s건\n- 설정 근거: %s건\n- 남은 공유 설정: %s건\n- 확인 불가: %s건\n- NFS 보조 데몬(statd·lockd): %s건' "$active" "$configured" "$shares" "$unknown" "$helpers"
     if (( active == 0 && configured == 0 && unknown == 0 && helpers > 0 )); then
         inspection_summary="NFS 관련 데몬(statd·lockd)이 실행 중입니다. 업무상 필요한지 확인하세요."
     elif (( active == 0 && configured == 0 && unknown == 0 )); then
@@ -136,7 +134,7 @@ GUIDELINE_REMEDIATION="NFS 서비스를 사용하지 않는 경우 서비스 중
 
 
 diagnose() {
-    local status="" inspection_summary="" command_result="" command_executed=""
+    local status="" inspection_summary="" command_result=""
     audit_unix_nfs_server AIX /etc/rc.config.d/nfsconf /etc/exports
 
     save_dual_result \
@@ -146,7 +144,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

@@ -27,7 +27,7 @@ inspect_evidence() (
             file="$2"; shift 2
             if [[ -L "$file" ]]; then links=$((links+1)); unavailable=$((unavailable+1))
             elif [[ "$file" != /* || ! -d "$file" || "$file" == / ]] ||
-                 ! { command_ran "find $file -type l -print0"; find "$file" -type l -print0 > "$tmp/links" 2>/dev/null; }; then unavailable=$((unavailable+1))
+                 ! command_exec find "$file" -type l -print0 > "$tmp/links" 2>/dev/null; then unavailable=$((unavailable+1))
             else
                 roots=$((roots+1))
                 scanned_roots+=("${file%/}")
@@ -89,10 +89,12 @@ fi
 result="MANUAL"
 status="수동진단"
 summary="운영 설정 파일과 서비스 루트 경로를 지정하세요."
-evidence=""
+evidence="- 설정 및 서비스 루트: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if [[ $# -gt 0 ]] && scan="$(inspect_evidence WebtoB "$@" 2>/dev/null)"; then
     read -r result checked enabled incomplete roots links roots_incomplete <<< "$scan"
-    evidence="설정 ${checked}개, 별칭 사용 ${enabled}개, 확인 불가 ${incomplete}개. 서비스 루트 ${roots}개, 링크 ${links}개, 확인 불가 ${roots_incomplete}개"
+    printf -v evidence -- '- 설정: %s개\n- 별칭 사용: %s개\n- 설정 확인 불가: %s개\n- 서비스 루트: %s개\n- 링크: %s개\n- 서비스 루트 확인 불가: %s개' \
+        "$checked" "$enabled" "$incomplete" "$roots" "$links" "$roots_incomplete"
     case "$result" in
         MANUAL)
             summary="설정과 서비스 루트가 모두 포함되었는지 확인하고 발견된 링크의 실제 허용 여부를 점검하세요."
@@ -108,10 +110,10 @@ if [[ $# -gt 0 ]] && scan="$(inspect_evidence WebtoB "$@" 2>/dev/null)"; then
     esac
 fi
 if [[ "$result" == MANUAL && $# -gt 0 ]]; then
-    evidence+=" 읽을 수 있는 입력 파일 $(web_readable_input_count "$@")개."
+    evidence+=$'\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     summary+=" 적용된 설정 사본과 점검 범위를 대조하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

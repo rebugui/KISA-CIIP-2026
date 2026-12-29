@@ -54,7 +54,8 @@ diagnose() {
     if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D23:([01]):([01]):END$ ]]; then
         local enabled="${BASH_REMATCH[1]}" public_grant="${BASH_REMATCH[2]}"
-        evidence="xp_cmdshell 실행 설정=${enabled}, public 직접 실행 권한=${public_grant}"
+        local -a configuration=("비활성" "활성") grant_state=("없음" "있음")
+        evidence="- xp_cmdshell 실행 설정: ${configuration[enabled]}"$'\n'"- public 직접 실행 권한: ${grant_state[public_grant]}"
         summary="xp_cmdshell이 활성화되어 있습니다. 상속된 public 실행 권한과 애플리케이션 연동 계정의 sysadmin 권한을 확인하세요."
         if [[ "$enabled" == 0 ]]; then
             result="GOOD" status="양호"
@@ -64,8 +65,8 @@ diagnose() {
             summary="xp_cmdshell이 활성화되어 있고 public에 직접 실행 권한을 부여했습니다."
         fi
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only SQL Server configuration and public grant" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

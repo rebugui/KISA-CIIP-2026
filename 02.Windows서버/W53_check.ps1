@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -34,34 +35,41 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check removable media formatting and eject policy (AllocateDASD)
-$commandExecuted = 'Get-Item -LiteralPath ''HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'' (AllocateDASD)'
+$commandExecuted = '실행 없음: 이동식 미디어 정책 조회 전 중단'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '이동식 미디어 정책의 문자열 값과 접근 권한을 확인하십시오.'
 try {
-    $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction Stop
-    $value = $key.GetValue('AllocateDASD', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-    $commandOutput = 'AllocateDASD 형식 또는 값 확인 필요'
+    $key = Invoke-CiipCommand { Get-Item -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' -ErrorAction Stop } -Fields Name,ValueCount
+    $query = '$key.GetValue(''AllocateDASD'', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)'
+    try {
+        $value = $key.GetValue('AllocateDASD', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        Add-CiipCommandResult -Display $query -Value (Format-CiipValue $value)
+    } catch {
+        Add-CiipCommandResult -Display $query -Errors $_
+        throw
+    }
+    $commandOutput = '- AllocateDASD: 확인 불가 (형식 또는 값 오류)'
     if ($null -eq $value) {
         $finalResult = 'GOOD'
         $status = '양호'
         $summary = '정책 미설정으로 기본값인 Administrators 제한이 적용됩니다.'
-        $commandOutput = 'AllocateDASD 미설정'
-    } elseif ($key.GetValueKind('AllocateDASD') -eq [Microsoft.Win32.RegistryValueKind]::String) {
+        $commandOutput = '- AllocateDASD: 미설정'
+    } elseif ((Invoke-CiipCommand { $key.GetValueKind('AllocateDASD') }) -eq [Microsoft.Win32.RegistryValueKind]::String) {
         if ($value -ceq '0') {
             $finalResult = 'GOOD'
             $status = '양호'
             $summary = '이동식 미디어 포맷 및 꺼내기 권한이 Administrators로 제한됩니다.'
-            $commandOutput = 'AllocateDASD=0'
+            $commandOutput = '- AllocateDASD: 0'
         } elseif ($value -cin '1','2') {
             $finalResult = 'VULNERABLE'
             $status = '취약'
             $summary = '이동식 미디어 포맷 및 꺼내기가 관리자 외 사용자에게 허용됩니다.'
-            $commandOutput = "AllocateDASD=$value"
+            $commandOutput = "- AllocateDASD: $value"
         }
     }
 } catch {
-    $commandOutput = "정책 조회 실패: $_"
+    $commandOutput = '- AllocateDASD: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # 플랫폼 공통 보고 모듈 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -27,30 +28,53 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$commandExecuted = '실행 없음: 사이트 조회 전 중단'
+$commandExecuted = ''
 $evidence = New-Object 'System.Collections.Generic.List[string]'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '사이트·애플리케이션별 처리기 매핑과 업무 승인 목록을 대조하세요. 확장자만으로 불필요 여부를 확정할 수 없습니다.'
 try {
-    $commandExecuted = 'Get-Website'
-    $sites = @(Get-Website -ErrorAction Stop)
-    if (!$sites.Count) { $evidence.Add('IIS 사이트 없음 또는 조회 범위 확인 필요') }
+    $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name)
+    if (!$sites.Count) { $evidence.Add('- IIS 사이트: 없음 또는 조회 범위 확인 필요') }
     foreach ($site in $sites) {
         $siteName = [string]$site.Name
-        if (!$siteName) { $evidence.Add('이름 없는 사이트가 있어 매핑 조회 범위 확인 필요'); continue }
+        if (!$siteName) { $evidence.Add('- 매핑 조회 범위: 확인 필요 (사이트 이름 없음)'); continue }
         try {
-            $commandExecuted += "; Get-WebConfiguration -Filter '/system.webServer/handlers' -Location '$siteName'"
-            $config = Get-WebConfiguration -Filter '/system.webServer/handlers' -Location $siteName -ErrorAction Stop
+            $display = "Get-WebConfiguration -Filter '/system.webServer/handlers' -Location $(ConvertTo-CiipArgument $siteName) -ErrorAction Stop"
+            try {
+                $config = Get-WebConfiguration -Filter '/system.webServer/handlers' -Location $siteName -ErrorAction Stop
+            } catch {
+                Add-CiipCommandResult -Display $display -Value $null -Errors $_
+                throw
+            }
+            $rows = [Collections.Generic.List[object]]::new()
+            $rows.Add('(표시 속성: name, path, verb, modules, scriptProcessor 실행 파일 경로 및 인자 유무. 인자 내용 생략)')
+            if ($null -eq $config) {
+                $rows.Add('(출력 없음)')
+                Add-CiipCommandResult -Display $display -Value $rows
+            }
             if ($null -eq $config) { throw '처리기 구성 없음 또는 조회 실패' }
             $handlers = @($config.Collection)
-            $evidence.Add("Site=[$siteName] HandlerCount=$($handlers.Count)")
+            $evidence.Add("- [$siteName] 처리기: $($handlers.Count)개")
+            $index = 0
             foreach ($handler in $handlers) {
-                $evidence.Add("Site=[$siteName] Name=$($handler.name) Path=$($handler.path) Verb=$($handler.verb) Modules=$($handler.modules) Processor=$($handler.scriptProcessor)")
+                $index++
+                $rows.Add("[$index]")
+                foreach ($key in 'name','path','verb','modules') {
+                    $value = Format-CiipValue $handler.$key
+                    $rows.Add("${key}: $value")
+                }
+                $processor = [string]$handler.scriptProcessor -split '\|', 2
+                $exe = if ($processor[0]) { $processor[0] } else { '없음' }
+                $arguments = if ($processor.Count -gt 1 -and $processor[1]) { '있음 (생략)' } else { '없음' }
+                $rows.Add("처리 프로그램: $exe")
+                $rows.Add("인자: $arguments")
             }
-        } catch { $evidence.Add("Site=[$siteName] 처리기 매핑 조회 실패: $($_.Exception.Message)") }
+            if (!$handlers.Count) { $rows.Add('처리기: 0개') }
+            Add-CiipCommandResult -Display $display -Value $rows
+        } catch { $evidence.Add("- [$siteName] 처리기 매핑: 조회 실패 ($($_.Exception.GetType().Name))") }
     }
-} catch { $evidence.Add("IIS 사이트 조회 실패: $($_.Exception.Message)") }
+} catch { $evidence.Add("- IIS 사이트: 조회 실패 ($($_.Exception.GetType().Name))") }
 $commandOutput = $evidence -join "`n"
 
 # 가이드라인 변수

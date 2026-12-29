@@ -3,7 +3,14 @@ web_resolve_directory() {
     local path="$1" install="$2"
     [[ -n "$path" && "$path" != *'$'* && "$path" != *'%'* && "$path" != *[[:cntrl:]]* ]] || return 1
     if [[ "$path" != /* ]]; then [[ -n "$install" ]] || return 1; path="$install/$path"; fi
-    (cd -P -- "$path" && pwd) 2>/dev/null
+    (
+        if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
+            source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
+            ciip_web_directory "$path" physical
+        else
+            cd -P -- "$path" && pwd
+        fi
+    ) 2>/dev/null
 }
 
 web_service_roots() (

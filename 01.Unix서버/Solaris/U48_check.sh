@@ -26,18 +26,17 @@ audit_unix_smtp_commands() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실제 SMTP 서비스별 EXPN·VRFY 제한과 적용 범위를 확인하세요."
-    command_executed="Postfix VRFY 기본값과 서비스별 재정의, Exim 명령 ACL, Sendmail PrivacyOptions 조회"
+    command_none "SMTP 설정 조회 명령과 읽을 수 있는 Sendmail 설정 파일 없음"
     command_result=""
 
-    command_ran "명령 존재 확인: postconf exim4 exim"
     if command -v postconf >/dev/null 2>&1; then
-        if result=$(command_ran "postconf -h disable_vrfy_command"; LC_ALL=C postconf -h disable_vrfy_command 2>/dev/null) &&
+        if result=$(command_exec LC_ALL=C postconf -h disable_vrfy_command 2>/dev/null) &&
            [[ "$result" == yes || "$result" == no ]]; then
-            command_result+="Postfix disable_vrfy_command=${result}"$'\n'
+            command_result+="- Postfix disable_vrfy_command: ${result}"$'\n'
         else
-            command_result+="Postfix VRFY 기본 설정 조회 불가"$'\n'
+            command_result+="- Postfix VRFY 기본 설정: 조회 불가"$'\n'
         fi
-        if result=$(command_ran "postconf -P"; LC_ALL=C postconf -P 2>/dev/null | awk '
+        if result=$(command_postconf_overrides vrfy 2>/dev/null | awk '
             /^[^[:space:]\/=]+\/[^[:space:]\/=]+\/disable_vrfy_command[[:space:]]*=/ {
                 count++
                 sub(/^[^=]+=[[:space:]]*/, "")
@@ -47,31 +46,33 @@ audit_unix_smtp_commands() {
             }
             END { printf "%d건, 비활성 %d건, 활성 %d건", count, disabled, enabled }
         '); then
-            command_result+="Postfix 서비스별 VRFY 재정의 ${result}"$'\n'
+            command_result+="- Postfix 서비스별 VRFY 재정의: ${result}"$'\n'
         else
-            command_result+="Postfix 서비스별 VRFY 재정의 조회 불가"$'\n'
+            command_result+="- Postfix 서비스별 VRFY 재정의: 조회 불가"$'\n'
         fi
+    else
+        command_result+="- postconf: 명령 없음"$'\n'
     fi
 
     if exim_command=$(command -v exim4 || command -v exim); then
         for option in acl_smtp_expn acl_smtp_vrfy; do
             result=$(read_unix_exim_acl "$exim_command" "$option")
-            command_result+="Exim ${option} ${result}"$'\n'
+            command_result+="- Exim ${option}: ${result}"$'\n'
         done
+    else
+        command_result+="- exim4·exim: 명령 없음"$'\n'
     fi
 
-    command_ran "파일 존재 확인: $etc/mail/sendmail.cf $etc/sendmail.cf"
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && result=$(read_sendmail_privacy_policy "$file" smtp) && [[ "$result" != unknown ]]; then
-            command_result+="Sendmail ${result}"$'\n'
+            command_result+="- Sendmail: ${result}"$'\n'
         else
-            command_result+="Sendmail 해석 불가"$'\n'
+            command_result+="- Sendmail: 해석 불가"$'\n'
         fi
     done
 
     command_result="${command_result%$'\n'}"
-    command_result="${command_result:-기본 경로에서 SMTP 명령 제한 설정을 확인하지 못했습니다.}"
 }
 
 
@@ -93,7 +94,7 @@ diagnose() {
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
 

@@ -29,8 +29,7 @@ unix_path_blocked() {
 }
 
 unix_umask_candidates() {
-    command_ran "awk (umask 설정) $1"
-    LC_ALL=C awk -v login_defaults="$2" '
+    command_exec LC_ALL=C awk -v login_defaults="$2" '
         /^[[:space:]]*#/ { next }
         {
             sub(/[[:space:]]+#.*/, "")
@@ -84,7 +83,6 @@ diagnose() {
     local inspection_summary=""
     local command_result=""
     local command_executed=""
-    local newline=$'\n'
 
     # 진단 로직 구현
     # UMASK 022 또는 027 확인
@@ -94,8 +92,7 @@ diagnose() {
     local config_files_checked=0
 
     # Capture raw grep output for all umask settings
-    local umask_grep=$(command_ran "grep -h umask /etc/profile /etc/bash.bashrc /root/.bashrc"; grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc 2>/dev/null | grep -v "^[[:space:]]*#" || echo "No umask settings found")
-    command_result="[Command: grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc]${newline}${umask_grep}"
+    command_exec grep -h 'umask' /etc/profile /etc/bash.bashrc /root/.bashrc >/dev/null 2>&1 || true
 
     # UMASK 설정 확인 대상 파일 목록
     local umask_files=(
@@ -136,8 +133,7 @@ diagnose() {
             [[ "$actual_file" == */default/login ]] && login_defaults=1
             if [[ ! -f "$actual_file" ]] ||
                ! candidates="$(if [[ "$actual_file" == */security/user ]]; then
-                    command_ran "awk (umask) $actual_file"
-                    awk '$1 == "umask" && $2 == "=" { print $3 }' "$actual_file"
+                    command_exec awk '$1 == "umask" && $2 == "=" { print $3 }' "$actual_file"
                 else
                     unix_umask_candidates "$actual_file" "$login_defaults"
                 fi 2>/dev/null)"; then
@@ -151,7 +147,7 @@ diagnose() {
                 elif (( (8#$value & 0022) == 0022 )); then
                     safe=$((safe + 1))
                     if (( is_global )) && { [[ "$actual_file" != */security/user ]] ||
-                       awk '/^[^[:space:]=]+:/ { stanza=$1; next } stanza == "default:" && $1 == "umask" { found=1 } END { exit !found }' "$actual_file" 2>/dev/null; }; then
+                       command_exec awk '/^[^[:space:]=]+:/ { stanza=$1; next } stanza == "default:" && $1 == "umask" { found=1 } END { exit !found }' "$actual_file" 2>/dev/null; }; then
                         global_safe=$((global_safe + 1))
                     fi
                 else
@@ -161,8 +157,7 @@ diagnose() {
         done
     done
 
-    command_executed="awk (startup files and login defaults)"
-    command_result="설정 파일 ${config_files_checked}개, 그룹·기타 쓰기 차단 ${safe}건, 미차단 ${weak}건, 해석 불가 ${invalid}건, 접근 거부 ${blocked}건"
+    printf -v command_result -- '- 설정 파일: %s개\n- 그룹·기타 쓰기 차단: %s건\n- 미차단: %s건\n- 해석 불가: %s건\n- 접근 거부: %s건' "$config_files_checked" "$safe" "$weak" "$invalid" "$blocked"
     if (( invalid == 0 && weak > 0 && safe == 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -193,7 +188,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

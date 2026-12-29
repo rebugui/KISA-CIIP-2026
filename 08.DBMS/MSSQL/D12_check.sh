@@ -37,7 +37,8 @@ diagnose() {
     local diagnosis_result="N/A"
     local status="N/A"
     local inspection_summary="이 항목은 Oracle 전용입니다. MSSQL에는 Oracle Listener 기능이 없습니다."
-    local command_result=""
+    command_none "Oracle Listener 전용 항목"
+    local command_result="- 점검 제품: Microsoft SQL Server"$'\n- 적용 대상: Oracle Listener'
     local command_executed=""
 
     catalog_save_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"

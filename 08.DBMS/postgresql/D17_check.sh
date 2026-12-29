@@ -103,13 +103,15 @@ diagnose() {
     elif (( incomplete )); then
         summary="감사 데이터베이스와 테이블 이름, 카탈로그 조회 가능 여부를 확인하세요."
     fi
-    local evidence="확인한 감사 테이블 ${checked}개, 권한 기준 위반 ${violations}개, 추가 확인 ${incomplete}개"
+    local evidence="- 확인한 감사 테이블: ${checked}개"$'\n'"- 권한 기준 위반: ${violations}개"$'\n'"- 추가 확인: ${incomplete}개"
     if (( checked )); then
-        evidence+=" 점검 범위: 지정한 감사 테이블(${reviewed})만 점검했습니다. 목록에 없는 테이블은 감사 테이블인지 확인하지 않았습니다."
+        evidence+=$'\n'"- 확인 범위: 지정한 감사 테이블(${reviewed})만 확인"
+    elif [[ ! -s "${CIIP_COMMAND_LOG:-}" && ! -s "${CIIP_COMMAND_LOG:-}.reason" ]]; then
+        command_none "유효한 감사 데이터베이스와 테이블 지정 필요"
     fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "$evidence" \
-        "read-only PostgreSQL audit table privilege inspection" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

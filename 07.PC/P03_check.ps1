@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-03"
@@ -39,11 +40,11 @@ $commandOutput = ""
 try {
     $regPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Setup\RecoveryConsole'
     $regName = 'SecurityLevel'
-    $drive = Get-PSDrive -Name HKLM -ErrorAction Stop
+    $drive = Invoke-CiipCommand { Get-PSDrive -Name HKLM -ErrorAction Stop } -Fields Name,Provider -Nested @{ Provider = 'Name' }
     if ($drive.Provider.Name -ne 'Registry') { throw 'Windows 레지스트리 공급자를 확인할 수 없습니다.' }
     try {
-        $commandExecuted = "Get-ItemProperty -LiteralPath '$regPath' ($regName)"
-        $value = Get-ItemProperty -LiteralPath $regPath -ErrorAction Stop
+        $commandExecuted = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $regPath) -ErrorAction Stop"
+        $value = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $regPath -ErrorAction Stop } -Display $commandExecuted
     } catch [System.Management.Automation.ItemNotFoundException] {
         $value = $null
     }
@@ -52,11 +53,11 @@ try {
         $finalResult = "GOOD"
         $summary = "복구 콘솔 자동 관리자 로그온 허용 설정값 없음 (기본값: 자동 로그온 금지)"
         $status = "양호"
-        $commandOutput = "SecurityLevel : Not set (default: automatic administrative logon disabled)"
+        $commandOutput = '- SecurityLevel: 미설정 (기본값 자동 로그온 금지)'
     } else {
         $securityLevel = $value.SecurityLevel
         if ($securityLevel -isnot [int]) { throw 'SecurityLevel의 DWORD 형식을 확인하세요.' }
-        $commandOutput = "SecurityLevel : $securityLevel"
+        $commandOutput = "- SecurityLevel: $securityLevel"
 
         if ($securityLevel -eq 0) {
             $finalResult = "GOOD"
@@ -76,7 +77,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "점검 대상 Windows의 복구 콘솔 SecurityLevel DWORD 값 또는 자동 관리자 로그온 허용 보안 정책을 확인하세요."
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- SecurityLevel: 확인 불가'
 }
 
 # 2. 결과 저장

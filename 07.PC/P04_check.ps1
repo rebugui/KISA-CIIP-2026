@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-04"
@@ -39,26 +40,27 @@ $details = @()
 $finalResult = "MANUAL"
 $status = "수동진단"
 try {
-    $shares = @(Get-SmbShare -IncludeHidden -ErrorAction Stop)
+    $shares = @(Invoke-CiipCommand { Get-SmbShare -IncludeHidden -ErrorAction Stop } -Fields Name,ShareType,Path,ScopeName)
     $needsReview = $false
     foreach ($share in $shares) {
         $name = [string]$share.Name
         $kind = [string]$share.ShareType
-        $details += "Name=$name Type=$kind Path=$($share.Path) Scope=$($share.ScopeName)"
+        $details += "- SMB 공유: $name ($kind) $($share.Path)"
         if ($kind -in @('IPC', 'PrintQueue', 'CommunicationDevice')) { continue }
         $needsReview = $true
         if ($kind -ne 'FileSystemDirectory' -or !$name) { continue }
         try {
             $params = @{ Name = $name; ErrorAction = 'Stop' }
             if ($share.ScopeName) { $params.ScopeName = $share.ScopeName }
-            $commandExecuted += "; Get-SmbShareAccess -Name '$name'" + $(if ($params.ScopeName) { " -ScopeName '$($params.ScopeName)'" })
-            $acl = @(Get-SmbShareAccess @params)
-            if (!$acl.Count) { $details += "  공유 권한 항목을 확인할 수 없습니다." }
+            $query = "Get-SmbShareAccess -Name $(ConvertTo-CiipArgument $name) -ErrorAction Stop"
+            if ($params.ScopeName) { $query += " -ScopeName $(ConvertTo-CiipArgument $params.ScopeName)" }
+            $acl = @(Invoke-CiipCommand { Get-SmbShareAccess @params } -Display $query)
+            if (!$acl.Count) { $details += "- $name 공유 권한: 확인 불가 (항목 없음)" }
             foreach ($entry in $acl) {
-                $details += "  $($entry.AccountName) $($entry.AccessControlType) $($entry.AccessRight)"
+                $details += "- $name 공유 권한: $($entry.AccountName) $($entry.AccessControlType) $($entry.AccessRight)"
             }
         } catch {
-            $details += "  공유 권한 조회 실패: $_"
+            $details += "- $name 공유 권한: 확인 불가 (조회 실패)"
         }
     }
     if ($needsReview) {
@@ -68,10 +70,10 @@ try {
         $status = "양호"
         $summary = "SMB 목록에 공유 폴더가 없습니다."
     }
-    $details += "조회된 SMB 공유 수: $($shares.Count)"
+    $details += "- 조회된 SMB 공유 수: $($shares.Count)"
 } catch {
     $summary = "SMB 공유 목록을 조회할 수 없습니다. 관리자에게 공유 폴더 및 접근 권한 증적을 확인하세요."
-    $details += "공유 목록 조회 실패: $_"
+    $details += '- SMB 공유 목록: 확인 불가 (조회 실패)'
 }
 $commandOutput = $details -join "`n"
 

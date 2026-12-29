@@ -35,16 +35,18 @@ if tomcat_scope_matches context "$@" 2>/dev/null; then scope=complete; fi
 result="MANUAL"
 status="수동진단"
 summary="운영 Context 및 server.xml과 애플리케이션별 링크 설정의 적용 범위를 확인하세요."
-evidence=""
+evidence="- 링크 허용 설정: 확인 불가"
 if scan="$(inspect_tomcat_web_descriptors links "$scope" "$@" 2>/dev/null)"; then
     read -r result checked findings incomplete <<< "$scan"
-    evidence="서술자 ${checked}개, 링크 허용 설정 ${findings}건, 확인 필요 ${incomplete}건"
+    evidence="- 확인한 배포 서술자: ${checked}개
+- 링크 허용 설정: ${findings}건
+- 추가 확인: ${incomplete}건"
     case "$result" in
         GOOD) status="양호"; summary="검토한 전체 Context 범위에서 링크 허용 설정이 확인되지 않았습니다." ;;
         VULNERABLE) status="취약"; summary="심볼릭 링크를 허용하는 Context 또는 Resources 설정을 확인했습니다." ;;
     esac
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

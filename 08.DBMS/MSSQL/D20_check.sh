@@ -52,13 +52,13 @@ diagnose() {
        [[ "$state" =~ ^CIIP:D20:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) non_dbo=$((10#${BASH_REMATCH[2]}))
         if (( non_dbo <= total )); then
-            evidence="선택한 데이터베이스의 사용자 개체 ${total}개, 실효 소유자가 dbo 이외인 개체 ${non_dbo}개"
+            evidence="- 선택한 데이터베이스의 사용자 개체: ${total}개"$'\n'"- 실효 소유자가 dbo 이외인 개체: ${non_dbo}개"
             summary="선택한 데이터베이스의 개체 및 스키마 소유자를 승인된 목록과 대조하세요. 다른 데이터베이스는 CIIP_MSSQL_DATABASE 또는 첫 번째 인수로 지정해 각각 조회하세요."
         fi
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "read-only SQL Server effective object ownership" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

@@ -43,19 +43,22 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="설치 및 실행 중인 DNS 서버의 패치 이력을 배포판 보안 권고와 대조하세요."
-    local command_result="" command_executed="dpkg-query DNS 패키지 버전 및 /proc의 named 실행 파일 확인"
+    local command_result="" packages="" package_errors=0
     local package package_info version count=0 proc_dir process_name running=0 matched=0
     for package in bind9 unbound dnsmasq dnsmasq-base pdns-server pdns-recursor knot; do
-        if package_info="$(command_ran "dpkg-query -W -f=\${Status}|\${Version} $package"; dpkg-query -W -f='${Status}|${Version}' "$package" 2>/dev/null)" &&
-           [[ "${package_info%%|*}" == "install ok installed" ]]; then
+        package_info="$(command_exec dpkg-query -W -f='${Status}|${Version}' "$package" 2>/dev/null)" || {
+            if (( $? > 1 )); then package_errors=$((package_errors + 1)); fi
+            continue
+        }
+        if [[ "${package_info%%|*}" == "install ok installed" ]]; then
             version="${package_info#*|}"
             if [[ "$version" =~ ^[0-9A-Za-z.+:~_-]+$ ]]; then
                 count=$((count + 1))
-                command_result+="${package}=${version}"$'\n'
+                packages+="- 설치 패키지: ${package} ${version}"$'\n'
             fi
         fi
     done
-    command_ran "/proc/[0-9]* 읽기"
+    command_processes
     for proc_dir in /proc/[0-9]*; do
         if { read -r process_name <"$proc_dir/comm"; } 2>/dev/null &&
            [[ "$process_name" == named ]]; then
@@ -65,7 +68,14 @@ diagnose() {
             fi
         fi
     done
-    command_result+="확인한 DNS 패키지 ${count}개, 실행 프로세스 named ${running}개, 설치 실행 파일과 일치 ${matched}개"
+    if ! command -v dpkg-query >/dev/null 2>&1; then
+        command_result="- 설치된 DNS 패키지: 확인 불가 (dpkg-query 없음)"$'\n'
+    elif (( package_errors )); then
+        command_result="- 설치된 DNS 패키지: 확인 불가 (dpkg-query 실패 ${package_errors}건)"$'\n'"${packages}"
+    else
+        command_result="- 설치된 DNS 패키지: ${count}개"$'\n'"${packages}"
+    fi
+    command_result+="- 실행 중인 named: ${running}개 (/usr/sbin/named와 일치 ${matched}개)"
 
     save_dual_result \
         "${ITEM_ID}" \
@@ -74,7 +84,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

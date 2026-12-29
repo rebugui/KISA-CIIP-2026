@@ -48,7 +48,8 @@ diagnose() {
     # 진단 로직 구현
     # 1. /etc/group 에서 root 그룹(GID 0) 행 추출
     local root_group_row=""
-    root_group_row=$(command_ran "grep '^root:' /etc/group"; grep "^root:" /etc/group 2>/dev/null || echo "")
+    local group_rc=0
+    root_group_row=$(command_exec grep "^root:" /etc/group 2>/dev/null) || group_rc=$?
 
     local is_vulnerable=false
     local vuln_details=""
@@ -82,8 +83,10 @@ diagnose() {
         inspection_summary="root 그룹 설정을 확인할 수 없음 (/etc/group)"
     fi
 
-    command_result="${root_group_row}"
-    command_executed="grep '^root:' /etc/group"
+    command_result="- root 그룹: ${root_group_row//$'\n'/$'\n'- root 그룹: }"
+    if [[ -z "$root_group_row" ]]; then
+        if [[ "$group_rc" == 1 ]]; then command_result+="설정 없음"; else command_result+="확인 불가 (/etc/group 조회 실패)"; fi
+    fi
 
     # 최종 판정
     if [ "$diagnosis_result" != "MANUAL" ]; then
@@ -102,18 +105,20 @@ diagnose() {
     # 기본 GID가 관리자 그룹(0)인 계정은 /etc/group의 구성원 목록에 나타나지 않는다.
     if [ "$diagnosis_result" = GOOD ]; then
         local primary_members=""
-        if ! primary_members=$(command_ran "awk -F: (기본 GID 0 계정) /etc/passwd"; awk -F: '!/^[#+-]/ && $4 == "0" && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
+        if ! primary_members=$(command_exec awk -F: '!/^[#+-]/ && $4 == "0" && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
            [ ! -r /etc/passwd ]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="/etc/passwd를 읽을 수 없어 기본 그룹이 관리자 그룹인 계정을 확인하지 못함"
+            command_result+="${newline}- 기본 GID 0 계정: 확인 불가 (/etc/passwd 조회 실패)"
         elif [ -n "$primary_members" ]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="기본 그룹(GID 0)이 관리자 그룹인 계정의 필요 여부 확인: ${primary_members% }"
-            command_result="${command_result}${newline}[GID 0 primary] ${primary_members% }"
+            command_result+="${newline}- root 외 기본 GID 0 계정: ${primary_members% }"
+        else
+            command_result+="${newline}- root 외 기본 GID 0 계정: 없음"
         fi
-        command_executed+="; awk (GID 0) /etc/passwd"
     fi
 
     ciip_account_gate passwd group
@@ -124,7 +129,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

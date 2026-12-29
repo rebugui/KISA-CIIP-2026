@@ -3,6 +3,7 @@
 $OutputEncoding = [System.Text.Encoding]::UTF8
 # 결과 디렉토리 기본 경로
 $SCRIPT:RESULT_DIR_BASE = "results"
+$script:CiipCommands = $null
 $SCRIPT:CiipReportTarget = $null
 $SCRIPT:CiipHistoryDirectory = "results"
 $SCRIPT:DATE_SUFFIX = (Get-Date).ToString("yyyyMMdd")
@@ -244,12 +245,7 @@ function Save-TextResult {
         -GuidelineRemediation $GuidelineRemediation
 
     # 파일 저장
-    $txtLines += "점검 ID: $inspectionId"
-    if ($CiipReportTarget) { $txtLines += "점검 대상: $CiipReportTarget" }
-    $txtLines += "직전 점검 ID: $previousInspectionId"
-    if ($operatorStatementStatus) { $txtLines += "응답 상태: $operatorStatementStatus" }
-    $txtLines += "담당자 진술: $operatorStatement"
-    Write-CiipReportFile -Path $paths.TxtPath -Lines $txtLines
+    Write-CiipReportFile -Path $paths.TxtPath -Lines (ConvertTo-CiipLines ($txtLines -join [Environment]::NewLine))
 
     return $paths.TxtPath
 }
@@ -271,15 +267,30 @@ function Save-DualResult {
         [string]$ScriptDir = $SCRIPT_DIR
     )
 
-    # Report-only note for a stopped IIS web service; the verdict is unchanged.
+    # Preserve the legacy fallback for items that have not opted into command logging.
+    $logging = $null -ne $script:CiipCommands
     if ($ItemId -like 'WEB-*' -and $env:OS -eq 'Windows_NT') {
-        $CommandExecuted = "$CommandExecuted; Get-Service -Name W3SVC"
         try {
-            $webService = Get-Service -Name W3SVC -ErrorAction Stop
-            if ([string]$webService.Status -ne 'Running') {
-                $CommandResult = "$CommandResult 서비스 상태: W3SVC 서비스가 실행 중이 아닙니다($($webService.Status)). 판정은 설정·증적 기준입니다."
+            if ($logging) {
+                $webService = Invoke-CiipCommand { Get-Service -Name W3SVC -ErrorAction Stop }
+            } else {
+                $CommandExecuted += "; Get-Service -Name W3SVC -ErrorAction Stop"
+                $webService = Get-Service -Name W3SVC -ErrorAction Stop
             }
-        } catch { $CommandResult = "$CommandResult 서비스 상태: W3SVC 상태를 확인하지 못했습니다." }
+            $CommandResult += "`n- 서비스 상태: W3SVC $($webService.Status)"
+        } catch { $CommandResult += "`n- 서비스 상태: W3SVC 확인 불가" }
+    }
+    if ($logging) {
+        if ($script:CiipCommands.Count) {
+            $CommandExecuted = $script:CiipCommands -join "`n"
+            $raw = $script:CiipOutputs -join "`n`n"
+        } else {
+            $reason = $CommandExecuted -replace '^실행 없음:\s*', ''
+            if (!$reason) { $reason = '자동 수집 미수행' }
+            $raw = "(실행한 명령 없음: $reason)"
+            $CommandExecuted = ''
+        }
+        $CommandResult += "`n`n[원본 출력]`n$raw"
     }
 
     $inspectionId = [guid]::NewGuid().ToString("N")
@@ -405,32 +416,29 @@ function New-TextResultContent {
         [string]$GuidelineRemediation
     )
 
-    $txtLines = @()
-    $txtLines += '============================================================'
-    $txtLines += "[$ItemId] $ItemName"
-    $txtLines += '============================================================'
-    $txtLines += "[$ItemId-START]"
-    $txtLines += ''
-    $txtLines += $InspectionSummary
-    $txtLines += ''
-    $txtLines += '[현황]'
-    $txtLines += '1) 진단 명령 실행'
-    $txtLines += "command: $CommandExecuted"
-    $txtLines += 'command_result:'
-    $txtLines += $CommandResult
-    $txtLines += ''
-    $txtLines += "[$ItemId-END]"
-    $txtLines += ''
-    $txtLines += "[$ItemId]Result : $FinalResult"
-    $txtLines += ''
-    $txtLines += '[참고]'
-    $txtLines += "진단 목적: $GuidelinePurpose"
-    $txtLines += "보안 위협: $GuidelineThreat"
-    $txtLines += "양호 기준: $GuidelineCriteriaGood"
-    $txtLines += "취약 기준: $GuidelineCriteriaBad"
-    $txtLines += "조치 방법: $GuidelineRemediation"
-    $txtLines += ''
-    $txtLines += '============================================================'
-
-    return $txtLines
+    $platform = switch -Regex ($ItemId) {
+        '^WEB-' { '웹서버: IIS'; break }
+        '^D-' { 'DBMS: MSSQL'; break }
+        '^PC?-' { 'PC: Windows'; break }
+        default { 'Windows 서버: Windows' }
+    }
+    $categoryLabel, $platformLabel = $platform -split ': ', 2
+    '=' * 78
+    'KISA-CIIP-2026 Vulnerability Assessment Scripts'
+    'Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.'
+    '=' * 78
+    ''
+    '=' * 65
+    'KISA 취약점 진단 시스템 - 항목 진단 결과'
+    '=' * 65
+    ''
+    "카테고리: $categoryLabel"
+    "플랫폼: $platformLabel"
+    "진단 시간: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+    "호스트네임: $(Get-Hostname)"
+    ''
+    New-CiipTextBlock $ItemId $ItemName $InspectionSummary $FinalResult `
+        $CommandResult $CommandExecuted $CiipReportTarget $operatorStatementStatus `
+        $operatorStatement $GuidelinePurpose $GuidelineThreat $GuidelineCriteriaGood `
+        $GuidelineCriteriaBad $GuidelineRemediation
 }

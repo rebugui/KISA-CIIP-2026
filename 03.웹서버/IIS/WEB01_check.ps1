@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -30,8 +31,8 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. IIS 관리 기능과 추가 관리 애플리케이션의 사용 여부·인증 경로·기본 관리 계정을 확인하세요. Windows 관리자 계정 정책은 W-01 증적과 대조해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
-$commandExecuted = "자동 수집 미수행: 기능·설정 확인 필요"
-$commandOutput = ""
+$commandExecuted = "실행 없음: IIS 관리 기능과 관리 계정 수동 확인 필요"
+$commandOutput = "- 기본 관리자 계정 이름 변경 여부: 확인 불가 (IIS 관리 기능과 인증 경로 수동 확인 필요)"
 
 # 2. lib를 통한 결과 저장
 $purpose = '기본 관리자 계정 명과 같은 알려진 계정 명을 유추하기 어려운 계정 명으로 변경 후 사용하여 공격자에 의한 추측 공격 및 무단 접근 등을 방지하고 보안을 강화하기 위함'

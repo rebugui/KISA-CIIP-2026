@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-14"
@@ -37,15 +38,15 @@ if (-not (Test-RunallMode)) {
 $details = @()
 $enabled = $false
 try {
-    $defender = @(Get-MpComputerStatus -ErrorAction Stop)
+    $defender = @(Invoke-CiipCommand { Get-MpComputerStatus -ErrorAction Stop } -Fields RealTimeProtectionEnabled)
     if ($defender.Count -eq 1 -and $defender[0].RealTimeProtectionEnabled -is [bool]) {
         $enabled = $defender[0].RealTimeProtectionEnabled
-        $details += "Defender RealTimeProtectionEnabled=$enabled"
+        $details += "- Defender 실시간 감시: $(if ($enabled) { '활성' } else { '비활성' })"
     } else {
-        $details += "Defender RealTimeProtectionEnabled: 확인 불가"
+        $details += "- Defender RealTimeProtectionEnabled: 확인 불가"
     }
 } catch {
-    $details += "Defender 상태 조회 실패: $($_.Exception.Message)"
+    $details += '- Defender 실시간 감시: 확인 불가 (조회 실패)'
 }
 
 if ($enabled) {
@@ -57,13 +58,13 @@ if ($enabled) {
     $status = "수동진단"
     $summary = "활성 실시간 감시를 확인하지 못했습니다. 설치된 백신 목록 및 제품 관리 화면에서 실시간 보호 상태를 확인하세요."
     try {
-        $products = @(Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop)
-        $details += "SecurityCenter2 등록 항목 수: $($products.Count)"
+        $products = @(Invoke-CiipCommand { Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop } -Fields displayName,productState)
+        $details += "- SecurityCenter2 등록 항목 수: $($products.Count)"
         foreach ($product in $products) {
-            $details += "displayName=$($product.displayName) productState=$($product.productState)"
+            $details += "- 등록 백신: $($product.displayName) (productState: $($product.productState))"
         }
     } catch {
-        $details += "SecurityCenter2 등록 목록 조회 실패: $($_.Exception.Message)"
+        $details += '- SecurityCenter2 등록 목록: 확인 불가 (조회 실패)'
     }
 }
 $commandOutput = $details -join "`n"

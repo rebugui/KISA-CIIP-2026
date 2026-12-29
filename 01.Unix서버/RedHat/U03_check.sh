@@ -36,7 +36,7 @@ diagnose() {
     diagnosis_result="GOOD"
     local inspection_summary="계정 잠금 임계값 설정이 적절히 적용되어 있습니다."
     local command_result=""
-    local command_executed="grep -E 'pam_faillock|pam_tally2' /etc/pam.d/system-auth"
+    command_none "잠금 정책 파일과 인증 설정 파일이 없거나 읽을 수 없음"
 
     # 1. 실제 데이터 추출 (RedHat 기준)
     local pam_file="/etc/pam.d/system-auth"
@@ -45,10 +45,17 @@ diagnose() {
     local target name value evidence="" weak=false unsure=false
     if [[ -e "$conf" || -L "$conf" ]]; then
         if [[ -f "$conf" && -r "$conf" ]]; then
-            conf_deny=$(command_ran "awk -F= { sub(/#.*/, \"\") } \$1 ~ /^[[:space:]]*deny[[:space:]]*\$/ { gsub(/[[:space:]]/, \"\", \$2); v=\$2 } END { print v } $conf"; awk -F= '{ sub(/#.*/, "") } $1 ~ /^[[:space:]]*deny[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$conf" 2>/dev/null) || conf_bad=true
+            conf_deny=$(command_exec awk -F= '{ sub(/#.*/, "") } $1 ~ /^[[:space:]]*deny[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); v=$2 } END { print v }' "$conf" 2>/dev/null) || conf_bad=true
         else
             conf_bad=true
         fi
+    fi
+    if [[ "$conf_bad" == true ]]; then
+        evidence="- faillock.conf deny: 확인 불가 (조회 실패)"
+    elif [[ -f "$conf" ]]; then
+        evidence="- faillock.conf deny: ${conf_deny:-설정 없음}"
+    else
+        evidence="- faillock.conf: 파일 없음"
     fi
     # password-auth(원격 인증)에도 같은 잠금이 적용돼야 한다.
     for target in "$pam_file" /etc/pam.d/password-auth; do
@@ -56,17 +63,21 @@ diagnose() {
         [[ "$target" == "$pam_file" || -e "$target" || -L "$target" ]] || continue
         if [[ ! -r "$target" ]]; then
             unsure=true
-            evidence+="[$name] 조회 불가 "
+            evidence+=$'\n'"- $name: 확인 불가 (파일 없음 또는 읽기 권한 없음)"
             continue
         fi
-        module_lines=$(command_ran "sed s/#.*// $target"; sed 's/#.*//' "$target" 2>/dev/null | grep -E "pam_(faillock|tally2|tally)[.]so") || module_lines=""
+        module_lines=$(command_exec sed 's/#.*//' "$target" 2>/dev/null | grep -E "pam_(faillock|tally2|tally)[.]so") || module_lines=""
         value=$(printf '%s\n' "$module_lines" | grep -E "(^|[[:space:]])deny=" | sed 's/.*deny=\([^[:space:]]*\).*/\1/' | head -n 1) || value=""
         # PAM 인자가 없는 pam_faillock은 faillock.conf 값을 쓴다.
         if [[ -z "$value" && "$module_lines" == *pam_faillock.so* ]]; then
             [[ "$conf_bad" == false ]] || unsure=true
             value="$conf_deny"
         fi
-        evidence+="[$name] deny=${value} "
+        evidence+=$'\n'"- $name deny: ${value:-확인 불가 (설정 미식별 또는 조회 실패)}"
+        local setting
+        while IFS= read -r setting; do
+            [[ -z "$setting" ]] || evidence+=$'\n'"- $name 잠금 설정: $setting"
+        done <<< "$module_lines"
         # 실패를 세고 잠그는 것은 auth 행이다(pam_faillock은 authfail이 기록).
         if ! grep -Eq '^[[:space:]]*-?auth[[:space:]].*(pam_faillock[.]so.*[[:space:]]authfail([[:space:]]|$)|pam_tally2?[.]so)' <<< "$module_lines"; then
             weak=true
@@ -89,12 +100,11 @@ diagnose() {
         diagnosis_result="MANUAL"
         inspection_summary="system-auth·password-auth 또는 faillock.conf의 적용 임계값을 확인할 수 없습니다."
     fi
-    command_result="${evidence% }"
-    command_executed="grep -E 'pam_faillock|pam_tally2' /etc/pam.d/system-auth /etc/pam.d/password-auth; awk deny $conf"
+    command_result="$evidence"
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     

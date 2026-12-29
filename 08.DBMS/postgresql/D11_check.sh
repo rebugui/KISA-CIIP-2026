@@ -107,7 +107,7 @@ diagnose() {
     local query="$(pg_item_query)"
     read -r checked findings incomplete < <(scan_postgresql_catalogs "$query" \
         '^CIIP:D11:2:(0|[1-9][0-9]{0,9}):(0|[1-9][0-9]{0,9}):END$' 'CIIP:D11:2:0:0:END')
-    evidence="확인한 데이터베이스 ${checked}개 / 비관리자 접근 확인 ${findings}개 / 추가 확인 ${incomplete}개"
+    evidence="- 확인한 데이터베이스: ${checked}개"$'\n'"- 비관리자 접근 확인: ${findings}개"$'\n'"- 추가 확인: ${incomplete}개"
     if (( findings )); then
         result="VULNERABLE" status="취약"
         summary="보호된 인증 카탈로그 또는 추가된 카탈로그 권한에 비관리자 접근이 확인되었습니다."
@@ -118,7 +118,7 @@ diagnose() {
         summary="일부 데이터베이스의 카탈로그 권한을 확인할 수 없거나 슈퍼유저 역할의 구성원이 있습니다. 해당 계정이 DBA인지 확인하세요."
     fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only PostgreSQL effective catalog privileges and initial ACLs" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

@@ -24,6 +24,7 @@ $CATEGORY = "4.로그관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -37,9 +38,8 @@ Write-Host ""
 # 1. Run diagnostic
 try {
     # Get audit policy using auditpol command
-    $auditOutput = auditpol /get /category:* /r 2>&1
+    $auditOutput = Invoke-CiipCommand { auditpol /get /category:* /r 2>&1 } -Native
     $exitCode = $LASTEXITCODE
-    $out = $auditOutput | Out-String
 
     # Validate CSV records while allowing additional columns and OS-specific GUIDs.
     $auditPolicy = @()
@@ -82,14 +82,14 @@ try {
     $unmet = @()
     $review = @()
     $matched = 0
-    $out += "`n주요 감사 정책 상태:`n"
+    $out = "- 감사 정책 조회 종료코드: $exitCode`n"
     foreach ($item in $criteria) {
         $pattern = "^\{?0CCE92($($item.Ids))-69AE-11D9-BED3-505054503030\}?$"
         $rows = @($auditPolicy | Where-Object { $_.Guid -match $pattern })
         $matched += $rows.Count
         $required = if ($item.Success) { '성공 및 실패' } else { '실패' }
         foreach ($row in $rows) {
-            $out += "  - [$($item.Name), 권고: $required] $($row.Subcategory): $($row.Setting)`n"
+            $out += "- $($item.Name) / $($row.Subcategory): $(if ($row.Setting) { $row.Setting } else { '확인 불가' }) (권고 $required)`n"
         }
         $unknownRows = @($rows | Where-Object {
             $_.Setting -notmatch '성공|실패|Success|Failure' -and
@@ -109,7 +109,7 @@ try {
         elseif ($partial) { $review += $item.Name }
     }
 
-    $out += [Environment]::NewLine + "CSV 파손·오류 의심 행=$malformedRows; OS별 전체 하위 범주 목록 대조는 미수행." + [Environment]::NewLine
+    $out += "- 대조한 하위 범주: $($matched)개`n- CSV 형식 오류 의심 행: $($malformedRows)개`n- 운영체제 전체 하위 범주 목록 대조: 미수행"
     if ($exitCode -or -not $matched) {
         $finalResult = "MANUAL"
         $summary = "진단 실패: 수동으로 감사 정책 확인 필요"
@@ -135,7 +135,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $out = $_.Exception.Message
+    $out = '- 감사 정책: 확인 불가'
 }
 
 # Define guideline variables
@@ -152,7 +152,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $out `
-    -CommandExecuted 'auditpol /get /category:* /r' `
+    -CommandExecuted '실행 없음: 감사 정책 조회 전 중단' `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `

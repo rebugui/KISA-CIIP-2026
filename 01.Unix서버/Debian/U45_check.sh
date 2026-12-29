@@ -43,11 +43,13 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="메일 서버의 실제 실행 버전을 벤더 권고 및 기관 승인 버전과 대조하세요."
-    local command_result="" command_executed="dpkg-query 패키지 버전 및 /proc의 Exim SMTP 데몬 실행 파일 확인"
+    local package_errors=0
+    local command_result="- 메일 서버 패키지: 확인 불가 (dpkg-query 없음)"
+    command_none "dpkg-query 명령이 없어 패키지를 조회하지 못함"
     local package package_status version inventory="" installed=0 missing=0 exim_installed=false
     local approved="${CIIP_DEBIAN_APPROVED_MTA_VERSIONS:-}" approval_available=false
     if [[ -n "$approved" && -f "$approved" && -r "$approved" ]] &&
-       command_ran "awk (승인 버전 목록) $approved" && awk '
+       command_exec awk '
            /^$/ { next }
            /^(postfix|exim4-daemon-light|exim4-daemon-heavy|sendmail-bin)=[0-9A-Za-z.+:~_-]+$/ { valid++; next }
            { invalid++ }
@@ -58,29 +60,40 @@ diagnose() {
 
     if command -v dpkg-query >/dev/null 2>&1; then
         for package in postfix exim4-daemon-light exim4-daemon-heavy sendmail-bin; do
-            if ! package_status="$(command_ran "dpkg-query -W -f=\${Status}|\${Version} $package"; dpkg-query -W -f='${Status}|${Version}' "$package" 2>/dev/null)"; then
+            package_status="$(command_exec dpkg-query -W -f='${Status}|${Version}' "$package" 2>/dev/null)" || {
+                if (( $? > 1 )); then package_errors=$((package_errors + 1)); fi
                 continue
-            fi
+            }
             [[ "${package_status%%|*}" == "install ok installed" ]] || continue
             version="${package_status#*|}"
             [[ "$version" =~ ^[0-9A-Za-z.+:~_-]+$ ]] || continue
             installed=$((installed + 1))
             case "$package" in exim4-daemon-*) exim_installed=true ;; esac
-            inventory+="${package}=${version}"$'\n'
-            if [[ "$approval_available" == true ]] && ! grep -Fxq -- "$package=$version" "$approved"; then
+            inventory+="- 설치 패키지: ${package} ${version}"$'\n'
+            if [[ "$approval_available" == true ]] && ! command_exec grep -Fxq -- "$package=$version" "$approved"; then
                 missing=$((missing + 1))
             fi
         done
-        command_result="확인한 메일 서버 패키지 ${installed}개, 승인 목록 사용 ${approval_available}, 불일치 ${missing}개"$'\n'"${inventory%$'\n'}"
+        if (( package_errors )); then
+            command_result="- 설치된 메일 서버 패키지: 확인 불가 (dpkg-query 실패 ${package_errors}건)"$'\n'"${inventory}"
+        else
+            command_result="- 설치된 메일 서버 패키지: ${installed}개"$'\n'"${inventory}"
+        fi
+        if [[ "$approval_available" == true ]]; then
+            command_result+="- 승인 버전 목록: 사용 (${approved}), 불일치 ${missing}개"
+        else
+            command_result+="- 승인 버전 목록: 사용하지 않음 (지정하지 않았거나 읽을 수 없음)"
+        fi
         local proc_dir process_name argument exim_running=0 exim_verified=0 is_daemon
         if [[ "$exim_installed" == true ]]; then
-            command_ran "/proc/[0-9]* 읽기"
+            command_processes
             for proc_dir in /proc/[0-9]*; do
                 if ! { read -r process_name <"$proc_dir/comm"; } 2>/dev/null ||
                    [[ "$process_name" != exim4 ]]; then
                     continue
                 fi
                 is_daemon=false
+                command_read -0 "$proc_dir/cmdline"
                 while IFS= read -r -d '' argument; do
                     case "$argument" in -bd|-bdf) is_daemon=true; break ;; esac
                 done 2>/dev/null <"$proc_dir/cmdline"
@@ -90,7 +103,7 @@ diagnose() {
                     exim_verified=$((exim_verified + 1))
                 fi
             done
-            command_result+=$'\n'"실행 중 Exim SMTP 데몬 ${exim_running}개, 설치 실행 파일과 일치 ${exim_verified}개"
+            command_result+=$'\n'"- 실행 중인 Exim SMTP 데몬: ${exim_running}개 (/usr/sbin/exim4와 일치 ${exim_verified}개)"
         fi
         if (( missing > 0 )); then
             diagnosis_result="MANUAL"
@@ -108,7 +121,7 @@ diagnose() {
 
     if [[ "$diagnosis_result" == GOOD ]]; then
         local other_mta="" mta_file mta_name
-        command_ran "/proc/[0-9]*/comm 읽기"
+        command_processes
         for mta_file in /proc/[0-9]*/comm; do
             { read -r mta_name <"$mta_file"; } 2>/dev/null || continue
             case "$mta_name" in master|sendmail|smtpd|opensmtpd) other_mta="$mta_name"; break ;; esac
@@ -117,7 +130,7 @@ diagnose() {
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="Exim 외의 메일 서버로 보이는 프로세스(${other_mta})가 실행 중입니다. 종류와 버전을 확인하세요."
-            command_result+=$'\n'"다른 메일 프로세스: ${other_mta}"
+            command_result+=$'\n'"- 다른 메일 프로세스: ${other_mta}"
         fi
     fi
 
@@ -128,7 +141,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

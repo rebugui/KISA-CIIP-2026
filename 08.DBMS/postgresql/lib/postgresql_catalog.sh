@@ -14,13 +14,15 @@ dbms_fields() {
     if [[ -n "${2:-}" ]]; then
         if [[ -f "$2/auto-$1" ]]; then
             evidence=$(sed -n 's/^  "command_result": "\(.*\)",$/\1/p' "$2/auto-$1")
+            # The prompt decision must never match text printed by a client.
+            evidence=${evidence%%'\n\n[원본 출력]\n'*}
         fi
         case "$evidence" in
-            "기본 관리자 계정 "*|"로그인 가능 계정 "*|"비밀번호가 설정된 "*|"비밀번호 검증자 "*|\
-            "auth_delay "*|"활성 auth_delay "*|"로컬 소켓 "*|"비루프백 주소"*|\
-            "PostgreSQL 서버 빌드 "*|"PostgreSQL 서버가 Windows"*|"설정 파일 "*|\
-            "전체 계정 "*|"승인 대조용 역할 목록 조회 완료"*|"log_statement="*|[0-9]*.[0-9]*) return 0 ;;
-            *"추가 확인 0개") return 0 ;;
+            "- 기본 관리자 계정: 로그인 비활성화"*|"- 로그인 가능 계정의 비밀번호 인증 정보: "*|"- 비밀번호가 설정된 로그인 역할: "*|"비밀번호 검증자 "*|\
+            "- auth_delay: "*|"- 수신 주소: "*|\
+            "- PostgreSQL 서버 빌드 플랫폼: "*|"- 설정 파일: "*|\
+            "- 전체 계정: "*|"- 승인 대조용 역할 목록: 조회 완료"*|"- log_statement: "*|"- PostgreSQL 서버 버전: "[0-9]*.[0-9]*) return 0 ;;
+            *"- 추가 확인: 0개") return 0 ;;
         esac
     fi
     printf 'CATALOG_%s\n' "${1//-/}"
@@ -108,8 +110,8 @@ pg_export_item() {
 
 pg_submission_var() { printf 'CIIP_POSTGRESQL_CATALOG_%s' "${1//-/}"; }
 pg_has_submission() {
-    local variable
-    variable=$(pg_submission_var "${ITEM_ID:-}") || return 1
+    local id="${ITEM_ID:-}" variable
+    variable="CIIP_POSTGRESQL_CATALOG_${id//-/}"
     [[ -n "${!variable:-}" ]]
 }
 
@@ -184,22 +186,33 @@ pg_catalog_read() {
     local database="$1" variable query
     shift
     if ! pg_has_submission; then
-        ! type command_ran >/dev/null 2>&1 || command_ran "psql $*"
-        command psql "$@"; return
+        if ! command -v psql >/dev/null 2>&1; then
+            command_none "psql 명령 없음"
+            command psql "$@"; return
+        fi
+        local -a settings=()
+        if [[ -n "${PGDATABASE:-}" && "$PGDATABASE" == "$database" ]]; then
+            settings+=("PGDATABASE=$database")
+        fi
+        if [[ -n "${PGCONNECT_TIMEOUT:-}" ]]; then settings+=("PGCONNECT_TIMEOUT=$PGCONNECT_TIMEOUT"); fi
+        dbms_client_exec PGPASSWORD "" ${settings[@]+"${settings[@]}"} command psql "$@"
+        return
     fi
     variable=$(pg_submission_var "$ITEM_ID")
-    ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $variable (DB $database)"
+    dbms_submission "${!variable}"
     query="${!#}"
     pg_validate_frames "$ITEM_ID" "${!variable}" "$database" "$(pg_query_key "$query")" read
 }
 
 pg_save_catalog_result() {
     if pg_has_submission; then
-        local -a record=("$@")
-        [[ -z "${CIIP_COMMAND_LOG:-}" || ! -f "${CIIP_COMMAND_LOG:-}" ]] || record[6]=$(command_report 'DB 조회 명령을 실행하지 않음')
-        record[6]+=" (별도 DBA 세션의 PostgreSQL 제출본 대조)"
-        catalog_save_result "${record[@]}"
-    else
-        catalog_save_result "$@"
+        command_none "별도 DBA 세션에서 제출한 PostgreSQL 조회 결과 대조"
+    elif [[ "$6" != "- psql: 명령 없음" && -s "${CIIP_COMMAND_LOG:-}.reason" ]] &&
+        ! command -v psql >/dev/null 2>&1; then
+        set -- "${@:1:5}" "$6${6:+$'\n'}- psql: 명령 없음" "${@:7}"
     fi
+    if [[ -n "${pg_missing_ready:-}" ]]; then
+        set -- "${@:1:5}" "$6${6:+$'\n'}- pg_isready: 명령 없음" "${@:7}"
+    fi
+    catalog_save_result "${@:1:6}" "" "${@:8}"
 }

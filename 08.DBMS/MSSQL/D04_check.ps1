@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-04'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -47,7 +48,7 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "대상 SQL Server 엔진과 관리자 권한 승인 목록을 확인하세요."
 $command_result = ""
-$commandExecuted = "read-only SQL Server administrator grant inventory"
+$commandExecuted = ''
 
 $inventoryQuery = @"
 IF IS_SRVROLEMEMBER('sysadmin') = 1 BEGIN
@@ -80,7 +81,7 @@ try {
     if (!$env:CIIP_MSSQL_APPROVED_ADMIN_GRANTS) {
         $rows = @(Get-CiipMssqlRows $ITEM_ID master $inventoryQuery)
         $complete = @($rows | Where-Object { "$($_.TotalGrants)" -cne "$($rows.Count)" -or !$_.AccountName -or !$_.GrantKind }).Count -eq 0
-        if ($complete -and $rows.Count) { $command_result = "확인한 관리자 권한 $($rows.Count)건. 기관 승인 목록 필요" }
+        if ($complete -and $rows.Count) { $command_result = "- 관리자 권한: $($rows.Count)건`n- 승인 목록: 확인 불가" }
     }
     $policy = Get-CiipMssqlPolicy $ITEM_ID 'APPROVED_ADMIN_GRANTS'
     if ($null -ne $policy) {
@@ -115,7 +116,7 @@ try {
         if ($grants.Count -eq 0) {
             throw "SQL Server administrator grant inventory is incomplete."
         }
-        $command_result = "관리자 권한 $($grants.Count)건, 미승인 권한 ${unapproved}건"
+        $command_result = "- 관리자 권한: $($grants.Count)건`n- 미승인 권한: ${unapproved}건"
         if ($unapproved -gt 0) {
             $diagnosis_result = "VULNERABLE"
             $status = "취약"

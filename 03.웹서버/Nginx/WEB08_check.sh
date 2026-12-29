@@ -51,15 +51,28 @@ diagnose() {
         fi
     done
 
-    evidence="담당자 입력: 업로드 제한·비활성 ${limited}건, 미제한 ${unlimited}건, 기타 ${unknown}건, 다운로드 ${download}."
+    evidence="- 담당자 입력 업로드 제한·비활성: ${limited}건
+- 담당자 입력 업로드 미제한: ${unlimited}건
+- 담당자 입력 기타 값: ${unknown}건"
+    case "$download" in
+        LIMITED) evidence+=$'\n- 다운로드에 대한 담당자 입력: 제한' ;;
+        DISABLED) evidence+=$'\n- 다운로드에 대한 담당자 입력: 비활성' ;;
+        UNLIMITED) evidence+=$'\n- 다운로드에 대한 담당자 입력: 미제한' ;;
+        *) evidence+=$'\n- 다운로드에 대한 담당자 입력: 확인 불가' ;;
+    esac
     if counts="$(scan_nginx_config client_max_body_size)"; then
         read -r configured_limit configured_unlimited <<< "$counts"
-        evidence+=" nginx -T의 client_max_body_size 제한 선언 ${configured_limit}건, 설정상 미제한 ${configured_unlimited}건."
+        evidence+=$'\n'"- client_max_body_size 제한 선언: ${configured_limit}건
+- 설정상 미제한: ${configured_unlimited}건"
+    elif ! command -v nginx >/dev/null; then
+        evidence+=$'\n- nginx: 명령 없음'
+    else
+        evidence+=$'\n- client_max_body_size: 확인 불가 (설정 조회 실패)'
     fi
     summary="각 업로드 경로에 실제 적용된 client_max_body_size와 다운로드 경로의 용량 제한 설정·전송 기록을 확인하세요."
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report 'Nginx 설정 조회 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

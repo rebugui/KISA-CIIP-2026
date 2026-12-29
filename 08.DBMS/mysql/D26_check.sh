@@ -48,7 +48,9 @@ diagnose() {
         audit="${BASH_REMATCH[3]}"
         destination="${BASH_REMATCH[4]}"
         sql_log_off="${BASH_REMATCH[5]}"
-        evidence="일반 로그 ${general}, 느린 쿼리 로그 ${slow}, 감사 플러그인 활성 ${audit}, 로그 출력 대상 ${destination}, 전역 sql_log_off ${sql_log_off}"
+        evidence="- 일반 로그: ${general}"$'\n'"- 느린 쿼리 로그: ${slow}"
+        evidence+=$'\n'"- 감사 플러그인 활성: ${audit}"$'\n'"- 로그 출력 대상: ${destination}"
+        evidence+=$'\n'"- 전역 sql_log_off: ${sql_log_off}"
         if [[ "$policy" == GAP ]]; then
             result="VULNERABLE"
             status="취약"
@@ -65,14 +67,14 @@ diagnose() {
     fi
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         if ! command -v mysql >/dev/null 2>&1; then
-            evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 서버 설정을 조회하지 못했습니다."
+            evidence="- mysql: 명령 없음"$'\n'"- 로그 및 감사 플러그인: 확인 불가"
         else
-            evidence="일반·느린 쿼리 로그 및 감사 플러그인 판정에 필요한 조회 결과를 확보하지 못했습니다."
+            evidence="- 로그 및 감사 플러그인: 확인 불가 (유효한 조회 결과 없음)"
         fi
     fi
 
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only MySQL log settings and audit plugin inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

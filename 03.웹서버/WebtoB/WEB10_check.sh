@@ -22,8 +22,22 @@ inspect_evidence() (
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     if [[ -n "$policy" ]] && { ! web_snapshot "$policy" "$tmp/policy" ||
         ! LC_ALL=C awk '{ sub(/\r$/,""); print }' "$tmp/policy" > "$tmp/policy.lf" || ! mv -f "$tmp/policy.lf" "$tmp/policy" ||
-        ! awk -F '[|]' 'NF!=3 || !length($1) || !length($2) || !length($3) || ($1 $2 $3) ~ /[[:cntrl:]]/ { exit 1 }' "$tmp/policy"; }; then
+        ! command_exec awk -F '[|]' 'NF!=3 || !length($1) || !length($2) || !length($3) || ($1 $2 $3) ~ /[[:cntrl:]]/ { exit 1 }' "$tmp/policy"; }; then
         echo 'MANUAL 0 0 0 1'; return
+    fi
+    if [[ -n "$policy" ]]; then
+        if command_exec awk '/[@?]/ {exit 1}' "$tmp/policy"; then
+            command_read "$tmp/policy"
+        else
+            command_exec awk -F '[|]' '
+                function safe(value,    query,user) {
+                    query=sub(/\?.*/, "", value)
+                    user=sub(/^.*@/, "", value)
+                    return value (user ? " (사용자 정보 있음)" : "") (query ? " (쿼리 있음)" : "")
+                }
+                { print safe($1) "|" safe($2) "|" safe($3) }
+            ' "$tmp/policy" >/dev/null || :
+        fi
     fi
     for file in "$@"; do
         if ! records=$(webtob_route_facts routes "$file" "$tmp"); then partial=$((partial+1)); continue; fi
@@ -53,20 +67,22 @@ GUIDELINE_REMEDIATION="불필요한 Proxy 설정 존재 여부 점검 및 제한
 result="MANUAL"
 status="수동진단"
 summary="운영 프록시 경로와 승인 목록을 확인하세요."
-evidence=""
+evidence="- 프록시 경로: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(inspect_evidence WebtoB "${CIIP_WEBTOB_APPROVED_PROXY_ROUTES:-}" "$@" 2>/dev/null)"; then
     read -r result checked observed excess incomplete <<< "$scan"
-    evidence="설정 ${checked}개, 프록시 경로 또는 후보 ${observed}건, 미승인 경로 ${excess}건, 확인 불가 ${incomplete}개"
+    printf -v evidence -- '- 설정: %s개\n- 프록시 경로 또는 후보: %s건\n- 미승인 경로: %s건\n- 확인 불가: %s개' \
+        "$checked" "$observed" "$excess" "$incomplete"
     case "$result" in
         GOOD) status="양호"; summary="확인한 범위의 프록시 설정이 운영 승인 기준을 충족합니다." ;;
         VULNERABLE) status="취약"; summary="승인되지 않은 프록시 경로가 확인되었습니다." ;;
     esac
 fi
 if [[ "$result" == MANUAL && $# -gt 0 ]]; then
-    evidence+=" 읽을 수 있는 입력 파일 $(web_readable_input_count "$@")개."
+    evidence+=$'\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     summary+=" 적용된 설정 사본과 점검 범위를 대조하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

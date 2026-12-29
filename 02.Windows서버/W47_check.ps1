@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/user-item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -35,13 +36,14 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check screen saver settings
 $commandExecuted = '실행 없음: 설정 조회 전 중단'
-$queried = @()
+$pendingQuery = $null
 try {
     $effective = @{}
     foreach ($path in 'HKCU:\Control Panel\Desktop','HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop') {
         try {
-            $queried += "Get-ItemProperty -LiteralPath '$path' (SCRNSAVE.EXE, ScreenSaveActive, ScreenSaveTimeOut, ScreenSaverIsSecure)"; $commandExecuted = $queried -join '; '
-            $settings = Get-ItemProperty -LiteralPath $path -ErrorAction Stop
+            $settings = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $path -ErrorAction Stop } `
+                -Display "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop" `
+                -Fields 'SCRNSAVE.EXE',ScreenSaveActive,ScreenSaveTimeOut,ScreenSaverIsSecure
         } catch [System.Management.Automation.ItemNotFoundException] {
             continue
         }
@@ -52,7 +54,12 @@ try {
     }
     $timeout = 0
     $validTimeout = [int]::TryParse([string]$effective['ScreenSaveTimeOut'], [ref]$timeout)
-    $commandOutput = "SCRNSAVE.EXE: $($effective['SCRNSAVE.EXE']) / Active: $($effective.ScreenSaveActive) / Timeout: $($effective.ScreenSaveTimeOut) / Secure: $($effective.ScreenSaverIsSecure)"
+    $commandOutput = @(
+        foreach ($setting in 'SCRNSAVE.EXE','ScreenSaveActive','ScreenSaveTimeOut','ScreenSaverIsSecure') {
+            $displayValue = if ($null -eq $effective[$setting]) { '확인 불가' } else { Format-CiipValue $effective[$setting] }
+            "- $($setting): $displayValue"
+        }
+    ) -join "`n"
     if (![string]::IsNullOrWhiteSpace($effective['SCRNSAVE.EXE']) -and
         $effective.ScreenSaveActive -eq '1' -and $effective.ScreenSaverIsSecure -eq '1' -and
         $validTimeout -and $timeout -gt 0 -and $timeout -le 600) {
@@ -61,21 +68,26 @@ try {
         $summary = '현재 사용자의 화면보호기가 활성이고 대기시간은 10분 이하이며 해제 암호를 사용합니다.'
         # 다른 사용자 프로필은 존재만 확인하고 설정은 읽지 않는다.
         try {
-            $currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-            $commandExecuted += '; Get-ChildItem -LiteralPath ''HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'''
-            $others = @(Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction Stop |
+            $currentSid = Invoke-CiipCommand { [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value }
+            $pendingQuery = "Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction Stop"
+            $profiles = @(Get-ChildItem -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList' -ErrorAction Stop)
+            $profileSids = @($profiles | ForEach-Object { [pscustomobject]@{ SID = $_.PSChildName } })
+            Add-CiipCommandResult -Display $pendingQuery -Value $profileSids -Fields SID
+            $pendingQuery = $null
+            $others = @($profiles |
                 Where-Object { $_.PSChildName -match '^S-1-(5-21|12-1)-[0-9-]+$' -and $_.PSChildName -ne $currentSid })
             if ($others.Count) {
                 $finalResult = 'MANUAL'
                 $status = '수동진단'
                 $summary = '현재 사용자는 기준을 충족하지만 점검하지 않은 다른 사용자 프로필이 있습니다.'
-                $commandOutput += " / 점검하지 않은 사용자 프로필: $($others.Count)개"
+                $commandOutput += "`n- 점검하지 않은 사용자 프로필: $($others.Count)개"
             }
         } catch {
             $finalResult = 'MANUAL'
             $status = '수동진단'
             $summary = '다른 사용자 프로필의 존재 여부를 확인할 수 없습니다.'
-            $commandOutput += " / 프로필 목록 조회 실패: $_"
+            if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
+            $commandOutput += "`n- 프로필 목록: 확인 불가"
         }
     } else {
         $finalResult = 'VULNERABLE'
@@ -94,7 +106,7 @@ try {
     $finalResult = 'MANUAL'
     $status = '수동진단'
     $summary = '현재 사용자 설정 또는 정책을 조회할 수 없습니다.'
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 현재 사용자 화면 보호기 설정: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

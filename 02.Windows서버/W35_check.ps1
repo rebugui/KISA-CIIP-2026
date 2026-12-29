@@ -24,6 +24,7 @@ $CATEGORY = "2.서비스관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -35,7 +36,6 @@ if (-not (Test-RunallMode)) {
 Write-Host ""
 
 $commandExecuted = '실행 없음: ODBC 조회 전 중단'
-$queried = @()
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '시스템 DSN의 실제 사용 여부를 확인하십시오.'
@@ -44,12 +44,15 @@ try {
     if ([Environment]::Is64BitOperatingSystem) { $platforms += '64-bit' }
     $count = 0
     $details = foreach ($platform in $platforms) {
-        $queried += "Get-OdbcDsn -DsnType System -Platform '$platform'"; $commandExecuted = $queried -join '; '
-        $sources = @(Get-OdbcDsn -DsnType System -Platform $platform -ErrorAction Stop)
-        $queried += "Get-OdbcDriver -Platform '$platform'"; $commandExecuted = $queried -join '; '
-        $drivers = @(Get-OdbcDriver -Platform $platform -ErrorAction Stop)
+        $platformArg = ConvertTo-CiipArgument $platform
+        $sources = @(Invoke-CiipCommand { Get-OdbcDsn -DsnType System -Platform $platform -ErrorAction Stop } `
+            -Display "Get-OdbcDsn -DsnType System -Platform $platformArg -ErrorAction Stop" -Fields Name,Platform,DriverName,DsnType)
+        $drivers = @(Invoke-CiipCommand { Get-OdbcDriver -Platform $platform -ErrorAction Stop } `
+            -Display "Get-OdbcDriver -Platform $platformArg -ErrorAction Stop" -Fields Name,Platform)
         $count += $sources.Count
-        "$platform 시스템 DSN $($sources.Count)개: $($sources.Name -join ', ') / 등록 드라이버 $($drivers.Count)개"
+        "- $platform 시스템 DSN: $($sources.Count)개"
+        if ($sources.Count) { "- $platform DSN 이름: $(if ($sources.Name) { $sources.Name -join ', ' } else { '확인 불가' })" }
+        "- $platform 등록 드라이버: $($drivers.Count)개"
     }
     $commandOutput = $details -join [Environment]::NewLine
     if ($count -eq 0) {
@@ -59,11 +62,11 @@ try {
     }
 
 } catch {
-    $commandOutput = "ODBC 시스템 목록 조회 실패: $_"
+    $commandOutput = '- ODBC 시스템 목록: 확인 불가'
 }
 
 if ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -in 'ALL_IN_USE','UNUSED_FOUND') {
-    $commandOutput += "`n담당자 진술(CIIP_WINDOWS_SYSTEM_DSN_REVIEW): $env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW (DSN별 업무 사용 증적 대조 필요)"
+    $commandOutput += "`n- 시스템 DSN 사용 여부(담당자 진술): $(if ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -eq 'ALL_IN_USE') { '모두 사용' } else { '미사용 항목 있음' })"
 }
 
 # Define guideline variables

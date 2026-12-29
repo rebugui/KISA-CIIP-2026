@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -29,19 +30,20 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "IIS 버전과 Windows 빌드를 공급사 보안 업데이트 및 기관의 정기 패치 적용 기록과 대조하세요."
-$commandExecuted = '실행 없음: 레지스트리 조회 전 중단'
+$iis = $null
+$os = $null
 try {
-    $commandExecuted = 'Get-ItemProperty -LiteralPath ''HKLM:\SOFTWARE\Microsoft\InetStp'' (MajorVersion, MinorVersion)'
-    $iis = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\InetStp' -ErrorAction Stop
-    $commandExecuted += '; Get-ItemProperty -LiteralPath ''HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'' (CurrentBuildNumber, UBR)'
-    $os = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+    $iis = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\InetStp' -ErrorAction Stop } -Fields MajorVersion,MinorVersion
+    $os = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop } -Fields CurrentBuildNumber,UBR
     if ($null -eq $iis.MajorVersion -or $null -eq $iis.MinorVersion -or
         -not $os.CurrentBuildNumber -or $null -eq $os.UBR) {
         throw '버전 또는 빌드 정보가 불완전합니다.'
     }
-    $commandOutput = "IIS $($iis.MajorVersion).$($iis.MinorVersion), Windows build $($os.CurrentBuildNumber).$($os.UBR)"
+    $commandOutput = "- IIS 버전: $($iis.MajorVersion).$($iis.MinorVersion)`n- Windows 빌드: $($os.CurrentBuildNumber).$($os.UBR)"
 } catch {
-    $commandOutput = "설치 버전 조회 실패: $_"
+    $version = if ($null -ne $iis.MajorVersion -and $null -ne $iis.MinorVersion) { "$($iis.MajorVersion).$($iis.MinorVersion)" } else { '확인 불가' }
+    $build = if ($os.CurrentBuildNumber -and $null -ne $os.UBR) { "$($os.CurrentBuildNumber).$($os.UBR)" } else { '확인 불가' }
+    $commandOutput = "- IIS 버전: $version`n- Windows 빌드: $build"
 }
 
 # 2. lib를 통한 결과 저장
@@ -57,7 +59,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $commandOutput `
-    -CommandExecuted $commandExecuted `
+    -CommandExecuted '' `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `

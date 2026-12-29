@@ -10,6 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/web_account_admin.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 
@@ -17,10 +18,9 @@ web_instance_scope || exit 1
 
 collect_web_processes() {
     local entry
-    command_ran "awk (PID, PPID, UID, Name) /proc/*/status"
     for entry in /proc/[0-9]*/status; do
         [[ -r "$entry" ]] || continue
-        awk -v names=" $* " '
+        command_value awk -v names=" $* " '
             /^Name:/ {
                 name=$2
                 if (!index(names, " " name " ")) exit
@@ -37,7 +37,7 @@ collect_web_processes() {
 
 
 diagnose_vendor_web_worker_account() {
-    local product="$1" approved_uid="$2" processes counts observed root_workers other
+    local product="$1" approved_uid="$2" counts observed root_workers other
     local -a columns=(-o args=)
     local result="MANUAL" status="수동진단" evidence=""
     local summary="서비스가 구동 중인 호스트에서 실행 계정과 승인된 전용 UID를 확인하세요."
@@ -45,9 +45,8 @@ diagnose_vendor_web_worker_account() {
     if [[ "$product" == WebtoB ]]; then
         columns=(-o stat= -o comm=)
     fi
-    command_ran "ps -e -ww -o uid= ${columns[*]}"
-    if processes="$(LC_ALL=C ps -e -ww -o uid= "${columns[@]}" 2>/dev/null)"; then
-        counts="$(awk -v product="$product" -v approved="$approved_uid" '
+    local -a web_source=(ps -e -ww -o uid= "${columns[@]}")
+    if counts="$(ciip_web_filter awk -v product="$product" -v approved="$approved_uid" '
             {
                 executable=$2
                 sub(/^.*\//, "", executable)
@@ -87,9 +86,10 @@ diagnose_vendor_web_worker_account() {
                     other++
             }
             END { print observed+0, root_workers+0, other+0 }
-        ' <<< "$processes")"
+        ' 2>/dev/null)"; then
         read -r observed root_workers other <<< "$counts"
-        evidence="요청 처리 프로세스 ${observed}개, 유효 UID 0 ${root_workers}개, 전용 UID 확인 필요 ${other}개"
+        printf -v evidence -- '- 요청 처리 프로세스: %s개\n- 유효 UID 0: %s개\n- 전용 UID 확인 필요: %s개' \
+            "$observed" "$root_workers" "$other"
         if (( root_workers )); then
             result="VULNERABLE"
             status="취약"
@@ -99,29 +99,31 @@ diagnose_vendor_web_worker_account() {
             status="양호"
             summary="확인한 ${product} 요청 처리 프로세스가 승인된 전용 UID로 실행 중입니다."
         fi
+    else
+        evidence="- 요청 처리 프로세스: 조회 불가"
     fi
 
     if [[ "$result" == GOOD ]]; then
         local admin=0
         web_account_admin_state "$approved_uid" || admin=$?
-        evidence+=" 점검 범위: 로컬 계정·그룹·sudo 설정. doas·polkit·capabilities 등 다른 권한 경로는 확인하지 않았습니다."
         case "$admin" in
-            0) evidence+=", sudo 규칙 해당 없음" ;;
+            0) evidence+=$'\n- sudo 규칙: 해당 없음' ;;
             1)
                 result="VULNERABLE" status="취약"
                 summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
-                evidence+=", sudo 전체 명령 허용"
+                evidence+=$'\n- sudo 규칙: 전체 명령 허용'
                 ;;
             *)
                 result="MANUAL" status="수동진단"
                 summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
-                evidence+=", 관리자 권한 확인 불완전"
+                evidence+=$'\n- 관리자 권한: 확인 불완전'
                 ;;
         esac
+        evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정. doas·polkit·capabilities 등 다른 권한 경로는 확인하지 않았습니다.'
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report '프로세스 조회 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

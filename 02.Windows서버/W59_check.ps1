@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -36,12 +37,12 @@ if (-not (Test-RunallMode)) {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '적용 중인 보안 정책에서 LAN Manager 인증 수준과 이 서버 역할에 적용되는 기본값을 대조하세요.'
-$commandExecuted = "Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name 'LmCompatibilityLevel'"
+$commandExecuted = '실행 없음: LAN Manager 인증 수준 조회 전 중단'
 try {
-    $policy = Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name 'LmCompatibilityLevel' -ErrorAction Stop
+    $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name 'LmCompatibilityLevel' -ErrorAction Stop }
     $level = $policy.LmCompatibilityLevel
     if ($level -is [int] -and $level -in 0,1,2,3,4,5) {
-        $commandOutput = "LmCompatibilityLevel: $level"
+        $commandOutput = "- LmCompatibilityLevel: $level"
         if ($level -ge 3) {
             $finalResult = 'GOOD'
             $status = '양호'
@@ -52,10 +53,10 @@ try {
             $summary = 'LM 또는 NTLMv1 응답을 사용할 수 있는 인증 수준입니다.'
         }
     } else {
-        $commandOutput = '0~5 범위의 DWORD 정책값을 확인할 수 없습니다.'
+        $commandOutput = '- LmCompatibilityLevel: 확인 불가 (DWORD 형식 또는 0~5 범위 오류)'
     }
 } catch {
-    $commandOutput = "LmCompatibilityLevel 조회 실패: $($_.Exception.GetType().Name)"
+    $commandOutput = '- LmCompatibilityLevel: 확인 불가 (조회 실패)'
 }
 
 # 2. lib를 통한 결과 저장

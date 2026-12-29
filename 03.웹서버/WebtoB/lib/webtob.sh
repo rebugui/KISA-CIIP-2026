@@ -49,7 +49,11 @@ webtob_file_facts() {
 }
 
 webtob_policy_query() {
-    LC_ALL=C awk -v mode="$2" -v query="$1" -v external_policy=1 \
+    local -a runner=(env LC_ALL=C)
+    if [[ "$1" == hosts || "$1" == logs ]] && declare -F command_exec >/dev/null; then
+        runner=(command_exec LC_ALL=C)
+    fi
+    "${runner[@]}" awk -v mode="$2" -v query="$1" -v external_policy=1 \
         -f "$SCRIPT_DIR/lib/webtob_structure.awk" -f "$SCRIPT_DIR/lib/webtob_fields.awk" \
         -f "$SCRIPT_DIR/lib/webtob_policy.awk" "$3"
 }
@@ -177,11 +181,19 @@ webtob_methods() (
 )
 
 # Existence checks only: what else is served that the reviewed evidence does not cover.
+webtob_collect() {
+    if declare -F command_exec >/dev/null; then
+        command_exec LC_ALL=C "$@"
+    else
+        LC_ALL=C "$@"
+    fi
+}
+
 webtob_running_present() {
-    local processes
-    ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -ww -o args="
-    processes="$(LC_ALL=C ps -e -ww -o args= 2>/dev/null)" || return 0
-    grep -Eq '^(([^[:blank:]]*/)?(wsm|htl|hth[0-9]*|webtob)([[:blank:]]|$)|WebtoB[[:blank:]]+Engine-[0-9]+)' <<< "$processes"
+    local processes pattern='^(([^[:blank:]]*/)?(wsm|htl|hth[0-9]*|webtob)([[:blank:]]|$)|WebtoB[[:blank:]]+Engine-[0-9]+)'
+    source "$SCRIPT_DIR/lib/web_service_state.sh" || return 0
+    processes="$(ciip_web_ps WebtoB presence "$pattern" 2>/dev/null)" || return 0
+    grep -Eq "$pattern" <<< "$processes"
 }
 
 # 0 when CIIP_WEBTOB_CONFIG has several virtual hosts, or they cannot be checked.
@@ -191,14 +203,13 @@ webtob_other_hosts() {
     [[ -z "${CIIP_WEB_INSTANCE:-}" ]] || return 1
     if [[ -z "$config" ]]; then webtob_running_present; return; fi
     local format
-    ! type command_ran >/dev/null 2>&1 || command_ran "awk (가상호스트 조회) $config"
     format="$(webtob_format "$config" "$config" 2>/dev/null)" || return 0
     if [[ "$format" != text ]]; then
         count="$(webtob_policy_query hosts "$format" "$config" 2>/dev/null)" && [[ "$count" =~ ^[0-9]+$ ]] || return 0
         (( count > 1 && count > supplied ))
         return
     fi
-    rows="$(LC_ALL=C awk -v keys=HOSTNAME -v section_filter=VHOST -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)" || return 0
+    rows="$(webtob_collect awk -v keys=HOSTNAME -v section_filter=VHOST -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)" || return 0
     count="$(awk -F '\t' '$3=="@" {n++} END {print n+0}' <<< "$rows")"
     (( count > 1 && count > supplied ))
 }
@@ -208,7 +219,6 @@ web_main_config_missing() {
     for path in "$@"; do
         other="$config"
         [[ -n "$other" ]] || other="${path%/*}/http.m"
-        ! type command_ran >/dev/null 2>&1 || command_ran "test -e $other"
         [[ -e "$other" ]] || continue
         found=0
         for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
@@ -217,24 +227,28 @@ web_main_config_missing() {
     return 1
 }
 
+webtob_log_directory() (
+    source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
+    ciip_web_directory "$1" logical 2>/dev/null
+)
+
 web_log_other_targets() {
     local config="${CIIP_WEBTOB_CONFIG:-}" rows value parent known
     if [[ -z "$config" ]]; then webtob_running_present; return; fi
     local format
-    ! type command_ran >/dev/null 2>&1 || command_ran "awk (로그 경로 조회) $config"
     format="$(webtob_format "$config" "$config" 2>/dev/null)" || return 0
     if [[ "$format" != text ]]; then
         ! webtob_policy_query logs "$format" "$config" >/dev/null 2>&1
         return
     fi
-    rows="$(LC_ALL=C awk -v keys=FILENAME -v section_filter=LOGGING -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)" || return 0
+    rows="$(webtob_collect awk -v keys=FILENAME -v section_filter=LOGGING -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)" || return 0
     while IFS= read -r value; do
         [[ -n "$value" ]] || continue
         [[ "$value" == /* ]] || return 0
-        value="$(cd -- "${value%/*}" 2>/dev/null && pwd -P)" || return 0
+        value="$(webtob_log_directory "${value%/*}")" || return 0
         known=0
         for parent in "$@"; do
-            parent="$(cd -- "$parent" 2>/dev/null && pwd -P)" || continue
+            parent="$(webtob_log_directory "$parent")" || continue
             [[ "$value" == "$parent" || "$value" == "$parent/"* ]] && known=1
         done
         (( known )) || return 0

@@ -34,15 +34,17 @@ scope=incomplete
 result="MANUAL"
 status="수동진단"
 summary="운영 web.xml 및 애플리케이션의 유효 매핑과 업무 필요성을 확인하세요."
-evidence=""
+evidence="- 서블릿 매핑 이름: 확인 불가"
 if scan="$(inspect_tomcat_web_descriptors mappings "$scope" "$@" 2>/dev/null)"; then
     read -r _ checked findings incomplete <<< "$scan"
-    evidence="서술자 ${checked}개, 서블릿 매핑 이름 ${findings}개, 확인 필요 ${incomplete}건"
+    evidence="- 확인한 배포 서술자: ${checked}개
+- 서블릿 매핑 이름: ${findings}개
+- 추가 확인: ${incomplete}건"
     case "${CIIP_TOMCAT_MAPPING_REVIEW:-}" in
-        APPROVED|UNAPPROVED) evidence+=" 담당자 입력: $CIIP_TOMCAT_MAPPING_REVIEW." ;;
+        APPROVED|UNAPPROVED) evidence+=$'\n'"- 담당자 입력: $CIIP_TOMCAT_MAPPING_REVIEW" ;;
     esac
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

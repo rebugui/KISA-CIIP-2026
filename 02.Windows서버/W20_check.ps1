@@ -17,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -33,18 +34,19 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check NetBIOS over TCP/IP settings
-$commandExecuted = "Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True'"
+$commandExecuted = '실행 없음: 어댑터 조회 전 중단'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'IP 사용 어댑터의 유효 NetBIOS 설정을 확인하십시오.'
 try {
-    $interfaces = @(Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' -ErrorAction Stop)
+    $interfaces = @(Invoke-CiipCommand { Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' -ErrorAction Stop })
     $enabled = $false
     $unknown = $false
-    $details = @("IP 사용 어댑터 수: $($interfaces.Count)")
+    $details = @("- IP 사용 어댑터 수: $($interfaces.Count)")
     foreach ($interface in $interfaces) {
         $option = $interface.TcpipNetbiosOptions
-        $details += "InterfaceIndex=$($interface.InterfaceIndex) TcpipNetbiosOptions=$option"
+        $optionText = if ($null -eq $option) { '확인 불가' } else { $option }
+        $details += "- 어댑터 $($interface.InterfaceIndex) TcpipNetbiosOptions: $optionText"
         if ($null -ne $option -and $option -eq 1) { $enabled = $true }
         elseif ($null -eq $option -or $option -ne 2) { $unknown = $true }
     }
@@ -59,7 +61,7 @@ try {
         $summary = '확인한 모든 IP 사용 어댑터에서 NetBIOS가 비활성화되어 있습니다.'
     }
 } catch {
-    $commandOutput = "어댑터 설정 조회 실패: $_"
+    $commandOutput = '- IP 사용 어댑터 설정: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

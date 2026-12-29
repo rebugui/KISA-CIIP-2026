@@ -28,8 +28,9 @@ GUIDELINE_CRITERIA_GOOD="xp_cmdshell이 비활성화되어 있거나, 활성화�
 GUIDELINE_CRITERIA_BAD="xp_cmdshell이 활성화되어 있고, 양호의 조건을 만족하지 않는 경우"
 GUIDELINE_REMEDIATION="xp_cmdshell 설정 값을 0 또는 False로 설정"
 
+command_none "Oracle에 적용되지 않는 Microsoft SQL Server 항목"
 oracle_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
-    "KISA 가이드의 점검 대상은 Microsoft SQL Server입니다." "" \
-    "2026 KISA DBMS applicability" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "KISA 가이드의 점검 대상은 Microsoft SQL Server입니다." "- 점검 제품: Oracle"$'\n'"- 가이드 적용 제품: Microsoft SQL Server" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

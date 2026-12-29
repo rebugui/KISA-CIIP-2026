@@ -42,7 +42,7 @@ inspect_environment_file() {
     local file="$1" expected_owner="$2" metadata owner mode
     [[ -e "$file" || -L "$file" ]] || return 0
     if [[ ! -f "$file" ]] ||
-        ! metadata="$(command_ran "stat -Lc %u:%a $file"; stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
+        ! metadata="$(command_exec stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
         [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
         unknown=$((unknown + 1))
         return
@@ -50,7 +50,7 @@ inspect_environment_file() {
     owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}"
     checked=$((checked + 1))
     if [[ "$file" == /etc/* ]] && (( 10#$owner == 0 && (8#$mode & 0022) == 0020 )) &&
-        [[ "$(command_ran "stat -Lc %g $file"; stat -Lc '%g' -- "$file" 2>/dev/null)" == 0 ]]; then
+        [[ "$(command_exec stat -Lc '%g' -- "$file" 2>/dev/null)" == 0 ]]; then
         unknown=$((unknown + 1))
     elif (( (10#$owner != 0 && 10#$owner != 10#$expected_owner) || (8#$mode & 0022) != 0 )); then
         violations=$((violations + 1))
@@ -72,7 +72,8 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="로컬 계정의 홈 환경 설정을 모두 확인할 수 없습니다."
-    local command_result="" command_executed="시스템 및 로컬 계정 홈 환경 파일의 대상 UID·쓰기 권한 조회"
+    local command_result="" command_executed=""
+    command_none "확인할 환경 파일이 없고 계정 목록을 읽을 수 없음"
     local env_files=(.bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
     local account uid home name file
     local checked=0 violations=0 unknown=0
@@ -101,7 +102,7 @@ diagnose() {
     else
         unknown=$((unknown + 1))
     fi
-    command_result="환경 파일 ${checked}건, 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"
+    command_result="- 조회한 환경 파일: ${checked}건"$'\n'"- 기준 미충족: ${violations}건"$'\n'"- 확인 불가: ${unknown}건"
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -120,7 +121,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

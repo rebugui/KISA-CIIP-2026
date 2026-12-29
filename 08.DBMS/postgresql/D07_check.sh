@@ -23,10 +23,9 @@ source "$SCRIPT_DIR/lib/postgresql.sh" || exit 1
 collect_dbms_processes() {
     local platform="$1" status_file
     shift
-    command_ran "awk (Name, State, UID) /proc/*/status"
     for status_file in /proc/[0-9]*/status; do
         [[ -r "$status_file" ]] || continue
-        awk -v names=" $* " -v platform="$platform" '
+        command_value awk -v names=" $* " -v platform="$platform" '
             $1 == "Name:" { name = (platform == "Oracle" ? tolower($2) : $2) }
             $1 == "State:" { state = $2 }
             $1 == "Uid:" { uid = $3 }
@@ -53,14 +52,13 @@ diagnose_dbms_service_account() {
     fi
     local daemon
     local processes uid state command
-    local evidence_source="ps -e -o uid= -o stat= -o comm="
+    local missing_ps=""
     local root_found=0 unresolved=0 observed=0 evidence=""
     local result="MANUAL" status="수동진단"
     local summary="현재 프로세스 범위에서 ${platform} 데몬의 실행 계정을 확인할 수 없습니다. 서비스가 실행 중인 호스트 또는 컨테이너에서 다시 확인하세요."
 
-    command_ran "ps -e -o uid= -o stat= -o comm="
-    if ! processes="$(LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
-        evidence_source="Linux /proc process status (Name, State, effective UID)"
+    if ! processes="$(command_exec LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
+        if ! command -v ps >/dev/null 2>&1; then missing_ps=$'\n- ps: 명령 없음'; fi
         processes="$(collect_dbms_processes "$platform" "$@")"
     fi
     if [[ "$platform" == Oracle ]]; then
@@ -80,7 +78,7 @@ diagnose_dbms_service_account() {
                 if [[ "$daemon" == "$required" ]]; then
                     required_observed=1
                 fi
-                evidence+="${daemon}: effective UID ${uid}"$'\n'
+                evidence+="- ${daemon} 실행 계정: effective UID ${uid}"$'\n'
                 if [[ "$uid" -eq 0 ]]; then
                     root_found=1
                 fi
@@ -101,8 +99,9 @@ diagnose_dbms_service_account() {
         fi
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$evidence_source" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    [[ -n "$evidence" ]] || evidence="- ${platform} 실행 계정: 확인 불가"
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "${evidence%$'\n'}$missing_ps" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
@@ -116,8 +115,7 @@ postgresql_control_tool() {
         return 0
     fi
     local proc="/proc/$1/exe" binary dir tool path metadata mode
-    command_ran "readlink $proc"
-    binary=$(readlink "$proc" 2>/dev/null) || return 1
+    binary=$(command_value readlink "$proc" 2>/dev/null) || return 1
     [[ "$binary" == /* && ! "$binary" =~ [[:cntrl:]] && "$binary" -ef "$proc" ]] || return 1
     case "${binary##*/}" in postgres|postmaster) ;; *) return 1 ;; esac
     dir=${binary%/*}
@@ -131,8 +129,7 @@ postgresql_control_tool() {
     done
     for path in "${paths[@]}"; do
         [[ ! -L "$path" ]] || return 1
-        command_ran "stat -c '%u %a' -- $path"
-        metadata=$(stat -c '%u %a' -- "$path" 2>/dev/null) || return 1
+        metadata=$(command_value stat -c '%u %a' -- "$path" 2>/dev/null) || return 1
         [[ "$metadata" =~ ^0[[:space:]]([0-7]{1,4})$ ]] || return 1
         mode=${BASH_REMATCH[1]}
         (( (8#$mode & 0022) == 0 )) || return 1
@@ -150,10 +147,9 @@ postgresql_instance_owner() {
     [[ -n "${DB_PORT:-}" || -z "${PGPORT:-}" || "$PGPORT" == "$port" ]] || return 1
     [[ -n "${CIIP_POSTGRES_DATABASE:-}" || -z "${PGDATABASE:-}" || "$PGDATABASE" == "$database" ]] || return 1
     [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || return 1
-    command_ran "psql -XqAtw -h $host -p $port -d $database -U ${DB_ADMIN_USER:-${PGUSER:-postgres}} 표준입력: SELECT pg_backend_pid(); \\! ps -p <backend> -o ppid= -o comm=; SELECT system_identifier, current_database(), data_directory, pg_postmaster_start_time(), port FROM pg_control_system()"
-    output=$(PGCONNECT_TIMEOUT=3 PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" command psql -XqAtw \
-        -h "$host" -p "$port" -d "$database" -U "${DB_ADMIN_USER:-${PGUSER:-postgres}}" \
-        -F $'\t' -v ON_ERROR_STOP=1 -v "expected_ip=${CIIP_POSTGRESQL_SERVER_ADDRESS:-}" 2>/dev/null <<'SQL'
+    command -v psql >/dev/null 2>&1 || { command_none "psql 명령 없음"; return 1; }
+    local query
+    IFS= read -r -d '' query <<'SQL' || :
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '4s';
 SELECT pg_backend_pid() AS ciip_backend \gset
@@ -167,7 +163,9 @@ WHERE current_setting('data_directory') !~ '[[:cntrl:]]'
   AND (:'expected_ip' = '' OR inet_server_addr() = NULLIF(:'expected_ip','')::inet);
 COMMIT;
 SQL
-    ) || return 1
+    output=$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" dbms_client_exec PGPASSWORD "${query%$'\n'}" PGCONNECT_TIMEOUT=3 command psql -XqAtw \
+        -h "$host" -p "$port" -d "$database" -U "${DB_ADMIN_USER:-${PGUSER:-postgres}}" \
+        -F $'\t' -v ON_ERROR_STOP=1 -v "expected_ip=${CIIP_POSTGRESQL_SERVER_ADDRESS:-}" 2>/dev/null <<< "${query%$'\n'}") || return 1
     [[ "$output" == *$'\n'* && "${output#*$'\n'}" != *$'\n'* ]] || return 1
     read -r parent comm extra <<< "${output%%$'\n'*}"
     [[ "$parent" =~ ^[1-9][0-9]*$ && "$comm" =~ ^(postgres|postmaster)$ && -z "$extra" ]] || return 1
@@ -179,19 +177,16 @@ SQL
 
     file="$data_dir/postmaster.pid"
     [[ -f "$file" && ! -L "$file" && -r "$file" ]] || return 1
-    command_ran "read $file"
+    command_read "$file"
     { IFS= read -r pid && IFS= read -r pid_dir && IFS= read -r pid_time && IFS= read -r pid_port; } < "$file" || return 1
     [[ "$pid" == "$parent" && "$pid_dir" -ef "$data_dir" && "$pid_port" == "$port" && "$pid_time" =~ ^[0-9]+$ ]] || return 1
     # The lock file is written shortly before pg_postmaster_start_time() is recorded.
     (( start >= pid_time && start - pid_time <= 10 )) || return 1
     tool=$(postgresql_control_tool "$pid") || return 1
-    command_ran "$tool $data_dir"
-    control=$(LC_ALL=C "$tool" "$data_dir" 2>/dev/null) || return 1
+    control=$(command_exec LC_ALL=C "$tool" "$data_dir" 2>/dev/null) || return 1
     [[ "$(awk -F: '$1=="Database system identifier" {gsub(/[[:space:]]/, "", $2); print $2}' <<< "$control")" == "$cluster" ]] || return 1
-    command_ran "ps -p $pid -o uid= -o stat= -o comm="
-    if ! output=$(LC_ALL=C ps -p "$pid" -o uid= -o stat= -o comm= 2>/dev/null); then
-        command_ran "awk (Uid, State, Name) /proc/$pid/status"
-        output=$(LC_ALL=C awk '$1=="Uid:" {uid=$3} $1=="State:" {state=$2} $1=="Name:" {name=$2}
+    if ! output=$(command_exec LC_ALL=C ps -p "$pid" -o uid= -o stat= -o comm= 2>/dev/null); then
+        output=$(command_exec LC_ALL=C awk '$1=="Uid:" {uid=$3} $1=="State:" {state=$2} $1=="Name:" {name=$2}
             END {if (uid=="" || !state || !name) exit 1; print uid,state,name}' "/proc/$pid/status" 2>/dev/null) || return 1
     fi
     read -r owner state command extra <<< "$output"
@@ -208,9 +203,16 @@ diagnose_postgresql_instance_owner() {
         else
             result=GOOD; status=양호; summary="대상 PostgreSQL 서비스가 root 이외의 계정으로 실행 중입니다."
         fi
+        evidence="- 대상 인스턴스: $evidence"
+    else
+        evidence="- 대상 인스턴스 실행 계정: 확인 불가"
+        if ! command -v psql >/dev/null 2>&1; then evidence+=$'\n- psql: 명령 없음'; fi
+        if [[ ! -s "${CIIP_COMMAND_LOG:-}" && ! -s "${CIIP_COMMAND_LOG:-}.reason" ]]; then
+            command_none "접속 대상 사전 조건 미충족"
+        fi
     fi
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "psql 읽기 전용 세션·백엔드 부모 PID, pg_controldata·postmaster.pid, ps 또는 /proc의 유효 UID" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

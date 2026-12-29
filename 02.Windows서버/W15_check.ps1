@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -35,12 +36,20 @@ if (-not (Test-RunallMode)) {
 }
 
 $path = 'HKLM:\SOFTWARE\Policies\Microsoft\Cryptography'
-$commandExecuted = "Get-Item $path (ForceKeyProtection)"
+$commandExecuted = '실행 없음: 개인 키 보호 정책 조회 전 중단'
 try {
     $value = $null
     try {
-        $key = Get-Item -LiteralPath $path -ErrorAction Stop
-        $value = $key.GetValue('ForceKeyProtection')
+        $key = Invoke-CiipCommand { Get-Item -LiteralPath $path -ErrorAction Stop } `
+            -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
+        $readValue = '$key.GetValue(''ForceKeyProtection'')'
+        try {
+            $value = $key.GetValue('ForceKeyProtection')
+            Add-CiipCommandResult -Display $readValue -Value $value
+        } catch {
+            Add-CiipCommandResult -Display $readValue -Errors $_
+            throw
+        }
     } catch [System.Management.Automation.ItemNotFoundException] {
         # An absent policy key leaves mandatory password prompting unconfigured.
     }
@@ -55,12 +64,12 @@ try {
     } else {
         throw 'ForceKeyProtection의 DWORD 형식과 0~2 범위를 확인하십시오.'
     }
-    $commandOutput = if ($null -eq $value) { 'ForceKeyProtection 미설정' } else { "ForceKeyProtection=$value" }
+    $commandOutput = if ($null -eq $value) { '- ForceKeyProtection: 미설정' } else { "- ForceKeyProtection: $value" }
 } catch {
     $finalResult = 'MANUAL'
     $status = '수동진단'
     $summary = '개인 키 보호 정책 조회 결과를 확인하십시오.'
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- ForceKeyProtection: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

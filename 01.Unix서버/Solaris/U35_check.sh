@@ -25,7 +25,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 count_unix_share_settings() {
     local file="$1" label="$2" pattern="$3" result
     [[ -e "$file" || -L "$file" ]] || return 0
-    if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v pattern="$pattern" '
+    if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk -v pattern="$pattern" '
         {
             sub(/^[[:space:]]+/, "")
             sub(/[[:space:]]+#.*/, "")
@@ -34,9 +34,9 @@ count_unix_share_settings() {
         line !~ /^[#;]/ && line ~ pattern { count++ }
         END { print count+0 }
     ' "$file" 2>/dev/null); then
-        command_result+="${label} ${result}건"$'\n'
+        command_result+="- ${label}: ${result}건"$'\n'
     else
-        command_result+="${label} 조회 불가"$'\n'
+        command_result+="- ${label}: 조회 불가"$'\n'
     fi
 }
 
@@ -47,7 +47,6 @@ audit_unix_share_access() {
     status="수동진단"
     inspection_summary="FTP·Samba·NFS에서 실제로 적용된 설정과 익명 또는 게스트 접근을 확인하세요."
     command_result=""
-    command_executed="FTP·Samba·NFS 설정과 서비스 목록 읽기 전용 조회"
 
     for file in "$etc/vsftpd.conf" "$etc/vsftpd/vsftpd.conf"; do
         count_unix_share_settings "$file" "vsftpd 익명 허용 선언" '^anonymous_enable[[:space:]]*=[[:space:]]*yes[[:space:]]*$'
@@ -57,11 +56,11 @@ audit_unix_share_access() {
     done
     file="$etc/pure-ftpd/conf/NoAnonymous"
     if [[ -e "$file" || -L "$file" ]]; then
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; awk 'NF { print $0 }' "$file" 2>/dev/null) &&
+        if [[ -f "$file" ]] && result=$(command_exec awk 'NF { print $0 }' "$file" 2>/dev/null) &&
            [[ "$result" == 0 || "$result" == 1 ]]; then
-            command_result+="Pure-FTPd NoAnonymous=${result}"$'\n'
+            command_result+="- Pure-FTPd NoAnonymous: ${result}"$'\n'
         else
-            command_result+="Pure-FTPd NoAnonymous 확인 불가"$'\n'
+            command_result+="- Pure-FTPd NoAnonymous: 확인 불가"$'\n'
         fi
     fi
     count_unix_share_settings "$etc/inetd.conf" "inetd FTP 등록" '^ftp(/tcp6?)?[[:space:]]'
@@ -72,7 +71,7 @@ audit_unix_share_access() {
 
     for file in "$etc/samba/smb.conf" "$etc/smb.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_ran "testparm -s $file"; LC_ALL=C testparm -s "$file" 2>/dev/null | awk -F= '
+        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C testparm -s "$file" 2>/dev/null | awk -F= '
             /^[[:space:]]*\[[^]]+\]/ { sections++ }
             {
                 key=tolower($1)
@@ -86,30 +85,36 @@ audit_unix_share_access() {
             END { if (!sections) exit 1; printf "%d %d %d", guest, only, mapping }
         '); then
             read -r guest only mapping <<< "$result"
-            command_result+="Samba 게스트 허용 ${guest}건, 게스트 전용 ${only}건, 게스트 매핑 ${mapping}건"$'\n'
+            command_result+="- Samba 게스트 허용: ${guest}건"$'\n'
+            command_result+="- 게스트 전용: ${only}건"$'\n'
+            command_result+="- 게스트 매핑: ${mapping}건"$'\n'
         else
-            command_result+="Samba 설정의 testparm 조회 불가"$'\n'
+            if command -v testparm >/dev/null 2>&1; then
+                command_result+="- Samba 설정: testparm 조회 불가"$'\n'
+            else
+                command_result+="- testparm: 명령 없음"$'\n'
+            fi
             count_unix_share_settings "$file" "Samba 게스트 허용 원문 선언" '^(guest ok|public)[[:space:]]*=[[:space:]]*(yes|true|1)[[:space:]]*$'
         fi
     done
     if [[ ! -e "$etc/samba/smb.conf" && ! -L "$etc/samba/smb.conf" &&
           ! -e "$etc/smb.conf" && ! -L "$etc/smb.conf" ]]; then
-        command_result+="기본 경로에서 Samba 설정 확인 불가"$'\n'
+        command_result+="- Samba 설정: 기본 경로에 파일 없음"$'\n'
     fi
 
     if result=$(count_unix_daemons 'vsftpd|proftpd|pure-ftpd|ftpd|in[.]ftpd|smbd'); then
-        command_result+="실행 중인 FTP·Samba 데몬 ${result}개"$'\n'
+        command_result+="- 실행 중인 FTP·Samba 데몬: ${result}개"$'\n'
     else
-        command_result+="FTP·Samba 데몬 조회 불가"$'\n'
+        command_result+="- FTP·Samba 데몬: 조회 불가"$'\n'
     fi
 
     case "$platform" in
         AIX)
             count_unix_share_settings "$etc/exports" "NFS 내보내기 설정" '.'
-            if result=$(command_ran "exportfs"; LC_ALL=C exportfs 2>/dev/null | awk 'NF { count++ } END { print count+0 }'); then
-                command_result+="NFS 실행 목록 ${result}건"$'\n'
+            if result=$(command_exec LC_ALL=C exportfs 2>/dev/null | awk 'NF { count++ } END { print count+0 }'); then
+                command_result+="- NFS 실행 목록: ${result}건"$'\n'
             else
-                command_result+="NFS 실행 목록 조회 불가"$'\n'
+                command_result+="- NFS 실행 목록: 조회 불가"$'\n'
             fi
             ;;
         HP-UX)
@@ -118,19 +123,27 @@ audit_unix_share_access() {
             ;;
         Solaris)
             count_unix_share_settings "$etc/dfs/dfstab" "NFS 내보내기 설정" '^share([[:space:]]|$)'
-            if result=$(command_ran "share -F nfs"; LC_ALL=C share -F nfs 2>/dev/null | awk 'NF { count++ } END { print count+0 }'); then
-                command_result+="NFS 실행 목록 ${result}건"$'\n'
+            if result=$(command_exec LC_ALL=C share -F nfs 2>/dev/null | awk 'NF { count++ } END { print count+0 }'); then
+                command_result+="- NFS 실행 목록: ${result}건"$'\n'
             else
-                command_result+="NFS 실행 목록 조회 불가"$'\n'
+                if command -v share >/dev/null 2>&1; then
+                    command_result+="- NFS 실행 목록: 조회 불가"$'\n'
+                else
+                    command_result+="- share: 명령 없음"$'\n'
+                fi
             fi
-            if result=$(command_ran "inetadm"; LC_ALL=C inetadm 2>/dev/null | awk '
+            if result=$(command_exec LC_ALL=C inetadm 2>/dev/null | awk '
                 $1 == "ENABLED" && $2 == "STATE" && $3 == "FMRI" { header=1 }
                 $1 == "enabled" && $3 ~ /^svc:\/network\/ftp(:|$)/ { count++ }
                 END { if (!header) exit 1; print count+0 }
             '); then
-                command_result+="Solaris SMF FTP 활성 등록 ${result}건"$'\n'
+                command_result+="- Solaris SMF FTP 활성 등록: ${result}건"$'\n'
             else
-                command_result+="Solaris SMF FTP 조회 불가"$'\n'
+                if command -v inetadm >/dev/null 2>&1; then
+                    command_result+="- Solaris SMF FTP: 조회 불가"$'\n'
+                else
+                    command_result+="- inetadm: 명령 없음"$'\n'
+                fi
             fi
             ;;
     esac
@@ -168,7 +181,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

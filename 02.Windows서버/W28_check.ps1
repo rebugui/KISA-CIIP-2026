@@ -24,6 +24,7 @@ $CATEGORY = "2.서비스관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -38,13 +39,13 @@ $commandExecuted = '실행 없음: 레지스트리 조회 전 중단'
 try {
     # First check if RDP is actually in use
     $rdpEnabled = $false
-    $commandExecuted = "Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' (fDenyTSConnections)"
-    $tsEnabled = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop).fDenyTSConnections
+    $tsEnabled = (Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop } `
+        -Fields fDenyTSConnections).fDenyTSConnections
     # 그룹 정책 값이 있으면 로컬 값보다 우선한다. 읽기 거부는 수동진단
     $policy = $null
     try {
-        $commandExecuted += '; Get-ItemProperty -Path ''HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'' (fDenyTSConnections, MinEncryptionLevel)'
-        $policy = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction Stop
+        $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction Stop } `
+            -Fields fDenyTSConnections,MinEncryptionLevel
     } catch [System.Management.Automation.ItemNotFoundException] { }
     if ($null -ne $policy.fDenyTSConnections) { $tsEnabled = $policy.fDenyTSConnections }
     if ($tsEnabled -isnot [int] -or $tsEnabled -notin @(0, 1)) {
@@ -58,14 +59,14 @@ try {
         $finalResult = "GOOD"
         $summary = "원격 데스크톱 서비스를 사용하지 않아 양호"
         $status = "양호"
-        $commandOutput = "RDP disabled (fDenyTSConnections != 0)"
+        $commandOutput = '- fDenyTSConnections: 1 (원격 데스크톱 미사용)'
     } else {
         $regPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
         # 읽기 거부는 아래 catch에서 수동진단, 키 없음은 값 없음과 동일
         $encryptionLevel = $null
         try {
-            $commandExecuted += "; Get-ItemProperty -Path '$regPath' (MinEncryptionLevel)"
-            $encryptionLevel = (Get-ItemProperty -Path $regPath -ErrorAction Stop).MinEncryptionLevel
+            $encryptionLevel = (Invoke-CiipCommand { Get-ItemProperty -Path $regPath -ErrorAction Stop } `
+                -Display "Get-ItemProperty -Path $(ConvertTo-CiipArgument $regPath) -ErrorAction Stop" -Fields MinEncryptionLevel).MinEncryptionLevel
         } catch [System.Management.Automation.ItemNotFoundException] { }
         if ($null -ne $policy.MinEncryptionLevel) { $encryptionLevel = $policy.MinEncryptionLevel }
 
@@ -79,7 +80,7 @@ try {
                 3 { '높음' }
                 4 { 'FIPS 호환' }
             }
-            $commandOutput = "MinEncryptionLevel: $encryptionLevel ($levelName); 설정값 확인이며 실제 세션 협상 결과는 미확인"
+            $commandOutput = "- fDenyTSConnections: 0`n- MinEncryptionLevel: $encryptionLevel ($levelName)`n- 실제 세션 협상 결과: 미확인"
             if ($encryptionLevel -in @(2, 3, 4)) {
                 $finalResult = "GOOD"
                 $summary = "RDP 설정 수준이 $levelName 으로 가이드의 중간 이상 기준에 해당함"
@@ -93,35 +94,34 @@ try {
             $finalResult = "MANUAL"
             $summary = "RDP 사용 중이나 암호화 수준 설정값이 없어 적용 수준 확인 필요"
             $status = "수동진단"
-            $commandOutput = "레지스트리 값 없음 (MinEncryptionLevel) - RDP 활성화 상태"
+            $commandOutput = "- fDenyTSConnections: 0`n- MinEncryptionLevel: 확인 불가 (값 없음)"
         }
     }
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = $_.Exception.Message
+    $commandOutput = '- RDP 암호화 설정: 확인 불가'
 }
 
 
 # TermService 중지 확인 시 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.
 $rdpState = $null
 try {
-    $commandExecuted += "; Get-CimInstance -ClassName Win32_Service -Filter `"Name='TermService'`""
-    $rdp = @(Get-CimInstance -ClassName Win32_Service -Filter "Name='TermService'" -ErrorAction Stop)
+    $rdp = @(Invoke-CiipCommand { Get-CimInstance -ClassName Win32_Service -Filter "Name='TermService'" -ErrorAction Stop } -Fields State,StartMode)
     if ($rdp.Count -eq 1) {
         $rdpState = [string]$rdp[0].State
-        $rdpEvidence = "TermService State=$rdpState, StartMode=$($rdp[0].StartMode)"
+        $rdpEvidence = "- TermService 상태: $rdpState`n- TermService 시작 방식: $($rdp[0].StartMode)"
     } else {
-        $rdpEvidence = "TermService 조회 결과 $($rdp.Count)건 (상태 미확인)"
+        $rdpEvidence = "- TermService 상태: 확인 불가 (조회 $($rdp.Count)건)"
     }
-} catch { $rdpEvidence = "TermService 조회 실패: $($_.Exception.Message)" }
+} catch { $rdpEvidence = '- TermService 상태: 확인 불가' }
 if ($rdpState -eq 'Stopped') {
     $finalResult = 'N/A'
     $status = 'N/A'
     $summary = '원격 데스크톱 서비스(TermService)가 중지되어 있어 해당 없음입니다.'
 } elseif ($rdpState -ne 'Running') {
-    $rdpEvidence += "`n설정 점검 결과(참고): $status - $summary"
+    $rdpEvidence += "`n- 설정 점검 결과(참고): $status"
     $finalResult = 'MANUAL'
     $status = '수동진단'
     $summary = '원격 데스크톱 서비스(TermService)의 상태를 확정할 수 없습니다. 서비스 상태와 설정 점검 결과를 확인하세요.'

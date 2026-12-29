@@ -53,10 +53,9 @@ diagnose() {
     local malformed=""
     
     # /etc/passwd에서 UID 0인 계정 찾기
-    local raw_output=$(command_ran "awk -F: (UID 0 계정, 계정 목록)"; awk -F: '$3 ~ /^0+$/ {print $1 ":" $3}' <(ciip_account_list passwd /etc/passwd) 2>/dev/null)
-    
-    command_result="${raw_output}"
-    command_executed="awk -F: '\$3 == \"0\" {print \$1 \":\" \$3}' /etc/passwd"
+    local raw_output=$(awk -F: '$3 ~ /^0+$/ {print $1 ":" $3}' <(ciip_account_list passwd /etc/passwd) 2>/dev/null)
+
+    command_result="- UID 0 계정: 확인 불가"
 
     if [ -z "$raw_output" ]; then
         diagnosis_result="MANUAL"
@@ -78,16 +77,18 @@ diagnose() {
             fi
         done <<< "$raw_output"
         
+        command_result="- UID 0 계정 수: ${uid_zero_count}개${newline}- 계정명과 UID: ${raw_output//$newline/, }"
         if [ "$non_root_uid_zero" = true ]; then
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="root 이외의 UID가 '0'인 계정 존재: ${non_root_list%, }"
-        elif ! malformed=$(command_ran "awk -F: (UID 형식 확인) /etc/passwd"; awk -F: '/^[[:space:]]*([#+-]|$)/ {next} $3 !~ /^-?[0-9]+$/ {print $1}' /etc/passwd 2>/dev/null) ||
+        elif ! malformed=$(command_exec awk -F: '/^[[:space:]]*([#+-]|$)/ {next} $3 !~ /^-?[0-9]+$/ {print $1}' /etc/passwd 2>/dev/null) ||
              [ -n "$malformed" ]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="UID를 확인할 수 없는 /etc/passwd 행이 있음: ${malformed}"
-            command_result="${command_result}${newline}[UID 형식 오류]${newline}${malformed}"
+            local invalid_accounts="${malformed//$newline/, }"
+            command_result+="${newline}- UID 형식 오류 계정: ${invalid_accounts:-조회 실패}"
         else
             diagnosis_result="GOOD"
             status="양호"

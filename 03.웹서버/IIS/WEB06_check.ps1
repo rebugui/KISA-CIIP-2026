@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -30,31 +31,36 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '사이트와 응용 프로그램의 Classic ASP 상위 경로 설정을 확인하고, 하위 경로별 재정의 및 다른 처리기의 접근 제한을 담당자와 대조하세요.'
-$commandExecuted = '실행 없음: IIS 조회 전 중단'
+$commandExecuted = ''
 $evidence = [System.Collections.Generic.List[string]]::new()
 try {
-    Import-Module WebAdministration -ErrorAction Stop
-    $commandExecuted = 'Get-Website'
-    foreach ($site in @(Get-Website -ErrorAction Stop)) {
+    try {
+        $imported = Import-Module WebAdministration -ErrorAction Stop
+        Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $imported
+    } catch {
+        Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $null -Errors $_
+        throw
+    }
+    foreach ($site in @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name)) {
         $locations = @([string]$site.Name)
         try {
-            $commandExecuted += "; Get-WebApplication -Site '$($site.Name)'"
-            foreach ($app in @(Get-WebApplication -Site $site.Name -ErrorAction Stop)) {
+            foreach ($app in @(Invoke-CiipCommand { Get-WebApplication -Site $site.Name -ErrorAction Stop } `
+                -Display "Get-WebApplication -Site $(ConvertTo-CiipArgument $site.Name) -ErrorAction Stop" -Fields Path)) {
                 $locations += "$($site.Name)$($app.Path)"
             }
-        } catch { $evidence.Add("$($site.Name) 응용 프로그램 목록 조회 실패") }
+        } catch { $evidence.Add("- $($site.Name) 응용 프로그램 목록: 조회 실패") }
         foreach ($location in $locations) {
-            $value = 'UNKNOWN'
+            $value = '확인 불가'
             try {
-                $commandExecuted += "; Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location '$location' -Filter 'system.webServer/asp' -Name enableParentPaths"
-                $property = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/asp' -Name enableParentPaths -ErrorAction Stop
+                $property = Invoke-CiipCommand { Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/asp' -Name enableParentPaths -ErrorAction Stop } `
+                    -Display "Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $(ConvertTo-CiipArgument $location) -Filter 'system.webServer/asp' -Name enableParentPaths -ErrorAction Stop" -Fields Value
                 if ($property.Value -is [bool]) { $value = [string]$property.Value }
             } catch { }
-            $evidence.Add("$location enableParentPaths=$value")
+            $evidence.Add("- $location enableParentPaths: $value")
         }
     }
-} catch { $evidence.Add('IIS 사이트 목록 또는 관리 모듈 조회 실패') }
-if (!$evidence.Count) { $evidence.Add('조회된 IIS 사이트 없음') }
+} catch { $evidence.Add('- IIS 사이트 목록 또는 관리 모듈: 조회 실패') }
+if (!$evidence.Count) { $evidence.Add('- 조회된 IIS 사이트: 없음') }
 $commandOutput = $evidence -join "`n"
 
 # 2. lib를 통한 결과 저장

@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # 플랫폼 공통 보고 모듈 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -27,7 +28,7 @@ $SEVERITY = "중"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$commandExecuted = '실행 없음: IIS 조회 전 중단'
+$commandExecuted = '실행 없음: 시스템 드라이브 또는 IIS 시스템 디렉터리 확인 불가'
 $evidence = New-Object 'System.Collections.Generic.List[string]'
 $finalResult = 'MANUAL'
 $status = '수동진단'
@@ -37,20 +38,37 @@ $defaultRoot = ''
 try {
     if (!$env:SystemDrive) { throw '시스템 드라이브 확인 실패' }
     $defaultRoot = [IO.Path]::GetFullPath((Join-Path $env:SystemDrive 'inetpub\wwwroot')).TrimEnd('\')
-    Add-Type -Path (Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll') -ErrorAction Stop
-    $manager = New-Object Microsoft.Web.Administration.ServerManager
-    $commandExecuted = 'Get-Website'
-    $sites = @(Get-Website -ErrorAction Stop)
-    if (!$sites.Count) { $evidence.Add('IIS 사이트가 없거나 조회 범위를 확인할 수 없습니다.') }
+    $evidence.Add("- 기본 웹 루트: $defaultRoot")
+    $assembly = Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll'
+    Invoke-CiipCommand { Add-Type -Path $assembly -ErrorAction Stop } -Display "Add-Type -Path $(ConvertTo-CiipArgument $assembly) -ErrorAction Stop"
+    try {
+        $manager = New-Object Microsoft.Web.Administration.ServerManager
+    } catch {
+        Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Errors $_
+        throw
+    }
+    Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
+    $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name)
+    if (!$sites.Count) { $evidence.Add('- IIS 사이트: 없음 또는 조회 범위 확인 불가') }
     foreach ($site in $sites) {
         $name = [string]$site.Name
-        $commandExecuted += "; (New-Object Microsoft.Web.Administration.ServerManager).Sites['$name'] (VirtualDirectories)"
-        $configured = $manager.Sites[$name]
-        if (!$name -or $null -eq $configured) {
-            $evidence.Add("사이트 [$name] 구성 조회 실패"); continue
+        $query = "`$manager.Sites[$(ConvertTo-CiipArgument $name)]"
+        try {
+            $configured = $manager.Sites[$name]
+        } catch {
+            Add-CiipCommandResult -Display $query -Errors $_
+            throw
         }
-        foreach ($app in $configured.Applications) {
-            foreach ($directory in $app.VirtualDirectories) {
+        Add-CiipCommandResult -Display $query -Value $configured -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+        if (!$name -or $null -eq $configured) {
+            $evidence.Add("- 사이트 [$name] 구성: 조회 실패"); continue
+        }
+        $apps = $configured.Applications
+        Add-CiipCommandResult -Display '$configured.Applications' -Value $apps -Fields Path
+        foreach ($app in $apps) {
+            $directories = $app.VirtualDirectories
+            Add-CiipCommandResult -Display '$app.VirtualDirectories' -Value $directories -Fields Path,PhysicalPath
+            foreach ($directory in $directories) {
                 $raw = [string]$directory.PhysicalPath
                 $label = "Site=[$name] App=[$($app.Path)] Virtual=[$($directory.Path)]"
                 try {
@@ -59,26 +77,26 @@ try {
                         throw '물리 경로 확인 필요'
                     }
                     $normalized = [IO.Path]::GetFullPath($expanded).TrimEnd('\')
-                    $commandExecuted += "; Get-Item -LiteralPath '$normalized'"
-                    $item = Get-Item -LiteralPath $normalized -ErrorAction Stop
+                    $item = Invoke-CiipCommand { Get-Item -LiteralPath $normalized -ErrorAction Stop } `
+                        -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $normalized) -ErrorAction Stop"
                     if ($item -isnot [IO.DirectoryInfo]) { throw '물리 경로가 디렉터리가 아님' }
                     if (([int]$item.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
-                        $evidence.Add("$label Path=$normalized 재분석 지점; 실제 대상 확인 필요")
+                        $evidence.Add("- $label 물리 경로: $normalized (재분석 지점으로 실제 대상 확인 필요)")
                         continue
                     }
-                    $evidence.Add("$label Path=$normalized")
+                    $evidence.Add("- $label 물리 경로: $normalized")
                     if ([string]::Equals($normalized, $defaultRoot, [StringComparison]::OrdinalIgnoreCase) -or
                         $normalized.StartsWith($defaultRoot + '\', [StringComparison]::OrdinalIgnoreCase)) {
                         $finalResult = 'VULNERABLE'
                         $status = '취약'
                         $summary = 'IIS 기본 웹 루트 또는 그 하위 경로를 사용하는 서비스가 있습니다.'
-                        $evidence.Add("$label 기본 웹 루트 사용 확인")
+                        $evidence.Add("- $label 기본 웹 루트: 사용")
                     }
-                } catch { $evidence.Add("$label Path=$raw 조회 실패: $($_.Exception.Message)") }
+                } catch { $evidence.Add("- $label 물리 경로: $raw 조회 실패 ($($_.Exception.GetType().Name))") }
             }
         }
     }
-} catch { $evidence.Add("IIS 경로 조회 실패: $($_.Exception.Message)") }
+} catch { $evidence.Add("- IIS 경로: 조회 실패 ($($_.Exception.GetType().Name))") }
 finally { if ($manager) { $manager.Dispose() } }
 $commandOutput = $evidence -join "`n"
 

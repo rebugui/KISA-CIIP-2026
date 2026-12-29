@@ -69,7 +69,8 @@ diagnose() {
         unrestricted=$((10#${BASH_REMATCH[3]}))
         unknown=$((total - restricted - unrestricted))
         if (( total && unknown >= 0 )); then
-            evidence="활성 계정 ${total}개, 재사용 제한 ${restricted}개, 재사용 제한 없음 ${unrestricted}개, 추가 확인 ${unknown}개"
+            evidence="- 활성 계정: ${total}개"$'\n'"- 재사용 제한: ${restricted}개"
+            evidence+=$'\n'"- 재사용 제한 없음: ${unrestricted}개"$'\n'"- 추가 확인: ${unknown}개"
             if (( unrestricted )); then
                 result="VULNERABLE"
                 status="취약"
@@ -85,15 +86,16 @@ diagnose() {
     fi
 
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
-        if ! command -v mysql >/dev/null 2>&1; then
-            evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 서버 설정을 조회하지 못했습니다."
+        if [[ "${total:-}" == 0 && "${unknown:-}" == 0 ]]; then
+            evidence="- 활성 계정: 0개"
         else
-            evidence="활성 비밀번호 계정 수와 재사용 정책 판정에 필요한 조회 결과를 확보하지 못했습니다."
+            evidence="- 활성 계정 수·재사용 정책: 확인 불가 (유효한 조회 결과 없음)"
         fi
     fi
+    if ! command -v mysql >/dev/null 2>&1; then evidence+=$'\n- mysql: 명령 없음'; fi
 
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only mysql.user password reuse policy counts" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

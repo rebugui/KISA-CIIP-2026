@@ -24,6 +24,7 @@ $CATEGORY = "2.서비스관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -36,37 +37,53 @@ if (-not (Test-RunallMode)) {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '실행 중인 SNMP 에이전트의 유효 커뮤니티 설정을 확인하십시오.'
-$commandExecuted = 'Get-Service -Name ''SNM[P]'''
-$commandOutput = 'SNMP 설정 확인 필요'
+$commandExecuted = '실행 없음: SNMP 조회 전 중단'
+$pendingQuery = $null
 try {
-    $agent = Get-Service -Name 'SNM[P]' -ErrorAction Stop
+    $agent = Invoke-CiipCommand { Get-Service -Name 'SNM[P]' -ErrorAction Stop }
+    $commandOutput = "- SNMP 서비스 상태: $(if ($agent.Status) { $agent.Status } else { '확인 불가' })"
     if (!$agent -or $agent.Status -eq 'Stopped') {
         $finalResult = 'GOOD'
         $status = '양호'
         $summary = 'SNMP 에이전트가 설치되지 않았거나 중지되었습니다.'
-        $commandOutput = 'SNMP 에이전트 미사용'
+        $commandOutput = if ($agent) { '- SNMP 서비스 상태: 중지' } else { '- SNMP 서비스 상태: 미설치' }
     } elseif ($agent.Status -eq 'Running') {
         $policy = $null
         try {
-            $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities'''
-            $policy = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities' -ErrorAction Stop
+            $policy = Invoke-CiipCommand { Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities' -ErrorAction Stop } -Fields Name,ValueCount
         } catch [System.Management.Automation.ItemNotFoundException] {
             # Without a configured group policy the agent uses the local list.
         }
         if ($null -ne $policy) {
-            $commandOutput = '그룹 정책 커뮤니티 구성의 유효 목록 확인 필요'
+            $commandOutput = "- SNMP 서비스 상태: 실행 중`n- 그룹 정책 커뮤니티: 구성됨`n- 유효 목록: 확인 불가"
         } else {
-            $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities'''
-            $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities' -ErrorAction Stop
+            $key = Invoke-CiipCommand { Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities' -ErrorAction Stop } -Fields Name,ValueCount
+            $pendingQuery = '$key.GetValueNames()'
             $names = @($key.GetValueNames() | Where-Object { $_ })
+            Add-CiipCommandResult -Display $pendingQuery -Value "(커뮤니티 이름 $($names.Count)개 생략)"
+            $pendingQuery = $null
+            $index = 0
+            $communityFacts = @()
             $defaults = 0
             $unverified = 0
             foreach ($name in $names) {
+                $index++
+                $pendingQuery = "`$key.GetValue((커뮤니티 $index))"
                 $right = $key.GetValue($name)
+                $shown = if ($right -is [int]) { $right } else { '확인 불가' }
+                Add-CiipCommandResult -Display $pendingQuery -Value $shown
+                $pendingQuery = $null
+                $label = if ('public'.Equals($name)) { '기본값 public' } elseif ('private'.Equals($name)) { '기본값 private' } else { '기본값 아님' }
+                $communityFacts += "- 커뮤니티 $($index): $label, 권한 $shown"
                 if ($right -isnot [int] -or $right -notin 2,4,8,16) { $unverified++; continue }
                 if ($name -cin 'public','private') { $defaults++ }
             }
-            $commandOutput = "구성 수=$($names.Count) / 기본값 수=$defaults / 미확인 수=$unverified"
+            $commandOutput = (@(
+                '- SNMP 서비스 상태: 실행 중'
+                "- 구성 수: $($names.Count)"
+                "- 사용 권한이 확인된 기본값 수: $defaults"
+                "- 권한 미확인 수: $unverified"
+            ) + $communityFacts) -join "`n"
             if ($defaults) {
                 $finalResult = 'VULNERABLE'
                 $status = '취약'
@@ -79,7 +96,8 @@ try {
         }
     }
 } catch {
-    $commandOutput = 'SNMP 서비스 또는 정책 조회 실패'
+    if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
+    $commandOutput = '- SNMP 서비스 또는 정책: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

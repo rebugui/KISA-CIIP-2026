@@ -28,12 +28,11 @@ audit_unix_special_permissions() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="로컬 일반 파일의 특수 권한을 모두 확인할 수 없습니다."
-    command_executed="find / $* -prune으로 원격 경로를 제외한 SUID·SGID·sticky 파일 집계"
-    command_result=""
+    command_result="- 일반 파일 특수 권한: 조회 불가"
 
     [[ -x "$BASH" ]] || return 0
     # A failed per-entry -exec predicate needs its own evidence marker.
-    counts="$(command_ran "find / $* -prune -o -type f (-perm -4000 -o -perm -2000 -o -perm -1000) 전체 검색"; find / "$@" -prune -o -type f \
+    counts="$(command_exec find / "$@" -prune -o -type f \
         \( -perm -4000 -o -perm -2000 -o -perm -1000 \) \
         \( -exec "$BASH" -c '
             for entry do
@@ -57,7 +56,12 @@ audit_unix_special_permissions() {
     if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local suid="${BASH_REMATCH[1]}" sgid="${BASH_REMATCH[2]}"
         local sticky="${BASH_REMATCH[3]}" unknown="${BASH_REMATCH[4]}"
-        command_result="일반 파일 SUID ${suid}건, SGID ${sgid}건, sticky ${sticky}건, 확인 필요 ${unknown}건, 검색 완료 ${complete}"
+        printf -v command_result -- '- 일반 파일 SUID: %s건\n- SGID: %s건\n- sticky: %s건\n- 확인 필요: %s건' "$suid" "$sgid" "$sticky" "$unknown"
+        if [[ "$complete" == true ]]; then
+            command_result+=$'\n- 검색 상태: 완료'
+        else
+            command_result+=$'\n- 검색 상태: 미완료 (발견한 항목만 집계)'
+        fi
         if [[ "$complete" == true ]] && (( unknown == 0 )); then
             if (( suid + sgid + sticky == 0 )); then
                 diagnosis_result="GOOD"
@@ -101,7 +105,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

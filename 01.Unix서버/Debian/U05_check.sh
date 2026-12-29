@@ -41,10 +41,9 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="/etc/passwd의 UID 0 계정을 확인할 수 없습니다."
-    local command_result="" counts
-    local command_executed="/etc/passwd 전체에서 숫자 UID 0 계정 분류"
+    local command_result="- UID 0 계정: 확인 불가 (/etc/passwd 조회 또는 분류 실패)" counts
 
-    if counts="$(command_ran "awk -F: (숫자 UID 0 분류, 계정 목록)"; awk -F: '
+    if counts="$(command_value awk -F: '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { malformed++; next }
         $3 ~ /^0+$/ && $1 == "root" { root++; next }
         $3 ~ /^0+$/ { other++ }
@@ -52,7 +51,7 @@ diagnose() {
     ' <(ciip_account_list passwd /etc/passwd) 2>/dev/null)" &&
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local roots="${BASH_REMATCH[1]}" other="${BASH_REMATCH[2]}" malformed="${BASH_REMATCH[3]}"
-        command_result="로컬 UID 0의 root 레코드 ${roots}건, root 외 레코드 ${other}건, 형식 오류 ${malformed}건"
+        command_result="- UID 0인 root 레코드: ${roots}건"$'\n'"- UID 0인 root 외 레코드: ${other}건"$'\n'"- 형식 오류 레코드: ${malformed}건"
         if (( other > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -75,7 +74,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

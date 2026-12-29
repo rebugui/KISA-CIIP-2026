@@ -56,6 +56,7 @@ diagnose_dbms_account_inventory() {
 
     if [[ -f "$evidence_file" && -r "$evidence_file" &&
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
+        if (( policy_available )); then dbms_submission "$policy_input"; fi
         if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
             -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
             BEGIN { anchor=ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"] }
@@ -122,16 +123,16 @@ diagnose_dbms_account_inventory() {
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
             read -r observed excess public_grants casing review_roles <<< "$counts"
-            evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
+            evidence="- 확인한 ${label}: ${observed}건"$'\n'"- 승인 목록에 없는 항목: ${excess}건"
             if (( ! policy_available )); then
-                evidence="확인한 ${label} ${observed}건, 기관 승인 목록 미제공"
+                evidence="- 확인한 ${label}: ${observed}건"$'\n- 기관 승인 목록: 미제공'
                 summary="조회한 ${label} 기록과 대조할 기관 승인 목록을 지정하세요."
             elif (( public_grants )); then
                 result="VULNERABLE"
                 status="취약"
-                evidence="확인한 ${label} ${observed}건, PUBLIC 재부여 권한 ${public_grants}건"
+                evidence="- 확인한 ${label}: ${observed}건"$'\n'"- PUBLIC 재부여 권한: ${public_grants}건"
                 if (( policy_available )); then
-                    evidence+=", 승인 목록에 없는 항목 ${excess}건"
+                    evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"
                 fi
                 summary="카탈로그 조회 결과에서 PUBLIC의 객체 권한 재부여를 확인했습니다."
             elif (( excess )); then
@@ -139,7 +140,7 @@ diagnose_dbms_account_inventory() {
                 status="취약"
                 summary="카탈로그 조회 결과에 승인 목록에 없는 ${label} 기록이 있습니다."
             elif (( casing || review_roles )); then
-                evidence+=", 대소문자만 다른 항목 ${casing}건, 추가 검토 고정 서버 역할 ${review_roles}건"
+                evidence+=$'\n'"- 대소문자만 다른 항목: ${casing}건"$'\n'"- 추가 검토 고정 서버 역할: ${review_roles}건"
                 summary="승인 목록과 대소문자만 다른 이름 또는 sysadmin 이외의 고정 서버 역할을 확인하세요. 서버 데이터 정렬과 실제 권한 범위를 기관 정책에 대조하세요."
             else
                 result="GOOD"
@@ -155,8 +156,8 @@ diagnose_dbms_account_inventory() {
         fi
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only vendor account inventory export" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

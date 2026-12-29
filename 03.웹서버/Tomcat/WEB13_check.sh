@@ -34,15 +34,17 @@ scope=incomplete
 result="MANUAL"
 status="수동진단"
 summary="운영 DB 연결 설정의 소유권과 웹 경로 노출, 불필요한 스크립트 매핑을 확인하세요."
-evidence=""
+evidence="- DB 연결 파일 권한: 확인 불가"
 if scan="$(inspect_tomcat_web_descriptors datasources "$scope" "$@" 2>/dev/null)"; then
     read -r _ checked findings incomplete <<< "$scan"
-    evidence="서술자 ${checked}개, 접근 권한 초과 ${findings}건, 확인 필요 ${incomplete}건"
+    evidence="- 확인한 배포 서술자: ${checked}개
+- 접근 권한 초과: ${findings}건
+- 추가 확인: ${incomplete}건"
     if (( findings )); then
         summary="DB 연결 파일의 그룹·기타 권한이 확인되었습니다. 실제 접근 가능한 계정, 상위 경로 ACL 및 웹 노출 경로를 확인하세요."
     fi
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

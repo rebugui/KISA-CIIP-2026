@@ -31,9 +31,8 @@ GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 �
 
 read_mode() {
     local mode
-    command_ran "stat -c '%a' $1"
-    if ! mode="$(stat -c '%a' "$1" 2>/dev/null)"; then
-        mode="$(stat -f '%Op' "$1" 2>/dev/null)" || return 1
+    if ! mode="$(command_exec stat -c '%a' "$1" 2>/dev/null)"; then
+        mode="$(command_exec stat -f '%Op' "$1" 2>/dev/null)" || return 1
         [[ "$mode" =~ ^[0-7]{5,6}$ ]] || return 1
         mode="${mode: -4}"
     fi
@@ -44,17 +43,15 @@ read_mode() {
 has_uncertain_acl() {
     local listing permissions
     local flags=-ld
-    if [[ "$(uname -s)" == Darwin ]]; then flags=-lde; fi
-    command_ran "ls $flags $1"
-    listing="$(LC_ALL=C ls "$flags" "$1" 2>/dev/null)" || return 0
+    if [[ "$(command_exec uname -s)" == Darwin ]]; then flags=-lde; fi
+    listing="$(command_exec LC_ALL=C ls "$flags" "$1" 2>/dev/null)" || return 0
     read -r permissions _ <<< "$listing"
     [[ "$permissions" == *+ || "$listing" == *$'\n'* ]]
 }
 
 has_trusted_owner() {
     local owner
-    command_ran "stat -c '%u' $1"
-    owner="$(stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1" 2>/dev/null)" || return 1
+    owner="$(command_exec stat -c '%u' "$1" 2>/dev/null || command_exec stat -f '%u' "$1" 2>/dev/null)" || return 1
     [[ "$owner" == 0 ]] && return 0
     # The account that runs the server manages its own option files.
     [[ -n "$server_uids" && " $server_uids " == *" $owner "* ]]
@@ -62,7 +59,8 @@ has_trusted_owner() {
 
 inspect_config_ancestors() {
     local child="$1" physical parent mode
-    if ! physical="$(cd -P -- "$child" 2>/dev/null && pwd -P)" || [[ "$physical" != "$child" ]]; then
+    if ! physical="$(cd -P -- "$child" 2>/dev/null &&
+        ciip_exec_with_display "cd -P -- $(command_quote "$child") && " "" pwd -P)" || [[ "$physical" != "$child" ]]; then
         incomplete=$((incomplete + 1))
         return 0
     fi
@@ -107,6 +105,7 @@ inspect_config() {
     local path="$1" depth="$2" line directive target mode child visited
     if [[ "$path" != /* || -L "$path" || ! -f "$path" || ! -r "$path" ]] ||
         (( depth > 16 || checked >= 1024 )) || ! mode="$(read_mode "$path")"; then
+        include_unknown=1
         incomplete=$((incomplete + 1))
         return 0
     fi
@@ -122,6 +121,12 @@ inspect_config() {
         incomplete=$((incomplete + 1))
     fi
 
+    # Option files can contain login passwords. Record only the lines examined below.
+    if command_exec LC_ALL=C grep -E '^[[:blank:]]*!include' -- "$path" >/dev/null 2>&1; then
+        include_found=1
+    elif [[ $? != 1 ]]; then
+        include_unknown=1
+    fi
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
         [[ "$line" =~ ^[[:blank:]]*!include ]] || continue
@@ -149,7 +154,7 @@ has_uninspected_option_file() {
     [[ -z "${MYSQL_HOME:-}" ]] || candidates+=("${MYSQL_HOME%/}/my.cnf")
     for uid in $server_uids; do
         [[ "$uid" != 0 ]] || continue
-        entry=$(getent passwd "$uid" 2>/dev/null) || continue
+        entry=$(command_exec getent passwd "$uid" 2>/dev/null) || continue
         IFS=: read -r _ _ _ _ _ home _ <<< "$entry"
         [[ -z "$home" || "$home" == / ]] || candidates+=("${home%/}/my.cnf" "${home%/}/.my.cnf")
     done
@@ -166,8 +171,8 @@ has_uninspected_option_file() {
 
 diagnose() {
     local path checked=0 exposed=0 incomplete=0 server_uids=""
-    command_ran "ps -e -o uid= -o comm="
-    server_uids=$(LC_ALL=C UNIX95=1 ps -e -o uid= -o comm= 2>/dev/null |
+    local include_found=0 include_unknown=0
+    server_uids=$(command_exec LC_ALL=C UNIX95=1 ps -e -o uid= -o comm= 2>/dev/null |
         awk '{ sub(/.*\//, "", $2) } $2 == "mysqld" || $2 == "mariadbd" { printf "%s ", $1 }') || server_uids=""
     local -a seen=() seen_directories=()
     local result="MANUAL" status="수동진단"
@@ -193,9 +198,18 @@ diagnose() {
     elif (( $# )); then
         summary="옵션 파일과 포함 경로 및 그 상위 디렉터리의 권한, 확장 ACL 및 소유자를 확인하세요."
     fi
+    local facts="- 확인한 파일: ${checked}개"$'\n'"- 허용 권한 초과: ${exposed}건"$'\n'"- 확인 필요: ${incomplete}건"
+    if ! command -v ps >/dev/null 2>&1; then facts+=$'\n- ps: 명령 없음'; fi
+    if (( ! $# )); then facts+=$'\n- 옵션 파일: 경로 미지정'; fi
+    if (( include_unknown || ! checked )); then
+        facts+=$'\n- 포함 지시자: 확인 불가'
+    elif (( include_found )); then
+        facts+=$'\n- 포함 지시자: 있음'
+    else
+        facts+=$'\n- 포함 지시자: 없음'
+    fi
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-        "파일 ${checked}개, 허용 권한 초과 ${exposed}건, 확인 필요 ${incomplete}건" \
-        "MySQL option file and include permissions" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$facts" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

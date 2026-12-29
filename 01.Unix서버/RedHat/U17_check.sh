@@ -48,9 +48,9 @@ audit_linux_startup_permissions() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="시작 파일을 모두 조회할 수 없습니다."
-    command_result=""
+    command_result="- 시작 파일: 확인 불가 (시작 디렉터리가 없거나 검색 실패)"
     local counts path scan_ok=true library="${BASH_SOURCE[0]}"
-    command_executed="SysV 및 systemd 시작 파일·디렉터리, 링크 대상 및 상위 경로의 소유자와 권한 검사"
+    command_none "SysV 및 systemd 시작 디렉터리를 찾을 수 없음"
     local paths=()
     for path in /etc/init.d /etc/rc.d /etc/rc[0-6S].d \
         /etc/systemd/system /etc/systemd/system.control /etc/systemd/system.attached \
@@ -65,8 +65,7 @@ audit_linux_startup_permissions() {
     fi
 
     if (( ${#paths[@]} )); then
-        command_ran "find -H ${paths[*]} (시작 파일·링크; 파일별 stat -Lc %u:%a:%F, 링크 대상·상위 경로 확인)"
-        counts="$(find -H "${paths[@]}" \( -type l -xtype d -printf 'unscanned-directory\n' \) -o \
+        counts="$(command_exec find -H "${paths[@]}" \( -type l -xtype d -printf 'unscanned-directory\n' \) -o \
             \( \( -type f -o -type l -o -type d \) \
             -exec env LC_ALL=C stat -Lc '%u:%a:%F:%t:%T' -- {} + \
             \( ! -type l -o ! -xtype f -o -exec "$BASH" -c \
@@ -90,7 +89,14 @@ audit_linux_startup_permissions() {
         if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
             local checked="${BASH_REMATCH[1]}" violations="${BASH_REMATCH[2]}" invalid="${BASH_REMATCH[3]}"
             local group_writable="${BASH_REMATCH[4]}" directories="${BASH_REMATCH[5]}" parent_review="${BASH_REMATCH[6]}"
-            command_result="시작 파일·링크 대상 ${checked}건, 디렉터리 ${directories}건, 기준 미충족 ${violations}건, 형식 오류 ${invalid}건, 그룹 쓰기 ${group_writable}건, 링크 상위 sticky 경로 검토 ${parent_review}건, 검색 완료 ${scan_ok}"
+            command_result="- 시작 파일·링크 대상: ${checked}건"$'\n'"- 디렉터리: ${directories}건"
+            command_result+=$'\n'"- 기준 미충족: ${violations}건"$'\n'"- 형식 오류: ${invalid}건"
+            command_result+=$'\n'"- 그룹 쓰기: ${group_writable}건"$'\n'"- 링크 상위 sticky 경로 검토: ${parent_review}건"
+            if [[ "$scan_ok" == true ]]; then
+                command_result+=$'\n- 검색: 완료'
+            else
+                command_result+=$'\n- 검색: 일부 실패'
+            fi
             if (( violations > 0 )); then
                 diagnosis_result="VULNERABLE"
                 status="취약"
@@ -128,7 +134,7 @@ GUIDELINE_REMEDIATION="시스템 시작 스크립트 파일 소유자 및 권한
 # 진단 수행
 
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_linux_startup_permissions
 
     save_dual_result \
@@ -138,7 +144,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

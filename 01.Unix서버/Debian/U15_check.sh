@@ -42,10 +42,10 @@ linux_local_mount_paths() {
 collect_linux_local_scan_roots() {
     local inventory path device root_device complete=true
     roots=(/)
-    if inventory="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" &&
-       [[ -n "$inventory" ]] && root_device="$(command_ran "stat -Lc %d /"; stat -Lc '%d' / 2>/dev/null)"; then
+    if inventory="$(command_exec findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" &&
+       [[ -n "$inventory" ]] && root_device="$(command_exec stat -Lc '%d' / 2>/dev/null)"; then
         while IFS= read -r -d '' path; do
-            if ! device="$(command_ran "stat -Lc %d $path"; stat -Lc '%d' -- "$path" 2>/dev/null)"; then
+            if ! device="$(command_exec stat -Lc '%d' -- "$path" 2>/dev/null)"; then
                 complete=false
             elif [[ "$device" != "$root_device" ]]; then
                 roots+=("$path")
@@ -64,17 +64,17 @@ audit_linux_orphan_ownership() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="파일 시스템 검색이 완료되지 않았습니다."
-    command_executed="findmnt and find <filesystem> -xdev -nouser"
+
 
     collect_linux_local_scan_roots || errors=$((errors + 1))
 
     for path in "${roots[@]}"; do
-        if ! device="$(command_ran "stat -Lc %d $path"; stat -Lc '%d' -- "$path" 2>/dev/null)"; then
+        if ! device="$(command_exec stat -Lc '%d' -- "$path" 2>/dev/null)"; then
             errors=$((errors + 1))
             continue
         fi
         # find evaluates mountpoint entries even when -xdev prevents descent.
-        if ! matches="$(command_ran "find $path -xdev -nouser -printf %D"; find "$path" -xdev -nouser -printf '%D\n' 2>/dev/null |
+        if ! matches="$(command_exec find "$path" -xdev -nouser -printf '%D\n' 2>/dev/null |
                          awk -v device="$device" '"d" $0 == "d" device { count++ } END { print count+0 }')"; then
             errors=$((errors + 1))
         fi
@@ -84,7 +84,7 @@ audit_linux_orphan_ownership() {
             errors=$((errors + 1))
         fi
     done
-    command_result="검색 시작 경로 ${#roots[@]}개 / 소유자가 없는 항목 ${total}건 / 검색 오류 ${errors}건"
+    command_result="- 검색 시작 경로: ${#roots[@]}개 (${roots[*]})"$'\n'"- 소유자가 없는 항목: ${total}건"$'\n'"- 검색 오류: ${errors}건"
     if (( total > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -115,12 +115,12 @@ GUIDELINE_REMEDIATION="소유자가 존재하지 않는 파일 및 디렉터리 
 
 # 진단 수행
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_linux_orphan_ownership
 
     # 네트워크 마운트가 있거나 목록을 읽지 못하면 양호로 보지 않는다.
     local mount_list="" network_paths="" mount_note=""
-    if ! mount_list="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
+    if ! mount_list="$(command_exec findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
         mount_note="마운트 목록을 조회하지 못해 검색 범위를 확정할 수 없습니다."
     else
         network_paths="$(awk '$NF ~ /^(nfs[234]?|cifs|smbfs|smb3|ncpfs|afs|glusterfs|fuse\.glusterfs|ceph|fuse\.ceph|fuse\.sshfs|lustre|gpfs|9p|davfs|fuse\.davfs|fuse\.s3fs|beegfs)$/ { printf "%s ", $1 }' <<< "$mount_list")"
@@ -129,7 +129,7 @@ diagnose() {
         [[ -z "$network_paths" ]] || mount_note="네트워크 마운트는 검색하지 않았습니다: ${network_paths% }"
     fi
     if [[ -n "$mount_note" ]]; then
-        command_result+=$'\n'"$mount_note"
+        command_result+=$'\n'"- 확인 범위: $mount_note"
         if [[ "$diagnosis_result" == GOOD ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"
@@ -144,7 +144,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

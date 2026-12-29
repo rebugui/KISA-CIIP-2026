@@ -31,8 +31,9 @@ GUIDELINE_REMEDIATION="Windows 인증 모드 사용"
 result="N/A"
 status="N/A"
 summary="D-16의 가이드 대상은 MSSQL Windows 인증 모드입니다."
+command_none "SQL Server의 Windows 인증 모드는 PostgreSQL에 해당하지 않음"
 
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-    "" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "- 적용 대상: SQL Server Windows 인증 모드 (PostgreSQL 해당 없음)" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

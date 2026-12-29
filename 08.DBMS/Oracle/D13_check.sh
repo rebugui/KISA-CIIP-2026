@@ -47,8 +47,7 @@ fi
 
 diagnose() {
     local result="MANUAL" status="수동진단" output platform
-    local command='SELECT platform_name FROM SYS.V_$DATABASE'
-    local evidence="대상 DB의 운영체제를 확인하지 못했습니다."
+    local evidence="- 대상 DB 플랫폼: 확인 불가"
     local summary="대상 DB의 운영체제를 확인하고 Windows이면 ODBC 데이터 원본과 OLE-DB 공급자의 사용 근거를 대조하세요."
     local row='^CIIP:D13:PLATFORM:([a-zA-Z0-9][][a-zA-Z0-9 ()._/-]{0,95}):END$'
 
@@ -57,7 +56,7 @@ diagnose() {
         output=$(printf '%s\n' "$output" | awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") } NF && $0 != "Connected." {print}')
         if [[ "$output" =~ $row ]]; then
             platform=${BASH_REMATCH[1]}
-            evidence="대상 DB 플랫폼: $platform"
+            evidence="- 대상 DB 플랫폼: $platform"
             case "$platform" in
                 Linux|Linux\ *|Solaris\ *|Solaris\[tm\]\ *|AIX*|HP-UX*)
                     result="N/A"; status="N/A"
@@ -69,7 +68,7 @@ diagnose() {
             esac
         fi
     fi
-    oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "$command" \
+    oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

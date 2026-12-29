@@ -50,14 +50,15 @@ diagnose() {
     # 가이드라인은 'root' 그룹을 명시 ($U-08 Guide: # chgrpmem -m - <user> root)
     
     local root_group_row=""
-    root_group_row=$(command_ran "grep '^system:' /etc/group"; grep "^system:" /etc/group 2>/dev/null || echo "")
+    root_group_row=$(command_exec grep "^system:" /etc/group 2>/dev/null || echo "")
     # AIX's 'root' often maps to 'system' group for admin dominance, but 'root' group also exists.
     # Checking both 'root' and 'system' might be safer, but let's stick to 'system' + 'root' or just 'root'?
     # KISA Guide Example: "Step 1) /etc/group 파일에 root 그룹에 포함된 계정 확인"
     # AIX Note in Guide: "AIX uses chgrpmem ... root" -> Implies checking 'root' group.
     
-    local root_group_check=$(command_ran "grep '^root:' /etc/group"; grep "^root:" /etc/group 2>/dev/null || echo "")
-    local system_group_check=$(command_ran "grep '^system:' /etc/group"; grep "^system:" /etc/group 2>/dev/null || echo "")
+    local root_group_check system_group_check root_rc=0 system_rc=0
+    root_group_check=$(command_exec grep "^root:" /etc/group 2>/dev/null) || root_rc=$?
+    system_group_check=$(command_exec grep "^system:" /etc/group 2>/dev/null) || system_rc=$?
     
     local is_vulnerable=false
     local vuln_details=""
@@ -82,8 +83,10 @@ diagnose() {
     fi
 
     # AIX might rely on 'system' group too. Let's include it for informational completeness but flag 'root' primarily per guide.
-    command_result="[Check: root group]${newline}${root_group_check}${newline}${newline}[Check: system group (Info)]${newline}${system_group_check}"
-    command_executed="grep '^root:' /etc/group; grep '^system:' /etc/group"
+    local root_info="${root_group_check//$newline/, }" system_info="${system_group_check//$newline/, }"
+    (( root_rc <= 1 )) || root_info="조회 불가"
+    (( system_rc <= 1 )) || system_info="조회 불가"
+    command_result="- root 그룹: ${root_info:-설정 없음}${newline}- system 그룹: ${system_info:-설정 없음}"
 
     if [ "$is_vulnerable" = true ]; then
         diagnosis_result="MANUAL"
@@ -107,18 +110,20 @@ diagnose() {
     # 기본 GID가 관리자 그룹(0)인 계정은 /etc/group의 구성원 목록에 나타나지 않는다.
     if [ "$diagnosis_result" = GOOD ]; then
         local primary_members=""
-        if ! primary_members=$(command_ran "awk -F: (기본 GID 0 계정) /etc/passwd"; awk -F: '!/^[#+-]/ && $4 == "0" && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
+        if ! primary_members=$(command_exec awk -F: '!/^[#+-]/ && $4 == "0" && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
            [ ! -r /etc/passwd ]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="/etc/passwd를 읽을 수 없어 기본 그룹이 관리자 그룹인 계정을 확인하지 못함"
+            command_result+="${newline}- root 외 기본 GID 0 계정: 조회 불가"
         elif [ -n "$primary_members" ]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="기본 그룹(GID 0)이 관리자 그룹인 계정의 필요 여부 확인: ${primary_members% }"
-            command_result="${command_result}${newline}[GID 0 primary] ${primary_members% }"
+            command_result+="${newline}- root 외 기본 GID 0 계정: ${primary_members% }"
+        else
+            command_result+="${newline}- root 외 기본 GID 0 계정: 없음"
         fi
-        command_executed+="; awk (GID 0) /etc/passwd"
     fi
 
     ciip_account_gate passwd group

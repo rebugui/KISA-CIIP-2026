@@ -41,8 +41,7 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="전역 Bash 시작 파일의 TMOUT 설정을 확인할 수 없습니다."
-    local command_result="전역 Bash 시작 파일 목록 또는 내용 조회 미완료" counts
-    local command_executed="/etc/profile, /etc/bash.bashrc, /etc/bashrc, /etc/profile.d/*.sh의 TMOUT 설정 확인"
+    local command_result="- 전역 Bash TMOUT 설정: 확인 불가 (시작 파일 목록 또는 내용 조회 실패)" counts
     local global_bash_compliant=false
     local files=() file
     local -a unreadable=()
@@ -59,9 +58,12 @@ diagnose() {
     done
 
     if (( ${#unreadable[@]} )); then
-        command_result="전역 Bash 시작 파일 조회 불가: ${unreadable[*]}"
+        command_result="- 전역 Bash TMOUT 설정: 확인 불가 (조회하지 못한 경로 ${unreadable[*]})"
+        command_none "전역 Bash 시작 파일을 읽을 수 없음 (${unreadable[*]})"
+    elif (( ! ${#files[@]} )); then
+        command_none "전역 Bash 시작 파일을 찾을 수 없음"
     elif (( ${#files[@]} )) &&
-       counts="$(command_ran "awk ${files[*]}"; awk '
+       counts="$(command_exec awk '
             # A literal assignment in a file with other commands may be conditional.
             function finish_file() {
                 if (other_commands && (file_compliant || file_out_of_range))
@@ -99,7 +101,7 @@ diagnose() {
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local compliant="${BASH_REMATCH[1]}" out_of_range="${BASH_REMATCH[2]}"
         local complex="${BASH_REMATCH[3]}"
-        command_result="전역 Bash 설정에서 1~600초 지정 ${compliant}건, 범위 밖 ${out_of_range}건, 실행 조건 확인 필요 ${complex}건"
+        command_result="- 전역 Bash TMOUT 1~600초 지정: ${compliant}건"$'\n'"- 전역 Bash TMOUT 범위 밖 지정: ${out_of_range}건"$'\n'"- 실행 조건 확인이 필요한 TMOUT: ${complex}건"
         if (( complex > 0 || (compliant > 0 && out_of_range > 0) )); then
             inspection_summary="세션별 시작 파일의 실행 순서와 실제 TMOUT 적용값을 확인하세요."
         elif (( compliant > 0 )); then
@@ -107,7 +109,7 @@ diagnose() {
             # Global literals do not establish effective policy for each user shell.
             # readonly is not a guideline requirement or proof of complete scope.
             inspection_summary="전역 Bash 파일에는 1~600초 설정이 있으나 사용자별 실제 적용 범위와 승인 예외는 확인이 필요합니다."
-            command_result+=$'\n'"[미확인 범위] 사용자 시작 파일의 재정의·실제 셸 적용값, 외부 계정과 기관 대상 계정·셸, 승인된 모니터링 예외. 담당자 진술만으로 양호를 확정하지 않습니다."
+            command_result+=$'\n'"- 확인하지 못한 범위: 사용자 시작 파일의 재정의·실제 셸 적용값, 외부 계정과 기관 대상 계정·셸, 승인된 모니터링 예외 (담당자 진술만으로 양호를 확정하지 않음)"
         else
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -121,25 +123,25 @@ diagnose() {
         local csh_users="" csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
         if [ -r /etc/passwd ]; then
             local shell_inventory=""
-            if shell_inventory=$(command_ran "awk /etc/passwd"; awk -F: '
+            if shell_inventory=$(command_exec awk -F: '
                 $7 ~ /\/bash$/ { bash_count++; next }
                 $7 ~ /\/t?csh$/ { csh_count++; next }
                 { other_count++ }
                 END { printf "bash %d, csh계열 %d, 그 외 %d(잠금 셸 포함)", bash_count, csh_count, other_count }
             ' /etc/passwd 2>/dev/null); then
-                command_result+=$'\n'"[로컬 passwd 셸 참고] ${shell_inventory}; 전체 NSS 또는 기관 적용 대상 목록을 확정한 자료가 아닙니다."
+                command_result+=$'\n'"- 로컬 계정 셸(참고): ${shell_inventory} (전체 NSS 또는 기관 적용 대상 목록을 확정한 자료가 아님)"
             else
-                command_result+=$'\n'"[로컬 passwd 셸 참고] 조회 실패; 계정·셸 범위 미확인"
+                command_result+=$'\n'"- 로컬 계정 셸(참고): 확인 불가 (/etc/passwd 조회 실패)"
                 csh_unknown=true
             fi
-            csh_users=$(command_ran "awk -F: \$7 ~ /\\/t?csh\$/ { printf \"%s \", \$1 } /etc/passwd"; awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
+            csh_users=$(command_exec awk -F: '$7 ~ /\/t?csh$/ { printf "%s ", $1 }' /etc/passwd 2>/dev/null || true)
         else
             csh_unknown=true
         fi
         if [ -n "$csh_users" ]; then
             for csh_file in /etc/csh.cshrc /etc/csh.login /etc/profile.d/*.csh; do
                 [ -e "$csh_file" ] || continue
-                if ! csh_value=$(command_ran "awk $csh_file"; awk '
+                if ! csh_value=$(command_exec awk '
                     { sub(/#.*/, "") }
                     /(^|[;)[:space:]])unset[[:space:]]+autologout/ { print "0"; next }
                     /(^|[;)[:space:]])set[[:space:]]+autologout([[:space:]]*=|[[:space:]]|$)/ {
@@ -161,7 +163,8 @@ diagnose() {
                 fi
             done
             [ -n "${csh_values// /}" ] || csh_problem="autologout 미설정"
-            command_result="${command_result}"$'\n'"[csh 계정] ${csh_users% } / autologout:${csh_values:- 없음}"
+            csh_values="${csh_values# }"
+            command_result+=$'\n'"- csh 로그인 계정: ${csh_users% }"$'\n'"- autologout: ${csh_values:-설정 없음}"
         fi
         if [ "$csh_unknown" = true ]; then
             diagnosis_result="MANUAL"
@@ -172,7 +175,7 @@ diagnose() {
             status="취약"
             inspection_summary="csh 로그인 계정(${csh_users% })의 자동 종료 설정이 기준(10분 이하)에 맞지 않음: ${csh_problem}"
         fi
-        command_executed+="; awk (csh 계정과 /etc/csh.cshrc·csh.login autologout)"
+
     fi
 
     save_dual_result \
@@ -182,7 +185,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

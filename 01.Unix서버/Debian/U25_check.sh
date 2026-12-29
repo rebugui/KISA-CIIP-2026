@@ -42,10 +42,10 @@ linux_local_mount_paths() {
 collect_linux_local_scan_roots() {
     local inventory path device root_device complete=true
     roots=(/)
-    if inventory="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" &&
-       [[ -n "$inventory" ]] && root_device="$(command_ran "stat -Lc %d /"; stat -Lc '%d' / 2>/dev/null)"; then
+    if inventory="$(command_exec findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" &&
+       [[ -n "$inventory" ]] && root_device="$(command_exec stat -Lc '%d' / 2>/dev/null)"; then
         while IFS= read -r -d '' path; do
-            if ! device="$(command_ran "stat -Lc %d $path"; stat -Lc '%d' -- "$path" 2>/dev/null)"; then
+            if ! device="$(command_exec stat -Lc '%d' -- "$path" 2>/dev/null)"; then
                 complete=false
             elif [[ "$device" != "$root_device" ]]; then
                 roots+=("$path")
@@ -65,7 +65,7 @@ audit_linux_world_writable() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="지정한 범위의 전체 사용자 쓰기 가능 항목을 모두 확인할 수 없습니다."
-    command_executed="find -xdev로 기타 사용자 쓰기 비트가 있는 파일 및 디렉터리 집계"
+    command_none "검색할 수 있는 경로가 지정되지 않음"
 
     if (( $# == 0 )); then
         collect_linux_local_scan_roots || complete=false
@@ -79,11 +79,11 @@ audit_linux_world_writable() {
     done
 
     for root in "${roots[@]}"; do
-        if ! device="$(command_ran "stat -Lc %d $root"; stat -Lc '%d' -- "$root" 2>/dev/null)"; then
+        if ! device="$(command_exec stat -Lc '%d' -- "$root" 2>/dev/null)"; then
             complete=false
             continue
         fi
-        if ! counts="$(command_ran "find -H $root -xdev -perm -0002 ( -type f -o -type d ) -printf %D:%y:%m"; find -H "$root" -xdev -perm -0002 \( -type f -o -type d \) -printf '%D:%y:%m\n' 2>/dev/null |
+        if ! counts="$(command_exec find -H "$root" -xdev -perm -0002 \( -type f -o -type d \) -printf '%D:%y:%m\n' 2>/dev/null |
             awk -F: -v device="$device" '
                 "d" $1 != "d" device { next }
                 $2 == "f" { files++; next }
@@ -101,7 +101,10 @@ audit_linux_world_writable() {
             complete=false
         fi
     done
-    command_result="검색 경로 ${#roots[@]}개, 전체 사용자 쓰기 가능 파일 ${files}개, 디렉터리 ${directories}개, sticky 디렉터리 ${sticky}개, 검색 완료 ${complete}"
+    command_result="- 검색 경로: ${#roots[@]}개${roots[*]:+ (${roots[*]})}"
+    command_result+=$'\n'"- 전체 사용자 쓰기 가능 파일: ${files}개"$'\n'"- 전체 사용자 쓰기 가능 디렉터리(sticky 없음): ${directories}개"
+    command_result+=$'\n'"- 전체 사용자 쓰기 가능 디렉터리(sticky 있음): ${sticky}개"
+    command_result+=$'\n'"- 검색: $([[ "$complete" == true ]] && echo 완료 || echo '일부 실패')"
     if [[ "$complete" == true ]]; then
         if (( files == 0 && directories == 0 )); then
             diagnosis_result="GOOD"
@@ -132,7 +135,7 @@ GUIDELINE_REMEDIATION="worldwritable 파일 존재 여부를 확인하고 불필
 
 # 진단 수행
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_linux_world_writable "$@"
 
     if (( $# > 0 )) && [[ "$diagnosis_result" == GOOD ]]; then
@@ -143,7 +146,7 @@ diagnose() {
 
     # 네트워크 마운트가 있거나 목록을 읽지 못하면 양호로 보지 않는다.
     local mount_list="" network_paths="" mount_note=""
-    if ! mount_list="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
+    if ! mount_list="$(command_exec findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
         mount_note="마운트 목록을 조회하지 못해 검색 범위를 확정할 수 없습니다."
     else
         network_paths="$(awk '$NF ~ /^(nfs[234]?|cifs|smbfs|smb3|ncpfs|afs|glusterfs|fuse\.glusterfs|ceph|fuse\.ceph|fuse\.sshfs|lustre|gpfs|9p|davfs|fuse\.davfs|fuse\.s3fs|beegfs)$/ { printf "%s ", $1 }' <<< "$mount_list")"
@@ -152,7 +155,7 @@ diagnose() {
         [[ -z "$network_paths" ]] || mount_note="네트워크 마운트는 검색하지 않았습니다: ${network_paths% }"
     fi
     if [[ -n "$mount_note" ]]; then
-        command_result+=$'\n'"$mount_note"
+        command_result+=$'\n'"- 확인 범위: $mount_note"
         if [[ "$diagnosis_result" == GOOD ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"
@@ -167,7 +170,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

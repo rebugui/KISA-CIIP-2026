@@ -24,17 +24,20 @@ GUIDELINE_REMEDIATION="불필요한 Proxy 설정 존재 여부 점검 및 제한
 result="MANUAL"
 status="수동진단"
 summary="운영 프록시 경로와 승인 목록을 확인하세요."
-evidence=""
+evidence="- 프록시 경로 또는 후보: 확인 불가"
 if scan="$(CIIP_TOMCAT_PROXY_REVIEW= inspect_web_proxy_routes Tomcat "" "$@" 2>/dev/null)"; then
     read -r _ checked observed _ incomplete <<< "$scan"
     routes="${observed}건"
     if (( checked == 0 )); then routes="미확인"; fi
-    evidence="설정 ${checked}개, 프록시 경로 또는 후보 ${routes}, 미승인 경로 건수 미확인, 확인 불가 ${incomplete}개"
+    evidence="- 확인한 설정: ${checked}개
+- 프록시 경로 또는 후보: $routes
+- 미승인 경로 건수: 미확인
+- 확인 불가: ${incomplete}개"
     case "${CIIP_TOMCAT_PROXY_REVIEW:-}" in
-        APPROVED|UNAPPROVED) evidence+=" 담당자 입력: $CIIP_TOMCAT_PROXY_REVIEW." ;;
+        APPROVED|UNAPPROVED) evidence+=$'\n'"- 담당자 입력: $CIIP_TOMCAT_PROXY_REVIEW" ;;
     esac
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

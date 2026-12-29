@@ -19,26 +19,29 @@ GUIDELINE_CRITERIA_GOOD="파일 업로드 및 다운로드 용량을 제한한 �
 GUIDELINE_CRITERIA_BAD="파일 업로드 및 다운로드 용량을 제한하지 않은 경우"
 GUIDELINE_REMEDIATION="파일 업로드 및 다운로드 용량을 허용 가능한 최소 범위로 제한하여 설정"
 
-command="Apache DUMP_INCLUDES, LimitRequestBody 선언"
 summary="업로드·다운로드 경로별 유효 용량 제한과 적용 설정 또는 전송 기록을 대조하세요."
-evidence="대상 Apache 설정의 LimitRequestBody 선언을 확인하지 못했습니다."
+evidence="- LimitRequestBody 선언: 확인 불가 (Apache 설정 조회 실패)"
 pattern='^[[:blank:]]*limitrequestbody[[:blank:]]+'
 if positive=$(scan_apache_directives "$pattern[1-9][0-9]*[[:blank:]]*$") &&
     zero=$(scan_apache_directives "$pattern[0]+[[:blank:]]*$"); then
-    evidence="LimitRequestBody 양수 선언 ${positive}건, 0 선언 ${zero}건. 경로별 적용 및 다운로드 제한 미확인."
+    evidence="- LimitRequestBody 양수 선언: ${positive}건
+- LimitRequestBody 0 선언: ${zero}건"
+elif ! apache_inspection_executable >/dev/null; then
+    evidence="- Apache 설정 조회 도구: 명령 없음"
 fi
 case "${CIIP_APACHE_DOWNLOAD_LIMIT:-}" in
-    LIMITED|DISABLED|UNLIMITED) evidence+=" 다운로드에 대한 담당자 입력: $CIIP_APACHE_DOWNLOAD_LIMIT." ;;
+    LIMITED|DISABLED|UNLIMITED) evidence+=$'\n'"- 다운로드에 대한 담당자 입력: $CIIP_APACHE_DOWNLOAD_LIMIT" ;;
 esac
 if (( $# )); then
-    evidence+=" 담당자가 입력한 업로드 제한값 $#건."
+    evidence+=$'\n'"- 담당자가 입력한 업로드 제한값: $#건"
     for limit in "$@"; do
         if [[ "$limit" =~ ^[0-9]{1,20}$ ]]; then
-            evidence+=" 업로드 제한 담당자 입력(바이트): $limit."
+            evidence+=$'\n'"- 업로드 제한 담당자 입력(바이트): $limit"
         fi
     done
 fi
+evidence+=$'\n- 확인 범위: 경로별 적용 여부 및 다운로드 제한 미확인'
 
-save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL "$summary" "$evidence" "$(command_report 'Apache 설정 조회 불가')" \
+save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL "$summary" "$evidence" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

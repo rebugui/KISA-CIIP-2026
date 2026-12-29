@@ -44,19 +44,19 @@ diagnose() {
     version=$(mysql_item_rows) || version=""
     if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+[A-Za-z0-9._+~:-]{0,100}$ ]]; then
         mysql_rows_ready=1
-        evidence="$version"
+        evidence="- MySQL 서버 버전: $version"
         summary="실행 중인 서버 빌드를 해당 배포판의 보안 권고 및 패치 적용 기록과 대조하세요."
     fi
     if [[ -z "$evidence" ]]; then
         if ! command -v mysql >/dev/null 2>&1; then
-            evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 서버 설정을 조회하지 못했습니다."
+            evidence="- mysql: 명령 없음"$'\n'"- MySQL 서버 버전: 확인 불가"
         else
-            evidence="실행 중인 서버 버전 판정에 필요한 조회 결과를 확보하지 못했습니다."
+            evidence="- MySQL 서버 버전: 확인 불가 (유효한 조회 결과 없음)"
         fi
     fi
 
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "SELECT VERSION_WITH_UPDATE() or VERSION() on target server" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

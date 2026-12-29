@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-08'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -47,7 +48,7 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "대상 SQL Server의 전체 로그인 검증 형식을 읽을 수 있는 관리자 권한을 확인하세요."
 $command_result = ""
-$commandExecuted = "read-only SQL Server verifier format counts"
+$commandExecuted = ''
 
 $query = @'
 IF IS_SRVROLEMEMBER('sysadmin') = 1
@@ -66,7 +67,7 @@ try {
         $weak = [int]$rows[0].Weak
         $unknown = $total - $strong - $weak
         if ($unknown -ge 0) {
-            $command_result = "활성 SQL 로그인 ${total}개, 버전 2·3 검증값 ${strong}개, 버전 1 검증값 ${weak}개, 확인 필요 ${unknown}개"
+            $command_result = "- 활성 SQL 로그인: ${total}개`n- 버전 2·3 검증값: ${strong}개`n- 버전 1 검증값: ${weak}개`n- 확인 필요: ${unknown}개"
             if ($weak -gt 0) {
                 $diagnosis_result = "VULNERABLE"
                 $status = "취약"

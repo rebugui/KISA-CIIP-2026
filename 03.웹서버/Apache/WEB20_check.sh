@@ -37,7 +37,6 @@ GUIDELINE_REMEDIATION="웹 서비스 내 SSL/TLS 활성화 설정"
 host="${CIIP_HTTPS_HOST:-${CIIP_HTTP_HOST:-}}"
 port="${CIIP_HTTPS_PORT:-443}"
 loopback="${CIIP_HTTP_LOOPBACK:-127.0.0.1}"
-command="local TLS handshake and plain HTTP confirmation"
 CIIP_REPORT_INSTANCE="apache-tls:unselected"
 if [[ -n "$host" ]]; then
     # A virtual host can serve different protocols on different local listeners.
@@ -47,7 +46,6 @@ if [[ -n "$host" ]]; then
         report_host=$(printf '%s' "$host" | LC_ALL=C tr 'A-Z' 'a-z')
         if [[ "$report_host" == *:* && "$report_host" != \[* ]]; then report_host="[$report_host]"; fi
         CIIP_REPORT_INSTANCE="https://${report_host}:${port} via ${loopback}"
-        command+=" ($CIIP_REPORT_INSTANCE)"
     else
         CIIP_REPORT_INSTANCE="apache-tls:invalid"
         CIIP_HISTORY_UNSCOPED=1
@@ -70,8 +68,17 @@ if [[ -n "$host" ]] &&
                 fi ;;
     esac
 fi
+case "$evidence" in
+    HTTP*) evidence="- 평문 응답: $evidence" ;;
+    TLS) evidence="- TLS 핸드셰이크: 성공" ;;
+    *)
+        if [[ -z "$host" ]]; then evidence="- HTTPS 가상 호스트: 미지정"
+        elif [[ "$CIIP_REPORT_INSTANCE" == apache-tls:invalid ]]; then evidence="- HTTPS 접속 대상: 입력 형식 오류"
+        elif ! command -v curl >/dev/null; then evidence="- curl: 명령 없음"
+        else evidence="- TLS 연결: 확인 불가 (유효한 응답 미확인)"; fi ;;
+esac
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report 'TLS 확인 입력 없음 또는 형식 오류')" "$GUIDELINE_PURPOSE" \
+    "" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
     "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

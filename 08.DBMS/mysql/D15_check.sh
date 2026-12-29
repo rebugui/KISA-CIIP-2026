@@ -29,8 +29,9 @@ GUIDELINE_CRITERIA_GOOD="Listener 관련 설정 파일에 대한 권한이 관�
 GUIDELINE_CRITERIA_BAD="Listener 관련 설정 파일에 대한 권한이 일반 사용자로 설정되어 있고, Listener로 파라미터를 변경할 수 없게 옵션이 설정되지 않은 경우"
 GUIDELINE_REMEDIATION="주요 파일 및 로그 파일에 대한 권한을 관리자로 제한"
 
+command_none "MySQL에는 Oracle Listener 로그·트레이스 변경 기능이 없음"
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
-    "Oracle 리스너의 로그 및 트레이스 변경 제한 항목입니다." "" "KISA D-15 applicability and evidence" \
+    "Oracle 리스너의 로그 및 트레이스 변경 제한 항목입니다." "- Oracle Listener: MySQL 미지원" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

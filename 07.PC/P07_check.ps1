@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-07"
@@ -39,15 +40,15 @@ $commandOutput = ""
 try {
     $formats = @()
     $volumeDetails = @()
-    foreach ($vol in (Get-Volume -ErrorAction Stop)) {
+    foreach ($vol in (Invoke-CiipCommand { Get-Volume -ErrorAction Stop } -Fields DriveLetter,Path,DriveType,FileSystem)) {
         $kind = [string]$vol.DriveType
         if ($kind -in @('CD-ROM', 'Network', 'RAM Disk')) { continue }
         $format = [string]$vol.FileSystem
-        $volumeDetails += "DriveLetter=$($vol.DriveLetter) Path=$($vol.Path) DriveType=$kind FileSystem=$format"
+        $volumeDetails += "- 볼륨 $($volumeDetails.Count + 1) 파일 시스템: $(if ($format) { $format } else { '확인 불가' }) ($kind $($vol.DriveLetter) $($vol.Path))"
         if ($kind -notin @('Fixed', 'Removable')) { $format = 'Unknown' }
         $formats += $format
     }
-    $commandOutput = $volumeDetails -join "`n"
+    $commandOutput = (@("- 대상 볼륨 수: $($formats.Count)") + $volumeDetails) -join "`n"
     if ($formats.Count -gt 0 -and @($formats -ne 'NTFS').Count -eq 0) {
         $finalResult = "GOOD"
         $summary = "대상 디스크 볼륨 $($formats.Count)개 모두 NTFS"
@@ -65,7 +66,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 디스크 볼륨: 확인 불가 (조회 실패)'
 }
 
 # 2. 결과 저장

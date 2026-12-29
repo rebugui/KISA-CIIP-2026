@@ -5,6 +5,8 @@ source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 workspace=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$workspace"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 batch_json() {
     local operation="$1" input="$2"
@@ -28,7 +30,7 @@ run_item() (
         while IFS= read -r -d '' argument; do arguments+=("$argument"); done < "$workspace/$id"
     fi
     rm -f -- "$workspace/child-status"
-    ciip_bounded_check 30 env WS_RUNALL_MODE=1 bash -c '
+    ciip_bounded_item "$workspace" 30 env WS_RUNALL_MODE=1 bash -c '
         status_file=$1
         shift
         bash "$@"
@@ -41,8 +43,8 @@ run_item() (
 good=0 vulnerable=0 manual=0 excluded=0 errors=0
 : > "$workspace/items"
 : > "$workspace/errors"
-: > "$workspace/summary"
-: > "$workspace/error-summary"
+: > "$workspace/blocks"
+: > "$workspace/verdicts"
 # Collect all automatic results before asking the operator for statements.
 for id in "${items[@]}"; do
     [[ -f "$SCRIPT_DIR/${id//-/}_check.sh" ]] || continue
@@ -83,19 +85,8 @@ for id in "${items[@]}"; do
             esac
             if [[ -s "$workspace/items" ]]; then printf ',\n' >> "$workspace/items"; fi
             awk '{print "    " $0}' "$workspace/output" >> "$workspace/items"
-            printf '점검 ID: %s\n직전 점검 ID: %s\n' "$(cat "$workspace/current")" "$(cat "$workspace/previous")" >> "$workspace/summary"
-            if [[ -n "$(cat "$workspace/operator")" ]]; then
-                printf '%s 담당자 진술: ' "$id" >> "$workspace/summary"
-                cat "$workspace/operator" >> "$workspace/summary"
-            fi
-            printf '%s %s ' "$id" "$verdict" >> "$workspace/summary"
-            cat "$workspace/detail" >> "$workspace/summary"
-            # The text summary omits evidence; keep its scope and service state notes.
-            awk -v id="$id" '
-                /"command_result"/ && match($0, /점검 범위:[^"\\]*/) { print id " " substr($0, RSTART, RLENGTH) }
-                /^[[:space:]]*"service_state": "/ {
-                    sub(/^[[:space:]]*"service_state": "/, ""); sub(/",?$/, ""); print id " 서비스 상태: " $0
-                }' "$workspace/output" >> "$workspace/summary"
+            { printf '\n'; ciip_render_item < "$workspace/output"; } >> "$workspace/blocks" || exit 1
+            printf '%s %s\n' "$id" "$verdict" >> "$workspace/verdicts"
         else
             case "$?" in
                 2) reason="wrong or missing item_id" ;;
@@ -115,7 +106,8 @@ for id in "${items[@]}"; do
     if [[ -n "$reason" ]]; then
         if (( errors )); then printf ',\n' >> "$workspace/errors"; fi
         printf '{"item_id":"%s","reason":"%s"}' "$id" "$reason" >> "$workspace/errors"
-        printf '%s ERROR %s\n' "$id" "$reason" >> "$workspace/error-summary"
+        { printf '\n'; ciip_render_failed_item "$id" "$reason"; } >> "$workspace/blocks"
+        printf '%s ERROR\n' "$id" >> "$workspace/verdicts"
         errors=$((errors + 1))
     fi
 done
@@ -164,10 +156,7 @@ trap 'rm -rf -- "$workspace" "$base.lock"' EXIT
     cat "$workspace/errors"
     printf ']\n}\n'
 } > "$base.lock/report.json"
-{
-    printf '%s 전체 진단 결과 (%d/%d)\n' "$platform" "$(( ${#items[@]} - errors ))" "${#items[@]}"
-    cat "$workspace/summary" "$workspace/error-summary"
-} > "$base.lock/report.txt"
+ciip_report_batch_text 웹서버 "$platform" "${#items[@]}" "$workspace/blocks" "$workspace/verdicts" > "$base.lock/report.txt"
 mv "$base.lock/report.txt" "$base.txt"
 if ! mv "$base.lock/report.json" "$base.json"; then rm -f -- "$base.txt"; exit 1; fi
 printf '%s.json\n' "$base"

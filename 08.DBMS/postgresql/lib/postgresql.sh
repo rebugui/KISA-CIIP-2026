@@ -3,6 +3,7 @@ DBMS_PRODUCT=POSTGRES
 source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
 [[ "${1:-}" == --print-evidence-sql ]] || ! type command_log_start >/dev/null 2>&1 || command_log_start
 CIIP_PG_GIVEN_TARGET="${DB_HOST:-}${DB_PORT:-}${PGHOST:-}${PGPORT:-}"
+pg_missing_ready=""
 
 pg_scope_read() {
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
@@ -140,9 +141,9 @@ handle_missing_tools() {
     local diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="로컬 psql을 찾지 못했습니다. bash ${item_id//-/}_check.sh --print-evidence-sql로 조회문을 출력하고, 같은 대상의 DBA 조회 결과를 증적 요청에 입력하세요."
-    local command_result="PATH에서 psql 실행 파일을 찾을 수 없습니다."
-    local command_executed="command -v psql"
-    ! type command_ran >/dev/null 2>&1 || command_ran "$command_executed"
+    local command_result="- psql: 명령 없음"
+    local command_executed=""
+    command_none "psql 명령 없음"
 
     # Pass through guideline variables
     pg_save_catalog_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
@@ -164,8 +165,7 @@ prompt_postgresql_connection() {
     if pg_has_submission; then return 0; fi
 
     if [[ -n "${CIIP_POSTGRESQL_SYSTEM_IDENTIFIER:-}" || ! -t 0 ]]; then
-        ! type command_ran >/dev/null 2>&1 || command_ran "psql -XAtw -h $DB_HOST -p $DB_PORT -U $DB_ADMIN_USER -d postgres -c 'SELECT 1;'"
-        PGCONNECT_TIMEOUT=3 PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" command psql -XAtw \
+        PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" dbms_client_exec PGPASSWORD "" PGCONNECT_TIMEOUT=3 command psql -XAtw \
             -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres -c "SELECT 1;" </dev/null >/dev/null 2>&1
         return
     fi
@@ -191,8 +191,7 @@ prompt_postgresql_connection() {
 
     while [ $retry_count -lt $max_retries ]; do
         # PostgreSQL 연결 테스트
-        ! type command_ran >/dev/null 2>&1 || command_ran "psql -h $DB_HOST -p $DB_PORT -U $DB_ADMIN_USER -d postgres -c 'SELECT 1;'"
-        if PGPASSWORD="${DB_ADMIN_PASS}" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -c "SELECT 1;" &>/dev/null; then
+        if PGPASSWORD="${DB_ADMIN_PASS}" dbms_client_exec PGPASSWORD "" psql -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" -d postgres -c "SELECT 1;" &>/dev/null; then
             echo "[INFO] PostgreSQL 연결 성공" >&2
             export DB_ADMIN_USER DB_ADMIN_PASS DB_HOST DB_PORT
             return 0
@@ -208,6 +207,21 @@ prompt_postgresql_connection() {
     return 1
 }
 
+# The serial inventory loop owns one private capture pair. Only the database
+# name varies between calls. Keep large results on disk until replay.
+pg_scan_read() {
+    local database="$1" buffer="$2" label="$3" quoted
+    shift 3
+    if [[ -z "$buffer" ]]; then pg_catalog_read "$database" "$@"; return; fi
+    local -a status
+    command_quote "$database" quoted
+    if [[ -n "${PGCONNECT_TIMEOUT:-}" ]]; then export PGCONNECT_TIMEOUT; fi
+    command psql "$@" | cat > "$buffer" &&
+        status=("${PIPESTATUS[@]}") || status=("${PIPESTATUS[@]}")
+    if (( status[1] != 0 )); then command_log_failed; return 125; fi
+    ciip_replay_output "PGPASSWORD=(비밀번호 생략) PGDATABASE=$quoted$label" "$buffer" "${status[0]}"
+}
+
 scan_postgresql_catalogs() {
     local query="$1" pattern="$2" zero="$3" databases database state
     local checked=0 findings=0 incomplete=0
@@ -217,6 +231,23 @@ scan_postgresql_catalogs() {
 
     if databases="$(PGDATABASE=postgres PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
         "${connection[@]}" -c "$list_query" </dev/null 2>/dev/null)"; then
+        local buffer="" label="" arg quoted
+        local -a args=(-XAt -w -v ON_ERROR_STOP=1 "${connection[@]}" -c "$query")
+        if [[ -n "${CIIP_COMMAND_LOG:-}" ]] && ! pg_has_submission; then
+            buffer="$CIIP_COMMAND_LOG.pg.$RANDOM$RANDOM"
+            if ! (umask 077; set -C; : > "$buffer" && : > "$buffer.err"); then
+                command_log_failed
+                buffer=""
+            fi
+            if [[ -n "${PGCONNECT_TIMEOUT:-}" ]]; then
+                command_quote "$PGCONNECT_TIMEOUT" quoted
+                label=" PGCONNECT_TIMEOUT=$quoted"
+            fi
+            for arg in command psql "${args[@]}"; do
+                command_quote "$arg" quoted
+                label+=" $quoted"
+            done
+        fi
         while IFS= read -r database; do
             if [[ ! "$database" =~ ^CIIP:DB:([^[:cntrl:]]+)$ ]]; then
                 incomplete=$((incomplete + 1))
@@ -224,8 +255,8 @@ scan_postgresql_catalogs() {
             fi
             database="${BASH_REMATCH[1]}"
             # Treat catalog names as database names, never connection strings.
-            if state="$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" -XAt -w -v ON_ERROR_STOP=1 \
-                "${connection[@]}" -c "$query" </dev/null 2>/dev/null)" &&
+            if state="$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_scan_read "$database" "$buffer" "$label" \
+                "${args[@]}" </dev/null 2>/dev/null)" &&
                 [[ "$state" =~ $pattern ]]; then
                 checked=$((checked + 1))
                 if [[ "$state" != "$zero" ]]; then findings=$((findings + 1)); fi
@@ -233,6 +264,7 @@ scan_postgresql_catalogs() {
                 incomplete=$((incomplete + 1))
             fi
         done <<< "$databases"
+        if [[ -n "$buffer" ]]; then rm -f -- "$buffer" "$buffer.err" || :; fi
     else
         incomplete=1
     fi
@@ -242,12 +274,12 @@ scan_postgresql_catalogs() {
 check_postgresql_service() {
     if pg_has_submission; then return 0; fi
     if ! command -v pg_isready &>/dev/null; then
+        pg_missing_ready=1
         echo "WARNING: pg_isready not found. Skipping service check." >&2
         return 0  # Continue, but warn
     fi
 
-    ! type command_ran >/dev/null 2>&1 || command_ran "pg_isready -h $DB_HOST -p $DB_PORT -U ${DB_ADMIN_USER:-postgres} -d postgres"
-    if ! PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_isready -h "${DB_HOST}" -p "${DB_PORT}" \
+    if ! PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" dbms_client_exec PGPASSWORD "" pg_isready -h "${DB_HOST}" -p "${DB_PORT}" \
         -U "${DB_ADMIN_USER:-postgres}" -d postgres &>/dev/null; then
         return 1  # Service not running
     fi
@@ -272,11 +304,8 @@ handle_dbms_not_running() {
     dbms_name="PostgreSQL"
 
     local inspection_summary="${dbms_name} 서비스 응답을 확인하지 못했습니다. 대상 주소와 서비스 상태를 확인하세요."
-    local command_result="${dbms_name} service not running"
+    local command_result="- ${dbms_name} 서비스 응답: 확인 불가"
     local command_executed=""
-
-    # Get appropriate check command
-    command_executed="pg_isready -h ${DB_HOST} -p ${DB_PORT} -U ${DB_ADMIN_USER:-postgres} -d postgres"
 
     # Pass through guideline variables
     pg_save_catalog_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
@@ -299,8 +328,8 @@ handle_dbms_connection_failed() {
     dbms_name="PostgreSQL"
 
     local inspection_summary="${dbms_name} 연결을 확인하지 못했습니다. 접속 정보와 조회 권한을 확인하세요."
-    local command_result="Connection failed"
-    local command_executed=$(get_postgresql_connection_info)
+    local command_result="- PostgreSQL 접속: 확인 불가 (연결 실패)"
+    local command_executed=""
 
     # Pass through guideline variables
     pg_save_catalog_result "${item_id}" "${item_name}" "${status}" "${diagnosis_result}" \
@@ -356,17 +385,18 @@ diagnose_postgresql_role_policy() {
 
     local roles counts total excess
     local roles_query="$(pg_roles_query "$inventory")"
-    command_executed="psql (read-only role inventory)"
+    command_result="- ${role_label} 목록: 확인 불가"
     inspection_summary="${role_label} 목록을 조회할 수 없습니다."
     if [[ ! "$database" =~ [[:cntrl:]] ]] &&
         roles=$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" -XAt -w -v ON_ERROR_STOP=1 \
             -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" \
             -c "$roles_query" 2>/dev/null); then
         if [[ "$roles" == 1:* || ( -z "$roles" && "$allow_empty" == 1 ) ]]; then
-            command_result="승인 대조용 역할 목록 조회 완료"
+            command_result="- 승인 대조용 역할 목록: 조회 완료"
         fi
         inspection_summary="${policy_variable}에 한 줄에 하나씩 승인된 ${role_label} 목록을 지정하세요."
         if [[ -f "$policy_file" && -r "$policy_file" ]]; then
+            dbms_submission "$policy_file"
             if counts="$(LC_ALL=C awk -v allow_empty="$allow_empty" -v bom=$'\xef\xbb\xbf' '
                 FILENAME == ARGV[1] {
                     if (FNR == 1 && index($0, bom) == 1) $0=substr($0, length(bom)+1)
@@ -389,7 +419,7 @@ diagnose_postgresql_role_policy() {
                 }
             ' /dev/fd/3 - 3< "$policy_file" <<< "$roles")"; then
                 read -r total excess <<< "$counts"
-                command_result="${role_label} ${total}개, 승인 목록에 없는 역할 ${excess}개"
+                command_result="- ${role_label}: ${total}개"$'\n'"- 승인 목록에 없는 역할: ${excess}개"
                 if (( excess )); then
                     diagnosis_result="VULNERABLE"
                     status="취약"

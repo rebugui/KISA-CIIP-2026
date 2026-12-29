@@ -1,29 +1,27 @@
 #!/bin/bash
 # Print only filesystem types, counts and status. Never pass collected names to the report.
 # results.sh가 없으면 기록하지 않는다.
-declare -F command_ran >/dev/null || command_ran() { :; }
+declare -F command_exec >/dev/null || command_exec() (
+    while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do export "$1"; shift; done
+    "$@"
+)
 
 hidden_mount_table() {
     local os="$1"
     case "$os" in
-        Linux) command_ran "awk /proc/self/mountinfo" ;;
-        SunOS|HP-UX) command_ran "awk /etc/mnttab" ;;
-        AIX) command_ran "mount" ;;
-    esac
-    case "$os" in
         Linux)
-            LC_ALL=C awk '{
+            command_exec LC_ALL=C awk '{
                 for (i=7; i<=NF && $i!="-"; i++) {}
                 if (i+3>NF || $5!~/^\//) exit 1
                 print $(i+1) "\t" $5
             }' /proc/self/mountinfo ;;
         SunOS|HP-UX)
-            LC_ALL=C awk 'NF && $1!~/^#/ {
+            command_exec LC_ALL=C awk 'NF && $1!~/^#/ {
                 if (NF<4 || $2!~/^\//) exit 1
                 print $3 "\t" $2
             }' /etc/mnttab ;;
         AIX)
-            LC_ALL=C mount | LC_ALL=C awk '
+            command_exec LC_ALL=C mount | LC_ALL=C awk '
                 $1=="node" || $1~/^-+$/ || !NF {next}
                 $1~/^\// && $2~/^\// && NF>=3 {print $3 "\t" $2; next}
                 $3~/^\// && NF>=4 {print $4 "\t" $3; next}
@@ -93,8 +91,7 @@ hidden_inventory() {
             pattern="${other//\*/\\*}"; pattern="${pattern//\?/\\?}"; pattern="${pattern//\[/\\[}"
             expression+=(-path "$pattern" -prune -o)
         done
-        command_ran "find ${expression[*]} -name '.*' (숨김 파일·디렉터리·링크 집계)"
-        if counts="$(set -o pipefail; LC_ALL=C find "${expression[@]}" -name '.*' ! -name . ! -name .. \
+        if counts="$(set -o pipefail; command_exec LC_ALL=C find "${expression[@]}" -name '.*' ! -name . ! -name .. \
                 \( -type f -o -type d -o -type l \) -exec /bin/sh -c '
                     f=0; d=0; l=0
                     for p do
@@ -121,21 +118,24 @@ audit_local_hidden_files() {
     local values rc os scanned remote virtual unknown errors files dirs links
     diagnosis_result=MANUAL; status=수동진단
     inspection_summary="마운트 목록과 접근 권한을 확인하고 로컬 파일시스템의 숨김 항목 용도를 검토하세요."
-    command_executed="현재 마운트 목록 전후 대조, 루트 및 각 로컬 마운트에서 find -xdev로 숨김 파일·디렉터리·링크 집계"
-    command_result="마운트 범위 또는 검색 결과 미확인. 네트워크·자동 마운트 및 가상 파일시스템은 점검 범위에서 제외합니다."
-    os="$(uname -s)" || return 0
+    command_executed=""  # RedHat and Solaris still pass this; the recorded commands are used.
+    command_result=$'- 숨김 항목 집계: 확인 불가 (마운트 범위 또는 검색 결과 미확인)\n- 확인 범위: 로컬 파일시스템 (네트워크·자동 마운트 및 가상 파일시스템 제외)'
+    os="$(command_exec uname -s)" || return 0
     export CIIP_COMMAND_LOG
     if values="$(ciip_bounded_check 90 bash "$SCRIPT_DIR/lib/hidden_files.sh" "$os" 2>/dev/null)"; then
         [[ "$values" =~ ^[0-9]+(\ [0-9]+){7}$ ]] || return 0
         read -r scanned remote virtual unknown errors files dirs links <<< "$values"
-        command_result="검색 완료 로컬 마운트 ${scanned}개, 제외 네트워크·자동 ${remote}개, 제외 가상 ${virtual}개, 미분류 ${unknown}개, 검색·범위 오류 ${errors}개, 숨김 파일 ${files}개, 디렉터리 ${dirs}개, 링크 ${links}개"
+        printf -v command_result -- '- %s: %s개\n' "숨김 파일" "$files" "숨김 디렉터리" "$dirs" "숨김 링크" "$links" \
+            "검색을 마친 로컬 마운트" "$scanned" "제외한 네트워크·자동 마운트" "$remote" "제외한 가상 마운트" "$virtual" \
+            "종류를 알 수 없는 마운트" "$unknown" "검색·범위 오류" "$errors"
+        command_result="${command_result%$'\n'}"
         if (( scanned && !(unknown || errors || files || dirs || links) )); then
             diagnosis_result=GOOD; status=양호
             inspection_summary="확인한 로컬 파일시스템 전체에서 숨김 파일·디렉터리·링크를 찾지 못했습니다."
         fi
     else
         rc=$?
-        case "$rc" in 124|137) command_result+=" 검색 시간 제한 90초 초과." ;; esac
+        case "$rc" in 124|137) command_result+=$'\n- 검색 시간 제한: 90초 초과' ;; esac
     fi
     return 0
 }
@@ -143,6 +143,10 @@ audit_local_hidden_files() {
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
     set -o pipefail
     # The parent exports its command log; this worker appends to it.
-    command_ran() { [[ -z "${CIIP_COMMAND_LOG:-}" ]] || printf '%s\n' "${1//[[:cntrl:]]/?}" >> "$CIIP_COMMAND_LOG"; }
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && -r "${BASH_SOURCE[0]%/*}/results.sh" ]]; then
+        parent_log=$CIIP_COMMAND_LOG
+        source "${BASH_SOURCE[0]%/*}/results.sh"
+        CIIP_COMMAND_LOG=$parent_log
+    fi
     hidden_inventory "$1"
 fi

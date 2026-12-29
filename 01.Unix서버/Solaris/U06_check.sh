@@ -42,7 +42,6 @@ diagnose() {
     local status="미진단"
     local inspection_summary=""
     local command_result=""
-    local command_executed=""
     local newline=$'\n'
 
     # 진단 로직 구현
@@ -59,13 +58,11 @@ diagnose() {
     local review_group=""
 
     # 1. Wheel Group Check
-    command_ran "grep -q ^wheel: /etc/group"
-    command_ran "grep -q ^wheel: /etc/group"
-    if grep -q "^wheel:" /etc/group; then
-        wheel_group_output="[Group: wheel]${newline}$(command_ran "grep ^wheel: /etc/group"; grep "^wheel:" /etc/group)"
+    if command_exec grep -q "^wheel:" /etc/group; then
+        wheel_group_output=$(command_exec grep "^wheel:" /etc/group)
         details="wheel 그룹 존재함"
     else
-        wheel_group_output="[Group: wheel]${newline}Group not found"
+        if [[ $? == 1 ]]; then wheel_group_output="없음"; else wheel_group_output="조회 불가"; fi
         details="wheel 그룹 없음"
     fi
 
@@ -73,8 +70,8 @@ diagnose() {
     # Check if others permission is 0 (e.g., -rwsr-x---)
     
     if [ -f "$su_bin" ]; then
-        local su_ls=$(command_ran "ls -ld $su_bin"; ls -ld "$su_bin")
-        su_perm_output="[File: $su_bin]${newline}${su_ls}"
+        local su_ls=$(command_exec ls -ld "$su_bin")
+        su_perm_output="$su_ls"
 
         # Parse permissions from ls -ld output (e.g. -rwsr-x---)
         local perms=$(echo "$su_ls" | awk '{print $1}')
@@ -94,13 +91,12 @@ diagnose() {
              details="${details}, su 명령어 실행 권한이 일반 사용자에게 허용됨 (Others: ${others_perm})"
         fi
     else
-        su_perm_output="[File: $su_bin]${newline}File not found"
+        su_perm_output="파일 없음"
         details="${details}, su 실행 파일 찾을 수 없음"
     fi
 
     # Construct Raw Output
-    command_result="${su_perm_output}${newline}${newline}${wheel_group_output}"
-    command_executed="ls -ld $su_bin; grep ^wheel: /etc/group"
+    command_result="- $su_bin: ${su_perm_output:-조회 불가}${newline}- wheel 그룹: ${wheel_group_output//$'\n'/, }"
 
     # 최종 판정
     if [ "$is_secure" = true ]; then
@@ -127,35 +123,33 @@ diagnose() {
     # 확장 ACL은 기본 권한 문자만으로 유효 권한을 알 수 없다.
     if [ "$diagnosis_result" = GOOD ]; then
         local acl_listing=""
-        if ! acl_listing=$(command_ran "ls -ld $su_bin"; LC_ALL=C ls -ld "$su_bin" 2>/dev/null) || [ "${acl_listing:10:1}" = + ]; then
+        if ! acl_listing=$(command_exec LC_ALL=C ls -ld "$su_bin" 2>/dev/null) || [ "${acl_listing:10:1}" = + ]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="su 실행 파일의 확장 ACL 표시가 있거나 확인하지 못했습니다. ACL의 실행 권한을 확인하세요."
-            command_result="${command_result}${newline}[ls -ld] ${acl_listing}"
+            command_result+="${newline}- 확장 ACL: ${acl_listing:-확인 불가}"
         fi
-        command_executed+="; ls -ld $su_bin (확장 권한 표시)"
     fi
 
     # 일반 사용자 계정 없이 root만 쓰면 su 제한이 불필요하다.
     if [ "$diagnosis_result" != GOOD ] && [ -f "$su_bin" ]; then
         local root_only=0 low_accounts=""
         low_accounts="$(ciip_root_only_accounts /etc/passwd)" || root_only=$?
-        command_executed+="; /etc/passwd 일반 사용자 계정 확인"
         case "$root_only" in
             0)
                 diagnosis_result="GOOD"
                 status="양호"
                 inspection_summary="root 외 일반 사용자 계정이 없어 su 명령어 사용 제한이 필요하지 않음"
-                command_result="${command_result}${newline}[/etc/passwd] root 외 일반 사용자 계정 없음"
+                command_result="${command_result}${newline}- root 외 일반 사용자 계정: 없음"
                 ;;
             2)
                 diagnosis_result="MANUAL"
                 status="수동진단"
                 inspection_summary="일반 사용자 계정 유무를 끝까지 확인하지 못함(파일 읽기·형식 오류 또는 외부 계정 저장소). root 외 계정이 있으면 su 사용 제한을 확인하세요."
-                [ -z "$low_accounts" ] || command_result="${command_result}${newline}[/etc/passwd] 낮은 UID 서비스 계정: ${low_accounts}"
+                [ -z "$low_accounts" ] || command_result="${command_result}${newline}- 낮은 UID 서비스 계정: ${low_accounts}"
                 ;;
             3)
-                command_result="${command_result}${newline}[/etc/passwd] 낮은 UID 서비스 계정: ${low_accounts}"
+                command_result="${command_result}${newline}- 낮은 UID 서비스 계정: ${low_accounts}"
                 # su 소유 그룹·ACL 확인 사유가 이미 있으면 그 요약을 유지한다.
                 if [ "$diagnosis_result" = VULNERABLE ]; then
                     diagnosis_result="MANUAL"
@@ -173,7 +167,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

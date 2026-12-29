@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -35,14 +36,14 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check shutdown without logon setting
 $policyPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-$commandExecuted = "Get-ItemProperty $policyPath -Name ShutdownWithoutLogon"
+$commandExecuted = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $policyPath) -Name ShutdownWithoutLogon -ErrorAction Stop"
 try {
-    $policy = Get-ItemProperty -LiteralPath $policyPath -Name ShutdownWithoutLogon -ErrorAction Stop
+    $policy = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $policyPath -Name ShutdownWithoutLogon -ErrorAction Stop } -Display $commandExecuted
     $shutdownWithoutLogon = $policy.ShutdownWithoutLogon
     if ($shutdownWithoutLogon -isnot [int] -or $shutdownWithoutLogon -notin @(0, 1)) {
         throw 'ShutdownWithoutLogon의 DWORD 0 또는 1을 확인하십시오.'
     }
-    $commandOutput = "ShutdownWithoutLogon: $shutdownWithoutLogon"
+    $commandOutput = "- ShutdownWithoutLogon: $shutdownWithoutLogon"
 
     # 0 = Disabled (GOOD), 1 = Enabled (VULNERABLE)
     if ($shutdownWithoutLogon -eq 0) {
@@ -60,7 +61,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- ShutdownWithoutLogon: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

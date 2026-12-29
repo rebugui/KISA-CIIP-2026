@@ -86,13 +86,13 @@ diagnose_dbms_account_inventory() {
        LC_ALL=C grep -q '[^[:space:]]' "$policy_input"; then
         if counts="$(altibase_inventory_counts "$anchor" "$evidence_id" "$field" "$allow_empty" "$policy_available" "$policy_input" "$evidence_file")"; then
             read -r observed excess public_grants <<< "$counts"
-            evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
+            printf -v evidence -- '- 확인한 %s: %s건\n- 승인 목록에 없는 항목: %s건' "$label" "$observed" "$excess"
             if (( public_grants )); then
                 result="VULNERABLE"
                 status="취약"
-                evidence="확인한 ${label} ${observed}건, PUBLIC 재부여 권한 ${public_grants}건"
+                printf -v evidence -- '- 확인한 %s: %s건\n- PUBLIC 재부여 권한: %s건' "$label" "$observed" "$public_grants"
                 if (( policy_available )); then
-                    evidence+=", 승인 목록에 없는 항목 ${excess}건"
+                    evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"
                 fi
                 summary="카탈로그 조회 결과에서 PUBLIC의 객체 권한 재부여를 확인했습니다."
             elif (( excess )); then
@@ -114,7 +114,7 @@ diagnose_dbms_account_inventory() {
     fi
 
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only vendor account inventory export" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

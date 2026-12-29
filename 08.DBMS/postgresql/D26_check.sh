@@ -51,7 +51,7 @@ fi
 diagnose() {
     local required="${CIIP_POSTGRESQL_REQUIRED_LOG_STATEMENT:-}" state current collector audit setting_source
     local database="${CIIP_POSTGRESQL_AUDIT_DATABASE:-postgres}"
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 감사·로그 설정: 확인 불가"
     local summary="실행 중인 PostgreSQL의 감사·로그 설정을 조회할 수 있는지 확인하세요."
     local state_pattern='^CIIP:D26:(none|ddl|mod|all):(on|off):(absent|unverified|none|configured):([a-z][a-z ]{0,31}):END$'
     local query="$(pg_item_query)"
@@ -66,7 +66,8 @@ diagnose() {
         collector="${BASH_REMATCH[2]}"
         audit="${BASH_REMATCH[3]}"
         setting_source="${BASH_REMATCH[4]}"
-        evidence="log_statement=${current}, log_statement 적용 출처=${setting_source}, logging_collector=${collector}, pgaudit.log=${audit}"
+        evidence="- log_statement: ${current}"$'\n'"- log_statement 적용 출처: ${setting_source}"
+        evidence+=$'\n'"- logging_collector: ${collector}"$'\n'"- pgaudit.log: ${audit}"
         summary="선택한 데이터베이스와 접속 역할의 유효 설정, 실제 감사 기록, 저장 위치 및 보관 기간을 기관 기준과 대조하세요."
         case "$required:$current" in
             ddl:none|mod:none|mod:ddl|all:none|all:ddl|all:mod)
@@ -83,7 +84,7 @@ diagnose() {
         esac
     fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only PostgreSQL logging settings" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

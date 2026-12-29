@@ -55,7 +55,7 @@ fi
 
 diagnose() {
     local state
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 수신 설정: 확인 불가"
     local summary="대상 PostgreSQL 서버의 실행 중인 listen_addresses 설정을 확인하세요."
     # IPv6 loopback can be fully written out or compress one or more zero groups.
     local query="$(pg_item_query)"
@@ -67,17 +67,17 @@ diagnose() {
         case "$state" in
             CIIP:D10:LOCAL:END)
                 result="GOOD" status="양호"
-                evidence="로컬 소켓 또는 루프백만 수신하도록 구성"
+                evidence="- 수신 주소: 로컬 소켓 또는 루프백만 허용"
                 summary="실행 중인 PostgreSQL의 수신 설정이 로컬 접속으로 제한됩니다."
                 ;;
             CIIP:D10:REMOTE:END)
-                evidence="비루프백 주소가 포함된 수신 설정"
+                evidence="- 수신 주소: 비루프백 주소 포함"
                 summary="적용 중인 pg_hba 규칙과 방화벽에서 기관의 허용 IP만 접속 가능한지 확인하세요."
                 ;;
         esac
     fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only PostgreSQL effective listen_addresses" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

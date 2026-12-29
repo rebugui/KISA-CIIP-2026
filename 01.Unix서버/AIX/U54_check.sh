@@ -26,12 +26,11 @@ audit_unix_ftp_transport() {
     local platform="$1" etc="$2" file result configs=0
 
     audit_unix_inet_services "$platform" ftp "$etc/inetd.conf" "$etc/xinetd.d"
-    command_executed+=" 및 FTP 제품별 TLS 옵션을 읽기 전용으로 조회"
 
     for file in "$etc/vsftpd.conf" "$etc/vsftpd/vsftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         configs=$((configs + 1))
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             /^[[:space:]]*#/ { next }
             /^[[:space:]]*(ssl_enable|force_local_logins_ssl|force_local_data_ssl|anonymous_enable|allow_anon_ssl|force_anon_logins_ssl|force_anon_data_ssl)[[:space:]]*=/ {
                 key=$0
@@ -50,16 +49,16 @@ audit_unix_ftp_transport() {
                     printf "%s%s=%s", (i==1 ? "" : ", "), keys[i], (keys[i] in values ? values[keys[i]] : "미선언")
             }
         ' "$file" 2>/dev/null); then
-            command_result+=$'\n'"vsftpd ${result}"
+            command_result+=$'\n'"- vsftpd: ${result//, /$'\n- vsftpd: '}"
         else
-            command_result+=$'\n'"vsftpd TLS 설정 조회 불가"
+            command_result+=$'\n- vsftpd TLS 설정: 조회 불가'
         fi
     done
 
     for file in "$etc/proftpd.conf" "$etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         configs=$((configs + 1))
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk '
+        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             tolower($1) == "tlsengine" && tolower($2) == "on" { engine++ }
             tolower($1) == "tlsrequired" {
                 if (tolower($2) == "on") required++
@@ -71,32 +70,32 @@ audit_unix_ftp_transport() {
                     engine, required, optional, conditional
             }
         ' "$file" 2>/dev/null); then
-            command_result+=$'\n'"ProFTPD ${result}"
+            command_result+=$'\n'"- ProFTPD: ${result}"
         else
-            command_result+=$'\n'"ProFTPD TLS 설정 조회 불가"
+            command_result+=$'\n- ProFTPD TLS 설정: 조회 불가'
         fi
     done
 
     file="$etc/pure-ftpd/conf/TLS"
     if [[ -e "$file" || -L "$file" ]]; then
         configs=$((configs + 1))
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk 'NF { print $1 }' "$file" 2>/dev/null) &&
+        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk 'NF { print $1 }' "$file" 2>/dev/null) &&
            [[ "$result" =~ ^[0-3]$ ]]; then
-            command_result+=$'\n'"Pure-FTPd TLS=${result}"
+            command_result+=$'\n'"- Pure-FTPd TLS: ${result}"
         else
-            command_result+=$'\n'"Pure-FTPd TLS 설정 조회 불가"
+            command_result+=$'\n- Pure-FTPd TLS 설정: 조회 불가'
         fi
     fi
 
     if [[ "$platform" == AIX && ( -e "$etc/ftpd.cnf" || -L "$etc/ftpd.cnf" ) ]]; then
         configs=$((configs + 1))
-        if [[ -f "$etc/ftpd.cnf" ]] && result=$(command_ran "awk $etc/ftpd.cnf"; LC_ALL=C awk '
+        if [[ -f "$etc/ftpd.cnf" ]] && result=$(command_exec LC_ALL=C awk '
             $1 ~ /^(SSLv3|TLSv1([.][123])?|CIPHER_LIST)$/ { count++ }
             END { print count+0 }
         ' "$etc/ftpd.cnf" 2>/dev/null); then
-            command_result+=$'\n'"AIX ftpd 프로토콜·암호군 설정 ${result}건"
+            command_result+=$'\n'"- AIX ftpd 프로토콜·암호군 설정: ${result}건"
         else
-            command_result+=$'\n'"AIX ftpd TLS 설정 조회 불가"
+            command_result+=$'\n- AIX ftpd TLS 설정: 조회 불가'
         fi
     fi
 
@@ -140,7 +139,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

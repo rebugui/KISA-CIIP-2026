@@ -22,12 +22,20 @@ diagnose_http_redirect() {
     local result="MANUAL" status="수동진단" response_code scan evidence=""
     local summary="대상 가상 호스트와 루프백 리스너의 주소 및 포트를 확인하세요."
 
+    command_none "HTTP 확인 입력 없음 또는 형식 오류"
+    evidence="- HTTP 응답 코드: 확인 불가"
+    if [[ -z "$host" ]]; then
+        evidence="- 대상 가상 호스트: 미지정"
+    elif ! command -v curl >/dev/null 2>&1; then
+        evidence="- curl: 명령 없음"
+        command_none "curl 명령 없음"
+    fi
     if [[ -n "$host" ]] &&
         scan="$(web_redirect "$host" "$port" \
             "$path" "$expected_host" "$expected_port" "$loopback" 2>/dev/null)"; then
         read -r result response_code <<< "$scan"
         if [[ "$response_code" != 0 ]]; then
-            evidence="HTTP 응답 코드 ${response_code}"
+            evidence="- HTTP 응답 코드: ${response_code}"
         fi
         case "$result" in
             GOOD)
@@ -45,12 +53,13 @@ diagnose_http_redirect() {
     fi
 
     if [[ "$result" == GOOD ]] && webtob_other_hosts; then
+        evidence+=$'\n- 확인 범위: 전체 가상 호스트의 응답 확인 불가'
         result="MANUAL" status="수동진단"
         summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
         [[ -n "${CIIP_WEBTOB_CONFIG:-}" ]] || summary="실행 중인 WebtoB의 가상 호스트 구성을 확인하지 않았습니다. CIIP_WEBTOB_CONFIG에 운영 설정을 지정하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report 'HTTP 확인 입력 없음 또는 형식 오류')" "$GUIDELINE_PURPOSE" \
+        "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
         "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

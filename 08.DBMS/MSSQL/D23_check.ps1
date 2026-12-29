@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-23'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -47,7 +48,7 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
-$commandExecuted = "Get-Service (SQL Server Database Engine)"
+$commandExecuted = ""
 
 $query = @"
 IF IS_SRVROLEMEMBER('sysadmin') = 1
@@ -63,13 +64,12 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 
 try {
     $inspection_summary = "대상 인스턴스의 xp_cmdshell 실행 설정과 권한을 조회할 수 없습니다."
-    $commandExecuted = "read-only SQL Server configuration and public grant"
     $rows = @(Get-CiipMssqlRows $ITEM_ID "master" $query)
     if ($rows.Count -eq 1) {
         $row = $rows[0]
         $state = "$($row.Enabled):$($row.PublicExecute)"
         if ($state -match '\A[01]:[01]\z') {
-            $command_result = "xp_cmdshell 실행 설정=$($row.Enabled), public 직접 실행 권한=$($row.PublicExecute)"
+            $command_result = "- xp_cmdshell 실행 설정: $(@('비활성','활성')[[int]$row.Enabled])`n- public 직접 실행 권한: $(@('없음','있음')[[int]$row.PublicExecute])"
             $inspection_summary = "xp_cmdshell이 활성화되어 있습니다. 상속된 public 실행 권한과 애플리케이션 연동 계정의 sysadmin 권한을 확인하세요."
             if ($state -like '0:*') {
                 $diagnosis_result = "GOOD"

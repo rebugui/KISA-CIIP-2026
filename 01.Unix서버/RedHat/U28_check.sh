@@ -36,27 +36,29 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실제 수신 서비스가 사용하는 방화벽·접근제어 정책을 기관의 허용 IP 및 포트 목록과 대조하세요."
-    local command_result="" command_executed="TCP Wrappers 규칙 집계 및 nft list ruleset 조회"
+    local command_result=""
     local file rules nft_ruleset
     for file in /etc/hosts.allow /etc/hosts.deny; do
         if [[ -f "$file" ]] &&
-           rules="$(command_ran "awk $file"; awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
-            command_result+="${file} 유효 내용 행 ${rules}개"$'\n'
+           rules="$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
+            command_result+="- ${file} 유효 내용 행: ${rules}개"$'\n'
+        elif [[ ! -e "$file" && ! -L "$file" && -x /etc ]]; then
+            command_result+="- ${file}: 파일 없음"$'\n'
         else
-            command_result+="${file} 조회 불가 또는 파일 없음"$'\n'
+            command_result+="- ${file}: 확인 불가 (조회 실패 또는 일반 파일 아님)"$'\n'
         fi
     done
 
-    if nft_ruleset="$(command_ran "nft list ruleset"; nft list ruleset 2>/dev/null)"; then
+    if nft_ruleset="$(command_exec nft list ruleset 2>/dev/null)"; then
         rules="$(awk '/^[[:space:]]*type[[:space:]].*hook[[:space:]]+input([[:space:];]|$)/ { n++ } END { print n+0 }' <<< "$nft_ruleset")"
-        command_result+="nftables input 훅 선언 ${rules}개"
+        command_result+="- nftables input 훅 선언: ${rules}개"
     else
-        command_result+="nftables 실행 규칙 조회 불가"
+        command_result+="- nftables 실행 규칙: 확인 불가 (조회 종료코드 $?)"
     fi
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     

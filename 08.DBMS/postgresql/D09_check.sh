@@ -49,7 +49,7 @@ fi
 
 
 diagnose() {
-    local state evidence=""
+    local state evidence="- 인증 실패 응답 지연: 확인 불가"
     local summary="대상 PostgreSQL 서버의 로그인 실패 통제 증적을 확인하세요."
     local query="$(pg_item_query)"
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
@@ -59,17 +59,17 @@ diagnose() {
         "${connection[@]}" -d postgres -c "$query" </dev/null 2>/dev/null)"; then
         case "$state" in
             CIIP:D09:DELAY:END)
-                evidence="auth_delay 실패 응답 지연 적용"
+                evidence="- auth_delay: 인증 실패 응답 지연 적용"
                 summary="인증 실패 응답 지연이 설정되어 있습니다. 실패 횟수 기준의 잠금은 인증 시스템에서 확인하세요."
                 ;;
             CIIP:D09:NO_DELAY_CONFIRMED:END)
-                evidence="활성 auth_delay 설정 증적 없음"
+                evidence="- auth_delay: 활성 설정 증적 없음"
                 summary="기관에서 사용하는 외부 인증 시스템 등의 실패 횟수 기준과 잠금 적용 증적을 확인하세요."
                 ;;
         esac
     fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "read-only PostgreSQL auth_delay configuration" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

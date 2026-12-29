@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -27,8 +28,8 @@ $ITEM_NAME = "웹 서비스 가상 디렉터리 삭제"
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 사이트와 애플리케이션별 가상 디렉터리·물리 경로·사용 목적을 확인하세요. 업무상 필요한 디렉터리와 불필요한 디렉터리를 구분해야 합니다. 자동 수집 증적이 없어 수동 확인이 필요합니다."
-$commandExecuted = "자동 수집 미수행: 기능·설정 확인 필요"
-$commandOutput = ""
+$commandExecuted = "실행 없음: 가상 디렉터리 사용 목적 수동 확인 필요"
+$commandOutput = "- 불필요한 가상 디렉터리: 확인 불가 (물리 경로와 사용 목적 수동 확인 필요)"
 
 $purpose = '불필요한 가상 디렉터리를 삭제하여 공격이 가능한 영역을 최소화하고 정보 노출 방지 및 권한 상승 공격 등의 위험을 제거하기 위함'
 $threat = '불필요한 가상 디렉터리를 삭제하지 않은 경우, 취약한 가상 디렉터리를 통해 시스템 권한 탈취 및 시스템 구조 등의 중요 정보가 노출될 위험이 존재함'

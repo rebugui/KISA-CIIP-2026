@@ -45,16 +45,18 @@ if tomcat_scope_matches web "$@" 2>/dev/null; then scope=complete; fi
 result="MANUAL"
 status="수동진단"
 summary="전체 배포 서술자와 SSI 서블릿·필터 적용 범위를 확인하세요."
-evidence=""
+evidence="- SSI 매핑: 확인 불가"
 if scan="$(inspect_tomcat_web_descriptors ssi "$scope" "$@" 2>/dev/null)"; then
     read -r result checked enabled incomplete <<< "$scan"
-    evidence="서술자 ${checked}개, SSI 매핑 ${enabled}건, 확인 필요 ${incomplete}건"
+    evidence="- 확인한 배포 서술자: ${checked}개
+- SSI 매핑: ${enabled}건
+- 추가 확인: ${incomplete}건"
     case "$result" in
         VULNERABLE) status="취약"; summary="점검한 배포 서술자에 SSI 서블릿 또는 필터 매핑이 있습니다." ;;
         GOOD) status="양호"; summary="제공한 전체 배포 서술자에 SSI 매핑이 없습니다." ;;
     esac
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

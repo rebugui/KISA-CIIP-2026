@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -36,22 +37,21 @@ if (-not (Test-RunallMode)) {
 
 $commandExecuted = '실행 없음: 공유 조회 전 중단'
 try {
-    $commandExecuted = 'Get-WmiObject Win32_Share'
-    $shares = @(Get-WmiObject Win32_Share -ErrorAction Stop | Where-Object {
+    $shares = @(Invoke-CiipCommand { Get-WmiObject Win32_Share -ErrorAction Stop } | Where-Object {
         ($_.Type -band 0xff) -eq 0 -and
         -not ($_.Name -eq 'ADMIN$' -and $_.Path -eq $env:SystemRoot) -and
         -not ($_.Name -match '^[a-z]\$$' -and $_.Path.TrimEnd('\') -eq ($_.Name.Substring(0,1) + ':'))
     })
-    $commandExecuted += '; Get-WmiObject Win32_LogicalShareSecuritySetting'
-    $settings = @(Get-WmiObject Win32_LogicalShareSecuritySetting -ErrorAction Stop)
+    $settings = @(Invoke-CiipCommand { Get-WmiObject Win32_LogicalShareSecuritySetting -ErrorAction Stop })
     $exposed = @()
     $unknown = @()
     foreach ($share in $shares) {
         try {
             $entry = @($settings | Where-Object { $_.Name -eq $share.Name })
             if ($entry.Count -ne 1) { throw '공유 보안 정보 확인 필요' }
-            $commandExecuted += "; (Win32_LogicalShareSecuritySetting Name='$($share.Name)').GetSecurityDescriptor()"
-            $result = $entry[0].GetSecurityDescriptor()
+            $result = Invoke-CiipCommand { $entry[0].GetSecurityDescriptor() } -Nested @{
+                Descriptor = @{ DACL = @{ Trustee = 'SIDString'; AccessMask = $null; AceType = $null } }
+            }
             if ($result.ReturnValue -ne 0 -or $null -eq $result.Descriptor.DACL) { throw 'DACL 확인 필요' }
             $allow = $false
             $deny = $false
@@ -66,7 +66,9 @@ try {
             elseif ($allow) { $exposed += $share.Name }
         } catch { $unknown += $share.Name }
     }
-    $commandOutput = "일반 디스크 공유 $($shares.Count)개 / Everyone 허용: $($exposed -join ', ') / 확인 필요: $($unknown -join ', ')"
+    $allowedShares = if ($exposed.Count) { $exposed -join ', ' } else { '없음' }
+    $unknownShares = if ($unknown.Count) { $unknown -join ', ' } else { '없음' }
+    $commandOutput = "- 일반 디스크 공유: $($shares.Count)개`n- Everyone 허용 확인: $allowedShares`n- 권한 확인 불가: $unknownShares"
     if ($exposed.Count) {
         $finalResult = 'VULNERABLE'
         $status = '취약'
@@ -84,7 +86,7 @@ try {
     $finalResult = 'MANUAL'
     $status = '수동진단'
     $summary = '공유 또는 보안 정보 조회에 실패했습니다.'
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 일반 디스크 공유 권한: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

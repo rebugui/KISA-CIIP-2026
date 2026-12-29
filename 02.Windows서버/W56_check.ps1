@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -34,27 +35,28 @@ if (-not (Test-RunallMode)) {
 }
 
 $policyPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'
-$commandExecuted = "Get-ItemProperty $policyPath (EnableForcedLogOff, AutoDisconnect)"
+$commandExecuted = '실행 없음: SMB 세션 정책 조회 전 중단'
 $violations = @()
 $unknown = $false
 $evidence = @()
 foreach ($name in 'EnableForcedLogOff', 'AutoDisconnect') {
     try {
-        $value = (Get-ItemProperty -LiteralPath $policyPath -Name $name -ErrorAction Stop).$name
+        $query = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $policyPath) -Name $(ConvertTo-CiipArgument $name) -ErrorAction Stop"
+        $value = (Invoke-CiipCommand { Get-ItemProperty -LiteralPath $policyPath -Name $name -ErrorAction Stop } -Display $query).$name
         if ($value -isnot [int]) { throw 'DWORD 값 확인 필요' }
-        $evidence += "$name=$value"
         if ($name -eq 'EnableForcedLogOff') {
             if ($value -notin @(0, 1)) { throw '정책값 범위 확인 필요' }
             if ($value -eq 0) { $violations += '시간 만료 시 연결 끊기 비활성' }
         } elseif ($value -lt 0 -or $value -gt 15) {
             $violations += '유휴 세션 자동 종료가 비활성 또는 15분 초과'
         }
+        $evidence += "- ${name}: $value"
     } catch {
         $unknown = $true
-        $evidence += "$name 확인 필요: $_"
+        $evidence += "- ${name}: 확인 불가"
     }
 }
-$commandOutput = $evidence -join ', '
+$commandOutput = $evidence -join "`n"
 if ($violations.Count) {
     $finalResult = 'VULNERABLE'
     $status = '취약'

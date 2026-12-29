@@ -42,10 +42,10 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="로컬 로그인 계정의 홈 디렉터리 권한을 모두 확인할 수 없습니다."
-    local command_result="" command_executed="/etc/passwd의 로그인 계정과 홈 디렉터리 UID·권한 대조"
+    local command_result="- 로그인 계정 홈: 확인 불가 (/etc/passwd 읽기 불가)" command_executed=""
     local uid_min uid home shell metadata owner mode permissions listing checked=0 violations=0 unknown=0
 
-    uid_min="$(command_ran "awk \$1 == \"UID_MIN\" && \$2 ~ /^[0-9]+\$/ { value=\$2 } END { print value } /etc/login.defs"; awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
+    uid_min="$(command_exec awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
     if [[ -e /etc/login.defs && ! -r /etc/login.defs ]]; then
         unknown=$((unknown + 1))
@@ -64,7 +64,7 @@ diagnose() {
                 esac
             fi
             if [[ "$home" != /* || ! -d "$home" ]] ||
-               ! metadata="$(command_ran "stat -Lc %u:%a -- $home"; stat -Lc '%u:%a' -- "$home" 2>/dev/null)" ||
+               ! metadata="$(command_exec stat -Lc '%u:%a' -- "$home" 2>/dev/null)" ||
                [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
                 unknown=$((unknown + 1))
                 continue
@@ -75,7 +75,7 @@ diagnose() {
                 violations=$((violations + 1))
             elif (( (8#$mode & 0020) != 0 )); then
                 unknown=$((unknown + 1))
-            elif listing="$(command_ran "ls -Ld -- $home"; LC_ALL=C ls -Ld -- "$home" 2>/dev/null)"; then
+            elif listing="$(command_exec LC_ALL=C ls -Ld -- "$home" 2>/dev/null)"; then
                 read -r permissions _ <<< "$listing"
                 if [[ "$permissions" == *+ ]]; then
                     unknown=$((unknown + 1))
@@ -84,7 +84,8 @@ diagnose() {
                 unknown=$((unknown + 1))
             fi
         done < <(ciip_account_list passwd /etc/passwd homes)
-        command_result="로그인 계정 홈 ${checked}건, 소유권·권한 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"
+        command_result="- 조회한 로그인 계정 홈: ${checked}건"$'\n'"- 소유권·권한 기준 미충족: ${violations}건"
+        command_result+=$'\n'"- 확인 불가: ${unknown}건"
         if (( violations > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -106,7 +107,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

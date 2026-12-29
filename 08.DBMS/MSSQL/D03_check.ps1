@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-03'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 function Get-MssqlLoginPolicyCounts {
@@ -72,14 +73,14 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "대상 SQL Server 엔진과 활성 SQL 로그인 정책을 확인하세요."
 $command_result = ""
-$commandExecuted = "read-only SQL Server login password policy flags"
+$commandExecuted = ''
 
 try {
     $policy = Get-MssqlLoginPolicyCounts
     $total = $policy.Total
     $policyOff = $policy.PolicyOff
     $expiryOff = $policy.ExpiryOff
-    $command_result = "활성 SQL 로그인 ${total}개, 정책 검사 비활성 ${policyOff}개, 만료 검사 비활성 ${expiryOff}개"
+    $command_result = "- 활성 SQL 로그인: ${total}개`n- 정책 검사 비활성: ${policyOff}개`n- 만료 검사 비활성: ${expiryOff}개"
     if ($policyOff -gt 0 -or $expiryOff -gt 0) {
         $diagnosis_result = "VULNERABLE"
         $status = "취약"

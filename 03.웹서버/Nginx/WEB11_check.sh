@@ -20,6 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
 
 ITEM_ID="WEB-11"
 ITEM_NAME="웹 서비스 경로 설정"
@@ -33,7 +34,7 @@ GUIDELINE_REMEDIATION="웹 서버의 경로를 별도의 경로로 변경 및 �
 
 resolve_root() {
     [[ "$1" == /* && "$1" != *'$'* && ! "$1" =~ [[:cntrl:]] && -d "$1" ]] || return 1
-    (cd -- "$1" && pwd -P)
+    (web_log_directory "$1")
 }
 
 diagnose() {
@@ -50,7 +51,7 @@ diagnose() {
         done <<< "$config"
     fi
     if [[ -f "$policy" && -r "$policy" ]]; then
-        ! type command_ran >/dev/null 2>&1 || command_ran "승인 목록 읽기: $policy"
+        command_read "$policy"
         valid_policy=1
         while IFS= read -r path || [[ -n "$path" ]]; do
             path="${path%$'\r'}"
@@ -90,13 +91,20 @@ diagnose() {
         result="GOOD" status="양호"
         summary="nginx -T에서 확인한 문서 루트와 별칭의 실제 경로가 기관 승인 목록과 일치합니다."
     fi
+    local evidence="- 확인한 운영 경로: ${checked}개
+- 기준 위반: ${violations}개
+- 확인 필요: ${unresolved}개
+- 제출한 경로: $#개"
+    if ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'
+    elif (( ! checked )); then evidence+=$'\n- 운영 경로: 확인 불가'; fi
+    if (( ! valid_policy || ! ${#approved[@]} )); then evidence+=$'\n- 승인 경로 목록: 확인 불가 (미지정 또는 유효한 목록 없음)'; fi
     if [[ "$result" == GOOD ]] && nginx_other_instance; then
+        evidence+=$'\n- 확인 범위: 다른 Nginx 인스턴스 확인 필요'
         result="MANUAL" status="수동진단"
         summary="실행 중인 다른 Nginx 인스턴스를 확인하지 않았습니다. 대상 설정을 CIIP_NGINX_CONFIG로 지정해 점검하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-        "nginx -T에서 확인한 운영 경로 ${checked}개, 기준 위반 ${violations}개, 확인 필요 ${unresolved}개, 제출한 경로 $#개" \
-        "$(command_report 'Nginx 설정 조회 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$evidence" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

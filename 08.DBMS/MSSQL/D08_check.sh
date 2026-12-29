@@ -51,7 +51,7 @@ diagnose() {
         local total=$((10#${BASH_REMATCH[1]})) strong=$((10#${BASH_REMATCH[2]})) weak=$((10#${BASH_REMATCH[3]}))
         local unknown=$((total - strong - weak))
         if (( unknown >= 0 )); then
-            evidence="활성 SQL 로그인 ${total}개, 버전 2·3 검증값 ${strong}개, 버전 1 검증값 ${weak}개, 확인 필요 ${unknown}개"
+            evidence="- 활성 SQL 로그인: ${total}개"$'\n'"- 버전 2·3 검증값: ${strong}개"$'\n'"- 버전 1 검증값: ${weak}개"$'\n'"- 확인 필요: ${unknown}개"
             if (( weak )); then
                 result="VULNERABLE" status="취약"
                 summary="활성 SQL 로그인에 레거시 비밀번호 검증 형식이 남아 있습니다."
@@ -63,8 +63,8 @@ diagnose() {
             fi
         fi
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only SQL Server verifier format counts" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

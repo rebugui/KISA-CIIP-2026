@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -47,37 +48,43 @@ $inspection_summary = ""
 $command_result = ""
 $commandExecuted = ""
 $resultDetails = @()
+$facts = @()
 
 if (!(Test-CiipMssqlLocalEvidenceTarget)) {
     $diagnosis_result = 'MANUAL'
     $status = '수동진단'
     $inspection_summary = '대상 SQL Server의 Windows 호스트에서 이 항목을 실행하세요.'
-    $command_result = '원격 대상의 Windows 호스트 증적이 필요합니다.'
-    $commandExecuted = '원격 대상이라 Windows 레지스트리를 조회하지 않음'
+    $command_result = '- 원격 대상 Windows 호스트 DSN: 확인 불가'
+    $commandExecuted = '실행 없음: 원격 대상이라 Windows 레지스트리를 조회하지 않음'
 } else {
     # ODBC 데이터소스 확인
     try {
         # 시스템 DSN 확인
         $odbcRegPath = "HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources"
-        if (Test-Path $odbcRegPath) {
-            $systemDSNs = Get-Item -Path $odbcRegPath | Select-Object -ExpandProperty Property
+        if (Invoke-CiipCommand { Test-Path $odbcRegPath } -Display "Test-Path $(ConvertTo-CiipArgument $odbcRegPath)") {
+            $systemDSNs = Invoke-CiipCommand { Get-Item -Path $odbcRegPath | Select-Object -ExpandProperty Property } -Display "Get-Item -Path $(ConvertTo-CiipArgument $odbcRegPath) | Select-Object -ExpandProperty Property"
+            $facts += "- 시스템 DSN: $($systemDSNs.Count)개"
             $resultDetails += "시스템 DSN 수: $($systemDSNs.Count)"
             foreach ($dsn in $systemDSNs) {
+                $facts += "- 시스템 DSN 이름: $dsn"
                 $resultDetails += "  - $dsn"
             }
-        }
+        } else { $facts += '- 시스템 DSN: 레지스트리 키 미확인' }
 
         # 사용자 DSN 확인
         $userDsnRegPath = "HKCU:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources"
-        if (Test-Path $userDsnRegPath) {
-            $userDSNs = Get-Item -Path $userDsnRegPath | Select-Object -ExpandProperty Property
+        if (Invoke-CiipCommand { Test-Path $userDsnRegPath } -Display "Test-Path $(ConvertTo-CiipArgument $userDsnRegPath)") {
+            $userDSNs = Invoke-CiipCommand { Get-Item -Path $userDsnRegPath | Select-Object -ExpandProperty Property } -Display "Get-Item -Path $(ConvertTo-CiipArgument $userDsnRegPath) | Select-Object -ExpandProperty Property"
+            $facts += "- 사용자 DSN: $($userDSNs.Count)개"
             $resultDetails += "사용자 DSN 수: $($userDSNs.Count)"
             foreach ($dsn in $userDSNs) {
+                $facts += "- 사용자 DSN 이름: $dsn"
                 $resultDetails += "  - $dsn"
             }
-        }
+        } else { $facts += '- 사용자 DSN: 레지스트리 키 미확인' }
     }
     catch {
+        $facts += "- ODBC 데이터소스: 확인 불가 ($($_.Exception.GetType().Name))"
         $resultDetails += "ODBC 데이터소스 확인 실패: $($_.Exception.Message)"
     }
 
@@ -99,8 +106,7 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
         $inspection_summary += '시스템 DSN과 현재 사용자 DSN의 레지스트리 키를 찾지 못했습니다.'
     }
 
-    $commandExecuted = "레지스트리 키가 있을 때만 값 이름 조회: Get-Item -Path 'HKLM:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources', 'HKCU:\SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources' (조회 오류가 나면 이후 키는 확인하지 않음)"
-    $command_result = $resultDetails -join "`n"
+    $command_result = $facts -join "`n"
 
     $diagnosis_result = "MANUAL"
     $status = "수동진단"

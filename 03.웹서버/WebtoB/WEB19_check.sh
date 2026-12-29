@@ -30,20 +30,22 @@ fi
 result="MANUAL"
 status="수동진단"
 summary="운영 설정의 서비스 그룹, 처리 프로세스, 요청 경로 및 실행 범위를 확인하세요."
-evidence=""
+evidence="- SSI 설정: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(webtob_handler SSI "" "$@" 2>/dev/null)"; then
     read -r result checked active candidates incomplete <<< "$scan"
-    evidence="확인한 설정 ${checked}개, 처리 서버 연결 ${active}개, 관련 선언 ${candidates}개, 확인 필요 ${incomplete}개"
+    printf -v evidence -- '- 확인한 설정: %s개\n- 처리 서버 연결: %s개\n- 관련 선언: %s개\n- 확인 필요: %s개' \
+        "$checked" "$active" "$candidates" "$incomplete"
     case "$result" in
         GOOD) status="양호"; summary="확인된 SSI 설정이 가이드의 사용 제한 기준에 부합합니다." ;;
         VULNERABLE) status="취약"; summary="가이드 기준에 어긋나는 SSI 동작 설정이 확인됐습니다." ;;
     esac
 fi
 if [[ "$result" == MANUAL && $# -gt 0 ]]; then
-    evidence+=" 읽을 수 있는 입력 파일 $(web_readable_input_count "$@")개."
+    evidence+=$'\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     summary+=" WebtoB 6 JSON·YAML의 SSI 동작은 제품 버전과 적용 중인 처리기 설정을 확인하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

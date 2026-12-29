@@ -31,8 +31,9 @@ GUIDELINE_REMEDIATION="OS_ROLES, REMOTE_OS_AUTHENTICATION, REMOTE_OS_ROLES 설�
 result="N/A"
 status="N/A"
 summary="D-19의 가이드 대상은 Oracle DB OS 인증 설정입니다."
+command_none "Oracle OS 인증 설정은 PostgreSQL에 해당하지 않음"
 
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-    "" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "- 적용 대상: Oracle OS 인증 (PostgreSQL 해당 없음)" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

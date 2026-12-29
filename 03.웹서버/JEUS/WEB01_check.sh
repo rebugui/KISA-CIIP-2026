@@ -33,24 +33,30 @@ admins="${2:-${CIIP_JEUS_ADMIN_ACCOUNTS:-}}"
 result="MANUAL"
 status="수동진단"
 summary="운영 보안 도메인과 실제 관리자 권한 목록을 확인하세요."
-evidence=""
+evidence="- 관리자 계정: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if [[ "${CIIP_JEUS_ADMIN_CONSOLE:-}" == DISABLED ]]; then
-    evidence="담당자가 지정한 콘솔 상태 DISABLED."
+    evidence="- 담당자가 지정한 콘솔 상태: DISABLED"
+    command_none "담당자가 콘솔 비활성화 지정"
     summary="도메인에서 관리 콘솔을 비활성화한 설정과 실제 배포·접근 상태를 대조하세요."
 elif scan="$(jeus_accounts names "$descriptor" "$admins" 2>/dev/null)"; then
     read -r result observed weak <<< "$scan"
-    evidence="관리자 ${observed}개, 기본·일반적인 이름 ${weak}개"
+    printf -v evidence -- '- 관리자: %s개\n- 기본·일반적인 이름: %s개' "$observed" "$weak"
+    if [[ "$result" == MANUAL ]]; then
+        evidence+=$'\n- 확인 범위: 운영 보안 도메인과 관리자 권한 목록 대조 필요'
+    fi
     case "$result" in
         GOOD) status="양호"; summary="확인한 관리자 계정에 기본 또는 일반적인 계정명이 없습니다." ;;
         VULNERABLE) status="취약"; summary="기본 또는 추측하기 쉬운 관리자 계정명이 사용 중입니다." ;;
     esac
 fi
 if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
-    evidence+=" 읽을 수 있는 입력 파일 $(web_readable_input_count "$descriptor" "$admins")개."
+    evidence=$'- xsltproc: 명령 없음\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$descriptor" "$admins")개"$'\n'"$evidence"
+    command_none "xsltproc 명령 없음"
     summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" \
+    "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

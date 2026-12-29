@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -52,32 +53,38 @@ $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "IIS 바인딩별 정상 응답과 오류 응답의 헤더 증적을 확인하세요."
 $commandExecuted = '실행 없음: 제출된 응답 헤더 증적 없음'
-$queried = @()
-$commandOutput = ""
+$fileFacts = [Collections.Generic.List[string]]::new()
+if ($configuredPaths -and !$HeaderPath) { $fileFacts.Add('- 증적 파일 목록: 형식 확인 불가') }
 
 $checked = 0
 $exposed = 0
 $incomplete = 0
 foreach ($path in $HeaderPath) {
+    $readCommand = $null
+    $readError = $null
+    $visible = [Collections.Generic.List[string]]::new()
     try {
-        $queried += "제출 증적 읽기: Get-Item -LiteralPath '$path'"; $commandExecuted = $queried -join '; '
-        $file = Get-Item -LiteralPath $path -ErrorAction Stop
+        $file = Invoke-CiipCommand { Get-Item -LiteralPath $path -ErrorAction Stop } `
+            -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
         if ($file -isnot [System.IO.FileInfo] -or
             ($file.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or
             $file.Length -gt 8MB) { throw '지원하지 않는 증적 파일' }
         $encoding = [System.Text.UTF8Encoding]::new($false, $true)
-        $queried += "[IO.File]::ReadAllBytes('$($file.FullName)')"; $commandExecuted = $queried -join '; '
+        $readCommand = "[System.IO.File]::ReadAllBytes($(ConvertTo-CiipArgument $file.FullName))"
+        $visible.Add('(표시 속성: HTTP 응답 첫 줄, Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Version, X-Runtime-Version)')
         $text = $encoding.GetString([System.IO.File]::ReadAllBytes($file.FullName)).TrimStart([char]0xfeff)
         $text = $text.Replace("`r`n", "`n")
         if ($text.EndsWith("`n`n")) { $text = $text.TrimEnd([char]10) + "`n`n" }
         $blocks = [regex]::Split($text, "`n`n")
         $complete = $blocks[-1] -eq ''
+        if (!$complete) { $fileFacts.Add("- $path 마지막 응답: 헤더 종료 구분 없음") }
         $normal = $false
         $errorResponse = $false
         for ($index = 0; $index -lt $blocks.Length - 1; $index++) {
             $lines = $blocks[$index].Split([char]10)
             if ($blocks[$index].Contains("`r") -or $lines[0] -cnotmatch '^HTTP/(?:1\.[01]|[23](?:\.0)?) ([1-5])[0-9]{2}(?: .*)?$') {
                 $complete = $false
+                $visible.Add("(응답 $($index + 1) 생략: HTTP 형식 오류)")
                 continue
             }
             $class = $Matches[1]
@@ -95,8 +102,19 @@ foreach ($path in $HeaderPath) {
                     if ($value -match '\b(jeus|webtob|servlet|jsp|java|php|asp\.net)\b') { $count++ } else { $unknown = $true }
                 }
             }
-            if (-not $valid) { $complete = $false; continue }
+            if (-not $valid) {
+                $complete = $false
+                $visible.Add("(응답 $($index + 1) 생략: 헤더 형식 오류)")
+                continue
+            }
+            $visible.Add($lines[0])
+            foreach ($header in 'Server','X-Powered-By','X-AspNet-Version','X-AspNetMvc-Version','X-Runtime-Version') {
+                $matching = @($lines | Where-Object { $_ -match "^${header}:" })
+                if (!$matching.Count) { $visible.Add("${header}: 없음") }
+                foreach ($matchLine in $matching) { $visible.Add($matchLine) }
+            }
             if ($lines[0] -match '^HTTP/1\.[01] 200 Connection established[ \t]*$') { continue }
+            $fileFacts.Add("- $path 응답 $($index + 1) 서버 정보 노출: ${count}건")
             $exposed += $count
             if ($unknown) { $complete = $false }
             if ($class -eq '2') { $normal = $true }
@@ -106,15 +124,28 @@ foreach ($path in $HeaderPath) {
         if (-not ($complete -and $normal -and $errorResponse)) { $incomplete++ }
     } catch {
         $incomplete++
+        $readError = $_
+        $fileFacts.Add("- $path 증적 조회: 확인 불가 ($($_.Exception.GetType().Name))")
+    } finally {
+        if ($readCommand) {
+            if ($visible.Count -eq 1) { $visible.Add('(응답 생략: 파일 읽기 또는 헤더 형식 확인 불가)') }
+            Add-CiipCommandResult -Display $readCommand -Value $visible -Errors $readError
+        }
     }
 }
-$commandOutput = "확인한 증적 ${checked}개, 서버 정보 노출 ${exposed}건, 확인 필요 ${incomplete}개"
+$commandOutput = @(
+    "- 확인한 증적: ${checked}개"
+    "- 서버 정보 노출: ${exposed}건"
+    "- 확인 필요: ${incomplete}개"
+    if ($HeaderPath) { '- 표시 범위: HTTP 응답 첫 줄, Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Version, X-Runtime-Version만 표시. 쿠키, 본문, 다른 헤더는 표시하지 않음' }
+    $fileFacts
+) -join "`n"
 if ($exposed -gt 0) {
     $finalResult = "VULNERABLE"
     $status = "취약"
     $summary = "응답 헤더에 서버 버전, 운영체제 또는 실행 환경 식별 정보가 노출됩니다."
 } elseif ($checked -gt 0 -and $incomplete -eq 0 -and
-    $($queried += 'Get-Website'; $commandExecuted = $queried -join '; '; try { @(Get-Website -ErrorAction Stop).Count -gt 1 } catch { $true })) {
+    $(try { @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name).Count -gt 1 } catch { $true })) {
     $summary = "여러 IIS 사이트가 있거나 사이트 목록을 확인할 수 없습니다. 사이트별 응답 헤더를 확인하세요."
 } elseif ($checked -gt 0 -and $incomplete -eq 0) {
     $finalResult = "GOOD"

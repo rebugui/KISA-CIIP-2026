@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -27,21 +28,27 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$commandExecuted = '실행 없음: IIS 조회 전 중단'
+$commandExecuted = ''
+$commandOutput = ''
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '응용 프로그램 풀 ID와 실제 계정의 실효 권한을 확인하세요.'
 try {
-    Import-Module WebAdministration -ErrorAction Stop
-    $commandExecuted = 'Get-ChildItem -LiteralPath ''IIS:\AppPools'''
-    $inventory = @(Get-ChildItem -LiteralPath 'IIS:\AppPools' -ErrorAction Stop)
+    try {
+        $loaded = Import-Module WebAdministration -ErrorAction Stop
+        Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $loaded
+    } catch {
+        Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $null -Errors $_
+        throw
+    }
+    $inventory = @(Invoke-CiipCommand { Get-ChildItem -LiteralPath 'IIS:\AppPools' -ErrorAction Stop } `
+        -Fields Name,processModel -Nested @{processModel='identityType','userName','manualGroupMembership'})
     $systemPool = $false
     $assigned = @(
-        $commandExecuted += '; Get-Website'
-        foreach ($site in @(Get-Website -ErrorAction Stop)) {
+        foreach ($site in @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,applicationPool)) {
             [string]$site.applicationPool
-            $commandExecuted += "; Get-WebApplication -Site '$($site.Name)'"
-            foreach ($app in @(Get-WebApplication -Site $site.Name -ErrorAction Stop)) {
+            foreach ($app in @(Invoke-CiipCommand { Get-WebApplication -Site $site.Name -ErrorAction Stop } `
+                -Display "Get-WebApplication -Site $(ConvertTo-CiipArgument $site.Name) -ErrorAction Stop" -Fields applicationPool)) {
                 [string]$app.applicationPool
             }
         }
@@ -54,12 +61,13 @@ try {
         $account = [string]$pool.processModel.userName
         if ($identity -in 'LocalSystem','0') { $systemPool = $true }
         if ($identity -notin 'ApplicationPoolIdentity','4') { $review = $true }
-        "Pool=$($pool.Name) Identity=$identity Account=$account"
+        "- [$($pool.Name)] ID 유형: $(if ($identity) {$identity} else {'확인 불가'})"
+        "- [$($pool.Name)] 계정: $(if ($account) {$account} else {'지정 없음'})"
     }
-    $commandOutput = "사이트 또는 응용프로그램에 할당된 풀 수: $($pools.Count)`n" + ($details -join "`n")
+    $commandOutput = "- 사이트 또는 응용프로그램에 할당된 풀: $($pools.Count)개"
+    if ($details) { $commandOutput += "`n" + ($details -join "`n") }
     if (!$systemPool -and $pools.Count) {
-        $commandExecuted += '; Get-LocalGroupMember -SID ''S-1-5-32-544'''
-        $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop)
+        $members = @(Invoke-CiipCommand { Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop } -Fields Name,SID,ObjectClass)
         foreach ($pool in $pools) {
             $identity = [string]$pool.processModel.identityType
             $account = [string]$pool.processModel.userName
@@ -74,7 +82,7 @@ try {
                     ($virtual -and $manualMembership -is [bool] -and !$manualMembership -and
                         [string]$member.SID -eq 'S-1-5-32-568')) {
                     $systemPool = $true
-                    $commandOutput += "`n관리자 그룹 직접 권한 확인: $($pool.Name)"
+                    $commandOutput += "`n- 관리자 그룹 직접 권한 확인: $($pool.Name)"
                 } elseif ($member.ObjectClass -eq 'Group') {
                     $review = $true
                 }
@@ -90,7 +98,10 @@ try {
         $status = '양호'
         $summary = '조회한 모든 풀이 가이드 권장 전용 ID(ApplicationPoolIdentity)로 구성되어 있습니다.'
     }
-} catch { $commandOutput += "`n응용 프로그램 풀 또는 계정 권한 조회 실패: $($_.Exception.Message)" }
+} catch {
+    if ($commandOutput) { $commandOutput += "`n" }
+    $commandOutput += "- 응용 프로그램 풀 또는 계정 권한: 조회 실패 ($($_.Exception.GetType().Name))"
+}
 
 # 가이드라인 변수
 $purpose = '웹 프로세스가 웹 서비스 운영에 필요한 최소한의 권한만을 갖도록 제한함으로써 웹 사이트 방문자가 웹 서비스의 취약점을 이용해 시스템에 대한 어떤 권한도 획득할 수 없도록하여 침해 사고 발생 시 피해 범위 확산을 방지하기 위함'

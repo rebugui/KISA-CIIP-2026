@@ -28,14 +28,13 @@ audit_linux_root_file() {
     inspection_summary="${file}의 소유자와 권한을 확인할 수 없습니다."
     command_result=""
     local metadata listing
-    command_executed="stat -L -c '%u:%a:%U' ${file}"
     if [[ -f "$file" ]] &&
-       metadata="$(command_ran "stat -Lc %u:%a:%U -- $file"; stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
+       metadata="$(command_exec stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
        [[ "$metadata" =~ ^([0-9]+):([0-7]{1,4}):([^:]+)$ ]]; then
         local owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}"
         command_result="${file} 소유자 UID ${owner} (${name}), 권한 ${mode}"
         if { [[ "$owner" == 0 ]] || [[ "$allow_service_owners" == true && "$name" =~ ^(bin|sys)$ ]]; } && (( (8#$mode & ~(8#$allowed)) == 0 )); then
-            if ! listing="$(command_ran "ls -ldL -- $file"; LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
+            if ! listing="$(command_exec LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
                 [[ "${listing:10:1}" != " " && "${listing:10:1}" != "." ]]; then
                 command_result+=" / 확장 ACL 또는 권한 표시 확인 필요"
                 inspection_summary="${file}의 유효 접근 권한을 확인하세요."
@@ -94,13 +93,12 @@ read_linux_service_state() {
             units=('snmpd*' 'snmptrapd*' 'net-snmp*')
             ;;
     esac
-    service_query="/proc 프로세스, systemctl 서비스·소켓 상태, inetd.conf·inetd.d·xinetd 설정"
-    [[ "$kind" != nfs ]] || service_query+=", /proc/fs/nfsd/threads"
 
     # 다른 계정의 프로세스가 숨겨질 수 있으므로 root만 중지를 확정한다.
     (( EUID == 0 )) || unknown=$((unknown + 1))
+    command_read /proc/1/comm
     if { read -r init </proc/1/comm; } 2>/dev/null; then
-        command_ran "/proc/[0-9]*/comm 읽기"
+        command_processes
         for file in /proc/[0-9]*/comm; do
             { read -r process_name <"$file"; } 2>/dev/null || continue
             readable=$((readable + 1))
@@ -114,6 +112,7 @@ read_linux_service_state() {
     (( readable > 0 )) || unknown=$((unknown + 1))
 
     if [[ "$kind" == nfs && -e /proc/fs/nfsd/threads ]]; then
+        command_read /proc/fs/nfsd/threads
         if { read -r threads </proc/fs/nfsd/threads; } 2>/dev/null && [[ "$threads" =~ ^[0-9]+$ ]]; then
             (( 10#$threads == 0 )) || running=$((running + 1))
         else
@@ -122,7 +121,7 @@ read_linux_service_state() {
     fi
 
     if [[ "$init" == systemd ]]; then
-        if states=$(command_ran "systemctl list-units --all --plain --no-legend --type=service,socket ${units[*]}"; LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
+        if states=$(command_exec LC_ALL=C systemctl list-units --all --plain --no-legend --type=service,socket "${units[@]}" 2>/dev/null) &&
            result=$(awk '
                NF == 0 { next }
                $3 == "active" || $3 == "reloading" { active++; next }
@@ -150,7 +149,7 @@ read_linux_service_state() {
     fi
     for file in ${entries[@]+"${entries[@]}"}; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
+        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk -v names="$names" -v daemons="$daemons" '
             { sub(/#.*/, "") }
             NF == 0 { next }
             {
@@ -180,7 +179,7 @@ read_linux_service_state() {
     (( xinetd == 0 )) || entries=(/etc/xinetd.conf)
     # defaults의 disabled·enabled 목록을 적용한다.
     if (( xinetd )) && [[ -f /etc/xinetd.conf ]]; then
-        if result=$(command_ran "awk /etc/xinetd.conf"; LC_ALL=C awk '
+        if result=$(command_exec LC_ALL=C awk '
             { sub(/#.*/, ""); gsub(/[+]=/, " = "); gsub(/=/, " = ") }
             $1 == "defaults" { defaults=1 }
             defaults && ($1 == "disabled" || $1 == "enabled") {
@@ -200,7 +199,7 @@ read_linux_service_state() {
     fi
     for file in ${entries[@]+"${entries[@]}"}; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
+        if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk -v off="$off" -v on="$on" -v names="$names" -v daemons="$daemons" -v standard="/etc/xinetd.d" '
             { sub(/#.*/, ""); gsub(/=/, " = ") }
             $1 == "include" { doubt++ }
             $1 == "includedir" { sub(/\/+$/, "", $2); if ($2 != standard) doubt++ }
@@ -230,20 +229,21 @@ read_linux_service_state() {
     elif (( unknown == 0 )); then
         service_state=stopped
     fi
-    service_evidence="서비스 상태(${kind}): ${service_state}, 실행·온디맨드 근거 ${running}건, 조회 불가 ${unknown}건"
+    local state_label="확인 불가"
+    case "$service_state" in running) state_label="실행 중" ;; stopped) state_label="중지" ;; esac
+    service_evidence="- 서비스 상태: ${state_label} (실행·온디맨드 근거 ${running}건, 조회 불가 ${unknown}건)"
 }
 
 # 중지가 확인되면 N/A, 상태를 확정할 수 없으면 수동진단, 실행 중이면 기존 판정을 유지한다.
 apply_linux_service_state() {
     local label="$1"
     command_result+=$'\n'"${service_evidence}"
-    command_executed+=" 및 ${service_query}"
     if [[ "$service_state" == stopped ]]; then
         diagnosis_result="N/A"
         status="N/A"
         inspection_summary="${label} 서비스가 실행 중이 아니고 동작하는 온디맨드 기동 설정도 없어 해당 없음입니다(중지된 inetd·xinetd에 남은 설정은 참고)."
     elif [[ "$service_state" != running ]]; then
-        command_result+=$'\n'"설정 점검 결과(참고): ${status} - ${inspection_summary}"
+        command_result+=$'\n'"- 설정 점검 결과(참고): ${status} - ${inspection_summary}"
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="${label} 서비스의 실행 상태를 확정할 수 없습니다. 서비스 상태와 설정 점검 결과를 확인하세요."
@@ -251,13 +251,13 @@ apply_linux_service_state() {
 }
 
 diagnose() {
-    local status="" inspection_summary="" command_result="" command_executed=""
+    local status="" inspection_summary="" command_result=""
     local file counts rows=0 unrestricted=0 unsafe_options=0 bad_permissions=0 unknown=0
     local directory_evidence=""
     if [[ ( -e /etc/exports.d || -L /etc/exports.d ) &&
           ( ! -d /etc/exports.d || ! -r /etc/exports.d || ! -x /etc/exports.d ) ]]; then
         unknown=$((unknown + 1))
-        directory_evidence=" / /etc/exports.d 공유 설정 파일 목록 조회 불가"
+        directory_evidence=$'\n- /etc/exports.d: 확인 불가 (공유 설정 파일 목록 조회 실패)'
     fi
     for file in /etc/exports /etc/exports.d/*.exports; do
         [[ -e "$file" || -L "$file" ]] || continue
@@ -271,7 +271,7 @@ diagnose() {
             VULNERABLE) bad_permissions=$((bad_permissions + 1)) ;;
             MANUAL) unknown=$((unknown + 1)); continue ;;
         esac
-        if counts="$(command_ran "awk $file"; awk '
+        if counts="$(command_exec awk '
             { sub(/#.*/, "") }
             NF == 0 { next }
             { rows++ }
@@ -295,8 +295,9 @@ diagnose() {
             unknown=$((unknown + 1))
         fi
     done
-    local ganesha_config="/etc/ganesha/ganesha.conf" ganesha_evidence=""
+    local ganesha_config="/etc/ganesha/ganesha.conf" ganesha_evidence="" ganesha_present=0
     if [[ -e "$ganesha_config" || -L "$ganesha_config" ]]; then
+        ganesha_present=1
         audit_linux_root_file "$ganesha_config" 0644
         if [[ "$diagnosis_result" == VULNERABLE && "$command_result" =~ 권한\ ([0-7]+)$ ]] &&
             (( (8#${BASH_REMATCH[1]} & ~8#644) == 0 )); then
@@ -311,7 +312,7 @@ diagnose() {
 
     local exports active_exports
     if command -v dbus-send >/dev/null 2>&1 &&
-       exports="$(command_ran "dbus-send --system org.ganesha.nfsd ExportMgr.ShowExports"; LC_ALL=C dbus-send --system --print-reply --reply-timeout=2000 \
+       exports="$(command_exec LC_ALL=C dbus-send --system --print-reply --reply-timeout=2000 \
            --dest=org.ganesha.nfsd /org/ganesha/nfsd/ExportMgr \
            org.ganesha.nfsd.exportmgr.ShowExports 2>/dev/null)" &&
        active_exports="$(awk '
@@ -326,19 +327,29 @@ diagnose() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="활성 NFS 공유의 클라이언트 제한과 권한을 기관 승인 목록에 대조하세요."
-    command_result="공유 설정 ${rows}행, 전체 허용 또는 클라이언트 미지정 옵션 ${unrestricted}건, no_root_squash·insecure ${unsafe_options}건, 권한 기준 미충족 ${bad_permissions}건, 추가 확인 ${unknown}건${directory_evidence}${ganesha_evidence}"
-    command_executed="기본 NFS exports 접근 설정, 설정 권한 및 NFS-Ganesha D-Bus 공유 수 조회"
+    printf -v command_result -- '- %s: %s\n' "공유 설정" "${rows}행" "전체 허용 또는 클라이언트 미지정" "${unrestricted}건" \
+        "no_root_squash·insecure 옵션" "${unsafe_options}건" "설정 파일 권한 기준 미충족" "${bad_permissions}건" \
+        "추가 확인 필요" "${unknown}건"
+    command_result="${command_result%$'\n'}${directory_evidence}"
+    if (( ganesha_present )); then
+        command_result+=$'\n'"- NFS-Ganesha 설정(${ganesha_config}): 파일 있음 (공유·클라이언트 정책은 추가 대조 필요)"
+    fi
+    if [[ -n "${active_exports:-}" ]]; then
+        command_result+=$'\n'"- NFS-Ganesha 실행 공유: ${active_exports}개"
+    elif [[ -n "$ganesha_evidence" ]]; then
+        command_result+=$'\n'"- NFS-Ganesha 실행 공유: 확인 불가 (D-Bus 조회 실패)"
+    fi
     if (( bad_permissions > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="기본 NFS 설정 파일 중 0644 권한 기준을 벗어난 파일이 있습니다."
     fi
 
-    local service_state="" service_evidence="" service_query=""
+    local service_state="" service_evidence=""
     read_linux_service_state nfs
     if [[ "$ganesha_evidence" =~ 실행\ 공유\ [0-9]+개 ]]; then
         service_state=running
-        service_evidence="서비스 상태(nfs): running, NFS-Ganesha D-Bus 응답 확인"
+        service_evidence="- 서비스 상태: 실행 중 (NFS-Ganesha D-Bus 응답 확인)"
     fi
     apply_linux_service_state NFS
 
@@ -349,7 +360,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

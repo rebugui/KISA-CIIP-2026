@@ -63,11 +63,12 @@ fi
 
 diagnose_dbms_password_baseline() {
     local snapshot="$1" max_days="$2" functions="$3" counts total failed unknown
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 비밀번호 사용 기간 및 복잡도 정책 대조: 확인 불가"
     local summary="비밀번호 최대 사용 일수, 검증된 복잡도 함수 목록, 전체 SQL 조회 결과를 지정하세요."
 
     if [[ "$max_days" =~ ^[1-9][0-9]{0,5}$ && -f "$snapshot" && -r "$snapshot" &&
           -f "$functions" && -r "$functions" ]]; then
+        dbms_submission "$functions"
         if counts="$(awk -F ':' -v max_days="$max_days" -v bom=$'\xef\xbb\xbf' '
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
@@ -107,7 +108,7 @@ diagnose_dbms_password_baseline() {
             }
         ' /dev/fd/3 /dev/fd/4 3< "$functions" 4< "$snapshot")"; then
             read -r total failed unknown <<< "$counts"
-            evidence="대상 ${total}개, 정책 미충족 ${failed}개, 확인 필요 ${unknown}개"
+            evidence="- 비밀번호 최대 사용 기간: ${max_days}일"$'\n'"- 대상 계정: ${total}개"$'\n'"- 정책 미충족 계정: ${failed}개"$'\n'"- 확인 필요 계정: ${unknown}개"
             if (( failed )); then
                 result="VULNERABLE"
                 status="취약"
@@ -125,7 +126,7 @@ diagnose_dbms_password_baseline() {
     fi
 
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only password lifetime and verification function evidence" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

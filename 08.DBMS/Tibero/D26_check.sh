@@ -34,7 +34,7 @@ source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 diagnose_dbms_audit_policy() {
     local snapshot="$1" state storage policy
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 감사 저장 상태: 확인 불가"
     local summary="실행 중인 DB에서 D26_check.sh --print-sql 출력 SQL을 조회하고 기관 감사 정책 적용 증적을 확인하세요."
 
     if [[ -f "$snapshot" && -r "$snapshot" ]]; then
@@ -56,7 +56,7 @@ diagnose_dbms_audit_policy() {
             }
         ' < "$snapshot")"; then
             read -r storage policy <<< "$state"
-            evidence="감사 저장 상태 ${storage}, 기관 정책 적용 확인 ${policy}"
+            printf -v evidence -- '- 감사 저장 상태: %s\n- 기관 정책 적용 확인: %s' "$storage" "$policy"
             if [[ "$storage" == DISABLED || "$policy" == GAP ]]; then
                 result="VULNERABLE"
                 status="취약"
@@ -74,7 +74,7 @@ diagnose_dbms_audit_policy() {
     fi
 
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "active audit settings and institutional policy evidence" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0

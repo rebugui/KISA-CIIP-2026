@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-02"
@@ -38,12 +39,12 @@ $commandExecuted = '실행 없음: 정책 내보내기 전 중단'
 $tempFile = Join-Path ([IO.Path]::GetTempPath()) ("ciip-pc02-" + [guid]::NewGuid() + ".inf")
 $values = @{}
 try {
-    $commandExecuted = "secedit /export /mergedpolicy /cfg '$tempFile' /areas SECURITYPOLICY /quiet"
-    $null = & secedit /export /mergedpolicy /cfg $tempFile /areas SECURITYPOLICY /quiet
+    $commandExecuted = "& secedit /export /mergedpolicy /cfg $(ConvertTo-CiipArgument $tempFile) /areas SECURITYPOLICY /quiet"
+    $null = Invoke-CiipCommand { & secedit /export /mergedpolicy /cfg $tempFile /areas SECURITYPOLICY /quiet } -Display $commandExecuted -Native
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
     $inSystemAccess = $false
-    $commandExecuted += "; Get-Content -LiteralPath '$tempFile'"
-    foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
+    $readCommand = "Get-Content -LiteralPath $(ConvertTo-CiipArgument $tempFile) -ErrorAction Stop"
+    foreach ($line in (Invoke-CiipCommand { Get-Content -LiteralPath $tempFile -ErrorAction Stop } -Display $readCommand)) {
         if ($line -match '^\s*\[([^\]]+)\]\s*$') {
             $inSystemAccess = $matches[1] -eq 'System Access'
         } elseif ($inSystemAccess -and $line -match '^\s*(MinimumPasswordLength|PasswordComplexity)\s*=\s*(.*?)\s*$') {
@@ -52,27 +53,27 @@ try {
             $values[$key] = $matches[2]
         }
     }
-    $commandOutput = "MinimumPasswordLength=$($values.MinimumPasswordLength); PasswordComplexity=$($values.PasswordComplexity)"
+    $commandOutput = '- 병합된 보안 정책: 읽기 완료'
 } catch {
-    $commandOutput = "병합된 보안 정책 확인 실패: $_"
+    $commandOutput = '- 병합된 보안 정책: 확인 불가'
     $values = @{}
 } finally {
     Remove-Item -LiteralPath $tempFile -ErrorAction SilentlyContinue
 }
 if (-not $values.ContainsKey('MinimumPasswordLength')) {
-    $commandExecuted += '; net accounts'
     try {
-        $out = net accounts 2>&1 | Out-String
+        $out = Invoke-CiipCommand { net accounts 2>&1 } -Native | Out-String
         $code = $LASTEXITCODE
-        $commandOutput += "`n$out"
         $rows = @($out -split '\r?\n' | Where-Object { $_ -match '^\s*(Minimum password length|최소 암호 길이)\s*:' })
         if ($code -eq 0 -and $rows.Count -eq 1 -and $rows[0] -match ':\s*(\d+)\s*$') {
             $values.MinimumPasswordLength = $matches[1]
         }
-    } catch { $commandOutput += "`n최소 암호 길이 조회 실패: $_" }
+    } catch { $commandOutput += "`n- 최소 암호 길이 보조 조회: 확인 불가" }
 }
 $length = 0
 $hasLength = [int]::TryParse($values.MinimumPasswordLength, [ref]$length) -and $length -ge 0
+$commandOutput += "`n- 최소 암호 길이: $(if ($hasLength) { "${length}자" } else { '확인 불가' })"
+$commandOutput += "`n- 암호 복잡성: $(if ($values.PasswordComplexity -eq '1') { '활성' } elseif ($values.PasswordComplexity -eq '0') { '비활성' } else { '확인 불가' })"
 $issues = @()
 if ($hasLength -and $length -lt 8) { $issues += "최소 암호 길이 ${length}자 (8자 미만)" }
 if ($values.PasswordComplexity -eq '0') { $issues += '암호 복잡성 정책 비활성화' }

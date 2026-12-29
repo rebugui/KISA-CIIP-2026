@@ -1,14 +1,44 @@
 #!/bin/bash
 # Read bounded XML using the platform stylesheet and system xsltproc.
+# Called only inside the web_xml_facts subshell. Keep the first failure for the report.
+web_xml_reject() {
+    if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
+        (umask 077; set -C; printf '%s\n' "$1" > "$CIIP_COMMAND_LOG.xml-error") 2>/dev/null || true
+    fi
+    exit "${2:-1}"
+}
+
 web_xml_facts() (
-    local stylesheet="$1" mode="$2" file="$3" tmp
-    [[ -f "$file" && ! -L "$file" && -r "$file" ]] || exit 1
-    command -v xsltproc >/dev/null 2>&1 || exit 1
-    tmp=$(mktemp) || exit 1
-    trap "$(printf 'rm -f -- %q' "$tmp")" EXIT
-    head -c 8388609 < "$file" > "$tmp" && (( $(wc -c < "$tmp") <= 8388608 )) || exit 1
-    LC_ALL=C tr -d '\000' < "$tmp" | cmp -s - "$tmp" || exit 1
-    if LC_ALL=C grep -Eiq '<!DOCTYPE|<!ENTITY' "$tmp"; then exit 1; fi
+    local stylesheet="$1" mode="$2" file="$3" tmp cleanup bytes quoted_file quoted_tmp
+    [[ -f "$file" && ! -L "$file" && -r "$file" ]] || web_xml_reject "파일 없음 또는 읽을 수 없는 경로"
+    command -v xsltproc >/dev/null 2>&1 || web_xml_reject "xsltproc 명령 없음"
+    if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
+        declare -F ciip_web_temp >/dev/null || source "$SCRIPT_DIR/lib/web_service_state.sh" || web_xml_reject "기록 함수 로드 실패"
+        ciip_web_temp tmp || web_xml_reject "임시 파일 생성 실패" 125
+    else
+        tmp=$(umask 077; mktemp) && [[ -f "$tmp" && ! -L "$tmp" ]] || web_xml_reject "임시 파일 생성 실패"
+    fi
+    printf -v cleanup 'rm -f -- %q' "$tmp"
+    trap "$cleanup" EXIT
+    local rc
+    local -a codes
+    head -c 8388609 < "$file" | cat > "$tmp" && codes=("${PIPESTATUS[@]}") || codes=("${PIPESTATUS[@]}")
+    rc=${codes[1]}
+    (( rc )) || rc=${codes[0]}
+    if declare -F command_raw >/dev/null; then
+        command_quote "$file" quoted_file
+        command_quote "$tmp" quoted_tmp
+        command_raw "head -c 8388609 < $quoted_file | cat > $quoted_tmp" /dev/null "$rc"
+    fi
+    if (( codes[1] != 0 )); then
+        if declare -F command_log_failed >/dev/null; then command_log_failed; fi
+        web_xml_reject "임시 파일 저장 실패" 125
+    fi
+    (( codes[0] == 0 )) || web_xml_reject "파일 읽기 실패"
+    bytes=$(wc -c < "$tmp") || web_xml_reject "파일 크기 확인 실패"
+    (( bytes <= 8388608 )) || web_xml_reject "8 MiB 초과"
+    LC_ALL=C tr -d '\000' < "$tmp" | cmp -s - "$tmp" || web_xml_reject "NUL 문자 또는 바이트 검사 실패"
+    if LC_ALL=C grep -Eiq '<!DOCTYPE|<!ENTITY' "$tmp"; then web_xml_reject "DOCTYPE 또는 ENTITY 선언 포함"; fi
     # Check the entire declaration even if encoding is written on another line.
     LC_ALL=C awk '
         NR==1 { sub(/^\357\273\277/,"") }
@@ -28,9 +58,14 @@ web_xml_facts() (
                 decl !~ ("encoding[[:space:]]*=[[:space:]]*" sprintf("%c",39) "(utf-8|us-ascii)" sprintf("%c",39))) exit 1
             exit 0
         }
-    ' "$tmp" || exit 1
-    if type command_ran >/dev/null 2>&1; then command_ran "xsltproc --stringparam mode $mode $stylesheet $file"; fi
-    xsltproc --nonet --novalid --nowrite --nomkdir --stringparam mode "$mode" \
+    ' "$tmp" || web_xml_reject "XML 선언 또는 문자 인코딩 확인 실패"
+    local -a runner=()
+    if (( bytes <= 8192 )) && declare -F command_value >/dev/null; then
+        runner=(command_value)
+    elif declare -F command_exec >/dev/null; then
+        runner=(command_exec)
+    fi
+    ${runner[@]+"${runner[@]}"} xsltproc --nonet --novalid --nowrite --nomkdir --stringparam mode "$mode" \
         "$stylesheet" "$tmp" 2>/dev/null
 )
 

@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # 플랫폼 공통 보고 모듈 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -37,28 +38,67 @@ if ($download -notin $states) { $download = 'UNKNOWN' }
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '사이트 설정과 실제 업로드·다운로드 경로의 제한값 및 기관 허용 한도를 대조하세요.'
-$commandExecuted = '실행 없음: IIS 조회 전 중단'
-$evidence = @("Upload=$upload Download=$download")
+$commandExecuted = ''
+$evidence = @(
+    if ($upload -eq 'UNKNOWN') { '- 업로드 제한: 확인 불가' } else { "- 담당자 제출(CIIP_IIS_UPLOAD_STATE): $upload" }
+    if ($download -eq 'UNKNOWN') { '- 다운로드 제한: 확인 불가' } else { "- 담당자 제출(CIIP_IIS_DOWNLOAD_STATE): $download" }
+)
 $manager = $null
 $complete = $false
 try {
-    Add-Type -Path "$env:SystemRoot\System32\inetsrv\Microsoft.Web.Administration.dll" -ErrorAction Stop
-    $manager = New-Object Microsoft.Web.Administration.ServerManager
+    $assembly = "$env:SystemRoot\System32\inetsrv\Microsoft.Web.Administration.dll"
+    Invoke-CiipCommand { Add-Type -Path $assembly -ErrorAction Stop } -Display "Add-Type -Path $(ConvertTo-CiipArgument $assembly) -ErrorAction Stop"
+    try {
+        $manager = New-Object Microsoft.Web.Administration.ServerManager
+    } catch {
+        Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Errors $_
+        throw
+    }
+    Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
     $count = 0
-    $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).Sites'
-    foreach ($site in $manager.Sites) {
-        foreach ($app in $site.Applications) {
-            $commandExecuted += "; GetWebConfiguration('$($site.Name)', '$($app.Path)') system.webServer/security/requestFiltering/requestLimits, system.webServer/asp/limits"
-            $config = $manager.GetWebConfiguration($site.Name, $app.Path)
-            $request = $config.GetSection('system.webServer/security/requestFiltering').GetChildElement('requestLimits')
-            $asp = $config.GetSection('system.webServer/asp').GetChildElement('limits')
-            $evidence += "$($site.Name)$($app.Path) maxAllowedContentLength=$($request.GetAttributeValue('maxAllowedContentLength')) maxRequestEntityAllowed=$($asp.GetAttributeValue('maxRequestEntityAllowed')) bufferingLimit=$($asp.GetAttributeValue('bufferingLimit'))"
+    $sites = $manager.Sites
+    Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+    foreach ($site in $sites) {
+        $apps = $site.Applications
+        Add-CiipCommandResult -Display '$site.Applications' -Value $apps -Fields Path
+        foreach ($app in $apps) {
+            $query = "`$manager.GetWebConfiguration($(ConvertTo-CiipArgument $site.Name), $(ConvertTo-CiipArgument $app.Path))"
+            try {
+                $config = $manager.GetWebConfiguration($site.Name, $app.Path)
+            } catch {
+                Add-CiipCommandResult -Display $query -Errors $_
+                throw
+            }
+            Add-CiipCommandResult -Display $query -Value (Format-CiipValue $config)
+            $query = '$config.GetSection(''system.webServer/security/requestFiltering'').GetChildElement(''requestLimits'')'
+            try {
+                $request = $config.GetSection('system.webServer/security/requestFiltering').GetChildElement('requestLimits')
+            } catch {
+                Add-CiipCommandResult -Display $query -Errors $_
+                throw
+            }
+            Add-CiipCommandResult -Display $query -Value (Format-CiipValue $request)
+            $query = '$config.GetSection(''system.webServer/asp'').GetChildElement(''limits'')'
+            try {
+                $asp = $config.GetSection('system.webServer/asp').GetChildElement('limits')
+            } catch {
+                Add-CiipCommandResult -Display $query -Errors $_
+                throw
+            }
+            Add-CiipCommandResult -Display $query -Value (Format-CiipValue $asp)
+            $scope = "$($site.Name)$($app.Path)"
+            $length = Invoke-CiipCommand { $request.GetAttributeValue('maxAllowedContentLength') }
+            $evidence += "- $scope maxAllowedContentLength: $(if ($null -eq $length) {'확인 불가'} else {$length})"
+            $entity = Invoke-CiipCommand { $asp.GetAttributeValue('maxRequestEntityAllowed') }
+            $evidence += "- $scope maxRequestEntityAllowed: $(if ($null -eq $entity) {'확인 불가'} else {$entity})"
+            $buffer = Invoke-CiipCommand { $asp.GetAttributeValue('bufferingLimit') }
+            $evidence += "- $scope bufferingLimit: $(if ($null -eq $buffer) {'확인 불가'} else {$buffer})"
             $count++
         }
     }
     $complete = $count -gt 0
 } catch {
-    $evidence += "설정 조회 실패: $_"
+    $evidence += "- IIS 설정: 조회 실패 ($($_.Exception.GetType().Name))"
 } finally {
     if ($manager) { $manager.Dispose() }
 }

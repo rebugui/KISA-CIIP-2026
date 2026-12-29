@@ -43,22 +43,22 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="NFS 서버 실행 상태와 기관의 서비스 승인 여부를 확인하세요."
-    local command_result="" command_executed="NFS 서버 상태·프로세스·커널 스레드 및 공유 설정 확인"
+    local command_result=""
     local svc process_file process_name threads="" active=0 configured=0 unknown=0 file count
     for svc in nfs-kernel-server nfs-server nfs-ganesha; do
         local state_rc=0
-        command_ran "systemctl is-active $svc"
-        systemctl is-active --quiet "$svc" 2>/dev/null || state_rc=$?
+        command_exec systemctl is-active --quiet "$svc" 2>/dev/null || state_rc=$?
         case "$state_rc" in
             0) active=1 ;;
             3|4|127) ;;
             *) if [[ ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then unknown=$((unknown + 1)); fi ;;
         esac
-        if [[ -x "/etc/init.d/$svc" ]] && service "$svc" status >/dev/null 2>&1; then
+        if [[ -x "/etc/init.d/$svc" ]] && command_exec service "$svc" status >/dev/null 2>&1; then
             active=1
         fi
     done
     if [[ -r /proc/self/comm ]]; then
+        command_processes
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null; then
                 case "$process_name" in nfsd|rpc.nfsd|rpc.mountd|ganesha.nfsd) active=1; break ;; esac
@@ -68,6 +68,7 @@ diagnose() {
         unknown=$((unknown + 1))
     fi
     if [[ -r /proc/fs/nfsd/threads ]]; then
+        command_read /proc/fs/nfsd/threads
         if read -r threads </proc/fs/nfsd/threads && [[ "$threads" =~ ^[0-9]+$ ]]; then
             if (( 10#$threads > 0 )); then active=1; fi
         else
@@ -79,18 +80,19 @@ diagnose() {
     if [[ ( -e /etc/exports.d || -L /etc/exports.d ) &&
           ( ! -d /etc/exports.d || ! -r /etc/exports.d || ! -x /etc/exports.d ) ]]; then
         unknown=$((unknown + 1))
-        directory_evidence=" / /etc/exports.d 공유 설정 파일 목록 조회 불가"
+        directory_evidence=$'\n'"- /etc/exports.d: 확인 불가 (공유 설정 파일 목록 조회 실패)"
     fi
     for file in /etc/exports /etc/exports.d/*.exports; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] &&
-            count="$(command_ran "awk $file"; awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
+            count="$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
             configured=$((configured + count))
         else
             unknown=$((unknown + 1))
         fi
     done
-    command_result="NFS 서버 실행 근거 ${active}, 공유 설정 행 ${configured}개, 조회 실패 ${unknown}건${directory_evidence}"
+    command_result="- NFS 서버: $( (( active )) && echo '실행 중' || echo '실행 근거 없음')"$'\n'"- 공유 설정 행: ${configured}개"
+    command_result+=$'\n'"- 조회 실패: ${unknown}건${directory_evidence}"
     if (( active == 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
@@ -100,9 +102,9 @@ diagnose() {
     if [[ "$diagnosis_result" == GOOD ]]; then
         local helpers="" helper
         for helper in nfs-blkmap nfs-idmapd rpc-statd; do
-            command_ran "systemctl is-active $helper.service"
-            systemctl is-active --quiet "$helper.service" 2>/dev/null && helpers+="$helper "
+            command_exec systemctl is-active --quiet "$helper.service" 2>/dev/null && helpers+="$helper "
         done
+        command_processes
         for process_file in /proc/[0-9]*/comm; do
             { read -r process_name <"$process_file"; } 2>/dev/null || continue
             case "$process_name" in blkmapd|rpc.idmapd|rpc.statd) helpers+="$process_name " ;; esac
@@ -111,8 +113,9 @@ diagnose() {
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="NFS 관련 데몬이 실행 중입니다. 업무상 필요한지 확인하세요: ${helpers% }"
-            command_result+=" / NFS 관련 데몬: ${helpers% }"
         fi
+        command_result+=$'\n'"- 실행 중인 NFS 관련 데몬: ${helpers:-없음}"
+        command_result="${command_result% }"
     fi
 
     save_dual_result \
@@ -122,7 +125,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

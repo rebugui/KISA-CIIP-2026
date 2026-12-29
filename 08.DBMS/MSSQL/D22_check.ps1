@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -44,8 +45,8 @@ $remediation = 'RESOURCE_LIMIT 설정을 TRUE로 설정 변경'
 $diagnosis_result = "N/A"
 $status = "N/A"
 $inspection_summary = "이 항목은 Oracle에만 해당되는 점검 항목입니다."
-$command_result = "MSSQL에서는 해당 기능이 적용되지 않아 N/A 처리"
-$commandExecuted = "N/A"
+$command_result = "- 점검 제품: Microsoft SQL Server`n- 적용 대상: Oracle DB RESOURCE_LIMIT"
+$commandExecuted = "실행 없음: Oracle DB 전용 항목"
 
 Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

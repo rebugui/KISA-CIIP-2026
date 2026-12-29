@@ -49,7 +49,8 @@ function Get-CiipEventLogDriveType([string]$Root) {
 }
 
 function Get-CiipEventLogSecurityDescriptor([string]$Path) {
-    $acl = Get-Acl -LiteralPath $Path -ErrorAction Stop
+    $acl = Invoke-CiipCommand { Get-Acl -LiteralPath $Path -ErrorAction Stop } `
+        -Display "Get-Acl -LiteralPath $(ConvertTo-CiipArgument $Path) -ErrorAction Stop"
     if ($null -eq $acl) { throw 'ACL 조회 결과 없음' }
     $raw = [Security.AccessControl.RawSecurityDescriptor]::new($acl.GetSecurityDescriptorBinaryForm(), 0)
     $rules = @(
@@ -83,7 +84,7 @@ function Get-CiipEventLogAclEvidence {
         $paths[$system + '\LogFiles'] = $false
         try {
             $commands.Add("Get-WinEvent -ListLog '*' -Force")
-            Get-WinEvent -ListLog '*' -Force -ErrorAction Stop | ForEach-Object {
+            Invoke-CiipCommand { Get-WinEvent -ListLog '*' -Force -ErrorAction Stop } | ForEach-Object {
                 $configurationCount++
                 try {
                     $file = ConvertTo-CiipEventLogLocalPath $_.LogFilePath $windows
@@ -92,23 +93,23 @@ function Get-CiipEventLogAclEvidence {
                     $paths[$directory] = $true
                 } catch {
                     $unknown = $true
-                    $evidence.Add('구성된 이벤트 로그 경로 미확정; 해당 경로 접근 생략.')
+                    $evidence.Add('- 이벤트 로그 경로: 미확정 (접근 생략)')
                 }
             }
         } catch {
             $unknown = $true
-            $evidence.Add('이벤트 로그 구성 전체 조회 미완료.')
+            $evidence.Add('- 이벤트 로그 구성: 전체 조회 미완료')
         }
         if (!$configurationCount) {
             $unknown = $true
-            $evidence.Add('이벤트 로그 구성 조회 결과 없음; 정상 대상 0개로 확정하지 않음.')
+            $evidence.Add('- 이벤트 로그 구성: 조회 결과 없음')
         }
         foreach ($path in $paths.Keys) {
             try {
                 $driveType = Get-CiipEventLogDriveType $path.Substring(0, 3)
                 if ($driveType -notin @('Fixed', 'Removable', 'Ram', 'CDRom')) {
                     $unknown = $true
-                    $evidence.Add("${path}: 로컬 드라이브 종류 미확정 ($driveType); 경로 접근 생략.")
+                    $evidence.Add("- ${path}: 로컬 드라이브 종류 미확정 ($driveType); 경로 접근 생략.")
                     continue
                 }
                 # Inspect each component before descending, including optional paths.
@@ -121,16 +122,18 @@ function Get-CiipEventLogAclEvidence {
                 $missing = $false
                 foreach ($component in $components) {
                     $commands.Add("Test-Path -LiteralPath '$component'")
-                    if (!(Test-Path -LiteralPath $component -ErrorAction Stop)) { $missing = $true; break }
+                    if (!(Invoke-CiipCommand { Test-Path -LiteralPath $component -ErrorAction Stop } `
+                        -Display "Test-Path -LiteralPath $(ConvertTo-CiipArgument $component) -ErrorAction Stop")) { $missing = $true; break }
                     $commands.Add("Get-Item -LiteralPath '$component' -Force")
-                    $info = Get-Item -LiteralPath $component -Force -ErrorAction Stop
+                    $info = Invoke-CiipCommand { Get-Item -LiteralPath $component -Force -ErrorAction Stop } `
+                        -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $component) -Force -ErrorAction Stop"
                     if (!$info.PSIsContainer -or
                         (([int]$info.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0)) {
                         throw '디렉터리 실경로 또는 재분석 지점 확인 필요'
                     }
                 }
                 if ($missing) {
-                    $evidence.Add("${path}: 디렉터리 없음.")
+                    $evidence.Add("- ${path}: 디렉터리 없음.")
                     if ($paths[$path]) { $unknown = $true }
                     continue
                 }
@@ -141,20 +144,20 @@ function Get-CiipEventLogAclEvidence {
                     ($null -eq $descriptor.Rules -and !$descriptor.NullDacl)) { throw 'ACL 구조 미확정' }
                 $verdict = Get-CiipEventLogPermissionResult $descriptor.NullDacl $descriptor.Rules
                 $checked++
-                $evidence.Add("${path}: NULL DACL=$($descriptor.NullDacl), ACE=$(@($descriptor.Rules).Count), 판정=$verdict.")
+                $evidence.Add("- ${path}: NULL DACL $(if ($descriptor.NullDacl) { '있음' } else { '없음' }), ACE $(@($descriptor.Rules).Count)개")
                 foreach ($rule in $descriptor.Rules) {
-                    $evidence.Add("  SID=$($rule.Sid), 종류=$($rule.Kind), 마스크=$($rule.Mask), 상속전용=$($rule.InheritOnly), 상속됨=$($rule.IsInherited)")
+                    $evidence.Add("- ACE: SID $($rule.Sid), 종류 $($rule.Kind), 마스크 $($rule.Mask), 상속 전용 $(if ($rule.InheritOnly) { '예' } else { '아니요' }), 상속됨 $(if ($rule.IsInherited) { '예' } else { '아니요' })")
                 }
                 if ($verdict -eq 'VULNERABLE') { $violation = $true }
                 elseif ($verdict -eq 'MANUAL') { $unknown = $true }
             } catch {
                 $unknown = $true
-                $evidence.Add("${path}: ACL/실경로 조회 미완료 ($($_.Exception.GetType().Name)).")
+                $evidence.Add("- ${path}: ACL/실경로 조회 미완료 ($($_.Exception.GetType().Name)).")
             }
         }
     } catch {
         $unknown = $true
-        $evidence.Add("Windows 로그 경로 수집 미완료 ($($_.Exception.GetType().Name)).")
+        $evidence.Add("- Windows 로그 경로: 확인 불가 ($($_.Exception.GetType().Name)).")
     }
     $result = if ($violation) { 'VULNERABLE' } elseif ($unknown -or !$checked) { 'MANUAL' } else { 'GOOD' }
     $summary = switch ($result) {

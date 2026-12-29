@@ -24,6 +24,7 @@ $CATEGORY = "2.서비스관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -36,37 +37,46 @@ if (-not (Test-RunallMode)) {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'SNMP 에이전트의 사용 목적과 설정된 커뮤니티를 확인하세요.'
-$commandExecuted = 'Get-Service -Name ''SNM[P]'''
+$commandExecuted = '실행 없음: SNMP 조회 전 중단'
+$pendingQuery = $null
 try {
-    $agent = Get-Service -Name 'SNM[P]' -ErrorAction Stop
+    $agent = Invoke-CiipCommand { Get-Service -Name 'SNM[P]' -ErrorAction Stop }
     if (!$agent -or $agent.Status -eq 'Stopped') {
         $finalResult = 'GOOD'
         $status = '양호'
         $summary = 'SNMP 에이전트가 설치되지 않았거나 중지되어 있습니다.'
-        $commandOutput = 'SNMP 에이전트 미사용'
+        $commandOutput = if ($agent) { '- SNMP 서비스 상태: 중지' } else { '- SNMP 서비스 상태: 미설치' }
     } elseif ($agent.Status -eq 'Running') {
         $source = '그룹 정책'
         try {
-            $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities'''
-            $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities' -ErrorAction Stop
+            $key = Invoke-CiipCommand { Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\ValidCommunities' -ErrorAction Stop } -Fields Name,ValueCount
         } catch [System.Management.Automation.ItemNotFoundException] {
             $source = '로컬'
-            $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities'''
-            $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities' -ErrorAction Stop
+            $key = Invoke-CiipCommand { Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\ValidCommunities' -ErrorAction Stop } -Fields Name,ValueCount
         }
+        $pendingQuery = '$key.GetValueNames()'
         $names = @($key.GetValueNames() | Where-Object { $_ })
+        Add-CiipCommandResult -Display $pendingQuery -Value "(커뮤니티 이름 $($names.Count)개 생략)"
+        $pendingQuery = $null
+        $index = 0
         $enabled = 0
         foreach ($name in $names) {
+            $index++
+            $pendingQuery = "`$key.GetValue((커뮤니티 $index))"
             $right = $key.GetValue($name)
+            $shown = if ($right -is [int]) { $right } else { '(권한 형식 확인 불가)' }
+            Add-CiipCommandResult -Display $pendingQuery -Value $shown
+            $pendingQuery = $null
             if ($right -is [int] -and $right -in 2,4,8,16) { $enabled++ }
         }
-        $commandOutput = "SNMP 실행 중, $source 커뮤니티 항목 $($names.Count)개, 사용 권한이 설정된 항목 ${enabled}개"
+        $commandOutput = "- SNMP 서비스 상태: 실행 중`n- 설정 출처: $source`n- 커뮤니티 항목: $($names.Count)개`n- 사용 권한이 설정된 항목: $($enabled)개"
         $summary = 'SNMP가 실행 중입니다. 승인된 모니터링 대상·사용 목적과 커뮤니티 설정을 운영 자료로 대조하세요.'
     } else {
-        $commandOutput = "SNMP 서비스 상태: $($agent.Status)"
+        $commandOutput = "- SNMP 서비스 상태: $($agent.Status)"
     }
 } catch {
-    $commandOutput = "SNMP 서비스 또는 커뮤니티 설정 조회 실패: $($_.Exception.GetType().Name)"
+    if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
+    $commandOutput = '- SNMP 서비스 또는 커뮤니티 설정: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

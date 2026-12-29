@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -43,13 +44,13 @@ $remediation = '주요 설정 파일 및 디렉터리의 권한 설정 변경'
 $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "실제 SQL Server 주요 파일과 상위 디렉터리 및 레지스트리의 ACL을 확인하고 일반 사용자의 수정 권한을 검토하세요."
-$commandExecuted = "Get-Acl -LiteralPath (SQL Server files and parent directories)"
+$commandExecuted = ""
 if (!(Test-CiipMssqlLocalEvidenceTarget)) {
     $diagnosis_result = 'MANUAL'
     $status = '수동진단'
     $inspection_summary = '대상 SQL Server의 Windows 호스트에서 이 항목을 실행하세요.'
-    $command_result = '원격 대상의 Windows 호스트 증적이 필요합니다.'
-    $commandExecuted = 'Windows 호스트 점검'
+    $command_result = '- 원격 대상 Windows 호스트 ACL: 확인 불가'
+    $commandExecuted = '실행 없음: 로컬 서버가 점검 대상과 다름'
 } else {
     $resultDetails = @()
     $paths = @($args)
@@ -60,20 +61,36 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
             $localInstance = Get-CiipMssqlLocalInstance
             $instanceName = ($localInstance -split '\\')[-1]
             if ($instanceName -eq $env:COMPUTERNAME) { $instanceName = 'MSSQLSERVER' }
-            Add-CiipMssqlCommand "Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL'"
-            $instances = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction Stop
+            $instances = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' -ErrorAction Stop } -Fields $instanceName
             $instanceId = $instances.PSObject.Properties[$instanceName].Value
             if ($instanceId -and $instanceId -match '^[A-Za-z0-9_.-]+$') {
                 $key = "HKLM:\SOFTWARE\Microsoft\Microsoft SQL Server\$instanceId\MSSQLServer\Parameters"
-                Add-CiipMssqlCommand "Get-ItemProperty -LiteralPath '$key'"
-                $parameters = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
+                $display = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $key) -ErrorAction Stop"
+                try {
+                    $parameters = Get-ItemProperty -LiteralPath $key -ErrorAction Stop
+                } catch {
+                    Add-CiipCommandResult -Display $display -Value $null -Errors $_
+                    throw
+                }
+                # Limit only the report copy. Keep the original registry object for path selection.
+                $fields = @($parameters.PSObject.Properties.Name | Where-Object { $_ -like 'SQLArg*' })
+                if (!$fields.Count) { $fields = @('SQLArg*') }
+                Add-CiipCommandResult -Display $display -Value $parameters -Fields $fields
+                $last = $script:CiipOutputs.Count - 1
+                $script:CiipOutputs[$last] = $script:CiipOutputs[$last].Replace(
+                    "(표시 속성: $($fields -join ', '))", '(표시 속성: SQLArg*)')
                 $paths = @($parameters.PSObject.Properties |
                     Where-Object { $_.Name -match '^SQLArg[0-9]+$' -and $_.Value -match '^-[del].+' } |
                     ForEach-Object { $_.Value.Substring(2).Trim('"') } |
-                    Where-Object { Test-Path -LiteralPath $_ })
+                    Where-Object {
+                        $candidatePath = $_
+                        Invoke-CiipCommand { Test-Path -LiteralPath $candidatePath } -Display "Test-Path -LiteralPath $(ConvertTo-CiipArgument $candidatePath)"
+                    })
                 $dataFiles = @($paths | Where-Object { $_ -match '\.mdf$' } |
                     ForEach-Object { Split-Path -Parent $_ } | Select-Object -Unique |
-                    ForEach-Object { Add-CiipMssqlCommand "Get-ChildItem -LiteralPath '$_' -File"; Get-ChildItem -LiteralPath $_ -File -ErrorAction SilentlyContinue |
+                    ForEach-Object {
+                        $directoryPath = $_
+                        Invoke-CiipCommand { Get-ChildItem -LiteralPath $directoryPath -File -ErrorAction SilentlyContinue } -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $directoryPath) -File -ErrorAction SilentlyContinue" |
                         Where-Object { $_.Extension -in '.mdf', '.ndf', '.ldf' } |
                         Select-Object -ExpandProperty FullName })
                 $paths = @($paths + $dataFiles | Select-Object -Unique)
@@ -86,12 +103,11 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
     $checkedPaths = @{}
     foreach ($path in $paths) {
         try {
-            Add-CiipMssqlCommand "Get-Item -LiteralPath '$path'"
-            $item = Get-Item -LiteralPath $path -ErrorAction Stop
+            $item = Invoke-CiipCommand { Get-Item -LiteralPath $path -ErrorAction Stop } -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
             $parent = Split-Path -Parent $item.FullName
         }
         catch {
-            $resultDetails += "경로 확인 실패: $path"
+            $resultDetails += "- 경로 확인 실패: $path"
             continue
         }
 
@@ -99,19 +115,20 @@ if (!(Test-CiipMssqlLocalEvidenceTarget)) {
             if (-not $candidate -or $checkedPaths.ContainsKey($candidate)) { continue }
             $checkedPaths[$candidate] = $true
             try {
-                Add-CiipMssqlCommand "Get-Acl -LiteralPath '$candidate'"
-                $acl = Get-Acl -LiteralPath $candidate -ErrorAction Stop
-                $resultDetails += "${candidate}: 소유자=$($acl.Owner)"
+                $acl = Invoke-CiipCommand { Get-Acl -LiteralPath $candidate -ErrorAction Stop } -Display "Get-Acl -LiteralPath $(ConvertTo-CiipArgument $candidate) -ErrorAction Stop"
+                $resultDetails += "- ${candidate} 소유자: $($acl.Owner)"
                 foreach ($rule in $acl.Access) {
-                    $resultDetails += "  $($rule.IdentityReference): $($rule.AccessControlType), $($rule.FileSystemRights), 상속=$($rule.IsInherited)"
+                    $inheritance = if ($rule.IsInherited) { '상속' } else { '직접 설정' }
+                    $resultDetails += "- $($rule.IdentityReference): $($rule.AccessControlType), $($rule.FileSystemRights), $inheritance"
                 }
             }
             catch {
-                $resultDetails += "ACL 조회 실패: $candidate"
+                $resultDetails += "- ACL 조회 실패: $candidate"
             }
         }
     }
     if ($paths.Count -eq 0) {
+        $resultDetails += '- SQL Server 주요 파일 경로: 확인 불가'
         $inspection_summary = "점검 파일을 찾지 못했습니다. 실제 SQL Server 주요 파일 또는 디렉터리 경로를 인수로 지정하세요."
     }
     $command_result = $resultDetails -join "`n"

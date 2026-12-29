@@ -28,9 +28,7 @@ audit_unix_home_existence() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="로컬 로그인 계정의 홈 디렉터리를 모두 확인할 수 없습니다."
-    command_executed="로컬 passwd 계정의 홈 디렉터리 존재 여부 확인"
-
-    command_ran "파일 읽기 및 홈 디렉터리 존재 확인: $passwd_file"
+    command_none "로컬 계정 파일을 읽을 수 없음 ($passwd_file)"
     if [[ -r "$passwd_file" ]]; then
         while IFS=: read -r user _ uid _ _ home shell || [[ -n "$user" ]]; do
             case "$user" in ''|\#*|+*|-*) continue ;; esac
@@ -53,7 +51,7 @@ audit_unix_home_existence() {
                 checked=$((checked + 1))
             elif [[ -e "$home" ]]; then
                 missing=$((missing + 1))
-            elif probe=$(command_ran "cd -P -- $home (홈 존재 확인)"; CDPATH= LC_ALL=C builtin cd -P -- "$home" 2>&1); then
+            elif probe=$(command_exec CDPATH= LC_ALL=C builtin cd -P -- "$home" 2>&1); then
                 checked=$((checked + 1))
             else
                 case "$probe" in
@@ -66,7 +64,7 @@ audit_unix_home_existence() {
         unknown=$((unknown + 1))
     fi
 
-    command_result="로그인 계정 홈 존재 ${checked}건, 유효한 디렉터리 없음 ${missing}건, 확인 불가 ${unknown}건"
+    printf -v command_result -- '- 로그인 계정 홈 존재: %s건\n- 유효한 디렉터리 없음: %s건\n- 확인 불가: %s건' "$checked" "$missing" "$unknown"
     if (( missing > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -110,7 +108,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

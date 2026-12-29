@@ -1,6 +1,34 @@
 #!/bin/bash
 # Aggregate the product roster and review missing evidence after automatic checks.
+dbms_batch_cleanup() {
+    trap '' INT TERM
+    dbms_batch_log_clear
+    if [[ -n "$workspace" ]]; then rm -rf -- "$workspace"; fi
+    if [[ -n "$marker" ]]; then rm -f -- "$marker" "$marker.text-tmp"; fi
+}
+
+workspace=""
+marker=""
+trap 'dbms_batch_cleanup' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
+
+# Bash may dispatch TERM before it assigns the output of mktemp.
+dbms_batch_reserve() {
+    local pending=0 status=0
+    trap 'pending=130' INT
+    trap 'pending=143' TERM
+    if [[ "$1" == -d ]]; then
+        workspace=$(mktemp -d) || status=$?
+    else
+        marker=$(mktemp "$1") || status=$?
+    fi
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    if (( pending )); then exit "$pending"; fi
+    return "$status"
+}
 
 process_item_json() {
     local operation="$1" path="$2" directory="$3"
@@ -96,7 +124,6 @@ process_item_json() {
                 start = pos
                 scalar = string()
                 if (depth == 1 && field == "operator_statement") {
-                    original_statement = scalar
                     statement_start = start
                     statement_end = pos - 1
                 }
@@ -145,7 +172,6 @@ process_item_json() {
                     }
                     exit
                 }
-                printf "%s", original_statement > (ENVIRON["CIIP_ARGV_DIR"] "/original-statement")
                 print verdict > (ENVIRON["CIIP_ARGV_DIR"] "/verdict")
                 print summary > (ENVIRON["CIIP_ARGV_DIR"] "/detail")
                 exit
@@ -172,8 +198,7 @@ process_item_json() {
     ' < "$path"
 }
 
-workspace=$(mktemp -d)
-trap 'rm -rf -- "$workspace"' EXIT
+dbms_batch_reserve -d
 if [[ -n "${CIIP_RUN_ALL_ARGUMENTS:-}" ]] &&
     ! process_item_json arguments "$CIIP_RUN_ALL_ARGUMENTS" "$workspace" "${items[@]}"; then
     echo "Invalid CIIP_RUN_ALL_ARGUMENTS: use an object of item IDs to argument lists." >&2
@@ -187,7 +212,7 @@ run_item() (
         while IFS= read -r -d '' arg; do args+=("$arg"); done < "$workspace/$id"
     fi
     dbms_apply_input "$id" "$workspace"
-    ciip_bounded_check 30 env DBMS_RUNALL_MODE=1 bash "$SCRIPT_DIR/$script" ${args[@]+"${args[@]}"} </dev/null
+    ciip_bounded_item "$workspace" 30 env DBMS_RUNALL_MODE=1 bash "$SCRIPT_DIR/$script" ${args[@]+"${args[@]}"} </dev/null
 )
 
 dbms_auto_catalog "$workspace" "${items[@]}"
@@ -237,7 +262,8 @@ final_item() {
 good=0 vulnerable=0 manual=0 excluded=0 errors=0
 : > "$workspace/items"
 : > "$workspace/errors"
-: > "$workspace/summary"
+: > "$workspace/blocks"
+: > "$workspace/verdicts"
 for id in "${items[@]}"; do
     script="${id//-/}_check.sh"
     reason=""
@@ -262,16 +288,6 @@ for id in "${items[@]}"; do
                 process_item_json statement "$workspace/output" "$workspace" "$id" > "$workspace/annotated" || exit 1
                 mv "$workspace/annotated" "$workspace/output"
             fi
-            if [[ -s "$workspace/original-statement" || -n "$CIIP_STATEMENT" ]]; then
-                {
-                    printf '%s 담당자 진술: ' "$id"
-                    if [[ -s "$workspace/original-statement" ]]; then
-                        cat "$workspace/original-statement"
-                        printf '\n'
-                    fi
-                    if [[ -n "$CIIP_STATEMENT" ]]; then printf '%s\n' "$CIIP_STATEMENT"; fi
-                } >> "$workspace/summary"
-            fi
             if [[ "$verdict" == MANUAL || -n "$CIIP_STATEMENT" ]]; then
                 ciip_record_file_statement_status "$workspace" "$id" "$interview_state" || exit 1
             fi
@@ -283,9 +299,8 @@ for id in "${items[@]}"; do
             esac
             if [[ -s "$workspace/items" ]]; then printf ',\n' >> "$workspace/items"; fi
             sed 's/^/    /' "$workspace/output" >> "$workspace/items"
-            sed -En 's/^  "(inspection_id|previous_inspection_id)": (.*),$/\1: \2/p' "$workspace/output" >> "$workspace/summary"
-            printf '%s %s ' "$id" "$verdict" >> "$workspace/summary"
-            cat "$workspace/detail" >> "$workspace/summary"
+            { printf '\n'; ciip_render_item < "$workspace/output"; } >> "$workspace/blocks" || exit 1
+            printf '%s %s\n' "$id" "$verdict" >> "$workspace/verdicts"
         else
             status=$?
             case "$status" in
@@ -304,7 +319,8 @@ for id in "${items[@]}"; do
         printf '%s ERROR %s\n' "$id" "$reason" >&2
         if (( errors )); then printf ',\n' >> "$workspace/errors"; fi
         printf '{"item_id":"%s","reason":"%s"}' "$id" "$reason" >> "$workspace/errors"
-        printf '%s ERROR %s\n' "$id" "$reason" >> "$workspace/summary"
+        { printf '\n'; ciip_render_failed_item "$id" "$reason"; } >> "$workspace/blocks"
+        printf '%s ERROR\n' "$id" >> "$workspace/verdicts"
         errors=$((errors+1))
     fi
 done
@@ -316,12 +332,11 @@ report_dir="$SCRIPT_DIR/$RESULT_DIR_BASE/${stamp%_*}"
 mkdir -p "$report_dir"
 # Reserve a unique basename for overlapping runs in the same second.
 while :; do
-    marker=$(mktemp "$report_dir/${host//[^A-Za-z0-9_.-]/_}_DBMS_${platform}_all_results_${stamp}_XXXXXX")
+    dbms_batch_reserve "$report_dir/${host//[^A-Za-z0-9_.-]/_}_DBMS_${platform}_all_results_${stamp}_XXXXXX"
     if [[ ! -e "$marker.txt" && ! -e "$marker.json" ]]; then break; fi
     rm -f -- "$marker"
 done
 base=$marker
-trap 'rm -rf -- "$workspace"; rm -f -- "$marker" "$marker.text-tmp"' EXIT
 {
     printf '{"category":"DBMS","platform":"%s","runtime":"sh","total_items":%d,\n' "$platform" "${#items[@]}"
     printf '"good_items":%d,"vulnerable_items":%d,"manual_items":%d,"not_applicable_items":%d,"error_items":%d,\n' "$good" "$vulnerable" "$manual" "$excluded" "$errors"
@@ -332,10 +347,7 @@ trap 'rm -rf -- "$workspace"; rm -f -- "$marker" "$marker.text-tmp"' EXIT
     printf '  "items": [\n'; cat "$workspace/items"
     printf '],\n"execution_errors":['; cat "$workspace/errors"; printf ']\n}\n'
 } > "$marker"
-{
-    printf '%s 전체 진단 결과 (%d/%d)\n' "$platform" "$((${#items[@]}-errors))" "${#items[@]}"
-    cat "$workspace/summary"
-} > "$marker.text-tmp"
+ciip_report_batch_text DBMS "$platform" "${#items[@]}" "$workspace/blocks" "$workspace/verdicts" > "$marker.text-tmp"
 mv "$marker.text-tmp" "$base.txt"
 if ! mv "$marker" "$base.json"; then rm -f -- "$base.txt"; exit 1; fi
 printf '%s.json\n' "$base"

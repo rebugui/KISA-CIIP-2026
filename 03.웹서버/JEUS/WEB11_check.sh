@@ -28,11 +28,12 @@ GUIDELINE_REMEDIATION="웹 서버의 경로를 별도의 경로로 변경 및 �
 result="MANUAL"
 status="수동진단"
 summary="현재 서비스 설정, 설치 루트, 승인된 문서 루트 경로를 확인하세요."
-evidence=""
+evidence="- 문서 루트: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 root_list="$(mktemp)" || root_list=""
 if scan="$(CIIP_ROOT_LIST="$root_list" web_service_roots JEUS "$@" 2>/dev/null)"; then
     read -r result checked violations incomplete <<< "$scan"
-    evidence="확인한 문서 루트 ${checked}개, 기본·미승인 경로 ${violations}개, 확인 필요 ${incomplete}개"
+    printf -v evidence -- '- 확인한 문서 루트: %s개\n- 기본·미승인 경로: %s개\n- 확인 필요: %s개' "$checked" "$violations" "$incomplete"
     case "$result" in
         GOOD) status="양호"; summary="제공된 설정의 문서 루트가 승인된 별도 경로로 지정되어 있습니다." ;;
         VULNERABLE) status="취약"; summary="문서 루트가 기본 경로 또는 승인되지 않은 경로로 지정되어 있습니다." ;;
@@ -51,10 +52,11 @@ if [[ -n "$root_list" && -s "$root_list" ]]; then
     done < "$root_list"
     (( count <= 20 )) || folders+=" 외 $((count-20))개"
     (( ! unread )) || folders="${folders:+$folders, }일부 경로 확인 불가"
-    evidence+=" 점검 범위: 지정한 설정의 문서 루트·별칭 경로만 승인 목록과 비교했으며 하위 폴더의 필요 여부는 점검하지 않았습니다. 문서 루트 바로 아래 폴더: ${folders:-없음}"
+    evidence+=$'\n'"- 문서 루트 바로 아래 폴더: ${folders:-없음}"
+    evidence+=$'\n- 확인 범위: 지정한 설정의 문서 루트·별칭 경로만 승인 목록과 비교했으며 하위 폴더의 필요 여부는 점검하지 않았습니다.'
 fi
 [[ -z "$root_list" ]] || rm -f -- "$root_list"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

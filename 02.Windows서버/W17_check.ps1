@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -37,22 +38,26 @@ if (-not (Test-RunallMode)) {
 # 1. Check default administrative shares (C$, D$, ADMIN$)
 try {
     $path = "HKLM:\SYSTEM\CurrentControlSet\Services\lanmanserver\parameters"
-    $commandExecuted = "Get-ItemProperty -Path '$path' (AutoShareServer)"
+    $commandExecuted = '실행 없음: 기본 공유 조회 전 중단'
+    $registryFailed = $false
+    $sharesFailed = $false
     $errors = @()
     $autoShare = $null
     try {
-        $autoShare = (Get-ItemProperty -Path $path -ErrorAction Stop).AutoShareServer
+        $autoShare = (Invoke-CiipCommand { Get-ItemProperty -Path $path -ErrorAction Stop } `
+            -Display "Get-ItemProperty -Path $(ConvertTo-CiipArgument $path) -ErrorAction Stop").AutoShareServer
     } catch {
+        $registryFailed = $true
         $errors += "AutoShareServer 조회 실패: $_"
     }
 
     $defaultShares = @()
     try {
-        $commandExecuted += '; Get-WmiObject -Class Win32_Share'
-        $defaultShares = @(Get-WmiObject -Class Win32_Share -ErrorAction Stop | Where-Object {
+        $defaultShares = @(Invoke-CiipCommand { Get-WmiObject -Class Win32_Share -ErrorAction Stop } | Where-Object {
             $_.Name -match '^([A-Za-z]|ADMIN)\$$'
         })
     } catch {
+        $sharesFailed = $true
         $errors += "Win32_Share 조회 실패: $_"
     }
 
@@ -62,25 +67,24 @@ try {
         $finalResult = "VULNERABLE"
         $summary = "레지스트리 AutoShareServer가 1이거나 기본 공유(C$, D$, ADMIN$ 등)가 존재함 (보안 위협)"
         $status = "취약"
-        $commandOutput = "AutoShareServer = $autoShare, Default shares: $shareNames"
     } elseif ($autoShare -eq 0 -and $errors.Count -eq 0) {
         $finalResult = "GOOD"
         $summary = "레지스트리 AutoShareServer가 0이며 기본 공유(C$, D$, ADMIN$ 등)가 존재하지 않음"
         $status = "양호"
-        $commandOutput = "AutoShareServer = 0, No default shares found"
     } else {
         $finalResult = "MANUAL"
         $summary = "AutoShareServer 값 또는 기본 공유 목록을 확인하지 못함: 수동 확인 필요"
         $status = "수동진단"
-        $commandOutput = "AutoShareServer = $(if ($null -eq $autoShare) { '(값 없음 또는 미확인)' } else { $autoShare }), Default shares: $shareNames"
     }
-    if ($errors.Count -gt 0) { $commandOutput += "`n" + ($errors -join "`n") }
+    $settingText = if ($registryFailed) { '확인 불가' } elseif ($null -eq $autoShare) { '값 없음' } else { $autoShare }
+    $shareText = if ($sharesFailed) { '확인 불가' } elseif ($shareNames) { $shareNames } else { '없음' }
+    $commandOutput = "- AutoShareServer: $settingText`n- 기본 공유: $shareText"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 기본 공유 설정: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

@@ -22,14 +22,11 @@ fi
 
 diagnose_cubrid_accounts() {
     local evidence_file="${CIIP_CUBRID_ACCOUNT_EVIDENCE:-}"
-    if [[ -f "$evidence_file" && ! -f "${evidence_file%/*}/source-ACCOUNT_EVIDENCE" ]]; then
-        command_ran "제출 증적 읽기: $evidence_file"
-    fi
     local target="${CIIP_CUBRID_EVIDENCE_TARGET:-}"
     local policy_file="$1" expected_label="$2"
     local counts observed excess count_rows
     local bom=$'\xef\xbb\xbf'
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- PUBLIC 권한 증적: 확인 불가"
     local summary="대상 DB에서 D18_check.sh --collect-account-evidence 명령으로 증적을 수집한 뒤 CIIP_CUBRID_ACCOUNT_EVIDENCE에 파일을 지정하세요."
 
     if [[ -f "$evidence_file" && -r "$evidence_file" ]]; then
@@ -69,7 +66,9 @@ diagnose_cubrid_accounts() {
                     summary="수집한 카탈로그 증적에서 PUBLIC의 DBA 그룹 권한 및 사용자 테이블 권한이 확인되지 않았습니다."
                 fi
                 if [[ "$observed" != -1 ]]; then
-                    evidence="PUBLIC의 DBA 그룹 포함 ${observed}건, 사용자 테이블 및 뷰 권한 ${excess}건"
+                    evidence="- PUBLIC의 DBA 그룹 포함: ${observed}건"$'\n'"- 사용자 테이블 및 뷰 권한: ${excess}건"
+                else
+                    evidence="- PUBLIC 권한 증적: 확인 불가 (DBA 이외의 세션)"
                 fi
             else
                 summary="D-18 조회 결과 두 행을 모두 수집하고 중복 또는 잘못된 값이 있는지 확인하세요."
@@ -77,8 +76,9 @@ diagnose_cubrid_accounts() {
         fi
     fi
 
+    cubrid_account_sources "$evidence_file"
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "csql read-only catalog evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

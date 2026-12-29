@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-17'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -48,7 +49,7 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
-$commandExecuted = "Get-Service (SQL Server Database Engine)"
+$commandExecuted = ""
 
 $auditQuery = @"
 IF IS_SRVROLEMEMBER('sysadmin') = 1
@@ -66,15 +67,19 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 
 try {
     $inspection_summary = "대상 인스턴스의 감사 관련 서버 권한을 조회할 수 없습니다."
-    $commandExecuted = "read-only SQL Server audit permission inventory"
     $rows = @(Get-CiipMssqlRows $ITEM_ID "master" $auditQuery)
     if ($rows.Count -eq 1) {
         $row = $rows[0]
         $counts = @($row.AuditReaders, $row.ServerControllers, $row.AuditEditors, $row.RoleGrants)
         if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0 -and
             [long]$row.RoleGrants -le ([long]$row.AuditReaders + [long]$row.ServerControllers + [long]$row.AuditEditors)) {
-            $command_result = "VIEW SERVER SECURITY AUDIT $($row.AuditReaders)건, CONTROL SERVER $($row.ServerControllers)건, ALTER ANY SERVER AUDIT $($row.AuditEditors)건 (서버 역할에 부여 $($row.RoleGrants)건 포함)"
-            if ($null -ne $row.EnabledAudits -and "$($row.EnabledAudits)" -match '^\d{1,9}$') { $command_result += ", 활성 감사 $($row.EnabledAudits)개" }
+            $command_result = @(
+                "- VIEW SERVER SECURITY AUDIT 직접 부여: $($row.AuditReaders)건"
+                "- CONTROL SERVER 직접 부여: $($row.ServerControllers)건"
+                "- ALTER ANY SERVER AUDIT 직접 부여: $($row.AuditEditors)건"
+                "- 서버 역할에 부여한 권한: $($row.RoleGrants)건"
+            ) -join "`n"
+            if ($null -ne $row.EnabledAudits -and "$($row.EnabledAudits)" -match '^\d{1,9}$') { $command_result += "`n- 활성 감사: $($row.EnabledAudits)개" }
             $inspection_summary = "감사 권한의 직접 부여와 역할 상속, 감사 사양 및 저장소 접근을 승인 목록과 대조하세요."
         }
     }

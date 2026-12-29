@@ -17,6 +17,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 
 ITEM_ID="WEB-13"
 ITEM_NAME="웹 서비스 설정 파일 노출 제한"
@@ -27,7 +28,9 @@ GUIDELINE_CRITERIA_BAD="일반 사용자의 DB 연결 파일에 대한 접근을
 GUIDELINE_REMEDIATION="DB 연결 파일에 대한 접근 권한 제한 또는 불필요한 스크립트 매핑 제거 등을 통한 웹 서비스 내 DB 연결 취약점 제거 설정"
 
 summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 웹 루트·별칭·프록시 경로별 DB 연결 설정 파일과 접근 제한·스크립트 처리 설정을 확인하세요. 파일 내용의 비밀번호를 보고서에 기록하지 마세요. 자동 수집 증적이 없어 수동 확인이 필요합니다."
-save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "" "자동 수집 미수행: 기능·설정 확인 필요" \
+evidence="- DB 연결 파일 접근 제한: 확인 불가 (서비스 경로별 확인 필요)
+- 스크립트 매핑: 확인 불가 (담당자 확인 필요)"
+save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

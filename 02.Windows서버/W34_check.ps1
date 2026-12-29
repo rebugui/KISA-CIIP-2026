@@ -24,6 +24,7 @@ $CATEGORY = "2.서비스관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -36,16 +37,16 @@ if (-not (Test-RunallMode)) {
 
 $finalResult = 'MANUAL'
 $summary = 'Telnet 서비스 상태와 현재 허용하는 인증 방식을 확인하세요.'
-$commandExecuted = 'Get-CimInstance -ClassName Win32_OperatingSystem'
-$commandOutput = 'Telnet 서비스 및 인증 설정을 확인할 수 없습니다.'
+$commandExecuted = '실행 없음: 운영체제 조회 전 중단'
+$commandOutput = '- 운영체제 또는 Telnet 서비스: 확인 불가'
+$service = @()
 try {
-    $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+    $os = Invoke-CiipCommand { Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop } -Fields ProductType,Version
     if ($os.ProductType -notin 2,3 -or -not $os.Version) { throw '서버 버전 확인 필요' }
     $version = [version]$os.Version
-    $commandExecuted += '; Get-Service -Name ''TlntSv[r]'''
-    $service = @(Get-Service -Name 'TlntSv[r]' -ErrorAction Stop)
+    $service = @(Invoke-CiipCommand { Get-Service -Name 'TlntSv[r]' -ErrorAction Stop })
     if ($service.Count -eq 0) {
-        $commandOutput = "Windows $version, 로컬 TlntSvr 서비스 없음."
+        $commandOutput = "- Windows Server 버전: $version`n- TlntSvr 서비스 상태: 미설치"
         if ($version.Major -ge 10) {
             $finalResult = 'N/A'
             $summary = 'Windows Server 2016 이상으로 Microsoft Telnet 서버를 제공하지 않으며 해당 서비스가 없습니다.'
@@ -54,15 +55,15 @@ try {
             $summary = '로컬 Microsoft Telnet 서버 서비스가 설치되어 있지 않습니다.'
         }
     } elseif ($service.Count -eq 1 -and $service[0].Name -eq 'TlntSvr') {
-        $commandOutput = "TlntSvr 서비스 상태: $($service[0].Status)."
+        $commandOutput = "- Windows Server 버전: $version`n- TlntSvr 서비스 상태: $($service[0].Status)"
         if ($service[0].Status -eq 'Stopped') {
             $finalResult = 'GOOD'
             $summary = 'Telnet 서버 서비스가 중지되어 있습니다.'
         } elseif ($service[0].Status -eq 'Running') {
             $path = [IO.Path]::Combine([Environment]::SystemDirectory, 'tlntadmn.exe')
             $tool = Get-Command -Name $path -CommandType Application -ErrorAction Stop
-            $commandExecuted += "; & '$($tool.Source)'"
-            $settings = @(& $tool.Source 2>$null)
+            $settings = @(Invoke-CiipCommand { & $tool.Source 2>$null } -Native `
+                -Display "& $(ConvertTo-CiipArgument $tool.Source) 2>`$null")
             if ($LASTEXITCODE -ne 0) { throw 'tlntadmn 설정 조회 실패' }
             $auth = @(foreach ($line in $settings) {
                 if ($line -match '^\s*(?:Authentication Mechanism|인증 메커니즘|인증 방식)\s*:\s*(.*?)\s*$') { $Matches[1] }
@@ -77,12 +78,13 @@ try {
                     $summary = '실행 중인 Telnet 서버가 NTLM 인증만 허용합니다.'
                 }
             }
-            if ($finalResult -eq 'MANUAL') { $commandOutput += ' tlntadmn 인증 목록을 직접 확인하세요.' }
-            else { $commandOutput += " $summary" }
+            $commandOutput += "`n- 인증 방식: $(if ($auth.Count -eq 1 -and $auth[0]) { $auth[0] } else { '확인 불가' })"
         }
     }
 } catch {
-    $commandOutput += " 조회 미완료 ($($_.Exception.GetType().Name))."
+    if ($service.Count -eq 1 -and $service[0].Status -eq 'Running') {
+        $commandOutput += "`n- 인증 방식: 확인 불가"
+    }
 }
 $status = switch ($finalResult) {
     'GOOD' { '양호' }; 'VULNERABLE' { '취약' }; 'N/A' { 'N/A' }; default { '수동진단' }

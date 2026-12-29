@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -35,14 +36,15 @@ if (-not (Test-RunallMode)) {
 
 $finalResult = 'MANUAL'
 $summary = '운영체제, IIS 사용 여부, 기본 사이트 MSADC 가상 디렉터리와 ADCLaunch 등록을 확인하세요.'
-$commandExecuted = 'Get-CimInstance -ClassName Win32_OperatingSystem'
+$commandExecuted = '실행 없음: 운영체제 조회 전 중단'
 $evidence = @()
 try {
-    $os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+    $os = Invoke-CiipCommand { Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop } -Fields ProductType,Version,ServicePackMajorVersion
     if ($os.ProductType -notin 2,3 -or -not $os.Version) { throw 'Windows 서버 정보 필요' }
     $version = [version]$os.Version
     $sp = $os.ServicePackMajorVersion
-    $evidence += "Windows Server $version, Service Pack: $sp"
+    $evidence += "- Windows Server 버전: $version"
+    $evidence += "- 서비스 팩: $(if ($null -eq $sp) { '확인 불가' } else { $sp })"
     if ($version.Major -ge 6) {
         $finalResult = 'GOOD'
         $summary = 'Windows Server 2008 이상 버전으로 가이드의 양호 조건을 충족합니다.'
@@ -53,38 +55,38 @@ try {
     } else {
         $running = $null
         try {
-            $commandExecuted += '; Get-Service -Name ''W3SV[C]'''
-            $service = @(Get-Service -Name 'W3SV[C]' -ErrorAction Stop)
+            $service = @(Invoke-CiipCommand { Get-Service -Name 'W3SV[C]' -ErrorAction Stop })
             if ($service.Count -eq 0) { $running = $false }
             elseif ($service.Count -eq 1 -and $service[0].Name -eq 'W3SVC') {
                 if ($service[0].Status -eq 'Stopped') { $running = $false }
                 if ($service[0].Status -eq 'Running') { $running = $true }
             }
-        } catch { $evidence += 'W3SVC 조회 미완료' }
+        } catch { $evidence += '- W3SVC 상태: 확인 불가' }
         $mapping = $null
         $registration = $null
         if ($running -ne $false) {
             try {
-                $commandExecuted += '; Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebServerSetting'
-                $sites = @(Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebServerSetting -ErrorAction Stop)
+                $sites = @(Invoke-CiipCommand { Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebServerSetting -ErrorAction Stop } -Fields Name,ServerComment)
                 $default = @($sites | Where-Object { $_.Name -eq 'W3SVC/1' -and $_.ServerComment -in 'Default Web Site','기본 웹 사이트' })
                 if ($default.Count -eq 1) {
-                    $commandExecuted += '; Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebVirtualDirSetting'
-                    $dirs = @(Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebVirtualDirSetting -ErrorAction Stop)
+                    $dirs = @(Invoke-CiipCommand { Get-CimInstance -Namespace root/MicrosoftIISv2 -ClassName IIsWebVirtualDirSetting -ErrorAction Stop } -Fields Name)
                     $names = @($dirs | ForEach-Object { $_.Name })
                     if ($names -contains 'W3SVC/1/ROOT/MSADC') { $mapping = $true }
                     elseif ($names -contains 'W3SVC/1/ROOT' -and $names -notcontains $null -and $names -notcontains '') { $mapping = $false }
                 }
-            } catch { $evidence += 'IIS 기본 사이트 가상 디렉터리 조회 미완료' }
+            } catch { $evidence += '- IIS 기본 사이트 가상 디렉터리: 확인 불가' }
             try {
-                $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SYSTEM\CurrentControlSet\Services\W3SVC\Parameters\ADCLaunch'''
-                $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\W3SVC\Parameters\ADCLaunch' -ErrorAction Stop
-                $matchesFound = @($key.GetSubKeyNames() | Where-Object { $_ -in 'RDSServer.DataFactory','AdvancedDataFactory','VbBusObj.VbBusObjCls' })
+                $key = Invoke-CiipCommand { Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\W3SVC\Parameters\ADCLaunch' -ErrorAction Stop }
+                $matchesFound = @(Invoke-CiipCommand { $key.GetSubKeyNames() } | Where-Object { $_ -in 'RDSServer.DataFactory','AdvancedDataFactory','VbBusObj.VbBusObjCls' })
                 $registration = ($matchesFound.Count -gt 0)
             } catch [System.Management.Automation.ItemNotFoundException] { $registration = $false }
-            catch { $evidence += 'ADCLaunch 조회 미완료' }
+            catch { $evidence += '- ADCLaunch 조회: 확인 불가' }
         }
-        $evidence += "IIS 실행: [$running], 기본 사이트 MSADC 매핑: [$mapping], ADCLaunch 대상 등록: [$registration] (빈 값은 미확인)"
+        $evidence += "- IIS 실행: $(if ($null -eq $running) { '확인 불가' } elseif ($running) { '실행 중' } else { '미실행' })"
+        if ($running -ne $false) {
+            $evidence += "- 기본 사이트 MSADC 매핑: $(if ($null -eq $mapping) { '확인 불가' } elseif ($mapping) { '있음' } else { '없음' })"
+            $evidence += "- ADCLaunch 대상 등록: $(if ($null -eq $registration) { '확인 불가' } elseif ($registration) { '있음' } else { '없음' })"
+        }
         if ($running -eq $false -or $mapping -eq $false -or $registration -eq $false) {
             $finalResult = 'GOOD'
             $summary = 'IIS 미사용 또는 Remote Data Services 구성 요소 제거를 확인했습니다.'
@@ -94,7 +96,7 @@ try {
             $summary = '가이드 대상 구버전 서버에서 IIS가 실행 중이며 기본 사이트 MSADC와 ADCLaunch 등록이 남아 있습니다.'
         }
     }
-} catch { $evidence += "Windows 서버 정보 조회 미완료 ($($_.Exception.GetType().Name))." }
+} catch { $evidence += '- Windows 서버 정보: 확인 불가' }
 $status = switch ($finalResult) { 'GOOD' { '양호' }; 'VULNERABLE' { '취약' }; default { '수동진단' } }
 $commandOutput = $evidence -join "`n"
 

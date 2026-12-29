@@ -1,19 +1,29 @@
 #!/bin/bash
 # Current files reachable from verified literal rsyslog launch roots, not loaded memory.
 # results.sh가 없으면 기록하지 않는다.
-declare -F command_ran >/dev/null || command_ran() { :; }
+declare -F command_read >/dev/null || command_read() { :; }
+declare -F command_processes >/dev/null || command_processes() { :; }
+declare -F command_exec >/dev/null || command_exec() (
+    while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do export "$1"; shift; done
+    "$@"
+)
+declare -F command_value >/dev/null || command_value() { command_exec "$@"; }
 
 ciip_rsyslog_collect() {
     local remaining=$((ciip_rsyslog_deadline-SECONDS))
     ((remaining>0)) || return 124
     ((remaining<=5)) || remaining=5
-    if [[ "$1" == bash ]]; then command_ran "glob 확장: ${!#}"; else command_ran "$*"; fi
-    ciip_bounded_check "$remaining" "$@"
+    # 단일 경로의 메타데이터만 짧은 텍스트다. 목록과 NUL 구분 출력은 파일로 기록한다.
+    if [[ "$1" == stat || ( "$1" == env && "${3:-}" == ls && "${4:-}" == -ldL ) ]]; then
+        command_value ciip_bounded_check "$remaining" "$@"
+    else
+        command_exec ciip_bounded_check "$remaining" "$@"
+    fi
 }
 
 ciip_rsyslog_note_unknown() {
     ciip_rsyslog_unknown=true
-    ciip_rsyslog_evidence+="$1"$'\n'
+    ciip_rsyslog_evidence+="- 확인하지 못한 범위: $1"$'\n'
 }
 
 ciip_rsyslog_walk() {
@@ -45,7 +55,7 @@ ciip_rsyslog_walk() {
         if [[ "$parent_uid" != 0 && "$parent_name" != bin && "$parent_name" != sys ]] || (( (8#$parent_mode & 0022) != 0 )); then
             ciip_rsyslog_note_unknown "$parent: 부모 디렉터리 쓰기·sticky·ACL 범위 추가 확인"
         fi
-        if ! listing=$(LC_ALL=C ciip_rsyslog_collect ls -ldL -- "$parent" 2>/dev/null) || [[ "${listing:10:1}" != ' ' && "${listing:10:1}" != '.' ]]; then
+        if ! listing=$(ciip_rsyslog_collect env LC_ALL=C ls -ldL -- "$parent" 2>/dev/null) || [[ "${listing:10:1}" != ' ' && "${listing:10:1}" != '.' ]]; then
             ciip_rsyslog_note_unknown "$parent: 부모 유효 권한 추가 확인"
         fi
         [[ "$parent" != / ]] || break
@@ -87,7 +97,7 @@ ciip_rsyslog_walk() {
                 ciip_rsyslog_note_unknown "$pattern: glob 조회 실패/시간 초과";continue
             fi
             if [[ -z "${matches[0]:-}" ]]; then
-                ciip_rsyslog_evidence+="$pattern: 포함 일치 0개 (mode=$mode)"$'\n'
+                ciip_rsyslog_evidence+="- 포함 경로 $pattern: 일치하는 파일 없음 ($mode)"$'\n'
                 [[ "$mode" == optional ]] || ciip_rsyslog_note_unknown "$pattern: 필수/legacy 누락 의미 확인 필요"
                 continue
             fi
@@ -112,7 +122,7 @@ ciip_linux_rsyslog_scope() {
     if [[ ! -r "$proc_root/self/comm" || $EUID != 0 ]]; then
         ciip_rsyslog_note_unknown '프로세스 가시성/비root 실행 설정 범위 미확인'
     fi
-    command_ran "$proc_root/*/comm, cmdline 읽기 (로깅 데몬 식별)"
+    command_processes "$proc_root"
     for path in "$proc_root"/[0-9]*/comm; do
         if ((SECONDS>=ciip_rsyslog_deadline));then ciip_rsyslog_note_unknown '실행 범위 전체 시간 상한 도달';break;fi
         if ! { IFS= read -r name < "$path"; } 2>/dev/null; then
@@ -129,6 +139,7 @@ ciip_linux_rsyslog_scope() {
         if [[ "$binary" != /* || ! "$path/exe" -ef "$binary" || ! -r "$path/cmdline" ]]; then
             ciip_rsyslog_note_unknown "$path: 실행 파일·원래 인수 확인 불가";continue
         fi
+        command_read -0 "$path/cmdline"
         argv=();arg=''
         if ! { while IFS= read -r -d '' arg; do argv+=("$arg");done < "$path/cmdline"; } 2>/dev/null || [[ -n "$arg" ]]; then
             ciip_rsyslog_note_unknown "$path: 실행 인수 읽기/마지막 NUL 확인 불가";continue
@@ -153,7 +164,7 @@ ciip_linux_rsyslog_scope() {
         if [[ "$valid" != true || "$config" != /* || "$config" == *$'\n'* || "$config" == *$'\t'* ]];then
             ciip_rsyslog_note_unknown "$path: 설정 경로·옵션 범위 미확인";continue
         fi
-        ciip_rsyslog_evidence+="PID ${path##*/}: 현재 파일 $config 에서 literal 포함 범위 조회 (로드 시점 별도 확인)"$'\n'
+        ciip_rsyslog_evidence+="- rsyslogd PID ${path##*/} 설정 파일: $config (현재 파일 기준, 로드 시점 별도 확인)"$'\n'
         ciip_rsyslog_walk "$config" 0
     done
     if [[ "$found" == false && -f "$default_config" ]];then

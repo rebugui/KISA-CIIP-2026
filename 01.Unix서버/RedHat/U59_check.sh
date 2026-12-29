@@ -21,8 +21,7 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 
 query_snmp_access_counts() {
-    command_ran "awk (SNMP 접근 설정) ${1:-/etc/snmp/snmpd.conf}"
-    LC_ALL=C awk -v scope="${2:-versions}" '
+    command_exec LC_ALL=C awk -v scope="${2:-versions}" '
         /^[[:space:]]*#/ { next }
         {
             directive=tolower($1)
@@ -87,17 +86,17 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실행 중인 SNMP의 허용 프로토콜 버전과 SNMPv3 적용 범위를 확인하세요."
-    local command_result="기본 Net-SNMP 설정을 조회할 수 없습니다."
-    local command_executed="Net-SNMP 기본 설정의 접근 지시자 집계"
+    local command_result="- Net-SNMP 기본 설정: 확인 불가 (조회 실패 또는 집계 형식 미확인)"
     local counts
     if counts="$(query_snmp_access_counts)" &&
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-        command_result="community 기반 지시자 ${BASH_REMATCH[1]}건, SNMPv3 관련 지시자 ${BASH_REMATCH[2]}건, 원본 전체 허용 후보 ${BASH_REMATCH[3]}건, 포함 파일 지시자 ${BASH_REMATCH[4]}건"
+        command_result="- community 기반 지시자: ${BASH_REMATCH[1]}건"$'\n'"- SNMPv3 관련 지시자: ${BASH_REMATCH[2]}건"
+        command_result+=$'\n'"- 모든 출발지 허용 후보: ${BASH_REMATCH[3]}건"$'\n'"- 포함 파일 지시자: ${BASH_REMATCH[4]}건"
     fi
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     

@@ -29,10 +29,12 @@ fi
 result="MANUAL"
 status="수동진단"
 summary="운영 설정 파일과 서비스 루트 경로를 지정하세요."
-evidence=""
+evidence="- 설정 및 서비스 루트: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if [[ $# -gt 0 ]] && scan="$(jeus_aliases JEUS "$@" 2>/dev/null)"; then
     read -r result checked enabled incomplete roots links roots_incomplete <<< "$scan"
-    evidence="설정 ${checked}개, 별칭 사용 ${enabled}개, 확인 불가 ${incomplete}개. 서비스 루트 ${roots}개, 링크 ${links}개, 확인 불가 ${roots_incomplete}개"
+    printf -v evidence -- '- 설정: %s개\n- 별칭 사용: %s개\n- 설정 확인 불가: %s개\n- 서비스 루트: %s개\n- 링크: %s개\n- 서비스 루트 확인 불가: %s개' \
+        "$checked" "$enabled" "$incomplete" "$roots" "$links" "$roots_incomplete"
     case "$result" in
         MANUAL)
             summary="설정과 서비스 루트가 모두 포함되었는지 확인하고 발견된 링크의 실제 허용 여부를 점검하세요."
@@ -48,13 +50,14 @@ if [[ $# -gt 0 ]] && scan="$(jeus_aliases JEUS "$@" 2>/dev/null)"; then
     esac
 fi
 if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
-    evidence+=" 읽을 수 있는 입력 파일 $(web_readable_input_count "$@")개."
+    evidence+=$'\n- xsltproc: 명령 없음\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
+    command_none "xsltproc 명령 없음"
     summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
 fi
 if [[ "${checked:-0}" != 0 || "${roots:-0}" != 0 ]]; then
-    evidence+=" 점검 범위: 지정한 설정 파일과 --document-root 경로만 점검했습니다. 지정하지 않은 애플리케이션과 경로는 점검하지 않았습니다."
+    evidence+=$'\n- 확인 범위: 지정한 설정 파일과 --document-root 경로만 점검했습니다. 지정하지 않은 애플리케이션과 경로는 점검하지 않았습니다.'
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

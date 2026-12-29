@@ -1,9 +1,16 @@
 #!/bin/bash
 # Read configured log metadata without reading log contents.
+declare -F command_exec >/dev/null || command_exec() (
+    while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do export "$1"; shift; done
+    "$@"
+)
+
+declare -F command_value >/dev/null || command_value() { command_exec "$@"; }
+
 read_web_log_mode() {
     local mode
-    if ! mode="$(stat -c '%a' "$1" 2>/dev/null)"; then
-        mode="$(stat -f '%Op' "$1" 2>/dev/null)" || return 1
+    if ! mode="$(command_value stat -c '%a' "$1" 2>/dev/null)"; then
+        mode="$(command_value stat -f '%Op' "$1" 2>/dev/null)" || return 1
         [[ "$mode" =~ ^[0-7]{5,6}$ ]] || return 1
         mode="${mode: -4}"
     fi
@@ -12,7 +19,7 @@ read_web_log_mode() {
 }
 
 read_web_log_owner() {
-    stat -c '%u' "$1" 2>/dev/null || stat -f '%u' "$1" 2>/dev/null
+    command_value stat -c '%u' "$1" 2>/dev/null || command_value stat -f '%u' "$1" 2>/dev/null
 }
 
 web_log_owner_is_approved() {
@@ -23,7 +30,7 @@ web_log_owner_is_approved() {
 
 web_log_group_is_approved() {
     local group
-    group=$(stat -c '%g' "$1" 2>/dev/null || stat -f '%g' "$1" 2>/dev/null) &&
+    group=$(command_value stat -c '%g' "$1" 2>/dev/null || command_value stat -f '%g' "$1" 2>/dev/null) &&
         [[ "$group" =~ ^[0-9]+$ && ( "$group" == 0 || "$group" == "$approved_gid" ) ]]
 }
 
@@ -34,7 +41,7 @@ web_log_group_member_state() {
     declare -F ciip_external_account_source >/dev/null || return 2
     ! ciip_external_account_source passwd || return 2
     ! ciip_external_account_source group || return 2
-    awk -F: -v gid="$gid" -v approved="$approved_uid" '
+    command_exec awk -F: -v gid="$gid" -v approved="$approved_uid" '
         FILENAME == ARGV[1] {
             uid[$1]=$3
             if ($4 == gid && $3 != 0 && $3 != approved) other=1
@@ -54,7 +61,7 @@ web_log_group_member_state() {
 web_log_path_needs_acl_review() {
     local listing permissions
     [[ -n "$ls_flags" ]] || return 0
-    listing="$(LC_ALL=C ls "$ls_flags" "$1" 2>/dev/null)" || return 0
+    listing="$(command_value LC_ALL=C ls "$ls_flags" "$1" 2>/dev/null)" || return 0
     read -r permissions _ <<< "$listing"
     [[ "$listing" == *$'\n'* || ! "$permissions" =~ ^[-d][-rwxstST]{9}[.@]?$ ]]
 }
@@ -86,6 +93,15 @@ inspect_web_log_ancestors() {
     done
 }
 
+web_log_directory() {
+    if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
+        source "$SCRIPT_DIR/lib/web_service_state.sh" || return 1
+        ciip_web_directory "$1" logical 2>/dev/null
+        return
+    fi
+    cd -- "$1" 2>/dev/null && pwd -P
+}
+
 diagnose_web_log_permissions() {
     local variable="$1" pid_file="$2" directory entry mode scan_status=1
     local directory_mask=0007 file_mask=0007 disallowed
@@ -97,7 +113,7 @@ diagnose_web_log_permissions() {
     local owner_unknown=0 group_unknown=0 acl_unknown=0 metadata_errors=0
     local files=0 directories=0 unsafe=0 parent_unsafe=0 incomplete=0
     local group_write_unknown=0 members gid
-    ! type command_log_start >/dev/null 2>&1 || command_log_start
+    if [[ -z "${CIIP_COMMAND_LOG:-}" ]] && declare -F command_log_start >/dev/null; then command_log_start; fi
     local parent_paths=""
     case "$variable" in
         CIIP_JEUS_LOG_DIR|CIIP_WEBTOB_LOG_DIR)
@@ -108,10 +124,10 @@ diagnose_web_log_permissions() {
     esac
     local result="MANUAL" status="수동진단" evidence=""
     local summary="${variable}에 실행 중인 서비스가 사용하는 로그 디렉터리의 절대 경로를 지정하세요."
-    if [[ "$(uname -s)" == Darwin ]]; then
+    if [[ "$(command_exec uname -s)" == Darwin ]]; then
         ls_flags="-lde"
     else
-        case "$(LC_ALL=C ls --version 2>/dev/null)" in
+        case "$(command_exec LC_ALL=C ls --version 2>/dev/null)" in
             "ls (GNU coreutils)"*|"ls (uutils coreutils)"*) ls_flags="-ld" ;;
         esac
     fi
@@ -122,7 +138,7 @@ diagnose_web_log_permissions() {
     for directory in "$@"; do
         requested="${directory%/}"
         if [[ "$directory" != /* || -L "$requested" ]] ||
-            ! directory="$(cd -- "$directory" 2>/dev/null && pwd -P)" ||
+            ! directory="$(web_log_directory "$directory")" ||
             [[ "$directory" == / ]]; then
             incomplete=1
             continue
@@ -131,9 +147,7 @@ diagnose_web_log_permissions() {
         initial_files=$files
         scan_status=1
         if [[ "$requested" != "$directory" ]]; then incomplete=1; fi
-        ! type command_ran >/dev/null 2>&1 || command_ran "ls -ld, stat (상위 디렉터리) $directory"
         inspect_web_log_ancestors "$directory"
-        ! type command_ran >/dev/null 2>&1 || command_ran "find $directory -print0; stat, ls -ld (하위 항목의 권한·소유자·ACL)"
         while IFS= read -r -d '' entry; do
             if [[ -z "$entry" ]]; then
                 IFS= read -r -d '' scan_status || scan_status=1
@@ -163,7 +177,7 @@ diagnose_web_log_permissions() {
             if [[ "$variable" == CIIP_WEBTOB_LOG_DIR && -f "$entry" ]] &&
                 (( (8#$mode & disallowed) == 8#020 )) && web_log_group_is_approved "$entry"; then
                 members=0
-                gid=$(stat -c '%g' "$entry" 2>/dev/null || stat -f '%g' "$entry" 2>/dev/null) &&
+                gid=$(command_value stat -c '%g' "$entry" 2>/dev/null || command_value stat -f '%g' "$entry" 2>/dev/null) &&
                     { web_log_group_member_state "$gid" || members=$?; } || members=2
                 case "$members" in
                     0) disallowed=0 ;;
@@ -176,7 +190,7 @@ diagnose_web_log_permissions() {
                 group_unknown=$((group_unknown+1))
             fi
             if web_log_path_needs_acl_review "$entry"; then acl_unknown=$((acl_unknown+1)); fi
-        done < <(find "$directory" -print0 2>/dev/null && printf '\0%s\0' 0 || printf '\0%s\0' "$?")
+        done < <(command_exec find "$directory" -print0 2>/dev/null && printf '\0%s\0' 0 || printf '\0%s\0' "$?")
         if [[ "$scan_status" != 0 ]] || (( initial_files == files )); then
             incomplete=1
         fi
@@ -188,9 +202,18 @@ diagnose_web_log_permissions() {
         incomplete=1
     fi
 
-    evidence="디렉터리 ${directories}개, 파일 ${files}개, 권고 권한 초과 ${unsafe}개, 기타 사용자 변경 가능 상위 경로 ${parent_unsafe}개. 소유 UID 확인 필요 ${owner_unknown}건, 그룹 GID 확인 필요 ${group_unknown}건, ACL 확인 필요 ${acl_unknown}건, 권한 조회 실패 ${metadata_errors}건, 경로 전체 확인 실패 여부 ${incomplete} (0=아니오, 1=예)."
-    (( ! group_write_unknown )) || evidence+=" 그룹 쓰기 파일의 그룹 구성원 확인 불가 ${group_write_unknown}건."
-    [[ -z "$parent_paths" ]] || evidence+=" 해당 상위 경로:${parent_paths}"
+    evidence="- 디렉터리: ${directories}개
+- 파일: ${files}개
+- 권고 권한 초과: ${unsafe}개
+- 기타 사용자 변경 가능 상위 경로: ${parent_unsafe}개
+- 소유 UID 확인 필요: ${owner_unknown}건
+- 그룹 GID 확인 필요: ${group_unknown}건
+- ACL 확인 필요: ${acl_unknown}건
+- 권한 조회 실패: ${metadata_errors}건"
+    if (( incomplete )); then evidence+=$'\n- 경로 전체 확인: 확인 불가'
+    else evidence+=$'\n- 경로 전체 확인: 완료'; fi
+    (( ! group_write_unknown )) || evidence+=$'\n'"- 그룹 쓰기 파일의 그룹 구성원 확인 불가: ${group_write_unknown}건"
+    [[ -z "$parent_paths" ]] || evidence+=$'\n'"- 해당 상위 경로:${parent_paths}"
     if (( scanned )); then
         if [[ -n "$pid_file" ]] && (( ! files )); then
             summary="지정한 경로에 검사할 파일 로그가 없습니다. 표준 출력이나 외부 수집기를 사용한다면 저장소 접근 권한을 확인하세요."
@@ -212,7 +235,7 @@ diagnose_web_log_permissions() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report '점검할 로그 디렉터리 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

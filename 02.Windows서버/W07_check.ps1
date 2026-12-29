@@ -36,10 +36,11 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check EveryoneIncludesAnonymous policy
+Start-CiipCommandLog
 try {
     $path = "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa"
-    $commandExecuted = "Get-ItemProperty -Path '$path' (EveryoneIncludesAnonymous)"
-    $value = (Get-ItemProperty -Path $path -ErrorAction Stop).EveryoneIncludesAnonymous
+    $commandExecuted = "Get-ItemProperty -Path $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
+    $value = (Invoke-CiipCommand { Get-ItemProperty -Path $path -ErrorAction Stop } -Display $commandExecuted).EveryoneIncludesAnonymous
 
     if ($null -ne $value -and ($value -isnot [int] -or $value -notin @(0, 1))) {
         throw "정책값이 DWORD 0 또는 1이 아닙니다: 값=[$value], 자료형=$($value.GetType().Name)"
@@ -49,12 +50,12 @@ try {
         $finalResult = "GOOD"
         $summary = "'Everyone 사용 권한을 익명 사용자에게 적용' 정책이 '사용 안 함'으로 설정됨"
         $status = "양호"
-        $commandOutput = if ($null -eq $value) { "EveryoneIncludesAnonymous = (not set, defaults to 0 = Disabled)" } else { "EveryoneIncludesAnonymous = 0 (Disabled)" }
+        $commandOutput = if ($null -eq $value) { "- EveryoneIncludesAnonymous: 설정 없음 (기본값 0)" } else { "- EveryoneIncludesAnonymous: 0 (사용 안 함)" }
     } else {
         $finalResult = "VULNERABLE"
         $summary = "'Everyone 사용 권한을 익명 사용자에게 적용' 정책이 '사용'으로 설정됨 (보안 위협)"
         $status = "취약"
-        $commandOutput = "EveryoneIncludesAnonymous = $value (Enabled)"
+        $commandOutput = "- EveryoneIncludesAnonymous: $value (사용)"
     }
 
 
@@ -62,7 +63,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- EveryoneIncludesAnonymous: 확인 불가 (조회 실패 또는 잘못된 정책값)'
 }
 
 # 2. lib를 통한 결과 저장

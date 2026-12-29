@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -27,7 +28,7 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$commandExecuted = '실행 없음: IIS 조회 전 중단'
+$commandExecuted = ''
 $evidence = New-Object 'System.Collections.Generic.List[string]'
 $checked = 0
 $allowedCount = @{ '.asa' = 0; '.asax' = 0 }
@@ -36,19 +37,51 @@ $timeout = 120
 if ($env:CIIP_IIS_WEB13_TIMEOUT_SECONDS -match '^\d{1,9}$') {
     $timeout = [int]$env:CIIP_IIS_WEB13_TIMEOUT_SECONDS
 }
+# 제한 시간에는 조회만 수행한다. 각 명령의 결과와 오류는 실행 순서대로 한 번씩 소비한다.
+function Write-IisFilterLog($Records) {
+    while ($Records.Count) {
+        $record = $Records.Dequeue()
+        $query, $value, $kind, $failure = $record
+        switch ($kind) {
+            'object' { Add-CiipCommandResult -Display $query -Value (Format-CiipValue $value) }
+            'sites' { Add-CiipCommandResult -Display $query -Value $value -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'} }
+            'apps' { Add-CiipCommandResult -Display $query -Value $value -Fields Path }
+            'vdirs' { Add-CiipCommandResult -Display $query -Value $value -Fields Path,PhysicalPath }
+            'children' { Add-CiipCommandResult -Display $query -Value $value -Fields Name,FullName -Errors $failure }
+            default { Add-CiipCommandResult -Display $query -Value $value -Errors $failure }
+        }
+    }
+}
+
+$records = [Collections.Generic.Queue[object]]::new()
+$query = $null
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $expired = $false
 $violation = $false
 $manager = $null
 try {
-    Add-Type -Path "$env:windir\System32\inetsrv\Microsoft.Web.Administration.dll"
+    $assembly = "$env:windir\System32\inetsrv\Microsoft.Web.Administration.dll"
+    Invoke-CiipCommand { Add-Type -Path $assembly } -Display "Add-Type -Path $(ConvertTo-CiipArgument $assembly)"
+    $query = 'New-Object Microsoft.Web.Administration.ServerManager'
     $manager = New-Object Microsoft.Web.Administration.ServerManager
-    $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).Sites'
-    :sites foreach ($site in $manager.Sites) {
+    $records.Enqueue(@($query, $manager, 'object', $null))
+    $query = '$manager.Sites'
+    $sites = $manager.Sites
+    $records.Enqueue(@($query, $sites, 'sites', $null))
+    $query = $null
+    :sites foreach ($site in $sites) {
         $roots = @{}
         $handlersSeen = @{}
-        foreach ($app in $site.Applications) {
-            foreach ($directory in $app.VirtualDirectories) {
+        $query = '$site.Applications'
+        $apps = $site.Applications
+        $records.Enqueue(@($query, $apps, 'apps', $null))
+        $query = $null
+        foreach ($app in $apps) {
+            $query = '$app.VirtualDirectories'
+            $vdirs = $app.VirtualDirectories
+            $records.Enqueue(@($query, $vdirs, 'vdirs', $null))
+            $query = $null
+            foreach ($directory in $vdirs) {
                 $url = ($app.Path.TrimEnd('/') + $directory.Path).TrimEnd('/') + '/'
                 $roots[$url] = [Environment]::ExpandEnvironmentVariables($directory.PhysicalPath)
             }
@@ -71,66 +104,114 @@ try {
                 if ($current.IsRoot) {
                     $full = [IO.Path]::GetFullPath($current.Physical)
                     $drive = [IO.Path]::GetPathRoot($full)
-                    if ([IO.DriveInfo]::new($drive).DriveType -notin 'Fixed','Removable','CDRom','Ram') {
+                    $query = "[IO.DriveInfo]::new($(ConvertTo-CiipArgument $drive)).DriveType"
+                    $driveType = [IO.DriveInfo]::new($drive).DriveType
+                    $records.Enqueue(@($query, $driveType, 'value', $null))
+                    $query = $null
+                    if ($driveType -notin 'Fixed','Removable','CDRom','Ram') {
                         throw '로컬 볼륨 확인 필요'
                     }
                     $prefix = $drive
                     foreach ($part in $full.Substring($drive.Length).Split('\')) {
                         if (!$part) { continue }
                         $prefix = [IO.Path]::Combine($prefix, $part)
-                        $attributes = [int][IO.File]::GetAttributes($prefix)
-                        if (($attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
+                        $query = "[IO.File]::GetAttributes($(ConvertTo-CiipArgument $prefix))"
+                        $attributes = [IO.File]::GetAttributes($prefix)
+                        $records.Enqueue(@($query, $attributes, 'value', $null))
+                        $query = $null
+                        if (([int]$attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
                             throw '재분석 지점 확인 필요'
                         }
                     }
                 }
-                if ($current.IsRoot) { $commandExecuted += "; Get-Item -LiteralPath '$($current.Physical)' (하위 디렉터리 포함 열람)" }
+                $query = "Get-Item -LiteralPath $(ConvertTo-CiipArgument $current.Physical) -Force -ErrorAction Stop"
                 $physical = Get-Item -LiteralPath $current.Physical -Force -ErrorAction Stop
+                $records.Enqueue(@($query, $physical, 'value', $null))
+                $query = $null
                 if (-not ($physical -is [IO.DirectoryInfo]) -or
                     (([int]$physical.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0)) {
                     throw '실제 디렉터리 확인 필요'
                 }
             } catch {
+                if ($query) { $records.Enqueue(@($query, $null, 'error', $_)); $query = $null }
                 $unverified++
-                $evidence.Add("$scope 확인 필요: $_")
+                $evidence.Add("- $scope 물리 경로: 확인 불가 ($($_.Exception.GetType().Name))")
                 continue
             }
             try {
                 $policy = $null
-                if ($current.IsRoot) { $commandExecuted += "; GetWebConfiguration('$($site.Name)', '$path' 및 하위) system.webServer/security/requestFiltering/fileExtensions, system.webServer/handlers" }
+                $query = "`$manager.GetWebConfiguration($(ConvertTo-CiipArgument $site.Name), $(ConvertTo-CiipArgument $path))"
                 $config = $manager.GetWebConfiguration($site.Name, $path)
+                $records.Enqueue(@($query, $config, 'object', $null))
+                $query = '$config.GetSection(''system.webServer/security/requestFiltering'').GetChildElement(''fileExtensions'')'
                 $filters = $config.GetSection('system.webServer/security/requestFiltering').GetChildElement('fileExtensions')
+                $records.Enqueue(@($query, $filters, 'object', $null))
+                $query = '$filters.GetCollection()'
                 $entries = $filters.GetCollection()
+                $records.Enqueue(@($query, $entries, 'object', $null))
+                $query = $null
                 $policy = @{}
                 foreach ($ext in '.asa', '.asax') {
+                    $query = '$filters.GetAttributeValue(''allowUnlisted'')'
                     $allowed = $filters.GetAttributeValue('allowUnlisted')
+                    $records.Enqueue(@($query, $allowed, 'value', $null))
+                    $query = $null
                     foreach ($entry in $entries) {
-                        if ($entry.GetAttributeValue('fileExtension') -eq $ext) {
+                        $query = '$entry.GetAttributeValue(''fileExtension'')'
+                        $extension = $entry.GetAttributeValue('fileExtension')
+                        $records.Enqueue(@($query, $extension, 'value', $null))
+                        $query = $null
+                        if ($extension -eq $ext) {
+                            $query = '$entry.GetAttributeValue(''allowed'')'
                             $allowed = $entry.GetAttributeValue('allowed')
+                            $records.Enqueue(@($query, $allowed, 'value', $null))
+                            $query = $null
                             break
                         }
                     }
                     if ($allowed -isnot [bool]) { throw "확장자 허용 설정 확인 불가" }
                     $policy[$ext] = $allowed
-                    if ($current.IsRoot -or ($allowed -and (!$current.ParentPolicy -or !$current.ParentPolicy[$ext]))) { $evidence.Add("$scope $ext allowed=$allowed") }
+                    if ($current.IsRoot -or ($allowed -and (!$current.ParentPolicy -or !$current.ParentPolicy[$ext]))) { $evidence.Add("- $scope $ext allowed: $allowed") }
                     if ($allowed) { $violation = $true; $allowedCount[$ext]++ }
                 }
                 $checked++
-                foreach ($handler in $config.GetSection('system.webServer/handlers').GetCollection()) {
-                    if ($handler.GetAttributeValue('path') -in '*.asa', '*.asax') {
-                        $description = "handler=$($handler.GetAttributeValue('name')) path=$($handler.GetAttributeValue('path')) type=$($handler.GetAttributeValue('type'))"
+                $query = '$config.GetSection(''system.webServer/handlers'').GetCollection()'
+                $handlers = $config.GetSection('system.webServer/handlers').GetCollection()
+                $records.Enqueue(@($query, $handlers, 'object', $null))
+                $query = $null
+                foreach ($handler in $handlers) {
+                    $query = '$handler.GetAttributeValue(''path'')'
+                    $mapping = $handler.GetAttributeValue('path')
+                    $records.Enqueue(@($query, $mapping, 'value', $null))
+                    $query = $null
+                    if ($mapping -in '*.asa', '*.asax') {
+                        $query = '$handler.GetAttributeValue(''name'')'
+                        $handlerName = $handler.GetAttributeValue('name')
+                        $records.Enqueue(@($query, $handlerName, 'value', $null))
+                        $query = '$handler.GetAttributeValue(''path'')'
+                        $handlerPath = $handler.GetAttributeValue('path')
+                        $records.Enqueue(@($query, $handlerPath, 'value', $null))
+                        $query = '$handler.GetAttributeValue(''type'')'
+                        $handlerType = $handler.GetAttributeValue('type')
+                        $records.Enqueue(@($query, $handlerType, 'value', $null))
+                        $query = $null
+                        $description = "handler=$handlerName path=$handlerPath type=$handlerType"
                         if (!$handlersSeen.ContainsKey($description)) {
                             $handlersSeen[$description] = $true
-                            $evidence.Add("$scope $description")
+                            $evidence.Add("- $scope 처리기: $description")
                         }
                     }
                 }
             } catch {
+                if ($query) { $records.Enqueue(@($query, $null, 'error', $_)); $query = $null }
                 $unverified++
-                $evidence.Add("$scope 설정 확인 실패: $_")
+                $evidence.Add("- $scope 설정: 확인 실패 ($($_.Exception.GetType().Name))")
             }
+            $children = [Collections.Generic.List[object]]::new()
+            $enumerationError = $null
             try {
                 foreach ($child in $physical.EnumerateDirectories()) {
+                    $children.Add($child)
                     if ($timeout -gt 0 -and $clock.Elapsed.TotalSeconds -ge $timeout) {
                         $expired = $true
                         break sites
@@ -142,14 +223,19 @@ try {
                 }
             } catch {
                 $unverified++
-                $evidence.Add("$scope 하위 디렉터리 확인 필요: $_")
+                $enumerationError = $_
+                $evidence.Add("- $scope 하위 디렉터리: 확인 불가 ($($_.Exception.GetType().Name))")
+            } finally {
+                $records.Enqueue(@('$physical.EnumerateDirectories()', $children, 'children', $enumerationError))
             }
         }
     }
 } catch {
-    $evidence.Add("IIS 설정 확인 실패: $_")
+    if ($query) { $records.Enqueue(@($query, $null, 'error', $_)); $query = $null }
+    $evidence.Add("- IIS 설정: 확인 실패 ($($_.Exception.GetType().Name))")
 } finally {
-    if ($null -ne $manager) { $manager.Dispose() }
+    try { Write-IisFilterLog $records }
+    finally { if ($null -ne $manager) { $manager.Dispose() } }
 }
 
 if ($violation) {
@@ -162,9 +248,13 @@ if ($violation) {
     $summary = "하위 경로별 예외, 처리기 매핑의 필요성과 실제 DB 연결 파일에 대한 일반 사용자 접근권한을 확인하십시오."
 }
 if ($expired) {
-    $evidence.Add("제한 시간 ${timeout}초 경과. 남은 사이트와 디렉터리는 수동 확인 필요. CIIP_IIS_WEB13_TIMEOUT_SECONDS=0으로 시간 제한 없이 다시 실행할 수 있습니다.")
+    $evidence.Add("- 제한 시간: ${timeout}초 경과. 남은 사이트와 디렉터리는 수동 확인 필요. CIIP_IIS_WEB13_TIMEOUT_SECONDS=0으로 시간 제한 없이 다시 실행할 수 있습니다.")
 }
-$evidence.Insert(0, "확장자 유효 설정 확인 경로: $checked; .asa 허용: $($allowedCount['.asa']); .asax 허용: $($allowedCount['.asax']); 확인 실패: $unverified; time_limit_reached=$expired")
+$evidence.Insert(0, "- 확장자 유효 설정 확인 경로: ${checked}개")
+$evidence.Insert(1, "- .asa 허용: $($allowedCount['.asa'])개")
+$evidence.Insert(2, "- .asax 허용: $($allowedCount['.asax'])개")
+$evidence.Insert(3, "- 확인 실패: ${unverified}건")
+$evidence.Insert(4, "- 제한 시간 도달: $expired")
 $commandOutput = $evidence -join "`n"
 
 # 가이드라인 변수

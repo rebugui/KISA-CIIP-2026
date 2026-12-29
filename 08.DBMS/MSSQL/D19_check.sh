@@ -34,7 +34,8 @@ GUIDELINE_REMEDIATION="OS_ROLES, REMOTE_OS_AUTHENTICATION, REMOTE_OS_ROLES 설�
 
 diagnose() {
     local summary="가이드라인 D-19는 Oracle DB의 OS 인증 및 역할 매개변수에 적용됩니다."
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" "$summary" "" "" \
+    command_none "Oracle DB 전용 항목"
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" "$summary" "- 점검 제품: Microsoft SQL Server"$'\n- 적용 대상: Oracle DB OS 인증 및 역할 매개변수' "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

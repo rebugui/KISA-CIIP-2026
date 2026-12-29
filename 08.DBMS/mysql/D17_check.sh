@@ -141,13 +141,15 @@ diagnose() {
 
     if stats="$(mysql_item_rows)" &&
         [[ "$stats" =~ ^([01])$'\t'([01])$'\t'([01])$'\t'([A-Z,]+)$'\t'([01])$'\t'([012])$ ]]; then
-        evidence="일반 로그 ${BASH_REMATCH[1]}, 감사 플러그인 활성 ${BASH_REMATCH[3]}, 일반·느린 로그 출력 ${BASH_REMATCH[4]}, 전역 sql_log_off ${BASH_REMATCH[5]}"
+        evidence="- 일반 로그: ${BASH_REMATCH[1]}"$'\n'"- 느린 쿼리 로그: ${BASH_REMATCH[2]}"
+        evidence+=$'\n'"- 감사 플러그인 활성: ${BASH_REMATCH[3]}"$'\n'"- 일반·느린 로그 출력: ${BASH_REMATCH[4]}"
+        evidence+=$'\n'"- 전역 sql_log_off: ${BASH_REMATCH[5]}"
         local access="${BASH_REMATCH[6]}" review="${CIIP_MYSQL_AUDIT_ACCESS_REVIEW:-}"
         # 접근 권한이 미확인이면 DBA 조회 결과를 추가로 받을 수 있게 둔다.
         [[ "$access" == 2 ]] || mysql_rows_ready=1
         if [[ "$access" == 1 ]]; then
             review=EXPOSED
-            evidence+=", 일반 계정의 감사 로그 테이블 접근 권한 있음"
+            evidence+=$'\n- 일반 계정의 감사 로그 테이블 접근 권한: 있음'
         elif [[ "$access" == 2 && "$review" != EXPOSED ]]; then
             review=""
             summary="조회로 감사 테이블 접근 권한(mandatory_roles 역할 포함)을 모두 확인하지 못해 판정할 수 없습니다."
@@ -168,14 +170,14 @@ diagnose() {
 
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         if ! command -v mysql >/dev/null 2>&1; then
-            evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 서버 설정을 조회하지 못했습니다."
+            evidence="- mysql: 명령 없음"$'\n'"- 감사 설정: 확인 불가"
         else
-            evidence="감사 플러그인·로그 출력 설정 판정에 필요한 조회 결과를 확보하지 못했습니다."
+            evidence="- 감사 플러그인·로그 출력 설정: 확인 불가 (유효한 조회 결과 없음)"
         fi
     fi
 
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only MySQL audit storage and access evidence" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

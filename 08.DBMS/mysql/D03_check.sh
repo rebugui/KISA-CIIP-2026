@@ -115,7 +115,11 @@ diagnose() {
     if stats=$(mysql_item_rows); then
         mysql_rows_ready=1
         IFS=$'\t' read -r total unlimited longest policy length digits letters symbols entries external <<< "$stats"
-        evidence="활성 비밀번호 계정 ${total}개, 사용기간 무제한 ${unlimited}개, 최장 사용기간 ${longest}일, 복잡도 정책 ${policy}, 최소 길이 ${length}, 숫자 최소 ${digits}개, 대·소문자 각 최소 ${letters}개, 특수문자 최소 ${symbols}개, 외부 인증 계정 ${external:-미확인}"
+        evidence="- 활성 비밀번호 계정: ${total}개"$'\n'"- 사용 기간 무제한: ${unlimited}개"
+        evidence+=$'\n'"- 최장 사용 기간: ${longest}일"$'\n'"- 복잡도 정책: ${policy}"
+        evidence+=$'\n'"- 최소 길이: ${length}"$'\n'"- 숫자 최소 개수: ${digits}개"
+        evidence+=$'\n'"- 대·소문자 각각 최소 개수: ${letters}개"$'\n'"- 특수문자 최소 개수: ${symbols}개"
+        evidence+=$'\n'"- 외부 인증 계정 수: ${external:-미확인}"
         if (( total > 0 )); then
             if [[ "$max_days" =~ ^[1-9][0-9]{0,4}$ ]]; then days_ready=1; fi
             if [[ "$min_length" =~ ^[1-9][0-9]{0,3}$ ]]; then length_ready=1; fi
@@ -152,10 +156,11 @@ diagnose() {
             fi
         fi
     else
-        evidence="비밀번호 사용 기간·복잡도 판정에 필요한 조회 결과를 확보하지 못했습니다."
+        evidence="- 비밀번호 사용 기간·복잡도: 확인 불가 (유효한 조회 결과 없음)"
     fi
+    if ! command -v mysql >/dev/null 2>&1; then evidence+=$'\n- mysql: 명령 없음'; fi
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "MySQL password expiration and validation settings" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

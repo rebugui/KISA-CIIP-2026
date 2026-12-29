@@ -57,7 +57,7 @@ GUIDELINE_REMEDIATION="SHA-256 이상의 암호화 알고리즘 적용"
 
 diagnose() {
     local output stats total strong weak unknown
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 활성 비밀번호 계정의 저장 형식: 확인 불가"
     local summary="대상 Oracle 서비스의 DBA_USERS 비밀번호 검증 형식을 조회할 수 있는지 확인하세요."
 
     if output="$(run_oracle_sql query_password_verifier_inventory)"; then
@@ -68,7 +68,7 @@ diagnose() {
             weak=$((10#${BASH_REMATCH[3]}))
             unknown=$((total - strong - weak))
             if (( total && unknown >= 0 )); then
-                evidence="활성 비밀번호 계정 ${total}개, 12C 전용 ${strong}개, 10G·11G 포함 ${weak}개, 확인 필요 ${unknown}개"
+                evidence="- 활성 비밀번호 계정: ${total}개"$'\n'"- 12C 전용 계정: ${strong}개"$'\n'"- 10G·11G 포함 계정: ${weak}개"$'\n'"- 확인 필요 계정: ${unknown}개"
                 if (( weak )); then
                     result="VULNERABLE"
                     status="취약"
@@ -84,7 +84,7 @@ diagnose() {
         fi
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only Oracle DBA_USERS password format counts" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

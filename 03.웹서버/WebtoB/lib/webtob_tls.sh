@@ -16,10 +16,15 @@ webtob_tls_handshake() (
     fi
     [[ -z "$ca" ]] || flags+=(-CAfile "$ca")
     [[ "$loopback" != *:* ]] || loopback="[$loopback]"
-    ! type command_ran >/dev/null 2>&1 || command_ran "openssl s_client -connect $loopback:$port ${flags[*]}"
+    local rc=0 shown arg
     ciip_bounded_check 5 openssl s_client -connect "$loopback:$port" "${flags[@]}" \
-        </dev/null > "$out" 2>&1 &&
-        LC_ALL=C grep -Eq '^[[:space:]]*Verify return code: 0 \(ok\)' "$out"
+        </dev/null > "$out" 2>&1 || rc=$?
+    if declare -F command_raw >/dev/null; then
+        shown="openssl s_client -connect $(command_quote "$loopback:$port")"
+        for arg in "${flags[@]}"; do shown+=" $(command_quote "$arg")"; done
+        command_raw "$shown < /dev/null > $(command_quote "$out") 2>&1" /dev/null "$rc"
+    fi
+    (( rc == 0 )) && LC_ALL=C grep -Eq '^[[:space:]]*Verify return code: 0 \(ok\)' "$out"
 )
 
 webtob_tls_inspect() (

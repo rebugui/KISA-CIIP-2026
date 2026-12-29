@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -41,9 +42,14 @@ $summary = switch ($finalResult) {
     default { 'IIS 로그 저장 위치, 모든 디렉터리와 파일의 ACL, 위임된 계정과 그룹의 권한을 확인하세요.' }
 }
 $scopeLabel = if ($SiteName) { $SiteName } else { '전체 서버' }
-$commandOutput = "범위 $scopeLabel, 저장 경로 $($state.Roots)개, 디렉터리 $($state.Directories)개, 파일 $($state.Files)개, 일반 사용자 허용 $($state.Exposed)개, 확인 필요 $($state.Unknown)건."
-$commandExecuted = @(@($scope.Commands) + @($state.Commands) | Where-Object { $_ }) -join '; '
-if (-not $commandExecuted) { $commandExecuted = '실행 없음: 로그 저장 위치 조회 전 중단' }
+$commandOutput = @(
+    "- 범위: $scopeLabel"
+    "- 저장 경로: $($state.Roots)개"
+    "- 디렉터리: $($state.Directories)개"
+    "- 파일: $($state.Files)개"
+    "- 일반 사용자 허용: $($state.Exposed)개"
+    "- 확인 필요: $($state.Unknown)건"
+) -join "`n"
 
 # lib를 통한 결과 저장
 $purpose = '로그 파일에 공격자에게 유용한 정보가 들어 있을 수 있으므로 권한 관리를 통해 비인가자에 의한 정보 유출, 로그 파일의 훼손 및 변조를 방지하기 위함'
@@ -58,7 +64,7 @@ Save-DualResult -ItemId $ITEM_ID `
     -FinalResult $finalResult `
     -InspectionSummary $summary `
     -CommandResult $commandOutput `
-    -CommandExecuted $commandExecuted `
+    -CommandExecuted '실행 없음: 로그 저장 위치 조회 전 중단' `
     -GuidelinePurpose $purpose `
     -GuidelineThreat $threat `
     -GuidelineCriteriaGood $criteria_good `

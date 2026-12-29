@@ -29,8 +29,7 @@ audit_unix_r_command_trust() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="로컬 홈의 r 서비스 신뢰 파일을 모두 확인할 수 없습니다."
-    command_result=""
-    command_executed="hosts.equiv와 로컬 계정 홈의 .rhosts 소유권, 모드, 확장 권한 표시, 와일드카드 조회"
+    command_result="- 신뢰 파일: 확인 불가 ($account_file 읽기 실패)"
     local files=("$trust_file") expected_owners=(0)
     local account uid home file metadata owner mode rules index ls_flags
     ls_flags="$(unix_access_ls_flags)"
@@ -73,7 +72,7 @@ audit_unix_r_command_trust() {
                 continue
             fi
             mode="${BASH_REMATCH[1]}" owner="${BASH_REMATCH[2]}" uid="${expected_owners[index]}"
-            if ! rules="$(command_ran "awk $file"; awk '/^[[:space:]]*#/ { next }
+            if ! rules="$(command_exec awk '/^[[:space:]]*#/ { next }
                 $1 ~ /^\+|\+$/ || $2 ~ /^\+|\+$/ { wildcards++ }
                 END { print wildcards+0 }' "$file" 2>/dev/null)"; then
                 unknown=$((unknown + 1))
@@ -86,7 +85,12 @@ audit_unix_r_command_trust() {
                 unknown=$((unknown + 1))
             fi
         done
-        command_result="서비스 상태 입력 ${service_state}, 신뢰 파일 ${checked}건, 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"
+        local service_label="확인 불가"
+        case "$service_state" in
+            ACTIVE) service_label="사용 중" ;;
+            INACTIVE) service_label="미사용" ;;
+        esac
+        printf -v command_result -- '- 서비스 상태: %s\n- 신뢰 파일: %s건\n- 기준 미충족: %s건\n- 확인 불가: %s건' "$service_label" "$checked" "$violations" "$unknown"
         if [[ "$service_state" == INACTIVE ]]; then
             diagnosis_result="GOOD"
             status="양호"
@@ -104,7 +108,8 @@ audit_unix_r_command_trust() {
         fi
     fi
     if [[ -n "$r_observed" ]]; then
-        command_result+=$'\n'"[담당자 값 불일치] CIIP_R_COMMAND_SERVICE_STATE=INACTIVE, 점검 결과: $([[ "$r_observed" == active ]] && echo 'r 서비스 사용 중' || echo 'r 서비스 사용 흔적 있음(설정 항목 또는 TCP 512~514 수신)')"
+        command_result+=$'\n- 담당자 입력: r 서비스 미사용'
+        command_result+=$'\n'"- 점검 결과: $([[ "$r_observed" == active ]] && echo 'r 서비스 사용 중' || echo 'r 서비스 사용 흔적 있음(설정 항목 또는 TCP 512~514 수신)')"
         if [[ "$diagnosis_result" != VULNERABLE ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"
@@ -147,7 +152,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

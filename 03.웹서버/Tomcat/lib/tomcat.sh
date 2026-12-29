@@ -2,6 +2,33 @@
 # Read narrowly scoped facts from local Tomcat XML with the system XML tools.
 # Descriptors containing DTDs and unsupported encodings require manual review.
 source "$SCRIPT_DIR/lib/web_xml.sh" || return 1
+source "$SCRIPT_DIR/lib/web_service_state.sh" || return 1
+
+declare -F command_exec >/dev/null || command_exec() (
+    while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do export "$1"; shift; done
+    "$@"
+)
+
+declare -F command_value >/dev/null || command_value() { command_exec "$@"; }
+
+tomcat_physical_directory() {
+    ciip_web_directory "$1" physical
+}
+
+# Report the directory entries visible to the Bash glob, without changing the inspection loop.
+tomcat_record_entries() {
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    local tmp entry rc=0
+    tmp=$(ciip_web_temp) || return 125
+    for entry in "$1"/*; do
+        if [[ -e "$entry" || -L "$entry" ]]; then
+            printf '%s\n' "$entry" || { rc=125; break; }
+        else rc=1; fi
+    done > "$tmp" || rc=$?
+    command_raw "for entry in $(command_quote "$1")/*; do [[ -e \"\$entry\" || -L \"\$entry\" ]] && printf '%s\\n' \"\$entry\"; done" "$tmp" "$rc"
+    rm -f -- "$tmp" || true
+    (( rc != 125 )) || ciip_web_failure
+}
 
 tomcat_facts() {
     web_xml_facts "$SCRIPT_DIR/lib/tomcat_facts.xsl" "$@"
@@ -11,16 +38,14 @@ tomcat_facts() {
 tomcat_is_version7_file() {
     local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" home="${CATALINA_HOME:-${CATALINA_BASE:-}}" dir info=""
     if [[ "$base" == /* && "$base" != / && "$home" == /* ]] &&
-        base="$(cd -P -- "$base" 2>/dev/null && pwd)" &&
-        dir="$(cd -P -- "$(dirname -- "$1")" 2>/dev/null && pwd)" && [[ "$dir/" == "$base/"* ]]; then
+        base="$(tomcat_physical_directory "$base" 2>/dev/null)" &&
+        dir="$(tomcat_physical_directory "$(dirname -- "$1")" 2>/dev/null)" && [[ "$dir/" == "$base/"* ]]; then
         if [[ -r "$home/lib/catalina.jar" ]] && command -v unzip >/dev/null 2>&1; then
-            if type command_ran >/dev/null 2>&1; then command_ran "unzip -p $home/lib/catalina.jar org/apache/catalina/util/ServerInfo.properties"; fi
-            info="$(unzip -p "$home/lib/catalina.jar" org/apache/catalina/util/ServerInfo.properties 2>/dev/null |
+            info="$(command_exec unzip -p "$home/lib/catalina.jar" org/apache/catalina/util/ServerInfo.properties 2>/dev/null |
                 grep -E '^server\.info=')" || info=""
         fi
         if [[ -z "$info" && -f "$home/RELEASE-NOTES" && -r "$home/RELEASE-NOTES" ]]; then
-            if type command_ran >/dev/null 2>&1; then command_ran "grep -m1 -E 'Apache Tomcat Version [0-9]+' $home/RELEASE-NOTES"; fi
-            info="$(grep -m1 -E 'Apache Tomcat Version [0-9]+' "$home/RELEASE-NOTES" 2>/dev/null)" || info=""
+            info="$(command_exec grep -m1 -E 'Apache Tomcat Version [0-9]+' "$home/RELEASE-NOTES" 2>/dev/null)" || info=""
         fi
     fi
     if [[ "$info" =~ (Tomcat/|Version\ )7\. ]]; then echo 1; else echo 0; fi
@@ -31,7 +56,7 @@ tomcat_app_names() {
     local root entry name names="" count=0 unread=0
     for root in "$@"; do
         [[ -d "$root" && -r "$root" && -x "$root" ]] || { unread=1; continue; }
-        ! type command_ran >/dev/null 2>&1 || command_ran "디렉터리 목록: $root"
+        tomcat_record_entries "$root"
         for entry in "$root"/*; do
             [[ -d "$entry" || ( -f "$entry" && "$entry" == *.war ) ]] || continue
             name="${entry##*/}"; name="${name%.war}"; name="${name//[^[:alnum:]._#-]/?}"
@@ -48,23 +73,24 @@ tomcat_app_names() {
 inspect_tomcat_web_descriptors() (
     local mode="$1" scope="$2" file tmp facts permissions failed=0 checked=0
     shift 2
-    tmp=$(mktemp) || return 1
+    tmp=$(ciip_web_temp) || return 125
     trap "$(printf 'rm -f -- %q' "$tmp")" EXIT
     for file in "$@"; do
         if ! facts=$(tomcat_facts "$mode" "$file"); then failed=$((failed+1)); continue; fi
         case "$mode" in
             links|contexts|ldap) [[ "${facts%%$'\n'*}" =~ ^ROOT$'\t'(Server|Context)$'\t'$ ]] || { failed=$((failed+1)); continue; } ;;
             datasources) [[ "${facts%%$'\n'*}" =~ ^ROOT$'\t'(Server|Context|web-app|web-fragment)($|$'\t') ]] || { failed=$((failed+1)); continue; }
-                if type command_ran >/dev/null 2>&1; then command_ran "stat -c %a $file"; fi
-                permissions=$(stat -c %a -- "$file" 2>/dev/null || stat -f %Lp "$file" 2>/dev/null) || { failed=$((failed+1)); continue; }
+                permissions=$(command_value stat -c %a -- "$file" 2>/dev/null || command_value stat -f %Lp "$file" 2>/dev/null) || { failed=$((failed+1)); continue; }
                 [[ "$permissions" =~ ^[0-7]{3,4}$ ]] || { failed=$((failed+1)); continue; }
-                printf 'PERM\t%d\n' "$((8#$permissions & 077))" >> "$tmp" ;;
+                printf 'PERM\t%d\n' "$((8#$permissions & 077))" >> "$tmp" || { ciip_web_failure; return 125; } ;;
             *) [[ "${facts%%$'\n'*}" =~ ^ROOT$'\t'(web-app|web-fragment)($|$'\t') ]] || { failed=$((failed+1)); continue; } ;;
         esac
         checked=$((checked+1))
-        printf 'FILE\n' >> "$tmp"
-        if [[ "$mode" == links ]]; then printf 'V7\t%d\n' "$(tomcat_is_version7_file "$file")" >> "$tmp"; fi
-        printf '%s\n' "$facts" >> "$tmp"
+        printf 'FILE\n' >> "$tmp" || { ciip_web_failure; return 125; }
+        if [[ "$mode" == links ]]; then
+            printf 'V7\t%d\n' "$(tomcat_is_version7_file "$file")" >> "$tmp" || { ciip_web_failure; return 125; }
+        fi
+        printf '%s\n' "$facts" >> "$tmp" || { ciip_web_failure; return 125; }
     done
     LC_ALL=C awk -F '\t' -v mode="$mode" -v complete="$scope" -v checked="$checked" -v partial="$failed" '
         BEGIN { defaults["default"]=1; cgi["cgi"]=1; complete=(complete=="complete") }
@@ -188,9 +214,9 @@ tomcat_context_path() {
     for name in docs examples ROOT; do
         if [[ "$value" -ef "$reference/$name" ]]; then echo DEFAULT_CONTEXT; return; fi
     done
-    if [[ -d "$value" ]]; then dest=$(cd -P -- "$value" && pwd) || { echo UNRESOLVED; return; }
-    else dest=$(cd -P -- "$(dirname "$value")" && pwd)/${value##*/}; fi
-    [[ -d "$deployment" ]] && deployment=$(cd -P -- "$deployment" && pwd) || { echo UNRESOLVED; return; }
+    if [[ -d "$value" ]]; then dest=$(tomcat_physical_directory "$value") || { echo UNRESOLVED; return; }
+    else dest=$(tomcat_physical_directory "$(dirname "$value")")/${value##*/}; fi
+    [[ -d "$deployment" ]] && deployment=$(tomcat_physical_directory "$deployment") || { echo UNRESOLVED; return; }
     if [[ -L "$value" ]]; then echo UNRESOLVED
     elif [[ "$dest" != "$deployment" && "$dest" != "$deployment/"* ]]; then
         # WEB-11 compares an external docBase with the approved roots.
@@ -219,6 +245,7 @@ inspect_tomcat_app_bases() {
                 else continue; fi
                 if [[ -d "${dir%/*}" && ! -x "${dir%/*}" ]]; then echo UNRESOLVED; continue; fi
                 if [[ -d "$dir" && ( ! -r "$dir" || ! -x "$dir" ) ]]; then echo UNRESOLVED; continue; fi
+                if [[ -d "$dir" ]]; then tomcat_record_entries "$dir"; fi
                 for file in "$dir"/*.xml; do
                     [[ -e "$file" || -L "$file" ]] || continue
                     if nested=$(tomcat_facts host-context "$file") && [[ "${nested%%$'\n'*}" == ROOT$'\t'Context$'\t' ]]; then
@@ -236,6 +263,7 @@ tomcat_save_xml_result() {
     local id="$1" title="$2" status="$3" verdict="$4" summary="$5" evidence="$6"
     shift 6
     if [[ "$verdict" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
+        evidence+="${evidence:+$'\n'}- xsltproc: 명령 없음"
         local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" file readable=0
         if [[ "$base" == /* && "$base" != / ]]; then
             for file in server.xml context.xml web.xml tomcat-users.xml; do
@@ -243,9 +271,12 @@ tomcat_save_xml_result() {
                     readable=$((readable+1))
                 fi
             done
-            evidence+=" Tomcat conf 기본 XML 4개 중 읽을 수 있는 파일 ${readable}개."
+            evidence+="${evidence:+$'\n'}- 읽을 수 있는 기본 XML 파일: 4개 중 ${readable}개"
         fi
         summary+=" XML 판독 도구가 없어 자동 확인을 생략했습니다. 대상 인스턴스의 설정을 확인하고 비밀번호를 제외한 항목별 근거를 기록하세요."
+    fi
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && -s "$CIIP_COMMAND_LOG.xml-error" ]]; then
+        evidence="${evidence:+$evidence$'\n'}- XML 사전 검사: 확인 불가 ($(< "$CIIP_COMMAND_LOG.xml-error"))"
     fi
     save_dual_result "$id" "$title" "$status" "$verdict" "$summary" "$evidence" "$@"
 }
@@ -253,8 +284,7 @@ tomcat_save_xml_result() {
 # Existence checks only: what else is served that the reviewed evidence does not cover.
 tomcat_running_present() {
     local processes
-    if type command_ran >/dev/null 2>&1; then command_ran "ps -e -ww -o args="; fi
-    processes="$(LC_ALL=C ps -e -ww -o args= 2>/dev/null)" || return 0
+    processes="$(ciip_web_ps Tomcat instance 'org[.]apache[.]catalina[.]startup[.]Bootstrap' 2>/dev/null)" || return 0
     grep -q 'org\.apache\.catalina\.startup\.Bootstrap' <<< "$processes"
 }
 
@@ -275,6 +305,7 @@ tomcat_other_targets() {
         (( hosts <= 1 )) || return 0
     done <<< "$facts"
     [[ -d "$base/webapps" && -r "$base/webapps" && -x "$base/webapps" ]] || return 0
+    tomcat_record_entries "$base/webapps"
     for entry in "$base"/webapps/*; do
         [[ -d "$entry" || "$entry" == *.war ]] || continue
         name="${entry##*/}"; name="${name%.war}"
@@ -308,6 +339,7 @@ tomcat_deployed_apps() (
         directory+="/$host"
         if [[ -e "$directory" || -L "$directory" ]]; then
             [[ -d "$directory" && -r "$directory" && -x "$directory" ]] || return 1
+            tomcat_record_entries "$directory"
             for entry in "$directory"/*.xml "$directory"/.*.xml; do
                 [[ -e "$entry" || -L "$entry" ]] || continue
                 name="${entry##*/}"; name="${name%.xml}"
@@ -319,7 +351,7 @@ tomcat_deployed_apps() (
     [[ -n "$root" && -d "$root" && -r "$root" && -x "$root" ]] || return 1
     shopt -s nullglob dotglob
     {
-        ! type command_ran >/dev/null 2>&1 || command_ran "디렉터리 목록: $root"
+        tomcat_record_entries "$root"
         for entry in "$root"/*; do
             [[ -d "$entry" || "$entry" == *.war ]] || continue
             name="${entry##*/}"; name="${name%.war}"
@@ -350,8 +382,7 @@ tomcat_juli_directories() {
         return
     fi
     [[ -f "$file" && -r "$file" ]] || return 1
-    if type command_ran >/dev/null 2>&1; then command_ran "awk (FileHandler.directory) $file"; fi
-    awk '
+    command_exec awk '
         { line=pending $0; pending="" }
         line ~ /^[[:space:]]*[#!]/ { next }
         line ~ /\\$/ { pending=substr(line,1,length(line)-1); next }
@@ -370,6 +401,7 @@ tomcat_juli_directories() {
 
 web_log_other_targets() {
     local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" facts tag value parent known
+    declare -F web_log_directory >/dev/null || source "$SCRIPT_DIR/lib/web_log_permissions.sh" || return 0
     if [[ "$base" != /* ]]; then tomcat_running_present; return; fi
     facts="$(tomcat_endpoints "$base")" || return 0
     facts+=$'\n'"$(tomcat_juli_directories "$base")" || return 0
@@ -379,10 +411,10 @@ web_log_other_targets() {
         value="${value/'${catalina.base}'/$base}"
         [[ "$value" != *'$'* ]] || return 0
         [[ "$value" == /* ]] || value="$base/$value"
-        value="$(cd -- "$value" 2>/dev/null && pwd -P)" || return 0
+        value="$(web_log_directory "$value")" || return 0
         known=0
         for parent in "$@"; do
-            parent="$(cd -- "$parent" 2>/dev/null && pwd -P)" || continue
+            parent="$(web_log_directory "$parent")" || continue
             [[ "$value" == "$parent" || "$value" == "$parent/"* ]] && known=1
         done
         (( known )) || return 0

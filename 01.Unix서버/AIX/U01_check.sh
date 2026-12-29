@@ -42,39 +42,39 @@ diagnose() {
     local status="미진단"
     local inspection_summary=""
     local command_result=""
-    local command_executed=""
 
     # ==========================================================================
     # 서비스 실행 상태 확인 (AIX 플랫폼 특화: lssrc)
     # ==========================================================================
     local ssh_active=false
     local telnet_active=false
-    local ssh_service_output=""
-    local telnet_service_output=""
+    local ssh_service_output="식별되지 않음"
+    local telnet_service_output="식별되지 않음"
     local newline=$'\n'
     local unverified=""
-    command_ran "ps -ef"
-    if ! { command_ran "ps -ef"; ps -ef >/dev/null 2>&1; } || ! { command_ran "netstat -an"; netstat -an >/dev/null 2>&1; }; then
+    if ! command_ps_probe || ! command_exec netstat -an >/dev/null 2>&1; then
         unverified="프로세스 또는 포트 조회 실패; "
+        ssh_service_output="확인 불가 (프로세스 또는 포트 조회 실패)"
+        telnet_service_output="$ssh_service_output"
     fi
 
     # -------------------------------------------------------------------------
     # SSH 서비스 실행 확인 (lssrc -s sshd)
     # -------------------------------------------------------------------------
     if command -v lssrc >/dev/null 2>&1; then
-        local ssh_lssrc=$(command_ran "lssrc -s sshd"; lssrc -s sshd 2>/dev/null || echo "")
+        local ssh_lssrc=$(command_exec lssrc -s sshd 2>/dev/null || echo "")
         if echo "$ssh_lssrc" | grep -q "active"; then
             ssh_active=true
-            ssh_service_output="[SSH Service Status]${newline}${ssh_lssrc}${newline}${newline}"
+            ssh_service_output="SRC 활성 상태"
         fi
     fi
 
     # 프로세스 확인 (최후의 수단)
     if [ "$ssh_active" = false ]; then
-        local ssh_ps=$(command_ran "ps -ef"; ps -ef 2>/dev/null | grep -E "(^|[[:space:]/])sshd([[:space:]]|$)" | grep -v grep | head -1 || echo "")
+        local ssh_ps=$(command_ps_match AIX "(^|[[:space:]/])sshd([[:space:]]|$)" || echo "")
         if [ -n "$ssh_ps" ]; then
             ssh_active=true
-            ssh_service_output="[SSH Process]${newline}${ssh_ps}${newline}${newline}"
+            ssh_service_output="sshd 프로세스 확인"
         fi
     fi
 
@@ -82,35 +82,34 @@ diagnose() {
     # Telnet 서비스 실행 확인 (lssrc -s telnet)
     # -------------------------------------------------------------------------
     if command -v lssrc >/dev/null 2>&1; then
-        local telnet_lssrc=$(command_ran "lssrc -s telnet"; lssrc -s telnet 2>/dev/null || echo "")
+        local telnet_lssrc=$(command_exec lssrc -s telnet 2>/dev/null || echo "")
         if echo "$telnet_lssrc" | grep -q "active"; then
             telnet_active=true
-            telnet_service_output="[Telnet Service Status]${newline}${telnet_lssrc}${newline}${newline}"
+            telnet_service_output="SRC 활성 상태"
         fi
     fi
 
     # 프로세스 및 포트 확인 (최후의 수단)
     if [ "$telnet_active" = false ]; then
-        local telnet_ps=$(command_ran "ps -ef"; ps -ef 2>/dev/null | grep -E "telnetd|in\.telnetd" | grep -v grep | head -1 || echo "")
-        local telnet_port=$(command_ran "netstat -an"; netstat -an 2>/dev/null | grep "\.23 " | grep LISTEN || echo "")
+        local telnet_ps=$(command_ps_match AIX "telnetd|in\.telnetd" || echo "")
+        local telnet_port=$(command_exec netstat -an 2>/dev/null | grep "\.23 " | grep LISTEN || echo "")
         if [ -n "$telnet_ps" ] || [ -n "$telnet_port" ]; then
             telnet_active=true
-            telnet_service_output="[Telnet Process/Port]${newline}${telnet_ps}${newline}${telnet_port}${newline}${newline}"
+            telnet_service_output="프로세스 또는 TCP 23 수신 확인"
         fi
     fi
 
     # ==========================================================================
     # 서비스 미사용 시 양호 판정
     # ==========================================================================
+    command_result="- SSH: ${ssh_service_output}${newline}- Telnet: ${telnet_service_output}"
     if [ "$ssh_active" = false ] && [ "$telnet_active" = false ]; then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="SSH/Telnet 서비스 미사용 (root 원격 접속 제한 양호)"
 
-        local ssh_status_raw=$(command_ran "lssrc -s sshd"; lssrc -s sshd 2>/dev/null || echo "Service not found")
-        local telnet_status_raw=$(command_ran "lssrc -s telnet"; lssrc -s telnet 2>/dev/null || echo "Service not found")
-        command_result="[Command: lssrc -s sshd]${newline}${ssh_status_raw}${newline}${newline}[Command: lssrc -s telnet]${newline}${telnet_status_raw}"
-        command_executed="lssrc -s sshd; lssrc -s telnet"
+        command_exec lssrc -s sshd >/dev/null 2>&1 || :
+        command_exec lssrc -s telnet >/dev/null 2>&1 || :
     else
         # ==========================================================================
         # 서비스 실행 중인 경우 상세 진단
@@ -130,19 +129,19 @@ diagnose() {
         if [ -f "$sshd_config_file" ] && [ ! -r "$sshd_config_file" ]; then
             unverified="${unverified}sshd_config 읽기 불가; "
             config_details="[SSH] 설정 읽기 불가"
-            ssh_config_output="[READ FAILED]"
+            ssh_config_output="확인 불가 (읽기 권한 없음)"
             ssh_secure=true
         elif [ ! -f "$sshd_config_file" ]; then
             ssh_config_missing=true
             diagnosis_result="MANUAL"
             status="수동 진단"
             inspection_summary="SSH 설정 파일이 존재하지 않음 (${sshd_config_file})"
-            ssh_config_output="[FILE NOT FOUND]"
+            ssh_config_output="파일 없음"
             ssh_secure=false
         else
             # PermitRootLogin 설정 확인
-            local ssh_config_commented=$(command_ran "grep -E ^\s*#\s*PermitRootLogin $sshd_config_file"; grep -E "^\s*#\s*PermitRootLogin" "$sshd_config_file" 2>/dev/null | head -1 || true)
-            ssh_config_output=$(command_ran "sed /^[[:space:]]*[Mm][Aa][Tt][Cc][Hh][[:space:]]/,\$d $sshd_config_file"; sed '/^[[:space:]]*[Mm][Aa][Tt][Cc][Hh][[:space:]]/,$d' "$sshd_config_file" 2>/dev/null | grep -i "^[[:space:]]*PermitRootLogin[[:space:]=]" | head -1 || true)
+            local ssh_config_commented=$(command_exec grep -E "^\s*#\s*PermitRootLogin" "$sshd_config_file" 2>/dev/null | head -1 || true)
+            ssh_config_output=$(command_exec sed '/^[[:space:]]*[Mm][Aa][Tt][Cc][Hh][[:space:]]/,$d' "$sshd_config_file" 2>/dev/null | grep -i "^[[:space:]]*PermitRootLogin[[:space:]=]" | head -1 || true)
             local permit_root_setting=$(echo "$ssh_config_output" | sed 's/=/ /' | awk '{print $2}' | tr '[:upper:]' '[:lower:]' | tr -d '"')
 
             if [ -z "$permit_root_setting" ]; then
@@ -172,16 +171,16 @@ diagnose() {
                         ;;
                 esac
             fi
-            if [ "$ssh_secure" = true ] && [ -n "$(command_ran "awk tolower(\$1) == \"match\" { m=1; next } m && tolower(\$1) == \"permitrootlogin\" && tolower(\$2) != \"no\" { print } $sshd_config_file"; awk 'tolower($1) == "match" { m=1; next } m && tolower($1) == "permitrootlogin" && tolower($2) != "no" { print }' "$sshd_config_file" 2>/dev/null)" ]; then
+            if [ "$ssh_secure" = true ] && [ -n "$(command_exec awk 'tolower($1) == "match" { m=1; next } m && tolower($1) == "permitrootlogin" && tolower($2) != "no" { print }' "$sshd_config_file" 2>/dev/null)" ]; then
                 unverified="${unverified}Match 블록의 조건부 root 접속 허용; "
                 config_details="${config_details} (Match 블록에서 허용)"
             fi
             # sshd는 처음 읽은 값을 적용한다. 앞선 Include를 확인하지 못하면 yes·미설정도 확정하지 않는다.
-            if [ "$ssh_secure" = false ] && [ -n "$(command_ran "awk { k = tolower(\$1); sub(/=.*/, \"\", k) } k == \"match\" || k == \"permitrootlogin\" { exit } k == \"include\" { print; exit } $sshd_config_file"; awk '{ k = tolower($1); sub(/=.*/, "", k) } k == "match" || k == "permitrootlogin" { exit } k == "include" { print; exit }' "$sshd_config_file" 2>/dev/null)" ]; then
+            if [ "$ssh_secure" = false ] && [ -n "$(command_exec awk '{ k = tolower($1); sub(/=.*/, "", k) } k == "match" || k == "permitrootlogin" { exit } k == "include" { print; exit }' "$sshd_config_file" 2>/dev/null)" ]; then
                 ssh_secure=true
             fi
             # 포함 파일은 먼저 적용되거나 Match로 허용할 수 있으므로 양호를 확정하지 않는다.
-            if [ "$ssh_secure" = true ] && grep -Eiq '^[[:space:]]*include([[:space:]=]|$)' "$sshd_config_file" 2>/dev/null; then
+            if [ "$ssh_secure" = true ] && command_exec grep -Eiq '^[[:space:]]*include([[:space:]=]|$)' "$sshd_config_file" 2>/dev/null; then
                 unverified="${unverified}sshd_config의 Include 대상 미확인; "
                 config_details="${config_details} (Include 확인 필요)"
             fi
@@ -205,9 +204,9 @@ diagnose() {
             unverified="${unverified}/etc/security/user 읽기 불가; "
             telnet_secure=true
             telnet_details="[Telnet] /etc/security/user 읽기 불가"
-            login_cfg_output="[READ FAILED]"
+            login_cfg_output="확인 불가 (읽기 실패)"
         else
-            rlogin_value=$(command_ran "awk $user_cfg"; awk '
+            rlogin_value=$(command_exec awk '
                 /^[^ \t:*]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
                 $1 == "rlogin" && $2 == "=" { if (stanza == "root") root=tolower($3); if (stanza == "default") def=tolower($3) }
                 END { print (root != "" ? root : def) }
@@ -239,26 +238,24 @@ diagnose() {
     config_details="${config_details} | ${telnet_details}"
 
     # -------------------------------------------------------------------------
-    # 4. command_result 및 command_executed 구성
+    # 4. 서비스별 설정 현황
     # -------------------------------------------------------------------------
     # SSH 부분
     if [ "$ssh_active" = true ]; then
-        command_result="${ssh_service_output}[/etc/ssh/sshd_config]${newline}${ssh_config_output}${newline}${newline}"
-        command_executed="lssrc -s sshd; grep -E '^[\\s]*PermitRootLogin' /etc/ssh/sshd_config"
+        command_result+="${newline}- /etc/ssh/sshd_config: ${ssh_config_output}"
     else
-        local ssh_status_raw=$(command_ran "lssrc -s sshd"; lssrc -s sshd 2>/dev/null || echo "Service not found")
-        command_result="[Command: lssrc -s sshd]${newline}${ssh_status_raw}${newline}${newline}"
-        command_executed="lssrc -s sshd"
+        command_exec lssrc -s sshd >/dev/null 2>&1 || :
     fi
 
     # Telnet 부분 추가
     if [ "$telnet_active" = true ]; then
-        command_result="${command_result}${telnet_service_output}[/etc/security/user]${newline}${login_cfg_output}"
-        command_executed="${command_executed}; lssrc -s telnet; awk (root/default rlogin) /etc/security/user"
+        case "${rlogin_value:-}" in
+            false) command_result+="${newline}- root 원격 로그인: 차단" ;;
+            true) command_result+="${newline}- root 원격 로그인: 허용" ;;
+            *) command_result+="${newline}- /etc/security/user: ${login_cfg_output}" ;;
+        esac
     else
-        local telnet_status_raw=$(command_ran "lssrc -s telnet"; lssrc -s telnet 2>/dev/null || echo "Service not found")
-        command_result="${command_result}[Command: lssrc -s telnet]${newline}${telnet_status_raw}"
-        command_executed="${command_executed}; lssrc -s telnet"
+        command_exec lssrc -s telnet >/dev/null 2>&1 || :
     fi
 
     # -------------------------------------------------------------------------
@@ -295,7 +292,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-25'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -47,24 +48,23 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진의 대상 인스턴스를 확인하세요."
 $command_result = ""
-$commandExecuted = "Get-Service (SQL Server Database Engine)"
+$commandExecuted = ""
 $versionQuery = "SELECT SERVERPROPERTY('productversion') AS ProductVersion, SERVERPROPERTY('productlevel') AS ProductLevel, SERVERPROPERTY('edition') AS Edition;"
 
 try {
     $inspection_summary = "SQL Server에 연결하거나 실행 빌드를 조회할 수 없습니다."
-    $commandExecuted = $versionQuery
     $rows = @(Get-CiipMssqlRows $ITEM_ID "master" $versionQuery)
     if ($rows.Count -eq 1 -and "$($rows[0].ProductVersion)" -match '\A[0-9]+(\.[0-9]+){3}\z') {
         $command_result = @(
-            "SQL Server 버전: $($rows[0].ProductVersion)"
-            if ($rows[0].Edition) { "에디션: $($rows[0].Edition)" }
-            if ($rows[0].ProductLevel) { "업데이트 레벨: $($rows[0].ProductLevel)" }
+            "- SQL Server 버전: $($rows[0].ProductVersion)"
+            if ($rows[0].Edition) { "- 에디션: $($rows[0].Edition)" }
+            if ($rows[0].ProductLevel) { "- 업데이트 레벨: $($rows[0].ProductLevel)" }
         ) -join "`n"
         $approval = Get-CiipMssqlPolicy $ITEM_ID 'APPROVED_BUILD'
         $approvedBuild = if ($approval -and $approval.Lines.Count -eq 1) { $approval.Lines[0] }
         $inspection_summary = "Microsoft 보안 권고를 검토하고 대상 인스턴스의 기관 승인 빌드를 CIIP_MSSQL_APPROVED_BUILD에 지정하세요."
         if ($approvedBuild -match '\A[0-9]+(\.[0-9]+){3}\z') {
-            $command_result += "`n기관 승인 빌드: $approvedBuild"
+            $command_result += "`n- 기관 승인 빌드: $approvedBuild"
             if ([string]$rows[0].ProductVersion -ceq $approvedBuild) {
                 $diagnosis_result = "GOOD"
                 $status = "양호"

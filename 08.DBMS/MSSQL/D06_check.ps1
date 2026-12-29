@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-06'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 function Get-MssqlActiveLoginNames {
@@ -70,13 +71,13 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "대상 SQL Server 엔진과 전체 계정의 사용 유형 증적을 확인하세요."
 $command_result = ""
-$commandExecuted = "read-only SQL Server login inventory and account usage review"
+$commandExecuted = ''
 
 try {
     $accounts = $null
     if (!($env:CIIP_MSSQL_ACCOUNT_USAGE_EVIDENCE)) {
         $accounts = Get-MssqlActiveLoginNames
-        $command_result = "확인한 활성 계정 $($accounts.Count)개. 기관 자료 ACCOUNT_USAGE_EVIDENCE 필요"
+        $command_result = "- 활성 계정: $($accounts.Count)개`n- 사용 유형 자료: 확인 불가"
     }
     $policy = Get-CiipMssqlPolicy $ITEM_ID 'ACCOUNT_USAGE_EVIDENCE'
     if ($null -ne $policy) {
@@ -93,7 +94,7 @@ try {
             if ($fields[1] -cne 'UNKNOWN') { $reviewed++ }
             if ($fields[1] -ceq 'SHARED') { $shared++ }
         }
-        $command_result = "전체 계정 $($accounts.Count)개, 사용 확인 ${reviewed}개, 공유 계정 ${shared}개"
+        $command_result = "- 활성 계정: $($accounts.Count)개`n- 사용 확인: ${reviewed}개`n- 공유 계정: ${shared}개"
         if ($shared -gt 0) {
             $diagnosis_result = "VULNERABLE"
             $status = "취약"

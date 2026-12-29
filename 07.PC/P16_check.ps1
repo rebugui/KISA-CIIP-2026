@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/user-item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-16"
@@ -35,13 +36,13 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check screensaver settings
 $commandExecuted = '실행 없음: 설정 조회 전 중단'
-$queried = @()
+$fields = 'SCRNSAVE.EXE','ScreenSaveActive','ScreenSaveTimeOut','ScreenSaverIsSecure'
 try {
     $effective = @{}
     foreach ($path in 'HKCU:\Control Panel\Desktop','HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop') {
         try {
-            $queried += "Get-ItemProperty -LiteralPath '$path' (SCRNSAVE.EXE, ScreenSaveActive, ScreenSaveTimeOut, ScreenSaverIsSecure)"; $commandExecuted = $queried -join '; '
-            $settings = Get-ItemProperty -LiteralPath $path -ErrorAction Stop
+            $query = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
+            $settings = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $path -ErrorAction Stop } -Display $query -Fields $fields
         } catch [System.Management.Automation.ItemNotFoundException] {
             continue
         }
@@ -52,7 +53,9 @@ try {
     }
     $timeout = 0
     $validTimeout = [int]::TryParse([string]$effective['ScreenSaveTimeOut'], [ref]$timeout)
-    $commandOutput = "SCRNSAVE.EXE: $($effective['SCRNSAVE.EXE']) / Active: $($effective.ScreenSaveActive) / Timeout: $($effective.ScreenSaveTimeOut) / Secure: $($effective.ScreenSaverIsSecure)"
+    $commandOutput = @(foreach ($field in $fields) {
+        "- ${field}: $(if ($null -ne $effective[$field]) { Format-CiipValue $effective[$field] } else { '확인 불가 (값 없음)' })"
+    }) -join "`n"
     if (![string]::IsNullOrWhiteSpace($effective['SCRNSAVE.EXE']) -and
         $effective.ScreenSaveActive -eq '1' -and $effective.ScreenSaverIsSecure -eq '1' -and
         $validTimeout -and $timeout -gt 0 -and $timeout -le 600) {
@@ -76,7 +79,7 @@ try {
     $finalResult = 'MANUAL'
     $status = '수동진단'
     $summary = '현재 사용자 설정 또는 정책을 조회할 수 없습니다.'
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 화면 보호기 정책: 확인 불가 (조회 실패)'
 }
 
 # 2. Define guideline variables

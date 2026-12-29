@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -30,7 +31,8 @@ $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'CIIP_HTTP_HOST에 점검할 가상 호스트를 지정하고 리스너 및 대상 경로를 확인하세요.'
 $commandExecuted = '실행 없음: CIIP_HTTP_HOST 미설정 또는 입력 형식 오류'
-$commandOutput = ''
+$commandOutput = '- 요청: 입력 확인 필요'
+$locationDisplay = '$response.Headers.GetValues(''Location'') | Where-Object { $_ }'
 $response = $null
 try {
     $name = $env:CIIP_HTTP_HOST
@@ -52,14 +54,31 @@ try {
     $request.Timeout = 5000
     $authority = [UriBuilder]::new('http', $name, $port).Uri.Authority
     $request.Host = $authority
-    $commandExecuted = "GET $($request.RequestUri) (Host: $authority, 리디렉션 미추적)"
+    $commandExecuted = ''
+    $query = if ($request.RequestUri.Query) { '있음 (생략)' } else { '없음' }
+    $display = "GET $($request.RequestUri.GetLeftPart([UriPartial]::Path)) (Host: $authority, 요청 쿼리: $query, 리디렉션 미추적)"
     try { $response = $request.GetResponse() } catch [Net.WebException] {
         $response = $_.Exception.Response
-        if (-not $response) { throw }
+        if (-not $response) {
+            Add-CiipCommandResult -Display $display -Value $null -Errors $_
+            throw
+        }
     }
     $code = [int]$response.StatusCode
-    $commandOutput = "HTTP $code"
+    Add-CiipCommandResult -Display $display -Value "StatusCode: $code"
+    $commandOutput = "- HTTP 상태 코드: $code"
     $locations = @($response.Headers.GetValues('Location') | Where-Object { $_ })
+    $locationCount = "Location: $($locations.Count)건"
+    # HttpWebRequest는 중복 Location 헤더를 쉼표와 공백으로 합쳐 반환할 수 있다.
+    # 표시에만 구분자 수를 사용하고 판정에는 GetValues 결과를 그대로 사용한다.
+    $combined = $locations.Count -eq 1 -and $locations[0] -match ',[ \t]+'
+    if ($combined) {
+        $locationCount = "Location: $(($locations[0] -split ',[ \t]+').Count)건 (구분자 기준, GetValues 반환 1건)"
+    }
+    $commandOutput += "`n- $locationCount"
+    $destination = $null
+    $locationInfo = @($locationCount)
+    try {
     if ($code -ge 200 -and $code -lt 300) {
         $finalResult = 'VULNERABLE'
     } elseif ($code -in @(301,302,303,307,308)) {
@@ -82,14 +101,27 @@ try {
             } else { $finalResult = 'VULNERABLE' }
         }
     }
+    } finally {
+        if ($locations.Count -eq 1 -and !$combined) {
+            if ($destination) {
+                $locationInfo += if ($locations[0] -match '^[A-Za-z][A-Za-z0-9+.-]*:') { '절대 주소' } else { '상대 주소' }
+                $locationInfo += "Scheme: $($destination.Scheme)", "IdnHost: $($destination.IdnHost)", "Port: $($destination.Port)"
+                $locationInfo += if ($destination.UserInfo) { 'UserInfo: 있음 (생략)' } else { 'UserInfo: 없음' }
+                $locationInfo += if ($destination.Query) { '목적지 쿼리: 있음 (생략)' } else { '목적지 쿼리: 없음' }
+            } elseif ($code -in @(301,302,303,307,308)) {
+                $locationInfo += '해석 실패'
+            } else { $locationInfo += '리디렉션 응답이 아니므로 해석하지 않음' }
+        }
+        Add-CiipCommandResult -Display $locationDisplay -Value $locationInfo
+    }
     if ($finalResult -eq 'MANUAL' -and $locations.Count -eq 1) {
         $summary = '리디렉션 목적지의 호스트 또는 포트가 지정값과 다릅니다. 승인된 값이면 CIIP_HTTPS_HOST와 CIIP_HTTPS_PORT에 지정하세요.'
     }
     if ($finalResult -eq 'GOOD') {
         # Only the selected host was requested; other HTTP bindings stay unchecked.
         try {
-            $commandExecuted += '; Get-Website'
-            $httpBindings = @(Get-Website -ErrorAction Stop | ForEach-Object { $_.bindings.Collection } | Where-Object { $_.protocol -eq 'http' })
+            $httpBindings = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Display 'Get-Website -ErrorAction Stop' -Fields Name,Bindings -Nested @{Bindings=@{Collection=@{protocol=$null}}} | ForEach-Object { $_.bindings.Collection } | Where-Object { $_.protocol -eq 'http' })
+            $commandOutput += "`n- HTTP 바인딩: $($httpBindings.Count)개"
             if ($httpBindings.Count -gt 1) { $finalResult = 'MANUAL' }
         } catch { $finalResult = 'MANUAL' }
         if ($finalResult -eq 'MANUAL') { $summary = '확인하지 않은 다른 HTTP 사이트나 바인딩이 있을 수 있습니다. 사이트·바인딩별 리디렉션을 확인하세요.' }
@@ -102,11 +134,14 @@ try {
         $summary = '선택한 HTTP 경로가 지정된 HTTPS 목적지로 리디렉션되지 않습니다.'
     }
 } catch {
-    $commandOutput = '로컬 리스너 또는 리디렉션 응답 확인 필요'
+    $commandOutput = '- 요청: 로컬 리스너 또는 리디렉션 응답 확인 필요'
 } finally {
     if ($response) { $response.Close() }
 }
 
+if (!$commandExecuted) {
+    $commandOutput += "`n- 표시 범위: 민감정보 보호를 위해 쿼리 값·목적지 경로·인증정보·기타 헤더·본문 생략"
+}
 # 2. lib를 통한 결과 저장
 $purpose = 'HTTP 차단 및 HTTPS로 Redirection 활성화를 통해 평문으로 전송되는 데이터를 암호화하여 공격자의 데이터 스니핑에 대비하기 위함'
 $threat = 'HTTP 통신은 암호화 전송이 아닌 평문 전송을 하므로 공격자가 스니핑을 시도할 경우 관리자의 ID, 비밀번호가 노출되어 악의적 사용자가 관리자 계정을 탈취할 수 있는 위험이 존재함'

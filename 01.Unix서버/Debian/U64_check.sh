@@ -42,53 +42,52 @@ diagnose() {
 
     local status="수동진단"
     local inspection_summary="패치 정책, 적용 주기 및 보안 권고별 적용 내역을 확인하세요."
-    local command_executed="uname -r, apt list --upgradable, apt-config shell, APT 인덱스와 dpkg 로그 확인"
     local command_result kernel catalog counts indices=0 file periodic upgrade
     diagnosis_result="MANUAL"
 
-    kernel=$(command_ran "uname -r"; uname -r 2>/dev/null)
-    command_result="실행 커널 ${kernel:-조회 불가}"
+    kernel=$(command_exec uname -r 2>/dev/null)
+    command_result="- 실행 커널: ${kernel:-확인 불가}"
     for file in /var/lib/apt/lists/*_Packages*; do
         if [[ -s "$file" ]]; then
             indices=$((indices + 1))
         fi
     done
-    command_result+=$'\n'"로컬 APT 패키지 인덱스 ${indices}개"
+    command_result+=$'\n'"- 로컬 APT 패키지 인덱스: ${indices}개"
 
     if (( indices == 0 )); then
-        command_result+=$'\n'"업데이트 후보 확인 불가 (로컬 인덱스 없음)"
-    elif catalog=$(command_ran "timeout 20 apt list --upgradable"; LC_ALL=C timeout 20 apt list --upgradable 2>/dev/null); then
+        command_result+=$'\n'"- 업데이트 후보: 확인 불가 (로컬 인덱스 없음)"
+    elif catalog=$(command_exec LC_ALL=C timeout 20 apt list --upgradable 2>/dev/null); then
         counts=$(awk '
             $1 ~ /\// && /\[upgradable from:/ {
                 count++
                 if ($1 ~ /[-]security([,/]|$)/) security++
             }
-            END { printf "업데이트 후보 %d개, 보안 저장소 표시 후보 %d개", count+0, security+0 }
+            END { printf "- 업데이트 후보: %d개, 보안 저장소 후보 %d개", count+0, security+0 }
         ' <<< "$catalog")
         command_result+=$'\n'"${counts} (로컬 인덱스 기준)"
     else
-        command_result+=$'\n'"업데이트 후보 조회 실패"
+        command_result+=$'\n'"- 업데이트 후보: 확인 불가 (apt 조회 실패)"
     fi
 
-    if periodic=$(command_ran "timeout 10 apt-config shell update APT::Periodic::Update-Package-Lists unattended APT::Periodic::Unattended-Upgrade"; timeout 10 apt-config shell update APT::Periodic::Update-Package-Lists \
+    if periodic=$(command_exec timeout 10 apt-config shell update APT::Periodic::Update-Package-Lists \
         unattended APT::Periodic::Unattended-Upgrade 2>/dev/null); then
         if [[ -n "$periodic" ]]; then
-            command_result+=$'\n'"APT 주기 설정 조회됨 (정책과 실행 이력 별도 확인)"
+            command_result+=$'\n'"- APT 주기 설정: 있음 (정책과 실행 이력은 별도 확인 필요)"
         else
-            command_result+=$'\n'"APT 패키지 목록 갱신 및 무인 업데이트 주기 미지정"
+            command_result+=$'\n'"- APT 주기 설정: 없음 (패키지 목록 갱신 및 무인 업데이트 주기 미지정)"
         fi
     else
-        command_result+=$'\n'"APT 주기 설정 조회 불가"
+        command_result+=$'\n'"- APT 주기 설정: 확인 불가 (apt-config 조회 실패)"
     fi
 
-    if [[ -f /var/log/dpkg.log ]] && upgrade=$(command_ran "awk /var/log/dpkg.log"; awk '
+    if [[ -f /var/log/dpkg.log ]] && upgrade=$(command_exec awk '
         $3 == "upgrade" && NF >= 6 && $5 != $6 &&
         $1 ~ /^[0-9-]+$/ && $2 ~ /^[0-9:]+$/ { last=$1 " " $2 }
         END { print last }
     ' /var/log/dpkg.log 2>/dev/null); then
-        command_result+=$'\n'"현재 dpkg 로그의 마지막 패키지 버전 변경 ${upgrade:-기록 없음}"
+        command_result+=$'\n'"- dpkg 로그의 마지막 패키지 버전 변경: ${upgrade:-기록 없음}"
     else
-        command_result+=$'\n'"현재 dpkg 로그 조회 불가"
+        command_result+=$'\n'"- dpkg 로그: 확인 불가 (/var/log/dpkg.log가 없거나 조회 실패)"
     fi
 
     save_dual_result \
@@ -98,7 +97,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

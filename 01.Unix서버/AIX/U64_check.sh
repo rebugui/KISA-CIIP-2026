@@ -23,11 +23,16 @@ command_log_start
 
 append_unix_patch_evidence() {
     local query="$*" output
-    command_executed+="; $query"
-    command_result+=$'\n'"[$query]"$'\n'
-    if output=$(command_ran "$*"; LC_ALL=C "$@" 2>/dev/null); then
+    command_result+=$'\n'"- $query: "
+    if ! command -v "$1" >/dev/null 2>&1; then
+        command_result+="명령 없음"
+    elif output=$(command_exec LC_ALL=C "$@" 2>/dev/null); then
         if [[ -n "$output" ]]; then
-            command_result+="$(printf '%s\n' "$output" | sed -n '1,20p')"
+            if [[ "$1" == oslevel ]]; then
+                command_result+="${output%%$'\n'*}"
+            else
+                command_result+="$(printf '%s\n' "$output" | awk 'END {print NR}')줄"
+            fi
         else
             command_result+="출력 없음"
         fi
@@ -59,8 +64,7 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="정기 패치 정책과 적용 이력을 확인하고 설치 수준을 벤더 권고와 대조하세요."
-    local command_executed="uname -r"
-    local command_result="커널: $(uname -r 2>/dev/null || printf '조회 불가')"
+    local command_result="- 커널: $(command_exec uname -r 2>/dev/null || printf '조회 불가')"
     append_unix_patch_evidence oslevel -s
     append_unix_patch_evidence instfix -i
     append_unix_patch_evidence emgr -l
@@ -72,7 +76,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

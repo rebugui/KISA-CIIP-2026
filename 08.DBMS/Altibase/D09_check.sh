@@ -54,7 +54,8 @@ diagnose_dbms_password_policy() {
             }
         ' < "$snapshot")"; then
             read -r total limited unlimited unknown <<< "$stats"
-            evidence="대상 ${total}개, ${policy} ${limited}개, 기준 미충족 ${unlimited}개, 확인 필요 ${unknown}개"
+            printf -v evidence -- '- 대상: %s개\n- %s: %s개\n- 기준 미충족: %s개\n- 확인 필요: %s개' \
+                "$total" "$policy" "$limited" "$unlimited" "$unknown"
             if (( unlimited )); then
                 result="VULNERABLE"
                 status="취약"
@@ -72,7 +73,7 @@ diagnose_dbms_password_policy() {
     fi
 
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only password policy inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

@@ -42,7 +42,7 @@ password_remember_state() {
     local file="$1" lines line value state=unknown conf=/etc/security/pwhistory.conf by_default
     local re='^[[:space:]]*password[[:space:]]+(required|requisite|sufficient|\[[^]]*\])[[:space:]]+[^[:space:]]*pam_(pwhistory|unix)[.]so'
     local arg='[[:space:]]remember=([0-9]+)[[:space:]]'
-    [[ -f "$file" && -r "$file" ]] && lines="$(command_ran "sed s/#.*// $file"; sed 's/#.*//' "$file" 2>/dev/null)" || { echo unknown; return 0; }
+    [[ -f "$file" && -r "$file" ]] && lines="$(command_exec sed 's/#.*//' "$file" 2>/dev/null)" || { echo unknown; return 0; }
     while IFS= read -r line; do
         [[ "$line" =~ $re ]] || continue
         value="" by_default=""
@@ -51,7 +51,7 @@ password_remember_state() {
         elif [[ "$line" == *pam_pwhistory.so* && "$line " != *[[:space:]]conf=* && "$line " != *[[:space:]]remember=* ]]; then
             # 인자와 설정 파일에 remember가 없으면 모듈 기본값 10이 적용된다.
             if [[ -f "$conf" && -r "$conf" ]]; then
-                value="$(command_ran "awk { sub(/#.*/, \"\"); gsub(/[[:space:]]/, \"\") } /^remember/ { seen=1; v=\"\" } /^remember=[0-9]+\$/ { sub(/^remember=/, \"\"); v=\$0 } END { print seen ? v : \"default\" } $conf"; awk '{ sub(/#.*/, ""); gsub(/[[:space:]]/, "") } /^remember/ { seen=1; v="" } /^remember=[0-9]+$/ { sub(/^remember=/, ""); v=$0 } END { print seen ? v : "default" }' "$conf" 2>/dev/null)" || value=""
+                value="$(command_exec awk '{ sub(/#.*/, ""); gsub(/[[:space:]]/, "") } /^remember/ { seen=1; v="" } /^remember=[0-9]+$/ { sub(/^remember=/, ""); v=$0 } END { print seen ? v : "default" }' "$conf" 2>/dev/null)" || value=""
             elif [[ ! -e "$conf" && ! -L "$conf" ]] && [[ ! -d "${conf%/*}" || -x "${conf%/*}" ]]; then
                 value=default
             fi
@@ -72,12 +72,15 @@ apply_password_remember() {
     local file result states="" low=0 unknown=0
     for file in "$@"; do
         result="$(password_remember_state "$file")"
-        states+=" ${file##*/}=${result}"
+        case "$result" in
+            ok*) states+=$'\n'"- 비밀번호 기억($file): 4회 이상${result#ok}" ;;
+            low) states+=$'\n'"- 비밀번호 기억($file): 4회 미만" ;;
+            *) states+=$'\n'"- 비밀번호 기억($file): 설정 없음 또는 확인 불가" ;;
+        esac
         [[ "$result" != low ]] || low=1
         [[ "$result" != unknown ]] || unknown=1
     done
-    command_result+=" | [비밀번호 기억]${states}"
-    command_executed+="; PAM pam_pwhistory·pam_unix remember 및 /etc/security/pwhistory.conf 확인"
+    command_result+="$states"
     if (( low )) && [[ "$diagnosis_result" == VULNERABLE ]]; then
         inspection_summary+=" 이전 비밀번호 기억 횟수도 4회 미만입니다."
     elif (( low )); then
@@ -101,7 +104,6 @@ diagnose() {
     local status="미진단"
     local inspection_summary=""
     local command_result=""
-    local command_executed=""
 
     # 진단 로직 구현
     # 1) PAM 복잡성 설정 확인 (pam_pwquality.so 또는 pam_cracklib.so)
@@ -135,7 +137,7 @@ diagnose() {
             continue
         fi
         [[ -e "$pam_file" ]] || continue
-        if pam_output="$(command_ran "grep -E $module_pattern $pam_file"; grep -E "$module_pattern" "$pam_file" 2>/dev/null)"; then
+        if pam_output="$(command_exec grep -E "$module_pattern" "$pam_file" 2>/dev/null)"; then
             found_pam_module=true
             active_pam_file="$pam_file"
             break
@@ -159,7 +161,7 @@ diagnose() {
               -f "$pwquality_conf" && -r "$pwquality_conf" ]]; then
             for key in minlen ucredit lcredit dcredit ocredit; do
                 [[ -z "${!key}" ]] || continue
-                value="$(command_ran "awk -v key=$key { sub(/#.*/, \"\"); sub(/=/, \" \") } \$1 == key { v = (NF == 2) ? \$2 : \"invalid\" } END { print v } $pwquality_conf"; awk -v key="$key" '{ sub(/#.*/, ""); sub(/=/, " ") } $1 == key { v = (NF == 2) ? $2 : "invalid" } END { print v }' "$pwquality_conf" 2>/dev/null)" || value=""
+                value="$(command_exec awk -v key="$key" '{ sub(/#.*/, ""); sub(/=/, " ") } $1 == key { v = (NF == 2) ? $2 : "invalid" } END { print v }' "$pwquality_conf" 2>/dev/null)" || value=""
                 [[ "$value" =~ ^-?[0-9]+$ ]] || continue
                 printf -v "$key" '%s' "$value"
                 conf_used+=" ${key}=${value}"
@@ -217,22 +219,24 @@ diagnose() {
     else
         config_details="[PAM 복잡성] 모듈 미설치 (pam_pwquality.so 또는 pam_cracklib.so 없음)"
         # 원본 grep 출력 저장 (검사한 모든 파일의 결과)
-        local all_pam_checks=""
+        local all_pam_checks="" matched
         for check_file in "${pam_files[@]}"; do
             if [ -f "$check_file" ]; then
-                local file_output=$(command_ran "grep -E pam_pwquality.so|pam_cracklib.so $check_file"; grep -E "pam_pwquality.so|pam_cracklib.so" "$check_file" 2>/dev/null || echo "")
+                local file_output=$(command_exec grep -E "pam_pwquality.so|pam_cracklib.so" "$check_file" 2>/dev/null || echo "")
                 if [ -n "$file_output" ]; then
-                    all_pam_checks="${all_pam_checks}[${check_file}]${newline}${file_output}${newline}${newline}"
+                    while IFS= read -r matched; do
+                        all_pam_checks+="${all_pam_checks:+$newline}- PAM 복잡성 모듈 언급(${check_file}): ${matched}"
+                    done <<< "$file_output"
                 fi
             fi
         done
         if [[ "$pam_unknown" == true ]]; then
             config_details="[PAM 복잡성] 설정 조회 미완료"
-            pam_output="복잡성 모듈 적용 여부 조회 미완료"
+            pam_output="- PAM 복잡성 모듈: 확인 불가 (설정 조회 실패)"
         elif [ -z "$all_pam_checks" ]; then
-            pam_output="검사한 모든 PAM 파일에서 pam_pwquality.so 또는 pam_cracklib.so 미발견"
+            pam_output="- PAM 복잡성 모듈: 설정 없음 (${pam_files[*]})"
         else
-            pam_output="${all_pam_checks}"
+            pam_output="- PAM 복잡성 모듈: 적용된 행 없음${newline}${all_pam_checks}"
         fi
     fi
 
@@ -249,7 +253,7 @@ diagnose() {
         unreadable+=("$login_defs_file")
     elif [ -f "$login_defs_file" ]; then
         # Raw output 저장
-        login_defs_output=$(command_ran "grep -E ^[[:space:]]*PASS_(MAX|MIN)_DAYS[[:space:]] $login_defs_file"; grep -E "^[[:space:]]*PASS_(MAX|MIN)_DAYS[[:space:]]" "$login_defs_file" 2>/dev/null) || {
+        login_defs_output=$(command_exec grep -E "^[[:space:]]*PASS_(MAX|MIN)_DAYS[[:space:]]" "$login_defs_file" 2>/dev/null) || {
             if (( $? > 1 )); then
                 age_unknown=true
                 unreadable+=("$login_defs_file")
@@ -278,17 +282,19 @@ diagnose() {
         fi
     else
         config_details="${config_details} | [사용 기간] /etc/login.defs 파일 없음"
-        # 원본 ls -l 출력 저장 (파일 존재 여부 확인)
-        login_defs_output=$(command_ran "ls -l $login_defs_file"; ls -l "$login_defs_file" 2>/dev/null || echo "파일 없음: ${login_defs_file}")
     fi
 
     if [[ "$age_unknown" == true ]]; then
-        login_defs_output="비밀번호 사용 기간 설정 조회 미완료"
+        login_defs_output="- 비밀번호 사용 기간: 확인 불가 (${login_defs_file} 조회 실패)"
+    elif [[ ! -f "$login_defs_file" ]]; then
+        login_defs_output="- 비밀번호 사용 기간: 설정 없음 (${login_defs_file} 파일 없음)"
+    else
+        login_defs_output="- PASS_MAX_DAYS: ${pass_max_days:-설정 없음}${newline}- PASS_MIN_DAYS: ${pass_min_days:-설정 없음}"
     fi
 
     local account_age_unknown=true account_age_counts=""
     if [[ -r /etc/passwd && -r /etc/shadow ]] &&
-       account_age_counts="$(command_ran "awk /etc/passwd"; awk -F: '
+       account_age_counts="$(command_exec awk -F: '
            FNR == NR { shell[$1] = $7; next }
            ($1 in shell) && shell[$1] !~ /(^|\/)(false|nologin)$/ &&
                $2 != "" && $2 !~ /^[!*]/ {
@@ -300,11 +306,16 @@ diagnose() {
        ' /etc/passwd /etc/shadow 2>/dev/null)" &&
        [[ "$account_age_counts" =~ ^([0-9]+):([0-9]+)$ ]]; then
         account_age_unknown=false
+        login_defs_output+="${newline}- 기존 로컬 계정 사용 기간: 확인 ${BASH_REMATCH[1]}개, 기준 미충족 ${BASH_REMATCH[2]}개"
         config_details+=" | [기존 로컬 계정] 확인 ${BASH_REMATCH[1]}개, 기간 기준 미충족 ${BASH_REMATCH[2]}개"
         if [[ "${BASH_REMATCH[2]}" != 0 ]]; then
             age_ok=false
             existing_age_bad=true
         fi
+    fi
+
+    if [[ "$account_age_unknown" == true ]]; then
+        login_defs_output+="${newline}- 기존 로컬 계정 사용 기간: 확인 불가 (/etc/passwd 또는 /etc/shadow 조회 실패)"
     fi
 
     # ============================================================================
@@ -338,18 +349,17 @@ diagnose() {
         inspection_summary="비밀번호 관리 정책 적절하게 설정됨 (${config_details})"
     fi
 
-    # 명령어 실행 결과 결합 (raw output)
-    command_result="[PAM Password File: ${active_pam_file:-[none]}]${newline}${pam_output}${newline}${newline}"
-    command_result="${command_result}[/etc/login.defs]${newline}${login_defs_output}"
-
+    if [[ "$found_pam_module" == true ]]; then
+        pam_output="- PAM 복잡성 설정(${active_pam_file}): ${pam_output//$newline/ / }"
+        for key in minlen ucredit lcredit dcredit ocredit; do
+            pam_output+="${newline}- ${key}: ${!key:-설정 없음}"
+            [[ "$conf_used " != *" ${key}="* ]] || pam_output+=" (/etc/security/pwquality.conf)"
+        done
+    fi
+    command_result="${pam_output}${newline}${login_defs_output}"
     if (( ${#unreadable[@]} )); then
-        command_result+="${newline}설정 조회 불가: ${unreadable[*]}"
+        command_result+="${newline}- 조회하지 못한 설정: ${unreadable[*]}"
     fi
-    command_executed="grep -E 'pam_pwquality.so|pam_cracklib.so' /etc/pam.d/common-password /etc/pam.d/passwd; grep -E '^PASS_(MAX|MIN)_DAYS' /etc/login.defs"
-    if [[ -n "${conf_used:-}" ]]; then
-        command_result+="${newline}[/etc/security/pwquality.conf]${conf_used}"
-    fi
-    command_executed+="; /etc/security/pwquality.conf의 minlen·credit 값 확인"
     apply_password_remember /etc/pam.d/common-password
 
     #echo ""
@@ -367,7 +377,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

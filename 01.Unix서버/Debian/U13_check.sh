@@ -43,22 +43,23 @@ GUIDELINE_REMEDIATION="SHA-2 이상의 안전한 비밀번호 암호화 알고�
 # 진단 수행
 
 diagnose() {
-    local status="수동진단" inspection_summary="" command_result="" command_executed=""
+    local status="수동진단" inspection_summary="" command_result=""
     audit_linux_password_algorithms "/etc/pam.d/common-password"
 
     if [[ "$diagnosis_result" == GOOD ]]; then
         local inline_weak=""
-        if ! inline_weak="$(command_ran "awk -F: (약한 해시 계정) /etc/passwd"; awk -F: '
+        if ! inline_weak="$(command_exec awk -F: '
             !/^[#+-]/ && ($2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/)) { printf "%s ", $1 }
         ' /etc/passwd 2>/dev/null)"; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="/etc/passwd의 비밀번호 필드를 확인하지 못함"
+            command_result+=$'\n'"- /etc/passwd 비밀번호 필드: 확인 불가"
         elif [[ -n "$inline_weak" ]]; then
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="/etc/passwd에 취약한 알고리즘의 해시가 저장된 계정: ${inline_weak% }"
-            command_result+=" / ${inspection_summary}"
+            command_result+=$'\n'"- /etc/passwd에 취약한 해시가 있는 계정: ${inline_weak% }"
         fi
     fi
 
@@ -69,7 +70,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

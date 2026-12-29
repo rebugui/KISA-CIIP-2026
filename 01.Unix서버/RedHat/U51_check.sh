@@ -34,7 +34,8 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실행 중인 DNS의 영역별 업데이트 정책을 승인된 클라이언트와 인증 키 정책에 대조하세요."
-    local command_result="" command_executed="named-checkconf -p -x의 allow-update 선언 집계"
+    local command_result=""
+    command_none "기본 경로에서 BIND 설정 파일을 찾지 못함"
     local file config counts
     local -a candidates=(/etc/bind/named.conf /etc/named.conf)
     if [[ -n "${CIIP_BIND_CONFIG:-}" ]]; then
@@ -42,13 +43,13 @@ diagnose() {
         if [[ "$CIIP_BIND_CONFIG" == /* && -f "$CIIP_BIND_CONFIG" ]]; then
             candidates+=("$CIIP_BIND_CONFIG")
         else
-            command_result="CIIP_BIND_CONFIG에 읽을 수 있는 절대 파일 경로를 지정하세요."
+            command_none "CIIP_BIND_CONFIG가 일반 파일의 절대 경로가 아님"
+            command_result="- CIIP_BIND_CONFIG: 확인 불가 (일반 파일의 절대 경로 필요)"
         fi
     fi
-    command_ran "파일 존재 확인: ${candidates[*]}"
     for file in "${candidates[@]}"; do
         [[ -f "$file" ]] || continue
-        if config="$(command_ran "timeout 10 named-checkconf -p -x $file"; timeout 10 named-checkconf -p -x "$file" 2>/dev/null)"; then
+        if config="$(command_exec timeout 10 named-checkconf -p -x "$file" 2>/dev/null)"; then
             counts="$(awk '
                 /^[[:space:]]*update-policy[[:space:]]/ { policies++ }
                 /^[[:space:]]*allow-update[[:space:]]+[{]/ { collecting=1; declarations++; statement="" }
@@ -64,18 +65,19 @@ diagnose() {
                 END { printf "%d:%d:%d:%d", declarations, unrestricted, denied, policies }
             ' <<< "$config")"
             if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-                command_result+="${file} allow-update ${BASH_REMATCH[1]}건, 전체 허용 선언 ${BASH_REMATCH[2]}건, 전면 차단 선언 ${BASH_REMATCH[3]}건, update-policy 선언 ${BASH_REMATCH[4]}건"$'\n'
+                command_result+="- ${file} allow-update: ${BASH_REMATCH[1]}건 (전체 허용 ${BASH_REMATCH[2]}건, 전면 차단 ${BASH_REMATCH[3]}건)"$'\n'
+                command_result+="- ${file} update-policy 선언: ${BASH_REMATCH[4]}건"$'\n'
             fi
         else
-            command_result+="${file} BIND 설정 해석 실패"$'\n'
+            command_result+="- ${file}: 확인 불가 (BIND 설정 해석 실패)"$'\n'
         fi
     done
     command_result="${command_result%$'\n'}"
-    command_result="${command_result:-기본 경로에서 읽을 수 있는 BIND 설정을 확인하지 못했습니다.}"
+    command_result="${command_result:-- BIND 설정: 확인 불가 (기본 경로의 설정 파일 미확인)}"
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     

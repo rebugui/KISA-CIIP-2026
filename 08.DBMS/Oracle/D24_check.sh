@@ -28,8 +28,9 @@ GUIDELINE_CRITERIA_GOOD="제한이 필요한 시스템 확장 저장 프로 시�
 GUIDELINE_CRITERIA_BAD="제한이 필요한 시스템 확장 저장 프로 시저들이 DBA 외 guest/public에게 부여된 경우"
 GUIDELINE_REMEDIATION="guest/public에게 부여된 시스템 확장 저장 프로 시저 권한 제거"
 
+command_none "Oracle에 적용되지 않는 Microsoft SQL Server 항목"
 oracle_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
-    "KISA 가이드의 점검 대상은 Microsoft SQL Server입니다." "" \
-    "2026 KISA DBMS applicability" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "KISA 가이드의 점검 대상은 Microsoft SQL Server입니다." "- 점검 제품: Oracle"$'\n'"- 가이드 적용 제품: Microsoft SQL Server" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

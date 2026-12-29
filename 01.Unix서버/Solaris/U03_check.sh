@@ -37,8 +37,7 @@ GUIDELINE_REMEDIATION="계정 잠금 임계값을 10회 이하로 설정"
 
 # 진단 수행
 read_login_setting() {
-    command_ran "awk (로그인 설정) $1"
-    LC_ALL=C awk -v setting="$2" '
+    command_exec LC_ALL=C awk -v setting="$2" '
         /^[[:blank:]]*#/ { next }
         index($0, "=") {
             key=$0
@@ -64,18 +63,18 @@ diagnose() {
     local state="" stencil="" locking="" retries="" overrides="" version=""
     local result="MANUAL" status="수동진단" evidence=""
     local summary="계정 잠금 여부와 로그인 실패 임계값의 유효 설정을 확인하세요."
-    local source="/etc/security/policy.conf, /etc/default/login, /etc/user_attr"
+    local source="$policy, $login, $user_attr"
     local usable=true legacy=false
 
-    version=$(uname -r)
+    version=$(command_exec uname -r)
     case "$version" in
         5.[0-8]) legacy=true ;;
     esac
     if [[ "$legacy" == false && -z "${CIIP_SOLARIS_LOGIN_DEFAULTS_FILE:-}${CIIP_SOLARIS_SECURITY_POLICY_FILE:-}" ]] &&
         command -v svcs >/dev/null 2>&1; then
-        state=$(command_ran "svcs -H -o state $service"; svcs -H -o state "$service" 2>/dev/null || true)
+        state=$(command_exec svcs -H -o state "$service" 2>/dev/null || true)
         if [[ "$state" == online ]]; then
-            stencil=$(command_ran "svcprop -p config/etc_default_login/disabled $service"; svcprop -p config/etc_default_login/disabled "$service" 2>/dev/null || true)
+            stencil=$(command_exec svcprop -p config/etc_default_login/disabled "$service" 2>/dev/null || true)
             case "$stencil" in
                 true|false) ;;
                 *) usable=false ;;
@@ -87,12 +86,11 @@ diagnose() {
 
     if [[ "$usable" == true && "$stencil" == false ]]; then
         source="SMF account-policy: login_policy/lock_after_retries, login_policy/retries"
-        if ! locking=$(command_ran "svcprop -p login_policy/lock_after_retries $service"; svcprop -p login_policy/lock_after_retries "$service" 2>/dev/null) ||
-            ! retries=$(command_ran "svcprop -p login_policy/retries $service"; svcprop -p login_policy/retries "$service" 2>/dev/null); then
+        if ! locking=$(command_exec svcprop -p login_policy/lock_after_retries "$service" 2>/dev/null) ||
+            ! retries=$(command_exec svcprop -p login_policy/retries "$service" 2>/dev/null); then
             usable=false
         fi
     elif [[ "$usable" == true ]]; then
-        command_ran "파일 존재 확인: $login $policy"
         if [[ ! -f "$login" || ! -r "$login" ]] || ! retries=$(read_login_setting "$login" RETRIES); then
             usable=false
         else
@@ -110,7 +108,7 @@ diagnose() {
     fi
 
     if [[ "$usable" == true && "$locking" =~ ^([Yy][Ee][Ss]|[Nn][Oo])$ && "$retries" =~ ^[0-9]+$ ]]; then
-        evidence="계정 잠금 ${locking}, 로그인 실패 임계값 ${retries}회"
+        evidence="- 계정 잠금: ${locking}"$'\n'"- 로그인 실패 임계값: ${retries}회"
         if [[ "$locking" =~ ^[Nn][Oo]$ || ! "$retries" =~ ^0*([1-9]|10)$ ]]; then
             result="VULNERABLE"
             status="취약"
@@ -120,11 +118,11 @@ diagnose() {
             status="양호"
             summary="로그인 실패 임계값이 10회 이하로 설정돼 있습니다."
         elif [[ -f "$user_attr" && -r "$user_attr" ]] &&
-            overrides=$(command_ran "awk $user_attr"; LC_ALL=C awk -F: '
+            overrides=$(command_exec LC_ALL=C awk -F: '
                 !/^[[:blank:]]*#/ && $5 ~ /(^|;)[[:blank:]]*(lock_after_retries|pam_policy)=/ { count++ }
                 END { print count+0 }
             ' "$user_attr"); then
-            evidence+=", 로컬 계정별 예외 설정 ${overrides}건"
+            evidence+=$'\n'"- 로컬 계정별 예외 설정: ${overrides}건"
             if [[ "$overrides" == 0 ]]; then
                 result="GOOD"
                 status="양호"
@@ -141,9 +139,10 @@ diagnose() {
         summary="환경변수로 지정한 대체 파일을 읽었습니다($login, $policy). 실제 시스템 설정을 확인하세요."
     fi
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
-        evidence="$source 조회에서 계정 잠금 여부·실패 횟수의 유효값을 확보하지 못했습니다."
+        evidence="- 계정 잠금 여부·실패 횟수: 유효값 확인 불가"
     fi
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "$source" \
+    evidence+=$'\n'"- 확인 범위: $source"
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

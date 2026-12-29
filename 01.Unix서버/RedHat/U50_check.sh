@@ -41,13 +41,13 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실행 중인 DNS 서버의 BIND 설정 경로를 확인하세요."
-    local command_result="" command_executed="named-checkconf -p -x로 영역별 allow-transfer 상속 정책 조회"
+    local command_result=""
     local file counts broad blocked review
     local -a candidates=()
     local named_state="" proc_file proc_name argument previous named_path other_dns=""
     local named_observed=0 proc_scope_available=false
     [[ ! -r /proc/self/comm && ! -r /proc/1/comm ]] || proc_scope_available=true
-    command_ran "/proc/[0-9]*/comm 읽기"
+    command_processes
     for proc_file in /proc/[0-9]*/comm; do
         { read -r proc_name <"$proc_file"; } 2>/dev/null || continue
         case "$proc_name" in
@@ -57,13 +57,12 @@ diagnose() {
                 [[ " $other_dns " == *" $proc_name "* ]] || other_dns+="${other_dns:+ }$proc_name" ;;
         esac
     done
-    command_executed+="; /proc의 BIND 외 DNS 프로세스 확인"
     if [[ -z "${CIIP_BIND_CONFIG:-}" ]]; then
         # 실행 중인 named의 -c 경로. stopped, default(-c 없음), unknown 또는 경로.
         if [[ -r /proc/self/comm || -r /proc/1/comm ]]; then
             # 다른 사용자 프로세스가 숨겨질 수 있으므로 미실행 확인은 root에서만 인정한다.
             if (( EUID == 0 )); then named_state=stopped; else named_state=unseen; fi
-            command_ran "/proc/[0-9]*/comm 읽기"
+            command_processes
             for proc_file in /proc/[0-9]*/comm; do
                 { read -r proc_name <"$proc_file"; } 2>/dev/null || continue
                 [[ "$proc_name" == named || "$proc_name" == named-pkcs11 || "$proc_name" == named-sdb ]] || continue
@@ -71,6 +70,7 @@ diagnose() {
                 if [[ ! -r "${proc_file%comm}cmdline" ]]; then
                     named_path=unknown
                 else
+                    command_read -0 "${proc_file%comm}cmdline"
                     while IFS= read -r -d '' argument; do
                         if [[ "$previous" == -c ]]; then named_path="$argument"
                         elif [[ "$argument" == -t* ]]; then named_path=unknown; break
@@ -86,7 +86,6 @@ diagnose() {
         else
             named_state=unknown
         fi
-        command_executed+="; /proc의 named 실행 인자 조회"
     fi
     if [[ -n "${CIIP_BIND_CONFIG:-}" ]]; then
         if [[ "$CIIP_BIND_CONFIG" == /* && -f "$CIIP_BIND_CONFIG" ]]; then
@@ -99,11 +98,11 @@ diagnose() {
             [[ ! -f "$file" ]] || candidates+=("$file")
         done
     fi
-    command_result="BIND 설정 후보 ${#candidates[@]}개, 유효한 allow-transfer 영역 목록 미확보"
+    command_result="- 영역별 allow-transfer 정책: 확인 불가 (유효한 영역 목록 미확보 또는 조회 조건 미충족)"
     if [[ "$proc_scope_available" == true ]] &&
         { [[ -z "$other_dns" ]] || (( named_observed > 0 )); } &&
         (( ${#candidates[@]} == 1 )) &&
-        counts="$(command_ran "timeout 10 named-checkconf -p -x ${candidates[0]}"; timeout 10 named-checkconf -p -x "${candidates[0]}" 2>/dev/null |
+        counts="$(command_exec timeout 10 named-checkconf -p -x "${candidates[0]}" 2>/dev/null |
             awk '# Read canonical named-checkconf output. Treat complex ACLs as needing review.
 function effective_policy(zone, policy_name,    result) {
     result = policy["zone:" zone, policy_name]
@@ -203,7 +202,7 @@ END {
     else print broad+0, blocked+0, review+0
 }' 2>/dev/null)"; then
         read -r broad blocked review <<< "$counts"
-        command_result="전체 허용 영역 ${broad}개, 전면 차단 영역 ${blocked}개, 추가 확인 영역 ${review}개"
+        command_result="- 전송을 모두 허용하는 영역: ${broad}개"$'\n'"- 전송을 전면 차단한 영역: ${blocked}개"$'\n'"- 추가 확인이 필요한 영역: ${review}개"
         if (( broad )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -217,7 +216,8 @@ END {
         fi
     fi
 
-    (( ${#candidates[@]} != 1 )) || command_result+=$'\n'"선택한 설정 후보: ${candidates[0]}"
+    command_result+=$'\n'"- 확인한 named 프로세스: ${named_observed}개"$'\n'"- BIND 설정 후보: ${#candidates[@]}개"
+    if (( ${#candidates[@]} )); then command_result+=$'\n'"- BIND 설정 파일: ${candidates[*]}"; fi
     if [[ "$named_state" == unknown ]]; then
         inspection_summary="실행 중인 named의 설정 경로를 확정할 수 없습니다. CIIP_BIND_CONFIG로 지정하세요."
     elif [[ "$named_state" == unseen ]]; then
@@ -233,10 +233,10 @@ END {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="프로세스 조회 범위를 확보하지 못했습니다. 실행 중인 DNS 종류와 실제 설정 경로를 확인하세요."
-        command_result+=$'\n'"/proc 프로세스 조회 범위 미확보"
+        command_result+=$'\n'"- 프로세스 목록: 확인 불가 (/proc 조회 실패)"
     fi
     if [[ -n "$other_dns" ]]; then
-        command_result+=$'\n'"다른 DNS 또는 미확인 named 변형 프로세스: ${other_dns}"
+        command_result+=$'\n'"- 다른 DNS 또는 미확인 named 변형 프로세스: ${other_dns}"
         local other_note="다른 DNS 또는 미확인 named 변형(${other_dns})을 관찰했습니다. 해당 프로세스의 DNS 역할과 실제 Zone Transfer 정책을 확인하세요."
         if [[ "$diagnosis_result" == GOOD ]]; then
             diagnosis_result="MANUAL"
@@ -254,7 +254,7 @@ END {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

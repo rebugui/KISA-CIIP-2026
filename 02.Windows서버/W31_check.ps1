@@ -24,6 +24,7 @@ $CATEGORY = "2.서비스관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -37,35 +38,43 @@ Write-Host ""
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'SNMP 에이전트 상태와 유효한 허용 관리자 목록을 확인하세요.'
-$commandExecuted = 'Get-Service -Name ''SNM[P]'''
+$commandExecuted = '실행 없음: SNMP 조회 전 중단'
+$pendingQuery = $null
 try {
-    $agent = Get-Service -Name 'SNM[P]' -ErrorAction Stop
+    $agent = Invoke-CiipCommand { Get-Service -Name 'SNM[P]' -ErrorAction Stop }
     if (!$agent -or $agent.Status -eq 'Stopped') {
         $finalResult = 'GOOD'
         $status = '양호'
         $summary = 'SNMP 에이전트가 설치되지 않았거나 중지되어 있습니다.'
-        $commandOutput = 'SNMP 에이전트 미사용'
+        $commandOutput = if ($agent) { '- SNMP 서비스 상태: 중지' } else { '- SNMP 서비스 상태: 미설치' }
     } elseif ($agent.Status -eq 'Running') {
         $key = $null
         $source = '그룹 정책'
         try {
-            $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SOFTWARE\Policies\SNMP\Parameters\PermittedManagers'''
-            $key = Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\PermittedManagers' -ErrorAction Stop
+            $key = Invoke-CiipCommand { Get-Item -LiteralPath 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\PermittedManagers' -ErrorAction Stop }
         } catch [System.Management.Automation.ItemNotFoundException] {
             $source = '로컬'
             try {
-                $commandExecuted += '; Get-Item -LiteralPath ''HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\PermittedManagers'''
-                $key = Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\PermittedManagers' -ErrorAction Stop
+                $key = Invoke-CiipCommand { Get-Item -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\PermittedManagers' -ErrorAction Stop }
             } catch [System.Management.Automation.ItemNotFoundException] {
                 # No policy or local manager list is configured.
             }
         }
         $names = @()
-        if ($null -ne $key) { $names = @($key.GetValueNames()) }
+        if ($null -ne $key) {
+            $pendingQuery = '$key.GetValueNames()'
+            $names = @($key.GetValueNames())
+            Add-CiipCommandResult -Display $pendingQuery -Value $names
+            $pendingQuery = $null
+        }
         $valid = 0
         foreach ($name in $names) {
+            $arg = ConvertTo-CiipArgument $name
+            $pendingQuery = "`$key.GetValue($arg)"
             $value = $key.GetValue($name)
-            if (!$name -or $value -isnot [string] -or $key.GetValueKind($name) -ne 'String') { continue }
+            Add-CiipCommandResult -Display $pendingQuery -Value $value
+            $pendingQuery = $null
+            if (!$name -or $value -isnot [string] -or (Invoke-CiipCommand { $key.GetValueKind($name) } -Display "`$key.GetValueKind($arg)") -ne 'String') { continue }
             $type = [uri]::CheckHostName($value)
             if ($type -eq 'IPv4') {
                 $canonical = [System.Net.IPAddress]::Parse($value).ToString()
@@ -75,7 +84,7 @@ try {
                 $valid++
             }
         }
-        $commandOutput = "SNMP 실행 중, $source 허용 관리자 항목 $($names.Count)개, 확인한 호스트 ${valid}개"
+        $commandOutput = "- SNMP 서비스 상태: 실행 중`n- 설정 출처: $source`n- 허용 관리자 항목: $($names.Count)개`n- 확인한 호스트: $($valid)개"
         if (!$names.Count -and $source -eq '로컬') {
             $finalResult = 'VULNERABLE'
             $status = '취약'
@@ -86,10 +95,11 @@ try {
             $summary = 'SNMP 패킷을 수락할 특정 호스트가 지정되어 있습니다.'
         }
     } else {
-        $commandOutput = "SNMP 서비스 상태: $($agent.Status)"
+        $commandOutput = "- SNMP 서비스 상태: $($agent.Status)"
     }
 } catch {
-    $commandOutput = 'SNMP 서비스 또는 허용 관리자 목록 조회 실패'
+    if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
+    $commandOutput = '- SNMP 서비스 또는 허용 관리자 목록: 확인 불가'
 }
 
 # Define guideline variables

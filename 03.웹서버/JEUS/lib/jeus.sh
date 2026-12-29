@@ -12,7 +12,10 @@ jeus_accounts() (
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     if ! jeus_facts accounts "$descriptor" > "$tmp/accounts" ||
        ! web_snapshot "$approved" "$tmp/approved"; then echo "$result"; return; fi
-    LC_ALL=C awk -F '\t' -v control="$control" -v fallback="$result" '
+    local -a runner=(env LC_ALL=C)
+    if declare -F command_exec >/dev/null; then runner=(command_exec LC_ALL=C); fi
+    local rc=0
+    "${runner[@]}" awk -F '\t' -v control="$control" -v fallback="$result" '
         function classify(setting,   n,a,alg,size,width) {
             if (setting=="WEAK" || setting=="UNKNOWN") return setting
             n=split(setting,a,":"); alg=toupper(a[1])
@@ -38,10 +41,14 @@ jeus_accounts() (
           }
           else { state=classify(accounts[$0]); weak+=(state=="WEAK"); strong+=(state=="STRONG"); unknown+=(state=="UNKNOWN") } }
         END {
-            if (!count || invalid) { print fallback; exit }
+            if (!count || invalid) { print fallback; exit 3 }
             verdict=weak?"VULNERABLE":((unknown || unsure)?"MANUAL":"GOOD")
             if (control=="names") print verdict,count,weak+0; else print verdict,strong+0,weak+0,unknown+0
-        }' "$tmp/accounts" "$tmp/approved"
+        }' "$tmp/accounts" "$tmp/approved" || rc=$?
+    # Invalid input already produced the original manual-review result.
+    if (( rc == 3 )); then return 0; fi
+    if (( rc != 0 )); then return "$rc"; fi
+    if declare -F command_read >/dev/null; then command_read "$tmp/approved"; fi
 )
 
 jeus_index() {
@@ -56,12 +63,15 @@ jeus_index() {
 }
 
 jeus_mappings() (
+    local -a runner=()
+    if declare -F command_exec >/dev/null; then runner=(command_exec); fi
     local policy="$1" file checked=0 total=0 excess=0 partial=0 metrics count unmatched verdict=MANUAL tmp
     shift
     tmp=$(mktemp -d) || return 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     if ! web_snapshot "$policy" "$tmp/policy" ||
-       ! awk -F '\t' '{sub(/\r$/,"")} NF!=2 || $1=="" || seen[$0]++ {exit 1}' "$tmp/policy"; then echo "MANUAL 0 0 0 1"; return; fi
+       ! ${runner[@]+"${runner[@]}"} awk -F '\t' '{sub(/\r$/,"")} NF!=2 || $1=="" || seen[$0]++ {exit 1}' "$tmp/policy"; then echo "MANUAL 0 0 0 1"; return; fi
+    if declare -F command_read >/dev/null; then command_read "$tmp/policy"; fi
     for file in "$@"; do
         if jeus_facts mappings "$file" > "$tmp/records"; then
             metrics=$(awk 'FILENAME==ARGV[1] {sub(/\r$/,""); allow[$0]=1; next}
@@ -88,6 +98,8 @@ jeus_proxy() {
 
 jeus_aliases() (
     shift
+    local -a runner=()
+    if declare -F command_exec >/dev/null; then runner=(command_exec); fi
     local file value checked=0 enabled=0 partial=0 roots=0 links=0 unavailable=0 verdict=MANUAL tmp
     tmp=$(mktemp) || exit 1
     trap "$(printf 'rm -f -- %q' "$tmp")" EXIT
@@ -97,7 +109,7 @@ jeus_aliases() (
             file="$2"; shift 2
             if [[ -L "$file" ]]; then links=$((links+1)); unavailable=$((unavailable+1))
             elif [[ "$file" != /* || ! -d "$file" || "$file" == / ]] ||
-                 ! { ! type command_ran >/dev/null 2>&1 || command_ran "find $file -type l -print0"; find "$file" -type l -print0 > "$tmp" 2>/dev/null; }; then unavailable=$((unavailable+1))
+                 ! ${runner[@]+"${runner[@]}"} find "$file" -type l -print0 > "$tmp" 2>/dev/null; then unavailable=$((unavailable+1))
             else
                 roots=$((roots+1))
                 while IFS= read -r -d '' value; do links=$((links+1)); done < "$tmp"
@@ -117,8 +129,9 @@ jeus_aliases() (
 # Fallback without a parser: a readable regular file holding a data source outside XML comments.
 jeus_holds_data_source() {
     [[ -f "$1" && ! -L "$1" && -r "$1" ]] || return 1
-    ! type command_ran >/dev/null 2>&1 || command_ran "awk (data-source 선언 확인) $1"
-    LC_ALL=C awk '
+    local -a runner=()
+    if declare -F command_exec >/dev/null; then runner=(command_exec LC_ALL=C); else runner=(env LC_ALL=C); fi
+    "${runner[@]}" awk '
         {
             line=$0
             while (line != "") {
@@ -134,18 +147,23 @@ jeus_holds_data_source() {
 }
 
 jeus_datasources() (
+    local -a runner=()
+    if declare -F command_exec >/dev/null; then runner=(command_exec); fi
     local policy="$1" file expected=domain perms exposed=0 checked=0 excess=0 incomplete=0
     local tmp metrics missing unapproved count approved=1 verdict=MANUAL sources=0 root
     shift
     tmp=$(mktemp -d) || return 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     : > "$tmp/domain"
-    if ! web_snapshot "$policy" "$tmp/policy" || ! awk '{sub(/\r$/,"")} !NF || /^[[:space:]]|[[:space:]]$/ {exit 1}' "$tmp/policy"; then
+    if ! web_snapshot "$policy" "$tmp/policy" || ! ${runner[@]+"${runner[@]}"} awk '{sub(/\r$/,"")} !NF || /^[[:space:]]|[[:space:]]$/ {exit 1}' "$tmp/policy"; then
         approved=0; incomplete=1; : > "$tmp/policy"
+    elif declare -F command_read >/dev/null &&
+         command_exec awk '/[=@?#]|:\/\// {exit 1}' "$tmp/policy"; then
+        command_read "$tmp/policy"
     fi
     for file in "$@"; do
-        ! type command_ran >/dev/null 2>&1 || command_ran "stat -c %a -- $file"
-        perms=$(stat -c %a -- "$file" 2>/dev/null || stat -f %Lp "$file" 2>/dev/null) || perms=""
+        perms=$(${runner[@]+"${runner[@]}"} stat -c %a -- "$file" 2>/dev/null ||
+                ${runner[@]+"${runner[@]}"} stat -f %Lp "$file" 2>/dev/null) || perms=""
         root=$(jeus_facts root "$file") || root=""
         if [[ "$root" != "$expected" ]]; then
             # A missing or failing parser must not hide an exposed domain configuration.
@@ -202,7 +220,6 @@ web_main_config_missing() {
         esac
         # security may sit under config or beside it.
         for other in "$dir/domain.xml" "$dir/config/domain.xml"; do
-            ! type command_ran >/dev/null 2>&1 || command_ran "test -e $other"
             [[ -e "$other" ]] || continue
             found=0
             for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
@@ -216,7 +233,6 @@ web_main_config_missing() {
         [[ "$dir" != */config ]] || dir="${dir%/config}"
         for other in "$accounts/accounts.xml" "$accounts"/*/accounts.xml \
                      "$dir/security/accounts.xml" "$dir/security"/*/accounts.xml; do
-            ! type command_ran >/dev/null 2>&1 || command_ran "test -e $other"
             [[ -e "$other" ]] || continue
             found=0
             for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
@@ -231,7 +247,6 @@ web_log_other_targets() {
     for directory in "$@"; do
         directory="${directory%/}"
         [[ "$directory" == */servers/*/logs ]] || continue
-        ! type command_ran >/dev/null 2>&1 || command_ran "ls ${directory%/*/logs}/*/logs"
         for other in "${directory%/*/logs}"/*/logs; do
             [[ -d "$other" ]] || continue
             known=0

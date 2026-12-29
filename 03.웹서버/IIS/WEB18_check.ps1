@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -26,10 +27,11 @@ $ITEM_NAME = "웹 서비스 WebDAV 비활성화"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
+$commandExecuted = ''
+$facts = [Collections.Generic.List[string]]::new()
 try {
     # IIS WebDAV 설치 및 활성화 확인
-    $commandExecuted = 'Get-WindowsFeature -Name Web-DAV-Publishing'
-    $role = Get-WindowsFeature -Name Web-DAV-Publishing -ErrorAction Stop
+    $role = Invoke-CiipCommand { Get-WindowsFeature -Name Web-DAV-Publishing -ErrorAction Stop } -Fields Name,InstallState
     if ($role.InstallState -notin @('Installed', 'Available', 'Removed')) {
         throw 'WebDAV 역할 서비스의 설치 상태를 확인할 수 없습니다.'
     }
@@ -38,10 +40,11 @@ try {
 
     # WebDAV 모듈 설치 확인
     $webdavInstalled = $role.InstallState -eq 'Installed'
+    $facts.Add("- WebDAV 설치 상태: $($role.InstallState)")
 
     if ($webdavInstalled) {
-        $commandExecuted += '; Get-Website'
-        $sites = @(Get-Website -ErrorAction Stop)
+        $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name)
+        $facts.Add("- 조회한 IIS 사이트: $($sites.Count)개")
         if ($sites.Count -eq 0) { throw '조회된 IIS 웹 사이트가 없습니다.' }
         $unknownSites = 0
         foreach ($site in $sites) {
@@ -49,10 +52,12 @@ try {
 
             # WebDAV 설정 확인
             try {
-                $commandExecuted += "; Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location '$siteName' -Filter 'system.webServer/webdav/authoring' -Name enabled"
-                $setting = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $siteName -Filter 'system.webServer/webdav/authoring' -Name enabled -ErrorAction Stop
+                $setting = Invoke-CiipCommand { Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $siteName -Filter 'system.webServer/webdav/authoring' -Name enabled -ErrorAction Stop } `
+                    -Display "Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $(ConvertTo-CiipArgument $siteName) -Filter 'system.webServer/webdav/authoring' -Name enabled -ErrorAction Stop" -Fields Value
                 $enabled = [bool]::Parse([string]$setting.Value)
+                $facts.Add("- [$siteName] WebDAV enabled: $enabled")
             } catch {
+                $facts.Add("- [$siteName] WebDAV enabled: 확인 불가")
                 $unknownSites++
                 continue
             }
@@ -68,27 +73,25 @@ try {
         $finalResult = "VULNERABLE"
         $summary = "WebDAV가 활성화되어 있습니다: " + ($siteInfo -join ", ")
         $status = "취약"
-        $commandOutput = $siteInfo -join "`n"
     } elseif ($webdavInstalled -and $unknownSites -gt 0) {
         throw "WebDAV 설정을 확인하지 못한 사이트 수: $unknownSites"
     } elseif ($webdavInstalled) {
         $finalResult = "GOOD"
         $summary = "WebDAV가 설치되어 있지만 비활성화되어 있습니다. (보안 권고사항 준수)"
         $status = "양호"
-        $commandOutput = "WebDAV: Installed but Disabled"
     } else {
         $finalResult = "GOOD"
         $summary = "WebDAV가 설치되어 있지 않습니다. (보안 권고사항 준수)"
         $status = "양호"
-        $commandOutput = "WebDAV: Not Installed"
     }
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $facts.Add("- WebDAV 설정: 확인 불가 ($($_.Exception.GetType().Name))")
 }
+$commandOutput = $facts -join "`n"
 
 # 2. lib를 통한 결과 저장
 $purpose = 'WebDAV 서비스를 비활성화하여,WebDAV에서 발견되는 다수의 인증 우회 취약점을 제거하고자함'

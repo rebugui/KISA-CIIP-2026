@@ -22,12 +22,11 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 
 append_unix_patch_evidence() {
-    local query="$*" output
-    command_executed+="; $query"
-    command_result+=$'\n'"[$query]"$'\n'
-    if output=$(command_ran "$*"; LC_ALL=C "$@" 2>/dev/null); then
+    local output
+    command_result+=$'\n'"- 패치 목록: "
+    if output=$(command_exec LC_ALL=C "$@" 2>/dev/null); then
         if [[ -n "$output" ]]; then
-            command_result+="$(printf '%s\n' "$output" | sed -n '1,20p')"
+            command_result+="출력 $(printf '%s\n' "$output" | awk 'END {print NR}')줄"
         else
             command_result+="출력 없음"
         fi
@@ -59,8 +58,7 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="정기 패치 정책과 적용 이력을 확인하고 설치 수준을 벤더 권고와 대조하세요."
-    local command_executed="uname -r"
-    local command_result="커널: $(uname -r 2>/dev/null || printf '조회 불가')"
+    local command_result="- 커널: $(command_exec uname -r 2>/dev/null || printf '조회 불가')"
     append_unix_patch_evidence swlist -l patch
 
     save_dual_result \
@@ -70,7 +68,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

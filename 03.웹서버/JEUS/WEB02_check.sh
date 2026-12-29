@@ -31,20 +31,23 @@ admins="${2:-${CIIP_JEUS_ADMIN_ACCOUNTS:-}}"
 result="MANUAL"
 status="수동진단"
 summary="운영 보안 도메인과 전체 관리자 계정의 유효 저장 알고리즘을 확인하세요."
-evidence=""
+evidence="- 비밀번호 저장 방식: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(jeus_accounts passwords "$descriptor" "$admins" 2>/dev/null)"; then
     read -r result strong weak unknown <<< "$scan"
-    evidence="SHA-256 이상 저장 표시 ${strong}개, 취약한 저장 표시 ${weak}개, 확인 필요 ${unknown}개"
+    printf -v evidence -- '- SHA-256 이상 저장 표시: %s개\n- 취약한 저장 표시: %s개\n- 확인 필요: %s개' \
+        "$strong" "$weak" "$unknown"
     case "$result" in
         GOOD) status="양호"; summary="확인한 관리자 계정의 저장 형식이 SHA-256 이상입니다." ;;
         VULNERABLE) status="취약"; summary="관리자 비밀번호에 평문 또는 가이드 기준에 미달하는 저장 방식이 확인됐습니다." ;;
     esac
 fi
 if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
-    evidence+=" 읽을 수 있는 입력 파일 $(web_readable_input_count "$descriptor" "$admins")개."
+    evidence+=$'\n- xsltproc: 명령 없음\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$descriptor" "$admins")개"
+    command_none "xsltproc 명령 없음"
     summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

@@ -16,8 +16,7 @@ dbms_other_processes() {
         printf '다른 계정의 프로세스를 볼 수 없어 다른 %s의 존재 여부를 확인하지 못했습니다.' "$label"
         return 0
     fi
-    ! type command_ran >/dev/null 2>&1 || command_ran "ps -e -o pid= -o ppid= -o comm="
-    list=$(LC_ALL=C UNIX95=1 ps -e -o pid= -o ppid= -o comm= 2>/dev/null) || return 1
+    list=$(command_exec LC_ALL=C UNIX95=1 ps -e -o pid= -o ppid= -o comm= 2>/dev/null) || return 1
     count=$(LC_ALL=C awk -v pattern="$pattern" '
         { name=$3; sub(/.*\//, "", name); if (name ~ pattern) parent[$1]=$2 }
         END { for (pid in parent) if (!(parent[pid] in parent)) found++; print found+0 }
@@ -103,7 +102,7 @@ catalog_save_result() {
                 fi
             fi
             rm -rf -- "$scratch"
-            if (( updated || status )); then exit "$status"; fi
+            if (( updated || status )); then command_log_clear; exit "$status"; fi
         fi
     fi
     if [[ ( "$4" == GOOD || ( "$4" == N/A && ( "$1" == D-13 || "${DBMS_PRODUCT:-}:$1" == ORACLE:D-12 ) ) ) ]] && declare -F dbms_unchecked_targets >/dev/null; then
@@ -113,14 +112,15 @@ catalog_save_result() {
         fi
     fi
     if [[ "$4" != MANUAL || -n "${gap:-}" ]]; then
-        set -- "${@:1:5}" "${6}${6:+$'\n'}접속 대상: $DBMS_TARGET" "${@:7}"
+        set -- "${@:1:5}" "${6}${6:+$'\n'}- 접속 대상: $DBMS_TARGET" "${@:7}"
     fi
     if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
-        set -- "${@:1:6}" "$(command_report 'DB 조회 명령을 실행하지 않음')" "${@:8}"
+        dbms_finish_log
+        set -- "${@:1:6}" "" "${@:8}"
     fi
     if [[ -n "${CIIP_CATALOG_APPROVAL_FIELDS:-}" ]]; then
         local -a record=("$@")
-        record[5]+="${record[5]:+$'\n'}승인 문서 대조 대상: $DBMS_TARGET / 자료: $CIIP_CATALOG_APPROVAL_FIELDS"
+        record[5]+="${record[5]:+$'\n'}- 승인 문서 대조 대상: $DBMS_TARGET / 자료: $CIIP_CATALOG_APPROVAL_FIELDS"
         save_dual_result "${record[@]}" "$statement" "$interrupted"
     else
         save_dual_result "$@" "$statement" "$interrupted"

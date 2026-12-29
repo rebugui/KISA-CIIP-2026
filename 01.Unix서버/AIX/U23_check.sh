@@ -28,12 +28,11 @@ audit_unix_special_permissions() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="로컬 일반 파일의 특수 권한을 모두 확인할 수 없습니다."
-    command_executed="find / $* -prune으로 원격 경로를 제외한 SUID·SGID·sticky 파일 집계"
-    command_result=""
+    command_result="- 특수 권한: 확인 불가 (로컬 파일 검색 또는 집계 실패)"
 
     [[ -x "$BASH" ]] || return 0
     # A failed per-entry -exec predicate needs its own evidence marker.
-    counts="$(command_ran "find / $* -prune -o -type f (-perm -4000 -o -perm -2000 -o -perm -1000) 전체 검색"; find / "$@" -prune -o -type f \
+    counts="$(command_exec find / "$@" -prune -o -type f \
         \( -perm -4000 -o -perm -2000 -o -perm -1000 \) \
         \( -exec "$BASH" -c '
             for entry do
@@ -57,7 +56,9 @@ audit_unix_special_permissions() {
     if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local suid="${BASH_REMATCH[1]}" sgid="${BASH_REMATCH[2]}"
         local sticky="${BASH_REMATCH[3]}" unknown="${BASH_REMATCH[4]}"
-        command_result="일반 파일 SUID ${suid}건, SGID ${sgid}건, sticky ${sticky}건, 확인 필요 ${unknown}건, 검색 완료 ${complete}"
+        local scan="완료"
+        [[ "$complete" == true ]] || scan="미완료 (발견한 항목만 집계)"
+        printf -v command_result -- '- 일반 파일 SUID: %s건\n- SGID: %s건\n- sticky: %s건\n- 확인 필요: %s건\n- 검색 상태: %s' "$suid" "$sgid" "$sticky" "$unknown" "$scan"
         if [[ "$complete" == true ]] && (( unknown == 0 )); then
             if (( suid + sgid + sticky == 0 )); then
                 diagnosis_result="GOOD"
@@ -90,12 +91,12 @@ GUIDELINE_REMEDIATION="불필요한 SUID,SGID 권한 또는 해당 파일 제거
 # 진단 수행
 
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     # 네트워크 마운트 지점은 내려가지 않는다(NFS 외 유형 포함).
     local prune=('(' -fstype nfs) mount_path mount_type search=true
     if unix_read_mounts AIX && (( ${#UNIX_NETWORK_MOUNTS[@]} )); then
         # find 가 -path 를 지원하지 않으면 전체 검색이 실패하므로 먼저 확인한다.
-        if find /dev/null -path /dev/null -prune >/dev/null 2>&1; then
+        if command_exec find /dev/null -path /dev/null -prune >/dev/null 2>&1; then
             for mount_path in "${UNIX_NETWORK_MOUNTS[@]}"; do
                 prune+=(-o -path "$mount_path")
             done
@@ -112,8 +113,7 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="NFS 외 네트워크 마운트를 검색에서 제외할 수 없어 검색하지 않았습니다."
-        command_executed="mount"
-        command_result="검색 미실행"
+        command_result="- 검색 상태: 미실행"
     fi
     unix_network_mount_gate AIX
 
@@ -124,7 +124,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

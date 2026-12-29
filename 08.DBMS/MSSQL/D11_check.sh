@@ -56,13 +56,13 @@ diagnose() {
        [[ "$state" =~ ^CIIP:D11:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
         local total=$((10#${BASH_REMATCH[1]})) broad=$((10#${BASH_REMATCH[2]}))
         if (( broad <= total )); then
-            evidence="master sys 개체에 기록된 SELECT·EXECUTE 직접 부여 ${total}건, public·guest 대상 ${broad}건"
+            evidence="- master sys 개체의 SELECT·EXECUTE 직접 부여: ${total}건"$'\n'"- public·guest 대상: ${broad}건"
             summary="제품 기본 권한과 별도 부여 권한을 구분하고, 각 데이터베이스의 역할 상속과 시스템 테이블에 대한 실효 접근을 DBA 승인 범위와 대조하세요."
         fi
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "read-only SQL Server master system object grants" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

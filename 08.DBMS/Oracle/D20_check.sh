@@ -86,6 +86,9 @@ diagnose() (
             return
         fi
     fi
+    if [[ ! -f "$approval" || ! -r "$approval" ]]; then
+        command_none "객체 소유자 승인 목록을 읽을 수 없음"
+    fi
     diagnose_dbms_account_inventory "" "$approval" ""
 )
 

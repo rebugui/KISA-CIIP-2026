@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -44,7 +45,7 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진과 프로세스 계정 권한을 확인하세요."
 $command_result = ""
-$commandExecuted = "read-only SQL Server service and process owner SID inventory"
+$commandExecuted = ''
 
 $literalAddress = $null
 $isLiteralAddress = [Net.IPAddress]::TryParse($env:DB_HOST, [ref]$literalAddress)
@@ -52,29 +53,35 @@ if (!(Test-CiipMssqlLocalEvidenceTarget) -and !$isLiteralAddress) {
     $diagnosis_result = 'MANUAL'
     $status = '수동진단'
     $inspection_summary = '대상 SQL Server의 Windows 호스트에서 이 항목을 실행하세요.'
-    $command_result = '원격 대상의 Windows 호스트 증적이 필요합니다.'
-    $commandExecuted = 'Windows 호스트 점검'
+    $command_result = '- Windows 호스트: 원격 대상'
+    $commandExecuted = '실행 없음: 원격 대상의 Windows 호스트에서 확인 필요'
 } else {
     try {
-        Add-CiipMssqlCommand 'Get-CimInstance -ClassName Win32_Service (실행 중인 MSSQL 서비스)'
-        $services = @(Get-CimInstance -ClassName Win32_Service -ErrorAction Stop | Where-Object {
+        $services = @(Invoke-CiipCommand { Get-CimInstance -ClassName Win32_Service -ErrorAction Stop } -Fields Name,State,ProcessId | Where-Object {
             $_.State -eq 'Running' -and ($_.Name -eq 'MSSQLSERVER' -or $_.Name -like 'MSSQL$*')
         })
         if ($env:DB_HOST -or $env:DB_PORT) {
             $inspection_summary = '지정한 주소와 포트에서 수신하는 SQL Server 서비스의 PID와 실행 계정을 확인하세요.'
-            $commandExecuted = 'Get-NetTCPConnection Listen, Win32_Service, Win32_Process.GetOwnerSid'
             $target = Get-CiipMssqlTarget
-            if (!$isLiteralAddress) { Add-CiipMssqlCommand "[Net.Dns]::GetHostAddresses($($target.Name))" }
-            $addresses = if ($isLiteralAddress) { @($literalAddress) } else { @([Net.Dns]::GetHostAddresses($target.Name)) }
+            $addresses = if ($isLiteralAddress) { @($literalAddress) } else {
+                $query = '[Net.Dns]::GetHostAddresses(' + (ConvertTo-CiipArgument $target.Name) + ')'
+                try {
+                    $resolved = [Net.Dns]::GetHostAddresses($target.Name)
+                    Add-CiipCommandResult -Display $query -Value @($resolved | ForEach-Object { $_.ToString() })
+                    @($resolved)
+                } catch {
+                    Add-CiipCommandResult -Display $query -Errors $_
+                    throw
+                }
+            }
             if (!$addresses.Count) { throw '대상 IP 미확인' }
-            Add-CiipMssqlCommand "Get-NetTCPConnection -State Listen -LocalPort $($target.Port)"
-            $bindings = @(Get-NetTCPConnection -State Listen -LocalPort ([int]$target.Port) -ErrorAction Stop)
+            $query = "Get-NetTCPConnection -State Listen -LocalPort $([int]$target.Port) -ErrorAction Stop"
+            $bindings = @(Invoke-CiipCommand { Get-NetTCPConnection -State Listen -LocalPort ([int]$target.Port) -ErrorAction Stop } -Display $query -Fields LocalAddress,LocalPort,OwningProcess)
             $owners = @(
                 foreach ($candidateAddress in $addresses) {
                     $address = if ($candidateAddress.IsIPv4MappedToIPv6) { $candidateAddress.MapToIPv4() } else { $candidateAddress }
-                    if (![Net.IPAddress]::IsLoopback($address)) { Add-CiipMssqlCommand "Get-NetIPAddress -IPAddress $address" }
                     if (![Net.IPAddress]::IsLoopback($address) -and
-                        !(Get-NetIPAddress -IPAddress $address.ToString() -ErrorAction Stop)) { throw '로컬 주소 미확인' }
+                        !(Invoke-CiipCommand { Get-NetIPAddress -IPAddress $address.ToString() -ErrorAction Stop } -Display "Get-NetIPAddress -IPAddress '$address' -ErrorAction Stop" -Fields IPAddress)) { throw '로컬 주소 미확인' }
                     $ipv4 = $address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork
                     $wildcard = if ($ipv4) { [Net.IPAddress]::Any } else { [Net.IPAddress]::IPv6Any }
                     $matched = $false
@@ -104,12 +111,11 @@ if (!(Test-CiipMssqlLocalEvidenceTarget) -and !$isLiteralAddress) {
                 try {
                     $processId = [uint32]$service.ProcessId
                     if ($processId -eq 0) { continue }
-                    Add-CiipMssqlCommand "Get-CimInstance -ClassName Win32_Process -Filter 'ProcessId = $processId'"
-                    $processes = @(Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $processId" -ErrorAction Stop)
+                    $query = "Get-CimInstance -ClassName Win32_Process -Filter 'ProcessId = $processId' -ErrorAction Stop"
+                    $processes = @(Invoke-CiipCommand { Get-CimInstance -ClassName Win32_Process -Filter "ProcessId = $processId" -ErrorAction Stop } -Display $query -Fields Name,ProcessId)
                     if ($processes.Count -ne 1 -or $processes[0].Name -ine 'sqlservr.exe' -or
                         $processes[0].ProcessId -ne $processId) { continue }
-                    Add-CiipMssqlCommand "Invoke-CimMethod Win32_Process(ProcessId = $processId) -MethodName GetOwnerSid"
-                    $owner = Invoke-CimMethod -InputObject $processes[0] -MethodName GetOwnerSid -ErrorAction Stop
+                    $owner = Invoke-CiipCommand { Invoke-CimMethod -InputObject $processes[0] -MethodName GetOwnerSid -ErrorAction Stop } -Fields ReturnValue,Sid
                     if ("$($owner.ReturnValue)" -cne '0' -or $owner.Sid -cnotmatch '\AS-[0-9]+(?:-[0-9]+)+\z') { continue }
                     $checked++
                     if ($owner.Sid -ceq 'S-1-5-18') { $system++ }
@@ -119,7 +125,7 @@ if (!(Test-CiipMssqlLocalEvidenceTarget) -and !$isLiteralAddress) {
                 }
             }
             $unknown = $services.Count - $checked
-            $command_result = "실행 엔진 $($services.Count)개, 프로세스 계정 확인 ${checked}개, LocalSystem ${system}개, 추가 확인 ${unknown}개"
+            $command_result = "- 실행 엔진: $($services.Count)개`n- 프로세스 계정 확인: ${checked}개`n- LocalSystem: ${system}개`n- 추가 확인: ${unknown}개"
             if ($system -gt 0) {
                 $diagnosis_result = "VULNERABLE"
                 $status = "취약"

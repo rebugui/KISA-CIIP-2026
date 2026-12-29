@@ -24,8 +24,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 read_unix_ftp_root_count() {
     local file="$1" format="$2"
-    command_ran "awk (root 행) $file"
-    [[ -f "$file" ]] && LC_ALL=C awk -v format="$format" '
+    [[ -f "$file" ]] && command_exec LC_ALL=C awk -v format="$format" '
         format == "ftpusers" {
             sub(/#.*/, "")
             sub(/^[[:space:]]+/, "")
@@ -43,7 +42,7 @@ record_unix_ftp_pam_evidence() {
         observed=$((observed + 1))
         pam_conf=0
         [[ "$file" != "$etc/pam.conf" ]] || pam_conf=1
-        if [[ -f "$file" ]] && rules=$(command_ran "awk $file"; LC_ALL=C awk -v service="$service" -v pam_conf="$pam_conf" '
+        if [[ -f "$file" ]] && rules=$(command_exec LC_ALL=C awk -v service="$service" -v pam_conf="$pam_conf" '
             { sub(/#.*/, "") }
             pam_conf && $1 != service { next }
             {
@@ -74,9 +73,10 @@ record_unix_ftp_pam_evidence() {
         fi
     done
     if (( observed > 0 )); then
-        command_result+="vsftpd PAM 필수 root 차단 목록 ${matched}건, 목록 조회 불가 ${unresolved}건"$'\n'
+        command_result+="- vsftpd PAM 필수 root 차단 목록: ${matched}건"$'\n'
+        command_result+="- 목록 조회 불가: ${unresolved}건"$'\n'
     else
-        command_result+="vsftpd의 기본 경로에서 PAM 정책 조회 불가"$'\n'
+        command_result+="- vsftpd PAM 정책: 기본 경로에 파일 없음"$'\n'
     fi
 }
 
@@ -86,28 +86,27 @@ audit_unix_ftp_root() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 중인 FTP 서비스가 사용하는 인증 정책에서 root의 접속 차단을 확인하세요."
-    command_executed="ftpusers, vsftpd 사용자 목록·PAM, ProFTPD RootLogin 설정 읽기 전용 조회"
+    command_none "기본 경로에 읽을 수 있는 FTP 설정 파일 없음"
     command_result=""
 
-    command_ran "파일 존재 확인: $etc 아래 ftpusers·vsftpd·proftpd 설정"
     for file in "$etc/ftpusers" "$etc/ftpd/ftpusers" "$etc/inet/ftpusers"                 "$etc/ftpdusers" "$etc/vsftpd.ftpusers" "$etc/vsftpd/ftpusers"                 "$etc/pure-ftpd/ftpusers" "$etc/proftpd/ftpusers"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if count=$(read_unix_ftp_root_count "$file" ftpusers); then
-            command_result+="FTP 차단 파일의 root 항목 ${count}건"$'\n'
+            command_result+="- FTP 차단 파일의 root 항목: ${count}건 ($file)"$'\n'
         else
-            command_result+="FTP 차단 파일 조회 불가"$'\n'
+            command_result+="- FTP 차단 파일 ($file): 조회 불가"$'\n'
         fi
     done
 
     for file in "$etc/vsftpd.conf" "$etc/vsftpd/vsftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ ! -f "$file" ]] || ! info=$(read_unix_vsftpd_userlist "$file" "$etc/vsftpd.user_list"); then
-            command_result+="vsftpd 설정 조회 불가"$'\n'
+            command_result+="- vsftpd 설정: 조회 불가"$'\n'
             continue
         fi
         IFS=' ' read -r enabled mode path <<< "$info"
         if [[ "$enabled" == disabled ]]; then
-            command_result+="vsftpd 사용자 목록 비활성"$'\n'
+            command_result+="- vsftpd 사용자 목록: 비활성"$'\n'
         elif [[ "$enabled" == enabled && "$path" == /* ]] && count=$(read_unix_ftp_root_count "$path" exact); then
             if [[ "$mode" == allow ]]; then
                 label="허용 목록"
@@ -118,11 +117,12 @@ audit_unix_ftp_root() {
                 outcome="미차단"
                 if (( count > 0 )); then outcome="차단"; fi
             fi
-            command_result+="vsftpd ${label} root 항목 ${count}건, 목록 기준 ${outcome}"$'\n'
+            command_result+="- vsftpd ${label} root 항목: ${count}건"$'\n'
+            command_result+="- 목록 기준: ${outcome}"$'\n'
         else
-            command_result+="vsftpd 사용자 목록 또는 모드 확인 필요"$'\n'
+            command_result+="- vsftpd 사용자 목록 또는 모드: 확인 필요"$'\n'
         fi
-        if service=$(command_ran "awk $file"; LC_ALL=C awk '
+        if service=$(command_exec LC_ALL=C awk '
             /^[[:space:]]*pam_service_name[[:space:]]*=/ {
                 sub(/^[^=]*=[[:space:]]*/, "")
                 sub(/[[:space:]]+$/, "")
@@ -134,13 +134,13 @@ audit_unix_ftp_root() {
         ' "$file" 2>/dev/null); then
             record_unix_ftp_pam_evidence "$etc" "$service"
         else
-            command_result+="vsftpd PAM 서비스 설정 조회 불가"$'\n'
+            command_result+="- vsftpd PAM 서비스 설정: 조회 불가"$'\n'
         fi
     done
 
     for file in "$etc/proftpd.conf" "$etc/proftpd/proftpd.conf"; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] && info=$(command_ran "awk $file"; LC_ALL=C awk '
+        if [[ -f "$file" ]] && info=$(command_exec LC_ALL=C awk '
             tolower($1) == "rootlogin" && tolower($2) == "off" { no_root++ }
             tolower($1) == "rootlogin" && tolower($2) == "on" { yes_root++ }
             tolower($1) == "useftpusers" && tolower($2) == "on" { uses++ }
@@ -148,14 +148,17 @@ audit_unix_ftp_root() {
             END { print no_root+0, yes_root+0, uses+0, ignores+0 }
         ' "$file" 2>/dev/null); then
             read -r no_root yes_root uses ignores <<< "$info"
-            command_result+="ProFTPD RootLogin Off ${no_root}건, On ${yes_root}건, UseFtpUsers On ${uses}건, Off ${ignores}건"$'\n'
+            command_result+="- ProFTPD RootLogin Off: ${no_root}건"$'\n'
+            command_result+="- ProFTPD RootLogin On: ${yes_root}건"$'\n'
+            command_result+="- ProFTPD UseFtpUsers On: ${uses}건"$'\n'
+            command_result+="- ProFTPD UseFtpUsers Off: ${ignores}건"$'\n'
         else
-            command_result+="ProFTPD 설정 조회 불가"$'\n'
+            command_result+="- ProFTPD 설정: 조회 불가"$'\n'
         fi
     done
 
     command_result="${command_result%$'\n'}"
-    command_result="${command_result:-기본 경로에서 FTP root 접근 제한 설정을 확인하지 못했습니다.}"
+    command_result="${command_result:-- FTP root 접근 제한 설정: 기본 경로에 파일 없음}"
 }
 
 
@@ -190,7 +193,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

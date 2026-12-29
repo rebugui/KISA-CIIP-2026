@@ -65,3 +65,219 @@ function Write-CiipReportFile {
         $Lines | Out-File -LiteralPath $Path -Encoding UTF8 -NoClobber -ErrorAction Stop
     }
 }
+
+function ConvertTo-CiipArgument([string]$Argument) {
+    return "'" + $Argument.Replace("'", "''") + "'"
+}
+
+function ConvertTo-CiipLines([string]$Text) {
+    return ($Text -replace '\r?\n', [Environment]::NewLine)
+}
+
+function Start-CiipCommandLog {
+    $script:CiipCommands = [Collections.Generic.List[string]]::new()
+    $script:CiipOutputs = [Collections.Generic.List[string]]::new()
+}
+
+function Protect-CiipText([string]$Text) {
+    # Do not retain a password even if a provider returns the connection string.
+    return ($Text -replace '(?i)(\b(?:password|pwd)\s*=\s*)(?:"(?:[^"]|"")*"|''(?:[^'']|'''')*''|\{(?:[^}]|}})*\}|[^;\r\n]*)', '$1(비밀번호 생략)')
+}
+
+function Format-CiipValue($Value) {
+    if ($null -eq $Value) { return '(값 없음)' }
+    if ($Value -is [securestring] -or $Value -is [pscredential]) { return '(비밀번호 생략)' }
+    if ($Value -is [string]) {
+        if (!$Value.Length) { return '(빈 값)' }
+        return Protect-CiipText $Value
+    }
+    if ($Value -is [datetime] -or $Value -is [datetimeoffset]) {
+        return $Value.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+    }
+    if ($Value -is [ValueType] -or $Value -is [version] -or $Value -is [uri] -or
+        $Value.GetType().FullName -like 'System.Security.Principal.*') { return [string]$Value }
+    return "(개체: $($Value.GetType().Name))"
+}
+
+function Format-CiipProperties($Record, [string[]]$Fields, [hashtable]$Nested, [string]$Prefix = '', [switch]$Explicit) {
+    if ($Fields -and $Record -is [Collections.IDictionary]) {
+        $selected = [ordered]@{}
+        foreach ($field in $Fields) {
+            if ($Record.Contains($field)) { $selected[$field] = $Record[$field] }
+        }
+        $Record = [pscustomobject]$selected
+    }
+    $requested = @()
+    if ($Explicit) { $requested = $Fields }
+    elseif ($Nested) {
+        foreach ($field in $Nested.Keys) {
+            if ($Nested[$field] -is [hashtable]) { $requested += $field; $Explicit = $true }
+        }
+    }
+    foreach ($property in $Record.PSObject.Properties) {
+        $key = $property.Name
+        if ($Fields -and $key -notin $Fields) { continue }
+        if ($key -in 'PSPath','PSParentPath','PSChildName','PSDrive','PSProvider','CimClass','CimInstanceProperties','CimSystemProperties') { continue }
+        $label = $Prefix + $key
+        try {
+            if ($key -in 'Password','DefaultPassword','Pwd','Credential','SecureString') { "${label}: (비밀번호 생략)"; continue }
+            if ($Explicit) { $value = $property.get_Value() } else { $value = $property.Value }
+            if ($key -eq 'SID' -and $null -ne $value -and $value.PSObject.Properties['Value']) { $value = $value.Value }
+            $many = $value -is [Collections.IEnumerable] -and $value -isnot [string]
+            if ($many -and $value.Count -eq 0) { "${label}: (개체 0개)"; continue }
+            $i = 0
+            foreach ($part in @($value)) {
+                $name = if ($many) { "$label[$i]" } else { $label }
+                if ($null -ne $part -and $Nested -and $Nested[$key]) {
+                    $selection = $Nested[$key]
+                    if ($selection -is [hashtable]) {
+                        # Each level consumes one explicit selection. Never follow other references.
+                        Format-CiipProperties $part @($selection.Keys) $selection "$name." -Explicit
+                    } else {
+                        Format-CiipProperties $part $selection $null "$name." -Explicit:$Explicit
+                    }
+                } else {
+                    "${name}: $(Format-CiipValue $part)"
+                }
+                $i++
+            }
+        } catch { "${label}: (조회 오류: $($_.Exception.GetType().Name))" }
+    }
+    foreach ($key in $requested) {
+        if ($null -eq $Record.PSObject.Properties[$key]) { "$Prefix${key}: (값 없음)" }
+    }
+}
+
+# Use caller-side collection and Add-CiipCommandResult for -ErrorVariable,
+# array-valued properties and values that depend on the caller's automatic variables.
+function Invoke-CiipCommand {
+    [CmdletBinding()]
+    param([Parameter(Mandatory,Position=0)][Alias('Query')][scriptblock]$ciipBlock,
+          [Alias('Display')][string]$ciipDisplay, [Alias('Fields')][string[]]$ciipFields,
+          [Alias('Nested')][hashtable]$ciipNested, [Alias('Native')][switch]$ciipNative)
+    if (!$ciipDisplay) { $ciipDisplay = $ciipBlock.ToString().Trim() }
+    $ciipRows = [Collections.Generic.List[object]]::new()
+    $ciipFailure = $null
+    $ciipPrevious = if ($Error.Count) { $Error[0] }
+    try {
+        Invoke-Command -ScriptBlock $ciipBlock | ForEach-Object {
+            $ciipRows.Add($_)
+            $PSCmdlet.WriteObject($_, $false)
+        }
+    } catch {
+        $ciipFailure = $_
+        throw
+    } finally {
+        if (!$ciipFailure -and $Error.Count -and ![object]::ReferenceEquals($ciipPrevious, $Error[0])) {
+            $ciipFailure = $Error[0]
+        }
+        Add-CiipCommandResult -Display $ciipDisplay -Value $ciipRows.ToArray() -Errors $ciipFailure `
+            -Fields $ciipFields -Nested $ciipNested -Native:$ciipNative
+    }
+}
+
+# Never return a second copy of the collected value to the caller's pipeline.
+function Add-CiipCommandResult {
+    param([string]$Display, [AllowNull()]$Value, $Errors, [string[]]$Fields, [hashtable]$Nested, [switch]$Native)
+    if (!(Get-Variable CiipCommands -Scope Script -ErrorAction SilentlyContinue) -or $null -eq $script:CiipCommands) { return }
+    $lines = [Collections.Generic.List[string]]::new()
+    $number = 0
+    try {
+        if (!$Fields) {
+            switch -Regex ($Display) {
+                '^Get-Service\b' { $Fields = 'Name','DisplayName','Status','StartType' }
+                '^Get-Process\b' { $Fields = 'Id','ProcessName','Path' }
+                '^Get-WinEvent\b' { $Fields = 'LogName','LogFilePath','MaximumSizeInBytes','LogMode','IsEnabled' }
+                '^Get-Acl\b' {
+                    $Fields = 'Path','Owner','Access','Sddl'
+                    $Nested = @{ Access = 'IdentityReference','FileSystemRights','RegistryRights','AccessControlType','IsInherited','InheritanceFlags','PropagationFlags' }
+                }
+            }
+        }
+        foreach ($ciipEntry in $Value) {
+            $number++
+            try {
+                if ($ciipEntry -is [System.Management.Automation.ErrorRecord]) {
+                    $lines.Add("(오류: $($ciipEntry.Exception.GetType().Name))")
+                }
+                elseif ($ciipEntry -is [string]) { $lines.Add((Protect-CiipText $ciipEntry)) }
+                elseif ($null -eq $ciipEntry -or $ciipEntry -is [ValueType] -or $ciipEntry -is [securestring] -or $ciipEntry -is [pscredential]) {
+                    $lines.Add((Format-CiipValue $ciipEntry))
+                } else {
+                    if (!$Fields -and $ciipEntry -is [IO.FileSystemInfo]) {
+                        $Fields = 'FullName','Name','Attributes','PSIsContainer','Length','LastWriteTime'
+                    }
+                    if ($number -eq 1 -and $Fields) { $lines.Add("(표시 속성: $($Fields -join ', '))") }
+                    if ($number -gt 1) { $lines.Add('') }
+                    $lines.Add("[$number]")
+                    foreach ($line in (Format-CiipProperties $ciipEntry $Fields $Nested)) { $lines.Add($line) }
+                }
+            } catch { $lines.Add("(조회 오류: $($_.Exception.GetType().Name))") }
+        }
+        foreach ($problem in $Errors) {
+            if ($null -ne $problem) { $lines.Add("(오류: $($problem.Exception.GetType().Name))") }
+        }
+        if ($Native) {
+            if (!$lines.Count) { $lines.Add("(출력 없음, 종료코드 $LASTEXITCODE)") }
+            elseif ($LASTEXITCODE) { $lines.Add("(종료코드 $LASTEXITCODE)") }
+        } elseif (!$lines.Count) { $lines.Add('(출력 없음)') }
+    } catch { $lines.Add("(조회 오류: $($_.Exception.GetType().Name))") }
+    $safe = Protect-CiipText $Display
+    $script:CiipCommands.Add($safe)
+    $script:CiipOutputs.Add('$ ' + $safe + "`n" + ($lines -join "`n"))
+}
+
+function New-CiipTextBlock {
+    param([string]$ItemId, [string]$ItemName, [string]$Summary, [string]$Result,
+          [string]$Facts, [string]$Command, [string]$Target, [string]$ResponseStatus,
+          [string]$Statement, [string]$Purpose, [string]$Threat, [string]$Good,
+          [string]$Bad, [string]$Action)
+    $bar = '=' * 60
+    $bar
+    "[$ItemId]$ItemName"
+    $bar
+    "[$ItemId-START]"
+    ''
+    if ($Result -eq 'ERROR') {
+        "점검 결과를 받지 못했습니다: $Summary"
+    } else {
+        $Summary
+        ''
+        '[현황]'
+        $parts = $Facts -split '(?m)^\[원본 출력\]\r?(?:\n|$)', 2
+        $factsText = $parts[0].Trim([char[]]"`r`n")
+        if ($factsText) { $factsText }
+        if ($Target) { "- 점검 대상: $Target" }
+        if (!$factsText -and !$Target) { '- 확인한 내용 없음' }
+        ''
+        '[실행 명령 및 결과]'
+        if ($parts.Count -eq 2) { $parts[1].TrimEnd([char[]]"`r`n") }
+        elseif ($Command -like '실행 없음: *') { "(실행한 명령 없음: $($Command.Substring(7)))" }
+        elseif (!$Command) { '(실행한 명령 없음: 사유 기록 없음)' }
+        else {
+            $Command
+            '(원본 출력 기록 없음)'
+        }
+        if (!$ResponseStatus -and $Statement) { $ResponseStatus = '답변' }
+        if ($ResponseStatus -and $ResponseStatus -ne '미질문') {
+            ''
+            "응답 상태: $ResponseStatus"
+            "담당자 진술: $Statement"
+        }
+    }
+    ''
+    "[$ItemId-END]"
+    ''
+    "[$ItemId]Result : $Result"
+    ''
+    if ($Result -ne 'ERROR') {
+        '[참고]'
+        "진단 목적: $Purpose"
+        "보안 위협: $Threat"
+        "양호 기준: $Good"
+        "취약 기준: $Bad"
+        "조치 방법: $Action"
+        ''
+    }
+    $bar
+}

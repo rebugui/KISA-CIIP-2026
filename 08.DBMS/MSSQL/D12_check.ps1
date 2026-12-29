@@ -19,6 +19,7 @@ $ErrorActionPreference = 'Stop'
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -44,8 +45,8 @@ $remediation = 'Listener 비밀번호 설정'
 $diagnosis_result = "N/A"
 $status = "N/A"
 $inspection_summary = "이 항목은 Oracle에만 해당되는 점검 항목입니다. MSSQL에서는 해당 사항 없음"
-$command_result = "N/A - Oracle-specific feature not applicable to MSSQL"
-$commandExecuted = "N/A"
+$command_result = "- 점검 제품: Microsoft SQL Server`n- 적용 대상: Oracle Listener 비밀번호"
+$commandExecuted = "실행 없음: Oracle Listener 전용 항목"
 
 Save-CiipMssqlResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

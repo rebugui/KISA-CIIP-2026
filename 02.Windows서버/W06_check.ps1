@@ -35,21 +35,22 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check Administrators group members
-$commandExecuted = "Get-LocalGroupMember -SID S-1-5-32-544"
+Start-CiipCommandLog
+$commandExecuted = ''
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '관리자 권한이 필요한 인원인지 승인 목록과 대조하고, 중첩 그룹의 실제 구성원도 확인하세요.'
 try {
-    $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop)
-    $details = foreach ($member in $members) { "$($member.Name) [$($member.ObjectClass)]" }
-    $commandOutput = (@("관리자 그룹 직접 구성원 $($members.Count)개") + @($details)) -join "`n"
+    $members = @(Invoke-CiipCommand { Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop })
+    $details = foreach ($member in $members) { "- 구성원: $($member.Name) ($($member.ObjectClass))" }
+    $commandOutput = (@("- 관리자 그룹 직접 구성원: $($members.Count)개") + @($details)) -join "`n"
     if ($members.Count -eq 0 -or ($members.Count -eq 1 -and $members[0].ObjectClass -eq 'User' -and $members[0].Name)) {
         $finalResult = 'GOOD'
         $status = '양호'
         $summary = '조회된 관리자 그룹의 사용자 수가 1명 이하입니다.'
     }
 } catch {
-    $commandOutput = "관리자 그룹 구성원 조회 실패: $($_.Exception.GetType().Name)"
+    $commandOutput = '- 관리자 그룹 직접 구성원: 확인 불가 (조회 실패)'
 }
 
 # 2. lib를 통한 결과 저장

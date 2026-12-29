@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-11'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -47,7 +48,7 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "대상 SQL Server 엔진과 master의 시스템 개체 권한 조회 범위를 확인하세요."
 $command_result = ""
-$commandExecuted = "read-only SQL Server master system object grants"
+$commandExecuted = ""
 
 $grantQuery = @"
 IF IS_SRVROLEMEMBER('sysadmin') = 1
@@ -72,7 +73,7 @@ try {
     if ($broad -gt $total) {
         throw "Inconsistent SQL Server system object grant counts."
     }
-    $command_result = "master sys 개체에 기록된 SELECT·EXECUTE 직접 부여 ${total}건, public·guest 대상 ${broad}건"
+    $command_result = "- master sys 개체에 기록된 SELECT·EXECUTE 직접 부여: ${total}건`n- public·guest 대상: ${broad}건"
     $inspection_summary = "제품 기본 권한과 별도 부여를 구분하고 각 데이터베이스의 실효 접근을 DBA 승인 범위와 대조하세요."
 }
 catch {

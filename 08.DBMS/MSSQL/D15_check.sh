@@ -41,7 +41,8 @@ diagnose() {
 
     local diagnosis_result="N/A" status="N/A"
     local inspection_summary="가이드라인 D-15는 Oracle Listener의 로그와 설정 파일에 적용됩니다."
-    local command_result="" command_executed=""
+    command_none "Oracle Listener 전용 항목"
+    local command_result="- 점검 제품: Microsoft SQL Server"$'\n- 적용 대상: Oracle Listener 로그 및 설정 파일' command_executed=""
 
     catalog_save_result \
         "${ITEM_ID}" \

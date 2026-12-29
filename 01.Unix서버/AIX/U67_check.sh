@@ -25,12 +25,12 @@ audit_unix_log_permissions() {
     local path totals files=0 violations=0 links=0 pending=0 traversal_ok=false
     local ls_flags=-ldL owner_flag=-user platform
     local roots=() find_options=(-H)
-    platform=$(uname -s)
+    platform=$(command_exec uname -s)
     case "$platform" in
         AIX) ls_flags=-eldL ;;
         Linux) owner_flag=-uid ;;
         HP-UX)
-            if ! find -H . -prune >/dev/null 2>&1; then
+            if ! command_exec find -H . -prune >/dev/null 2>&1; then
                 find_options=()
             fi
             ;;
@@ -44,16 +44,12 @@ audit_unix_log_permissions() {
         fi
         roots+=("$path")
     done
-    command_executed="find ${find_options[*]} ${roots[*]} (파일 소유자 UID와 0644 허용 비트 확인), ls $ls_flags (확장 권한 표시 확인)"
-    if [[ "$platform" == Linux ]]; then
-        command_executed+=", stat -L (심볼릭 링크가 가리키는 일반 파일의 UID 및 모드 확인)"
-    fi
 
     if [[ -n "${roots[0]:-}" ]]; then
         # Test each forbidden bit individually for native find implementations.
         # Fixed output tokens keep newlines in filenames out of the counts.
-        if totals=$(command_ran "find ${find_options[*]-} ${roots[*]} (일반 파일·링크; 파일별 ls $ls_flags, 위반 권한 검사)"; set -o pipefail
-            find "${find_options[@]}" "${roots[@]}" \( -type f -exec "$BASH" -c '
+        if totals=$(set -o pipefail
+            command_exec find "${find_options[@]}" "${roots[@]}" \( -type f -exec "$BASH" -c '
                 flags=$1
                 shift
                 for entry do
@@ -99,10 +95,10 @@ audit_unix_log_permissions() {
         fi
     fi
 
-    command_result="일반 로그 파일 ${files}개, 소유자 또는 권한 위반 ${violations}개, 별도 확인할 심볼릭 링크 ${links}개"
-    command_result+=$'\n'"별도 확인할 확장 권한 또는 조회 실패 ${pending}개"
+    printf -v command_result -- '- 일반 로그 파일: %s개\n- 소유자 또는 권한 위반: %s개\n- 별도 확인할 심볼릭 링크: %s개\n- 별도 확인할 확장 권한 또는 조회 실패: %s개' \
+        "$files" "$violations" "$links" "$pending"
     if [[ "$traversal_ok" == false ]]; then
-        command_result+=$'\n'"로그 경로 조회 실패 또는 일부 경로 미확인"
+        command_result+=$'\n'"- 로그 경로: 조회 실패 또는 일부 경로 미확인"
     fi
 
     if (( violations > 0 )); then
@@ -140,7 +136,7 @@ GUIDELINE_REMEDIATION="디렉터리 내 로그 파일 소유자 및 권한 변�
 # 진단 수행
 
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_unix_log_permissions "/var/log" "/var/adm/messages" /var/adm/*.log /var/adm/syslog /var/adm/sulog
 
     save_dual_result \
@@ -150,7 +146,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

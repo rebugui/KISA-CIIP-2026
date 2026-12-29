@@ -40,7 +40,7 @@ GUIDELINE_REMEDIATION="필수 에러 코드에 대해 일원화된 에러 페이
 result="MANUAL"
 status="수동진단"
 summary="필수 오류 코드별 실제 응답과 승인된 공용 오류 페이지를 확인하세요."
-evidence=""
+evidence="- 오류 응답: 확인 불가"
 # Sets result/status/summary/evidence from one web_error_pages scan per --app group.
 review_apps() {
     local -a codes=() group=() names=() files=() owners=()
@@ -75,7 +75,11 @@ review_apps() {
         total=$((total+required)); matched=$((matched+checked))
         leaked=$((leaked+bad)); open=$((open+incomplete))
     done
-    evidence="지정한 애플리케이션 ${#names[@]}개: 필수 오류 응답 ${total}건, 승인 내용 일치 ${matched}건, 기본 페이지 또는 정보 노출 ${leaked}건, 추가 확인 ${open}건"
+    evidence="- 지정한 애플리케이션: ${#names[@]}개
+- 필수 오류 응답: ${total}건
+- 승인 내용 일치: ${matched}건
+- 기본 페이지 또는 정보 노출: ${leaked}건
+- 추가 확인: ${open}건"
     if (( leaked )); then
         result=VULNERABLE status="취약" summary="오류 응답에 제품 기본 페이지 또는 내부 정보 노출이 확인됐습니다."
         return 0
@@ -106,7 +110,10 @@ if (( app_mode )); then
 else
     if scan="$(web_error_pages "$@" 2>/dev/null)"; then
         read -r result required checked bad incomplete <<< "$scan"
-        evidence="필수 오류 코드 ${required}개, 승인 내용 일치 ${checked}개, 기본 페이지 또는 정보 노출 ${bad}건, 추가 확인 ${incomplete}건"
+        evidence="- 필수 오류 코드: ${required}개
+- 승인 내용 일치: ${checked}개
+- 기본 페이지 또는 정보 노출: ${bad}건
+- 추가 확인: ${incomplete}건"
         case "$result" in
             GOOD) status="양호"; summary="필수 오류 응답에서 승인된 페이지 내용을 확인했습니다." ;;
             VULNERABLE) status="취약"; summary="오류 응답에 제품 기본 페이지 또는 내부 정보 노출이 확인됐습니다." ;;
@@ -123,7 +130,10 @@ else
         summary="다른 애플리케이션이 배포됐을 수 있습니다. --app으로 애플리케이션별 증적을 지정하세요."
     fi
 fi
+if [[ -n "$CIIP_COMMAND_LOG" && -s "$CIIP_COMMAND_LOG.xml-error" ]]; then
+    evidence+=$'\n'"- XML 사전 검사: 확인 불가 ($(< "$CIIP_COMMAND_LOG.xml-error"))"
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '저장 응답 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

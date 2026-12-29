@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -34,25 +35,26 @@ if (-not (Test-RunallMode)) {
 }
 
 $policyPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa'
-$commandExecuted = "Get-ItemProperty $policyPath (RestrictAnonymous, RestrictAnonymousSAM)"
+$commandExecuted = '실행 없음: 익명 열거 정책 조회 전 중단'
 $evidence = @()
 $disabled = $false
 $unknown = $false
 foreach ($name in 'RestrictAnonymous', 'RestrictAnonymousSAM') {
     try {
-        $value = (Get-ItemProperty -LiteralPath $policyPath -Name $name -ErrorAction Stop).$name
+        $value = (Invoke-CiipCommand { Get-ItemProperty -LiteralPath $policyPath -Name $name -ErrorAction Stop } `
+            -Display "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $policyPath) -Name $(ConvertTo-CiipArgument $name) -ErrorAction Stop").$name
         if ($value -isnot [int] -or $value -notin @(0, 1)) {
             throw 'DWORD 0 또는 1인지 확인 필요'
         }
-        $evidence += "$name=$value"
+        $evidence += "- $($name): $value"
         # 판단기준의 정책은 RestrictAnonymous이며 SAM 값은 참고로만 기록한다.
         if ($value -eq 0 -and $name -eq 'RestrictAnonymous') { $disabled = $true }
     } catch {
         if ($name -eq 'RestrictAnonymous') { $unknown = $true }
-        $evidence += "$name 확인 필요: $_"
+        $evidence += "- $($name): 확인 불가"
     }
 }
-$commandOutput = $evidence -join ', '
+$commandOutput = $evidence -join "`n"
 if ($disabled) {
     $finalResult = 'VULNERABLE'
     $status = '취약'

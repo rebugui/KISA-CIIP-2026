@@ -98,7 +98,7 @@ KISA 취약점 진단 시스템 - 전체 항목 진단 결과
 -----------------------------------------------------------------
 "@
 
-    Write-CiipReportFile -Path $txtFile -Lines $header
+    Write-CiipReportFile -Path $txtFile -Lines (ConvertTo-CiipLines $header)
 
     return $txtFile
 }
@@ -160,47 +160,15 @@ function Append-RunallTextResult {
         $criteriaBad = if ($guideline) { $guideline.judgment_criteria_bad } else { "" }
         $remediation = if ($guideline) { $guideline.remediation } else { "" }
 
-        # TXT 형식으로 append
-        $content = @"
-
-============================================================
-[${itemId}]${itemName}
-============================================================
-[${itemId}-START]
-점검 ID: $($json.inspection_id)
-직전 점검 ID: $($json.previous_inspection_id)
-
-${summary}
-
-[현황]
-1) 진단 확인
-command: ${command}
-command_result:
-${commandResult}
-
-[${itemId}-END]
-
-[${itemId}]Result : ${finalResult}
-
-[참고]
-진단 목적: ${purpose}
-보안 위협: ${threat}
-양호 기준: ${criteriaGood}
-취약 기준: ${criteriaBad}
-조치 방법: ${remediation}
-
-============================================================
-"@
-
-        if ($json.report_target) { $content += "`n점검 대상: $($json.report_target)" }
-        if ($json.PSObject.Properties['operator_statement_status']) {
-            $content += [Environment]::NewLine + "응답 상태: " + $json.operator_statement_status
-        }
+        $lines = New-CiipTextBlock $itemId $itemName $summary $finalResult `
+            $commandResult $command $json.report_target $json.operator_statement_status `
+            $json.operator_statement $purpose $threat $criteriaGood $criteriaBad $remediation
+        $content = [Environment]::NewLine + ($lines -join [Environment]::NewLine)
     }
     catch {
         throw "JSON 파싱 실패: $_"
     }
-    Add-Content -LiteralPath $TxtFile -Value $content -Encoding UTF8 -ErrorAction Stop
+    Add-Content -LiteralPath $TxtFile -Value (ConvertTo-CiipLines $content) -Encoding UTF8 -ErrorAction Stop
 }
 
 function Get-RunallCheckResult {
@@ -354,7 +322,7 @@ function New-RunallAggregatedResults {
 총 항목: ${TotalItems}
 양호: ${goodCount}
 취약: ${vulnCount}
-해당 없음: ${naCount}
+N/A: ${naCount}
 진단 실패: ${errorCount}
 수동: ${manualCount}
 양호율: ${goodRate}%
@@ -386,7 +354,7 @@ $($errorItemsArray -join "`n")
 
 "@
 
-        Add-Content -LiteralPath $Script:TXT_FILE -Value $stats -Encoding UTF8 -ErrorAction Stop
+        Add-Content -LiteralPath $Script:TXT_FILE -Value (ConvertTo-CiipLines $stats) -Encoding UTF8 -ErrorAction Stop
 
         # 텍스트 파일에 푸터 추가
         $footer = @"
@@ -396,7 +364,7 @@ $($errorItemsArray -join "`n")
 =================================================================
 "@
 
-        Add-Content -LiteralPath $Script:TXT_FILE -Value $footer -Encoding UTF8 -ErrorAction Stop
+        Add-Content -LiteralPath $Script:TXT_FILE -Value (ConvertTo-CiipLines $footer) -Encoding UTF8 -ErrorAction Stop
         Write-Host "📄 통합 텍스트 결과 완료: $Script:TXT_FILE"
     }
 

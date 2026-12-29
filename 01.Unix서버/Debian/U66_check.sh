@@ -24,18 +24,17 @@ command_log_start
 audit_linux_logging_evidence() {
     status="수동진단"
     inspection_summary="수집 증거를 조직의 로그 기록 정책과 대조해 대상 이벤트와 저장 위치를 확인하세요."
-    command_executed="서비스·프로세스 상태, 표준 설정과 로그 메타데이터, journalctl 조회"
     command_result=""
     local unit file process count modified journal
     local active=0 processes=0
     diagnosis_result="MANUAL"
 
     for unit in rsyslog syslog-ng sysklogd systemd-journald; do
-        if command -v systemctl >/dev/null 2>&1 && { command_ran "systemctl is-active $unit.service"; systemctl is-active --quiet "$unit.service" 2>/dev/null; }; then
+        if command -v systemctl >/dev/null 2>&1 && command_exec systemctl is-active --quiet "$unit.service" 2>/dev/null; then
             active=$((active + 1))
         fi
     done
-    command_ran "/proc/[0-9]*/comm 읽기"
+    command_processes
     for file in /proc/[0-9]*/comm; do
         if { IFS= read -r process < "$file"; } 2>/dev/null; then
             case "$process" in
@@ -43,37 +42,37 @@ audit_linux_logging_evidence() {
             esac
         fi
     done
-    command_result="활성 로깅 유닛 ${active}개, 표준 로깅 프로세스 ${processes}개"
+    command_result="- 활성 로깅 유닛: ${active}개"$'\n'"- 실행 중인 로깅 프로세스: ${processes}개"
 
     for file in /etc/rsyslog.conf /etc/rsyslog.d/*.conf /etc/syslog-ng/syslog-ng.conf /etc/syslog.conf \
         /etc/systemd/journald.conf /etc/systemd/journald.conf.d/*.conf; do
         [[ -f "$file" ]] || continue
-        if count=$(command_ran "awk $file"; awk '!/^[[:space:]]*([#;]|$)/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
-            command_result+=$'\n'"${file} 주석 제외 설정 줄 ${count}개"
+        if count=$(command_exec awk '!/^[[:space:]]*([#;]|$)/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
+            command_result+=$'\n'"- ${file} 설정: 주석 제외 ${count}줄"
         else
-            command_result+=$'\n'"${file} 조회 불가"
+            command_result+=$'\n'"- ${file}: 확인 불가 (조회 실패)"
         fi
     done
 
     count=0
     for file in /var/log/syslog /var/log/messages /var/log/auth.log /var/log/secure /var/log/kern.log; do
-        if [[ -f "$file" && -s "$file" ]] && modified=$(command_ran "stat -Lc %y -- $file"; stat -Lc '%y' -- "$file" 2>/dev/null); then
+        if [[ -f "$file" && -s "$file" ]] && modified=$(command_exec stat -Lc '%y' -- "$file" 2>/dev/null); then
             count=$((count + 1))
-            command_result+=$'\n'"${file} 기록 존재, 마지막 변경 ${modified}"
+            command_result+=$'\n'"- ${file}: 기록 있음, 마지막 변경 ${modified}"
         fi
     done
-    command_result+=$'\n'"비어 있지 않은 표준 로그 파일 ${count}개"
+    command_result+=$'\n'"- 기록이 있는 표준 로그 파일: ${count}개"
 
     if command -v journalctl >/dev/null 2>&1; then
-        if journal=$(command_ran "timeout 10 journalctl --quiet --no-pager -n 1 -o json"; LC_ALL=C timeout 10 journalctl --quiet --no-pager -n 1 -o json \
+        if journal=$(command_exec LC_ALL=C timeout 10 journalctl --quiet --no-pager -n 1 -o json \
             --output-fields=__REALTIME_TIMESTAMP 2>/dev/null); then
             if [[ "$journal" == *'"__REALTIME_TIMESTAMP"'* ]]; then
-                command_result+=$'\n'"조회 가능한 저널 기록 있음"
+                command_result+=$'\n'"- 저널 기록: 있음"
             else
-                command_result+=$'\n'"조회 범위에 저널 기록 없음"
+                command_result+=$'\n'"- 저널 기록: 조회 범위에 없음"
             fi
         else
-            command_result+=$'\n'"저널 조회 불가"
+            command_result+=$'\n'"- 저널 기록: 확인 불가 (journalctl 조회 실패)"
         fi
     fi
 }
@@ -98,7 +97,7 @@ GUIDELINE_REMEDIATION="로그 기록 정책을 수립하고, 정책에 따라(r)
 # 진단 수행
 
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_linux_logging_evidence
 
     save_dual_result \
@@ -108,7 +107,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

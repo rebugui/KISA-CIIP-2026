@@ -34,6 +34,7 @@ if (-not (Test-RunallMode)) {
 }
 
 . (Join-Path $PSScriptRoot "lib/event-log-acl.ps1")
+Start-CiipCommandLog
 $inspection = Get-CiipEventLogAclEvidence
 $finalResult = $inspection.Result
 $summary = $inspection.Summary

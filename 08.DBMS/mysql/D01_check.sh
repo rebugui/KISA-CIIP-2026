@@ -56,7 +56,8 @@ diagnose() {
         roots=$((10#${BASH_REMATCH[1]}))
         active=$((10#${BASH_REMATCH[2]}))
         risks=$((10#${BASH_REMATCH[3]}))
-        evidence="기본 관리자 ${roots}개, 활성 ${active}개, 기본 비밀번호 인증의 활성 root/익명 계정 중 비밀번호 미설정 ${risks}개"
+        evidence="- 기본 관리자: ${roots}개"$'\n'"- 활성 기본 관리자: ${active}개"
+        evidence+=$'\n'"- 기본 비밀번호 인증의 활성 root/익명 계정 중 비밀번호 미설정: ${risks}개"
         if (( risks )); then
             result="VULNERABLE"
             status="취약"
@@ -69,22 +70,22 @@ diagnose() {
     fi
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         if ! command -v mysql >/dev/null 2>&1; then
-            evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 서버 설정을 조회하지 못했습니다."
+            evidence="- mysql: 명령 없음"$'\n'"- 기본 계정 상태: 확인 불가 (mysql 클라이언트를 PATH에서 찾을 수 없음)"
         else
-            evidence="기본 관리자 계정 수·잠금 상태 판정에 필요한 조회 결과를 확보하지 못했습니다."
+            evidence="- 기본 관리자 계정 수·잠금 상태: 확인 불가 (유효한 조회 결과 없음)"
         fi
     fi
 
     if [[ -n "$review" ]]; then
-        evidence+=$'\n'"담당자 진술 (초기 비밀번호 변경): ${review}. 진술만으로 변경 여부를 확정하지 않습니다."
+        evidence+=$'\n'"- 담당자 진술 (초기 비밀번호 변경): ${review}. 진술만으로 변경 여부를 확정하지 않습니다."
     fi
     if [[ "$result" == MANUAL ]]; then
-        evidence+=$'\n'"후속 확인: 설치 기록과 계정별 비밀번호 변경 작업·승인 기록을 대조하여 초기 비밀번호 변경 여부를 확인하세요. 실제 비밀번호는 보고서에 기록하지 마세요."
+        evidence+=$'\n'"- 후속 확인: 설치 기록과 계정별 비밀번호 변경 작업·승인 기록을 대조하여 초기 비밀번호 변경 여부를 확인하세요. 실제 비밀번호는 보고서에 기록하지 마세요."
         summary="초기 비밀번호 변경 이력은 담당자 진술과 별도의 작업·승인 기록을 대조하여 확인하세요."
     fi
 
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only MySQL default account status counts" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

@@ -29,6 +29,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-21'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport $Database
 
 # Parameters
@@ -68,7 +69,6 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
          WHERE permission.state = 'W' AND grantee.type <> 'R') AS DatabaseGrants;
 "@
 
-$commandExecuted = "read-only SQL Server server and selected database delegation grants"
 $inspection_summary = "SQL Server의 서버 및 선택한 데이터베이스($Database) 권한 위임 설정을 조회할 수 없습니다."
 try {
     $rows = @(Get-CiipMssqlRows $ITEM_ID $Database $grantQuery)
@@ -76,7 +76,7 @@ try {
         $row = $rows[0]
         $counts = "$($row.ServerGrants):$($row.DatabaseGrants)"
         if ($counts -match '\A[0-9]{1,9}:[0-9]{1,9}\z') {
-            $command_result = "역할 외 직접 WITH GRANT OPTION 부여 건수: 서버 $($row.ServerGrants)건, 선택한 데이터베이스 $($row.DatabaseGrants)건"
+            $command_result = "- 역할 외 직접 WITH GRANT OPTION 부여(서버): $($row.ServerGrants)건`n- 역할 외 직접 WITH GRANT OPTION 부여(선택한 데이터베이스): $($row.DatabaseGrants)건"
             $inspection_summary = "서버와 선택한 데이터베이스($Database)의 직접 부여를 기관 승인 목록과 대조하세요. 다른 데이터베이스는 -Database 또는 CIIP_MSSQL_DATABASE로 지정하세요."
         }
     }

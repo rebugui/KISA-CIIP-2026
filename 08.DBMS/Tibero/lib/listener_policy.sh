@@ -1,5 +1,14 @@
 #!/bin/bash
 
+tibero_listener_lines() (
+    set -o pipefail
+    if [[ "$1" == config ]]; then
+        LC_ALL=C grep -Ei "$2" -- "$3" | LC_ALL=C awk "$4"
+    else
+        cat -- "$3" | LC_ALL=C awk "$4"
+    fi
+)
+
 inspect_listener_policy() (
     local scope="$1" input bytes dest
     shift
@@ -8,22 +17,44 @@ inspect_listener_policy() (
     scratch=$(mktemp -d) || return 1
     trap 'rm -rf -- "$scratch"' EXIT
     local -a copies=()
+    local kind shown filter
+    local keys=$'^(\357\273\277)?[[:space:]]*(LSNR_INVITED_IP|LSNR_DENIED_IP|ACCESS_LIST|INCLUDE)'
     for input in "$@"; do
         [[ -f "$input" && ! -L "$input" && -r "$input" ]] || { echo "MANUAL 0"; return; }
         dest="$scratch/input-${#copies[@]}"
         # Never follow a copied symlink. Cap the temporary file even if the source grows.
-        ! type command_ran >/dev/null 2>&1 || command_ran "설정 사본 읽기: $input"
-        bytes=$(stat -c %s -- "$input" 2>/dev/null || stat -f %z "$input" 2>/dev/null) || return 1
+        dbms_submission "$input"
+        bytes=$(command_exec stat -c %s -- "$input" 2>/dev/null ||
+                command_exec stat -f %z "$input" 2>/dev/null) || return 1
         [[ "$bytes" =~ ^[0-9]+$ ]] || return 1
         if (( bytes > 8388608 )); then echo "MANUAL 0"; return; fi
-        (ulimit -f 16384; cp -P -- "$input" "$dest") 2>/dev/null || { echo "MANUAL 0"; return; }
+        (ulimit -f 16384; command_exec cp -P -- "$input" "$dest") 2>/dev/null || { echo "MANUAL 0"; return; }
         [[ -f "$dest" && ! -L "$dest" ]] || { echo "MANUAL 0"; return; }
         bytes=$(wc -c < "$dest") || return 1
         if (( bytes > 8388608 )); then echo "MANUAL 0"; return; fi
         LC_ALL=C iconv -f UTF-8 -t UTF-8 < "$dest" 2>/dev/null | wc -c >/dev/null || { echo "MANUAL 0"; return; }
+        # Only filter the report. The policy parser below reads the untouched copies.
+        if (( ${#copies[@]} == 0 )); then
+            kind=config
+            shown="LC_ALL=C grep -Ei $(command_quote "$keys") -- $(command_quote "$dest")"
+            filter='{
+                sub(/#.*/, ""); sub(/[[:space:]]+$/, "")
+                key=$0; sub(/^\357\273\277/, "", key); sub(/^[[:space:]]+/, "", key)
+                sub(/[^[:alnum:]_].*$/, "", key)
+                if (toupper(key) ~ /^LSNR_(INVITED|DENIED)_IP(_FILE)?$/ &&
+                    $0 ~ /^(\357\273\277)?[[:space:]]*[[:alnum:]_]+[[:space:]]*=/) print
+                else print key
+            }'
+        else
+            kind=addresses
+            shown="cat -- $(command_quote "$dest")"
+            filter='FNR==1 { sub(/^\357\273\277/, "") } { sub(/#.*/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); if (length) print }'
+        fi
+        command_pipeline "$shown | LC_ALL=C awk $(command_quote "$filter")" \
+            tibero_listener_lines "$kind" "$keys" "$dest" "$filter" >/dev/null 2>&1 || :
         copies+=("$dest")
     done
-    CIIP_SCOPE="$scope" LC_ALL=C awk '
+    command_exec CIIP_SCOPE="$scope" LC_ALL=C awk '
         BEGIN { scope = ENVIRON["CIIP_SCOPE"] }
         function trim(s) {
             sub(/^[[:space:]]+/, "", s); sub(/[[:space:]]+$/, "", s)

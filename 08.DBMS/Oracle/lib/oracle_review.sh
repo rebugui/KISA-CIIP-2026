@@ -2,7 +2,13 @@
 DBMS_PRODUCT=ORACLE
 source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
 source "$SCRIPT_DIR/lib/oracle_client.sh" || return 1
-[[ "${1:-}" == --print-evidence-sql ]] || ! type command_log_start >/dev/null 2>&1 || command_log_start
+oracle_batch_note=""
+if [[ "${1:-}" != --print-evidence-sql && "${1:-}" != --print-sql ]]; then
+    command_log_start
+    if [[ "${DBMS_RUNALL_MODE:-}" == 1 && "${BASH_SOURCE[1]:-}" =~ /(D[0-9][0-9])_check\.sh$ ]]; then
+        oracle_batch_evidence "${BASH_REMATCH[1]}"
+    fi
+fi
 
 catalog_endpoint() {
     local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}" port="${DBMS_PORT:-${ORACLE_PORT:-1521}}"
@@ -98,7 +104,7 @@ oracle_read_evidence() {
     local field="$1" file="$2" mode="$3" row="${1#CATALOG_}" needs_source=0
     if oracle_needs_source_header "$field"; then needs_source=1; fi
     if [[ -f "$file" && ( -z "${CIIP_ORACLE_NATIVE_DIRECTORY:-}" || "$file" != "$CIIP_ORACLE_NATIVE_DIRECTORY"/* ) ]]; then
-        ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $file"
+        dbms_submission "$file"
     fi
     [[ "$row" != D06 ]] || row=D02
     ORACLE_DOC_TARGET="$DBMS_TARGET" ORACLE_DOC_FIELD="$field" ORACLE_DOC_ROW="$row" \
@@ -216,6 +222,7 @@ oracle_save_result() {
        oracle_catalog_item "$1" && ! is_runall_mode; then
         dbms_ask_target
         if [[ -n "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]]; then
+            command_log_clear
             bash "$SCRIPT_DIR/${1//-/}_check.sh" ${catalog_arguments[@]+"${catalog_arguments[@]}"}
             exit "$?"
         fi
@@ -235,21 +242,34 @@ oracle_save_result() {
     file=${!var:-}
     if [[ -f "$file" && -r "$file" && ! -L "$file" ]] && oracle_needs_source_header "$field" &&
        count=$(oracle_read_evidence "$field" "$file" legacy-count); then
-        record[5]+="${record[5]:+$'\n'}구형 DBA 자료: $DBMS_TARGET / $field / ${count}행 (조회 출처 미확인)"
+        record[5]+="${record[5]:+$'\n'}- 구형 DBA 자료: $DBMS_TARGET / $field / ${count}행 (조회 출처 미확인)"
         if [[ "$4" == MANUAL ]]; then
             record[4]+=" 구형 DBA 자료는 조회 객체의 소유자를 식별할 수 없습니다. 현재 항목의 --print-evidence-sql로 재수집하세요."
         fi
     fi
     if [[ -n "${CIIP_ORACLE_SUBMITTED_CATALOG:-}" ]]; then
-        record[5]+="${record[5]:+$'\n'}DBA 제출 SQL 조회 자료: $DBMS_TARGET / $CIIP_ORACLE_SUBMITTED_CATALOG"
+        record[5]+="${record[5]:+$'\n'}- DBA 제출 SQL 조회 자료: $DBMS_TARGET / $CIIP_ORACLE_SUBMITTED_CATALOG"
     fi
+    if [[ -n "$oracle_batch_note" ]]; then record[5]+="${record[5]:+$'\n'}$oracle_batch_note"; fi
+    if oracle_catalog_item "$1" && ! command -v sqlplus >/dev/null 2>&1; then
+        record[5]+="${record[5]:+$'\n'}- sqlplus: 명령 없음"
+    fi
+    record[6]=""
     catalog_save_result "${record[@]}"
 }
-dbms_target || return 1
+dbms_target || { command_log_clear; return 1; }
+
+oracle_listener_status() {
+    if ! command -v lsnrctl >/dev/null 2>&1; then
+        command_none "lsnrctl 명령 없음"
+        return 127
+    fi
+    command_exec LC_ALL=C lsnrctl status "$1"
+}
 
 oracle_local_hostname() {
     local identity
-    identity="$(hostname 2>/dev/null)" || identity="$(uname -n 2>/dev/null)" || return 1
+    identity="$(command_exec hostname 2>/dev/null)" || identity="$(command_exec uname -n 2>/dev/null)" || return 1
     [[ -n "$identity" ]] || return 1
     printf '%s\n' "$identity"
 }
@@ -258,7 +278,7 @@ oracle_is_local_host() {
     local host="${DBMS_HOST:-${ORACLE_HOST:-localhost}}" identity
     case "$host" in localhost|127.0.0.1) return 0 ;; esac
     if identity="$(oracle_local_hostname)" && [[ "$host" == "$identity" ]]; then return 0; fi
-    identity="$(hostname -f 2>/dev/null)" && [[ -n "$identity" && "$host" == "$identity" ]]
+    identity="$(command_exec hostname -f 2>/dev/null)" && [[ -n "$identity" && "$host" == "$identity" ]]
 }
 
 oracle_require_local_host() {
@@ -274,7 +294,7 @@ oracle_require_local_host() {
     esac
     save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL \
         "대상 Oracle 서버에서 $detail 항목을 확인하세요." \
-        "원격 대상 $host — 로컬 호스트에서 대상 서버 OS 증적을 확보할 수 없습니다." "" \
+        "- DB 연결 대상: $host"$'\n'"- 대상 서버 운영체제 증적: 확인 불가 (로컬 서버 여부 미확인)" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
     exit 0
@@ -308,11 +328,12 @@ diagnose_dbms_account_inventory() {
         fi
     fi
     anchor="${3-$anchor}"
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- ${label} 대조: 확인 불가"
     local summary="같은 대상 DB의 전체 ${label} 조회 증적과 승인 목록을 지정하세요."
 
     if [[ -f "$evidence_file" && -r "$evidence_file" &&
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
+        if (( policy_available )); then dbms_submission "$policy_input"; fi
         if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
             -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
             BEGIN {
@@ -380,18 +401,18 @@ diagnose_dbms_account_inventory() {
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
             read -r observed excess public_grants legacy <<< "$counts"
-            evidence="확인한 ${label} ${observed}건"
-            if (( policy_available )); then evidence+=", 승인 목록에 없는 항목 ${excess}건"; fi
+            evidence="- 확인한 ${label}: ${observed}건"
+            if (( policy_available )); then evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"; fi
             # D-21: 직접 부여는 승인 목록에 있어도 취약 (ROLE 경유는 조회에서 제외).
             if [[ "$ITEM_ID" == D-21 ]] && (( observed && (public_grants || !legacy) )); then
                 result="VULNERABLE"
                 status="취약"
-                evidence="확인한 ${label} ${observed}건"
-                if (( public_grants )); then evidence+=", PUBLIC 재부여 권한 ${public_grants}건"; fi
-                if (( policy_available )); then evidence+=", 승인 목록에 없는 항목 ${excess}건"; fi
+                evidence="- 확인한 ${label}: ${observed}건"
+                if (( public_grants )); then evidence+=$'\n'"- PUBLIC 재부여 권한: ${public_grants}건"; fi
+                if (( policy_available )); then evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"; fi
                 summary="ROLE이 아닌 직접 WITH GRANT OPTION 부여를 확인했습니다. 승인 목록 등재 여부와 관계없이 취약입니다."
             elif [[ "$ITEM_ID" == D-21 ]] && (( ! policy_available && observed )); then
-                evidence="확인한 ${label} ${observed}건, 기관 승인 목록 미제공"
+                evidence="- 확인한 ${label}: ${observed}건"$'\n'"- 기관 승인 목록: 미제공"
             elif [[ "$ITEM_ID" == D-21 ]] && (( observed && legacy )); then
                 summary="이 Oracle 버전은 내장 계정 표시(ORACLE_MAINTAINED)가 없습니다. 직접 부여 계정이 내장 계정인지 확인하세요. 일반 사용자라면 승인 여부와 관계없이 취약입니다."
             elif [[ "$ITEM_ID" == D-02 ]] && (( legacy )); then
@@ -399,9 +420,9 @@ diagnose_dbms_account_inventory() {
             elif (( public_grants )); then
                 result="VULNERABLE"
                 status="취약"
-                evidence="확인한 ${label} ${observed}건, PUBLIC 재부여 권한 ${public_grants}건"
+                evidence="- 확인한 ${label}: ${observed}건"$'\n'"- PUBLIC 재부여 권한: ${public_grants}건"
                 if (( policy_available )); then
-                    evidence+=", 승인 목록에 없는 항목 ${excess}건"
+                    evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"
                 fi
                 summary="카탈로그 조회 결과에서 PUBLIC의 객체 권한 재부여를 확인했습니다."
             elif (( excess && legacy )); then
@@ -425,20 +446,20 @@ diagnose_dbms_account_inventory() {
     fi
 
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only vendor account inventory export" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
 
 check_path_mode() {
     local path="$1" metadata mode owner prior key
-    key="$(realpath "$path" 2>/dev/null)" || key="$path"
+    key="$(command_exec realpath "$path" 2>/dev/null)" || key="$path"
     for prior in ${checked_paths[@]+"${checked_paths[@]}"}; do
         [[ "$prior" != "$key" ]] || return 0
     done
     checked_paths+=("$key")
-    if ! metadata="$(stat -Lc '%a %u' -- "$path" 2>/dev/null ||
-                     stat -Lf '%Op %u' "$path" 2>/dev/null)" ||
+    if ! metadata="$(command_exec stat -Lc '%a %u' -- "$path" 2>/dev/null ||
+                     command_exec stat -Lf '%Op %u' "$path" 2>/dev/null)" ||
        [[ ! "$metadata" =~ ^([0-7]{1,6})[[:blank:]]([0-9]+)$ ]]; then
         uncertain=$((uncertain + 1))
         return
@@ -458,11 +479,10 @@ check_path_mode() {
 check_path() {
     local path="$1" resolved parent
     if [[ "$path" != /* || "$path" =~ [[:cntrl:]] ]] ||
-       ! resolved="$(realpath "$path" 2>/dev/null)" || [[ ! -e "$resolved" ]]; then
+       ! resolved="$(command_exec realpath "$path" 2>/dev/null)" || [[ ! -e "$resolved" ]]; then
         uncertain=$((uncertain + 1))
         return
     fi
-    ! type command_ran >/dev/null 2>&1 || command_ran "realpath, stat -Lc '%a %u' -- $path (상위 디렉터리 포함)"
     check_path_mode "$resolved"
     for parent in "${path%/*}" "${resolved%/*}"; do
         while [[ -n "$parent" ]]; do
@@ -488,6 +508,9 @@ dbms_auto_catalog() {
     [[ -n "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" && -n "${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}" ]] || return 0
     command -v sqlplus >/dev/null 2>&1 || return 0
     local -a oracle_probe_items=("$@")
+    local oracle_batch_dir="$directory/oracle-report"
+    mkdir -p "$oracle_batch_dir" || oracle_batch_dir=""
+    export CIIP_ORACLE_REPORT_DIR="$oracle_batch_dir"
     if ! run_oracle_live_sql oracle_probe_sql > "$directory/native-export"; then return 0; fi
     for control in "${oracle_probe_items[@]}"; do
         oracle_catalog_item "$control" || continue

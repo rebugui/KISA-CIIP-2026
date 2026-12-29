@@ -54,7 +54,8 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="로컬 홈의 r 서비스 신뢰 파일을 모두 확인할 수 없습니다."
-    local command_result="" command_executed="hosts.equiv와 로컬 계정 홈의 .rhosts 소유권, 권한, 와일드카드 조회"
+    local command_result="- r 서비스 신뢰 파일: 확인 불가 (/etc/passwd 읽기 실패)"
+    command_none "/etc/passwd를 읽을 수 없음"
     local files=(/etc/hosts.equiv) expected_owners=(0)
     local account uid home file metadata owner mode rules index
     local service_state="${CIIP_R_COMMAND_SERVICE_STATE:-UNKNOWN}"
@@ -86,13 +87,13 @@ diagnose() {
             file="${files[index]}"
             [[ -e "$file" || -L "$file" ]] || continue
             if [[ -L "$file" || ! -f "$file" ]] ||
-               ! metadata="$(command_ran "stat -Lc %u:%a $file"; stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
+               ! metadata="$(command_exec stat -Lc '%u:%a' -- "$file" 2>/dev/null)" ||
                [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4})$ ]]; then
                 unknown=$((unknown + 1))
                 continue
             fi
             owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" uid="${expected_owners[index]}"
-            if ! rules="$(command_ran "awk $file"; awk '/^[[:space:]]*#/ { next }
+            if ! rules="$(command_exec awk '/^[[:space:]]*#/ { next }
                 $1 ~ /^\+|\+$/ || $2 ~ /^\+|\+$/ { wildcards++ }
                 END { print wildcards+0 }' "$file" 2>/dev/null)"; then
                 unknown=$((unknown + 1))
@@ -103,7 +104,7 @@ diagnose() {
                 violations=$((violations + 1))
             fi
         done
-        command_result="r 서비스 신뢰 파일 ${checked}건, 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"
+        command_result="- 확인한 r 서비스 신뢰 파일: ${checked}건"$'\n'"- 소유자·권한·전체 허용 규칙 기준 미충족: ${violations}건"$'\n'"- 확인 불가: ${unknown}건"
         if [[ "$service_state" == INACTIVE ]]; then
             diagnosis_result="GOOD"
             status="양호"
@@ -121,7 +122,7 @@ diagnose() {
         fi
     fi
     if [[ -n "$r_observed" ]]; then
-        command_result+=$'\n'"[담당자 값 불일치] CIIP_R_COMMAND_SERVICE_STATE=INACTIVE, 점검 결과: $([[ "$r_observed" == active ]] && echo 'r 서비스 사용 중' || echo 'r 서비스 사용 흔적 있음(설정 항목 또는 TCP 512~514 수신)')"
+        command_result+=$'\n'"- 담당자 값 불일치: CIIP_R_COMMAND_SERVICE_STATE=INACTIVE이지만 $([[ "$r_observed" == active ]] && echo 'r 서비스 사용 중' || echo 'r 서비스 사용 흔적 있음(설정 항목 또는 TCP 512~514 수신)')"
         if [[ "$diagnosis_result" != VULNERABLE ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"
@@ -137,7 +138,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

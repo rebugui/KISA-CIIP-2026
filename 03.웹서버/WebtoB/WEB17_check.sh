@@ -21,9 +21,10 @@ inspect_evidence() (
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     if [[ -n "$policy" ]] && { ! web_snapshot "$policy" "$tmp/policy" ||
         ! LC_ALL=C awk '{ sub(/\r$/,""); print }' "$tmp/policy" > "$tmp/policy.lf" || ! mv -f "$tmp/policy.lf" "$tmp/policy" ||
-        ! awk -F '\t' 'NF!=3 || !length($1) || $2 !~ /^\// || !length($3) || ($1 $2 $3) ~ /[[:cntrl:]]/ { exit 1 }' "$tmp/policy"; }; then
+        ! command_exec awk -F '\t' 'NF!=3 || !length($1) || $2 !~ /^\// || !length($3) || ($1 $2 $3) ~ /[[:cntrl:]]/ { exit 1 }' "$tmp/policy"; }; then
         echo 'MANUAL 0 0 0 1'; return
     fi
+    if [[ -n "$policy" ]]; then command_read "$tmp/policy"; fi
     for file in "$@"; do
         if ! records=$(webtob_alias_facts aliases "$file" "$tmp"); then partial=$((partial+1)); continue; fi
         checked=$((checked+1))
@@ -54,20 +55,22 @@ fi
 result="MANUAL"
 status="수동진단"
 summary="운영 설정의 전체 별칭과 승인된 가상 디렉터리 목록을 확인하세요."
-evidence=""
+evidence="- 가상 디렉터리: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(inspect_evidence "${CIIP_WEBTOB_APPROVED_ALIASES:-}" "$@" 2>/dev/null)"; then
     read -r result checked declared excess incomplete <<< "$scan"
-    evidence="설정 ${checked}개, 가상 디렉터리 선언 ${declared}개, 미승인 ${excess}개, 확인 필요 ${incomplete}개"
+    printf -v evidence -- '- 설정: %s개\n- 가상 디렉터리 선언: %s개\n- 미승인: %s개\n- 확인 필요: %s개' \
+        "$checked" "$declared" "$excess" "$incomplete"
     case "$result" in
         GOOD) status="양호"; summary="제공된 설정에 승인 범위를 벗어나는 가상 디렉터리가 없습니다." ;;
         VULNERABLE) status="취약"; summary="제공된 설정에 승인 목록에 없는 가상 디렉터리 선언이 있습니다." ;;
     esac
 fi
 if [[ "$result" == MANUAL && $# -gt 0 ]]; then
-    evidence+=" 읽을 수 있는 입력 파일 $(web_readable_input_count "$@")개."
+    evidence+=$'\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     summary+=" 적용된 설정 사본과 점검 범위를 대조하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

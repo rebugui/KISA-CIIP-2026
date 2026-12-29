@@ -25,8 +25,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 read_unix_bind_packages() {
     case "$1" in
         AIX)
-            command_ran "lslpp -Lc"
-            LC_ALL=C lslpp -Lc 2>/dev/null | awk -F: '
+            command_exec LC_ALL=C lslpp -Lc 2>/dev/null | awk -F: '
                 $2 ~ /^(bind[.]rte|bos[.]net[.]tcp[.]bind)$/ &&
                 ($4 ~ /^(C|A|COMMITTED|APPLIED)$/ || $5 ~ /^(C|A|COMMITTED|APPLIED)$/) {
                     print $2 "=" $3
@@ -34,14 +33,12 @@ read_unix_bind_packages() {
             '
             ;;
         HP-UX)
-            command_ran "swlist -l product"
-            LC_ALL=C swlist -l product 2>/dev/null | awk '
+            command_exec LC_ALL=C swlist -l product 2>/dev/null | awk '
                 tolower($1) ~ /^bind(v?[0-9][[:alnum:]._-]*)?$/ { print $1 "=" $2 }
             '
             ;;
         Solaris)
-            command_ran "pkg list -H"
-            LC_ALL=C pkg list -H 2>/dev/null | awk '
+            command_exec LC_ALL=C pkg list -H 2>/dev/null | awk '
                 $1 ~ /^(service\/)?network\/dns\/bind$/ && $3 ~ /^i/ { print $1 "=" $2 }
             '
             ;;
@@ -55,7 +52,6 @@ audit_unix_dns_patch() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 중인 DNS 서버와 공급사 보안 권고, 패치 이력 및 재기동 기록을 대조하세요."
-    command_executed="named 버전 및 프로세스, 공급사 BIND 패키지와 서비스 상태 조회"
     command_result=""
 
     if packages=$(read_unix_bind_packages "$platform"); then
@@ -64,11 +60,13 @@ audit_unix_dns_patch() {
             version="${record#*=}"
             [[ "$version" =~ $version_pattern ]] || continue
             package_count=$((package_count + 1))
-            command_result+="${record}"$'\n'
+            command_result+="- ${record%%=*}: ${version}"$'\n'
         done <<< "$packages"
-        command_result+="확인한 공급사 BIND 패키지 ${package_count}건"$'\n'
+        command_result+="- 확인한 공급사 BIND 패키지: ${package_count}건"$'\n'
+    elif ! command -v pkg >/dev/null 2>&1; then
+        command_result+="- pkg: 명령 없음"$'\n'
     else
-        command_result+="공급사 BIND 패키지 조회 불가"$'\n'
+        command_result+="- 공급사 BIND 패키지: 조회 불가"$'\n'
     fi
 
     if ! named_command=$(command -v named); then
@@ -80,38 +78,42 @@ audit_unix_dns_patch() {
         done
     fi
     if [[ -n "$named_command" ]] &&
-       result=$(command_ran "$named_command -v"; LC_ALL=C "$named_command" -v 2>/dev/null | awk '$1 == "BIND" { print $2 }') &&
+       result=$(command_exec LC_ALL=C "$named_command" -v 2>/dev/null | awk '$1 == "BIND" { print $2 }') &&
        [[ "$result" =~ ^[0-9][0-9A-Za-z.+:~_-]*$ ]]; then
-        command_result+="named=${result}"$'\n'
+        command_result+="- named: ${result}"$'\n'
+    elif [[ -z "$named_command" ]]; then
+        command_result+="- named: 명령 없음"$'\n'
     else
-        command_result+="named 바이너리 버전 조회 불가"$'\n'
+        command_result+="- named 바이너리 버전: 조회 불가"$'\n'
     fi
 
     if result=$(count_unix_daemons 'named|named[0-9]+'); then
-        command_result+="실행 중인 named ${result}개"$'\n'
+        command_result+="- 실행 중인 named: ${result}개"$'\n'
     else
-        command_result+="named 실행 목록 조회 불가"$'\n'
+        command_result+="- named 실행 목록: 조회 불가"$'\n'
     fi
 
     case "$platform" in
         AIX)
-            if result=$(command_ran "lssrc -s named"; LC_ALL=C lssrc -s named 2>/dev/null | awk '
+            if result=$(command_exec LC_ALL=C lssrc -s named 2>/dev/null | awk '
                 $1 == "named" && $NF ~ /^(active|inoperative)$/ { print $NF }
             ') && [[ "$result" == active || "$result" == inoperative ]]; then
-                command_result+="named SRC ${result}"$'\n'
+                command_result+="- named SRC: ${result}"$'\n'
             else
-                command_result+="named SRC 조회 불가"$'\n'
+                command_result+="- named SRC: 조회 불가"$'\n'
             fi
             ;;
         Solaris)
-            if result=$(command_ran "svcs -a -H -o state,fmri"; LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
+            if result=$(command_exec LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
                 $2 ~ /^svc:\// { seen++ }
                 $2 ~ /^svc:\/network\/dns\/server(:|$)/ && $1 ~ /^(online|degraded)$/ { active++ }
                 END { if (!seen) exit 1; print active+0 }
             '); then
-                command_result+="DNS 서버 SMF 활성 상태 ${result}건"$'\n'
+                command_result+="- DNS 서버 SMF 활성 상태: ${result}건"$'\n'
+            elif ! command -v svcs >/dev/null 2>&1; then
+                command_result+="- svcs: 명령 없음"$'\n'
             else
-                command_result+="DNS 서버 SMF 조회 불가"$'\n'
+                command_result+="- DNS 서버 SMF: 조회 불가"$'\n'
             fi
             ;;
     esac
@@ -150,7 +152,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

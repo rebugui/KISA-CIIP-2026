@@ -28,12 +28,11 @@ audit_unix_world_writable() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="지정한 범위의 전체 사용자 쓰기 가능 항목을 모두 확인할 수 없습니다."
-    command_executed="find / $* -prune으로 원격 경로를 제외한 전체 사용자 쓰기 비트 집계"
-    command_result=""
+    command_result="- 전체 사용자 쓰기 가능 항목: 조회 불가"
 
     [[ -x "$BASH" ]] || return 0
     # A failed per-entry -exec predicate needs its own evidence marker.
-    counts="$(command_ran "find / $* -prune -o -perm -0002 (-type f -o -type d) 전체 검색"; find / "$@" -prune -o -perm -0002 \( -type f -o -type d \) \
+    counts="$(command_exec find / "$@" -prune -o -perm -0002 \( -type f -o -type d \) \
         \( -exec "$BASH" -c '
             for entry do
                 if [[ -L "$entry" ]]; then
@@ -61,7 +60,13 @@ audit_unix_world_writable() {
     if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local files="${BASH_REMATCH[1]}" directories="${BASH_REMATCH[2]}"
         local sticky="${BASH_REMATCH[3]}" unknown="${BASH_REMATCH[4]}"
-        command_result="전체 사용자 쓰기 가능 파일 ${files}개, 쓰기 가능 디렉터리 ${directories}개, sticky 디렉터리 ${sticky}개, 확인 필요 ${unknown}개, 검색 완료 ${complete}"
+        printf -v command_result -- '- 전체 사용자 쓰기 가능 파일: %s개\n- 쓰기 가능 디렉터리 (sticky 제외): %s개\n- sticky 디렉터리: %s개\n- 확인 필요: %s개' \
+            "$files" "$directories" "$sticky" "$unknown"
+        if [[ "$complete" == true ]]; then
+            command_result+=$'\n- 검색 상태: 완료'
+        else
+            command_result+=$'\n- 검색 상태: 미완료 (발견한 항목만 집계)'
+        fi
         if [[ "$complete" == true ]] && (( unknown == 0 )); then
             if (( files == 0 && directories == 0 )); then
                 diagnosis_result="GOOD"
@@ -105,7 +110,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

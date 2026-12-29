@@ -44,11 +44,10 @@ diagnose() {
     local result="MANUAL" status="수동진단"
     local summary="비밀번호 정책의 값과 현재 적용되는 설정을 확인하세요."
 
-    command_ran "명령 존재 확인: svcs"
     if [[ -z "${CIIP_SOLARIS_PASSWORD_DEFAULTS_FILE:-}" ]] && command -v svcs >/dev/null 2>&1; then
-        state=$(command_ran "svcs -H -o state $service"; svcs -H -o state "$service" 2>/dev/null || true)
+        state=$(command_exec svcs -H -o state "$service" 2>/dev/null || true)
         if [[ "$state" == online ]]; then
-            stencil=$(command_ran "svcprop -p config/etc_default_passwd/disabled $service"; svcprop -p config/etc_default_passwd/disabled "$service" 2>/dev/null || true)
+            stencil=$(command_exec svcprop -p config/etc_default_passwd/disabled "$service" 2>/dev/null || true)
             case "$stencil" in
                 true|false) ;;
                 *) usable=false ;;
@@ -65,20 +64,21 @@ diagnose() {
             MINNONALPHA:complexity/min_nonalpha \
             WHITESPACE:complexity/whitespace HISTORY:history MINDAYS:aging_defaults/min_days MAXDAYS:aging_defaults/max_days; do
             key="${property%%:*}"
-            if ! value=$(command_ran "svcprop -p password/${property#*:} $service"; svcprop -p "password/${property#*:}" "$service" 2>/dev/null) || [[ "$value" == *$'\n'* ]]; then
+            if ! value=$(command_exec svcprop -p "password/${property#*:}" "$service" 2>/dev/null) || [[ "$value" == *$'\n'* ]]; then
                 usable=false
                 break
             fi
             settings+="$key=$value"$'\n'
         done
     elif [[ "$usable" == true ]]; then
-        command_ran "파일 존재 확인: $policy"
-        if [[ ! -f "$policy" || ! -r "$policy" ]] || ! settings=$(command_ran "cat $policy"; cat "$policy"); then
+        command_none "읽을 수 있는 비밀번호 정책 파일 없음 ($policy)"
+        source="$policy"
+        if [[ ! -f "$policy" || ! -r "$policy" ]] || ! settings=$(command_exec cat "$policy"); then
             usable=false
         fi
     fi
 
-    if [[ "$usable" == true ]] && parsed=$(command_ran "awk (/etc/default/passwd 정책)"; LC_ALL=C awk -v smf="$stencil" '
+    if [[ "$usable" == true ]] && parsed=$(LC_ALL=C awk -v smf="$stencil" '
         BEGIN { keys="PASSLENGTH MINUPPER MINLOWER MINDIGIT MINSPECIAL MINNONALPHA HISTORY WHITESPACE MINDAYS MAXDAYS MINWEEKS MAXWEEKS" }
         /^[[:blank:]]*#/ { next }
         index($0, "=") {
@@ -140,10 +140,20 @@ diagnose() {
         status="수동진단"
         summary="환경변수로 지정한 대체 파일을 읽었습니다($policy). 실제 시스템 설정을 확인하세요."
     fi
-    if [[ "$result" == MANUAL && -z "$evidence" ]]; then
-        evidence="$source 조회에서 비밀번호 복잡도·사용 기간·재사용 제한의 유효값을 확보하지 못했습니다."
+    if [[ -n "$evidence" ]]; then
+        local entry
+        local -a entries
+        read -r -a entries <<< "$evidence"
+        evidence=""
+        for entry in "${entries[@]}"; do
+            value="${entry#*=}"
+            evidence+="${evidence:+$'\n'}- ${entry%%=*}: ${value:-미설정}"
+        done
+    else
+        evidence="- 비밀번호 정책: 유효값 확인 불가"
     fi
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "$source" \
+    evidence+=$'\n'"- 확인 범위: $source"
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

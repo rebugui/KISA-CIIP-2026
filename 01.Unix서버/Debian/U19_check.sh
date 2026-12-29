@@ -26,19 +26,18 @@ audit_linux_root_file() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="${file}의 소유자와 권한을 확인할 수 없습니다."
-    command_result=""
+    command_result="- ${file}: 확인 불가 (파일 없음 또는 소유자·권한 조회 실패)"
+    command_none "${file} 파일이 없거나 일반 파일이 아님"
     local metadata listing
-    command_ran "파일 존재 확인: $file"
-    command_executed="stat -L -c '%u:%a:%U' ${file}"
     if [[ -f "$file" ]] &&
-       metadata="$(command_ran "stat -Lc '%u:%a:%U' -- $file"; stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
+       metadata="$(command_exec stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
        [[ "$metadata" =~ ^([0-9]+):([0-7]{1,4}):([^:]+)$ ]]; then
         local owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}"
-        command_result="${file} 소유자 UID ${owner} (${name}), 권한 ${mode}"
+        command_result="- ${file}: 소유자 ${name} (UID ${owner}), 권한 ${mode}"
         if { [[ "$owner" == 0 ]] || [[ "$allow_service_owners" == true && "$name" =~ ^(bin|sys)$ ]]; } && (( (8#$mode & ~(8#$allowed)) == 0 )); then
-            if ! listing="$(command_ran "ls -ldL -- $file"; LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
+            if ! listing="$(command_exec LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
                 [[ "${listing:10:1}" != " " && "${listing:10:1}" != "." ]]; then
-                command_result+=" / 확장 ACL 또는 권한 표시 확인 필요"
+                command_result+=", 확장 ACL 또는 권한 표시 확인 필요"
                 inspection_summary="${file}의 유효 접근 권한을 확인하세요."
                 return 0
             fi
@@ -73,7 +72,7 @@ GUIDELINE_REMEDIATION="/etc/hosts 파일 소유자 및 권한 변경 설정"
 # 진단 수행
 
 diagnose() {
-    local status="" inspection_summary="" command_result="" command_executed=""
+    local status="" inspection_summary="" command_result=""
     audit_linux_root_file /etc/hosts 0644
 
     save_dual_result \
@@ -83,7 +82,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

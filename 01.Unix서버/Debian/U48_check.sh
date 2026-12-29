@@ -35,52 +35,53 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실행 중인 SMTP 데몬에서 EXPN과 VRFY가 제한되는지 확인하세요."
-    local command_result="" command_executed="Postfix VRFY 옵션, Exim SMTP 명령 ACL, Sendmail PrivacyOptions 조회"
+    local command_result=""
     local setting option file
-    command_ran "명령 존재 확인: postconf exim4 exim"
+    command_none "postconf·exim 명령과 sendmail.cf가 모두 없음"
     if command -v postconf >/dev/null 2>&1; then
-        if setting="$(command_ran "postconf -h disable_vrfy_command"; postconf -h disable_vrfy_command 2>/dev/null)" &&
+        if setting="$(command_exec postconf -h disable_vrfy_command 2>/dev/null)" &&
            [[ "$setting" == yes || "$setting" == no ]]; then
-            command_result+="Postfix disable_vrfy_command=${setting}"$'\n'
+            command_result+="- Postfix disable_vrfy_command: ${setting}"$'\n'
         else
-            command_result+="Postfix VRFY 설정 조회 불가"$'\n'
+            command_result+="- Postfix disable_vrfy_command: 확인 불가 (postconf 조회 실패)"$'\n'
         fi
     fi
     local exim_command
     if exim_command="$(command -v exim4 || command -v exim)"; then
         for option in acl_smtp_expn acl_smtp_vrfy; do
-            if setting="$(command_ran "timeout 5 $exim_command -bP $option"; timeout 5 "$exim_command" -bP "$option" 2>/dev/null)" &&
+            if setting="$(command_exec timeout 5 "$exim_command" -bP "$option" 2>/dev/null)" &&
                [[ "$setting" =~ ^${option}[[:space:]]*=[[:space:]]*([^[:space:]].*)?$ ]]; then
                 if [[ -n "${BASH_REMATCH[1]}" ]]; then
-                    command_result+="Exim ${option} 설정됨"$'\n'
+                    command_result+="- Exim ${option}: 설정됨"$'\n'
                 else
-                    command_result+="Exim ${option} 미설정"$'\n'
+                    command_result+="- Exim ${option}: 설정 없음"$'\n'
                 fi
             else
-                command_result+="Exim ${option} 조회 불가"$'\n'
+                command_result+="- Exim ${option}: 확인 불가 (exim 조회 실패)"$'\n'
             fi
         done
     fi
-    command_ran "파일 존재 확인: /etc/mail/sendmail.cf /etc/sendmail.cf"
     for file in /etc/mail/sendmail.cf /etc/sendmail.cf; do
         [[ -f "$file" ]] || continue
-        if setting="$(command_ran "awk $file"; awk '
+        if setting="$(command_exec awk '
             /^[[:space:]]*O[[:space:]]+PrivacyOptions[[:space:]]*=/ {
                 sub(/^[^=]*=/, "")
                 noexpn=($0 ~ /(^|[[:space:],])(noexpn|goaway)([[:space:],]|$)/)
                 novrfy=($0 ~ /(^|[[:space:],])(novrfy|goaway)([[:space:],]|$)/)
             }
-            END { printf "noexpn=%d, novrfy=%d", noexpn, novrfy }
+            END { printf "EXPN 제한 %s, VRFY 제한 %s", (noexpn ? "설정됨" : "설정 없음"), (novrfy ? "설정됨" : "설정 없음") }
         ' "$file" 2>/dev/null)"; then
-            command_result+="Sendmail ${setting}"$'\n'
+            command_result+="- ${file} PrivacyOptions: ${setting}"$'\n'
+        else
+            command_result+="- ${file} PrivacyOptions: 확인 불가 (조회 실패)"$'\n'
         fi
     done
     command_result="${command_result%$'\n'}"
-    command_result="${command_result:-기본 경로에서 SMTP 명령 제한 설정을 확인하지 못했습니다.}"
+    command_result="${command_result:-- SMTP 명령 제한 설정: 기본 경로에서 찾지 못함}"
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
 

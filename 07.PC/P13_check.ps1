@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-13"
@@ -34,26 +35,28 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
-$evidence = [ordered]@{}
+$details = @()
 try {
-    $defender = Get-MpComputerStatus -ErrorAction Stop
-    $evidence.Defender = $defender | Select-Object AntivirusEnabled, AntivirusSignatureVersion,
-        AntivirusSignatureLastUpdated, AntivirusSignatureAge, DefenderSignaturesOutOfDate
+    $defender = Invoke-CiipCommand { Get-MpComputerStatus -ErrorAction Stop } -Fields AntivirusEnabled,AntivirusSignatureVersion,AntivirusSignatureLastUpdated,AntivirusSignatureAge,DefenderSignaturesOutOfDate
+    $details += "- Defender 서명 버전: $(if ($defender.AntivirusSignatureVersion) { $defender.AntivirusSignatureVersion } else { '확인 불가' })"
+    $details += "- Defender 서명 업데이트 일시: $(if ($defender.AntivirusSignatureLastUpdated) { Format-CiipValue $defender.AntivirusSignatureLastUpdated } else { '확인 불가' })"
 } catch {
-    $evidence.DefenderError = $_.Exception.Message
+    $details += '- Defender 서명: 확인 불가 (조회 실패)'
 }
 try {
-    $evidence.SecurityCenter = @(Get-WmiObject -Namespace 'root\SecurityCenter2' -Class AntiVirusProduct -ErrorAction Stop |
+    $products = @(Invoke-CiipCommand { Get-WmiObject -Namespace 'root\SecurityCenter2' -Class AntiVirusProduct -ErrorAction Stop } -Fields displayName,productState,timestamp |
         Select-Object displayName, productState, timestamp)
+    $details += "- SecurityCenter: $($products.Count)개"
+    foreach ($product in $products) { $details += "- 등록 백신: $($product.displayName)" }
 } catch {
-    $evidence.SecurityCenterError = $_.Exception.Message
+    $details += '- SecurityCenter: 확인 불가'
 }
 
 # 로컬 설치 버전과 등록 시각만으로 공급사의 최신 배포 버전을 확정할 수 없다.
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "각 백신의 설치·서명 버전을 해당 제품의 최신 업데이트 확인 결과와 대조하세요. 자동 업데이트 설정 및 확인 일시를 기록하세요."
-$commandOutput = $evidence | ConvertTo-Json -Depth 4 -Compress
+$commandOutput = $details -join "`n"
 
 # 2. Define guideline variables
 $purpose = '시스템의 백신 설치 여부와 설치된 백신이 주기적으로 업데이트가 되는지 점검하여 악성 코드(바이러스, 웜, 랜섬웨어, 스파이웨어 등)감염에 대해 대비를 하고 있는지 확인하기 위함'

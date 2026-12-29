@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-18"
@@ -35,7 +36,6 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check remote assistance policy (fAllowToGetHelp, fAllowUnsolicited)
 try {
-    $queried = @()
     $commandExecuted = '실행 없음: 레지스트리 조회 전 중단'
     $policyPath = "HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services"
     $actualPath = "HKLM:\SYSTEM\CurrentControlSet\Control\Remote Assistance"
@@ -54,30 +54,30 @@ try {
         try {
             foreach ($source in @(@('Policy', $policyPath), @('Actual', $actualPath))) {
                 $key = $null
-                $queried += "Get-ItemProperty -Path '$($source[1])' ($regName)"; $commandExecuted = $queried -join '; '
-                try { $key = Get-ItemProperty -Path $source[1] -ErrorAction Stop }
+                $query = "Get-ItemProperty -Path $(ConvertTo-CiipArgument $source[1]) -ErrorAction Stop"
+                try { $key = Invoke-CiipCommand { Get-ItemProperty -Path $source[1] -ErrorAction Stop } -Display $query -Fields $regNames }
                 catch [System.Management.Automation.ItemNotFoundException] { }
                 if ($null -ne $key -and $key.PSObject.Properties.Name -contains $regName) {
                     $effectiveValue = $key.$regName
-                    $effectiveSource = "$($source[0]): $($source[1])"
+                    $effectiveSource = if ($source[0] -eq 'Policy') { '그룹 정책' } else { '시스템 설정' }
                     break
                 }
                 if ($source[0] -eq 'Policy') {
-                    $commandOutputLines += "$regName : Policy not set ($policyPath)"
+                    $commandOutputLines += "- $regName 정책: 미설정"
                 }
             }
         } catch {
             # 조회 실패 시 다음 경로 값으로 대체하지 않음
             $failedSettings += $regName
-            $commandOutputLines += "$regName : 조회 실패 ($_)"
+            $commandOutputLines += "- ${regName}: 확인 불가 (조회 실패)"
             continue
         }
 
         if ($null -eq $effectiveValue) {
             $missingSettings += $regName
-            $commandOutputLines += "$regName : Not set (actual path: $actualPath)"
+            $commandOutputLines += "- ${regName}: 미설정"
         } else {
-            $commandOutputLines += "$regName : $effectiveValue ($effectiveSource)"
+            $commandOutputLines += "- ${regName}: $effectiveValue ($effectiveSource)"
             if ($effectiveValue -isnot [int]) {
                 $unexpectedSettings += "$regName='$effectiveValue'($($effectiveValue.GetType().Name))"
             } elseif ($effectiveValue -eq 0) {
@@ -112,13 +112,13 @@ try {
         $status = "양호"
     }
 
-    $commandOutput = $commandOutputLines -join "`r`n"
+    $commandOutput = $commandOutputLines -join "`n"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 원격 지원 정책: 확인 불가'
 }
 
 # 2. Define guideline variables

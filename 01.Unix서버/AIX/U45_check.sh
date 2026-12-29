@@ -25,21 +25,18 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 read_unix_mail_packages() {
     case "$1" in
         AIX)
-            command_ran "lslpp -Lc bos.net.tcp.sendmail"
-            LC_ALL=C lslpp -Lc bos.net.tcp.sendmail 2>/dev/null | awk -F: '
+            command_exec LC_ALL=C lslpp -Lc bos.net.tcp.sendmail 2>/dev/null | awk -F: '
                 $2 == "bos.net.tcp.sendmail" && ($4 ~ /^(C|A|COMMITTED|APPLIED)$/ ||
                     $5 ~ /^(C|A|COMMITTED|APPLIED)$/) { print $2 "=" $3 }
             '
             ;;
         HP-UX)
-            command_ran "swlist -l product"
-            LC_ALL=C swlist -l product 2>/dev/null | awk '
+            command_exec LC_ALL=C swlist -l product 2>/dev/null | awk '
                 tolower($1) ~ /^(sendmail|postfix|exim)(-[[:alnum:]_.-]+)?$/ { print $1 "=" $2 }
             '
             ;;
         Solaris)
-            command_ran "pkg list -H service/network/smtp/sendmail"
-            LC_ALL=C pkg list -H service/network/smtp/sendmail 2>/dev/null | awk '
+            command_exec LC_ALL=C pkg list -H service/network/smtp/sendmail 2>/dev/null | awk '
                 $1 == "service/network/smtp/sendmail" && $3 ~ /^i/ { print $1 "=" $2 }
             '
             ;;
@@ -54,11 +51,14 @@ audit_unix_mail_versions() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 중인 메일 서버의 패키지와 패치 수준을 벤더 권고 및 기관 승인 목록과 대조하세요."
-    command_executed="플랫폼 패키지 목록, 메일 바이너리 버전 및 서비스 상태 조회"
     command_result=""
+    local tool
+    for tool in lslpp postconf exim sendmail lssrc; do
+        command -v "$tool" >/dev/null 2>&1 || command_result+="- ${tool}: 명령 없음"$'\n'
+    done
 
     if ! { [[ -n "$approved" && -f "$approved" && -r "$approved" ]] &&
-       approval=$(command_ran "awk (승인 버전 목록) $approved"; LC_ALL=C awk '
+       approval=$(command_exec LC_ALL=C awk '
            /^[[:space:]]*$/ { next }
            /^(AIX|HP-UX|Solaris):[A-Za-z0-9.\/_-]+=[A-Za-z0-9][A-Za-z0-9.,+:~_-]*$/ { valid++; print; next }
            { invalid++ }
@@ -74,7 +74,7 @@ audit_unix_mail_versions() {
             version="${record#*=}"
             [[ "$version" =~ $version_pattern ]] || continue
             installed=$((installed + 1))
-            command_result+="${name}=${version}"$'\n'
+            command_result+="- ${name}: ${version}"$'\n'
             if [[ -n "$approval" ]] && result=$(LC_ALL=C awk -F= -v key="$platform:$name" -v version="$version" '
                 $1 == key { found=1; if ($2 == version) match_found=1 }
                 END {
@@ -87,50 +87,51 @@ audit_unix_mail_versions() {
             fi
         done <<< "$packages"
     else
-        command_result+="공급사 패키지 조회 불가"$'\n'
+        command_result+=$'- 공급사 패키지: 조회 불가\n'
     fi
 
-    if result=$(command_ran "postconf -h mail_version"; LC_ALL=C postconf -h mail_version 2>/dev/null) && [[ "$result" =~ $version_pattern ]]; then
-        command_result+="Postfix=${result}"$'\n'
+    if result=$(command_exec LC_ALL=C postconf -h mail_version 2>/dev/null) && [[ "$result" =~ $version_pattern ]]; then
+        command_result+="- Postfix: ${result}"$'\n'
     fi
-    if result=$(command_ran "exim -bV"; LC_ALL=C exim -bV 2>/dev/null | awk '$1 == "Exim" && $2 == "version" { print $3 }') &&
+    if result=$(command_exec LC_ALL=C exim -bV 2>/dev/null | awk '$1 == "Exim" && $2 == "version" { print $3 }') &&
        [[ "$result" =~ $version_pattern ]]; then
-        command_result+="Exim=${result}"$'\n'
+        command_result+="- Exim: ${result}"$'\n'
     fi
-    if result=$(command_ran "sendmail -d0.1 -bt"; LC_ALL=C sendmail -d0.1 -bt </dev/null 2>/dev/null | awk '$1 == "Version" { print $2 }') &&
+    if result=$(command_exec LC_ALL=C sendmail -d0.1 -bt </dev/null 2>/dev/null | awk '$1 == "Version" { print $2 }') &&
        [[ "$result" =~ $version_pattern ]]; then
-        command_result+="Sendmail=${result}"$'\n'
+        command_result+="- Sendmail: ${result}"$'\n'
     fi
 
     if result=$(count_unix_daemons 'sendmail|exim|exim4|postfix'); then
-        command_result+="식별한 메일 데몬 ${result}개"$'\n'
+        command_result+="- 식별한 메일 데몬: ${result}개"$'\n'
     else
-        command_result+="메일 데몬 조회 불가"$'\n'
+        command_result+=$'- 메일 데몬: 조회 불가\n'
     fi
     case "$platform" in
         AIX)
-            if service=$(command_ran "lssrc -s sendmail"; LC_ALL=C lssrc -s sendmail 2>/dev/null | awk '
+            if service=$(command_exec LC_ALL=C lssrc -s sendmail 2>/dev/null | awk '
                 $1 == "sendmail" && $NF ~ /^(active|inoperative)$/ { print $NF }
             ') && [[ -n "$service" ]]; then
-                command_result+="Sendmail SRC ${service}"$'\n'
+                command_result+="- Sendmail SRC: ${service}"$'\n'
             else
-                command_result+="Sendmail SRC 조회 불가"$'\n'
+                command_result+=$'- Sendmail SRC: 조회 불가\n'
             fi
             ;;
         Solaris)
-            if service=$(command_ran "svcs -a -H -o state,fmri"; LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
+            if service=$(command_exec LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
                 $2 ~ /^svc:\// { seen++ }
                 $2 ~ /^svc:\/network\/smtp(:|\/)/ && $1 ~ /^(online|degraded)$/ { running++ }
                 END { if (!seen) exit 1; print running+0 }
             '); then
-                command_result+="SMTP SMF 활성 상태 ${service}건"$'\n'
+                command_result+="- SMTP SMF 활성 상태: ${service}건"$'\n'
             else
-                command_result+="SMTP SMF 조회 불가"$'\n'
+                command_result+=$'- SMTP SMF: 조회 불가\n'
             fi
             ;;
     esac
 
-    command_result+="확인한 패키지 ${installed}개, 승인 목록에서 대조한 패키지 ${compared}개, 불일치 ${unmatched}개"
+    command_result+="- 확인한 패키지: ${installed}개"$'\n'
+    command_result+="- 승인 목록에서 대조한 패키지: ${compared}개"$'\n'"- 불일치: ${unmatched}개"
     if (( unmatched > 0 )); then
         inspection_summary="설치 버전이 기관 승인 목록의 버전과 다릅니다. 설치 버전이 최신 보안 패치 수준인지 확인하세요."
     fi
@@ -158,7 +159,7 @@ GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 
 diagnose() {
 
 
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_unix_mail_versions AIX
 
     save_dual_result \
@@ -168,7 +169,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

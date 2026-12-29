@@ -42,7 +42,7 @@ GUIDELINE_REMEDIATION="root 계정의 환경 설정 파일(/.profile, /.bashrc �
 diagnose() {
     local root_path="" status="수동진단"
     local inspection_summary="root의 PATH를 확인할 수 없습니다. 관리자 로그인 환경에서 실행하세요."
-    local command_result="" path_dir metadata
+    local command_result="- root PATH: 확인 불가" path_dir metadata
     local path_entries=()
     diagnosis_result="MANUAL"
 
@@ -50,7 +50,7 @@ diagnose() {
         root_path="$U14_SESSION_PATH"
     fi
     if [[ -n "$root_path" ]]; then
-        command_result="현재 PATH: [ ${root_path} ]"
+        command_result="- 현재 PATH: ${root_path}"
         if [[ "$root_path" == "." || "$root_path" == :* || "$root_path" == .:* ||
               "$root_path" == *:.:* || "$root_path" == *::* ||
               "$root_path" == "./" || "$root_path" == ./:* || "$root_path" == *:./:* ]]; then
@@ -63,15 +63,15 @@ diagnose() {
             inspection_summary="root PATH의 앞이나 중간에 현재 디렉터리 요소가 없습니다."
         fi
 
-        if [[ -d /root ]] && metadata=$(command_ran "ls -ld /root"; LC_ALL=C ls -ld /root 2>/dev/null); then
-            command_result+=" | 참고: ${metadata}"
+        if [[ -d /root ]] && metadata=$(command_exec LC_ALL=C ls -ld /root 2>/dev/null); then
+            command_result+=$'\n'"- /root 권한: ${metadata%% *}"
         fi
         IFS=: read -r -a path_entries <<< "${root_path}:sentinel"
         for path_dir in "${path_entries[@]}"; do
             if [[ "$path_dir" == /* && -d "$path_dir" ]] &&
-               metadata=$(command_ran "ls -ldL $path_dir"; LC_ALL=C ls -ldL "$path_dir" 2>/dev/null) &&
+               metadata=$(command_exec LC_ALL=C ls -ldL "$path_dir" 2>/dev/null) &&
                [[ "${metadata:8:1}" == w ]]; then
-                command_result+=" | 참고: 기타 사용자 쓰기 가능 ${path_dir} (${metadata%% *})"
+                command_result+=$'\n'"- 기타 사용자 쓰기 가능: ${path_dir} (${metadata%% *})"
             fi
         done
     fi
@@ -79,14 +79,14 @@ diagnose() {
     # 세션 PATH 외에 root 로그인 환경설정 파일의 PATH 대입도 확인한다.
     if [[ "$diagnosis_result" != VULNERABLE ]]; then
         local root_row="" root_home="/" root_shell="" startup_file found="" bad_files="" unread=""
-        root_row=$(command_ran "awk -F: \$1 == \"root\" { print \$6 \":\" \$7; exit } /etc/passwd"; awk -F: '$1 == "root" { print $6 ":" $7; exit }' /etc/passwd 2>/dev/null || true)
+        root_row=$(command_exec awk -F: '$1 == "root" { print $6 ":" $7; exit }' /etc/passwd 2>/dev/null || true)
         [[ -z "$root_row" ]] || { root_home="${root_row%%:*}"; root_shell="${root_row#*:}"; }
         root_home="${root_home%/}"
         local startup_files=(/etc/profile /etc/environment "${root_home}/.profile" "${root_home}/.kshrc" "${root_home}/.bash_profile" "${root_home}/.bashrc")
         [[ "$root_shell" != *csh ]] || startup_files+=(/etc/csh.cshrc /etc/csh.login /etc/.login "${root_home}/.cshrc" "${root_home}/.login")
         for startup_file in "${startup_files[@]}"; do
             [[ -e "$startup_file" ]] || continue
-            if [[ ! -r "$startup_file" ]] || ! found=$(command_ran "awk $startup_file"; awk '
+            if [[ ! -r "$startup_file" ]] || ! found=$(command_exec awk '
                 { sub(/(^|[[:space:]])#.*/, "") }
                 {
                     count=split($0, part, ";")
@@ -116,11 +116,12 @@ diagnose() {
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="root 환경설정 파일의 PATH 앞이나 중간에 현재 디렉터리 요소가 있습니다: ${bad_files% }"
-            command_result+=" | 환경설정 파일: ${bad_files% }"
+            command_result+=$'\n'"- 환경설정 파일: ${bad_files% }"
         elif [[ -n "$unread" && "$diagnosis_result" == GOOD ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="root 환경설정 파일을 읽지 못했습니다: ${unread% }"
+            command_result+=$'\n'"- 읽지 못한 환경설정 파일: ${unread% }"
         fi
     fi
 
@@ -131,7 +132,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "printf %s \$PATH; ls -ld" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

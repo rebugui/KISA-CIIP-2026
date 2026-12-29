@@ -24,6 +24,7 @@ $CATEGORY = "4.로그관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -37,12 +38,12 @@ if (-not (Test-RunallMode)) {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '유효한 시간 동기화 클라이언트 설정을 확인하십시오.'
-$commandExecuted = 'w32tm /query /configuration'
+$commandExecuted = '실행 없음: Windows 시간 서비스 조회 전 중단'
 try {
-    $config = @(w32tm /query /configuration 2>&1)
+    $config = @(Invoke-CiipCommand { w32tm /query /configuration 2>&1 } -Native)
     if ($LASTEXITCODE -ne 0) { throw 'Windows 시간 서비스 설정을 조회할 수 없습니다.' }
-    $commandOutput = $config -join [Environment]::NewLine
-    $client = [regex]::Match($commandOutput, '(?ims)^NtpClient[^\r\n]*\r?\n(?<settings>.*?)(?=\r?\n\s*\r?\n|\z)')
+    $configurationText = $config -join [Environment]::NewLine
+    $client = [regex]::Match($configurationText, '(?ims)^NtpClient[^\r\n]*\r?\n(?<settings>.*?)(?=\r?\n\s*\r?\n|\z)')
     $settings = $client.Groups['settings'].Value
     $mode = [regex]::Match($settings, '(?im)^Type:[ \t]*(\w+)').Groups[1].Value
     $enabled = [regex]::Match($settings, '(?im)^Enabled:[ \t]*([01])\b').Groups[1].Value
@@ -59,8 +60,13 @@ try {
     } elseif ($enabled -eq '1' -and $mode -in 'NT5DS','AllSync') {
         $summary = '도메인 또는 대체 공급자에 적용된 시간 원본을 확인하십시오.'
     }
+    $commandOutput = @(
+        "- NtpClient 동기화 유형: $(if ($mode) { $mode } else { '확인 불가' })"
+        "- NtpClient 사용 여부: $(if ($enabled -eq '1') { '사용' } elseif ($enabled -eq '0') { '사용 안 함' } else { '확인 불가' })"
+        "- NtpServer: $(if ($peer) { $peer } else { '확인 불가' })"
+    ) -join "`n"
 } catch {
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- Windows 시간 서비스 설정: 확인 불가'
 }
 
 # Define guideline variables

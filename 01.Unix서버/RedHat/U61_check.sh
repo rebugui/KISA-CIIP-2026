@@ -27,7 +27,6 @@ audit_unix_snmp_acl() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 중인 SNMP 에이전트의 원본·사용자·뷰 제한을 기관 승인 정책과 대조하세요."
-    command_executed="기본 SNMP 설정에서 원본·뷰·수신 주소 선언 조회"
     command_result=""
 
     case "$platform" in
@@ -36,16 +35,18 @@ audit_unix_snmp_acl() {
         Solaris) net_files+=("$etc/sma/snmp/snmpd.conf" "$etc/net-snmp/snmp/snmpd.conf") ;;
     esac
 
-    command_ran "파일 존재 확인: ${net_files[*]}"
+    command_none "기본 경로에서 SNMP 접근 설정을 조회할 일반 파일을 찾지 못함"
     for file in "${net_files[@]}"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && counts=$(query_snmp_access_counts "$file" acl) &&
            [[ "$counts" =~ ^([0-9]+:){10}[0-9]+$ ]]; then
             IFS=: read -r legacy v3 broad includes explicit unknown views access loopback wildcard other <<< "$counts"
-            command_result+="Net-SNMP community 기반 지시자 ${legacy}건, SNMPv3 관련 지시자 ${v3}건, 원본 전체 허용 후보 ${broad}건, 별도 원본 지정 ${explicit}건, 원본 해석 불가 ${unknown}건, 포함 파일 지시자 ${includes}건"$'\n'
-            command_result+="Net-SNMP 뷰 ${views}건, 접근 규칙 ${access}건, 수신 주소 루프백 ${loopback}건, 전체 주소 ${wildcard}건, 기타 ${other}건"$'\n'
+            command_result+="- $file 지시자: community 기반 ${legacy}건, SNMPv3 관련 ${v3}건, 포함 파일 ${includes}건"$'\n'
+            command_result+="- 출발지 제한: 전체 허용 후보 ${broad}건, 별도 지정 ${explicit}건, 해석 불가 ${unknown}건"$'\n'
+            command_result+="- Net-SNMP 접근 제어: 뷰 ${views}건, 접근 규칙 ${access}건"$'\n'
+            command_result+="- 수신 주소: 루프백 ${loopback}건, 전체 주소 ${wildcard}건, 기타 ${other}건"$'\n'
         else
-            command_result+="Net-SNMP 설정 조회 불가"$'\n'
+            command_result+="- $file: 확인 불가 (Net-SNMP 설정 조회 실패)"$'\n'
         fi
     done
 
@@ -56,7 +57,7 @@ audit_unix_snmp_acl() {
             "$etc/snmpdv3.conf") dialect=aixv3 ;;
             *) dialect=hpux ;;
         esac
-        if [[ -f "$file" ]] && counts=$(command_ran "awk $file"; LC_ALL=C awk -v dialect="$dialect" '# Count source and access declarations without disclosing their contents.
+        if [[ -f "$file" ]] && counts=$(command_exec LC_ALL=C awk -v dialect="$dialect" '# Count source and access declarations without disclosing their contents.
 /^[[:space:]]*#/ { next }
 {
     directive=tolower($1)
@@ -97,18 +98,18 @@ audit_unix_snmp_acl() {
 }
 END { print broad+0, explicit+0, unknown+0, views+0, access+0 }' "$file" 2>/dev/null); then
             read -r broad explicit unknown views access <<< "$counts"
-            command_result+="${platform} 원본 전체 허용 후보 ${broad}건, 별도 원본 지정 ${explicit}건, 원본 해석 불가 ${unknown}건, 뷰 ${views}건, 접근 규칙 ${access}건"$'\n'
+            command_result+="- ${platform} 출발지 제한: 전체 허용 후보 ${broad}건, 별도 지정 ${explicit}건, 해석 불가 ${unknown}건"$'\n'
+            command_result+="- ${platform} 접근 제어: 뷰 ${views}건, 접근 규칙 ${access}건"$'\n'
         else
-            command_result+="${platform} 네이티브 SNMP 설정 조회 불가"$'\n'
+            command_result+="- ${platform} SNMP 설정: 확인 불가 (조회 실패)"$'\n'
         fi
     done
 
     if [[ -z "$command_result" ]]; then
-        command_result="기본 경로에서 SNMP 접근 설정을 조회하지 못했습니다."$'\n'
+        command_result="- SNMP 접근 설정: 확인 불가 (기본 경로의 설정 파일 미확인)"$'\n'
     fi
     case "$platform" in
         AIX|HP-UX|Solaris)
-            command_executed+=" 및 플랫폼별 활성 필터 조회"
             record_unix_native_filter_evidence "$platform"
             ;;
     esac
@@ -116,8 +117,7 @@ END { print broad+0, explicit+0, unknown+0, views+0, access+0 }' "$file" 2>/dev/
 }
 
 query_snmp_access_counts() {
-    command_ran "awk (SNMP 접근 설정) ${1:-/etc/snmp/snmpd.conf}"
-    LC_ALL=C awk -v scope="${2:-versions}" '
+    command_exec LC_ALL=C awk -v scope="${2:-versions}" '
         /^[[:space:]]*#/ { next }
         {
             directive=tolower($1)
@@ -169,11 +169,10 @@ query_snmp_access_counts() {
 record_unix_filter_output() {
     local label="$1" lines
     shift
-    command_ran "$*"
-    if lines=$(LC_ALL=C "$@" 2>/dev/null | awk '/[^[:space:]]/ { n++ } END { print n+0 }'); then
-        command_result+="$label: 출력 ${lines}줄"$'\n'
+    if lines=$(command_exec LC_ALL=C "$@" 2>/dev/null | awk '/[^[:space:]]/ { n++ } END { print n+0 }'); then
+        command_result+="- $label: 출력 ${lines}줄"$'\n'
     else
-        command_result+="$label: 조회 불가"$'\n'
+        command_result+="- $label: 확인 불가 (조회 실패)"$'\n'
     fi
 }
 
@@ -207,12 +206,12 @@ GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 �
 
 
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_unix_snmp_acl RedHat /etc
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     

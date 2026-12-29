@@ -41,6 +41,7 @@ $CiipMssqlReviewState = @{
     Failures = [Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
     Needs = @{}
     Cache = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    Commands = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
     Asked = [Collections.Generic.Dictionary[string,bool]]::new([StringComparer]::Ordinal)
 }
 $records = @{}
@@ -84,9 +85,6 @@ try {
         $json = $record | ConvertTo-Json -Depth 10
         $results += $json
         Append-RunallTextResult -JsonObj $json -TxtFile $TXT_FILE
-        if ($record.operator_statement) {
-            Add-Content -LiteralPath $TXT_FILE -Encoding UTF8 -Value ("담당자 진술: " + $record.operator_statement)
-        }
     }
 }
 finally {

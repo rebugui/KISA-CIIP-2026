@@ -42,13 +42,12 @@ GUIDELINE_REMEDIATION="/etc/hosts.lpd 파일 제거 또는 /etc/hosts.lpd 파일
 diagnose() {
     local status="" inspection_summary="" command_result="" command_executed=""
     local file=/etc/hosts.lpd
-    command_ran "파일 존재 확인: $file"
     if [[ -d "${file%/*}" && -x "${file%/*}" && ! -e "$file" && ! -L "$file" ]]; then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="hosts.lpd 파일이 없습니다."
-        command_result="$file: 없음"
-        command_executed="hosts.lpd 존재 여부 확인"
+        command_result="- $file: 없음"
+        command_none "$file 파일 없음"
     else
         audit_unix_root_file "$file" 0600
     fi
@@ -60,7 +59,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

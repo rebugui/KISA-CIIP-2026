@@ -4,13 +4,13 @@
 source "$SCRIPT_DIR/lib/bounded_check.sh" || exit 1
 
 run_bounded_check() (
-    ciip_bounded_check 30 env "$mode=1" bash "$@"
+    ciip_bounded_item "$web_workspace" 30 env "$mode=1" bash "$@"
 )
 
 run_single_check() {
     local item_id="$1"
     local script_file="${SCRIPT_DIR}/${item_id//-/}_check.sh"
-    local tmp_output=$(mktemp)
+    local tmp_output="$web_workspace/item-output"
 
     # 스크립트 파일 존재 확인
     if [ ! -f "$script_file" ]; then
@@ -363,10 +363,14 @@ run_all() {
 }
 
 
-main() (
+main() {
+    local arguments_dir="" status=0 REPORT_PATH=""
+    web_workspace=$(mktemp -d) || return 1
+    trap 'rm -rf -- "$web_workspace"' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
     if [[ -z "${CIIP_RUN_ALL_ARGUMENTS:-}" ]]; then
         if [[ "${WEB_STRICT_BATCH:-0}" == 1 ]]; then
-            local status=0 REPORT_PATH=""
             run_all "$@" >&2 || status=$?
             [[ -z "$REPORT_PATH" ]] || printf '%s\n' "$REPORT_PATH"
             return "$status"
@@ -375,9 +379,7 @@ main() (
         return
     fi
 
-    local arguments_dir status=0 REPORT_PATH=""
-    arguments_dir=$(mktemp -d) || return 1
-    trap 'rm -rf -- "$arguments_dir"' EXIT
+    arguments_dir="$web_workspace"
     if ! process_item_json arguments "$CIIP_RUN_ALL_ARGUMENTS" "$arguments_dir" "${DIAGNOSIS_ITEMS[@]}"; then
         echo "Invalid CIIP_RUN_ALL_ARGUMENTS: use an object of item IDs to argument lists." >&2
         return 1
@@ -387,4 +389,4 @@ main() (
         printf '%s\n' "$REPORT_PATH"
     fi
     return "$status"
-)
+}

@@ -31,10 +31,9 @@ audit_unix_snmp_service() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="SNMP 데몬, 기동 설정 또는 UDP 포트의 실제 사용을 확인하세요."
-    command_executed="SNMP 데몬·운영체제 서비스 상태와 UDP 161/162 로컬 목록 조회"
 
     [[ "$platform" != HP-UX ]] || state_field=state
-    if result=$(command_ran "ps -e -o $state_field -o comm"; LC_ALL=C ps -e -o "$state_field" -o comm 2>/dev/null | awk -v names="$names" '
+    if result=$(command_exec LC_ALL=C ps -e -o "$state_field" -o comm 2>/dev/null | awk -v names="$names" '
         NR > 1 && $1 ~ /^[A-Za-z]$/ && NF >= 2 {
             seen++
             name=$2
@@ -61,7 +60,7 @@ audit_unix_snmp_service() {
 
     case "$platform" in
         AIX)
-            if result=$(command_ran "lssrc -a"; LC_ALL=C lssrc -a 2>/dev/null | awk -v names="$names" '
+            if result=$(command_exec LC_ALL=C lssrc -a 2>/dev/null | awk -v names="$names" '
                 $1 == "Subsystem" && $NF == "Status" { seen=1 }
                 $1 ~ ("^(" names ")$") {
                     if ($NF == "active") active++
@@ -96,7 +95,7 @@ audit_unix_snmp_service() {
             done
             ;;
         Solaris)
-            if result=$(command_ran "svcs -a -H -o state,fmri"; LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
+            if result=$(command_exec LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
                 $2 ~ /^svc:\// { seen++ }
                 $2 ~ /^svc:\/(application\/management|network)\/(sma|net-snmp|snmp|snmpd|snmpdx|snmptrapd)(:|$)/ {
                     if ($1 == "online" || $1 == "degraded") active++
@@ -112,7 +111,9 @@ audit_unix_snmp_service() {
             ;;
     esac
 
-    command_result="실행 중인 SNMP 데몬 ${process_report}, 서비스 활성 ${native_active}건, 기동·미확정 상태 ${startup}건, UDP 로컬 포트 ${port_report}, 조회 불가 ${unknown}건"
+    printf -v command_result -- '- 실행 중인 SNMP 데몬: %s\n- 서비스 활성: %s건\n- 기동·미확정 상태: %s건\n- UDP 로컬 포트: %s\n- 조회 불가: %s건' \
+        "$process_report" "$native_active" "$startup" "$port_report" "$unknown"
+    command -v lssrc >/dev/null 2>&1 || command_result+=$'\n- lssrc: 명령 없음'
     if (( processes + native_active > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -147,7 +148,7 @@ GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 �
 diagnose() {
 
 
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_unix_snmp_service AIX /etc
 
     save_dual_result \
@@ -157,7 +158,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-08"
@@ -39,9 +40,9 @@ if (-not (Test-RunallMode)) {
 $commandExecuted = 'bcdedit /enum osloader'
 $commandOutput = ""
 try {
-    $bcdOutput = bcdedit /enum osloader 2>&1 | Out-String
+    $bcdOutput = Invoke-CiipCommand { bcdedit /enum osloader 2>&1 } -Native | Out-String
     $bcdExitCode = $LASTEXITCODE
-    $commandOutput = $bcdOutput
+    $commandOutput = '- BCD 부팅 항목: 확인 불가 (조회 실패 또는 권한 부족)'
 
     if ($bcdExitCode -ne 0 -or
         $bcdOutput -match 'Access is denied' -or
@@ -93,8 +94,10 @@ try {
         $finalResult = "MANUAL"
         $status = "수동진단"
         if ($ambiguous -or !$targets.Count) {
+            $commandOutput = "- BCD 부팅 항목: 확인 불가 (식별 불완전)`n- 식별한 Windows 부팅 대상: $($targets.Count)개"
             $summary = "BCD 항목에서 Windows 부팅 대상과 복구 환경을 모두 식별할 수 없습니다. 디스크 구성과 설치 OS 목록을 확인하세요."
         } else {
+            $commandOutput = "- Windows 부팅 대상: $($targets.Count)개`n- 연결된 복구 항목: $($recoveryCandidates.Count)개"
             $summary = "BCD에서 Windows 부팅 대상 $($targets.Count)개와 연결된 복구 항목 $($recoveryCandidates.Count)개를 확인했습니다. 다른 부트 관리자 및 오래된 항목이 있는지 디스크 구성과 운영체제 설치 목록을 대조하세요."
         }
     }
@@ -102,7 +105,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "진단 실패: msconfig 또는 레지스트리 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패"
+    $commandOutput = '- BCD 부팅 항목: 확인 불가 (조회 실패)'
 }
 
 # 2. 결과 저장

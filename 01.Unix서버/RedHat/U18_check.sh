@@ -25,19 +25,18 @@ audit_linux_root_file() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="${file}의 소유자와 권한을 확인할 수 없습니다."
-    command_result=""
+    command_result="- $file 소유자·권한: 확인 불가 (파일 없음 또는 조회 실패)"
     local metadata listing
-    command_ran "파일 존재 확인: $file"
-    command_executed="stat -L -c '%u:%a:%U' ${file}"
+    command_none "$file 경로에서 일반 파일을 확인할 수 없음"
     if [[ -f "$file" ]] &&
-       metadata="$(command_ran "stat -Lc '%u:%a:%U' -- $file"; stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
+       metadata="$(command_exec stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" &&
        [[ "$metadata" =~ ^([0-9]+):([0-7]{1,4}):([^:]+)$ ]]; then
         local owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}"
-        command_result="${file} 소유자 UID ${owner} (${name}), 권한 ${mode}"
+        command_result="- $file 소유자: $name (UID $owner)"$'\n'"- $file 권한: $mode"
         if { [[ "$owner" == 0 ]] || [[ "$allow_service_owners" == true && "$name" =~ ^(bin|sys)$ ]]; } && (( (8#$mode & ~(8#$allowed)) == 0 )); then
-            if ! listing="$(command_ran "ls -ldL -- $file"; LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
+            if ! listing="$(command_exec LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
                 [[ "${listing:10:1}" != " " && "${listing:10:1}" != "." ]]; then
-                command_result+=" / 확장 ACL 또는 권한 표시 확인 필요"
+                command_result+=$'\n- 확장 ACL 또는 권한 표시: 추가 확인 필요'
                 inspection_summary="${file}의 유효 접근 권한을 확인하세요."
                 return 0
             fi
@@ -66,11 +65,11 @@ GUIDELINE_REMEDIATION="플랫폼별 패스워드 저장소를 확인하고 소�
 
 
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_linux_root_file /etc/shadow 0400
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" \
-        "$inspection_summary" "$command_result" "$command_executed" \
+        "$inspection_summary" "$command_result" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

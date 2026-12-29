@@ -24,6 +24,7 @@ $CATEGORY = "2.서비스관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -40,11 +41,12 @@ $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "해당 제품·서비스 채널의 최신 빌드와 기관 업데이트 적용 절차를 확인하십시오."
 $procedure = $env:CIIP_WINDOWS_UPDATE_PROCEDURE
-$commandExecuted = "Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' (CurrentBuildNumber, UBR)"
+$commandExecuted = '실행 없음: 설치 빌드 조회 전 중단'
 try {
-    $info = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+    $info = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop } `
+        -Fields CurrentBuildNumber,UBR
     $installed = "$($info.CurrentBuildNumber).$($info.UBR)"
-    $commandOutput = "설치 빌드: $installed"
+    $commandOutput = "- 설치 빌드: $(if ($installed -match '^\d+\.\d+$') { $installed } else { '확인 불가' })"
     $baseline = $env:CIIP_WINDOWS_LATEST_BUILD
     $stale = $false
     $current = $false
@@ -55,13 +57,15 @@ try {
             $stale = $localVersion.Minor -lt $latestVersion.Minor
             $current = $localVersion -eq $latestVersion
         }
-        $commandOutput += "; 검토 기준: $latestVersion"
+        $commandOutput += "`n- 검토 기준: $latestVersion"
+    } else {
+        $commandOutput += "`n- 검토 기준: $(if (!$baseline) { '미지정' } else { '비교 불가' })"
     }
 } catch {
-    $commandOutput = "설치 빌드 또는 비교 기준 확인 실패"
+    $commandOutput = '- 설치 빌드 또는 비교 기준: 확인 불가'
 }
 if ($procedure -in 'ABSENT','ESTABLISHED') {
-    $commandOutput += "`n담당자 진술(CIIP_WINDOWS_UPDATE_PROCEDURE): $procedure (절차 문서·이행 기록 대조 필요)"
+    $commandOutput += "`n- 업데이트 절차(담당자 진술): $(if ($procedure -eq 'ABSENT') { '미수립' } else { '수립' })"
 }
 if ($stale) {
     $finalResult = "VULNERABLE"

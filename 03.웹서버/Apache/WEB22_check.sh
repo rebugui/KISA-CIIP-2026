@@ -41,7 +41,10 @@ summary="필수 오류 코드별 실제 응답과 승인된 공용 오류 페이
 evidence=""
 if scan="$(web_error_pages "$@" 2>/dev/null)"; then
     read -r result required checked bad incomplete <<< "$scan"
-    evidence="필수 오류 코드 ${required}개, 승인 내용 일치 ${checked}개, 기본 페이지 또는 정보 노출 ${bad}건, 추가 확인 ${incomplete}건"
+    evidence="- 필수 오류 코드: ${required}개
+- 승인 내용 일치: ${checked}개
+- 기본 페이지 또는 정보 노출: ${bad}건
+- 추가 확인: ${incomplete}건"
     case "$result" in
         GOOD) status="양호"; summary="필수 오류 응답에서 승인된 페이지 내용을 확인했습니다." ;;
         VULNERABLE) status="취약"; summary="오류 응답에 제품 기본 페이지 또는 내부 정보 노출이 확인됐습니다." ;;
@@ -56,9 +59,10 @@ if [[ -n "$evidence" && ( " $* " == *" --case "* || " $* " == *" --default "* ) 
             *) if (( listing )) && [[ "$argument" =~ ^[0-9]{3}$ ]]; then codes="${codes:+$codes, }$argument"; fi ;;
         esac
     done
-    evidence+=" 점검 범위: 필수 코드(${codes:-404, 500})에 대해 지정한 응답만 점검했습니다. 그 밖의 오류 코드와 다른 가상 호스트·경로는 점검하지 않았습니다."
+    evidence+=$'\n'"- 확인 범위: 필수 코드(${codes:-404, 500})에 지정한 응답 (다른 가상 호스트·경로 미확인)"
 fi
+[[ -n "$evidence" ]] || evidence="- 오류 응답: 확인 불가 (입력 또는 응답 파일 확인 필요)"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '저장 응답 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

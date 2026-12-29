@@ -43,22 +43,20 @@ diagnose() {
     diagnosis_result="unknown"
     local status="미진단"
     local inspection_summary=""
-    local command_result=""
+    local command_result="" active=""
     local units=(snmpd.service snmptrapd.service net-snmp.service)
     local unit proc_stat proc_line process_name process_state
     local readable_processes=0
-    local command_executed="systemctl is-active (SNMP units); /proc/<pid>/stat"
 
     if command -v systemctl >/dev/null 2>&1; then
         for unit in "${units[@]}"; do
-            command_ran "systemctl is-active $unit"
-            if systemctl is-active --quiet "$unit" 2>/dev/null; then
-                command_result="${command_result:+$command_result, }$unit: active"
+            if command_exec systemctl is-active --quiet "$unit" 2>/dev/null; then
+                active+="- 활성 SNMP 유닛: $unit"$'\n'
             fi
         done
     fi
 
-    command_ran "/proc/[0-9]*/stat 읽기"
+    command_processes /proc stat
     for proc_stat in /proc/[0-9]*/stat; do
         if ! { IFS= read -r proc_line < "$proc_stat"; } 2>/dev/null; then
             continue
@@ -73,13 +71,14 @@ diagnose() {
         esac
         case "$process_name" in
             snmpd|snmptrapd)
-                command_result="${command_result:+$command_result, }실행 프로세스: $process_name"
+                active+="- 실행 중인 SNMP 프로세스: $process_name"$'\n'
                 break
                 ;;
         esac
     done
 
-    if [[ -n "$command_result" ]]; then
+    if [[ -n "$active" ]]; then
+        command_result="${active%$'\n'}"
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="SNMP 서비스가 실행 중입니다. 업무상 필요한 경우 운영 목적과 보호 설정을 확인하세요."
@@ -87,30 +86,29 @@ diagnose() {
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="현재 실행 환경에서 활성 SNMP 서비스와 실행 중인 SNMP 데몬이 확인되지 않았습니다."
-        command_result="활성 SNMP 유닛 및 실행 중인 표준 SNMP 데몬 없음"
+        command_result="- 활성 SNMP 유닛: 확인된 유닛 없음"$'\n'"- 실행 중인 SNMP 프로세스: 없음"
     else
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="전체 프로세스 상태를 확인할 수 없어 SNMP 서비스 실행 여부를 검토해야 합니다."
-        command_result="프로세스 목록 조회 실패 또는 실행 권한 제한"
+        command_result="- 실행 중인 SNMP 프로세스: 확인 불가 (프로세스 목록 조회 실패 또는 실행 권한 제한)"
     fi
 
     # 이름이 다른 SNMP 에이전트는 UDP 161 수신으로 확인한다.
     if [[ "$diagnosis_result" == GOOD ]]; then
         local udp_list udp_ports="" udp_file
-        if udp_list="$(command_ran "ss -H -uln"; ss -H -uln 2>/dev/null)"; then
+        if udp_list="$(command_exec ss -H -uln 2>/dev/null)"; then
             udp_ports="$(awk '$4 ~ /:161$/ { n++ } END { print n+0 }' <<< "$udp_list")"
         elif [[ -r /proc/net/udp ]]; then
             local udp_tables=(/proc/net/udp)
             [[ ! -r /proc/net/udp6 ]] || udp_tables+=(/proc/net/udp6)
-            udp_ports="$(command_ran "awk FNR > 1 && toupper(\$2) ~ /:00A1\$/ { n++ } END { print n+0 } ${udp_tables[*]}"; awk 'FNR > 1 && toupper($2) ~ /:00A1$/ { n++ } END { print n+0 }' "${udp_tables[@]}" 2>/dev/null)" || udp_ports=""
+            udp_ports="$(command_exec awk 'FNR > 1 && toupper($2) ~ /:00A1$/ { n++ } END { print n+0 }' "${udp_tables[@]}" 2>/dev/null)" || udp_ports=""
         fi
-        command_executed+="; ss -H -uln (UDP 161)"
+        command_result+=$'\n'"- UDP 161 수신: ${udp_ports:-확인 불가}${udp_ports:+건}"
         if [[ "$udp_ports" != 0 ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="UDP 161 수신을 확인했거나 조회하지 못했습니다. 해당 포트를 사용하는 서비스를 확인하세요."
-            command_result+=" / UDP 161 수신 ${udp_ports:-조회 불가}"
         fi
     fi
 
@@ -121,7 +119,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

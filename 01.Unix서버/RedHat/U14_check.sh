@@ -39,10 +39,9 @@ diagnose() {
     diagnosis_result="GOOD"
     local inspection_summary="PATH 설정이 적절합니다."
     local command_result=""
-    local command_executed="echo \$PATH"
 
     # 1. 실제 데이터 추출
-    command_ran "환경 변수 PATH 확인 (CIIP_U14_SESSION_PATH 지정 시 그 값)"
+    command_none "스크립트 시작 시 받은 PATH 값을 셸 조건식으로만 검사함"
     local current_path="$U14_SESSION_PATH"
 
     # 2. 판정 로직: 맨 앞(.) 또는 중간(:.:) 확인
@@ -62,11 +61,18 @@ diagnose() {
     fi
 
     # 3. command_result에 실제 PATH 전체 기록
-    command_result="현재 PATH: [ ${current_path} ]"
+    command_result="- 세션 PATH: ${current_path:-확인 불가 (빈 값)}"
+    if [[ -n "${CIIP_U14_SESSION_PATH+x}" ]]; then
+        command_result+=$'\n- 확인 범위: CIIP_U14_SESSION_PATH로 지정한 값'
+    elif [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
+        command_result+=$'\n- 확인 범위: sudo 실행 세션 (root 로그인 환경 미확인)'
+    else
+        command_result+=$'\n- 확인 범위: 실행 세션 (환경 설정 파일 미확인)'
+    fi
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     

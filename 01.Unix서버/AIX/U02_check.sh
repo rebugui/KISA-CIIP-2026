@@ -44,7 +44,6 @@ diagnose() {
     local status="미진단"
     local inspection_summary=""
     local command_result=""
-    local command_executed=""
 
     # 진단 로직 구현
     # AIX는 /etc/security/user 파일에서 비밀번호 정책 확인
@@ -56,8 +55,6 @@ diagnose() {
     local complexity_ok=false
     local age_ok=false
 
-    # Raw command outputs
-    local security_user_output=""
     local newline=$'\n'
 
     # ============================================================================
@@ -68,19 +65,21 @@ diagnose() {
 
     if [ -f "$security_user_file" ]; then
         # Raw output 저장 (root 섹션 추출)
-        security_user_output=$(command_ran "awk /^root:/,/^\$/ {print} $security_user_file"; awk '/^root:/,/^$/ {print}' "$security_user_file" 2>/dev/null || echo "")
+        command_exec awk '/^root:/,/^$/ {print}' "$security_user_file" >/dev/null 2>&1 || :
+        command_result="- 점검 대상: $security_user_file (root 및 default 구획)"
 
         # 각 설정값 추출 (root 계정 기준)
         # root 구획의 값을 우선하고, 없으면 default 구획의 값을 적용한다.
         local effective="" key=""
         local minlen="" minalpha="" minother="" maxage=""
         for key in minlen minalpha minother maxage; do
-            effective=$(command_ran "awk $security_user_file"; awk -v key="$key" '
+            effective=$(command_exec awk -v key="$key" '
                 /^[[:space:]]*([*#]|$)/ { next }
                 /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
                 $1 == key && $2 == "=" { if (stanza == "root") own=$3; else if (stanza == "default") base=$3 }
                 END { print (own != "" ? own : base) }
-            ' "$security_user_file" 2>/dev/null || true)
+            ' "$security_user_file" 2>/dev/null) && command_result+="${newline}- root $key: ${effective:-설정 없음}" ||
+                command_result+="${newline}- root $key: 조회 불가"
             [[ -z "$effective" || "$effective" =~ ^[0-9]+$ ]] || { value_unknown=true; effective=""; }
             case "$key" in
                 minlen) minlen="$effective" ;;
@@ -107,9 +106,7 @@ diagnose() {
         local maxage_ok=false
 
         # 설정이 하나라도 있는지 확인
-        command_ran "grep -E ^[[:space:]]*(minlen|minalpha|minother|maxage)[[:space:]]*= $security_user_file"
-        command_ran "grep -E ^[[:space:]]*(minlen|minalpha|minother|maxage)[[:space:]]*= $security_user_file"
-        if grep -E '^[[:space:]]*(minlen|minalpha|minother|maxage)[[:space:]]*=' "$security_user_file" >/dev/null 2>&1; then
+        if command_exec grep -E '^[[:space:]]*(minlen|minalpha|minother|maxage)[[:space:]]*=' "$security_user_file" >/dev/null 2>&1; then
             has_policy=true
         fi
 
@@ -145,7 +142,8 @@ diagnose() {
     else
         config_details="[AIX /etc/security/user] 파일 없음"
         # 원본 ls -l 출력 저장 (파일 존재 여부 확인)
-        security_user_output=$(command_ran "ls -l $security_user_file"; ls -l "$security_user_file" 2>/dev/null || echo "File not found: ${security_user_file}")
+        command_exec ls -l "$security_user_file" >/dev/null 2>&1 || :
+        command_result="- $security_user_file: 일반 파일을 확인하지 못함"
         has_policy=false
     fi
 
@@ -160,8 +158,7 @@ diagnose() {
     # default·개별 구획: 적힌 값이 기준 미달이면 1(위반), default에 값이 없으면 2(확인 필요)
     local stanza_state=0
     if [ -f "$security_user_file" ]; then
-        command_ran "awk $security_user_file"
-        awk '
+        command_exec awk '
             /^[[:space:]]*([*#]|$)/ { next }
             /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
             $2 == "=" && $1 == "histexpire" && $3+0 > 0 { expire=1 }
@@ -197,11 +194,15 @@ diagnose() {
         inspection_summary="비밀번호 관리 정책이 부적절하게 설정됨 (${config_details})"
     fi
 
-    # 명령어 실행 결과 결합 (raw output)
-    local awk_output=$(command_ran "awk /^root:/,/^\$/ {print} $security_user_file"; awk '/^root:/,/^$/ {print}' "$security_user_file" 2>/dev/null || echo "No root section found")
-    command_result="[Command: awk '/^root:/,/^$/' /etc/security/user]${newline}${awk_output}"
-
-    command_executed="awk '/^root:/,/^$/ {print}' /etc/security/user"
+    command_exec awk '/^root:/,/^$/ {print}' "$security_user_file" >/dev/null 2>&1 || :
+    if [[ -f "$security_user_file" && -r "$security_user_file" ]]; then
+        case "$stanza_state" in
+            0) command_result+="${newline}- 계정별 정책: 기준 미달 값 미식별" ;;
+            1) command_result+="${newline}- 계정별 정책: 기준 미달 값 있음" ;;
+            2) command_result+="${newline}- 계정별 정책: 기본값 또는 조회 상태 확인 필요" ;;
+            *) command_result+="${newline}- 계정별 정책: 적용 범위 확인 필요" ;;
+        esac
+    fi
 
     #echo ""
     #echo "진단 결과: ${status}"
@@ -232,7 +233,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

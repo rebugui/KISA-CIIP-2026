@@ -30,17 +30,17 @@ inspect_unix_environment_file() {
         ! metadata="$(read_unix_file_metadata "$file")" ||
         [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
         unknown=$((unknown + 1))
-        evidence+="$file: 메타데이터 조회 불가"$'\n'
+        evidence+="- $file: 메타데이터 조회 불가"$'\n'
         return
     fi
     mode="${BASH_REMATCH[1]}" owner="${BASH_REMATCH[2]}"
     checked=$((checked + 1))
     if (( (10#$owner != 0 && 10#$owner != 10#$expected_owner) || (8#$mode & 0022) != 0 )); then
         violations=$((violations + 1))
-        evidence+="$file: 권한 $mode, UID $owner (허용 UID 0 또는 $expected_owner)"$'\n'
+        evidence+="- $file: 권한 $mode, UID $owner (허용 UID 0 또는 $expected_owner)"$'\n'
     elif ! unix_file_has_standard_access "$file" "$ls_flags"; then
         unknown=$((unknown + 1))
-        evidence+="$file: 확장 권한 또는 조회 상태 추가 확인 필요"$'\n'
+        evidence+="- $file: 확장 권한 또는 조회 상태 추가 확인 필요"$'\n'
     fi
 }
 
@@ -54,12 +54,11 @@ audit_unix_environment_permissions() {
     local account uid home name file evidence="" ls_flags
     local checked=0 violations=0 unknown=0
     ls_flags="$(unix_access_ls_flags)"
-    command_executed="시스템 및 로컬 계정 홈 환경 파일의 대상 UID·쓰기 권한 및 ls $ls_flags 확장 권한 표시 조회"
     # An unexpanded glob cannot distinguish an empty directory from denied listing.
     if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
           ( ! -d /etc/profile.d || ! -r /etc/profile.d || ! -x /etc/profile.d ) ]]; then
         unknown=$((unknown + 1))
-        evidence+="/etc/profile.d: 디렉터리 열람 불가 또는 디렉터리가 아님"$'\n'
+        evidence+="- /etc/profile.d: 디렉터리 열람 불가 또는 디렉터리가 아님"$'\n'
     fi
     for file in "$@"; do
         inspect_unix_environment_file "$file" 0
@@ -72,7 +71,7 @@ audit_unix_environment_permissions() {
             fi
             if unix_path_blocked "$home"; then
                 unknown=$((unknown + 1))
-                evidence+="$home: 접근 거부로 조회 불가"$'\n'
+                evidence+="- $home: 접근 거부로 조회 불가"$'\n'
                 continue
             fi
             [[ -d "$home" ]] || continue
@@ -87,7 +86,7 @@ audit_unix_environment_permissions() {
     else
         unknown=$((unknown + 1))
     fi
-    command_result="환경 파일 ${checked}건, 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"
+    printf -v command_result -- '- 환경 파일: %s건\n- 기준 미충족: %s건\n- 확인 불가: %s건' "$checked" "$violations" "$unknown"
     if [[ -n "$evidence" ]]; then
         command_result+=$'\n'"${evidence%$'\n'}"
     fi
@@ -137,7 +136,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

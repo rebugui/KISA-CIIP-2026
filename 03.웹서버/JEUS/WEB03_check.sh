@@ -24,24 +24,25 @@ diagnose() {
     local filename mode path
     local result status summary
     local unsafe=0 incomplete=0 evidence=""
+    command_none "보안 디렉터리 미지정 또는 조회할 일반 파일 없음"
 
     if [[ "$security_dir" != /* || ! -d "$security_dir" ]]; then
+        evidence="- 보안 디렉터리: 확인 불가 (유효한 절대 경로 미지정)"
         result="MANUAL"
         status="수동진단"
         summary="CIIP_JEUS_SECURITY_DIR에 점검 대상 JEUS 도메인의 SYSTEM_DOMAIN 디렉터리 절대 경로를 지정해야 합니다."
     else
         for filename in accounts.xml policies.xml; do
             path="${security_dir}/${filename}"
-            command_ran "stat -c '%a' $path"
             if [[ -L "$path" || ! -f "$path" ]] ||
-                ! mode="$(stat -c '%a' "$path" 2>/dev/null || stat -f '%OLp' "$path" 2>/dev/null)" ||
+                ! mode="$(command_exec stat -c '%a' "$path" 2>/dev/null || command_exec stat -f '%OLp' "$path" 2>/dev/null)" ||
                 [[ ! "$mode" =~ ^[0-7]{1,4}$ ]]; then
                 incomplete=1
-                evidence+="${filename}: 권한 확인 불가"$'\n'
+                evidence+="- ${filename}: 권한 확인 불가"$'\n'
                 continue
             fi
 
-            evidence+="${filename}: ${mode}"$'\n'
+            evidence+="- ${filename}: ${mode}"$'\n'
             # Accept only a subset of owner read/write bits, including mode 000.
             if (( (8#$mode & 07177) != 0 )); then
                 unsafe=1
@@ -64,7 +65,7 @@ diagnose() {
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report 'CIIP_JEUS_SECURITY_DIR 미지정 또는 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

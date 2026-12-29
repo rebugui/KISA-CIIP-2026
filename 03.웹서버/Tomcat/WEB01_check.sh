@@ -44,19 +44,30 @@ summary="실제 관리 애플리케이션의 Realm과 계정 파일을 확인하
 evidence=""
 if (( $# <= 1 )) && [[ -n "$account_file" ]] &&
     findings="$(inspect_tomcat_manager_accounts "$account_file" 2>/dev/null)"; then
-    evidence="계정 파일: $account_file; 기본 이름을 사용하는 XML 관리 역할 선언 후보 ${findings}건"
+    evidence="- 계정 파일: $account_file
+- 기본 이름을 사용하는 XML 관리 역할 선언 후보: ${findings}건"
     if (( findings )); then
         if candidates="$(inspect_tomcat_manager_accounts --candidate-inventory "$account_file" 2>/dev/null)"; then
-            evidence+=$'\n'"$candidates"
+            while IFS= read -r candidate; do
+                [[ -z "$candidate" ]] || evidence+=$'\n'"- 관리 역할 선언 후보: $candidate"
+            done <<< "$candidates"
         fi
         summary="선택한 XML에 기본 이름의 관리 역할 선언 후보가 있습니다. 이 파일과 활성 Realm·실제 관리 앱의 연결은 수집하지 않았습니다. 명시한 파일 경로도 활성 인증 증거는 아니므로 사용 여부를 대조하세요."
     else
         summary="제공된 계정 파일 밖의 관리 Realm과 배포된 관리자 앱을 확인하세요. 현재 XML에서는 기본 관리 계정명을 찾지 못했습니다."
     fi
+    evidence+=$'\n- 확인 범위: 선택한 XML 파일 (활성 Realm과의 연결 미확인)'
+elif [[ -z "$account_file" ]]; then
+    evidence="- 계정 파일: 미지정"
+elif (( $# > 1 )); then
+    evidence="- 계정 파일: 확인 불가 (여러 파일 지정)"
+else
+    evidence="- 계정 파일: $account_file
+- 관리 역할 선언: 확인 불가 (XML 판독 실패)"
 fi
 
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '계정 파일 없음 또는 XML 판독 불가')" "$GUIDELINE_PURPOSE" \
+    "" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
     "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

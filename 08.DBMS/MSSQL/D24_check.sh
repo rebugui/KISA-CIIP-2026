@@ -54,11 +54,11 @@ diagnose() {
 
     if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D24:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
-        evidence="master 레지스트리 관련 확장 저장 프로시저 ${BASH_REMATCH[1]}개, guest·public 직접 실행 권한 ${BASH_REMATCH[2]}건"
+        evidence="- master 레지스트리 관련 확장 저장 프로시저: ${BASH_REMATCH[1]}개"$'\n'"- guest·public 직접 실행 권한: ${BASH_REMATCH[2]}건"
         summary="제한 대상 프로시저 목록을 검토하고 guest·public의 직접 및 상속 실행 권한을 확인하세요."
     fi
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "read-only SQL Server registry procedure grants" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

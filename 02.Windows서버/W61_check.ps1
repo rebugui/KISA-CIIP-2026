@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -34,19 +35,21 @@ if (-not (Test-RunallMode)) {
 }
 
 # Inspect mounted fixed volumes, including volumes mounted in an NTFS directory.
-$commandExecuted = 'Get-CimInstance Win32_Volume -Filter ''DriveType=3'''
+$commandExecuted = '실행 없음: 고정 볼륨 조회 전 중단'
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "고정 볼륨의 파일 시스템을 확인하십시오."
 try {
-    $volumes = @(Get-CimInstance Win32_Volume -Filter 'DriveType=3' -ErrorAction Stop)
-    $commandExecuted += '; Get-CimInstance Win32_MountPoint'
-    $mountedIds = @(Get-CimInstance Win32_MountPoint -ErrorAction Stop | ForEach-Object { $_.Volume.DeviceID })
+    $volumes = @(Invoke-CiipCommand { Get-CimInstance Win32_Volume -Filter 'DriveType=3' -ErrorAction Stop } -Fields DeviceID,DriveLetter,Name,FileSystem,SystemVolume)
+    $mountedIds = @(Invoke-CiipCommand { Get-CimInstance Win32_MountPoint -ErrorAction Stop } -Fields Volume -Nested @{ Volume = 'DeviceID' } | ForEach-Object { $_.Volume.DeviceID })
     $checked = @($volumes | Where-Object { $_.DriveLetter -or $_.DeviceID -in $mountedIds })
-    $commandOutput = ($checked | ForEach-Object { "$($_.Name) $($_.FileSystem)" }) -join [Environment]::NewLine
+    $commandOutput = "- 검사 대상 고정 볼륨: $($checked.Count)개"
+    foreach ($volume in $checked) {
+        $commandOutput += "`n- $($volume.Name) 파일 시스템: $(if ($volume.FileSystem) { $volume.FileSystem } else { '확인 불가' })"
+    }
     $excluded = @($volumes | Where-Object { -not ($_.DriveLetter -or $_.DeviceID -in $mountedIds) })
     foreach ($volume in $excluded) {
-        $commandOutput += "$([Environment]::NewLine)제외(드라이브 문자·연결 지점 없음): $($volume.Name) $($volume.FileSystem) SystemVolume=$($volume.SystemVolume)"
+        $commandOutput += "`n- 제외 볼륨 (드라이브 문자·연결 지점 없음): $($volume.Name) $(if ($volume.FileSystem) { $volume.FileSystem } else { '확인 불가' })"
     }
     $excludedFat = @($excluded | Where-Object { $_.FileSystem -in 'FAT','FAT16','FAT32' -and $_.SystemVolume -ne $true })
     if ($checked | Where-Object { $_.FileSystem -in 'FAT','FAT16','FAT32' }) {
@@ -59,7 +62,7 @@ try {
         $status = "양호"
     }
 } catch {
-    $commandOutput = "고정 볼륨 조회 실패: $_"
+    $commandOutput = '- 고정 볼륨: 확인 불가 (조회 실패)'
 }
 
 # 2. lib를 통한 결과 저장

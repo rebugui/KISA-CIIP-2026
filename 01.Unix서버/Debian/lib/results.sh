@@ -85,9 +85,45 @@ escape_json_string() {
             escapes["\r"] = "\\r"
             escapes["\\"] = "\\\\"
             escapes["\""] = "\\\""
+            for (code = 128; code < 256; code++) byte[sprintf("%c", code)] = code
+        }
+        # Work in the C locale so even a malformed sequence can be read byte by byte.
+        function width(s, pos,    a,b,c,d) {
+            a = byte[substr(s,pos,1)]
+            b = byte[substr(s,pos+1,1)]
+            if (a < 194 || a > 244 || b < 128 || b > 191) return 0
+            if (a < 224) return 2
+            c = byte[substr(s,pos+2,1)]
+            if (c < 128 || c > 191 || (a == 224 && b < 160) || (a == 237 && b >= 160)) return 0
+            if (a < 240) return 3
+            d = byte[substr(s,pos+3,1)]
+            if (d < 128 || d > 191 || (a == 240 && b < 144) || (a == 244 && b >= 144)) return 0
+            return 4
+        }
+        function literal(s,    n,parts,j,res) {
+            n = split(s,parts,/\\/)
+            res = parts[1]
+            for (j = 2; j <= n; j++) res = res "\\\\" parts[j]
+            return res
+        }
+        function printable(s,    pos,ch,size,result,start) {
+            start = 1
+            for (pos = 1; pos <= length(s); pos += size) {
+                ch = substr(s,pos,1)
+                if (ch !~ /[\200-\377]/) {
+                    size = 1
+                } else if (!(size = width(s,pos))) {
+                    size = 1
+                    result = result literal(substr(s,start,pos-start)) sprintf("\\x%02X", byte[ch])
+                    start = pos + 1
+                }
+            }
+            if (start == 1) return s
+            return "(바이트 이스케이프) " result literal(substr(s,start))
         }
         {
             if (NR > 1) printf "%s", "\\n"
+            if ($0 ~ /[\200-\377]/) $0 = printable($0)
             for (i = 1; i <= length($0); i++) {
                 char = substr($0, i, 1)
                 printf "%s", (char in escapes ? escapes[char] : char)
@@ -297,60 +333,212 @@ save_json_result() {
     echo "${result_path}.json"
 }
 
-save_text_result() {
-    local item_id="$1"
-    local item_name="$2"
-    local status="$3"
-    local final_result="$4"
-    local inspection_summary="$5"
-    local command_result="$6"
-    local command_executed="$7"
-    local guideline_purpose="${8:-}"
-    local guideline_threat="${9:-}"
-    local guideline_criteria_good="${10:-}"
-    local guideline_criteria_bad="${11:-}"
-    local guideline_remediation="${12:-}"
+# 개별·일괄 보고서의 공통 머리말. 형식은 docs/report-format.md를 따른다.
+ciip_report_header() {
+    local title="$1" category="$2" platform="$3"
+    cat << EOF
+==============================================================================
+KISA-CIIP-2026 Vulnerability Assessment Scripts
+Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
+==============================================================================
 
+=================================================================
+KISA 취약점 진단 시스템 - ${title}
+=================================================================
+
+카테고리: ${category}
+플랫폼: ${platform}${CIIP_REPORT_INSTANCE:+ (인스턴스 ${CIIP_REPORT_INSTANCE})}
+진단 시간: $(date '+%Y-%m-%d %H:%M:%S')
+호스트네임: $(get_hostname)
+
+EOF
+}
+
+# 개별 점검의 카테고리와 플랫폼은 같은 폴더의 일괄 실행기와 같은 값을 쓴다.
+ciip_report_scope() {
+    local runner name
+    CIIP_REPORT_CATEGORY="미지정" CIIP_REPORT_PLATFORM="미지정"
+    for runner in "${SCRIPT_DIR:-.}"/*_run_all.sh; do
+        [[ -f "$runner" ]] || return 0
+        name="${runner##*/}"; name="${name%_run_all.sh}"; name="${name#*.}"
+        CIIP_REPORT_CATEGORY="${name%%_*}" CIIP_REPORT_PLATFORM="${name#*_}"
+        name=$(sed -n 's/^\(readonly \)*CATEGORY="\([^"]*\)".*/\2/p' "$runner" | head -1) || name=""
+        [[ -z "$name" ]] || CIIP_REPORT_CATEGORY="$name"
+        return 0
+    done
+}
+
+# JSON 레코드 하나를 항목 블록으로 출력한다. 개별·일괄이 같은 함수를 쓴다.
+# 값은 줄 단위로 흘려보내 큰 원본 출력도 한 문자열로 이어 붙이지 않는다.
+ciip_render_item() {
+    LC_ALL=C awk '
+        function odd_backslash(text) {
+            return match(text, /\\+$/) && RLENGTH % 2
+        }
+        function out(line) {
+            if (line == "") { blanks++; return }
+            if (printed) while (blanks > 0) { print ""; blanks-- }
+            blanks = 0; printed = 1
+            print line
+        }
+        function section(title) { print "\n" title; printed = 0; blanks = 0 }
+        function commands() {
+            blanks = 0
+            if (has("report_target")) out("- 점검 대상: " value("report_target"))
+            if (has("service_state")) out("- 서비스 상태: " value("service_state"))
+            if (!printed) out("- 확인한 내용 없음")
+            section("[실행 명령 및 결과]")
+            raw = 1
+        }
+        function flush(    line) {
+            line = buffer; buffer = ""
+            if (collecting) { collected = collected (collected == "" ? "" : "\n") line; return }
+            if (evidence && !raw && line == "[원본 출력]") { commands(); return }
+            out(line)
+        }
+        function has(key) { return (key in from) && (to[key] > from[key] || q[from[key]] != "") }
+        # Decode each JSON escape once so literal Windows paths and quoted text survive.
+        function emit(key,    j, m, x, parts, piece, c) {
+            if (!(key in from)) { flush(); return }
+            for (j = from[key]; j <= to[key]; j++) {
+                piece = q[j]
+                if (j < to[key]) piece = substr(piece, 1, length(piece) - 1)
+                m = split(piece, parts, /\\/)
+                if (m) buffer = buffer parts[1]
+                for (x = 2; x <= m; x++) {
+                    if (parts[x] == "") {
+                        buffer = buffer "\\"; x++
+                        if (x <= m) buffer = buffer parts[x]
+                        continue
+                    }
+                    c = substr(parts[x], 1, 1)
+                    if (c == "n") flush()
+                    else if (c == "t") buffer = buffer "\t"
+                    else if (c == "r") buffer = buffer "\r"
+                    else if (c == "/") buffer = buffer "/"
+                    else buffer = buffer "\\" c
+                    buffer = buffer substr(parts[x], 2)
+                }
+                if (j < to[key]) buffer = buffer "\""
+            }
+            flush()
+        }
+        function value(key) {
+            collecting = 1; collected = ""; emit(key); collecting = 0
+            return collected
+        }
+        { record = record $0 "\n" }
+        END {
+            # A regex, because older awk also splits at newlines for a one-character string.
+            n = split(record, q, /"/)
+            for (i = 2; i <= n; i = last + 2) {
+                last = i
+                while (last < n && odd_backslash(q[last])) last++
+                if (pending != "") {
+                    if (!(pending in from)) { from[pending] = i; to[pending] = last }
+                    pending = ""
+                } else if (q[last + 1] ~ /^[ \t\r\n]*:[ \t\r\n]*$/) pending = q[i]
+            }
+            separator = "============================================================"
+            id = value("item_id")
+            print separator
+            print "[" id "]" value("item_name")
+            print separator
+            print "[" id "-START]\n"
+            emit("summary")
+            section("[현황]")
+            evidence = 1; emit("command_result"); evidence = 0
+            if (!raw) {
+                commands()
+                command = value("command")
+                if (index(command, "실행 없음: ") == 1)
+                    out("(실행한 명령 없음: " substr(command, length("실행 없음: ") + 1) ")")
+                else if (command == "") out("(실행한 명령 없음: 사유 기록 없음)")
+                else { emit("command"); out("(원본 출력 기록 없음)") }
+            }
+            state = value("operator_statement_status")
+            if ((state != "" && state != "미질문") || has("operator_statement")) {
+                section("응답 상태: " (state == "" ? "답변" : state))
+                buffer = "담당자 진술: "; emit("operator_statement")
+            }
+            print "\n[" id "-END]"
+            print "\n[" id "]Result : " value("final_result")
+            section("[참고]")
+            buffer = "진단 목적: "; emit("purpose")
+            buffer = "보안 위협: "; emit("security_threat")
+            buffer = "양호 기준: "; emit("judgment_criteria_good")
+            buffer = "취약 기준: "; emit("judgment_criteria_bad")
+            buffer = "조치 방법: "; emit("remediation")
+            print "\n" separator
+        }
+    '
+}
+
+# 결과를 받지 못한 항목도 블록을 남긴다.
+ciip_render_failed_item() {
+    local id="$1" reason="$2" name separator="============================================================"
+    name=$(sed -n 's/^ITEM_NAME="\(.*\)"[[:space:]]*$/\1/p' "${SCRIPT_DIR:-.}/${id//-/}_check.sh" 2>/dev/null | head -1) || name=""
+    printf '%s\n[%s]%s\n%s\n[%s-START]\n\n점검 결과를 받지 못했습니다: %s\n\n[%s-END]\n\n[%s]Result : ERROR\n\n%s\n' \
+        "$separator" "$id" "$name" "$separator" "$id" "$reason" "$id" "$id" "$separator"
+}
+
+# 요약 파일 없이 한 번에 쓰는 일괄 실행기용. 블록 파일과 판정 파일을 받는다.
+ciip_report_batch_text() {
+    local category="$1" platform="$2" total="$3" blocks="$4" verdicts="$5" rule
+    rule='-----------------------------------------------------------------'
+    ciip_report_header "전체 항목 진단 결과" "$category" "$platform" || return 1
+    printf '%s\n상세 진단 결과\n%s\n' "$rule" "$rule"
+    cat -- "$blocks" || return 1
+    ciip_report_statistics "$total" < "$verdicts"
+}
+
+# 표준 입력의 "항목ID 판정" 줄로 통계와 꼬리말을 만든다.
+ciip_report_statistics() {
+    LC_ALL=C awk -v total="$1" -v finished="$(date '+%Y-%m-%d %H:%M:%S')" '
+        function list(title, key) {
+            print rule; printf "%s (%d개)\n", title, count[key]; print rule
+            print ids[key]
+            if (count[key]) print ""
+        }
+        NF >= 2 {
+            key = $2
+            if (key != "GOOD" && key != "VULNERABLE" && key != "MANUAL" && key != "N/A") key = "ERROR"
+            ids[key] = ids[key] (count[key]++ ? "\n" : "") $1
+        }
+        END {
+            rule = "-----------------------------------------------------------------"
+            footer = "================================================================="
+            known = count["GOOD"] + count["VULNERABLE"] + count["MANUAL"] + count["N/A"]
+            if (known + count["ERROR"] < total) count["ERROR"] = total - known
+            print "\n" rule "\n진단 통계\n" rule
+            printf "총 항목: %d\n양호: %d\n취약: %d\nN/A: %d\n진단 실패: %d\n수동: %d\n", \
+                total, count["GOOD"], count["VULNERABLE"], count["N/A"], count["ERROR"], count["MANUAL"]
+            printf "양호율: %.1f%%\n\n", total ? count["GOOD"] * 100 / total : 0
+            list("양호 항목", "GOOD"); list("취약 항목", "VULNERABLE"); list("수동 진단 항목", "MANUAL")
+            list("해당 없음 항목", "N/A"); list("진단 실패 항목", "ERROR")
+            print footer "\n진단 시간: " finished "\n" footer
+        }
+    '
+}
+
+save_text_result() {
     # Run-all 모드: 파일 생성 안함
     if is_runall_mode; then
         return 0
     fi
 
     # 개별 실행 모드: 파일로 저장
-    # Appendix C 형식으로 텍스트 결과 생성 (PC run_all 표준 형식)
-    local result_path
-    result_path=$(create_result_file_path "${item_id}") || return 1
-    ciip_write_new_report "${result_path}.txt" << EOF || return 1
-============================================================
-[${item_id}] ${item_name}
-============================================================
-[${item_id}-START]
-
-${inspection_summary}
-
-[현황]
-1) 진단 확인
-command: ${command_executed}
-command_result:
-${command_result}
-
-점검 ID: ${inspection_id}${CIIP_REPORT_INSTANCE:+ (인스턴스 ${CIIP_REPORT_INSTANCE})}
-직전 점검 ID: ${previous_id:-없음}
-${service_state_text:-}${statement_status_text:-}담당자 진술: ${CIIP_STATEMENT:-}
-
-[${item_id}-END]
-
-[${item_id}]Result : ${final_result}
-
-[참고]
-진단 목적: ${guideline_purpose}
-보안 위협: ${guideline_threat}
-양호 기준: ${guideline_criteria_good}
-취약 기준: ${guideline_criteria_bad}
-조치 방법: ${guideline_remediation}
-
-============================================================
-EOF
+    local result_path record CIIP_REPORT_CATEGORY CIIP_REPORT_PLATFORM
+    result_path=$(create_result_file_path "$1") || return 1
+    record=$(generate_json_content "$@") || return 1
+    ciip_report_scope
+    (
+        set -o pipefail
+        {
+            ciip_report_header "항목 진단 결과" "$CIIP_REPORT_CATEGORY" "$CIIP_REPORT_PLATFORM" &&
+                ciip_render_item <<< "$record"
+        } | ciip_write_new_report "${result_path}.txt"
+    ) || return 1
 
     echo "${result_path}.txt"
 }
@@ -375,7 +563,7 @@ ciip_statement_status() {
 
 # 파일 기반 전수 보고서에서 검증이 끝난 단일 JSON 객체에 응답 상태를 기록한다.
 ciip_record_file_statement_status() {
-    local directory="$1" item="$2" state="$3"
+    local directory="$1" state="$3"
     LC_ALL=C awk -v state="$state" '
         !written && /^[[:space:]]*\{/ {
             # 재점검 이력에서 객체 경계를 인식할 수 있도록 첫 줄을 보존한다.
@@ -385,13 +573,12 @@ ciip_record_file_statement_status() {
         { print }
         END { if (!written) exit 1 }
     ' "$directory/output" > "$directory/annotated" || return 1
-    mv "$directory/annotated" "$directory/output" || return 1
-    printf '%s 응답 상태: %s\n' "$item" "$state" >> "$directory/summary"
+    mv "$directory/annotated" "$directory/output"
 }
 
 # RESULTS_JSON 배열과 TXT_FILE을 사용하는 전수 보고서의 후속 인터뷰.
 ciip_record_batch_statements() {
-    local fields state entry interview_text=""
+    local fields state
     local index record question statement_json item_label
     local CIIP_STATEMENT="" CIIP_INPUT_ENDED=0
     local slot='"operator_statement": ""'
@@ -413,26 +600,81 @@ ciip_record_batch_statements() {
             statement_json=$(escape_json_string "$CIIP_STATEMENT")
         fi
         printf -v fields '"operator_statement": "%s",\n  "operator_statement_status": "%s"' "$statement_json" "$state"
-        RESULTS_JSON[index]="${record%%"$slot"*}${fields}${record#*"$slot"}"
-        # Keep response states and their answers together across shared filesystem writes.
-        printf -v entry '\n[%s] 응답 상태: %s\n' "$item_label" "$state"
-        interview_text+="$entry"
-        if [[ -n "$CIIP_STATEMENT" ]]; then
-            printf -v entry '[%s] 담당자 진술\n%s\n' "$item_label" "$CIIP_STATEMENT"
-            interview_text+="$entry"
-        fi
+        # Bash cuts long strings in quadratic time, so awk replaces the empty answer.
+        RESULTS_JSON[index]=$(CIIP_SLOT="$slot" CIIP_FIELDS="$fields" LC_ALL=C awk '
+            !done && (at = index($0, ENVIRON["CIIP_SLOT"])) {
+                $0 = substr($0, 1, at - 1) ENVIRON["CIIP_FIELDS"] substr($0, at + length(ENVIRON["CIIP_SLOT"]))
+                done = 1
+            }
+            { print }
+        ' <<< "$record") || return 1
     done
-    if [[ -n "$interview_text" ]]; then
-        printf '%s' "$interview_text" >> "$TXT_FILE"
-    fi
+    ciip_rewrite_batch_text
+}
+
+# 수집 중에는 블록을 하나씩 덧붙여 두고, 질문이 끝나면 응답과 실패 항목을 넣어 다시 쓴다.
+ciip_rewrite_batch_text() {
+    [[ -n "${TXT_FILE:-}" && -f "${TXT_FILE:-}" ]] || return 0
+    local record id failed=0 part="${TXT_FILE}.part"
+    local -a failures=(${FAILED_ITEMS[@]+"${FAILED_ITEMS[@]}"})
+    (
+        set -o pipefail
+        umask 077
+        set -C
+        [[ ! -e "$part" && ! -L "$part" ]] || exit 1
+        exec > "$part" || exit 1
+        trap 'rm -f -- "$part"' EXIT
+        {
+            sed '/^상세 진단 결과$/q' "$TXT_FILE" || exit 1
+            printf '%s\n' '-----------------------------------------------------------------'
+            for record in ${RESULTS_JSON[@]+"${RESULTS_JSON[@]}"}; do
+                id=$(sed -n 's/^  "item_id": "\([^"]*\)",$/\1/p' <<< "$record")
+                while (( failed < ${#failures[@]} )) && [[ "${failures[failed]}" < "$id" ]]; do
+                    printf '\n'; ciip_render_failed_item "${failures[failed]}" "진단 스크립트가 올바른 결과를 반환하지 않음"
+                    failed=$((failed + 1))
+                done
+                printf '\n'
+                ciip_render_item <<< "$record" || exit 1
+            done
+            while (( failed < ${#failures[@]} )); do
+                printf '\n'; ciip_render_failed_item "${failures[failed]}" "진단 스크립트가 올바른 결과를 반환하지 않음"
+                failed=$((failed + 1))
+            done
+        } | cat || exit 1
+        mv -f -- "$part" "$TXT_FILE" || exit 1
+        trap - EXIT
+    )
 }
 
 save_dual_result() {
-    local statement_status="" statement_status_json="" statement_status_text=""
+    local statement_status="" statement_status_json=""
     local CIIP_STATEMENT="${13:-}" inspection_id inspection_sequence=1 previous_id="" previous_json=null previous
     LAST_SAVED_ITEM_ID=""
+    # Collect the web service query before consuming and clearing the command log.
+    local service_state="" service_state_json=""
+    if [[ -f "${SCRIPT_DIR:-.}/lib/web_service_state.sh" ]] && source "${SCRIPT_DIR:-.}/lib/web_service_state.sh"; then
+        service_state=$(ciip_web_state) || service_state=""
+    fi
     # A script that records its commands reports them instead of a fixed label.
-    if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then
+    if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
+        if [[ -f "$CIIP_COMMAND_LOG.failed" ||
+              ( -n "${CIIP_COMMAND_DIR:-}" && ! -f "$CIIP_COMMAND_LOG.ok" ) ]]; then
+            set -- "$1" "$2" "수동진단" MANUAL \
+                "임시 저장 공간 부족 또는 출력 전달 실패로 조회 결과를 확인하지 못했습니다." \
+                "- 조회 결과: 확인 불가 (임시 저장 또는 출력 전달 실패)" "${@:7}"
+        fi
+        if [[ -f "$CIIP_COMMAND_LOG.raw" ]]; then
+            local raw_output newline=$'\n'
+            raw_output=$(cat -- "$CIIP_COMMAND_LOG.text")
+            if [[ -f "$CIIP_COMMAND_LOG" ]]; then
+                set -- "${@:1:6}" "$(cat -- "$CIIP_COMMAND_LOG")" "${@:8}"
+            fi
+            set -- "${@:1:5}" "$6${newline}${newline}[원본 출력]${newline}${raw_output}" "${@:7}"
+        elif [[ -f "$CIIP_COMMAND_LOG" ]]; then
+            set -- "${@:1:6}" "$(command_report)" "${@:8}"
+        fi
+        command_log_clear
+    elif [[ -z "${7:-}" ]]; then
         set -- "${@:1:6}" "$(command_report)" "${@:8}"
     fi
     inspection_id=$(new_inspection_id) || return 1
@@ -446,14 +688,8 @@ save_dual_result() {
         previous_json="\"$(escape_json_string "$previous_id")\""
     fi
     LAST_INSPECTION_ID="$inspection_id"
-    # Only web platform libraries ship the service state note.
-    local service_state="" service_state_json="" service_state_text=""
-    if [[ -f "${SCRIPT_DIR:-.}/lib/web_service_state.sh" ]] && source "${SCRIPT_DIR:-.}/lib/web_service_state.sh"; then
-        service_state=$(ciip_web_state) || service_state=""
-    fi
     if [[ -n "$service_state" ]]; then
         printf -v service_state_json '\n  "service_state": "%s",' "$(escape_json_string "$service_state")"
-        printf -v service_state_text '서비스 상태: %s\n' "$service_state"
     fi
     if ! is_runall_mode && [[ "$4" == MANUAL || -n "$CIIP_STATEMENT" ]]; then
         local CIIP_INPUT_ENDED=0
@@ -465,7 +701,6 @@ save_dual_result() {
         fi
         statement_status=$(ciip_statement_status)
         printf -v statement_status_json '\n  "operator_statement_status": "%s",' "$statement_status"
-        printf -v statement_status_text '응답 상태: %s\n' "$statement_status"
     fi
     # Run-all 모드: JSON만 stdout로 직접 출력 (변수 할당 없이)
     if is_runall_mode; then
@@ -549,25 +784,12 @@ init_runall_text_file() {
     TXT_FILE="${result_dir}/${hostname}_${normalized_category}_${platform}_all_results_${timestamp}.txt"
 
     # 헤더 생성
-    ciip_write_new_report "${TXT_FILE}" << EOF || return 1
-==============================================================================
-KISA-CIIP-2026 Vulnerability Assessment Scripts
-Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-==============================================================================
-
-=================================================================
-KISA 취약점 진단 시스템 - 전체 항목 진단 결과
-=================================================================
-
-카테고리: ${category}
-플랫폼: ${platform}${CIIP_REPORT_INSTANCE:+ (인스턴스 ${CIIP_REPORT_INSTANCE})}
-진단 시간: $(date '+%Y-%m-%d %H:%M:%S')
-호스트네임: ${hostname}
-
------------------------------------------------------------------
-상세 진단 결과
------------------------------------------------------------------
-EOF
+    {
+        ciip_report_header "전체 항목 진단 결과" "$category" "$platform"
+        printf '%s\n상세 진단 결과\n%s\n' \
+            '-----------------------------------------------------------------' \
+            '-----------------------------------------------------------------'
+    } | ciip_write_new_report "${TXT_FILE}" || return 1
 
     # TXT_FILE 전역 변수 설정 (호출자에게 반환)
     printf '%s' "${TXT_FILE}"
@@ -575,63 +797,8 @@ EOF
 
 append_runall_text_result() (
     umask go-rwx
-    # The runner supplies pretty-printed records, one scalar per line. Decode
-    # each JSON escape once so literal Windows paths and quoted text survive.
-    LC_ALL=C awk '
-        function decode(s,    out, esc) {
-            while (match(s, /\\./)) {
-                out = out substr(s, 1, RSTART - 1)
-                esc = substr(s, RSTART + 1, 1)
-                out = out ((esc in escapes) ? escapes[esc] : "\\" esc)
-                s = substr(s, RSTART + 2)
-            }
-            return out s
-        }
-        BEGIN {
-            escapes["n"] = "\n"; escapes["r"] = "\r"; escapes["t"] = "\t"
-            escapes["\""] = "\""; escapes["\\"] = "\\"; escapes["/"] = "/"
-            separator = "============================================================"
-        }
-        /^[[:space:]]*"[^"]+": *"/ {
-            key = $0
-            sub(/^[[:space:]]*"/, "", key)
-            sub(/".*$/, "", key)
-            text = $0
-            sub(/^[[:space:]]*"[^"]+": *"/, "", text)
-            sub(/",?[[:space:]]*$/, "", text)
-            fields[key] = decode(text)
-        }
-        END {
-            id = fields["item_id"]
-            print "\n" separator
-            print "[" id "]" fields["item_name"]
-            print separator
-            print "점검 ID: " (fields["inspection_id"] ? fields["inspection_id"] : "없음")
-            print "직전 점검 ID: " (fields["previous_inspection_id"] ? fields["previous_inspection_id"] : "없음")
-            print "[" id "-START]\n"
-            print fields["summary"]
-            print "\n[현황]\n1) 진단 확인"
-            print "command: " fields["command"]
-            print "command_result:\n" fields["command_result"]
-            if (fields["service_state"] != "") print "서비스 상태: " fields["service_state"]
-            print "\n[" id "-END]"
-            print "\n[" id "]Result : " fields["final_result"]
-            print "\n[참고]"
-            print "진단 목적: " fields["purpose"]
-            print "보안 위협: " fields["security_threat"]
-            print "양호 기준: " fields["judgment_criteria_good"]
-            print "취약 기준: " fields["judgment_criteria_bad"]
-            print "조치 방법: " fields["remediation"]
-            if (length(fields["operator_statement_status"])) {
-                print "[" id "] 응답 상태: " fields["operator_statement_status"]
-            }
-            if (length(fields["operator_statement"])) {
-                print "[" id "] 담당자 진술"
-                print fields["operator_statement"]
-            }
-            print "\n" separator
-        }
-    ' <<< "$1" >> "$2"
+    set -o pipefail
+    { printf '\n'; ciip_render_item <<< "$1"; } >> "$2"
 )
 
 create_runall_aggregated_results() {
@@ -709,58 +876,14 @@ create_runall_aggregated_results() {
 
     # 통계를 텍스트 파일에 append
     if [ -n "${TXT_FILE:-}" ] && [ -f "${TXT_FILE}" ]; then
-        local good_rate=0
-        if [ "$total_items" -gt 0 ]; then
-            good_rate=$(awk "BEGIN {printf \"%.1f\", ($good_count * 100.0) / $total_items}")
-        fi
-
-        # Bash before 4.4 treats direct expansion of empty arrays as unset under nounset.
-        cat >> "${TXT_FILE}" << EOF || return 1
-
------------------------------------------------------------------
-진단 통계
------------------------------------------------------------------
-총 항목: ${total_items}
-양호: ${good_count}
-취약: ${vuln_count}
-N/A: ${na_count}
-진단 실패: ${error_count}
-수동: ${manual_count}
-양호율: ${good_rate}%
-
------------------------------------------------------------------
-양호 항목 (${good_count}개)
------------------------------------------------------------------
-$(printf '%s\n' ${good_items_array[@]+"${good_items_array[@]}"})
-
------------------------------------------------------------------
-취약 항목 (${vuln_count}개)
------------------------------------------------------------------
-$(printf '%s\n' ${vuln_items_array[@]+"${vuln_items_array[@]}"})
-
------------------------------------------------------------------
-수동 진단 항목 (${manual_count}개)
------------------------------------------------------------------
-$(printf '%s\n' ${manual_items_array[@]+"${manual_items_array[@]}"})
-
------------------------------------------------------------------
-해당 없음 항목 (${na_count}개)
------------------------------------------------------------------
-$(printf '%s\n' ${na_items_array[@]+"${na_items_array[@]}"})
-
------------------------------------------------------------------
-진단 실패 항목 (${error_count}개)
------------------------------------------------------------------
-$(printf '%s\n' ${error_items_array[@]+"${error_items_array[@]}"})
-
-EOF
-        # 텍스트 파일에 푸터 추가
-        cat >> "${TXT_FILE}" << EOF || return 1
-
-=================================================================
-진단 시간: $(date '+%Y-%m-%d %H:%M:%S')
-=================================================================
-EOF
+        {
+            local verdict_id
+            for verdict_id in ${good_items_array[@]+"${good_items_array[@]}"}; do echo "$verdict_id GOOD"; done
+            for verdict_id in ${vuln_items_array[@]+"${vuln_items_array[@]}"}; do echo "$verdict_id VULNERABLE"; done
+            for verdict_id in ${manual_items_array[@]+"${manual_items_array[@]}"}; do echo "$verdict_id MANUAL"; done
+            for verdict_id in ${na_items_array[@]+"${na_items_array[@]}"}; do echo "$verdict_id N/A"; done
+            for verdict_id in ${error_items_array[@]+"${error_items_array[@]}"}; do echo "$verdict_id ERROR"; done
+        } | ciip_report_statistics "$total_items" >> "${TXT_FILE}" || return 1
         echo "📄 통합 텍스트 결과 완료: ${TXT_FILE}"
     fi
 
@@ -830,33 +953,443 @@ EOF
 }
 
 CIIP_COMMAND_LOG=""
-# Report `command` field: what actually ran. Collectors often run inside $(...),
-# so a private temporary file carries the record back to the caller.
+CIIP_COMMAND_DIR=""
+CIIP_COMMAND_OWNER=""
+# The timeout kills the item, so its EXIT trap cannot remove its log. Own
+# the enclosing directory here, outside the bounded process group.
+ciip_bounded_item() (
+    local _item_base="${1:-${TMPDIR:-/tmp}}" _item_dir="" _item_pending=0
+    shift
+    [[ "$_item_base" == /* ]] || _item_base="$PWD/$_item_base"
+    unset CIIP_COMMAND_PARENT
+    trap '_item_pending=130' INT
+    trap '_item_pending=143' TERM
+    trap '_item_pending=129' HUP
+    _item_dir="${_item_base%/}/ciip-item.$$.$RANDOM$RANDOM"
+    if (umask 077; mkdir "$_item_dir") 2>/dev/null; then
+        trap 'if [[ -d "$_item_dir" && -O "$_item_dir" && ! -L "$_item_dir" ]]; then rm -rf -- "$_item_dir"; fi' EXIT
+        export CIIP_COMMAND_PARENT="$_item_dir"
+    fi
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    trap 'exit 129' HUP
+    (( !_item_pending )) || exit "$_item_pending"
+    ciip_bounded_check "$@"
+)
+
+# Report `command` field and raw output: what actually ran. Collectors often run inside
+# $(...), so private temporary files carry the record back to the caller.
+#   $CIIP_COMMAND_LOG       commands
+#   $CIIP_COMMAND_LOG.text  commands with their unedited output, in run order
+#   $CIIP_COMMAND_LOG.raw   present once a collector recorded its output
 command_log_start() {
-    CIIP_COMMAND_LOG="$(mktemp 2>/dev/null)" && [[ -f "$CIIP_COMMAND_LOG" ]] && return 0
-    # AIX may lack mktemp and HP-UX's may only print a name.
-    local candidate="${TMPDIR:-/tmp}/ciip-command.$$.$RANDOM$RANDOM"
+    local base="${TMPDIR:-/tmp}" dir="" prefix previous pending=0
+    local old_int old_term old_hup
+    command_log_clear
     CIIP_COMMAND_LOG=""
-    if (umask 077; set -C; : > "$candidate") 2>/dev/null; then CIIP_COMMAND_LOG=$candidate; fi
+    if [[ "${CIIP_COMMAND_PARENT:-}" == /*/ciip-item.* && -d "$CIIP_COMMAND_PARENT" &&
+          ! -L "$CIIP_COMMAND_PARENT" && -O "$CIIP_COMMAND_PARENT" ]] &&
+       [[ "$(LC_ALL=C ls -ld "$CIIP_COMMAND_PARENT" 2>/dev/null)" == drwx------* ]]; then
+        base="$CIIP_COMMAND_PARENT"
+    fi
+    [[ "$base" == /* ]] || base="$PWD/$base"
+    prefix="${base%/}/ciip-command.$$.$RANDOM$RANDOM"
+    # Defer interruption until the directory returned by mktemp has an owner.
+    old_int=$(trap -p INT); old_term=$(trap -p TERM); old_hup=$(trap -p HUP)
+    trap 'pending=130' INT
+    trap 'pending=143' TERM
+    trap 'pending=129' HUP
+    if ! dir=$(umask 077; mktemp -d "$prefix.XXXXXXXX" 2>/dev/null) ||
+       [[ "$dir" != "$prefix."???????? || ! -d "$dir" || -L "$dir" || ! -O "$dir" ]]; then
+        # AIX may lack mktemp and HP-UX may only print a name. Never adopt it.
+        dir="$prefix.$RANDOM$RANDOM"
+        (umask 077; mkdir "$dir") 2>/dev/null || dir=""
+    fi
+    if [[ -n "$dir" ]]; then
+        CIIP_COMMAND_OWNER=".owner.$$.$RANDOM$RANDOM"
+        if (umask 077; set -C; : > "$dir/$CIIP_COMMAND_OWNER") 2>/dev/null; then
+            CIIP_COMMAND_DIR=$dir
+            CIIP_COMMAND_LOG="$dir/log"
+            if ! (umask 077; set -C; : > "$dir/log" && : > "$dir/log.ok" &&
+                  : > "$dir/log.text" && : > "$dir/log.reason" && : > "$dir/log.submissions") 2>/dev/null; then
+                command_log_clear
+            elif [[ -d /proc/self/fd && ! -L /proc/self/fd/8 ]] &&
+                 mkfifo -m 600 "$dir/log.gate" 2>/dev/null && [[ -p "$dir/log.gate" ]]; then
+                # Linux supports opening both ends of a FIFO. Keep one token
+                # across subshells, without taking a descriptor already in use.
+                if { exec 8<> "$dir/log.gate"; } 2>/dev/null; then printf . >&8; fi
+            fi
+        else
+            rmdir "$dir" 2>/dev/null || :
+        fi
+    fi
+    previous=$(trap -p EXIT)
+    if [[ "$previous" != *ciip_finish_command_log* ]]; then
+        # Decode only Bash's own quoted trap declaration, never a path or command argument.
+        if [[ -n "$previous" ]]; then
+            eval "set -- ${previous#trap -- }"
+            # Both branches enter the old trap with the original $? even under set -e.
+            previous="${1:-:}"$'\n'
+            trap 'if ciip_finish_command_log "$?"; then
+'"${previous}"'else
+'"${previous}"'fi' EXIT
+        else
+            trap 'ciip_finish_command_log 0' EXIT
+        fi
+    fi
+    if [[ -n "$old_int" ]]; then eval "$old_int"; else trap 'exit 130' INT; fi
+    if [[ -n "$old_term" ]]; then eval "$old_term"; else trap 'exit 143' TERM; fi
+    if [[ -n "$old_hup" ]]; then eval "$old_hup"; else trap 'exit 129' HUP; fi
+    (( ! pending )) || exit "$pending"
+}
+
+ciip_finish_command_log() {
+    command_log_clear
+    return "$1"
+}
+
+command_log_clear() {
+    local dir="${CIIP_COMMAND_DIR:-}" owner="${CIIP_COMMAND_OWNER:-}"
+    if [[ "$dir" == /*/ciip-command.$$.* && -d "$dir" && ! -L "$dir" && -O "$dir" &&
+          "$owner" == .owner.$$.* && -f "$dir/$owner" && ! -L "$dir/$owner" ]]; then
+        if [[ -p "$dir/log.gate" && "$dir/log.gate" -ef /proc/self/fd/8 ]]; then exec 8>&-; fi
+        rm -rf -- "$dir" || return 0
+    fi
+    CIIP_COMMAND_LOG=""
+    CIIP_COMMAND_DIR=""
+    CIIP_COMMAND_OWNER=""
+}
+
+# Losing the preallocated marker also signals failure on a full filesystem.
+command_log_failed() {
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    mv -f -- "$CIIP_COMMAND_LOG.ok" "$CIIP_COMMAND_LOG.failed" 2>/dev/null ||
+        { rm -f -- "$CIIP_COMMAND_LOG.ok" || :; (umask 077; : >> "$CIIP_COMMAND_LOG.failed") 2>/dev/null || :; }
+}
+
+# Process substitutions can write concurrently. Create a regular lock file
+# exclusively so command_log_clear also removes a dead writer's lock.
+command_log_lock() {
+    local attempts=0 token
+    if [[ -p "$CIIP_COMMAND_LOG.gate" && "$CIIP_COMMAND_LOG.gate" -ef /proc/self/fd/8 ]]; then
+        IFS= read -r -u 8 -n 1 -t 1 token && return 0
+        # A killed writer may have taken the token. Keep this record too.
+        printf . >&8 || :
+        return 1
+    fi
+    while (( attempts < 50 )); do
+        (umask 077; set -C; : > "$CIIP_COMMAND_LOG.lock") 2>/dev/null && return 0
+        attempts=$((attempts + 1))
+        # Some older sleep implementations accept only integral seconds.
+        sleep 0.01 2>/dev/null || continue
+    done
+    # Keep the evidence even if a dead writer left its lock behind.
+    return 1
+}
+
+command_log_unlock() {
+    if [[ -p "$CIIP_COMMAND_LOG.gate" && "$CIIP_COMMAND_LOG.gate" -ef /proc/self/fd/8 ]]; then
+        printf . >&8 || :
+    else
+        rm -f -- "$CIIP_COMMAND_LOG.lock" || :
+    fi
 }
 
 # Record one command immediately before running it. Never changes the outcome.
+# Collectors that can keep their output use command_exec or command_raw instead.
 command_ran() {
     [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
-    local entry="${1//$'\n'/ }"
-    printf '%s\n' "${entry//[[:cntrl:]]/?}" >> "$CIIP_COMMAND_LOG" 2>/dev/null || true
+    local entry="${1//$'\n'/ }" locked=0
+    entry="${entry//[[:cntrl:]]/?}"
+    command_log_lock && locked=1
+    printf '%s\n' "$entry" 2>/dev/null >> "$CIIP_COMMAND_LOG" || command_log_failed
+    printf '$ %s\n(원본 출력 기록 없음)\n\n' "$entry" 2>/dev/null >> "$CIIP_COMMAND_LOG.text" || command_log_failed
+    (( ! locked )) || command_log_unlock
+}
+
+# Quote one argument so the shown command can be read back unambiguously.
+command_quote() {
+    local _cq_rest="$1" _cq_done=""
+    if [[ -z "$_cq_rest" || "$_cq_rest" == *[!A-Za-z0-9_./:=,@%+-]* ]]; then
+        while [[ "$_cq_rest" == *\'* ]]; do
+            _cq_done+="${_cq_rest%%\'*}'\\''"
+            _cq_rest="${_cq_rest#*\'}"
+        done
+        _cq_rest="'$_cq_done$_cq_rest'"
+    fi
+    if [[ -n "${2:-}" ]]; then printf -v "$2" '%s' "$_cq_rest"; else printf '%s' "$_cq_rest"; fi
+}
+
+# command_raw <command as run> <file holding its stdout> <exit status>
+command_raw() {
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    local locked=0
+    command_log_lock && locked=1
+    {
+        printf '%s\n' "$1" >> "$CIIP_COMMAND_LOG" || command_log_failed
+        [[ -f "$CIIP_COMMAND_LOG.raw" ]] || (umask 077; : >> "$CIIP_COMMAND_LOG.raw") || command_log_failed
+        {
+            printf '$ %s\n' "$1" || command_log_failed
+            if [[ -s "$2" ]]; then
+                # NUL-separated records become lines; nothing else is changed.
+                LC_ALL=C tr '\000' '\n' < "$2" || command_log_failed
+                [[ -z "$(tail -c 1 "$2" | tr '\000' '\n')" ]] || printf '\n' || command_log_failed
+                [[ "$3" == 0 ]] || printf '(종료코드 %s)\n' "$3" || command_log_failed
+            else
+                printf '(출력 없음, 종료코드 %s)\n' "$3" || command_log_failed
+            fi
+            printf '\n'
+        } >> "$CIIP_COMMAND_LOG.text" || command_log_failed
+    } 2>/dev/null
+    (( ! locked )) || command_log_unlock
+}
+
+# command_exec [NAME=value ...] command args...
+# Run a collector, pass its stdout and exit status through, and record both with the
+# arguments it received. A ciip_bounded_check prefix is run but not shown.
+command_exec() {
+    ciip_exec_with_display "" "" "$@"
+}
+
+# command_value [NAME=value ...] command args...
+# Short text only. Use command_exec for NUL bytes or large output. A final
+# sentinel prevents command substitution from discarding trailing newlines.
+command_value() {
+    local _cv_label="" _cv_arg _cv_q _cv_value _cv_rc=0 _cv_skip=0
+    local -a _cv_env=()
+    while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do
+        command_quote "${1#*=}" _cv_q
+        _cv_label+="${1%%=*}=$_cv_q "
+        _cv_env+=("$1")
+        shift
+    done
+    if [[ -z "${CIIP_COMMAND_LOG:-}" ]]; then
+        (( ! ${#_cv_env[@]} )) || { (export "${_cv_env[@]}"; "$@"); return; }
+        "$@"
+        return
+    fi
+    [[ "$1" != ciip_bounded_check ]] || _cv_skip=2
+    for _cv_arg in "${@:_cv_skip+1}"; do
+        command_quote "$_cv_arg" _cv_q
+        _cv_label+="$_cv_q "
+    done
+    _cv_label=${_cv_label% }
+    _cv_value=$(
+        (( ! ${#_cv_env[@]} )) || export "${_cv_env[@]}"
+        "$@" || _cv_rc=$?
+        printf .
+        exit "$_cv_rc"
+    ) || _cv_rc=$?
+    _cv_value=${_cv_value%.}
+    ciip_text_record "$_cv_label" "$_cv_value" "$_cv_rc" || return 125
+    printf '%s' "$_cv_value" || { command_log_failed; return 125; }
+    return "$_cv_rc"
+}
+
+ciip_text_record() {
+    local _cv_label="$1" _cv_value="$2" _cv_rc="$3" _cv_locked=0 _cv_failed=0
+    command_log_lock && _cv_locked=1
+    {
+        printf '%s\n' "$_cv_label" >> "$CIIP_COMMAND_LOG" || _cv_failed=1
+        [[ -f "$CIIP_COMMAND_LOG.raw" ]] || (umask 077; : >> "$CIIP_COMMAND_LOG.raw") || _cv_failed=1
+        if [[ -n "$_cv_value" ]]; then
+            local _cv_tail=""
+            [[ "$_cv_value" == *$'\n' ]] || _cv_tail=$'\n'
+            (( !_cv_rc )) || _cv_tail+="(종료코드 $_cv_rc)"$'\n'
+            printf '$ %s\n%s%s\n' "$_cv_label" "$_cv_value" "$_cv_tail"
+        else
+            printf '$ %s\n(출력 없음, 종료코드 %s)\n\n' "$_cv_label" "$_cv_rc"
+        fi >> "$CIIP_COMMAND_LOG.text" || _cv_failed=1
+    } 2>/dev/null
+    (( !_cv_locked )) || command_log_unlock
+    if (( _cv_failed )); then command_log_failed; return 125; fi
+    return 0
+}
+
+# Display-only annotations never become arguments or environment assignments.
+ciip_exec_with_display() {
+    ciip_capture_command "" "$@"
+}
+
+# Run a pipeline function directly. Its printable command is never evaluated.
+command_pipeline() {
+    local display="$1"
+    shift
+    ciip_capture_command "$display" "" "" "$@"
+}
+
+ciip_capture_command() {
+    local _cx_label="$1" _cx_prefix="$2" _cx_suffix="$3"
+    shift 3
+    local _cx_shown="" _cx_arg _cx_out="" _cx_rc=0 _cx_skip=0 _cx_quoted
+    local -a _cx_env=() _cx_status=()
+    while [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]]; do
+        command_quote "${1#*=}" _cx_quoted
+        _cx_shown+="${1%%=*}=$_cx_quoted "
+        _cx_env+=("$1")
+        shift
+    done
+    [[ "$1" != ciip_bounded_check ]] || _cx_skip=2
+    if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
+        _cx_out="$CIIP_COMMAND_LOG.${BASHPID:-$$}.$RANDOM$RANDOM"
+        if ! (umask 077; set -C; : > "$_cx_out" && : > "$_cx_out.err") 2>/dev/null; then
+            command_log_failed
+            return 125
+        fi
+    fi
+    if [[ -z "$_cx_out" ]]; then
+        (( ! ${#_cx_env[@]} )) || { (export "${_cx_env[@]}"; "$@"); return; }
+        "$@"
+        return
+    fi
+    if [[ -z "$_cx_label" ]]; then
+        for _cx_arg in "${@:_cx_skip+1}"; do
+            command_quote "$_cx_arg" _cx_quoted
+            _cx_shown+="$_cx_quoted "
+        done
+        _cx_label="$_cx_prefix${_cx_shown% }$_cx_suffix"
+    fi
+    # stdout stays a pipe, as in $(...): find must not see /dev/stdout as a regular file.
+    # The pipeline's subshell keeps the caller's locale and variables unchanged.
+    { (( ! ${#_cx_env[@]} )) || export "${_cx_env[@]}"; "$@"; } | cat > "$_cx_out" &&
+        _cx_status=("${PIPESTATUS[@]}") || _cx_status=("${PIPESTATUS[@]}")
+    _cx_rc=${_cx_status[0]}
+    if (( _cx_status[1] != 0 )); then
+        rm -f -- "$_cx_out" "$_cx_out.err" || :
+        command_log_failed
+        return 125
+    fi
+    ciip_replay_output "$_cx_label" "$_cx_out" "$_cx_rc" || _cx_rc=$?
+    rm -f -- "$_cx_out" "$_cx_out.err" || :
+    return "$_cx_rc"
+}
+
+ciip_replay_output() {
+    local _cx_label="$1" _cx_out="$2" _cx_rc="$3"
+    # Only EOF before the NUL delimiter and byte limit permits text replay.
+    # Never put binary or arbitrarily large output in a shell variable.
+    local _cx_replay=0 _cx_text="" _cx_read=125
+    if [[ ! -f "$_cx_out" || -L "$_cx_out" ]] || ! {
+        _cx_read=0
+        LC_ALL=C IFS= read -r -d '' -n 65537 _cx_text || _cx_read=$?
+    } 2>"$_cx_out.err" < "$_cx_out" || [[ -s "$_cx_out.err" ]] || (( _cx_read > 1 )); then
+        command_log_failed
+        return 125
+    fi
+    if (( _cx_read == 1 )); then
+        ciip_text_record "$_cx_label" "$_cx_text" "$_cx_rc" || :
+        printf '%s' "$_cx_text" || _cx_replay=$?
+    else
+        command_raw "$_cx_label" "$_cx_out" "$_cx_rc"
+        cat -- "$_cx_out" || _cx_replay=$?
+    fi
+    if (( _cx_replay != 0 && _cx_replay != 141 )); then
+        command_log_failed
+        return 125
+    fi
+    return "$_cx_rc"
+}
+
+command_ps_probe() {
+    local rc=0
+    ps -ef >/dev/null 2>&1 || rc=$?
+    command_raw 'ps -ef >/dev/null' /dev/null "$rc"
+    return "$rc"
+}
+
+ciip_ps_match() {
+    case "$1" in
+        Solaris) ps -ef 2>/dev/null | grep "$2" ;;
+        HP-UX) ps -ef 2>/dev/null | grep -E "$2" | grep -v grep ;;
+        AIX) ps -ef 2>/dev/null | grep -E "$2" | grep -v grep | head -1 ;;
+    esac
+}
+
+command_ps_match() {
+    local pattern label
+    pattern=$(command_quote "$2")
+    case "$1" in
+        Solaris) label="ps -ef | grep $pattern" ;;
+        HP-UX) label="ps -ef | grep -E $pattern | grep -v grep" ;;
+        AIX) label="ps -ef | grep -E $pattern | grep -v grep | head -1" ;;
+        *) return 2 ;;
+    esac
+    command_pipeline "$label" ciip_ps_match "$@"
+}
+
+ciip_postconf_filter() (
+    set -o pipefail
+    if [[ "$1" == banner ]]; then
+        timeout 10 postconf -P 2>/dev/null | awk "$2"
+    else
+        LC_ALL=C postconf -P 2>/dev/null | awk "$2"
+    fi
+)
+
+command_postconf_overrides() {
+    local filter prefix="LC_ALL=C"
+    case "$1" in
+        relay) filter='/^[^[:space:]\/=]+\/[^[:space:]\/=]+\/(smtpd_relay_restrictions|smtpd_recipient_restrictions|mynetworks|relay_domains)[[:space:]]*=/' ;;
+        vrfy) filter='/^[^[:space:]\/=]+\/[^[:space:]\/=]+\/disable_vrfy_command[[:space:]]*=/' ;;
+        banner) prefix="timeout 10"; filter='/\/smtpd_banner[[:space:]]*=/' ;;
+        *) return 2 ;;
+    esac
+    command_pipeline "$prefix postconf -P | awk $(command_quote "$filter")" ciip_postconf_filter "$1" "$filter"
+}
+
+# command_read [-0] <file>
+# Record a file that a Bash loop reads itself. -0 is for NUL-separated files.
+command_read() {
+    local _cr_out
+    local -a _cr_status
+    [[ "$1" != -0 ]] || shift
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    _cr_out="$CIIP_COMMAND_LOG.${BASHPID:-$$}.$RANDOM$RANDOM"
+    (umask 077; set -C; : > "$_cr_out") 2>/dev/null || { command_log_failed; return 0; }
+    # Copied first because /proc files report a size of zero.
+    cat -- "$1" 2>/dev/null | cat 2>/dev/null > "$_cr_out" &&
+        _cr_status=("${PIPESTATUS[@]}") || _cr_status=("${PIPESTATUS[@]}")
+    (( _cr_status[1] == 0 )) || command_log_failed
+    command_raw "cat -- $(command_quote "$1")" "$_cr_out" "${_cr_status[0]}"
+    rm -f -- "$_cr_out" || true
+}
+
+# command_processes [proc root] [comm|stat]
+# Record the process names or states that a Bash loop reads from /proc.
+command_processes() {
+    local _cp_root="${1:-/proc}" _cp_entry="${2:-comm}" _cp_out _cp_file _cp_name _cp_rc=1
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    _cp_out="$CIIP_COMMAND_LOG.${BASHPID:-$$}.$RANDOM$RANDOM"
+    (umask 077; set -C; : > "$_cp_out") 2>/dev/null || return 0
+    for _cp_file in "$_cp_root"/[0-9]*/"$_cp_entry"; do
+        { IFS= read -r _cp_name < "$_cp_file"; } 2>/dev/null || continue
+        printf '%s: %s\n' "$_cp_file" "$_cp_name"
+        _cp_rc=0
+    done >> "$_cp_out"
+    command_raw "for _cp_file in $(command_quote "$_cp_root")/[0-9]*/$(command_quote "$_cp_entry"); do { IFS= read -r _cp_name < \"\$_cp_file\"; } 2>/dev/null || continue; printf '%s: %s\\n' \"\$_cp_file\" \"\$_cp_name\"; _cp_rc=0; done" "$_cp_out" "$_cp_rc"
+    rm -f -- "$_cp_out" || true
+}
+
+# Say why a branch had nothing to run. Ignored when a command was recorded.
+command_none() {
+    [[ -z "${CIIP_COMMAND_LOG:-}" ]] || printf '%s\n' "$1" > "$CIIP_COMMAND_LOG.reason" 2>/dev/null || true
 }
 
 # Print the recorded commands once each, or why nothing ran. Call once, when saving.
 command_report() {
-    local line all=""
+    local line all="" reason="${1:-수집 명령을 실행하지 않음}"
     if [[ -z "${CIIP_COMMAND_LOG:-}" || ! -r "${CIIP_COMMAND_LOG:-}" ]]; then
         printf '실행 명령 기록 불가'
         return 0
     fi
-    while IFS= read -r line; do
-        [[ "; $all; " == *"; $line; "* ]] || all="${all:+$all; }$line"
-    done < "$CIIP_COMMAND_LOG"
-    rm -f -- "$CIIP_COMMAND_LOG"
-    printf '%s' "${all:-실행 없음: ${1:-수집 명령을 실행하지 않음}}"
+    if ! all=$(LC_ALL=C awk 'length && !seen[$0]++ { printf "%s%s", sep, $0; sep="; " }' "$CIIP_COMMAND_LOG" 2>/dev/null); then
+        # Legacy awk may reject long input lines after printing partial output.
+        all=""
+        while IFS= read -r line; do
+            [[ "; $all; " == *"; $line; "* ]] || all="${all:+$all; }$line"
+        done < "$CIIP_COMMAND_LOG"
+    fi
+    [[ ! -s "$CIIP_COMMAND_LOG.reason" ]] || reason=$(cat -- "$CIIP_COMMAND_LOG.reason")
+    command_log_clear
+    printf '%s' "${all:-실행 없음: $reason}"
 }

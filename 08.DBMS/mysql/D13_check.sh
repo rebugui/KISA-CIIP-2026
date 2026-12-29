@@ -40,24 +40,24 @@ if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; f
 result="MANUAL"
 status="수동진단"
 summary="대상 DB 서버의 운영체제를 확인한 뒤 Windows의 ODBC/OLE DB 데이터 원본과 드라이버를 승인 목록과 대조하세요."
-evidence="대상 서버 운영체제를 확인하지 못했습니다."
-query=$(mysql_item_sql)
+evidence="- MySQL 서버 빌드 운영체제: 확인 불가"
 if system=$(mysql_item_rows); then
     mysql_rows_ready=1
     case "$system" in
-        Win32|Win64|Windows) evidence="MySQL 서버 빌드 운영체제: $system" ;;
+        Win32|Win64|Windows) evidence="- MySQL 서버 빌드 운영체제: $system" ;;
         Linux|FreeBSD|OpenBSD|NetBSD|SunOS|AIX|HP-UX|Darwin) result="N/A" ;;
         *)
             if [[ "$system" =~ ^(macos|osx|solaris|freebsd)[0-9]+(\.[0-9]+)*$ ]]; then result="N/A"; fi ;;
     esac
-    if [[ "$result" == "N/A" ]]; then evidence="MySQL 서버 빌드 운영체제: $system"; fi
+    if [[ "$result" == "N/A" ]]; then evidence="- MySQL 서버 빌드 운영체제: $system"; fi
 fi
+if ! command -v mysql >/dev/null 2>&1; then evidence+=$'\n- mysql: 명령 없음'; fi
 if [[ "$result" == "N/A" ]]; then
     status="N/A"
     summary="조회한 대상 DB 서버는 Unix 계열 빌드입니다. D-13은 Windows 데이터 원본과 드라이버에 적용됩니다."
 fi
 
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$query" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

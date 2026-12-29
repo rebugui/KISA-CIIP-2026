@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
 command_log_start
 
 ITEM_ID="WEB-25"
@@ -32,18 +33,19 @@ GUIDELINE_CRITERIA_BAD="최신 보안 패치가 적용되어 있지 않거나 �
 GUIDELINE_REMEDIATION="패치 적용에 따른 서비스 영향 정도를 정확히 파악하여 주기적인 패치 적용 정책 수립 및 적용하도록 설정"
 
 home="${CATALINA_HOME:-}"
-evidence=""
+web_source=("${home%/}/bin/catalina.sh" version)
+version_filter='!found && match($0,/Server[[:blank:]]+number:[[:blank:]]+[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?/) {print substr($0,RSTART,RLENGTH); found=1}'
+evidence="- 설치본 버전: 확인 불가"
 summary="Tomcat 설치 위치와 실제 실행 버전 및 정기 패치 이력을 확인하세요."
 if [[ "$home" == /* && -f "${home%/}/bin/catalina.sh" && -x "${home%/}/bin/catalina.sh" ]] &&
-    command_ran "${home%/}/bin/catalina.sh version" &&
-    output="$("${home%/}/bin/catalina.sh" version 2>/dev/null)" &&
+    output="$(ciip_web_filter awk "$version_filter" 2>/dev/null)" &&
     [[ "$output" =~ Server[[:blank:]]+number:[[:blank:]]+([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?) ]]; then
-    evidence="설치본 버전 ${BASH_REMATCH[1]}"
+    evidence="- 설치본 버전: ${BASH_REMATCH[1]}"
     summary="조회한 설치본 버전을 실제 실행 버전, 공급사 보안 권고 및 정기 패치 이력과 대조하세요."
 fi
 
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-    "$(command_report 'CATALINA_HOME 확인 불가')" "$GUIDELINE_PURPOSE" \
+    "" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \
     "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

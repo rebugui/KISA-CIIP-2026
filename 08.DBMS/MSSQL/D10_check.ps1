@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-10'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -47,7 +48,7 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "대상 SQL Server 엔진과 리스너 조회 권한을 확인하세요."
 $command_result = ""
-$commandExecuted = "read-only SQL Server TCP listener state"
+$commandExecuted = ""
 
 $listenerQuery = @"
 SELECT COUNT_BIG(*) AS Total,
@@ -66,7 +67,7 @@ try {
     if ($wildcard -gt $total) {
         throw "Inconsistent SQL Server listener counts."
     }
-    $command_result = "활성 T-SQL TCP 리스너 ${total}개, 전체 인터페이스 바인딩 ${wildcard}개"
+    $command_result = "- 활성 T-SQL TCP 리스너: ${total}개`n- 전체 인터페이스 바인딩: ${wildcard}개"
     $inspection_summary = "리스너의 실제 접근 경로에서 적용되는 Windows 방화벽과 네트워크 정책을 승인된 원격 IP 목록과 대조하세요."
 }
 catch {

@@ -33,22 +33,24 @@ GUIDELINE_CRITERIA_GOOD="웹 서버 경로를 기타 업무와 영역이 분리�
 GUIDELINE_CRITERIA_BAD="웹 서버 경로를 기타 업무와 영역이 분리되지 않은 경로로 설정하거나 불필요한 경로가 있는 경우"
 GUIDELINE_REMEDIATION="웹 서버의 경로를 별도의 경로로 변경 및 불필요한 경로 제거 설정"
 
-command="Apache DUMP_RUN_CFG and DUMP_INCLUDES"
 summary="주 서버와 가상 호스트의 실제 문서 루트·별칭을 업무별 승인 경로와 대조하여 영역 분리와 불필요한 경로를 확인하세요."
-evidence="대상 Apache에서 DocumentRoot를 확인하지 못했습니다."
+evidence="- 주 DocumentRoot: 확인 불가 (실행 설정 조회 실패 또는 경로 불명확)"
 options=(-t -D DUMP_RUN_CFG)
 if [[ -n "${CIIP_APACHE_CONFIG:-}" ]]; then options+=(-f "$CIIP_APACHE_CONFIG"); fi
-! executable=$(apache_inspection_executable) || command_ran "$executable ${options[*]}"
 if executable=$(apache_inspection_executable) &&
-    dump=$(LC_ALL=C "$executable" "${options[@]}" 2>/dev/null) &&
+    dump=$(apache_main_document_root "$executable" "${options[@]}" 2>/dev/null) &&
     root=$(printf '%s\n' "$dump" | sed -n 's/^Main DocumentRoot: "\(\/[^"[:cntrl:]]*\)"$/\1/p') &&
     [[ -n "$root" && "$root" != *$'\n'* ]]; then
-    evidence="실행 설정의 주 DocumentRoot: $root."
+    evidence="- 주 DocumentRoot: $root"
+elif [[ -z "$executable" ]]; then
+    evidence="- Apache 설정 조회 도구: 명령 없음"
 fi
 if count=$(scan_apache_directives '^[[:blank:]]*documentroot[[:blank:]]+'); then
-    evidence+=" 포함 설정에서 DocumentRoot 선언 ${count}건."
+    evidence+=$'\n'"- 포함 설정의 DocumentRoot 선언: ${count}건"
+else
+    evidence+=$'\n- 포함 설정의 DocumentRoot 선언: 확인 불가'
 fi
 
-save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL "$summary" "$evidence" "$(command_report 'Apache 설정 조회 불가')" \
+save_dual_result "$ITEM_ID" "$ITEM_NAME" 수동진단 MANUAL "$summary" "$evidence" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

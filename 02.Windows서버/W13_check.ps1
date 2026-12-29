@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -38,10 +39,11 @@ if (-not (Test-RunallMode)) {
 # 1. Check LimitBlankPasswordUse policy
 try {
     $path = "HKLM:\SYSTEM\CurrentControlSet\Control\Lsa"
-    $commandExecuted = "Get-ItemProperty -Path '$path' (LimitBlankPasswordUse)"
+    $commandExecuted = '실행 없음: 정책 조회 전 중단'
     $value = $null
     try {
-        $value = (Get-ItemProperty -Path $path -ErrorAction Stop).LimitBlankPasswordUse
+        $value = (Invoke-CiipCommand { Get-ItemProperty -Path $path -ErrorAction Stop } `
+            -Display "Get-ItemProperty -Path $(ConvertTo-CiipArgument $path) -ErrorAction Stop").LimitBlankPasswordUse
     } catch [System.Management.Automation.ItemNotFoundException] { }
 
     if ($null -ne $value -and ($value -isnot [int] -or $value -notin @(0, 1))) {
@@ -52,17 +54,17 @@ try {
         $finalResult = "MANUAL"
         $summary = "LimitBlankPasswordUse 값이 없어 적용 중인 정책 확인 필요"
         $status = "수동진단"
-        $commandOutput = "LimitBlankPasswordUse 값 없음"
+        $commandOutput = '- LimitBlankPasswordUse: 값 없음'
     } elseif ($value -eq 1) {
         $finalResult = "GOOD"
         $summary = "'콘솔 로그온 시 로컬 계정에서 빈 암호 사용 제한' 정책이 '사용'으로 설정됨"
         $status = "양호"
-        $commandOutput = "LimitBlankPasswordUse = 1 (Enabled)"
+        $commandOutput = '- LimitBlankPasswordUse: 1 (사용)'
     } else {
         $finalResult = "VULNERABLE"
         $summary = "'콘솔 로그온 시 로컬 계정에서 빈 암호 사용 제한' 정책이 '사용 안 함'으로 설정됨 (보안 심각 위협)"
         $status = "취약"
-        $commandOutput = "LimitBlankPasswordUse = $value (Disabled)"
+        $commandOutput = "- LimitBlankPasswordUse: $value (사용 안 함)"
     }
 
 
@@ -70,7 +72,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- LimitBlankPasswordUse: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

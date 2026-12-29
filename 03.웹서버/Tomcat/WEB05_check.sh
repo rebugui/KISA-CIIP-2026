@@ -65,7 +65,15 @@ diagnose() {
             ;;
     esac
 
-    tomcat_save_xml_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}"         "${summary}" "범위=${scope}; 확인=${checked}; 활성=${enabled}; 추가 확인=${incomplete}"         "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}"         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    local coverage="일부 또는 미확인" evidence
+    if [[ "$scope" == complete ]]; then coverage="전체"; fi
+    evidence="- 확인한 배포 서술자: ${checked}개
+- CGI 매핑 활성: ${enabled}건
+- 추가 확인: ${incomplete}건
+- 확인 범위: $coverage"
+    tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" \
+        "$summary" "$evidence" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "${ITEM_ID}"
     show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
 }

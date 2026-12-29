@@ -36,14 +36,14 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="계정의 업무상 필요 여부를 승인된 계정 목록과 대조하세요."
-    local command_result=""
-    local command_executed="/etc/passwd 로그인 셸 검사 및 lastlog -t 90"
+    local command_result="- 로컬 로그인 셸 계정: 확인 불가 (/etc/passwd 조회 실패)"
+    local command_executed=""
     local accounts recent output candidates
 
-    if accounts="$(command_ran "awk -F: NF == 7 && \$1 != \"\" && \$7 !~ /(^|\\/)(nologin|false)\$/ { print \$1 } /etc/passwd"; awk -F: 'NF == 7 && $1 != "" && $7 !~ /(^|\/)(nologin|false)$/ { print $1 }' /etc/passwd 2>/dev/null)"; then
+    if accounts="$(command_exec awk -F: 'NF == 7 && $1 != "" && $7 !~ /(^|\/)(nologin|false)$/ { print $1 }' /etc/passwd 2>/dev/null)"; then
         candidates="$(awk 'NF { n++ } END { print n+0 }' <<< "$accounts")"
-        command_result="로컬 로그인 셸 계정 ${candidates}개"
-        if [[ -r /var/log/lastlog ]] && output="$(command_ran "lastlog -t 90"; LC_ALL=C lastlog -t 90 2>/dev/null)"; then
+        command_result="- 로컬 로그인 셸 계정: ${candidates}개"
+        if [[ -r /var/log/lastlog ]] && output="$(command_exec LC_ALL=C lastlog -t 90 2>/dev/null)"; then
             recent="$(awk 'NR > 1 && NF { print $1 }' <<< "$output")"
             local without_recent=0 account
             while IFS= read -r account; do
@@ -52,10 +52,10 @@ diagnose() {
                     without_recent=$((without_recent + 1))
                 fi
             done <<< "$accounts"
-            command_result+=" / 최근 90일 로그인 기록 미확인 ${without_recent}개"
+            command_result+=$'\n'"- 최근 90일 로그인 기록이 확인되지 않은 계정: ${without_recent}개"
             inspection_summary="로그인 기록이 확인되지 않은 계정과 시스템 서비스 계정의 업무상 필요 여부를 승인 목록과 대조하세요."
         else
-            command_result+=" / lastlog 조회 불가"
+            command_result+=$'\n- 최근 90일 로그인 기록: 확인 불가 (lastlog 조회 실패 또는 읽기 불가)'
         fi
     fi
 
@@ -63,7 +63,7 @@ diagnose() {
     if [[ -n "$approved" ]]; then
         [[ "$approved" == /* ]] || approved="$PWD/$approved"
         if [[ -f "$approved" && -r "$approved" ]] &&
-           comparison="$(command_ran "awk $approved"; awk -F: '
+           comparison="$(command_exec awk -F: '
                 FILENAME == ARGV[1] {
                     sub(/\r$/, "")
                     if ($0 == "") next
@@ -81,7 +81,7 @@ diagnose() {
            ' "$approved" /etc/passwd 2>/dev/null)" &&
            [[ "$comparison" =~ ^([0-9]+):([0-9]+)$ ]]; then
             local total="${BASH_REMATCH[1]}" missing="${BASH_REMATCH[2]}"
-            command_result+=" / 승인 목록과 대조한 로컬 계정 ${total}개, 미승인 ${missing}개"
+            command_result+=$'\n'"- 승인 목록과 대조한 로컬 계정: ${total}개"$'\n'"- 미승인 계정: ${missing}개"
             if (( missing )); then
                 diagnosis_result="VULNERABLE"
                 status="취약"
@@ -93,13 +93,16 @@ diagnose() {
             fi
         else
             inspection_summary="승인 목록 또는 로컬 계정 파일을 확인할 수 없습니다. 승인 계정명을 한 줄에 하나씩 지정하세요."
+            command_result+=$'\n- 승인 목록 대조: 확인 불가 (파일 조회 실패 또는 형식 오류)'
         fi
+    else
+        command_result+=$'\n- 승인 목록 대조: 수행하지 않음 (목록 경로 미지정)'
     fi
 
     ciip_account_gate passwd
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     

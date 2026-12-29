@@ -105,7 +105,6 @@ process_item_json() {
                 start = pos
                 scalar = string()
                 if (depth == 1 && field == "operator_statement") {
-                    original_statement = scalar
                     statement_start = start
                     statement_end = pos - 1
                 }
@@ -154,7 +153,6 @@ process_item_json() {
                     }
                     exit
                 }
-                printf "%s", original_statement > (ENVIRON["CIIP_ARGV_DIR"] "/original-statement")
                 print verdict > (ENVIRON["CIIP_ARGV_DIR"] "/verdict")
                 print summary > (ENVIRON["CIIP_ARGV_DIR"] "/detail")
                 exit
@@ -183,6 +181,8 @@ process_item_json() {
 
 workspace=$(mktemp -d)
 trap 'rm -rf -- "$workspace"' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 if [[ -n "${CIIP_RUN_ALL_ARGUMENTS:-}" ]] &&
     ! process_item_json arguments "$CIIP_RUN_ALL_ARGUMENTS" "$workspace" "${items[@]}"; then
     echo "Invalid CIIP_RUN_ALL_ARGUMENTS: use an object of item IDs to argument lists." >&2
@@ -197,7 +197,7 @@ run_item() (
     fi
     if [[ -e "$workspace/rejected-$id" ]]; then export CIIP_ALTIBASE_SCOPE_REJECTED=1; fi
     altibase_apply_input "$id" "$workspace" forward
-    ciip_bounded_check 30 env DBMS_RUNALL_MODE=1 bash "$SCRIPT_DIR/$script" ${args[@]+"${args[@]}"} </dev/null
+    ciip_bounded_item "$workspace" 30 env DBMS_RUNALL_MODE=1 bash "$SCRIPT_DIR/$script" ${args[@]+"${args[@]}"} </dev/null
 )
 
 altibase_import "$workspace" "${items[@]}"
@@ -244,7 +244,8 @@ final_item() {
 good=0 vulnerable=0 manual=0 excluded=0 errors=0
 : > "$workspace/items"
 : > "$workspace/errors"
-: > "$workspace/summary"
+: > "$workspace/blocks"
+: > "$workspace/verdicts"
 for id in "${items[@]}"; do
     script="${id//-/}_check.sh"
     reason=""
@@ -270,16 +271,6 @@ for id in "${items[@]}"; do
                     process_item_json statement "$workspace/output" "$workspace" "$id" > "$workspace/annotated" || exit 1
                     mv "$workspace/annotated" "$workspace/output"
                 fi
-                if [[ -s "$workspace/original-statement" || -n "$CIIP_STATEMENT" ]]; then
-                    {
-                        printf '%s 담당자 진술: ' "$id"
-                        if [[ -s "$workspace/original-statement" ]]; then
-                            cat "$workspace/original-statement"
-                            printf '\n'
-                        fi
-                        if [[ -n "$CIIP_STATEMENT" ]]; then printf '%s\n' "$CIIP_STATEMENT"; fi
-                    } >> "$workspace/summary"
-                fi
                 ciip_record_file_statement_status "$workspace" "$id" "$interview_state" || exit 1
             fi
             case "$verdict" in
@@ -290,9 +281,8 @@ for id in "${items[@]}"; do
             esac
             if [[ -s "$workspace/items" ]]; then printf ',\n' >> "$workspace/items"; fi
             sed 's/^/    /' "$workspace/output" >> "$workspace/items"
-            sed -n 's/^  "\(inspection_id\|previous_inspection_id\)": \(.*\),$/\1: \2/p' "$workspace/output" >> "$workspace/summary"
-            printf '%s %s ' "$id" "$verdict" >> "$workspace/summary"
-            cat "$workspace/detail" >> "$workspace/summary"
+            { printf '\n'; ciip_render_item < "$workspace/output"; } >> "$workspace/blocks" || exit 1
+            printf '%s %s\n' "$id" "$verdict" >> "$workspace/verdicts"
         else
             status=$?
             case "$status" in
@@ -310,7 +300,8 @@ for id in "${items[@]}"; do
     if [[ -n "$reason" ]]; then
         if (( errors )); then printf ',\n' >> "$workspace/errors"; fi
         printf '{"item_id":"%s","reason":"%s"}' "$id" "$reason" >> "$workspace/errors"
-        printf '%s ERROR %s\n' "$id" "$reason" >> "$workspace/summary"
+        { printf '\n'; ciip_render_failed_item "$id" "$reason"; } >> "$workspace/blocks"
+        printf '%s ERROR\n' "$id" >> "$workspace/verdicts"
         errors=$((errors+1))
     fi
 done
@@ -335,10 +326,7 @@ trap 'rm -rf -- "$workspace"; rm -f -- "$marker" "$marker.text-tmp"' EXIT
     printf '  "items": [\n'; cat "$workspace/items"
     printf '],\n"execution_errors":['; cat "$workspace/errors"; printf ']\n}\n'
 } > "$marker"
-{
-    printf '%s 전체 진단 결과 (%d/%d)\n' "$platform" "$((${#items[@]}-errors))" "${#items[@]}"
-    cat "$workspace/summary"
-} > "$marker.text-tmp"
+ciip_report_batch_text DBMS "$platform" "${#items[@]}" "$workspace/blocks" "$workspace/verdicts" > "$marker.text-tmp"
 mv "$marker.text-tmp" "$base.txt"
 if ! mv "$marker" "$base.json"; then rm -f -- "$base.txt"; exit 1; fi
 printf '%s.json\n' "$base"

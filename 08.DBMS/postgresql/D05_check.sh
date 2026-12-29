@@ -36,7 +36,8 @@ diagnose() {
     local diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="PostgreSQL 비밀번호 강도 검사만으로 재사용 제한을 확인할 수 없습니다. 계정별 인증 방식과 비밀번호를 관리하는 시스템의 재사용 제한 설정을 기관 정책과 대조하세요."
-    local command_result="미확인 자료: 계정별 인증 방식, 재사용 제한 횟수 또는 기간, 적용 대상과 예외 승인 내역"
+    local command_result="- 미확인 자료: 계정별 인증 방식, 재사용 제한 횟수 또는 기간, 적용 대상과 예외 승인 내역"
+    command_none "계정별 인증 시스템의 재사용 제한 정책 대조 필요"
     local command_executed=""
 
     catalog_save_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" "${inspection_summary}" "${command_result}" "${command_executed}" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"

@@ -54,12 +54,13 @@ diagnose() {
 
     if state="$(query_mssql_catalog "$(mssql_item_sql)" "$database")" &&
        [[ "$state" =~ ^CIIP:D18:([0-9]{1,9}):([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
-        evidence="public 직접 부여 사용자 개체·열 ${BASH_REMATCH[1]}건, 스키마 ${BASH_REMATCH[2]}건, 데이터베이스(CONNECT 제외) ${BASH_REMATCH[3]}건"
+        evidence="- public 직접 부여 사용자 개체·열: ${BASH_REMATCH[1]}건"$'\n'"- public 직접 부여 스키마: ${BASH_REMATCH[2]}건"
+        evidence+=$'\n'"- public 직접 부여 데이터베이스(CONNECT 제외): ${BASH_REMATCH[3]}건"
         summary="선택한 데이터베이스의 public 권한을 기관 승인 목록과 대조하세요. 다른 데이터베이스는 CIIP_MSSQL_DATABASE 또는 첫 번째 인수로 지정해 조회하세요."
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "read-only SQL Server public grants by scope" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

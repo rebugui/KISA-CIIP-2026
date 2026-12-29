@@ -25,6 +25,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-26'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport $Database
 
 # Parameters
@@ -50,7 +51,7 @@ $remediation = 'DBMS에 대한 감사 로그 저장 정책 수립, 적용'
 if ([string]::IsNullOrWhiteSpace($Database)) { $Database = 'master' }
 $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
-$commandExecuted = "Get-Service (SQL Server Database Engine)"
+$commandExecuted = ""
 
 $query = @"
 IF IS_SRVROLEMEMBER('sysadmin') = 1
@@ -73,14 +74,20 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 
 try {
     $inspection_summary = "대상 인스턴스의 점검 증적을 조회할 수 없습니다."
-    $commandExecuted = "read-only SQL Server Audit configuration and runtime state"
     $rows = @(Get-CiipMssqlRows $ITEM_ID $database $query)
     if ($rows.Count -eq 1) {
         $row = $rows[0]
         $counts = @($row.Total, $row.Enabled, $row.Started, $row.ServerSpecs, $row.DatabaseSpecs, $row.Filtered)
         if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0 -and [long]$row.Started -le [long]$row.Enabled -and
             [long]$row.Enabled -le [long]$row.Total -and [long]$row.Filtered -le [long]$row.Started) {
-            $command_result = "SQL Server Audit 구성 $($row.Total)개, 활성화 $($row.Enabled)개, 실행 중 $($row.Started)개, 실행 대상에 연결된 활성 서버 감사 사양 $($row.ServerSpecs)개, 선택한 DB의 활성 감사 사양 $($row.DatabaseSpecs)개, 실행 중 필터 적용 감사 $($row.Filtered)개"
+            $command_result = @(
+                "- SQL Server Audit 구성: $($row.Total)개"
+                "- 활성화: $($row.Enabled)개"
+                "- 실행 중: $($row.Started)개"
+                "- 실행 대상에 연결된 활성 서버 감사 사양: $($row.ServerSpecs)개"
+                "- 선택한 DB의 활성 감사 사양: $($row.DatabaseSpecs)개"
+                "- 실행 중 필터 적용 감사: $($row.Filtered)개"
+            ) -join "`n"
             $inspection_summary = "선택한 데이터베이스($database)의 감사 사양과 실제 기록을 기관 정책의 이벤트, 보존 기간, 접근 권한과 대조하세요."
             if ([long]$row.Started -eq 0) {
                 $inspection_summary = "실행 중인 SQL Server Audit이 없습니다. 기관 정책에 따라 다른 감사 수단의 실제 기록 여부를 확인하세요."

@@ -21,7 +21,7 @@ source "$SCRIPT_DIR/lib/postgresql.sh" || exit 1
 
 diagnose_dbms_account_sharing() {
     local catalog="$1" usage="$2" anchor="${3-SYS}" counts total reviewed shared
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 계정 공유 여부: 확인 불가 (계정 목록 또는 사용 구분 자료 부족)"
     local summary="동일한 DB의 전체 계정 조회 및 실제 사용 구분 증적을 지정하세요."
 
     if [[ -f "$catalog" && -r "$catalog" && -f "$usage" && -r "$usage" ]]; then
@@ -72,7 +72,7 @@ diagnose_dbms_account_sharing() {
             }
         ' /dev/fd/3 /dev/fd/4 3< "$catalog" 4< "$usage")"; then
             read -r total reviewed shared <<< "$counts"
-            evidence="전체 계정 ${total}개, 사용 확인 ${reviewed}개, 공유 계정 ${shared}개"
+            evidence="- 전체 계정: ${total}개"$'\n'"- 사용 확인: ${reviewed}개"$'\n'"- 공유 계정: ${shared}개"
             if (( shared )); then
                 result="VULNERABLE"
                 status="취약"
@@ -90,7 +90,7 @@ diagnose_dbms_account_sharing() {
     fi
 
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "catalog and account usage evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
@@ -129,11 +129,14 @@ diagnose() (
 
     if [[ -f "$usage" && -r "$usage" ]] && snapshot="$(mktemp)"; then
         trap 'rm -f -- "$snapshot"' EXIT
+        dbms_submission "$usage"
         if PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
             "${connection[@]}" -d postgres -c "$query" </dev/null >"$snapshot" 2>/dev/null; then
             diagnose_dbms_account_sharing "$snapshot" "$usage" ""
             return
         fi
+    else
+        command_none "계정 사용 구분 자료 또는 조회 결과 저장 공간을 준비하지 못함"
     fi
     diagnose_dbms_account_sharing "" "$usage" ""
 )

@@ -30,21 +30,24 @@ GUIDELINE_REMEDIATION="필수 에러 코드에 대해 일원화된 에러 페이
 result="MANUAL"
 status="수동진단"
 summary="필수 오류 코드별 실제 응답과 승인된 공용 오류 페이지를 확인하세요."
-evidence=""
+evidence="- 오류 응답: 확인 불가"
+command_none "저장 응답 파일 없음 또는 읽기 불가"
 if scan="$(vendor_error_pages "$@" 2>/dev/null)"; then
     read -r result required checked bad incomplete <<< "$scan"
-    evidence="필수 오류 코드 ${required}개, 승인 내용 일치 ${checked}개, 기본 페이지 또는 정보 노출 ${bad}건, 추가 확인 ${incomplete}건"
+    printf -v evidence -- '- 필수 오류 코드: %s개\n- 승인 내용 일치: %s개\n- 기본 페이지 또는 정보 노출: %s건\n- 추가 확인: %s건' \
+        "$required" "$checked" "$bad" "$incomplete"
     case "$result" in
         GOOD) status="양호"; summary="필수 오류 응답에서 승인된 페이지 내용을 확인했습니다." ;;
         VULNERABLE) status="취약"; summary="오류 응답에 제품 기본 페이지 또는 내부 정보 노출이 확인됐습니다." ;;
     esac
 fi
 if [[ "$result" == GOOD ]] && webtob_other_hosts; then
+    evidence+=$'\n- 확인 범위: 전체 가상 호스트의 응답 확인 불가'
     result="MANUAL" status="수동진단"
     summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
     [[ -n "${CIIP_WEBTOB_CONFIG:-}" ]] || summary="실행 중인 WebtoB의 가상 호스트 구성을 확인하지 않았습니다. CIIP_WEBTOB_CONFIG에 운영 설정을 지정하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '저장 응답 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

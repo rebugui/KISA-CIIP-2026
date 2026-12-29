@@ -23,6 +23,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-01'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -48,7 +49,7 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "대상 SQL Server의 기본 관리자 계정 상태를 확인하세요."
 $command_result = ""
-$commandExecuted = "read-only SQL Server default administrator login state"
+$commandExecuted = ''
 
 $loginQuery = @"
 SELECT CASE WHEN is_disabled = 1 THEN 'DISABLED'
@@ -66,12 +67,12 @@ try {
         "DISABLED" {
             $diagnosis_result = "GOOD"
             $status = "양호"
-            $command_result = "기본 SQL 관리자 로그인 비활성"
+            $command_result = "- 기본 SQL 관리자 로그인: 비활성"
             $inspection_summary = "기본 SQL 관리자 계정이 비활성화되어 있습니다."
         }
         { $_ -ceq "ACTIVE" -or $_ -ceq "ACTIVE_POLICY_OFF" } {
-            $command_result = "기본 SQL 관리자 로그인 활성"
-            if ($_ -ceq "ACTIVE_POLICY_OFF") { $command_result += " / 비밀번호 정책 검사 비활성" }
+            $command_result = "- 기본 SQL 관리자 로그인: 활성"
+            if ($_ -ceq "ACTIVE_POLICY_OFF") { $command_result += "`n- 비밀번호 정책 검사: 비활성" }
             $inspection_summary = "초기 비밀번호 변경 이력과 기본 관리자 계정의 사용 정책을 확인하세요."
         }
         default { throw "Invalid SQL Server default login state." }

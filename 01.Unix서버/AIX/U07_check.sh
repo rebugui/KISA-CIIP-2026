@@ -43,15 +43,17 @@ diagnose() {
     local is_vulnerable=false
     local unused_accounts=""
     
-    local checkable_accounts=""
+    local checkable_accounts="" account_state="확인 불가"
     if [ -f /etc/passwd ]; then
-        checkable_accounts=$(command_ran "awk -F: \$3 >= 1000 && \$7 !~ /nologin|false/ {print \$1} /etc/passwd"; awk -F: '$3 >= 1000 && $7 !~ /nologin|false/ {print $1}' /etc/passwd 2>/dev/null || echo "")
+        if checkable_accounts=$(command_exec awk -F: '$3 >= 1000 && $7 !~ /nologin|false/ {print $1}' /etc/passwd 2>/dev/null); then
+            account_state="없음"
+        fi
     fi
     
     # AIX last는 GNU -s 상대일자를 지원하지 않는다. 보존된 기록의 한정 범위를 수집한다.
     local recent_login_accounts="" last_output="" last_state=missing last_counts="" last_records=0
     if command -v last >/dev/null 2>&1; then
-        if last_output=$(command_ran "last -X -n 1000"; LC_ALL=C ciip_bounded_check 10 last -X -n 1000 2>/dev/null); then
+        if last_output=$(command_exec LC_ALL=C ciip_bounded_check 10 last -X -n 1000 2>/dev/null); then
             last_counts=$(awk '
                 NF == 0 || $1 ~ /^(reboot|shutdown|wtmp|date)$/ || $1 ~ /\/wtmp$/ { next }
                 $1 == "USER" && $2 ~ /^(TTY|LINE)$/ { next }
@@ -91,27 +93,21 @@ diagnose() {
         done <<< "$checkable_accounts"
     fi
 
-    local passwd_check_output=""
     local last_check_output=""
-    
-    passwd_check_output="점검 대상 계정 (UID>=1000, 로그인 가능):"
-    if [ -n "$checkable_accounts" ]; then
-        passwd_check_output="${passwd_check_output}${newline}$(echo "$checkable_accounts" | tr '\n' ' ')"
-    else
-        passwd_check_output="${passwd_check_output}${newline}없음"
-    fi
+    [[ -z "$checkable_accounts" ]] || account_state="${checkable_accounts//$newline/, }"
+    command_result="- 점검 대상: UID 1000 이상 로그인 가능 계정 ($account_state)"
+    command_none "/etc/passwd 파일과 last 명령을 찾을 수 없음"
     
     case "$last_state" in
         complete)
-            last_check_output="수집 범위의 로그인 기록 ${last_records}건; 계정: ${recent_login_accounts:-없음}"
+            local recent="${recent_login_accounts//$newline/, }"
+            last_check_output="로그인 기록 ${last_records}건${newline}- 로그인 계정: ${recent:-없음}"
             ;;
         failed) last_check_output="last 조회 실패 또는 제한 시간 초과; 로그인 기록 건수 미확인" ;;
         unparsed) last_check_output="last 출력 해석 불가; 로그인 기록 건수 미확인" ;;
         *) last_check_output="last 명령어 없음; 로그인 기록 건수 미확인" ;;
     esac
-    last_check_output+="${newline}보존된 wtmp의 최대 1000행 범위이며 보존 기간·전체 로그인 이력은 확인하지 않음"
-    command_result="[Check 1: /etc/passwd 필터링]${newline}${passwd_check_output}${newline}${newline}[Check 2: last -X -n 1000 (AIX)]${newline}${last_check_output}"
-    command_executed="awk (/etc/passwd 로그인 가능 계정); last -X -n 1000 (10초 제한)"
+    command_result+="${newline}- last 조회: ${last_check_output}"
 
     # 로그인 기록만으로는 업무상 필요 여부를 확정할 수 없다.
     diagnosis_result="MANUAL"
@@ -136,7 +132,7 @@ diagnose() {
             [[ "$policy_input" == /* ]] || policy_input="./$policy_input"
         fi
         if [[ -f /etc/passwd && -r /etc/passwd ]] &&
-            counts=$(command_ran "awk $policy_input"; LC_ALL=C awk -F: '
+            counts=$(command_exec LC_ALL=C awk -F: '
                 FILENAME == ARGV[1] {
                     sub(/\r$/, "")
                     if ($0 == "") next
@@ -159,9 +155,8 @@ diagnose() {
                 }
             ' "$policy_input" /etc/passwd); then
             read -r total excess valid_policy <<< "$counts"
-            command_executed+="; /etc/passwd 전체 계정과 기관 승인 목록 대조"
             if (( valid_policy )); then
-                command_result+="${newline}${newline}[승인 목록 대조] 로컬 계정 ${total}개, 승인 목록에 없는 계정 ${excess}개"
+                command_result+="${newline}- 승인 목록 대조: 로컬 계정 ${total}개, 승인 목록에 없는 계정 ${excess}개"
                 if (( excess )); then
                     diagnosis_result="VULNERABLE"
                     status="취약"
@@ -172,14 +167,17 @@ diagnose() {
                     inspection_summary="모든 로컬 계정이 기관의 승인 목록에 포함되어 있습니다."
                 fi
             else
+                command_result+="${newline}- 승인 목록: 읽기 또는 형식 확인 필요"
                 inspection_summary="승인 목록을 읽을 수 있는지 확인하고 계정명을 중복 없이 한 줄에 하나씩 지정하세요."
             fi
         else
+            command_result+="${newline}- 승인 목록 대조: 로컬 계정 파일 조회 불가"
             inspection_summary="로컬 계정 파일을 읽을 수 있는지와 계정 행 형식을 확인하세요."
         fi
     fi
 
     ciip_account_gate passwd
+    command_result+="${newline}- 확인 범위: 보존된 wtmp 최대 1000행 (보존 기간·전체 로그인 이력 미확인)"
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

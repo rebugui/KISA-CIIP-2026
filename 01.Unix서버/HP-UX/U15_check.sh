@@ -28,13 +28,13 @@ audit_unix_orphan_ownership() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="로컬 파일 시스템 검색이 완료되지 않았습니다."
-    command_executed="find / $* -prune -o ( -nouser; ( -type f -o -type d ) -nogroup 은 참고 )"
-    command_result="소유자 미등록 항목 수를 확인할 수 없습니다."
+    command_none "/usr/bin/printf 또는 /bin/sh 실행 불가"
+    command_result="- 소유자 미등록 항목 수: 확인 불가 (검색 또는 집계 실패)"
     local total scan_complete=true
 
     # Count records without exposing paths or treating newlines in a name as separators.
     # A failed per-entry -exec predicate must not lose a match found by -nouser/-nogroup.
-    if [[ ! -x /usr/bin/printf || ! -x /bin/sh ]] || ! count="$(command_ran "find / $* -prune -o (-nouser -o -nogroup) 전체 검색"; find / "$@" -prune -o \
+    if [[ ! -x /usr/bin/printf || ! -x /bin/sh ]] || ! count="$(command_exec find / "$@" -prune -o \
         \( -nouser \( -exec /usr/bin/printf 'orphan%.0s\n' {} "$exec_end" \
              -o -exec /bin/sh -c 'printf "orphan\n"' \; \) \
            -o \( -type f -o -type d \) -nogroup \( -exec /usr/bin/printf 'group%.0s\n' {} "$exec_end" \
@@ -45,7 +45,12 @@ audit_unix_orphan_ownership() {
     if [[ "$count" =~ ^[[:space:]]*([0-9]+)[[:space:]]+([0-9]+)[[:space:]]*$ ]]; then
         total="${BASH_REMATCH[1]}"
         local group_only="${BASH_REMATCH[2]}"
-        command_result="소유자 미등록 ${total}건, 참고(판정 제외): 그룹만 미등록 ${group_only}건 / 검색 완료 ${scan_complete}"
+        printf -v command_result -- '- 소유자 미등록: %s건\n- 그룹만 미등록 (판정 제외): %s건' "$total" "$group_only"
+        if [[ "$scan_complete" == true ]]; then
+            command_result+=$'\n- 로컬 파일 시스템 검색: 완료'
+        else
+            command_result+=$'\n- 로컬 파일 시스템 검색: 미완료 (발견한 항목만 집계)'
+        fi
         if (( 10#$total > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -78,7 +83,7 @@ GUIDELINE_REMEDIATION="소유자가 존재하지 않는 파일 및 디렉터리 
 # 진단 수행
 
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_unix_orphan_ownership ';' '!' -local
     unix_network_mount_gate HP-UX
 
@@ -89,7 +94,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

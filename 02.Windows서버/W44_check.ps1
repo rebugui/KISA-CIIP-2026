@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -34,11 +35,12 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check Remote Registry service status
+$commandExecuted = '실행 없음: 원격 레지스트리 조회 전 중단'
 try {
-    $service = Get-Service -Name 'RemoteRegistr[y]' -ErrorAction Stop
+    $service = Invoke-CiipCommand { Get-Service -Name 'RemoteRegistr[y]' -ErrorAction Stop }
 
     if ($service) {
-        $serviceInfo = "Name: $($service.Name), Status: $($service.Status), StartType: $($service.StartType)"
+        $serviceInfo = "- RemoteRegistry 상태: $(if ($service.Status) { $service.Status } else { '확인 불가' })`n- 시작 유형: $(if ($service.StartType) { $service.StartType } else { '확인 불가' })"
 
         if ($service.Status -eq 'Running') {
             $finalResult = "VULNERABLE"
@@ -59,17 +61,13 @@ try {
         $finalResult = "GOOD"
         $summary = "Remote Registry Service가 설치되지 않음"
         $status = "양호"
-        $commandOutput = "Remote Registry 서비스를 찾을 수 없음"
+        $commandOutput = '- RemoteRegistry 상태: 미설치'
     }
-
-    $commandExecuted = "Get-Service -Name 'RemoteRegistr[y]' -ErrorAction Stop"
-
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "Get-Service -Name 'RemoteRegistr[y]' -ErrorAction Stop"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- RemoteRegistry 상태: 확인 불가'
 }
 
 # Define guideline variables

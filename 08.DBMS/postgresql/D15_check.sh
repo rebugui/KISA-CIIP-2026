@@ -31,8 +31,9 @@ GUIDELINE_REMEDIATION="주요 파일 및 로그 파일에 대한 권한을 관�
 result="N/A"
 status="N/A"
 summary="D-15의 가이드 대상은 Oracle DB 리스너입니다."
+command_none "PostgreSQL에는 Oracle 리스너가 없음"
 
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-    "" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "- 적용 대상: Oracle 리스너 (PostgreSQL 해당 없음)" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

@@ -35,11 +35,10 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="/etc/passwd의 비밀번호 필드 상태를 확인할 수 없습니다."
-    local command_result=""
-    local command_executed="/etc/passwd 비밀번호 필드 분류 및 /etc/shadow 존재 확인"
+    local command_result="- /etc/passwd 계정 집계: 확인 불가 (조회 실패 또는 결과 형식 오류)"
     local counts
 
-    if counts="$(command_ran "awk -F: (비밀번호 필드 분류) /etc/passwd"; awk -F: '
+    if counts="$(command_exec awk -F: '
         NF != 7 || !$1 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ { malformed++; next }
         { total++ }
         $2 == "" { empty++; next }
@@ -49,8 +48,13 @@ diagnose() {
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local total="${BASH_REMATCH[1]}" empty="${BASH_REMATCH[2]}"
         local exposed="${BASH_REMATCH[3]}" malformed="${BASH_REMATCH[4]}"
-        command_result="계정 레코드 ${total}개, 빈 비밀번호 필드 ${empty}개, 보호 표식·해시 외 값 ${exposed}개, 형식 오류 ${malformed}개"
-        command_ran "파일 존재 확인: /etc/shadow"
+        command_result="- 계정 레코드: ${total}개"$'\n'"- 빈 비밀번호 필드: ${empty}개"
+        command_result+=$'\n'"- 보호 표식·해시 외 값: ${exposed}개"$'\n'"- 형식 오류: ${malformed}개"
+        if [[ -f /etc/shadow ]]; then
+            command_result+=$'\n- /etc/shadow: 일반 파일 존재'
+        else
+            command_result+=$'\n- /etc/shadow: 일반 파일 확인 불가'
+        fi
         if (( empty || exposed )) || [[ ! -f /etc/shadow ]]; then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -64,7 +68,7 @@ diagnose() {
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
     

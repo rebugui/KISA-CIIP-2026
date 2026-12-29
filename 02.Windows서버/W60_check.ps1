@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -36,13 +37,13 @@ if (-not (Test-RunallMode)) {
 # 1. Check secure channel data encryption or signing
 $policyPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\Netlogon\Parameters'
 $policyNames = @('RequireSignOrSeal', 'SealSecureChannel', 'SignSecureChannel')
-$commandExecuted = "Get-ItemProperty $policyPath ($($policyNames -join ', '))"
+$commandExecuted = "Get-ItemProperty -Path $(ConvertTo-CiipArgument $policyPath) -ErrorAction Stop"
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "세 보안 채널 정책의 적용 상태를 확인할 수 없습니다."
 $commandOutput = ""
 try {
-    $netlogon = Get-ItemProperty -Path $policyPath -ErrorAction Stop
+    $netlogon = Invoke-CiipCommand { Get-ItemProperty -Path $policyPath -ErrorAction Stop } -Display $commandExecuted -Fields $policyNames
     $disabled = @()
     $verified = @()
     $evidence = foreach ($name in $policyNames) {
@@ -52,13 +53,13 @@ try {
         if ($known -and $value -eq 0) { $disabled += $name }
         if ($known -and $value -eq 1) { $verified += $name }
         if ($known) {
-            "${name}: $value"
+            "- ${name}: $value"
         } elseif ($property) {
             $raw = $property.Value
             $type = if ($null -eq $raw) { 'null' } else { $raw.GetType().Name }
-            "${name}: 확인 불가 (원값: $raw, 자료형: $type)"
+            "- ${name}: 확인 불가 (원값: $raw, 자료형: $type)"
         } else {
-            "${name}: 확인 불가 (값 없음)"
+            "- ${name}: 확인 불가 (값 없음)"
         }
     }
     $commandOutput = $evidence -join "`n"
@@ -72,7 +73,7 @@ try {
         $summary = "세 보안 채널 정책이 모두 활성화되어 있습니다."
     }
 } catch {
-    $commandOutput = "Netlogon 정책 레지스트리를 조회할 수 없습니다."
+    $commandOutput = '- Netlogon 정책: 확인 불가 (레지스트리를 조회할 수 없습니다)'
 }
 
 # 2. lib를 통한 결과 저장

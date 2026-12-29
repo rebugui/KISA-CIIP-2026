@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -40,13 +41,13 @@ $summary = "도메인에 적용된 Kerberos 정책에서 컴퓨터 시계 동기
 $commandExecuted = '실행 없음: 정책 내보내기 전 중단'
 $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("ciip-w63-" + [guid]::NewGuid() + ".inf")
 try {
-    $commandExecuted = "secedit /export /cfg '$tempFile' /areas SECURITYPOLICY /mergedpolicy /quiet"
-    $null = & secedit /export /cfg $tempFile /areas SECURITYPOLICY /mergedpolicy /quiet
+    $commandExecuted = "& secedit /export /cfg $(ConvertTo-CiipArgument $tempFile) /areas SECURITYPOLICY /mergedpolicy /quiet"
+    $null = Invoke-CiipCommand { & secedit /export /cfg $tempFile /areas SECURITYPOLICY /mergedpolicy /quiet } -Display $commandExecuted -Native
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
     $values = @()
     $inKerberos = $false
-    $commandExecuted += "; Get-Content -LiteralPath '$tempFile' ([Kerberos Policy] MaxClockSkew)"
-    foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
+    $readCommand = "Get-Content -LiteralPath $(ConvertTo-CiipArgument $tempFile) -ErrorAction Stop"
+    foreach ($line in (Invoke-CiipCommand { Get-Content -LiteralPath $tempFile -ErrorAction Stop } -Display $readCommand)) {
         if ($line -match '^\s*\[([^\]]+)\]\s*$') {
             $inKerberos = $Matches[1] -eq 'Kerberos Policy'
         } elseif ($inKerberos -and $line -match '^\s*MaxClockSkew\s*=\s*(.*?)\s*$') {
@@ -55,9 +56,9 @@ try {
     }
     $minutes = 0
     if ($values.Count -ne 1 -or -not [int]::TryParse($values[0], [ref]$minutes) -or $minutes -lt 1 -or $minutes -gt 99999) {
-        $commandOutput = "적용된 [Kerberos Policy] MaxClockSkew 값을 확인할 수 없습니다. 읽은 값: $($values -join ', ')"
+        $commandOutput = "- MaxClockSkew: 확인 불가 (일치 항목 $($values.Count)개, 유효한 단일 값 없음)"
     } else {
-        $commandOutput = "[Kerberos Policy] MaxClockSkew: $minutes minutes"
+        $commandOutput = "- MaxClockSkew: ${minutes}분"
         if ($minutes -le 5) {
             $finalResult = "GOOD"
             $summary = "컴퓨터 시계 동기화 최대 허용 오차가 5분 이하로 설정됨"
@@ -69,7 +70,7 @@ try {
         }
     }
 } catch {
-    $commandOutput = "MaxClockSkew 조회 실패: $_"
+    $commandOutput = '- MaxClockSkew: 확인 불가 (정책 조회 실패)'
 } finally {
     Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue
 }

@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -35,9 +36,9 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check logon warning message settings
 $policyPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
-$commandExecuted = "Get-ItemProperty $policyPath (LegalNoticeCaption, LegalNoticeText)"
+$commandExecuted = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $policyPath) -ErrorAction Stop"
 try {
-    $legalNotice = Get-ItemProperty -LiteralPath $policyPath -ErrorAction Stop
+    $legalNotice = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $policyPath -ErrorAction Stop } -Display $commandExecuted -Fields LegalNoticeCaption,LegalNoticeText
     $caption = $legalNotice.LegalNoticeCaption
     $text = $legalNotice.LegalNoticeText
     if (($null -ne $caption -and $caption -isnot [string]) -or
@@ -46,7 +47,7 @@ try {
     }
     $hasCaption = [string]$caption -match '[^\s\p{Cc}\p{Cf}]'
     $hasText = ($text -join ' ') -match '[^\s\p{Cc}\p{Cf}]'
-    $commandOutput = "LegalNoticeCaption present=$hasCaption, LegalNoticeText present=$hasText"
+    $commandOutput = "- 경고 메시지 제목: $(if ($hasCaption) { '설정' } else { '미설정' })`n- 경고 메시지 내용: $(if ($hasText) { '설정' } else { '미설정' })"
 
     if ($hasCaption -and $hasText) {
         $finalResult = "GOOD"
@@ -62,7 +63,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 로그온 경고 메시지: 확인 불가'
 }
 
 # 2. lib를 통한 결과 저장

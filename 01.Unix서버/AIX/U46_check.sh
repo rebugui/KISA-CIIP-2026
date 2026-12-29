@@ -29,13 +29,12 @@ audit_unix_mail_queue() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="대상 메일 서버의 실제 큐 관리 권한을 확인하세요."
-    command_executed="Sendmail PrivacyOptions와 postsuper·exiqgrep의 실행 권한 읽기 전용 조회"
     command_result=""
 
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
         if unix_path_blocked "$file"; then
             unknown=$((unknown + 1))
-            command_result+="$file: 접근 거부로 조회 불가"$'\n'
+            command_result+="- $file: 접근 거부로 조회 불가"$'\n'
             continue
         fi
         [[ -e "$file" || -L "$file" ]] || continue
@@ -45,10 +44,14 @@ audit_unix_mail_queue() {
                 open) open=$((open + 1)) ;;
                 *) unknown=$((unknown + 1)) ;;
             esac
-            command_result+="Sendmail restrictqrun: ${policy}"$'\n'
+            case "$policy" in
+                restricted) command_result+=$'- Sendmail restrictqrun: 실행 제한\n' ;;
+                open) command_result+=$'- Sendmail restrictqrun: 제한 없음\n' ;;
+                *) command_result+=$'- Sendmail restrictqrun: 확인 불가\n' ;;
+            esac
         else
             unknown=$((unknown + 1))
-            command_result+="Sendmail 설정 조회 불가"$'\n'
+            command_result+=$'- Sendmail 설정: 조회 불가\n'
         fi
     done
     checked=$((checked + restricted + open))
@@ -61,32 +64,32 @@ audit_unix_mail_queue() {
     for file in "$usr/sbin/postsuper" "$usr/local/sbin/postsuper"                 "$usr/sbin/exiqgrep" "$usr/bin/exiqgrep" "$usr/local/sbin/exiqgrep" "$usr/local/bin/exiqgrep"; do
         if unix_path_blocked "$file"; then
             unknown=$((unknown + 1))
-            command_result+="$file: 접근 거부로 조회 불가"$'\n'
+            command_result+="- $file: 접근 거부로 조회 불가"$'\n'
             continue
         fi
         [[ -e "$file" || -L "$file" ]] || continue
         if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):[0-9]+$ ]]; then
             unknown=$((unknown + 1))
-            command_result+="${file##*/} 권한 조회 불가"$'\n'
+            command_result+="- ${file##*/} 권한: 조회 불가"$'\n'
             continue
         fi
         mode="${BASH_REMATCH[1]}"
         checked=$((checked + 1))
-        command_result+="${file##*/} 권한 ${mode}"$'\n'
+        command_result+="- ${file##*/} 권한: ${mode}"$'\n'
         if (( (8#$mode & 0001) != 0 )); then
             if [[ "${file##*/}" == postsuper ]]; then
                 unknown=$((unknown + 1))
-                command_result+="Postfix 내부 관리자 검사를 확인해야 합니다."$'\n'
+                command_result+=$'- Postfix 내부 관리자 검사: 확인 필요\n'
             else
                 violations=$((violations + 1))
             fi
         elif ! unix_file_has_standard_access "$file" "$ls_flags"; then
             unknown=$((unknown + 1))
-            command_result+="${file##*/} 확장 권한 또는 조회 상태 추가 확인 필요"$'\n'
+            command_result+="- ${file##*/} 확장 권한 또는 조회 상태: 추가 확인 필요"$'\n'
         fi
     done
 
-    command_result+="확인 ${checked}건, 기준 미충족 ${violations}건, 추가 확인 필요 ${unknown}건"
+    command_result+="- 확인: ${checked}건"$'\n'"- 기준 미충족: ${violations}건"$'\n'"- 추가 확인 필요: ${unknown}건"
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -123,7 +126,7 @@ GUIDELINE_REMEDIATION="메일 서비스를 사용하지 않는 경우 서비스 
 diagnose() {
 
 
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result command_executed=""
     audit_unix_mail_queue /etc /usr
     local service_state="" service_evidence="" service_query=""
     read_unix_service_state AIX smtp /etc
@@ -136,7 +139,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

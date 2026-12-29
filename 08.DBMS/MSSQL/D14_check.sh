@@ -39,8 +39,7 @@ inspect_path_chain() {
             [[ "$candidate" != "$seen" ]] || return 0
         done
         checked_paths+=("$candidate")
-        command_ran "stat -Lc '%a' -- $candidate"
-        if ! mode="$(stat -Lc '%a' -- "$candidate" 2>/dev/null)" ||
+        if ! mode="$(command_exec stat -Lc '%a' -- "$candidate" 2>/dev/null)" ||
            [[ ! "$mode" =~ ^[0-7]{1,4}$ ]]; then
             unavailable=$((unavailable + 1))
         else
@@ -67,7 +66,7 @@ diagnose() {
     fi
     for path in "$@"; do
         if [[ "$path" != /* || "$path" =~ [[:cntrl:]] || ! ( -f "$path" || -d "$path" ) ]] ||
-           ! resolved="$(command_ran "realpath -e -- $path"; realpath -e -- "$path" 2>/dev/null)" || [[ "$resolved" =~ [[:cntrl:]] ]]; then
+           ! resolved="$(command_exec realpath -e -- "$path" 2>/dev/null)" || [[ "$resolved" =~ [[:cntrl:]] ]]; then
             unavailable=$((unavailable + 1))
             continue
         fi
@@ -80,16 +79,20 @@ diagnose() {
     done
 
     if (( $# )); then
-        evidence="지정 경로 및 상위 디렉터리 권한 조회 ${checked}건, 기타 사용자 쓰기 권한 위반 ${writable}건, 조회 불가 ${unavailable}건"
+        evidence="- 지정 경로 및 상위 디렉터리 권한 조회 성공: ${checked}건"$'\n'"- 조회한 경로 중 기타 사용자 쓰기 권한 위반: ${writable}건"$'\n'"- 조회 불가: ${unavailable}건"
+        command_none "조회 가능한 절대경로 없음"
         summary="주요 파일 목록의 완전성, 파일 소유자와 그룹 구성원, 상위 디렉터리 권한 및 ACL을 확인하세요."
         if (( writable )); then
             result="VULNERABLE" status="취약"
             summary="주요 파일, 디렉터리 또는 상위 디렉터리에 기타 사용자 쓰기 비트가 설정되어 있습니다."
         fi
+    else
+        evidence="- 주요 파일 및 디렉터리 경로: 미지정"
+        command_none "경로 미지정"
     fi
 
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "stat -L (explicit local SQL Server paths and their parents)" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

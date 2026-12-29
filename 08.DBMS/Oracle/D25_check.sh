@@ -67,7 +67,7 @@ diagnose() {
     local output versions patch version count="" non_apply=""
     local number='(0|[1-9][0-9]{0,14})'
     local sys_version=false sys_patch=false
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 실행 빌드: 확인 불가"
     local summary="실행 중인 인스턴스의 전체 빌드 번호를 조회할 수 있는지 확인하세요."
 
     if output="$(run_oracle_sql query_patch_version_inventory)"; then
@@ -75,8 +75,8 @@ diagnose() {
         if [[ "$versions" =~ ^CIIP:D25:VERSION:(SYS:)?([0-9]+(\.[0-9]+){4}):END$ ]]; then
             version="${BASH_REMATCH[2]}"
             [[ -z "${BASH_REMATCH[1]}" ]] || sys_version=true
-            evidence="실행 빌드 ${version}"
-            if [[ "$sys_version" == false ]]; then evidence+=" / 구형 증적의 실행 빌드 조회 소유자 미확인"; fi
+            evidence="- 실행 빌드: ${version}"
+            if [[ "$sys_version" == false ]]; then evidence+=$'\n- 구형 증적의 실행 빌드 조회 소유자: 확인 불가'; fi
             summary="벤더 권고와 대조한 승인 빌드 및 SQL 패치 적용 이력을 확인하세요."
             if output="$(run_oracle_sql query_patch_status_inventory)"; then
                 patch="$(awk '/^CIIP:D25:PATCH:/{print}' <<< "$output")"
@@ -87,18 +87,18 @@ diagnose() {
                 count="${BASH_REMATCH[2]}"
                 non_apply="${BASH_REMATCH[3]}"
                 [[ -z "${BASH_REMATCH[1]}" ]] || sys_patch=true
-                evidence+=" / 패치별 최신 SQL 작업의 비성공 기록 ${count}건 / 성공한 롤백 등 적용 이외 작업 ${non_apply}건"
-                if [[ "$sys_patch" == false ]]; then evidence+=" / 구형 증적의 패치 조회 소유자 미확인"; fi
+                evidence+=$'\n'"- 패치별 최신 SQL 작업의 비성공 기록: ${count}건"$'\n'"- 성공한 롤백 등 적용 이외 작업: ${non_apply}건"
+                if [[ "$sys_patch" == false ]]; then evidence+=$'\n- 구형 증적의 패치 조회 소유자: 확인 불가'; fi
             elif [[ "$patch" =~ ^CIIP:D25:PATCH:${number}:END$ ]]; then
                 count="${BASH_REMATCH[1]}"
-                evidence+=" / 패치별 최신 SQL 작업의 비성공 기록 ${count}건 / 구형 증적에 적용·롤백 구분 없음"
+                evidence+=$'\n'"- 패치별 최신 SQL 작업의 비성공 기록: ${count}건"$'\n- 구형 증적의 적용·롤백 구분: 없음'
             else
                 count=""
-                evidence+=" / SQL 패치 이력 조회 불가 또는 적용 기록 없음"
+                evidence+=$'\n- SQL 패치 이력: 조회 불가 또는 적용 기록 없음'
             fi
 
             if [[ "$approved" =~ ^[0-9]+(\.[0-9]+){4}$ ]]; then
-                evidence+=" / 기관 승인 빌드 ${approved}"
+                evidence+=$'\n'"- 기관 승인 빌드: ${approved}"
             fi
             if [[ "${count:-0}" != 0 ]]; then
                 summary="비성공 SQL 패치 작업이 있습니다. 벤더 권고 패치 ID, 적용·롤백 로그 및 대체 패치 인벤토리로 현재 적용 상태를 확인하세요."
@@ -117,7 +117,7 @@ diagnose() {
         fi
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only Oracle running build and SQL patch history" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

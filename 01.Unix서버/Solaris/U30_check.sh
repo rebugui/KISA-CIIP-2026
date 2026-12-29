@@ -29,8 +29,7 @@ unix_path_blocked() {
 }
 
 unix_umask_candidates() {
-    command_ran "awk (umask 설정) $1"
-    LC_ALL=C awk -v login_defaults="$2" '
+    command_exec LC_ALL=C awk -v login_defaults="$2" '
         /^[[:space:]]*#/ { next }
         {
             sub(/[[:space:]]+#.*/, "")
@@ -93,10 +92,6 @@ diagnose() {
     local umask_details=""
     local config_files_checked=0
 
-    # Capture raw grep output for all umask settings
-    local umask_grep=$(command_ran "grep -h umask /etc/profile /etc/.login /etc/default/login /root/.bashrc"; grep -h 'umask' /etc/profile /etc/.login /etc/default/login /root/.bashrc 2>/dev/null | grep -v "^[[:space:]]*#" || echo "No umask settings found")
-    command_result="[Command: grep -h 'umask' /etc/profile /etc/.login /etc/default/login /root/.bashrc]${newline}${umask_grep}"
-
     # UMASK 설정 확인 대상 파일 목록 (Solaris: /etc/default/login 추가됨)
     local umask_files=(
         "/etc/profile"
@@ -151,8 +146,8 @@ diagnose() {
         done
     done
 
-    command_executed="awk (startup files and login defaults)"
-    command_result="설정 파일 ${config_files_checked}개, 그룹·기타 쓰기 차단 ${safe}건, 미차단 ${weak}건, 해석 불가 ${invalid}건, 접근 거부 ${blocked}건"
+    printf -v command_result -- '- 설정 파일: %s개\n- 그룹·기타 쓰기 차단: %s건\n- 미차단: %s건\n- 해석 불가: %s건\n- 접근 거부: %s건' \
+        "$config_files_checked" "$safe" "$weak" "$invalid" "$blocked"
     if (( invalid == 0 && weak > 0 && safe == 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -183,7 +178,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

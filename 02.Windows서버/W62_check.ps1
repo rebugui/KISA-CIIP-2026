@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -36,19 +37,20 @@ if (-not (Test-RunallMode)) {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '시작 목록의 정기 점검 기록과 부팅 시 불필요한 프로그램·서비스 실행 여부를 확인하십시오.'
-$commandExecuted = 'Get-CimInstance Win32_StartupCommand'
+$commandExecuted = '실행 없음: 시작 프로그램 조회 전 중단'
 try {
-    $entries = @(Get-CimInstance Win32_StartupCommand -ErrorAction Stop)
-    $details = @("시작 명령 수: $($entries.Count)")
-    $details += $entries | ForEach-Object { "$($_.Location) - $($_.Name)" }
+    $entries = @(Invoke-CiipCommand { Get-CimInstance Win32_StartupCommand -ErrorAction Stop } -Fields Name,Location)
+    $details = @("- 시작 프로그램 수: $($entries.Count)")
+    $details += $entries | ForEach-Object { "- 시작 프로그램: $($_.Name) (위치: $($_.Location))" }
     $commandOutput = $details -join [Environment]::NewLine
 
 } catch {
-    $commandOutput = "시작 프로그램 목록 조회 실패: $_"
+    $commandOutput = '- 시작 프로그램 목록: 확인 불가 (조회 실패)'
 }
 $periodic = $env:CIIP_WINDOWS_STARTUP_PERIODIC_REVIEW
 $unnecessary = $env:CIIP_WINDOWS_UNNECESSARY_STARTUP
-$commandOutput += [Environment]::NewLine + "담당자 진술: 정기 점검 여부=$periodic / 불필요 항목 실행 여부=$unnecessary (검토 기록·실행 상태 대조 필요)"
+if ($periodic) { $commandOutput += "`n- 정기 점검 여부(담당자 진술): $periodic" }
+if ($unnecessary) { $commandOutput += "`n- 불필요 항목 실행 여부(담당자 진술): $unnecessary" }
 
 # 2. lib를 통한 결과 저장
 $purpose = "불필요한 시작 프로그램을 삭제하거나 비활성화하여 악의적인 공격을 차단하기 위함"

@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-11"
@@ -36,7 +37,7 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 try {
     $command = 'Get-CimInstance Win32_OperatingSystem'
-    $osRows = @(Get-CimInstance Win32_OperatingSystem -ErrorAction Stop)
+    $osRows = @(Invoke-CiipCommand { Get-CimInstance Win32_OperatingSystem -ErrorAction Stop } -Fields Caption,BuildNumber)
     $caption = "Unknown"
     $build = "Unknown"
     $buildKnown = $false
@@ -53,8 +54,14 @@ try {
     }
 
     $versionErrors = @()
-    $command += '; Get-ItemProperty ''HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'''
-    $currentVersion = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue -ErrorVariable versionErrors
+    $query = "Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue -ErrorVariable versionErrors"
+    try {
+        $currentVersion = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue -ErrorVariable versionErrors
+    } catch {
+        Add-CiipCommandResult -Display $query -Errors $_
+        throw
+    }
+    Add-CiipCommandResult -Display $query -Value $currentVersion -Errors $versionErrors -Fields DisplayVersion,ReleaseId,CurrentBuild,UBR
     $displayVersion = $currentVersion.DisplayVersion
     $releaseId = $currentVersion.ReleaseId
     $ubr = $currentVersion.UBR
@@ -64,29 +71,30 @@ try {
     $localBuild = if ($buildKnown -and $revisionKnown) { "$build.$ubr" } else { "Unknown (base build: $build)" }
 
     $commandDetails = @()
-    $commandDetails += "OS: $caption | Build: $localBuild"
-    if ($displayVersion) { $commandDetails += "DisplayVersion: $displayVersion" }
-    if ($releaseId) { $commandDetails += "ReleaseId: $releaseId" }
-    if ($currentVersion.CurrentBuild) { $commandDetails += "CurrentBuild: $($currentVersion.CurrentBuild)" }
+    $commandDetails += "- 운영체제: $(if ($caption -and $caption -ne 'Unknown') { $caption } else { '확인 불가' })"
+    $commandDetails += "- 기본 빌드: $(if ($buildKnown) { $build } else { '확인 불가' })"
+    if ($displayVersion) { $commandDetails += "- DisplayVersion: $displayVersion" }
+    if ($releaseId) { $commandDetails += "- ReleaseId: $releaseId" }
+    if ($currentVersion.CurrentBuild) { $commandDetails += "- CurrentBuild: $($currentVersion.CurrentBuild)" }
     if ($revisionKnown) {
-        $commandDetails += "UBR: $ubr"
-        if ($buildKnown) { $commandDetails += "FullBuild: $localBuild" }
-        else { $commandDetails += "FullBuild: Unknown (base build: Unknown)" }
+        $commandDetails += "- UBR: $ubr"
+        if ($buildKnown) { $commandDetails += "- FullBuild: $localBuild" }
+        else { $commandDetails += '- FullBuild: 확인 불가' }
     } else {
-        $reason = if ($versionErrors.Count -gt 0) { "query failed: $($versionErrors[0].Exception.Message)" } else { "successful query returned no valid nonnegative integer UBR" }
-        $commandDetails += "UBR: Unknown ($reason)"
-        $commandDetails += "FullBuild: Unknown (base build: $build)"
+        $reason = if ($versionErrors.Count -gt 0) { '조회 실패' } else { '유효한 정수 값 없음' }
+        $commandDetails += "- UBR: 확인 불가 ($reason)"
+        $commandDetails += '- FullBuild: 확인 불가'
     }
 
     $finalResult = "MANUAL"
     $summary = "현재 OS 버전/빌드 수집 결과(미확인 UBR은 Unknown): 최신 보안 패치 적용 여부 수동 확인 필요 (현재 빌드: $localBuild)"
     $status = "수동진단"
-    $commandResult = $commandDetails -join "`r`n"
+    $commandResult = $commandDetails -join "`n"
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandResult = $_.Exception.Message
+    $commandResult = '- Windows 빌드: 확인 불가 (조회 실패)'
 }
 
 # 2. Define guideline variables

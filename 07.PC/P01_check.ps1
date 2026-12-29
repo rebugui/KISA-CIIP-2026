@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-01"
@@ -37,8 +38,7 @@ if (-not (Test-RunallMode)) {
 $commandExecuted = 'net accounts'
 $commandOutput = ""
 try {
-    $out = net accounts 2>&1 | Out-String
-    $commandOutput = $out
+    $out = Invoke-CiipCommand { net accounts 2>&1 } -Native | Out-String
     $maxAge = 0
 
     $unlimited = $false
@@ -51,6 +51,7 @@ try {
         $unlimited = $value -match '^(?:Unlimited|제한\s*없음)$'
         if (!$unlimited) { [void][int]::TryParse($value, [ref]$maxAge) }
     }
+    $commandOutput = "- 최대 암호 사용 기간: $(if ($unlimited) { '제한 없음' } elseif ($maxAge -gt 0) { "${maxAge}일" } else { '확인 불가' })"
     if ($maxAge -gt 0 -and $maxAge -le 90) {
         $finalResult = "GOOD"
         $summary = "최대 암호 사용 기간이 90일 이하로 설정됨"
@@ -68,7 +69,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 최대 암호 사용 기간: 확인 불가 (조회 실패)'
 }
 
 # 2. 결과 저장

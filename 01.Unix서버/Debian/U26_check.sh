@@ -41,8 +41,7 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="/dev 파일 시스템을 모두 확인할 수 없습니다."
-    local command_result="" counts complete=true
-    local command_executed="find /dev -xdev로 장치 노드, 일반 파일, 일반 파일 링크 및 끊어진 링크 집계"
+    local command_result="- /dev 파일: 확인 불가 (디렉터리 없음 또는 검색 실패)" counts complete=true
 
     # /dev 아래의 별도 로컬 마운트(shm·pts·mqueue 제외)도 검색한다.
     local dev_roots=(/dev) target source filesystem path
@@ -50,10 +49,10 @@ diagnose() {
         case "$filesystem" in devpts|mqueue|proc|sysfs|autofs|nfs|nfs[234]|cifs|smbfs|smb3|ncpfs|afs|glusterfs|ceph|lustre|gpfs|9p|davfs|beegfs|virtiofs|vboxsf|fuse|fuse.*) continue ;; esac
         printf -v path '%b' "$target"
         case "$path" in /dev/shm|/dev/shm/*) continue ;; /dev/*) dev_roots+=("$path") ;; esac
-    done < <(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)
+    done < <(command_exec findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)
 
     if [[ -d /dev ]]; then
-        counts="$(command_ran "find ${dev_roots[*]} -xdev ( -path /dev/mqueue -o -path /dev/shm ) -prune -o ( -type l -xtype f -o -type b -o -type c -o -type f -o -xtype l )"; find "${dev_roots[@]}" -xdev \( -path /dev/mqueue -o -path /dev/shm \) -prune -o \
+        counts="$(command_exec find "${dev_roots[@]}" -xdev \( -path /dev/mqueue -o -path /dev/shm \) -prune -o \
             \( -type l -xtype f \) -printf 'filelink\n' -o \
             \( -type b -o -type c -o -type f -o -xtype l \) -printf '%y\n' </dev/null 2>/dev/null |
             awk '
@@ -67,7 +66,9 @@ diagnose() {
         if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
             local devices="${BASH_REMATCH[1]}" files="${BASH_REMATCH[2]}"
             local filelinks="${BASH_REMATCH[3]}" broken="${BASH_REMATCH[4]}" invalid="${BASH_REMATCH[5]}"
-            command_result="/dev 장치 노드 ${devices}개, 일반 파일 ${files}개, 일반 파일 링크 ${filelinks}개, 끊어졌거나 순환하는 링크 ${broken}개, 검색 완료 ${complete}"
+            command_result="- 장치 노드: ${devices}개"$'\n'"- 일반 파일: ${files}개"$'\n'"- 일반 파일 링크: ${filelinks}개"
+            command_result+=$'\n'"- 끊어졌거나 순환하는 링크: ${broken}개"$'\n'"- 검색 경로: ${dev_roots[*]}"
+            command_result+=$'\n'"- 검색: $([[ "$complete" == true ]] && echo 완료 || echo '일부 실패')"
             if [[ "$complete" == true ]] && (( invalid == 0 )); then
                 if (( devices > 0 && files == 0 && filelinks == 0 && broken == 0 )); then
                     diagnosis_result="GOOD"
@@ -82,7 +83,7 @@ diagnose() {
 
     # 네트워크 마운트가 있거나 목록을 읽지 못하면 양호로 보지 않는다.
     local mount_list="" network_paths="" mount_note=""
-    if ! mount_list="$(command_ran "findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE"; findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
+    if ! mount_list="$(command_exec findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null)" || [[ -z "$mount_list" ]]; then
         mount_note="마운트 목록을 조회하지 못해 검색 범위를 확정할 수 없습니다."
     else
         network_paths="$(awk '$NF ~ /^(nfs[234]?|cifs|smbfs|smb3|ncpfs|afs|glusterfs|fuse\.glusterfs|ceph|fuse\.ceph|fuse\.sshfs|lustre|gpfs|9p|davfs|fuse\.davfs|fuse\.s3fs|beegfs)$/ { printf "%s ", $1 }' <<< "$mount_list")"
@@ -91,7 +92,7 @@ diagnose() {
         [[ -z "$network_paths" ]] || mount_note="네트워크 마운트는 검색하지 않았습니다: ${network_paths% }"
     fi
     if [[ -n "$mount_note" ]]; then
-        command_result+=$'\n'"$mount_note"
+        command_result+=$'\n'"- 확인 범위: $mount_note"
         if [[ "$diagnosis_result" == GOOD ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"
@@ -106,7 +107,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

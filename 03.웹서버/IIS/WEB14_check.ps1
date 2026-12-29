@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # 플랫폼 공통 보고 모듈 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -27,7 +28,25 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-function Get-BroadWriteResult([string]$path) {
+# ACL과 SID를 조회한 순서대로 보관하고 사이트별 시간 측정이 끝난 뒤 기록한다.
+function Write-IisAclLog($Records) {
+    while ($Records.Count) {
+        $entry = $Records.Dequeue()
+        switch ($entry[0]) {
+            'acl' {
+                Add-CiipCommandResult -Display "Get-Acl -LiteralPath $(ConvertTo-CiipArgument $entry[1]) -ErrorAction Stop" -Value $entry[2] -Errors $entry[3]
+            }
+            'sid' {
+                Add-CiipCommandResult -Display '$ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value' -Value $entry[1] -Errors $entry[2]
+            }
+            'children' {
+                Add-CiipCommandResult -Display '$node.EnumerateFileSystemInfos()' -Value $entry[1] -Fields FullName,Name,Attributes -Errors $entry[2]
+            }
+        }
+    }
+}
+
+function Get-BroadWriteResult([string]$path, $Records) {
     try {
         $allow = $false
         $deny = $false
@@ -41,9 +60,16 @@ function Get-BroadWriteResult([string]$path) {
             [Security.AccessControl.FileSystemRights]::TakeOwnership -bor
             [Security.AccessControl.FileSystemRights]::WriteAttributes -bor
             [Security.AccessControl.FileSystemRights]::WriteExtendedAttributes)
-        foreach ($ace in (Get-Acl -LiteralPath $path -ErrorAction Stop).Access) {
+        try { $acl = Get-Acl -LiteralPath $path -ErrorAction Stop }
+        catch { $Records.Enqueue(@('acl', $path, $null, $_)); throw }
+        $Records.Enqueue(@('acl', $path, $acl, $null))
+        foreach ($ace in $acl.Access) {
             try { $sid = $ace.IdentityReference.Translate([Security.Principal.SecurityIdentifier]).Value }
-            catch { return 'MANUAL: ACL 주체 SID 확인 실패' }
+            catch {
+                $Records.Enqueue(@('sid', $null, $_))
+                return 'MANUAL: ACL 주체 SID 확인 실패'
+            }
+            $Records.Enqueue(@('sid', $sid, $null))
             if ($sid -notin 'S-1-1-0','S-1-5-11','S-1-5-32-545') { continue }
             if (([int64]$ace.FileSystemRights -band $writeMask) -eq 0) { continue }
             if (([int]$ace.PropagationFlags -band [int][Security.AccessControl.PropagationFlags]::InheritOnly) -ne 0) {
@@ -61,15 +87,14 @@ function Get-BroadWriteResult([string]$path) {
     } catch { return "MANUAL: ACL 조회 실패 ($($_.Exception.GetType().Name))" }
 }
 
-$commandExecuted = '실행 없음: IIS 조회 전 중단'
+$commandExecuted = ''
 $observations = New-Object 'System.Collections.Generic.List[string]'
 $vulnerable = 0
 $unknown = 0
 $visited = 0
 $candidate = 0
 try {
-    $commandExecuted = 'Get-Website'
-    $sites = @(Get-Website -ErrorAction Stop)
+    $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,PhysicalPath)
     if (!$sites.Count) { $unknown++; $observations.Add('MANUAL: IIS 사이트 없음') }
     foreach ($site in $sites) {
         $name = [string]$site.Name
@@ -77,13 +102,13 @@ try {
         if (!$name -or !$path -or ![IO.Path]::IsPathRooted($path) -or $path -match '^[/\\]{2}|%[^%]+%') {
             $unknown++; $observations.Add("MANUAL: 사이트 [$name] 물리 경로 확인 필요"); continue
         }
+        $records = [Collections.Generic.Queue[object]]::new()
         try {
-            $commandExecuted += "; Get-Item -LiteralPath '$path'"
-            $root = Get-Item -LiteralPath $path -ErrorAction Stop
+            $root = Invoke-CiipCommand { Get-Item -LiteralPath $path -ErrorAction Stop } `
+                -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
             if ($root -isnot [IO.DirectoryInfo]) { throw '사이트 물리 경로가 디렉터리가 아님' }
             $pending = New-Object 'System.Collections.Generic.Stack[System.IO.FileSystemInfo]'
             $pending.Push($root)
-            $commandExecuted += "; Get-Acl, Get-ChildItem -LiteralPath '$path' (하위 포함, 최대 5000개·사이트당 5초)"
             $deadline = [DateTime]::UtcNow.AddSeconds(5)
             while ($pending.Count) {
                 if ($visited -ge 5000 -or [DateTime]::UtcNow -gt $deadline) {
@@ -94,23 +119,43 @@ try {
                 if (([int]$node.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
                     $unknown++; $observations.Add("MANUAL: 사이트 [$name] 재분석 지점 $($node.FullName)"); continue
                 }
-                $result = Get-BroadWriteResult $node.FullName
+                $result = Get-BroadWriteResult $node.FullName $records
                 if ($result) {
                     $observations.Add("$result [$name] $($node.FullName)")
                     if ($result.StartsWith('VULNERABLE:')) { $vulnerable++ } else { $unknown++ }
                 }
                 if ($node.Name -match '(?i)\.(bak|old|sql|mdb|db|ini|conf|config)$') { $candidate++ }
                 if ($node -is [IO.DirectoryInfo]) {
-                    try { foreach ($child in $node.EnumerateFileSystemInfos()) { $pending.Push($child) } }
-                    catch { $unknown++; $observations.Add("MANUAL: 사이트 [$name] 하위 경로 열거 실패 ($($_.Exception.GetType().Name))") }
+                    $children = [Collections.Generic.List[object]]::new()
+                    $enumerationError = $null
+                    try {
+                        foreach ($child in $node.EnumerateFileSystemInfos()) {
+                            $pending.Push($child)
+                            $children.Add($child)
+                        }
+                    } catch {
+                        $enumerationError = $_
+                        $unknown++; $observations.Add("MANUAL: 사이트 [$name] 하위 경로 열거 실패 ($($_.Exception.GetType().Name))")
+                    } finally {
+                        $records.Enqueue(@('children', $children, $enumerationError))
+                    }
                 }
             }
-        } catch { $unknown++; $observations.Add("MANUAL: 사이트 [$name] 물리 경로 조회 실패 ($($_.Exception.Message))") }
+        } catch { $unknown++; $observations.Add("MANUAL: 사이트 [$name] 물리 경로 조회 실패 ($($_.Exception.GetType().Name))") }
+        finally { Write-IisAclLog $records }
     }
 } catch { $unknown++; $observations.Add("MANUAL: IIS 사이트 조회 실패 ($($_.Exception.GetType().Name))") }
 
-$commandOutput = "ACL 확인 객체 ${visited}개, 파일명 검토 후보 ${candidate}개, 광범위 쓰기 ${vulnerable}개, 추가 확인 ${unknown}개"
-if ($observations.Count) { $commandOutput += "`n" + ($observations -join "`n") }
+$commandOutput = @(
+    "- ACL 확인 객체: ${visited}개"
+    "- 파일명 검토 후보: ${candidate}개"
+    "- 광범위 쓰기: ${vulnerable}개"
+    "- 추가 확인: ${unknown}개"
+    "- 검색 제한: 최대 5000개, 사이트당 5초"
+    foreach ($observation in $observations) {
+        $observation -replace '^MANUAL:', '- 추가 확인:' -replace '^VULNERABLE:', '- 광범위 쓰기:'
+    }
+) -join "`n"
 if ($vulnerable) {
     $finalResult = 'VULNERABLE'
     $status = '취약'

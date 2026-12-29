@@ -25,10 +25,61 @@ web_local_request() {
     if [[ "$method" == HEAD ]]; then flags+=(--head); else flags+=(-X "$method"); fi
     # Connection metadata only. Certificate authenticity is assessed separately.
     if [[ "$scheme" == https ]]; then flags+=(--insecure); fi
-    ! type command_ran >/dev/null 2>&1 || command_ran "curl -q --silent --globoff --noproxy '*' --max-time 5 --max-filesize 8388608 --http1.1 --connect-to ${host}:${port}:${loopback}:${port} ${flags[*]} --dump-header - --output /dev/null -- ${scheme}://${host}:${port}${path}"
-    curl -q --silent --globoff --noproxy '*' --max-time 5 --max-filesize 8388608 \
+    local -a request=(curl -q --silent --globoff --noproxy '*' --max-time 5 --max-filesize 8388608 \
         --http1.1 --connect-to "${host}:${port}:${loopback}:${port}" \
-        "${flags[@]}" --dump-header - --output /dev/null -- "${scheme}://${host}:${port}${path}"
+        "${flags[@]}" --dump-header - --output /dev/null --)
+    local url="${scheme}://${host}:${port}${path}"
+    if [[ -z "${CIIP_COMMAND_LOG:-}" ]]; then "${request[@]}" "$url"; return; fi
+    source "$SCRIPT_DIR/lib/web_service_state.sh" || return 1
+    web_record_request
+}
+
+# The redirect and DAV checks still consume curl's original headers. Only
+# the status and selected fields from the same request go into the log.
+web_record_request() (
+    local copy shown="" arg target="$url" program rc=0
+    copy=$(ciip_web_temp) || return 125
+    trap 'rm -f -- "$copy"' EXIT
+    if [[ "$url" == *'?'* ]]; then target="${url%%\?*}?(쿼리 생략)"; fi
+    program='
+        { sub(/\r$/, "") }
+        /^HTTP\/[0-9.]+ [0-9][0-9][0-9]( |$)/ {print; next}
+        method=="OPTIONS" && tolower($0) ~ /^dav:/ {print; next}
+        method=="GET" && tolower($0) ~ /^location:/ {
+            count++
+            sub(/^[^:]*:[ \t]*/, ""); sub(/[ \t]+$/, "")
+            query=index($0,"?") ? "yes" : "no"
+            if ($0 ~ /[^!-~]|\\/ || !length) { kind="invalid"; next }
+            if (match($0,/^([a-zA-Z][a-zA-Z0-9+.-]*:)?\/\//)) {
+                kind=(RLENGTH==2 ? "network" : "absolute")
+                scheme=(RLENGTH==2 ? "http" : tolower(substr($0,1,RLENGTH-3)))
+                authority=substr($0,RLENGTH+1); sub(/[\/?#].*$/, "", authority)
+                user=(sub(/^.*@/,"",authority) ? "yes" : "no")
+                if (authority !~ /^([a-zA-Z0-9.-]+|\[[0-9a-fA-F:.]+\])(:[0-9]+)?$/) kind="invalid"
+            } else kind=($0 ~ /^[a-zA-Z][a-zA-Z0-9+.-]*:/ ? "other" : "relative")
+        }
+        END {
+            if (method!="GET") exit
+            print "Location count:", count+0
+            if (count==1) {
+                print "Location type:",kind,"query:",query
+                if (kind=="absolute" || kind=="network")
+                    print "Origin:",scheme "://" authority,"userinfo:",user
+            }
+        }'
+    for arg in "${request[@]}" "$target"; do shown+="$(command_quote "$arg") "; done
+    shown+="| tee $(command_quote "$copy") | LC_ALL=C awk -v method=$method $(command_quote "$program")"
+    ciip_web_output "$shown" web_filter_request >/dev/null || rc=$?
+    (( rc == 0 )) || return "$rc"
+    cat -- "$copy" || { [[ $? == 141 ]] || ciip_web_failure; }
+)
+
+web_filter_request() {
+    local -a codes
+    "${request[@]}" "$url" | tee "$copy" | LC_ALL=C awk -v method="$method" "$program" &&
+        codes=("${PIPESTATUS[@]}") || codes=("${PIPESTATUS[@]}")
+    (( codes[1] == 0 && codes[2] == 0 )) || { ciip_web_failure; return 125; }
+    return "${codes[0]}"
 }
 
 # A status and headers from the last complete final response.
@@ -179,8 +230,34 @@ web_limits() {
 
 web_snapshot() {
     [[ -f "$1" && ! -L "$1" && -r "$1" ]] || return 1
-    ! type command_ran >/dev/null 2>&1 || command_ran "파일 증적 읽기(HTTP 요청 미실행): head -c 8388609 < $1"
-    head -c 8388609 < "$1" > "$2" && (( $(wc -c < "$2") <= 8388608 ))
+    local rc size
+    local -a codes
+    head -c 8388609 < "$1" | cat > "$2" && codes=("${PIPESTATUS[@]}") || codes=("${PIPESTATUS[@]}")
+    rc=${codes[1]}
+    (( rc )) || rc=${codes[0]}
+    if declare -F command_raw >/dev/null; then
+        command_raw "head -c 8388609 < $(command_quote "$1") | cat > $(command_quote "$2")" /dev/null "$rc"
+    fi
+    if (( codes[1] != 0 )); then
+        if declare -F command_log_failed >/dev/null; then command_log_failed; fi
+        return 125
+    fi
+    (( codes[0] == 0 )) || return 1
+    size=$(wc -c < "$2") && (( size <= 8388608 )) || return 1
+    # Approved templates and vendor configuration snapshots are not HTTP.
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && ( "${3:-}" == headers || "${2##*/}" == raw || "${2##*/}" == response ) ]]; then
+        command_exec LC_ALL=C awk -v mode="${3:-response}" '
+            NR==1 { sub(/^\357\273\277/, "") }
+            { sub(/\r$/, "") }
+            !block {
+                if ($0 !~ /^HTTP\/(1\.[01]|[23](\.0)?) [1-5][0-9][0-9]( |$)/) exit
+                print; block=1; next
+            }
+            !length { if (mode!="headers") exit; block=0; next }
+            tolower($0) ~ /^(server|via|x-powered-by|x-aspnet-version|x-aspnetmvc-version|x-runtime-version):/ { print }
+        ' "$2" >/dev/null || return 1
+    fi
+    return 0
 }
 
 # Review each response separately. A malformed or partial block cannot confirm
@@ -255,10 +332,10 @@ web_header_scan() {
 
 web_headers() (
     local path counts found partial checked=0 exposed=0 incomplete=0 verdict=MANUAL tmp
-    tmp=$(mktemp) || exit 1
+    tmp=$(umask 077; mktemp) && [[ -f "$tmp" && ! -L "$tmp" ]] || exit 1
     trap 'rm -f -- "$tmp"' EXIT
     for path in "$@"; do
-        if web_snapshot "$path" "$tmp" && counts=$(web_header_scan "$tmp"); then
+        if web_snapshot "$path" "$tmp" headers && counts=$(web_header_scan "$tmp"); then
             read -r found partial _ <<< "$counts"
             checked=$((checked+1)); exposed=$((exposed+found)); incomplete=$((incomplete+partial))
         else incomplete=$((incomplete+1)); fi

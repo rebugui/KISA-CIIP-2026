@@ -117,9 +117,6 @@ for ($index = 0; $index -lt $RESULTS_JSON.Count; $index++) {
         $RESULTS_JSON[$index] = $record | ConvertTo-Json -Depth 10
     }
     Append-RunallTextResult -JsonObj $RESULTS_JSON[$index] -TxtFile $Script:TXT_FILE
-    if ($record.operator_statement) {
-        Add-Content -LiteralPath $Script:TXT_FILE -Encoding UTF8 -ErrorAction Stop -Value ("담당자 진술: " + $record.operator_statement)
-    }
 }
 
 # 통합 결과 파일 생성 (result_manager.ps1 함수 사용)

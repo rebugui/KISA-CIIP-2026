@@ -49,8 +49,7 @@ diagnose() {
     diagnosis_result="unknown"
     local status="미진단"
     local inspection_summary=""
-    local command_result=""
-    local command_executed=""
+    local command_result="" session="점검을 시작한 root 세션 (환경 설정 파일은 확인하지 않음)"
     local newline=$'\n'
 
     # 진단 로직 구현
@@ -82,32 +81,26 @@ diagnose() {
         fi
     fi
 
-    if [[ -z "$root_path" ]]; then
-        command_ran "root 세션 PATH 확인 불가 (root 세션이 아니거나 PATH가 비어 있음)"
-    elif [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root && "$path_has_dot" != true ]]; then
-        command_ran "점검 시작 시 받은 sudo 세션 PATH 검사"
-    else
-        command_ran "점검 시작 시 받은 root 세션 PATH의 앞·중간 항목 검사 (환경 설정 파일 미확인)"
-    fi
+    command_none "점검 시작 시 받은 PATH만 검사했고 /root 디렉터리가 없음"
 
     # 2) root 홈 디렉토리 권한 확인
     local root_home="/root"
     if [ -d "$root_home" ]; then
-        local home_perms=$(command_ran "stat -c %a $root_home"; stat -c "%a" "$root_home" 2>/dev/null)
-        local home_owner=$(command_ran "stat -c %U:%G $root_home"; stat -c "%U:%G" "$root_home" 2>/dev/null)
+        local home_perms=$(command_exec stat -c "%a" "$root_home" 2>/dev/null)
+        local home_owner=$(command_exec stat -c "%U:%G" "$root_home" 2>/dev/null)
 
         # root 홈 디렉토리는 root만 접근 가능해야 함 (700, 750 권장)
         if [ "$home_owner" = "root:root" ]; then
             if [ "$home_perms" = "700" ] || [ "$home_perms" = "750" ]; then
-                root_home_perms="root 홈 권한: ${home_perms} (${home_owner}) [양호]"
+                root_home_perms="${home_perms} ${home_owner} (권장 권한 충족)"
             else
-                root_home_perms="root 홈 권한: ${home_perms} (${home_owner}) [권한 700 또는 750 권장]"
+                root_home_perms="${home_perms} ${home_owner} (700 또는 750 권장)"
             fi
         else
-            root_home_perms="root 홈 소유자: ${home_owner} [root:root 아님]"
+            root_home_perms="소유자 ${home_owner} (root:root 아님)"
         fi
     else
-        root_home_perms="/root 디렉토리 없음"
+        root_home_perms="디렉터리 없음"
     fi
 
     # 3) PATH에 포함된 디렉토리 권한 확인 (쓰기 권한 있는지)
@@ -115,7 +108,7 @@ diagnose() {
         local path_dir dir_perms
         for path_dir in "${path_entries[@]:0:${#path_entries[@]}-1}"; do
             if [[ "$path_dir" == /* && -d "$path_dir" ]] &&
-               dir_perms="$(command_ran "/usr/bin/stat -Lc %a -- $path_dir"; /usr/bin/stat -Lc '%a' -- "$path_dir" 2>/dev/null)" &&
+               dir_perms="$(command_exec /usr/bin/stat -Lc '%a' -- "$path_dir" 2>/dev/null)" &&
                [[ "$dir_perms" =~ ^[0-7]{3,4}$ ]] &&
                (( (8#$dir_perms & 0002) != 0 )); then
                 path_dirs_issues+="${path_dir} 권한 ${dir_perms} (기타 사용자 쓰기 가능), "
@@ -129,30 +122,30 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="root의 PATH를 확인할 수 없습니다. 관리자 로그인 환경에서 실행하세요."
-        command_result="세션 PATH 판정 근거: 확인 불가 | 참고(판정 제외): ${root_home_perms}"
-        command_executed="root 세션 PATH 확인 불가 (root 세션이 아니거나 PATH가 비어 있음); 참고용으로 /root 권한 조회"
+        command_result="- 세션 PATH: 확인 불가 (root 세션이 아니거나 PATH가 비어 있음)"
+        session="root 세션 PATH 확인 불가 (환경 설정 파일은 확인하지 않음)"
     elif [ "$path_has_dot" = true ]; then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="root PATH에 현재 디렉토리(.) 포함: ${path_issues%, }"
-        command_result="세션 PATH 판정 근거: ${path_issues%, } | 참고(판정 제외): ${root_home_perms}"
-        command_executed="점검 시작 시 받은 root 세션 PATH의 앞·중간 항목 검사 (환경 설정 파일 미확인); 참고용으로 /root와 PATH 디렉터리 권한 조회"
+        command_result="- 세션 PATH: ${path_issues%, }"
     elif [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="sudo로 실행되어 확인한 PATH가 root 로그인 PATH와 다를 수 있습니다. root 로그인 환경의 PATH를 확인하세요. su - 로 root 로그인 셸에서 다시 실행하세요."
-        command_result="세션 PATH 판정 근거: sudo 실행 환경 PATH | 참고(판정 제외): ${root_home_perms}"
-        command_executed="점검 시작 시 받은 sudo 세션 PATH 검사; 참고용으로 /root와 PATH 디렉터리 권한 조회"
+        session="점검을 시작한 sudo 세션 (root 로그인 PATH는 확인하지 않음)"
+        command_result="- 세션 PATH: 앞·중간에 현재 디렉터리 요소 없음"
     else
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="root PATH의 앞이나 중간에 현재 디렉터리 요소가 없습니다."
-        command_result="세션 PATH 판정 근거: 앞·중간에 현재 디렉터리 요소 없음 | 참고(판정 제외): ${root_home_perms}"
-        command_executed="점검 시작 시 받은 root 세션 PATH의 앞·중간 항목 검사 (환경 설정 파일 미확인); 참고용으로 /root와 PATH 디렉터리 권한 조회"
+        command_result="- 세션 PATH: 앞·중간에 현재 디렉터리 요소 없음"
     fi
+    command_result+="${newline}- /root 권한(참고, 판정 제외): ${root_home_perms}"
     if [[ -n "$path_dirs_issues" ]]; then
-        command_result+=" | 참고: ${path_dirs_issues%, }"
+        command_result+="${newline}- PATH 디렉터리 권한(참고, 판정 제외): ${path_dirs_issues%, }"
     fi
+    command_result+="${newline}- 확인 범위: ${session}"
 
     # echo ""
     # echo "진단 결과: ${status}"
@@ -169,7 +162,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

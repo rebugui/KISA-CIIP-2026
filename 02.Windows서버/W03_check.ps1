@@ -38,23 +38,23 @@ if (-not (Test-RunallMode)) {
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = '계정별 담당자와 업무 용도를 승인 목록 및 퇴직·전직 기록과 대조하세요. 도메인 계정은 도메인 담당자의 자료도 확인하세요.'
-$commandExecuted = 'Get-LocalUser'
+Start-CiipCommandLog
+$commandExecuted = ''
 try {
     try {
-        $accounts = @(Get-LocalUser -ErrorAction Stop | Select-Object Name, Enabled, LastLogon)
+        $accounts = @(Invoke-CiipCommand { Get-LocalUser -ErrorAction Stop } | Select-Object Name, Enabled, LastLogon)
     } catch {
-        $commandExecuted += '; Get-WmiObject Win32_UserAccount (LocalAccount=True)'
-        $accounts = @(Get-WmiObject -Class Win32_UserAccount -Filter 'LocalAccount=True' -ErrorAction Stop |
+        $accounts = @(Invoke-CiipCommand { Get-WmiObject -Class Win32_UserAccount -Filter 'LocalAccount=True' -ErrorAction Stop } |
             Select-Object Name, @{Name='Enabled'; Expression={if ($_.Disabled -is [bool]) { !$_.Disabled }}}, @{Name='LastLogon'; Expression={$null}})
     }
     $lines = foreach ($account in $accounts | Sort-Object Name) {
-        $enabled = if ($account.Enabled -is [bool]) { [string]$account.Enabled } else { 'UNKNOWN' }
-        $logon = if ($account.LastLogon -is [datetime]) { $account.LastLogon.ToString('o') } else { 'UNKNOWN' }
-        "$($account.Name) Enabled=$enabled LastLogon=$logon"
+        $enabled = if ($account.Enabled -isnot [bool]) { '확인 불가' } elseif ($account.Enabled) { '활성' } else { '비활성' }
+        $logon = if ($account.LastLogon -is [datetime]) { $account.LastLogon.ToString('yyyy-MM-dd HH:mm:ss') } else { '확인 불가' }
+        "- $($account.Name): 상태 $enabled, 마지막 로그온 $logon"
     }
-    $commandOutput = (@("조회된 로컬 계정 $($accounts.Count)개") + @($lines)) -join "`n"
+    $commandOutput = (@("- 조회된 로컬 계정: $($accounts.Count)개") + @($lines)) -join "`n"
 } catch {
-    $commandOutput = "로컬 계정 목록 조회 실패: $($_.Exception.GetType().Name)"
+    $commandOutput = "- 로컬 계정: 확인 불가 (목록 조회 실패)"
 }
 
 # 2. lib를 통한 결과 저장

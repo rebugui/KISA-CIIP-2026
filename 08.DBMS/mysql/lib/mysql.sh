@@ -81,7 +81,7 @@ dbms_unchecked_targets() {
 }
 
 run_mysql_catalog() {
-    local user="$1" password="$2"
+    local user="$1" password="$2" password_name="" stdin_sql=""
     shift 2
     local -a options=(--batch --skip-column-names --connect-timeout=5
         -h "${DB_HOST:-localhost}" -P "${DB_PORT:-3306}" -u "$user")
@@ -92,8 +92,13 @@ run_mysql_catalog() {
     if [[ -n "$password" ]]; then
         local -x MYSQL_PWD="$password"
     fi
-    ! type command_ran >/dev/null 2>&1 || command_ran "mysql ${options[*]} $*"
-    mysql "${options[@]}" "$@"
+    if ! command -v mysql >/dev/null 2>&1; then
+        command_none "mysql 클라이언트를 PATH에서 찾을 수 없음"
+        return 127
+    fi
+    if [[ -n "${MYSQL_PWD:-}" ]]; then password_name=MYSQL_PWD; fi
+    if (( $# == 0 )); then stdin_sql=$(mysql_account_rows_sql) || return 1; fi
+    dbms_client_exec "$password_name" "$stdin_sql" mysql "${options[@]}" "$@"
 }
 
 mysql_account_rows_sql() {
@@ -125,7 +130,7 @@ mysql_valid_uuid() {
 mysql_read_account_export() {
     local file="$1" uuid="${CIIP_MYSQL_SERVER_UUID:-}" target
     [[ -f "$file" && -r "$file" && ! -L "$file" ]] || return 1
-    ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $file"
+    dbms_submission "$file"
     [[ $(wc -c < "$file") -le 8388608 ]] || return 1
     if [[ -z "$uuid" ]]; then
         uuid=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT @@GLOBAL.server_uuid' </dev/null 2>/dev/null) || return 1
@@ -191,7 +196,6 @@ dbms_record_approval() {
 dbms_auto_catalog() {
     export mysql_catalog_workspace="$1"
     # Both checks use the same server-wide login list. A live list needs no DBA prompt.
-    ! type command_ran >/dev/null 2>&1 || command_ran "mysql 표준입력 SQL: $(mysql_account_rows_sql)"
     if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$1/mysql-accounts" 2>/dev/null &&
        mysql_parse_account_rows "$1/mysql-accounts" >/dev/null; then
         : > "$1/asked-CATALOG_ACCOUNTS"
@@ -203,7 +207,6 @@ with_mysql_login_inventory() (
     shift 2
     snapshot=$(mktemp) || return 1
     trap 'rm -f -- "$snapshot"' EXIT
-    ! type command_ran >/dev/null 2>&1 || command_ran "mysql 표준입력 SQL: $(mysql_account_rows_sql)"
     if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$snapshot" 2>/dev/null &&
        mysql_parse_account_rows "$snapshot" >/dev/null; then
         local mysql_account_catalog_available=1
@@ -259,11 +262,12 @@ diagnose_dbms_account_inventory() {
         policy_input=/dev/null
     fi
     anchor="${3-$anchor}"
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="" newline=$'\n'
     local summary="같은 대상 DB의 전체 ${label} 조회 증적과 승인 목록을 지정하세요."
 
     if [[ -f "$evidence_file" && -r "$evidence_file" &&
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
+        if (( policy_available )); then dbms_submission "$policy_input"; fi
         if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -v prefix="CIIP:${evidence_id}:" -v field="$field" \
             -v allow_empty="$allow_empty" -v policy_available="$policy_available" -v bom=$'\xef\xbb\xbf' '
             BEGIN {
@@ -339,24 +343,24 @@ diagnose_dbms_account_inventory() {
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
             read -r observed excess public_grants review <<< "$counts"
-            evidence="확인한 ${label} ${observed}건, 승인 목록에 없는 항목 ${excess}건"
+            evidence="- 확인한 ${label}: ${observed}건${newline}- 승인 목록에 없는 항목: ${excess}건"
             # D-21: 직접 부여는 승인 목록에 있어도 취약 (ROLE 경유는 조회에서 제외).
             if [[ "$ITEM_ID" == D-21 ]] && (( observed )); then
                 result="VULNERABLE"
                 status="취약"
-                evidence="확인한 ${label} ${observed}건"
-                if (( public_grants )); then evidence+=", PUBLIC 재부여 권한 ${public_grants}건"; fi
-                if (( policy_available )); then evidence+=", 승인 목록에 없는 항목 ${excess}건"; fi
+                evidence="- 확인한 ${label}: ${observed}건"
+                if (( public_grants )); then evidence+="${newline}- PUBLIC 재부여 권한: ${public_grants}건"; fi
+                if (( policy_available )); then evidence+="${newline}- 승인 목록에 없는 항목: ${excess}건"; fi
                 summary="ROLE이 아닌 직접 WITH GRANT OPTION 부여를 확인했습니다. 승인 목록 등재 여부와 관계없이 취약입니다."
             elif (( ! policy_available )) && ! { [[ "$ITEM_ID" == D-21 ]] && (( ! observed && ! review )); }; then
-                evidence="확인한 ${label} ${observed}건, 기관 승인 목록 미제공"
+                evidence="- 확인한 ${label}: ${observed}건${newline}- 기관 승인 목록: 미제공"
                 summary="조회 결과와 대조할 기관 승인 목록을 지정하세요."
             elif (( public_grants )); then
                 result="VULNERABLE"
                 status="취약"
-                evidence="확인한 ${label} ${observed}건, PUBLIC 재부여 권한 ${public_grants}건"
+                evidence="- 확인한 ${label}: ${observed}건${newline}- PUBLIC 재부여 권한: ${public_grants}건"
                 if (( policy_available )); then
-                    evidence+=", 승인 목록에 없는 항목 ${excess}건"
+                    evidence+="${newline}- 승인 목록에 없는 항목: ${excess}건"
                 fi
                 summary="카탈로그 조회 결과에서 PUBLIC의 객체 권한 재부여를 확인했습니다."
             elif (( excess )); then
@@ -364,10 +368,10 @@ diagnose_dbms_account_inventory() {
                 status="취약"
                 summary="카탈로그 조회 결과에 승인 목록에 없는 ${label} 기록이 있습니다."
             elif [[ "$ITEM_ID" == D-21 ]] && (( review )); then
-                evidence+=", 추가 확인 대상 ${review}건"
+                evidence+="${newline}- 추가 확인 대상: ${review}건"
                 summary="누구에게도 부여하지 않은 역할이거나 역할·사용자 구분이 불분명한 잠긴 계정에 GRANT OPTION이 있어 확인이 필요합니다."
             elif (( review )); then
-                evidence+=", 추가 확인 대상 ${review}건"
+                evidence+="${newline}- 추가 확인 대상: ${review}건"
                 summary="승인 목록에 없는 잠긴 계정·역할, 보조 시스템 스키마 권한 또는 SHOW DATABASES·REPLICATION CLIENT만 가진 계정이 있어 확인이 필요합니다."
             else
                 result="GOOD"
@@ -385,23 +389,24 @@ diagnose_dbms_account_inventory() {
 
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         if [[ -z "$policy_file" ]]; then
-            evidence="승인 목록 경로 미지정."
+            evidence="- 승인 목록: 경로 미지정"
         elif [[ "$ITEM_ID" != D-02 && ( ! -f "$policy_file" || ! -r "$policy_file" ) ]]; then
-            evidence="승인 목록 읽기 실패."
+            evidence="- 승인 목록: 읽기 실패"
         elif ! command -v mysql >/dev/null 2>&1; then
-            evidence="mysql 클라이언트를 PATH에서 찾을 수 없어 카탈로그를 조회하지 못했습니다."
+            evidence="- 카탈로그 조회: 확인 불가 (mysql 클라이언트를 PATH에서 찾을 수 없음)"
         elif [[ ! -r "$evidence_file" || ! -f "$evidence_file" ]]; then
-            evidence="카탈로그 조회 결과 파일을 확보하지 못했습니다."
+            evidence="- 카탈로그 조회 결과 파일: 미확보"
         else
-            evidence="조회된 카탈로그 행과 승인 목록의 형식·건수 대조를 완료하지 못했습니다."
+            evidence="- 카탈로그 행과 승인 목록: 형식·건수 대조 미완료"
         fi
     fi
 
     if [[ "${mysql_submitted_catalog:-}" == 1 ]]; then
-        evidence+="${evidence:+$'\n'}DBA 제출 계정 목록의 접속 대상, 서버 UUID, 전체 행 수를 확인했습니다."
+        evidence+="${evidence:+$'\n'}- DBA 제출 계정 목록: 접속 대상·서버 UUID·전체 행 수 확인"
     fi
+    if ! command -v mysql >/dev/null 2>&1; then evidence+="${newline}- mysql: 명령 없음"; fi
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only vendor account inventory export" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
@@ -484,7 +489,7 @@ mysql_parse_item_rows() {
 mysql_read_item_export() {
     local file="$1" code="$2" target uuid="${CIIP_MYSQL_SERVER_UUID:-}"
     [[ -n "$DBMS_TARGET" && -f "$file" && ! -L "$file" && -r "$file" ]] || return 1
-    ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $file"
+    dbms_submission "$file"
     [[ $(wc -c < "$file") -le 8388608 ]] || return 1
     if [[ -z "$uuid" ]]; then
         uuid=$(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT @@GLOBAL.server_uuid' </dev/null 2>/dev/null) || return 1

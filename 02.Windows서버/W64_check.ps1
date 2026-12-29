@@ -24,6 +24,7 @@ $CATEGORY = "5.보안관리"
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -37,22 +38,26 @@ if (-not (Test-RunallMode)) {
 $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "Domain, Private, Public 프로필별 실효 방화벽 설정을 확인하십시오."
-$commandExecuted = "Get-NetFirewallProfile -PolicyStore ActiveStore"
+$commandExecuted = '실행 없음: 방화벽 프로필 조회 전 중단'
 try {
-    $profiles = @(Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop)
-    $commandOutput = ($profiles | ForEach-Object { "$($_.Name): $($_.Enabled)" }) -join ', '
-    if (!$profiles.Count) { $commandOutput = "ActiveStore에서 반환한 프로필이 없습니다." }
+    $profiles = @(Invoke-CiipCommand { Get-NetFirewallProfile -PolicyStore ActiveStore -ErrorAction Stop } -Fields Name,Enabled)
+    $details = @("- ActiveStore 방화벽 프로필: $($profiles.Count)개")
 
     $enabledCount = 0
     $disabled = @()
     foreach ($name in 'Domain','Private','Public') {
         $matchesForName = @($profiles | Where-Object { $_.Name -eq $name })
-        if ($matchesForName.Count -ne 1) { continue }
+        if ($matchesForName.Count -ne 1) {
+            $details += "- ${name}: 확인 불가 (프로필 $($matchesForName.Count)개)"
+            continue
+        }
         switch ([string]$matchesForName[0].Enabled) {
-            'True'  { $enabledCount++ }
-            'False' { $disabled += $name }
+            'True'  { $enabledCount++; $details += "- ${name}: 활성" }
+            'False' { $disabled += $name; $details += "- ${name}: 비활성" }
+            default { $details += "- ${name}: 확인 불가 (설정값 없음 또는 형식 오류)" }
         }
     }
+    $commandOutput = $details -join "`n"
     if ($disabled.Count) {
         $finalResult = "VULNERABLE"
         $summary = "실효 방화벽 설정이 비활성인 프로필: $($disabled -join ', ')"
@@ -63,7 +68,7 @@ try {
         $status = "양호"
     }
 } catch {
-    $commandOutput = "ActiveStore 방화벽 프로필 조회 실패: $_"
+    $commandOutput = '- ActiveStore 방화벽 프로필: 확인 불가 (조회 실패)'
 }
 
 # 2. lib를 통한 결과 저장

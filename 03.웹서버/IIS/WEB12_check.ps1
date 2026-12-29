@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -33,18 +34,29 @@ $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "IIS 사이트 및 가상 디렉터리의 실제 경로를 확인하고, 웹 루트 아래 링크와 별칭의 접근 범위를 검토하세요."
 $commandExecuted = '실행 없음: 점검할 물리 경로 없음'
-$commandOutput = ""
+$commandOutput = "- 점검할 물리 경로: 없음"
 
 if (-not $PhysicalRoot -and $env:OS -eq "Windows_NT" -and $env:windir) {
     $manager = $null
     try {
         $assembly = Join-Path $env:windir "System32\inetsrv\Microsoft.Web.Administration.dll"
-        Add-Type -Path $assembly
-        $manager = New-Object Microsoft.Web.Administration.ServerManager
-        $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).Sites (VirtualDirectories.PhysicalPath)'
-        $discovered = foreach ($site in $manager.Sites) {
-            foreach ($application in $site.Applications) {
-                foreach ($directory in $application.VirtualDirectories) {
+        Invoke-CiipCommand { Add-Type -Path $assembly } -Display "Add-Type -Path $(ConvertTo-CiipArgument $assembly)"
+        try {
+            $manager = New-Object Microsoft.Web.Administration.ServerManager
+        } catch {
+            Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Errors $_
+            throw
+        }
+        Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
+        $sites = $manager.Sites
+        Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+        $discovered = foreach ($site in $sites) {
+            $apps = $site.Applications
+            Add-CiipCommandResult -Display '$site.Applications' -Value $apps -Fields Path
+            foreach ($application in $apps) {
+                $dirs = $application.VirtualDirectories
+                Add-CiipCommandResult -Display '$application.VirtualDirectories' -Value $dirs -Fields PhysicalPath
+                foreach ($directory in $dirs) {
                     if ($directory.PhysicalPath) {
                         [Environment]::ExpandEnvironmentVariables($directory.PhysicalPath)
                     }
@@ -53,16 +65,17 @@ if (-not $PhysicalRoot -and $env:OS -eq "Windows_NT" -and $env:windir) {
         }
         $PhysicalRoot = @($discovered | Sort-Object -Unique)
         if (-not $PhysicalRoot) {
-            $commandOutput = "IIS 설정에서 실제 경로를 찾지 못했습니다."
+            $commandOutput = "- IIS 설정의 물리 경로: 없음"
         }
     } catch {
-        $commandOutput = "IIS 사이트와 가상 디렉터리의 실제 경로를 자동 조회할 수 없습니다."
+        $commandOutput = "- IIS 사이트와 가상 디렉터리의 물리 경로: 조회 실패 ($($_.Exception.GetType().Name))"
     } finally {
         if ($manager) { $manager.Dispose() }
     }
 }
 
 if ($PhysicalRoot) {
+    $commandExecuted = '실행 없음: 로컬 드라이브 경로 확인 불가'
     $shortcuts = 0
     $links = 0
     $unreadable = 0
@@ -75,7 +88,9 @@ if ($PhysicalRoot) {
             }
             try {
                 $drive = [System.IO.DriveInfo]::new($path.Substring(0, 2))
-                if ($drive.DriveType -eq [System.IO.DriveType]::Network) {
+                $driveType = $drive.DriveType
+                Add-CiipCommandResult -Display "[System.IO.DriveInfo]::new($(ConvertTo-CiipArgument $path.Substring(0, 2))).DriveType" -Value $driveType
+                if ($driveType -eq [System.IO.DriveType]::Network) {
                     $nonLocal++
                     continue
                 }
@@ -84,14 +99,13 @@ if ($PhysicalRoot) {
                 continue
             }
         }
-        $queried = "Get-Item / Get-ChildItem -LiteralPath '$path' (하위 디렉터리 포함)"
-        $commandExecuted = if ($commandExecuted -like '실행 없음*') { $queried } else { "$commandExecuted; $queried" }
         $pending = [System.Collections.Generic.Stack[string]]::new()
         $pending.Push($path)
         while ($pending.Count -gt 0) {
             $current = $pending.Pop()
             try {
-                $directory = Get-Item -LiteralPath $current -Force
+                $directory = Invoke-CiipCommand { Get-Item -LiteralPath $current -Force } `
+                    -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $current) -Force" -Fields FullName,Attributes,PSIsContainer
                 if (-not $directory.PSIsContainer -or $directory.PSProvider.Name -ne "FileSystem") {
                     $unreadable++
                     continue
@@ -100,7 +114,8 @@ if ($PhysicalRoot) {
                     $links++
                     continue
                 }
-                foreach ($entry in Get-ChildItem -LiteralPath $directory.FullName -Force) {
+                foreach ($entry in (Invoke-CiipCommand { Get-ChildItem -LiteralPath $directory.FullName -Force } `
+                    -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $directory.FullName) -Force" -Fields FullName,Attributes,PSIsContainer,Extension)) {
                     if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
                         $links++
                     } elseif ($entry.PSIsContainer) {
@@ -114,7 +129,13 @@ if ($PhysicalRoot) {
             }
         }
     }
-    $commandOutput = "지정 경로 $($PhysicalRoot.Count)개, 바로가기 확장자 파일 ${shortcuts}개, 재분석 지점 ${links}개, 조회 실패 ${unreadable}개, 별도 확인 경로 ${nonLocal}개"
+    $commandOutput = @(
+        "- 지정 경로: $($PhysicalRoot.Count)개"
+        "- 바로가기 확장자 파일: ${shortcuts}개"
+        "- 재분석 지점: ${links}개"
+        "- 조회 실패: ${unreadable}개"
+        "- 별도 확인 경로: ${nonLocal}개"
+    ) -join "`n"
 }
 
 # 가이드라인 변수

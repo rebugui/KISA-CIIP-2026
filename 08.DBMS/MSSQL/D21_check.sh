@@ -54,12 +54,12 @@ diagnose() {
 
     if state="$(query_mssql_catalog "$(mssql_item_sql)" "$database")" &&
        [[ "$state" =~ ^CIIP:D21:([0-9]{1,9}):([0-9]{1,9}):END$ ]]; then
-        evidence="역할 외 직접 WITH GRANT OPTION 부여 건수: 서버 ${BASH_REMATCH[1]}건, 선택한 데이터베이스 ${BASH_REMATCH[2]}건"
+        evidence="- 역할 외 직접 WITH GRANT OPTION 부여(서버): ${BASH_REMATCH[1]}건"$'\n'"- 역할 외 직접 WITH GRANT OPTION 부여(선택한 데이터베이스): ${BASH_REMATCH[2]}건"
         summary="직접 부여를 승인된 위임 목록과 대조하세요. 다른 데이터베이스는 CIIP_MSSQL_DATABASE 또는 첫 번째 인수로 지정해 각각 조회하세요."
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "read-only SQL Server server and selected database delegation grants" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

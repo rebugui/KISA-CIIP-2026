@@ -22,10 +22,9 @@ source "$SCRIPT_DIR/lib/mysql.sh" || exit 1
 collect_dbms_processes() {
     local platform="$1" status_file
     shift
-    command_ran "awk (Name, State, UID) /proc/*/status"
     for status_file in /proc/[0-9]*/status; do
         [[ -r "$status_file" ]] || continue
-        awk -v names=" $* " -v platform="$platform" '
+        command_value awk -v names=" $* " -v platform="$platform" '
             $1 == "Name:" { name = (platform == "Oracle" ? tolower($2) : $2) }
             $1 == "State:" { state = $2 }
             $1 == "Uid:" { uid = $3 }
@@ -52,14 +51,13 @@ diagnose_dbms_service_account() {
     fi
     local daemon
     local processes uid state command
-    local evidence_source="ps -e -o uid= -o stat= -o comm="
+    local missing_ps=""
     local root_found=0 unresolved=0 observed=0 evidence=""
     local result="MANUAL" status="수동진단"
     local summary="현재 프로세스 범위에서 ${platform} 데몬의 실행 계정을 확인할 수 없습니다. 서비스가 실행 중인 호스트 또는 컨테이너에서 다시 확인하세요."
 
-    command_ran "ps -e -o uid= -o stat= -o comm="
-    if ! processes="$(LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
-        evidence_source="Linux /proc process status (Name, State, effective UID)"
+    if ! processes="$(command_exec LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
+        if ! command -v ps >/dev/null 2>&1; then missing_ps=$'\n- ps: 명령 없음'; fi
         processes="$(collect_dbms_processes "$platform" "$@")"
     fi
     if [[ "$platform" == Oracle ]]; then
@@ -79,7 +77,7 @@ diagnose_dbms_service_account() {
                 if [[ "$daemon" == "$required" ]]; then
                     required_observed=1
                 fi
-                evidence+="${daemon}: effective UID ${uid}"$'\n'
+                evidence+="- ${daemon} 유효 UID: ${uid}"$'\n'
                 if [[ "$uid" -eq 0 ]]; then
                     root_found=1
                 fi
@@ -102,14 +100,14 @@ diagnose_dbms_service_account() {
 
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         if (( unresolved )); then
-            evidence="대상 데몬을 발견했으나 유효 UID 또는 프로세스 상태를 읽지 못했습니다."
+            evidence="- 대상 데몬: 확인 불가 (유효 UID 또는 프로세스 상태 조회 실패)"
         else
-            evidence="조회 가능한 프로세스 목록에서 실행 중인 mysqld 또는 mariadbd의 유효 UID를 확인하지 못했습니다."
+            evidence="- mysqld·mariadbd 유효 UID: 확인 불가 (조회 범위에서 실행 계정 미확인)"
         fi
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$evidence_source" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "${evidence%$'\n'}${missing_ps}" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }
@@ -149,18 +147,15 @@ mysql_instance_owner() {
     elif [[ -n "$socket" ]]; then
         [[ "$socket" -ef "$server_socket" ]] || return 1
     fi
-    command_ran "cat $pid_file"
-    [[ -f "$pid_file" && ! -L "$pid_file" && "$(cat "$pid_file" 2>/dev/null)" == "$pid" ]] || return 1
+    [[ -f "$pid_file" && ! -L "$pid_file" && "$(command_exec cat "$pid_file" 2>/dev/null)" == "$pid" ]] || return 1
     [[ -f "$data_dir/auto.cnf" && ! -L "$data_dir/auto.cnf" ]] || return 1
-    command_ran "awk (server-uuid) $data_dir/auto.cnf"
-    local_uuid=$(LC_ALL=C awk -F= '
+    local_uuid=$(command_exec LC_ALL=C awk -F= '
         /^\[/ { auto=($0=="[auto]"); next }
         $1=="server-uuid" { if (!auto || NF!=2) bad=1; count++; uuid=tolower($2) }
         END { if (bad || count!=1) exit 1; print uuid }
     ' "$data_dir/auto.cnf" 2>/dev/null) || return 1
     [[ "$uuid" == "$local_uuid" ]] || return 1
-    command_ran "awk (Tgid, Name, State, Uid) /proc/$pid/status"
-    owner=$(LC_ALL=C awk -v pid="$pid" '
+    owner=$(command_exec LC_ALL=C awk -v pid="$pid" '
         $1=="Tgid:" { tgid=$2 } $1=="Name:" { name=$2 }
         $1=="State:" { state=$2 } $1=="Uid:" { uid=$3 }
         END { if (tgid!=pid || name!~/^(mysqld|mariadbd)$/ || state!~/^[A-WY]$/ || uid!~/^[0-9]+$/) exit 1; print uid }
@@ -177,9 +172,16 @@ diagnose_mysql_instance_owner() {
         else
             result=GOOD; status=양호; summary="대상 MySQL 서버가 root 이외의 계정으로 실행 중입니다."
         fi
+        evidence="- 대상 인스턴스: $evidence"
+    else
+        evidence="- 대상 인스턴스 실행 계정: 확인 불가 (연결 정보와 로컬 프로세스 대조 미완료)"
+        if ! command -v mysql >/dev/null 2>&1; then evidence+=$'\n- mysql: 명령 없음'; fi
+        if [[ ! -s "${CIIP_COMMAND_LOG:-}" && ! -s "${CIIP_COMMAND_LOG:-}.reason" ]]; then
+            command_none "접속 대상 또는 소켓의 사전 조건 미충족"
+        fi
     fi
     catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "MySQL thread/sql/main THREAD_OS_ID, server_uuid, auto.cnf·PID 파일 및 Linux /proc/PID/status" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

@@ -22,14 +22,11 @@ fi
 
 diagnose_cubrid_accounts() {
     local evidence_file="${CIIP_CUBRID_ACCOUNT_EVIDENCE:-}"
-    if [[ -f "$evidence_file" && ! -f "${evidence_file%/*}/source-ACCOUNT_EVIDENCE" ]]; then
-        command_ran "제출 증적 읽기: $evidence_file"
-    fi
     local target="${CIIP_CUBRID_EVIDENCE_TARGET:-}"
     local policy_file="$1" expected_label="$2"
     local counts observed excess count_rows
     local bom=$'\xef\xbb\xbf'
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 기본 계정 증적: 확인 불가"
     local summary="대상 DB에서 D01_check.sh --collect-account-evidence 명령으로 증적을 수집한 뒤 CIIP_CUBRID_ACCOUNT_EVIDENCE에 파일을 지정하세요."
 
     if [[ -f "$evidence_file" && -r "$evidence_file" ]]; then
@@ -56,9 +53,10 @@ diagnose_cubrid_accounts() {
                 if [[ -n "$counts" ]]; then
                     result="VULNERABLE"
                     status="취약"
-                    evidence="${counts} 비밀번호 미설정"
+                    evidence="- 비밀번호 미설정 계정: ${counts}"
                     summary="DBA 세션에서 수집한 카탈로그에서 비밀번호가 설정되지 않은 기본 계정을 확인했습니다."
                 else
+                    evidence="- DBA 및 PUBLIC: 초기 비밀번호 변경 이력과 계정 상태 확인 필요"
                     summary="기본 계정의 초기 비밀번호 변경 이력과 계정 상태를 확인하세요."
                 fi
             else
@@ -67,8 +65,9 @@ diagnose_cubrid_accounts() {
         fi
     fi
 
+    cubrid_account_sources "$evidence_file"
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "csql read-only catalog evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

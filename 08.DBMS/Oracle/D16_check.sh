@@ -37,8 +37,9 @@ ORACLE_PORT="${ORACLE_PORT:-1521}"
 ORACLE_SID="${ORACLE_SID:-ORCL}"
 ORACLE_SYSDBA="${ORACLE_SYSDBA:-sys as sysdba}"
 
+command_none "Oracle에 적용되지 않는 Microsoft SQL Server 항목"
 oracle_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
-    "KISA 가이드의 점검 대상은 Microsoft SQL Server입니다." "" \
-    "2026 KISA DBMS applicability" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "KISA 가이드의 점검 대상은 Microsoft SQL Server입니다." "- 점검 제품: Oracle"$'\n'"- 가이드 적용 제품: Microsoft SQL Server" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

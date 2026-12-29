@@ -35,7 +35,6 @@ audit_unix_snmp_community() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 설정의 범위와 SNMPv3 인증 정책을 확인하세요."
-    command_executed="공급사 및 Net-SNMP 설정의 community 복잡성 결과만 집계"
 
     case "$platform" in
         AIX) files+=("$etc/snmpd.conf" "$etc/snmpdv3.conf") ;;
@@ -53,7 +52,7 @@ audit_unix_snmp_community() {
             "$etc/SnmpAgent.d/snmpd.conf") dialect=hpux ;;
             *) dialect=net ;;
         esac
-        if [[ -f "$file" ]] && counts=$(command_ran "awk $file"; LC_ALL=C awk -v dialect="$dialect"             '# Count policy results without emitting community values or credentials.
+        if [[ -f "$file" ]] && counts=$(command_exec LC_ALL=C awk -v dialect="$dialect" '# Count policy results without emitting community values or credentials.
 /^[[:space:]]*#/ { next }
 {
     directive=tolower($1)
@@ -97,7 +96,7 @@ END { printf "%d:%d:%d", checked, weak, unresolved }' "$file" 2>/dev/null) &&
         fi
     done
 
-    command_result="SNMP community 확인 ${total}건, 복잡성 기준 미충족 ${violations}건, 추가 확인 ${pending}건"
+    printf -v command_result -- '- SNMP community 확인: %s건\n- 복잡성 기준 미충족: %s건\n- 추가 확인: %s건' "$total" "$violations" "$pending"
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -130,7 +129,7 @@ GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 �
 diagnose() {
 
 
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result command_executed=""
     audit_unix_snmp_community AIX /etc
     local service_state="" service_evidence="" service_query=""
     read_unix_service_state AIX snmp /etc
@@ -143,7 +142,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

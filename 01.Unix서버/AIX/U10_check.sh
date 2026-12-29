@@ -26,9 +26,9 @@ audit_duplicate_local_uids() {
     status="수동진단"
     inspection_summary="/etc/passwd의 로컬 UID 목록을 확인할 수 없습니다."
     local counts
-    command_executed="/etc/passwd 전체에서 숫자 UID 중복 집계"
+    command_result="- 로컬 UID 목록: 확인 불가"
 
-    if counts="$(command_ran "awk -F: (UID 중복 집계) /etc/passwd"; awk -F: '
+    if counts="$(command_exec awk -F: '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid++; next }
         {
             uid=$3
@@ -41,7 +41,7 @@ audit_duplicate_local_uids() {
     ' /etc/passwd 2>/dev/null)" &&
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local total="${BASH_REMATCH[1]}" duplicates="${BASH_REMATCH[2]}" invalid="${BASH_REMATCH[3]}"
-        command_result="로컬 계정 레코드 ${total}개, 중복 UID ${duplicates}개, 형식 오류 ${invalid}건"
+        command_result="- 로컬 계정 레코드: ${total}개"$'\n'"- 중복 UID: ${duplicates}개"$'\n'"- 형식 오류: ${invalid}건"
         if (( duplicates > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -75,7 +75,7 @@ GUIDELINE_REMEDIATION="동일한 UID를 가진 사용자 계정의 UID 를 중�
 
 
 diagnose() {
-    local status="" inspection_summary="" command_result="" command_executed=""
+    local status="" inspection_summary="" command_result=""
     audit_duplicate_local_uids
     save_dual_result \
         "${ITEM_ID}" \
@@ -84,7 +84,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

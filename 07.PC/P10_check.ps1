@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-10"
@@ -36,53 +37,61 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 try {
     $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update"
-    $command = "Get-ItemProperty -Path '$regPath' -Name AUOptions"
+    $command = '실행 없음: Windows 업데이트 조회 전 중단'
+    $pendingQuery = "Get-ItemProperty -Path $(ConvertTo-CiipArgument $regPath) -Name AUOptions -ErrorAction SilentlyContinue -ErrorVariable auErrors"
     $commandDetails = @()
 
     $auErrors = @()
     $auOptions = Get-ItemProperty -Path $regPath -Name AUOptions -ErrorAction SilentlyContinue -ErrorVariable auErrors
+    Add-CiipCommandResult -Display $pendingQuery -Value $auOptions -Errors $auErrors -Fields AUOptions
+    $pendingQuery = $null
     $auOptionsText = if ($auErrors.Count -gt 0) {
-        "AUOptions: Unavailable (query failed: $($auErrors[0].Exception.Message))"
+        '- AUOptions: 확인 불가 (조회 실패)'
     } elseif ($null -ne $auOptions -and $null -ne $auOptions.AUOptions) {
-        "AUOptions: $($auOptions.AUOptions)"
-    } else { "AUOptions: Not set (successful query returned no value)" }
+        "- AUOptions: $($auOptions.AUOptions)"
+    } else { '- AUOptions: 미설정' }
     $commandDetails += $auOptionsText
 
     $serviceErrors = @()
-    $command += '; Get-Service -Name wuauserv'
+    $pendingQuery = 'Get-Service -Name wuauserv -ErrorAction SilentlyContinue -ErrorVariable serviceErrors'
     $wuService = Get-Service -Name wuauserv -ErrorAction SilentlyContinue -ErrorVariable serviceErrors
+    Add-CiipCommandResult -Display $pendingQuery -Value $wuService -Errors $serviceErrors
+    $pendingQuery = $null
     if ($serviceErrors.Count -gt 0) {
-        $commandDetails += "Windows Update service: Unavailable (query failed: $($serviceErrors[0].Exception.Message))"
+        $commandDetails += '- Windows Update 서비스: 확인 불가 (조회 실패)'
     } elseif ($null -ne $wuService) {
-        $commandDetails += "Windows Update service: Status=$($wuService.Status), StartType=$($wuService.StartType)"
+        $commandDetails += "- Windows Update 서비스: $($wuService.Status) (시작 유형 $($wuService.StartType))"
     } else {
-        $commandDetails += "Windows Update service: Not found"
+        $commandDetails += '- Windows Update 서비스: 없음'
     }
 
     $hotfixErrors = @()
-    $command += '; Get-HotFix | Sort-Object InstalledOn -Descending | Select-Object -First 10'
+    $pendingQuery = 'Get-HotFix -ErrorAction SilentlyContinue -ErrorVariable hotfixErrors | Sort-Object InstalledOn -Descending | Select-Object -First 10'
     $hotfixes = @(Get-HotFix -ErrorAction SilentlyContinue -ErrorVariable hotfixErrors | Sort-Object InstalledOn -Descending | Select-Object -First 10)
+    Add-CiipCommandResult -Display $pendingQuery -Value $hotfixes -Errors $hotfixErrors -Fields HotFixID,InstalledOn,Description
+    $pendingQuery = $null
     if ($hotfixErrors.Count -gt 0) {
-        $commandDetails += "Recent hotfixes: Unavailable (query failed: $($hotfixErrors[0].Exception.Message))"
+        $commandDetails += '- 최근 핫픽스: 확인 불가 (조회 실패)'
     } elseif ($hotfixes.Count -gt 0) {
-        $commandDetails += "Recent hotfixes:"
+        $commandDetails += "- 최근 핫픽스: $($hotfixes.Count)건 (최대 10건)"
         foreach ($hotfix in $hotfixes) {
-            $installedOn = if ($hotfix.InstalledOn) { $hotfix.InstalledOn.ToString("yyyy-MM-dd") } else { "Unknown" }
-            $commandDetails += "- $($hotfix.HotFixID) | InstalledOn=$installedOn | Description=$($hotfix.Description)"
+            $installedOn = if ($hotfix.InstalledOn) { $hotfix.InstalledOn.ToString("yyyy-MM-dd") } else { "확인 불가" }
+            $commandDetails += "- 핫픽스: $($hotfix.HotFixID) (설치일 $installedOn) $($hotfix.Description)"
         }
     } else {
-        $commandDetails += "Recent hotfixes: 0 records (successful query)"
+        $commandDetails += '- 최근 핫픽스: 0건'
     }
 
     $finalResult = "MANUAL"
     $summary = "로컬 Windows Update 설정 및 패치 이력의 수집 결과와 조회 실패를 참고하여: 최신 패치 적용 여부 수동 확인 필요"
     $status = "수동진단"
-    $commandResult = $commandDetails -join "`r`n"
+    $commandResult = $commandDetails -join "`n"
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandResult = $_.Exception.Message
+    if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
+    $commandResult = ($commandDetails + '- Windows 업데이트: 확인 불가 (조회 실패)') -join "`n"
 }
 
 # 2. Define guideline variables

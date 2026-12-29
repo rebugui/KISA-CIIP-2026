@@ -43,10 +43,11 @@ fi
 result="MANUAL"
 status="수동진단"
 summary="실행 인스턴스의 http.m 또는 WebtoB 6 JSON·YAML 설정 사본 경로를 지정하세요."
-evidence=""
+evidence="- 설정 사본: 미지정 또는 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if [[ $# -gt 0 ]] && scan="$(inspect_evidence "$@" 2>/dev/null)"; then
     read -r result checked enabled incomplete <<< "$scan"
-    evidence="확인한 설정 사본 ${checked}개, 리스팅 허용 ${enabled}개, 확인 불가 ${incomplete}개"
+    printf -v evidence -- '- 확인한 설정 사본: %s개\n- 리스팅 허용: %s개\n- 확인 불가: %s개' "$checked" "$enabled" "$incomplete"
     case "$result" in
         GOOD)
             status="양호"
@@ -62,10 +63,10 @@ if [[ $# -gt 0 ]] && scan="$(inspect_evidence "$@" 2>/dev/null)"; then
     esac
 fi
 if [[ "$result" == MANUAL && $# -gt 0 ]]; then
-    evidence+=" 읽을 수 있는 입력 파일 $(web_readable_input_count "$@")개."
+    evidence+=$'\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     summary+=" http.m은 내장 판독기를 사용합니다. JSON·YAML의 구조나 판독 도구를 확인할 수 없으면 적용된 설정 사본을 직접 대조하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

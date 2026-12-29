@@ -40,10 +40,9 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="로컬 계정과 그룹을 조회할 수 없습니다."
-    local command_result="" counts
-    local command_executed="/etc/passwd 기본 GID 및 /etc/group 보조 구성원 대조"
+    local command_result="- 로컬 그룹: 확인 불가 (/etc/passwd 또는 /etc/group 조회 실패)" counts
 
-    if counts="$(command_ran "awk /etc/passwd"; awk -F: '
+    if counts="$(command_exec awk -F: '
         FILENAME == ARGV[1] {
             if (NF != 7 || $1 == "" || $4 !~ /^[0-9]+$/) { invalid++; next }
             accounts[$1]=1
@@ -61,7 +60,7 @@ diagnose() {
         END { if (invalid || !groups) exit 1; printf "%d:%d", groups, candidates }
     ' /etc/passwd /etc/group 2>/dev/null)" &&
        [[ "$counts" =~ ^([0-9]+):([0-9]+)$ ]]; then
-        command_result="로컬 그룹 ${BASH_REMATCH[1]}개, 로컬 기본·보조 구성원 미확인 ${BASH_REMATCH[2]}개"
+        command_result="- 로컬 그룹: ${BASH_REMATCH[1]}개"$'\n'"- 로컬 기본·보조 구성원이 없는 그룹: ${BASH_REMATCH[2]}개"
         inspection_summary="구성원이 확인되지 않은 그룹의 서비스 사용 여부, 파일 소유권 및 외부 계정 연결을 기관 기준과 대조하세요."
     fi
 
@@ -69,7 +68,7 @@ diagnose() {
     if [[ -n "$approved" ]]; then
         [[ "$approved" == /* ]] || approved="$PWD/$approved"
         if [[ -f "$approved" && -r "$approved" ]] &&
-           comparison="$(command_ran "awk $approved"; awk -F: '
+           comparison="$(command_exec awk -F: '
                 FILENAME == ARGV[1] {
                     sub(/\r$/, "")
                     if ($0 == "") next
@@ -86,7 +85,7 @@ diagnose() {
            ' "$approved" /etc/group 2>/dev/null)" &&
            [[ "$comparison" =~ ^([0-9]+):([0-9]+)$ ]]; then
             local total="${BASH_REMATCH[1]}" missing="${BASH_REMATCH[2]}"
-            command_result+=" / 승인 목록과 대조한 로컬 그룹 ${total}개, 미승인 ${missing}개"
+            command_result+=$'\n'"- 승인 목록과 대조한 로컬 그룹: ${total}개"$'\n'"- 승인 목록에 없는 로컬 그룹: ${missing}개"
             if (( missing )); then
                 diagnosis_result="VULNERABLE"
                 status="취약"
@@ -97,6 +96,7 @@ diagnose() {
                 inspection_summary="모든 로컬 그룹이 기관의 승인 목록에 포함되어 있습니다."
             fi
         else
+            command_result+=$'\n'"- 승인 목록 대조: 확인 불가 (${approved})"
             inspection_summary="승인 목록 또는 로컬 그룹 파일을 확인할 수 없습니다. 승인 그룹명을 한 줄에 하나씩 지정하세요."
         fi
     fi
@@ -109,7 +109,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

@@ -51,7 +51,7 @@ diagnose_dbms_public_grants() {
             }
         ' < "$snapshot")"; then
             read -r admin total <<< "$counts"
-            evidence="PUBLIC 보호 대상 역할 ${admin}건, 전체 점검 대상 권한 ${total}건"
+            printf -v evidence -- '- PUBLIC 보호 대상 역할: %s건\n- 전체 점검 대상 권한: %s건' "$admin" "$total"
             if (( admin )); then
                 result="VULNERABLE"
                 status="취약"
@@ -68,7 +68,7 @@ diagnose_dbms_public_grants() {
         fi
     fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only PUBLIC grant inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

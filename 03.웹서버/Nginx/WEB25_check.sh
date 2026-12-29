@@ -20,25 +20,23 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
+source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
 
 web_command_package() {
     local executable="$1" record owner
     local package='[[:alnum:]][[:alnum:].+_~-]*(:[[:alnum:]-]+)?'
     local version='[[:digit:]][[:alnum:].+_~:-]*'
-    ! command -v rpm >/dev/null 2>&1 || command_ran "rpm -qf -- $executable"
     if command -v rpm >/dev/null 2>&1 &&
-        record="$(LC_ALL=C rpm -qf --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' -- "$executable" 2>/dev/null)" &&
+        record="$(command_exec LC_ALL=C rpm -qf --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' -- "$executable" 2>/dev/null)" &&
         [[ "$record" =~ ^$package[[:blank:]]$version$ ]]; then
         printf '%s\n' "$record"
         return 0
     fi
-    ! command -v dpkg-query >/dev/null 2>&1 || command_ran "dpkg-query -S -- $executable"
     if command -v dpkg-query >/dev/null 2>&1 &&
-        record="$(LC_ALL=C dpkg-query -S -- "$executable" 2>/dev/null)"; then
+        record="$(command_exec LC_ALL=C dpkg-query -S -- "$executable" 2>/dev/null)"; then
         owner="${record%%: *}"
         if [[ "$owner" =~ ^$package$ && "$record" == "$owner: $executable" ]] &&
-            command_ran "dpkg-query -W -- $owner" &&
-            record="$(LC_ALL=C dpkg-query -W -f='${binary:Package} ${Version} ${db:Status-Status}\n' -- "$owner" 2>/dev/null)" &&
+            record="$(command_exec LC_ALL=C dpkg-query -W -f='${binary:Package} ${Version} ${db:Status-Status}\n' -- "$owner" 2>/dev/null)" &&
             [[ "$record" =~ ^($package[[:blank:]]$version)[[:blank:]]installed$ ]]; then
             printf '%s\n' "${BASH_REMATCH[1]}"
             return 0
@@ -57,30 +55,46 @@ GUIDELINE_CRITERIA_GOOD="최신 보안 패치가 적용되어 있으며, 패치 
 GUIDELINE_CRITERIA_BAD="최신 보안 패치가 적용되어 있지 않거나 패치 적용 정책을 수립 및 주기적인 패치 관리를 하지 않는 경우"
 GUIDELINE_REMEDIATION="패치 적용에 따른 서비스 영향 정도를 정확히 파악하여 주기적인 패치 적용 정책 수립 및 적용하도록 설정"
 
+nginx_version_query() {
+    LC_ALL=C "$1" -v </dev/null 2>&1
+}
+
+nginx_version_banner() {
+    ciip_web_output "LC_ALL=C $(command_quote "$1") -v </dev/null 2>&1" nginx_version_query "$1"
+}
+
 diagnose() {
     local executable banner line installed_package evidence="" pid="${CIIP_NGINX_SERVICE_PID:-}"
     local pattern='^nginx version: nginx/([0-9]+\.[0-9]+\.[0-9]+)([[:blank:]]|$)'
     local summary="대상 Nginx 설치 경로와 버전 조회 명령의 실행 상태를 확인하세요."
 
-    ! executable="$(type -P nginx)" || command_ran "$executable -v"
-    if executable="$(type -P nginx)" && banner="$(LC_ALL=C "$executable" -v </dev/null 2>&1)"; then
+    evidence="- Nginx 버전: 확인 불가 (조회 실패 또는 출력 형식 불일치)"
+    if executable="$(type -P nginx)" && banner="$(nginx_version_banner "$executable")"; then
         while IFS= read -r line; do
             if [[ "$line" =~ $pattern ]]; then
-                evidence="${BASH_REMATCH[1]}"
+                evidence="- Nginx 버전: ${BASH_REMATCH[1]}"
                 if installed_package="$(web_command_package "$executable")"; then
-                    evidence+=$'\n'"조회 명령 패키지 $installed_package"
+                    evidence+=$'\n'"- 조회 명령 패키지: $installed_package"
+                else
+                    evidence+=$'\n- 조회 명령 패키지: 확인 불가'
+                    if ! command -v rpm >/dev/null; then evidence+=$'\n- rpm: 명령 없음'; fi
+                    if ! command -v dpkg-query >/dev/null; then evidence+=$'\n- dpkg-query: 명령 없음'; fi
                 fi
                 summary="설치 버전과 실제 실행 빌드가 일치하는지 확인하고 벤더 및 배포판 보안 권고와 정기 패치 이력을 대조하세요."
-                [[ ! "$pid" =~ ^[1-9][0-9]*$ ]] || command_ran "test /proc/$pid/exe -ef $executable"
                 if [[ "$pid" =~ ^[1-9][0-9]*$ && "/proc/$pid/exe" -ef "$executable" ]]; then
                     summary="지정한 서비스 프로세스와 조회한 실행 파일이 일치합니다. 벤더 및 배포판 보안 권고와 정기 패치 이력을 대조하세요."
+                    evidence+=$'\n- 실행 파일 대조: 일치'
+                elif [[ -n "$pid" ]]; then
+                    evidence+=$'\n- 실행 파일 대조: 일치 여부 확인 불가'
                 fi
                 break
             fi
         done <<< "$banner"
+    elif [[ -z "$executable" ]]; then
+        evidence="- nginx: 명령 없음"
     fi
 
-    save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" "$(command_report 'nginx 실행 파일을 찾지 못함')" \
+    save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

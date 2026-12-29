@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-24'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -46,7 +47,7 @@ $remediation = 'guest/public에게 부여된 시스템 확장 저장 프로 시�
 # 변수 초기화
 $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
-$commandExecuted = "Get-Service (SQL Server Database Engine)"
+$commandExecuted = ""
 
 $query = @"
 IF IS_SRVROLEMEMBER('sysadmin') = 1
@@ -64,13 +65,12 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 
 try {
     $inspection_summary = "대상 인스턴스의 점검 증적을 조회할 수 없습니다."
-    $commandExecuted = "read-only SQL Server registry procedure grants"
     $rows = @(Get-CiipMssqlRows $ITEM_ID "master" $query)
     if ($rows.Count -eq 1) {
         $row = $rows[0]
         $counts = @($row.Procedures, $row.DirectGrants)
         if (@($counts | Where-Object { "$_" -notmatch '\A[0-9]{1,9}\z' }).Count -eq 0) {
-            $command_result = "master 레지스트리 관련 확장 저장 프로시저 $($row.Procedures)개, guest·public 직접 실행 권한 $($row.DirectGrants)건"
+            $command_result = "- master 레지스트리 관련 확장 저장 프로시저: $($row.Procedures)개`n- guest·public 직접 실행 권한: $($row.DirectGrants)건"
             $inspection_summary = "제한 대상 프로시저 목록과 guest·public의 직접 및 상속 실행 권한을 확인하세요."
         }
     }

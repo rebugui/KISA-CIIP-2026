@@ -29,8 +29,9 @@ GUIDELINE_CRITERIA_GOOD="OS_ROLES, REMOTE_OS_AUTHENTICATION, REMOTE_OS_ROLES 설
 GUIDELINE_CRITERIA_BAD="OS_ROLES, REMOTE_OS_AUTHENTICATION, REMOTE_OS_ROLES 설정 중 하나 이상이 TRUE인 경우"
 GUIDELINE_REMEDIATION="OS_ROLES, REMOTE_OS_AUTHENTICATION, REMOTE_OS_ROLES 설정을 FALSE로 변경"
 
+command_none "Oracle의 OS 역할 및 원격 OS 인증 파라미터는 MySQL에 해당하지 않음"
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
-    "Oracle의 OS 역할 및 원격 OS 인증 파라미터 점검 항목입니다." "" "KISA D-19 applicability and evidence" \
+    "Oracle의 OS 역할 및 원격 OS 인증 파라미터 점검 항목입니다." "- Oracle OS 인증 파라미터: MySQL 해당 없음" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

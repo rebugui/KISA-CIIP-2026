@@ -26,7 +26,6 @@ audit_unix_automount() {
     local platform="$1" nfsconf="$2" mount_table="$3"
     shift 3
     local state result map active=0 configured=0 unknown=0 maps=0 off=false
-    command_executed="자동 마운트 프로세스, 제품별 서비스 상태 및 마스터 맵 조회"
     if result=$(count_unix_daemons 'automount|automountd|amd') && [[ "$result" =~ ^[0-9]+$ ]]; then
         active="$result"
     else
@@ -35,7 +34,7 @@ audit_unix_automount() {
 
     case "$platform" in
         AIX)
-            if state=$(command_ran "lssrc -s automountd"; LC_ALL=C lssrc -s automountd 2>/dev/null | awk '
+            if state=$(command_exec LC_ALL=C lssrc -s automountd 2>/dev/null | awk '
                 $1 == "automountd" && $NF == "active" { active=1 }
                 $1 == "automountd" && $NF == "inoperative" { inactive=1 }
                 END { if (active) print "active"; else if (inactive) print "inactive" }
@@ -67,7 +66,7 @@ audit_unix_automount() {
             fi
             ;;
         Solaris)
-            if state=$(command_ran "svcs -H -o state svc:/system/filesystem/autofs:default"; LC_ALL=C svcs -H -o state svc:/system/filesystem/autofs:default 2>/dev/null); then
+            if state=$(command_exec LC_ALL=C svcs -H -o state svc:/system/filesystem/autofs:default 2>/dev/null); then
                 case "$state" in
                     online|degraded) active=$((active + 1)) ;;
                     disabled) off=true ;;
@@ -82,7 +81,7 @@ audit_unix_automount() {
 
     if [[ -e "$mount_table" || -L "$mount_table" ]]; then
         if [[ -f "$mount_table" ]] &&
-           result=$(command_ran "awk $mount_table"; awk -v platform="$platform" '
+           result=$(command_exec awk -v platform="$platform" '
                { sub(/#.*/, "") }
                platform == "AIX" && /^[[:space:]]*vfs[[:space:]]*=[[:space:]]*autofs[[:space:]]*$/ { n++ }
                platform == "HP-UX" && $3 == "autofs" { n++ }
@@ -98,7 +97,7 @@ audit_unix_automount() {
     for map in "$@"; do
         [[ -e "$map" || -L "$map" ]] || continue
         if [[ -f "$map" ]] &&
-           result=$(command_ran "awk !/^[[:space:]]*([#]|\$)/ { n++ } END { print n+0 } $map"; awk '!/^[[:space:]]*([#]|$)/ { n++ } END { print n+0 }' "$map" 2>/dev/null) &&
+           result=$(command_exec awk '!/^[[:space:]]*([#]|$)/ { n++ } END { print n+0 }' "$map" 2>/dev/null) &&
            [[ "$result" =~ ^[0-9]+$ ]]; then
             maps=$((maps + result))
         else
@@ -110,7 +109,7 @@ audit_unix_automount() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="자동 마운트 설정과 실제 서비스 상태를 대조하세요."
-    command_result="실행 근거 ${active}건, 설정 근거 ${configured}건, 마스터 맵 행 ${maps}건, 확인 불가 ${unknown}건"
+    printf -v command_result -- '- 자동 마운트 실행 근거: %s건\n- 설정 근거: %s건\n- 마스터 맵 행: %s건\n- 확인 불가: %s건' "$active" "$configured" "$maps" "$unknown"
     if (( active > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -144,7 +143,7 @@ GUIDELINE_REMEDIATION="automountd 서비스 비활성화 설정"
 # 진단 수행
 
 diagnose() {
-    local status="" inspection_summary="" command_result="" command_executed=""
+    local status="" inspection_summary="" command_result=""
     audit_unix_automount HP-UX /etc/rc.config.d/nfsconf /etc/fstab /etc/auto_master /etc/auto.master
 
     save_dual_result \
@@ -154,7 +153,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

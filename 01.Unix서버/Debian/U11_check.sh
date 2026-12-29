@@ -26,14 +26,14 @@ audit_system_account_shells() {
     status="수동진단"
     inspection_summary="/etc/passwd의 시스템 계정 셸을 확인할 수 없습니다."
     local counts uid_min
-    command_executed="/etc/passwd의 시스템 계정(UID가 UID_MIN 미만 및 가이드 목록) 로그인 셸 분류"
+    command_result="- 시스템 계정 셸: 확인 불가 (/etc/passwd 조회 또는 분류 실패)"
 
-    uid_min="$(command_ran "awk (UID_MIN) /etc/login.defs"; awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
+    uid_min="$(command_exec awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
 
     # 가이드가 지정한 계정에 로그인 셸이 있으면 취약이다. 그 밖의 시스템·서비스 계정은 서버만으로
     # 로그인 필요 여부를 알 수 없으므로 수동진단한다. 기본 설치의 sync·shutdown·halt 전용 셸은 예외다.
-    if counts="$(command_ran "awk -F: (시스템 계정 셸 분류) /etc/passwd"; awk -F: -v uid_min="$uid_min" '
+    if counts="$(command_exec awk -F: -v uid_min="$uid_min" '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid++; next }
         { records++ }
         $1 == "root" { next }
@@ -57,9 +57,10 @@ audit_system_account_shells() {
         local records="${BASH_REMATCH[1]}" checked="${BASH_REMATCH[2]}"
         local interactive="${BASH_REMATCH[3]}" review="${BASH_REMATCH[4]}"
         local invalid="${BASH_REMATCH[5]}" names="${BASH_REMATCH[6]}" review_names="${BASH_REMATCH[7]}"
-        command_result="점검 계정 ${checked}개(UID_MIN ${uid_min}), 가이드 지정 계정 차단 셸 미설정 ${interactive}개, 로그인 필요 확인 대상 ${review}개, 형식 오류 ${invalid}건"
-        [[ -z "$names" ]] || command_result+=$'\n'"차단 셸 미설정 계정(가이드 지정): ${names}"
-        [[ -z "$review_names" ]] || command_result+=$'\n'"로그인 필요 여부 확인 계정: ${review_names}"
+        command_result="- 점검한 시스템 계정: ${checked}개 (UID_MIN ${uid_min} 미만 및 가이드 지정 계정)"
+        command_result+=$'\n'"- 차단 셸이 없는 가이드 지정 계정: ${interactive}개${names:+ ($names)}"
+        command_result+=$'\n'"- 로그인 필요 여부 확인 대상 계정: ${review}개${review_names:+ ($review_names)}"
+        command_result+=$'\n'"- 형식 오류 레코드: ${invalid}건"
         if (( interactive > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -95,7 +96,7 @@ GUIDELINE_REMEDIATION="로그인이 필요하지 않은 계정에 대해 /bin/fa
 
 
 diagnose() {
-    local status="" inspection_summary="" command_result="" command_executed=""
+    local status="" inspection_summary="" command_result=""
     audit_system_account_shells
     save_dual_result \
         "${ITEM_ID}" \
@@ -104,7 +105,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

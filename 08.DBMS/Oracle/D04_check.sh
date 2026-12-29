@@ -73,11 +73,12 @@ GUIDELINE_REMEDIATION="관리자 권한이 필요한 계정 및 그룹에만 관
 # The approved file lists one exact principal and privilege per line for this service.
 diagnose() (
     local approval="${CIIP_ORACLE_APPROVED_ADMIN_GRANTS:-}" snapshot format
-    local evidence='SYS.V_$PWFILE_USERS, SYS.DBA_SYS_PRIVS, SYS.DBA_ROLE_PRIVS 조회 결과를 확인할 수 없습니다.'
+    local evidence='- SYS.V_$PWFILE_USERS, SYS.DBA_SYS_PRIVS, SYS.DBA_ROLE_PRIVS 조회 결과: 확인 불가'
     local summary="대상 서비스에서 SYS 소유 뷰 세 개를 조회할 수 있는 계정 또는 해당 DBA의 새 수집 결과와 승인 목록이 필요합니다."
     if ! snapshot="$(mktemp)"; then
-        oracle_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" MANUAL "$summary" "임시 파일을 만들 수 없어 조회하지 못했습니다." \
-            "read-only Oracle SYS administrator grant inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        command_none "임시 파일 생성 실패"
+        oracle_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" MANUAL "$summary" "- 조회용 임시 파일: 생성 실패" \
+            "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
             "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
         verify_result_saved "$ITEM_ID"
         return 0
@@ -98,13 +99,13 @@ diagnose() (
             diagnose_dbms_account_inventory "$snapshot" "$approval" "SYS|SYSTEM:SYSDBA" 0 "D04:SYS"
             return
         elif [[ "$format" == legacy ]]; then
-            evidence="구형 관리자 권한 증적의 GRANT 레코드 $(awk '/^CIIP:D04:GRANT:/ { n++ } END { print n+0 }' "$snapshot")건. SYS 뷰 출처 미확인."
+            evidence="- 구형 관리자 권한 증적의 GRANT 레코드: $(awk '/^CIIP:D04:GRANT:/ { n++ } END { print n+0 }' "$snapshot")건"$'\n'"- SYS 뷰 출처: 확인 불가"
         else
-            evidence="관리자 권한 증적의 항목·출처 또는 출력 형식이 일치하지 않습니다."
+            evidence="- 관리자 권한 증적: 항목·출처 또는 출력 형식 불일치"
         fi
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" MANUAL "$summary" "$evidence" \
-        "read-only Oracle SYS administrator grant inventory" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 )

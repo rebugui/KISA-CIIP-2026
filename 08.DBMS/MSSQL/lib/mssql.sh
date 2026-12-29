@@ -1,7 +1,20 @@
 #!/bin/bash
 DBMS_PRODUCT=MSSQL
 source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
-[[ "${1:-}" == --print-evidence-sql ]] || ! type command_log_start >/dev/null 2>&1 || command_log_start
+case "${1:-}" in
+    --print-evidence-sql|--print-sql) ;;
+    *) command_log_start ;;
+esac
+
+# Missing rows still require the DBA prompt even when the report contains
+# a failed sqlcmd invocation. Only the pre-format facts used to suppress it.
+mssql_no_rows='- SQL 조회 결과: 확인 불가'
+mssql_save_result() {
+    local facts="$6"
+    if [[ -z "$facts" ]]; then facts="$mssql_no_rows"; fi
+    if ! command -v sqlcmd >/dev/null 2>&1; then facts+=$'\n- sqlcmd: 명령 없음'; fi
+    catalog_save_result "${@:1:5}" "$facts" "" "${@:8}"
+}
 
 catalog_endpoint() {
     printf '%s:%s' "${DB_HOST:-localhost}" "${DB_PORT:-1433}"
@@ -15,8 +28,9 @@ dbms_fields() {
         D-25) echo APPROVED_BUILD ;;
     esac
     # The auto pass stores validated result JSON for the batch review.
-    if [[ -n "${2:-}" ]] && { [[ -n "${3:-}" ]] ||
-        { [[ -f "$2/auto-$1" ]] && LC_ALL=C grep -Eq '^  "command_result": "[^"]' "$2/auto-$1"; }; }; then
+    if [[ -n "${2:-}" ]] && { [[ -n "${3:-}" && "$3" != "$mssql_no_rows"* ]] ||
+        { [[ -f "$2/auto-$1" ]] && LC_ALL=C grep -Eq '^  "command_result": "[^"\\]' "$2/auto-$1" &&
+          ! LC_ALL=C grep -Fq "  \"command_result\": \"$mssql_no_rows" "$2/auto-$1"; }; }; then
         return 0
     fi
     case "$1" in
@@ -47,6 +61,10 @@ esac
 
 mssql_live_query() {
     local query="$1" database="${2:-master}"
+    if ! command -v sqlcmd >/dev/null 2>&1; then
+        command_none "sqlcmd 명령 없음"
+        return 127
+    fi
     local host="${DB_HOST:-localhost}" port="${DB_PORT:-1433}"
     local password="${DB_PASSWORD:-${SQLCMDPASSWORD:-}}"
     local -a client=(sqlcmd -S "tcp:$host,$port" -d "$database" -b -l 5 -t 15 -h -1 -W)
@@ -58,8 +76,7 @@ mssql_live_query() {
     if [[ "${CIIP_MSSQL_TRUST_SERVER_CERT:-0}" == 1 ]]; then
         client+=(-C)
     fi
-    ! type command_ran >/dev/null 2>&1 || command_ran "${client[*]} -Q \"SET NOCOUNT ON; $query\""
-    SQLCMDPASSWORD="$password" "${client[@]}" -Q "SET NOCOUNT ON; $query" </dev/null 2>/dev/null
+    SQLCMDPASSWORD="$password" dbms_client_exec SQLCMDPASSWORD "" "${client[@]}" -Q "SET NOCOUNT ON; $query" </dev/null 2>/dev/null
 }
 
 dbms_unchecked_targets() {
@@ -166,7 +183,7 @@ mssql_read_export() {
     local path="$1" code="$2" database="$3" expected_db="" host="${DB_HOST:-localhost}" machine ip
     [[ -r "$path" && -f "$path" && ! -L "$path" ]] || return 1
     [[ $(wc -c < "$path") -le 8388608 ]] || return 1
-    ! type command_ran >/dev/null 2>&1 || command_ran "DBA 제출 자료 읽기: $path"
+    dbms_submission "$path"
     machine="$host"; ip="$host"
     case "$host" in
         localhost|127.0.0.1|::1) machine=$(get_hostname) || return 1; ip="" ;;

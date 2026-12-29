@@ -22,14 +22,11 @@ fi
 
 diagnose_cubrid_accounts() {
     local evidence_file="${CIIP_CUBRID_ACCOUNT_EVIDENCE:-}"
-    if [[ -f "$evidence_file" && ! -f "${evidence_file%/*}/source-ACCOUNT_EVIDENCE" ]]; then
-        command_ran "제출 증적 읽기: $evidence_file"
-    fi
     local target="${CIIP_CUBRID_EVIDENCE_TARGET:-}"
     local policy_file="$1" expected_label="$2"
     local counts observed excess count_rows
     local bom=$'\xef\xbb\xbf'
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 관리자 계정 증적과 승인 목록: 대조 불가"
     local summary="대상 DB에서 D04_check.sh --collect-account-evidence 명령으로 증적을 수집한 뒤 CIIP_CUBRID_ACCOUNT_EVIDENCE에 파일을 지정하세요."
 
     if [[ -f "$evidence_file" && -r "$evidence_file" ]]; then
@@ -73,7 +70,7 @@ diagnose_cubrid_accounts() {
                 }
             ' /dev/fd/3 /dev/fd/4 3< "$policy_file" 4< "$evidence_file")"; then
                 read -r observed excess count_rows <<< "$counts"
-                evidence="확인한 계정 ${observed}개, 승인 목록에 없는 계정 ${excess}개"
+                printf -v evidence -- '- 확인한 계정: %s개\n- 승인 목록에 없는 계정: %s개' "$observed" "$excess"
                 if (( ! count_rows )); then
                     summary="전체 계정 건수가 없는 이전 형식의 증적입니다. 최신 수집기로 다시 수집하세요."
                 elif (( excess )); then
@@ -93,8 +90,9 @@ diagnose_cubrid_accounts() {
         fi
     fi
 
+    cubrid_account_sources "$evidence_file" "$policy_file"
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "csql read-only catalog evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }

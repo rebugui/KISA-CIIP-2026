@@ -56,9 +56,8 @@ fi
 
 read_mode() {
     local mode
-    command_ran "stat -c '%a' $1"
-    if ! mode=$(stat -c '%a' "$1" 2>/dev/null); then
-        mode=$(stat -f '%Op' "$1" 2>/dev/null) || return 1
+    if ! mode=$(command_exec stat -c '%a' "$1" 2>/dev/null); then
+        mode=$(command_exec stat -f '%Op' "$1" 2>/dev/null) || return 1
         mode=${mode: -4}
     fi
     [[ "$mode" =~ ^[0-7]{1,4}$ ]] || return 1
@@ -67,7 +66,8 @@ read_mode() {
 
 inspect_ancestor_modes() {
     local parent="$1" physical seen mode
-    if ! physical="$(cd -P -- "$parent" 2>/dev/null && pwd -P)" || [[ "$physical" != "$parent" ]]; then
+    if ! physical="$(cd -P -- "$parent" 2>/dev/null &&
+        ciip_exec_with_display "cd -P -- $(command_quote "$parent") && " "" pwd -P)" || [[ "$physical" != "$parent" ]]; then
         incomplete=1
         return 0
     fi
@@ -92,13 +92,14 @@ inspect_ancestor_modes() {
 diagnose() {
     local diagnosis_result="MANUAL" status="수동진단"
     local inspection_summary="대상 서버와 같은 파일시스템에서 실행하고 CIIP_POSTGRES_LOCAL_FILESYSTEM=1을 지정하세요."
-    local command_result="" command_executed="psql (configuration inventory), stat"
+    local command_result="- 대상 서버와 동일한 파일시스템 사용 여부: 미확인" command_executed=""
     local rows version auth_rows path mode kind parent
     local -a checked_parents=()
     local files=0 directories=0 parents=0 unsafe=0 incomplete=0
     local inventory="$(pg_item_query)"
 
     if [[ "${CIIP_POSTGRES_LOCAL_FILESYSTEM:-0}" == 1 ]]; then
+        command_result="- 활성 설정 파일 목록: 확인 불가"
         inspection_summary="서버의 활성 설정 파일 목록을 조회할 수 없습니다."
         if check_postgresql_tools && prompt_postgresql_connection && require_target_filesystem &&
             rows="$(PGPASSWORD="$DB_ADMIN_PASS" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
@@ -143,7 +144,9 @@ diagnose() {
                 parent=${path%/*}
                 inspect_ancestor_modes "${parent:-/}"
             done <<< "$rows"
-            command_result="설정 파일 ${files}개, 데이터 디렉터리 ${directories}개, 상위 디렉터리 ${parents}개, 권한 초과 ${unsafe}개"
+            command_result="- 설정 파일: ${files}개"$'\n'"- 데이터 디렉터리: ${directories}개"
+            command_result+=$'\n'"- 상위 디렉터리: ${parents}개"$'\n'"- 권한 초과: ${unsafe}개"
+            if (( incomplete )); then command_result+=$'\n- 확인 범위: 일부 경로 또는 권한 확인 불가'; fi
             if (( unsafe )); then
                 diagnosis_result="VULNERABLE"
                 status="취약"
@@ -153,7 +156,11 @@ diagnose() {
             else
                 inspection_summary="활성 설정 파일과 데이터 디렉터리에 그룹·기타 사용자의 수정 권한이 없음을 확인했습니다. 로그와 psql 히스토리 및 별도 설정 경로의 권한을 추가 확인하세요."
             fi
+        elif ! pg_has_submission && ! command -v psql >/dev/null 2>&1; then
+            command_none "psql 명령 없음"
         fi
+    else
+        command_none "대상 서버와 동일한 파일시스템인지 확인되지 않음"
     fi
 
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" "$inspection_summary" \

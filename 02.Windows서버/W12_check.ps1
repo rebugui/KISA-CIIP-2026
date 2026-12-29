@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -40,15 +41,15 @@ $tempFile = $null
 $commandExecuted = '실행 없음: 정책 내보내기 전 중단'
 try {
     $tempFile = Join-Path $env:TEMP ("ciip-w12-" + [guid]::NewGuid() + ".inf")
-    $commandExecuted = "secedit /export /cfg '$tempFile'"
-    secedit /export /cfg $tempFile 2>&1 | Out-Null
+    Invoke-CiipCommand { secedit /export /cfg $tempFile 2>&1 } -Native `
+        -Display "secedit /export /cfg $(ConvertTo-CiipArgument $tempFile) 2>&1" | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "보안 정책 내보내기에 실패했습니다 (종료 코드 $LASTEXITCODE)." }
     if (-not (Test-Path -LiteralPath $tempFile -PathType Leaf)) { throw '내보낸 정책 파일이 없습니다.' }
 
     $section = ''
     $values = @()
-    $commandExecuted += "; Get-Content -LiteralPath '$tempFile' ([System Access] LSAAnonymousNameLookup)"
-    foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
+    foreach ($line in (Invoke-CiipCommand { Get-Content -LiteralPath $tempFile -ErrorAction Stop } `
+        -Display "Get-Content -LiteralPath $(ConvertTo-CiipArgument $tempFile) -ErrorAction Stop")) {
         if ($line -match '^\s*\[([^\]]+)\]\s*$') {
             $section = $Matches[1]
         } elseif ($section -eq 'System Access' -and $line -match '^\s*LSAAnonymousNameLookup\s*=\s*(.*?)\s*$') {
@@ -63,19 +64,19 @@ try {
         $finalResult = "GOOD"
         $summary = "'익명 SID/이름 변환 허용' 정책이 '사용 안 함'으로 설정됨"
         $status = "양호"
-        $commandOutput = "LSAAnonymousNameLookup = 0 (Disabled)"
+        $commandOutput = '- LSAAnonymousNameLookup: 0 (사용 안 함)'
     } else {
         $finalResult = "VULNERABLE"
         $summary = "'익명 SID/이름 변환 허용' 정책이 '사용'으로 설정됨 (보안 위협)"
         $status = "취약"
-        $commandOutput = "LSAAnonymousNameLookup = 1 (Enabled)"
+        $commandOutput = '- LSAAnonymousNameLookup: 1 (사용)'
     }
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "'익명 SID/이름 변환 허용' 정책을 확인하지 못했습니다. 로컬 보안 정책의 보안 옵션에서 설정을 직접 확인하세요. 사유: $($_.Exception.Message)"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- LSAAnonymousNameLookup: 확인 불가'
 } finally {
     # 이번 실행에서 만든 임시 파일만 삭제한다.
     if ($tempFile) { Remove-Item -LiteralPath $tempFile -Force -ErrorAction SilentlyContinue }

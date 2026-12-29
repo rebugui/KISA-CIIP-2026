@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -26,6 +27,12 @@ $ITEM_NAME = "지정하지 않은 CGI/ISAPI 실행 제한"
 $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
+
+function Test-IisProcessorUnset($handler) {
+    $configured = [bool][string]$handler.scriptProcessor
+    Add-CiipCommandResult -Display '[bool][string]$handler.scriptProcessor' -Value $configured
+    return !$configured
+}
 
 function Test-IisRootMapping($handlers, $modules, $openNames) {
     $access = [string]$handlers.accessPolicy
@@ -48,7 +55,7 @@ function Test-IisRootMapping($handlers, $modules, $openNames) {
         if ($openNames.ContainsKey($moduleName) -and $enabled.ContainsKey($moduleName) -and
             $pattern -match '^\*(?:\.[a-zA-Z0-9_-]+)?$' -and [string]$h.verb -eq '*' -and
             [string]$h.requireAccess -in 'Execute','4' -and [string]$h.resourceType -in 'File','0' -and
-            [string]$h.preCondition -in '','classicMode' -and ![string]$h.scriptProcessor) {
+            [string]$h.preCondition -in '','classicMode' -and (Test-IisProcessorUnset $h)) {
             $probe = $pattern.Replace('*','ciip')
             if (!@($prior | Where-Object { $probe -like $_ }).Count) { return $pattern }
         }
@@ -58,14 +65,13 @@ function Test-IisRootMapping($handlers, $modules, $openNames) {
     return $false
 }
 
-$commandExecuted = '실행 없음: IIS 조회 전 중단'
+$commandExecuted = ''
 $evidence = New-Object 'System.Collections.Generic.List[string]'
 $review = $false
 $violation = $false
 $stage = '서버 전역 모듈 조회'
 try {
-    $commandExecuted = 'Get-WebGlobalModule'
-    $modules = @(Get-WebGlobalModule -ErrorAction Stop)
+    $modules = @(Invoke-CiipCommand { Get-WebGlobalModule -ErrorAction Stop } -Fields Name,Image,preCondition)
     if (!$modules.Count) { throw 'Empty module inventory' }
     $known = @{}
     $openNames = @{}
@@ -76,7 +82,7 @@ try {
     foreach ($module in $modules) {
         $name = [string]$module.Name
         $image = ([string]$module.Image -split '[\\/]')[-1]
-        if (!$name -or !$image) { $review = $true; $evidence.Add('이름 또는 이미지가 누락된 전역 모듈이 있습니다.') }
+        if (!$name -or !$image) { $review = $true; $evidence.Add('- 전역 모듈: 이름 또는 이미지 누락') }
         if ($name -and [string]$module.preCondition -in '','classicMode') {
             if ($image -eq 'cgi.dll') { $known[$name] = 'notListedCgisAllowed' }
             if ($image -eq 'isapi.dll') { $known[$name] = 'notListedIsapisAllowed' }
@@ -85,11 +91,14 @@ try {
         if ($name -eq 'IsapiModule' -or $image -eq 'isapi.dll') { $isapi = $true }
         if ($name -eq 'FastCgiModule' -or $image -eq 'iisfcgi.dll') { $fast = $true }
     }
-    $evidence.Add("서버 전역 모듈 $($modules.Count)개: CGI=$cgi, ISAPI=$isapi, FastCGI=$fast")
+    $evidence.Add("- 서버 전역 모듈: $($modules.Count)개")
+    $evidence.Add("- CGI: $cgi")
+    $evidence.Add("- ISAPI: $isapi")
+    $evidence.Add("- FastCGI: $fast")
     if ($cgi -or $isapi) {
         $stage = '서버 ISAPI/CGI 제한 조회'
-        $commandExecuted += '; Get-WebConfiguration -PSPath ''MACHINE/WEBROOT/APPHOST'' -Filter ''system.webServer/security/isapiCgiRestriction'''
-        $section = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/security/isapiCgiRestriction' -ErrorAction Stop
+        $section = Invoke-CiipCommand { Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/security/isapiCgiRestriction' -ErrorAction Stop } `
+            -Fields notListedCgisAllowed,notListedIsapisAllowed,Collection -Nested @{Collection='allowed','path'}
         if (!$section) { throw 'Missing restriction section' }
         $flags = @{notListedCgisAllowed=$cgi;notListedIsapisAllowed=$isapi}
         foreach ($flag in $flags.Keys) {
@@ -98,49 +107,47 @@ try {
             if ($value -in 'true','1') {
                 $classicDenied = $false
                 foreach ($n in $known.Keys) { if ($known[$n] -eq $flag) { $openNames[$n]=$true } }
-                $evidence.Add("$flag=true (등록 모듈의 미지정 실행 허용 정책)")
+                $evidence.Add("- ${flag}: true (등록 모듈의 미지정 실행 허용 정책)")
             } elseif ($value -in 'false','0') {
-                $evidence.Add("$flag=false")
+                $evidence.Add("- ${flag}: false")
             } else {
                 $review = $true
-                $evidence.Add("$flag 값 미확인")
+                $evidence.Add("- ${flag}: 확인 불가")
             }
         }
         if ($null -eq $section.Collection) { throw 'Missing restriction collection' }
         $allowed = 0
         foreach ($entry in $section.Collection) {
             if ([string]$entry.allowed -in 'true','1') { $allowed++ }
-            elseif ([string]$entry.allowed -notin 'false','0') { $review = $true; $evidence.Add('목록 항목의 실행 허용 여부 미확인') }
-            if (![string]$entry.path) { $review = $true; $evidence.Add('목록 항목의 실행 경로 미확인') }
+            elseif ([string]$entry.allowed -notin 'false','0') { $review = $true; $evidence.Add('- 목록 항목 실행 허용 여부: 확인 불가') }
+            if (![string]$entry.path) { $review = $true; $evidence.Add('- 목록 항목 실행 경로: 확인 불가') }
         }
-        $evidence.Add("명시적 허용 항목 $allowed 개")
+        $evidence.Add("- 명시적 허용 항목: ${allowed}개")
         if ($allowed) { $review = $true; $classicDenied = $false }
     }
     if ($fast) {
         $stage = '서버 FastCGI 애플리케이션 조회'
-        $commandExecuted += '; Get-WebConfiguration -PSPath ''MACHINE/WEBROOT/APPHOST'' -Filter ''system.webServer/fastCgi'''
-        $section = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/fastCgi' -ErrorAction Stop
+        $section = Invoke-CiipCommand { Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/fastCgi' -ErrorAction Stop } -Fields Collection
         if (!$section -or $null -eq $section.Collection) { throw 'Missing FastCGI collection' }
         $count = $section.Collection.Count
-        $evidence.Add("FastCGI 등록 애플리케이션 $count 개")
+        $evidence.Add("- FastCGI 등록 애플리케이션: ${count}개")
         # 사이트·애플리케이션·디렉터리의 FastCGI 매핑은 서버 목록과 다를 수 있다.
         $review = $true
-        $evidence.Add('사이트 및 하위 경로의 유효 FastCGI 등록·처리기 매핑을 확인하십시오.')
+        $evidence.Add('- 사이트 및 하위 경로의 유효 FastCGI 등록·처리기 매핑: 확인 필요')
     }
     if ($cgi -or $isapi -or $fast) {
         $stage = 'IIS 사이트 및 애플리케이션 풀 조회'
-        $commandExecuted += '; Get-Website'
-        $sites = @(Get-Website -ErrorAction Stop)
-        $commandExecuted += '; Get-WebConfiguration -PSPath ''MACHINE/WEBROOT/APPHOST'' -Filter ''system.applicationHost/applicationPools'''
-        $pools = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.applicationHost/applicationPools' -ErrorAction Stop
+        $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,applicationPool,PhysicalPath,State)
+        $pools = Invoke-CiipCommand { Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.applicationHost/applicationPools' -ErrorAction Stop } `
+            -Fields Collection -Nested @{Collection='name','managedPipelineMode'}
         if (!$sites.Count -or $null -eq $pools.Collection) { throw 'Missing sites or pools' }
         foreach ($site in $sites) {
             $name = [string]$site.Name
             if (!$name) { $review = $true; continue }
             $apps = @([pscustomobject]@{Path='/';ApplicationPool=$site.applicationPool})
-            $commandExecuted += "; Get-WebApplication -Site '$name'"
-            try { $apps += @(Get-WebApplication -Site $name -ErrorAction Stop) }
-            catch { $review = $true; $evidence.Add("[$name] 하위 애플리케이션 조회 실패") }
+            try { $apps += @(Invoke-CiipCommand { Get-WebApplication -Site $name -ErrorAction Stop } `
+                -Display "Get-WebApplication -Site $(ConvertTo-CiipArgument $name) -ErrorAction Stop" -Fields Path,ApplicationPool,PhysicalPath) }
+            catch { $review = $true; $evidence.Add("- [$name] 하위 애플리케이션: 조회 실패") }
             foreach ($app in $apps) {
                 $location = "$name$($app.Path)".TrimEnd('/')
                 try {
@@ -149,36 +156,43 @@ try {
                     if ($pool.Count -ne 1) { throw 'Missing pool configuration' }
                     $pipeline = [string]$pool[0].managedPipelineMode
                     $classic = $pipeline -in 'Classic','1'
-                    $evidence.Add("[$location] 풀=$($app.ApplicationPool), 파이프라인=$pipeline")
+                    $evidence.Add("- [$location] 풀: $($app.ApplicationPool)")
+                    $evidence.Add("- [$location] 파이프라인: $pipeline")
                     if (!$classic -or !$classicDenied) { $review = $true }
-                    $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location '$location' -Filter 'system.webServer/handlers'"
-                    $handlers = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/handlers' -ErrorAction Stop
+                    $handlerFields = @{Collection='path','verb','modules','requireAccess','resourceType','preCondition'}
+                    $atLocation = "Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $(ConvertTo-CiipArgument $location)"
+                    $handlers = Invoke-CiipCommand { Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/handlers' -ErrorAction Stop } `
+                        -Display "$atLocation -Filter 'system.webServer/handlers' -ErrorAction Stop" -Fields accessPolicy,Collection -Nested $handlerFields
                     # The site root web.config can override the handler access policy.
                     $folder = [Environment]::ExpandEnvironmentVariables([string]$(if ($app.Path -eq '/') { $site.PhysicalPath } else { $app.PhysicalPath }))
-                    if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'web.config') -ErrorAction SilentlyContinue)) {
-                        $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST/$location' -Filter 'system.webServer/handlers'"
-                        $handlers = Get-WebConfiguration -PSPath "MACHINE/WEBROOT/APPHOST/$location" -Filter 'system.webServer/handlers' -ErrorAction Stop
+                    if ($folder) { $configFile = Join-Path $folder 'web.config' }
+                    if ($folder -and (Invoke-CiipCommand { Test-Path -LiteralPath $configFile -ErrorAction SilentlyContinue } `
+                        -Display "Test-Path -LiteralPath $(ConvertTo-CiipArgument $configFile) -ErrorAction SilentlyContinue")) {
+                        $sitePath = "MACHINE/WEBROOT/APPHOST/$location"
+                        $handlers = Invoke-CiipCommand { Get-WebConfiguration -PSPath $sitePath -Filter 'system.webServer/handlers' -ErrorAction Stop } `
+                            -Display "Get-WebConfiguration -PSPath $(ConvertTo-CiipArgument $sitePath) -Filter 'system.webServer/handlers' -ErrorAction Stop" -Fields accessPolicy,Collection -Nested $handlerFields
                     }
-                    $commandExecuted += "; Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location '$location' -Filter 'system.webServer/modules'"
-                    $effective = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/modules' -ErrorAction Stop
+                    $effective = Invoke-CiipCommand { Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/modules' -ErrorAction Stop } `
+                        -Display "$atLocation -Filter 'system.webServer/modules' -ErrorAction Stop" -Fields Collection -Nested @{Collection='name','preCondition'}
                     if ($null -eq $handlers.Collection -or $null -eq $effective.Collection) { throw 'Missing effective configuration' }
-                    $evidence.Add("[$location] 유효 처리기 $($handlers.Collection.Count)개, 모듈 $($effective.Collection.Count)개")
+                    $evidence.Add("- [$location] 유효 처리기: $($handlers.Collection.Count)개")
+                    $evidence.Add("- [$location] 모듈: $($effective.Collection.Count)개")
                     if ($classic -and $openNames.Count -and $app.Path -eq '/' -and [string]$site.State -eq 'Started') {
                         $wildcard = Test-IisRootMapping $handlers $effective $openNames
-                        if ($wildcard) { $commandExecuted += "; Get-WebAppPoolState -Name '$($app.ApplicationPool)'" }
-                        if ($wildcard -and [string](Get-WebAppPoolState -Name $app.ApplicationPool -ErrorAction Stop).Value -eq 'Started') {
+                        if ($wildcard -and [string](Invoke-CiipCommand { Get-WebAppPoolState -Name $app.ApplicationPool -ErrorAction Stop } `
+                            -Display "Get-WebAppPoolState -Name $(ConvertTo-CiipArgument $app.ApplicationPool) -ErrorAction Stop" -Fields Value).Value -eq 'Started') {
                             $violation = $true
-                            $evidence.Add("[$location] 활성 Classic 풀, 사이트 루트 매핑 $wildcard, Execute 허용, 처리 프로그램 미지정")
+                            $evidence.Add("- [$location] 활성 Classic 풀 사이트 루트 매핑: $wildcard (Execute 허용, 처리 프로그램 미지정)")
                         }
                     }
-                } catch { $review = $true; $evidence.Add("[$location] 풀 또는 유효 매핑 확인 실패 ($($_.Exception.GetType().Name))") }
+                } catch { $review = $true; $evidence.Add("- [$location] 풀 또는 유효 매핑: 확인 불가 ($($_.Exception.GetType().Name))") }
             }
         }
     }
 
 } catch {
     $review = $true
-    $evidence.Add("$stage 실패 또는 불완전한 설정 ($($_.Exception.GetType().Name))")
+    $evidence.Add("- ${stage}: 실패 또는 불완전한 설정 ($($_.Exception.GetType().Name))")
 }
 if ($violation) {
     $finalResult = 'VULNERABLE'

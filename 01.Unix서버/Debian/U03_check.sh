@@ -48,7 +48,6 @@ diagnose() {
     status="미진단"
     inspection_summary=""
     command_result=""
-    command_executed=""
 
     # 진단 로직 구현
     # pam_faillock.so 또는 faillock 설정 확인
@@ -80,7 +79,7 @@ diagnose() {
             continue
         fi
         if [ -f "$pam_file" ]; then
-            if ! pam_content=$(command_ran "cat -- $pam_file"; cat -- "$pam_file" 2>/dev/null); then
+            if ! pam_content=$(command_exec cat -- "$pam_file" 2>/dev/null); then
                 unreadable+=("$pam_file")
                 continue
             fi
@@ -128,7 +127,7 @@ diagnose() {
         unreadable+=("/etc/security/faillock.conf")
     elif [ "$pam_module_name" == "pam_faillock.so" ] && [ -f "/etc/security/faillock.conf" ]; then
         if [ -z "$deny_val" ]; then
-            conf_output=$(command_ran "grep -E ^[[:space:]]*deny[[:space:]]*= /etc/security/faillock.conf"; grep -E "^[[:space:]]*deny[[:space:]]*=" /etc/security/faillock.conf 2>/dev/null) || {
+            conf_output=$(command_exec grep -E "^[[:space:]]*deny[[:space:]]*=" /etc/security/faillock.conf 2>/dev/null) || {
                 if (( $? > 1 )); then unreadable+=("/etc/security/faillock.conf"); fi
             }
             local conf_deny=$(echo "$conf_output" | sed 's/#.*//' | cut -d= -f2 | tr -d '[:space:]')
@@ -143,34 +142,34 @@ diagnose() {
         fi
     fi
 
-    # --- 명령어 실행 및 원본 출력 캡처 ---
+    # --- 현황 ---
     if [ -n "$matched_pam_file" ]; then
-        command_result="[FILE: ${matched_pam_file}]${newline}${raw_pam_output}${newline}"
-        command_executed="grep -E 'pam_faillock.so|pam_tally2.so' '${matched_pam_file}'"
+        command_result="- 계정 잠금 모듈: ${pam_module_name}${newline}- PAM 설정(${matched_pam_file}): ${raw_pam_output//$newline/ / }${newline}- PAM 인자 deny: ${deny_val:-설정 없음}"
     else
-        local temp_output=""
+        local temp_output="" matched
         for pam_file in "${pam_auth_files[@]}"; do
             if [ -f "$pam_file" ]; then
-                local grep_result=$(command_ran "grep -E pam_faillock.so|pam_tally2?.so $pam_file"; grep -E "pam_faillock.so|pam_tally2?.so" "$pam_file" 2>/dev/null || echo "")
+                local grep_result=$(command_exec grep -E "pam_faillock.so|pam_tally2?.so" "$pam_file" 2>/dev/null || echo "")
                 if [ -n "$grep_result" ]; then
-                    temp_output="${temp_output}[${pam_file}]${newline}${grep_result}${newline}"
+                    while IFS= read -r matched; do
+                        temp_output+="${newline}- 잠금 모듈 언급(${pam_file}): ${matched}"
+                    done <<< "$grep_result"
                 fi
             fi
         done
-        command_result="${temp_output:-[No pam_faillock.so or pam_tally2.so found in PAM configuration files]}${newline}"
-        command_executed="grep -E 'pam_faillock.so|pam_tally2.so' /etc/pam.d/{common-auth,common-account,system-auth,password-auth,login}"
+        command_result="- 계정 잠금 모듈: 적용된 auth 행 없음${temp_output}"
     fi
 
     if [ -n "$conf_output" ]; then
-        command_result="${command_result}[FILE: /etc/security/faillock.conf]${newline}${conf_output}${newline}"
-        command_executed="${command_executed}; grep -E '^deny' /etc/security/faillock.conf"
+        command_result+="${newline}- /etc/security/faillock.conf: ${conf_output//$newline/ / }"
     fi
 
     # 최종 판정
     if (( ${#unreadable[@]} )); then
         diagnosis_result="MANUAL"
         status="수동진단"
-        command_result="설정 조회 불가: ${unreadable[*]}${newline}${raw_pam_output:-}"
+        [[ -n "$matched_pam_file" ]] || command_result="- 계정 잠금 모듈: 확인 불가"
+        command_result+="${newline}- 조회하지 못한 설정: ${unreadable[*]}"
         inspection_summary="계정 잠금 정책이 적용되는 PAM 설정 및 임계값 파일의 조회 권한을 확인하세요."
     elif [ "$is_secure" = true ] && [[ "$matched_pam_file" == */login && -f /etc/pam.d/common-auth ]]; then
         diagnosis_result="MANUAL"
@@ -201,7 +200,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

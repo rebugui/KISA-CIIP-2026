@@ -15,10 +15,9 @@ source "$SCRIPT_DIR/lib/altibase.sh" || exit 1
 collect_dbms_processes() {
     local platform="$1" status_file
     shift
-    command_ran "awk (Name, State, UID) /proc/*/status"
     for status_file in /proc/[0-9]*/status; do
         [[ -r "$status_file" ]] || continue
-        awk -v names=" $* " -v platform="$platform" '
+        command_value awk -v names=" $* " -v platform="$platform" '
             $1 == "Name:" { name = (platform == "Oracle" ? tolower($2) : $2) }
             $1 == "State:" { state = $2 }
             $1 == "Uid:" { uid = $3 }
@@ -45,14 +44,11 @@ diagnose_dbms_service_account() {
     fi
     local daemon
     local processes uid state command
-    local evidence_source="ps -e -o uid= -o stat= -o comm="
     local root_found=0 unresolved=0 observed=0 evidence=""
     local result="MANUAL" status="수동진단"
     local summary="현재 프로세스 범위에서 ${platform} 데몬의 실행 계정을 확인할 수 없습니다. 서비스가 실행 중인 호스트 또는 컨테이너에서 다시 확인하세요."
 
-    command_ran "ps -e -o uid= -o stat= -o comm="
-    if ! processes="$(LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
-        evidence_source="Linux /proc process status (Name, State, effective UID)"
+    if ! processes="$(command_exec LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
         processes="$(collect_dbms_processes "$platform" "$@")"
     fi
     if [[ "$platform" == Oracle ]]; then
@@ -72,7 +68,7 @@ diagnose_dbms_service_account() {
                 if [[ "$daemon" == "$required" ]]; then
                     required_observed=1
                 fi
-                evidence+="${daemon}: effective UID ${uid}"$'\n'
+                evidence+="${evidence:+$'\n'}- ${daemon} 유효 UID: ${uid}"
                 if [[ "$uid" -eq 0 ]]; then
                     root_found=1
                 fi
@@ -93,8 +89,9 @@ diagnose_dbms_service_account() {
         fi
     fi
 
+    [[ -n "$evidence" ]] || evidence="- ${platform} 데몬 유효 UID: 확인 불가"
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$evidence_source" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }
@@ -103,8 +100,7 @@ diagnose_dbms_service_account() {
 altibase_listener_inode() {
     local ipv4="$1" ipv6="$2" hex
     printf -v hex '%04X' "${CIIP_ALTIBASE_PORT:-20300}"
-    command_ran "awk (LISTEN port ${CIIP_ALTIBASE_PORT:-20300}) $ipv4 $ipv6"
-    LC_ALL=C awk -v port="$hex" '
+    command_exec LC_ALL=C awk -v port="$hex" '
         FNR == 1 { next }
         $4 == "0A" {
             split($2, addr, ":")
@@ -122,12 +118,22 @@ altibase_server_executable() {
     [[ "$dir/exe" -ef "$binary" ]] && return 0
     # Linux binfmt can expose the host QEMU interpreter as exe. Confirm its guest
     # argument and the kernel's live mapping of the selected server image.
-    interpreter=$(readlink "$dir/exe") || return 1
+    interpreter=$(command_exec readlink "$dir/exe") || return 1
     case "$interpreter" in /usr/bin/qemu-x86_64|/usr/bin/qemu-x86_64-static) ;; *) return 1 ;; esac
-    { IFS= read -r -d '' interpreter && IFS= read -r -d '' guest; } < "$dir/cmdline" || return 1
+    : > "$scratch/qemu-paths"
+    local read_rc=0
+    interpreter=""
+    { IFS= read -r -d '' interpreter && IFS= read -r -d '' guest; } < "$dir/cmdline" || read_rc=$?
+    if [[ -n "${CIIP_COMMAND_LOG:-}" ]]; then
+        (umask 077; printf '%s\0%s' "$interpreter" "${guest:-}" > "$CIIP_COMMAND_LOG.argv") || command_log_failed
+        command_raw "{ IFS= read -r -d '' interpreter && IFS= read -r -d '' guest; } < $(command_quote "$dir/cmdline")" \
+            "$CIIP_COMMAND_LOG.argv" "$read_rc"
+        rm -f -- "$CIIP_COMMAND_LOG.argv" || :
+    fi
+    (( read_rc == 0 )) || return 1
     [[ "$guest" == /* && "$guest" -ef "$binary" ]] || return 1
-    inode=$(stat -Lc '%i' "$binary") || return 1
-    LC_ALL=C awk -v inode="$inode" -v image="$guest" '
+    inode=$(command_exec stat -Lc '%i' "$binary") || return 1
+    command_exec LC_ALL=C awk -v inode="$inode" -v image="$guest" '
         $3 ~ /^0+$/ && $5 == inode { sub(/^[^/]+/, ""); if ($0 == image) found=1 }
         END {exit !found}
     ' "$dir/maps"
@@ -135,16 +141,16 @@ altibase_server_executable() {
 
 altibase_listener_process() {
     local inode="$1" comm name dir descriptor target attributes found=""
-    command_ran "/proc/*/comm, exe, cmdline, maps, fd, status (altibase)"
     for comm in /proc/[0-9]*/comm; do
+        command_read "$comm" 2>/dev/null
         IFS= read -r name < "$comm" 2>/dev/null || continue
         [[ "$name" == altibase ]] || continue
         dir=${comm%/comm}
         altibase_server_executable "$dir" 2>/dev/null || continue
         for descriptor in "$dir"/fd/*; do
-            target=$(readlink "$descriptor" 2>/dev/null) || continue
+            target=$(command_value readlink "$descriptor" 2>/dev/null) || continue
             [[ "$target" == "socket:[$inode]" ]] || continue
-            attributes=$(LC_ALL=C awk '$1=="State:" {state=$2} $1=="Uid:" {uid=$3}
+            attributes=$(command_exec LC_ALL=C awk '$1=="State:" {state=$2} $1=="Uid:" {uid=$3}
                 END {if (state !~ /^[A-WY]$/ || uid !~ /^[0-9]+$/) exit 1; print uid}' "$dir/status") || return 1
             [[ -z "$found" ]] || return 1
             found="${dir##*/} $attributes"
@@ -168,7 +174,7 @@ altibase_scoped_account() {
            after=$(altibase_listener_inode /proc/net/tcp "$ipv6" 2>/dev/null) && [[ "$before" == "$after" ]] &&
            again=$(altibase_listener_process "$after") && [[ "$again" == "$owner" ]]; then
             read -r pid uid <<< "$owner"
-            evidence="$(altibase_scope_marker); altibase PID $pid: effective UID $uid"
+            printf -v evidence -- '- 조회 대상: %s\n- altibase PID: %s\n- 유효 UID: %s' "$(altibase_scope_marker)" "$pid" "$uid"
             if [[ "$uid" == 0 ]]; then
                 verdict=VULNERABLE; status=취약; description="대상 DB의 TCP 리스너를 소유한 Altibase 서비스가 root로 실행 중입니다."
             else
@@ -176,8 +182,12 @@ altibase_scoped_account() {
             fi
         fi
     fi
+    [[ -n "$evidence" ]] || evidence="- 대상 DB 리스너 소유 계정: 확인 불가"
+    if [[ -f "$scratch/qemu-paths" ]]; then
+        evidence+=$'\n- 표시 범위: 앞 두 실행 경로만 표시. 나머지 실행 인자는 비밀번호가 있을 수 있어 표시하지 않음'
+    fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$verdict" "$description" "$evidence" \
-        "iSQL DB_NAME·PORT_NO·HOST_NAME 및 Linux TCP listener inode, /proc/PID/exe·fd·status" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 }
 

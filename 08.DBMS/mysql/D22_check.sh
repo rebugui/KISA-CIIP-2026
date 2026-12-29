@@ -29,8 +29,9 @@ GUIDELINE_CRITERIA_GOOD="RESOURCE_LIMIT 설정이 TRUE로 되어 있는 경우"
 GUIDELINE_CRITERIA_BAD="RESOURCE_LIMIT 설정이 FALSE로 되어 있는 경우"
 GUIDELINE_REMEDIATION="RESOURCE_LIMIT 설정을 TRUE로 설정 변경"
 
+command_none "Oracle의 RESOURCE_LIMIT 파라미터는 MySQL에 해당하지 않음"
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
-    "Oracle의 RESOURCE_LIMIT 파라미터 점검 항목입니다." "" "KISA D-22 applicability and evidence" \
+    "Oracle의 RESOURCE_LIMIT 파라미터 점검 항목입니다." "- Oracle RESOURCE_LIMIT: MySQL 해당 없음" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

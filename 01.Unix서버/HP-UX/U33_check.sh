@@ -29,10 +29,10 @@ audit_unix_hidden_home_entries() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="로컬 로그인 계정 홈의 숨김 항목을 모두 확인할 수 없습니다."
-    command_executed="로컬 로그인 계정 홈에서 find -xdev로 숨김 항목 집계"
+    command_none "$passwd_file 파일 읽기 불가"
 
     if [[ -r "$passwd_file" ]]; then
-        command_ran "파일 읽기: $passwd_file"
+        command_read "$passwd_file"
         while IFS=: read -r user _ uid _ _ home shell || [[ -n "$user" ]]; do
             case "$user" in ''|\#*|+*|-*) continue ;; esac
             case "${shell##*/}" in false|nologin|null) continue ;; esac
@@ -47,7 +47,12 @@ audit_unix_hidden_home_entries() {
                 continue
             fi
             if [[ "$home" != /* ]] ||
-               ! physical=$(cd -P "$home" 2>/dev/null && pwd -P && printf "."); then
+               ! physical=$(
+                   local cd_rc=0
+                   cd -P "$home" 2>/dev/null || cd_rc=$?
+                   command_raw "cd -P $(command_quote "$home")" /dev/null "$cd_rc"
+                   (( cd_rc == 0 )) && command_exec pwd -P && printf "."
+               ); then
                 errors=$((errors + 1))
                 continue
             fi
@@ -67,9 +72,8 @@ audit_unix_hidden_home_entries() {
             seen_homes+=("$physical")
             searched=$((searched + 1))
 
-            command_ran "find $physical/. -xdev -name .* (-type f -o -type d -o -type l)"
             if ! output=$(set -o pipefail
-                find "$physical/." -xdev -name '.*' ! -name . \( -type f -o -type d -o -type l \) \
+                command_exec find "$physical/." -xdev -name '.*' ! -name . \( -type f -o -type d -o -type l \) \
                     -exec /bin/sh -c '
                         for entry do
                             if [ -L "$entry" ]; then printf "l\n"
@@ -96,12 +100,11 @@ audit_unix_hidden_home_entries() {
                 errors=$((errors + 1))
             fi
         done < "$passwd_file"
-        command_ran "파일 읽기: $passwd_file"
     else
         errors=$((errors + 1))
     fi
 
-    command_result="검색한 로그인 계정 홈 ${searched}개, 숨김 파일 ${files}개, 디렉터리 ${directories}개, 링크 ${links}개, 확인 불가 또는 검색 오류 ${errors}건"
+    printf -v command_result -- '- 검색한 로그인 계정 홈: %s개\n- 숨김 파일: %s개\n- 숨김 디렉터리: %s개\n- 숨김 링크: %s개\n- 확인 불가 또는 검색 오류: %s건\n- 확인 범위: 로컬 로그인 계정 홈과 동일한 파일 시스템' "$searched" "$files" "$directories" "$links" "$errors"
     if (( searched > 0 && files + directories + links == 0 && errors == 0 )); then
         inspection_summary="검색한 로그인 계정 홈에서 숨김 항목을 찾지 못했습니다."
     elif (( files + directories + links > 0 )); then
@@ -131,7 +134,7 @@ GUIDELINE_REMEDIATION="ls -al 명령어로 숨겨진 파일 존재 파악 후 �
 diagnose() {
 
 
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_unix_hidden_home_entries /etc/passwd 1000
 
     save_dual_result \
@@ -141,7 +144,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

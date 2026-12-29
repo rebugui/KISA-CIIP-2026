@@ -35,16 +35,17 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
+Start-CiipCommandLog
 $commandExecuted = '실행 없음: 정책 내보내기 전 중단'
 $tempFile = Join-Path ([System.IO.Path]::GetTempPath()) ("ciip-w09-" + [guid]::NewGuid() + ".inf")
 try {
-    $commandExecuted = "secedit /export /cfg '$tempFile' /areas SECURITYPOLICY /quiet"
-    $null = & secedit /export /cfg $tempFile /areas SECURITYPOLICY /quiet
+    $commandExecuted = "secedit /export /cfg $(ConvertTo-CiipArgument $tempFile) /areas SECURITYPOLICY /quiet"
+    $null = Invoke-CiipCommand { & secedit /export /cfg $tempFile /areas SECURITYPOLICY /quiet } -Native -Display $commandExecuted
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
     $settings = @{}
     $inSystemAccess = $false
-    $commandExecuted += "; Get-Content -LiteralPath '$tempFile' ([System Access] PasswordComplexity, MinimumPasswordLength, MinimumPasswordAge, MaximumPasswordAge, PasswordHistorySize)"
-    foreach ($line in (Get-Content -LiteralPath $tempFile -ErrorAction Stop)) {
+    foreach ($line in (Invoke-CiipCommand { Get-Content -LiteralPath $tempFile -ErrorAction Stop } `
+        -Display "Get-Content -LiteralPath $(ConvertTo-CiipArgument $tempFile) -ErrorAction Stop")) {
         if ($line -match '^\s*\[([^\]]+)\]\s*$') {
             $inSystemAccess = $Matches[1] -eq 'System Access'
         } elseif ($inSystemAccess -and $line -match '^\s*(PasswordComplexity|MinimumPasswordLength|MinimumPasswordAge|MaximumPasswordAge|PasswordHistorySize)\s*=\s*(.*?)\s*$') {
@@ -62,10 +63,10 @@ try {
             ($value -lt 0 -and -not ($name -eq 'MaximumPasswordAge' -and $value -eq -1)) -or
             ($name -eq 'PasswordComplexity' -and $value -notin @(0,1))) {
             $unknown = $true
-            $evidence += "$name=확인 필요"
+            $evidence += "- ${name}: 확인 불가"
             continue
         }
-        $evidence += "$name=$value"
+        $evidence += "- ${name}: $value"
         $compliant = switch ($name) {
             'PasswordComplexity'    { $value -eq 1 }
             'MinimumPasswordLength' { $value -ge 8 }
@@ -75,7 +76,7 @@ try {
         }
         if (-not $compliant) { $issues += $name }
     }
-    $commandOutput = $evidence -join ', '
+    $commandOutput = $evidence -join "`n"
     if ($issues.Count) {
         $finalResult = 'VULNERABLE'
         $summary = '서버 암호 정책 미충족: ' + ($issues -join ', ')
@@ -93,7 +94,7 @@ try {
     $finalResult = 'MANUAL'
     $summary = '서버 암호 정책 내보내기 결과를 확인하십시오.'
     $status = '수동진단'
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 서버 암호 정책: 확인 불가 (내보내기 또는 판독 실패)'
 } finally {
     Remove-Item -LiteralPath $tempFile -ErrorAction SilentlyContinue
 }

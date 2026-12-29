@@ -34,6 +34,7 @@ if (-not (Test-RunallMode)) {
 }
 
 . (Join-Path $PSScriptRoot "lib/sam-acl.ps1")
+Start-CiipCommandLog
 $evidence = Get-CiipSamAclEvidence -RequireFullControl
 $finalResult = $evidence.Result
 $summary = $evidence.Summary

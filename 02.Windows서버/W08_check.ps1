@@ -36,17 +36,19 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check account lockout duration and reset time
+Start-CiipCommandLog
+$commandExecuted = ''
 try {
-    $output = net accounts 2>&1 | Out-String
+    $output = Invoke-CiipCommand { net accounts 2>&1 } -Native | Out-String
     $durationRows = [regex]::Matches($output, '(?im)^[ \t]*(?:Lockout[ \t]*duration|잠금 기간)(?:[ \t]*\([^\r\n:]*\))?[ \t]*:[ \t]*(\d+)[ \t]*\r?$')
     $resetRows = [regex]::Matches($output, '(?im)^[ \t]*(?:Lockout observation window|ResetTime|잠금 카운터 재설정(?: 시간)?)(?:[ \t]*\([^\r\n:]*\))?[ \t]*:[ \t]*(\d+)[ \t]*\r?$')
     if ($LASTEXITCODE -ne 0) { throw '계정 잠금 정책 조회 명령이 실패했습니다.' }
     $parsed = 0
     $duration = if ($durationRows.Count -eq 1 -and [int]::TryParse($durationRows[0].Groups[1].Value, [ref]$parsed)) { $parsed } else { $null }
     $reset = if ($resetRows.Count -eq 1 -and [int]::TryParse($resetRows[0].Groups[1].Value, [ref]$parsed)) { $parsed } else { $null }
-    $durationShown = if ($null -ne $duration) { "$duration minutes" } else { '확인 불가' }
-    $resetShown = if ($null -ne $reset) { "$reset minutes" } else { '확인 불가' }
-    $commandOutput = "Lockout Duration: $durationShown, Reset Time: $resetShown"
+    $durationShown = if ($null -ne $duration) { "${duration}분" } else { '확인 불가' }
+    $resetShown = if ($null -ne $reset) { "${reset}분" } else { '확인 불가' }
+    $commandOutput = "- 계정 잠금 기간: $durationShown`n- 잠금 카운터 재설정 시간: $resetShown"
 
     if (($null -ne $duration -and $duration -lt 60) -or ($null -ne $reset -and $reset -lt 60)) {
         $finalResult = "VULNERABLE"
@@ -62,14 +64,12 @@ try {
         $status = "양호"
     }
 
-    $commandExecuted = "net accounts"
 
 } catch {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandExecuted = "net accounts"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = "- 계정 잠금 기간: 확인 불가`n- 잠금 카운터 재설정 시간: 확인 불가"
 }
 
 # 2. lib를 통한 결과 저장

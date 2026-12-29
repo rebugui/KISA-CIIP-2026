@@ -4,7 +4,59 @@ DBMS_TARGET_VAR=CIIP_CUBRID_EVIDENCE_TARGET
 DBMS_TARGET_PATTERN='^[A-Za-z0-9_][A-Za-z0-9_.-]*(@[A-Za-z0-9_.-]+)?$'
 source "$SCRIPT_DIR/lib/dbms_review.sh" || return 1
 source "$SCRIPT_DIR/lib/bounded_check.sh" || return 1
-[[ "${1:-}" == --* ]] || ! type command_log_start >/dev/null 2>&1 || command_log_start
+if [[ "${1:-}" == --collect-account-evidence ]]; then
+    CIIP_COMMAND_LOG="${CIIP_CUBRID_QUERY_LOG:-}"
+elif [[ "${1:-}" != --* ]]; then
+    command_log_start
+    case "${0##*/}" in
+        *_run_all.sh) export CIIP_CUBRID_BATCH_LOG="$CIIP_COMMAND_LOG" ;;
+        D01_check.sh|D02_check.sh|D04_check.sh|D18_check.sh)
+            if is_runall_mode && [[ -n "${CIIP_CUBRID_BATCH_LOG:-}" && -f "$CIIP_CUBRID_BATCH_LOG.failed" ]]; then
+                command_log_failed
+            fi
+            if is_runall_mode && [[ -n "${CIIP_CUBRID_BATCH_LOG:-}" && -s "$CIIP_CUBRID_BATCH_LOG.text" ]]; then
+                cat -- "$CIIP_CUBRID_BATCH_LOG" >> "$CIIP_COMMAND_LOG"
+                cat -- "$CIIP_CUBRID_BATCH_LOG.text" >> "$CIIP_COMMAND_LOG.text"
+                : > "$CIIP_COMMAND_LOG.raw"
+            fi ;;
+    esac
+fi
+
+# 시간 제한으로 수집기가 중단되면 상위 프로세스가 남은 표준출력을 기록한다.
+cubrid_query() {
+    local dest="$1" shown="" arg rc=0
+    local -a codes
+    shift
+    if [[ -z "${CIIP_COMMAND_LOG:-}" ]]; then "$@" > "$dest"; return; fi
+    for arg in "$@"; do shown+="$(command_quote "$arg") "; done
+    : > "$CIIP_COMMAND_LOG.output"
+    printf '%s' "${shown% }" > "$CIIP_COMMAND_LOG.pending"
+    "$@" | cat > "$CIIP_COMMAND_LOG.output" && codes=("${PIPESTATUS[@]}") || codes=("${PIPESTATUS[@]}")
+    rc=${codes[0]}
+    if (( codes[1] != 0 )); then command_log_failed; return 125; fi
+    command_raw "${shown% }" "$CIIP_COMMAND_LOG.output" "$rc"
+    : > "$CIIP_COMMAND_LOG.pending"
+    cat -- "$CIIP_COMMAND_LOG.output" > "$dest" || { command_log_failed; return 125; }
+    return "$rc"
+}
+
+cubrid_account_sources() {
+    local path
+    for path in "$@"; do
+        [[ -f "$path" && ! -f "${path%/*}/source-${path##*/}" ]] || continue
+        dbms_submission "$path"
+    done
+    if [[ -s "${CIIP_COMMAND_LOG:-}" ]]; then
+        if grep -q '^csql .* -i ' "$CIIP_COMMAND_LOG"; then
+            evidence+="${evidence:+$'\n'}- 조회 방식: 한 번의 조회로 D-01, D-02, D-04, D-18을 함께 확인. SQL과 출력은 전체 표시"
+        elif grep -q '^csql ' "$CIIP_COMMAND_LOG"; then
+            evidence+="${evidence:+$'\n'}- 계정 조회: 카탈로그 형식 확인 단계에서 중단"
+        fi
+    elif [[ -n "${CIIP_CUBRID_CATALOG_USER:-}" && -n "$DBMS_TARGET" && -z "${CIIP_CUBRID_ACCOUNT_EVIDENCE:-}" ]] &&
+         ! command -v csql >/dev/null 2>&1; then
+        evidence+="${evidence:+$'\n'}- csql: 명령 없음"
+    fi
+}
 
 # Only callers' fixed command names are reported, never client stderr or SQL data.
 cubrid_require_tools() {
@@ -117,7 +169,7 @@ client=(csql -C -r -u "$account" -t -N)
 work_dir=$(mktemp -d) || return 1
 trap 'rm -rf -- "$work_dir"' EXIT
 catalog="$work_dir/catalog"
-"${client[@]}" -c "SELECT attr_name FROM db_attribute WHERE class_name = 'db_auth';" "$database" > "$catalog" || return 1
+cubrid_query "$catalog" "${client[@]}" -c "SELECT attr_name FROM db_attribute WHERE class_name = 'db_auth';" "$database" || return 1
 cubrid_has_no_nul "$catalog" || return 1
 if ! LC_ALL=C awk '
     /^[[:space:]]*$/ { next }
@@ -292,9 +344,10 @@ CUBRID_SQL
 esac > "$work_dir/$query"
 if [[ -t 0 ]]; then
     # CSQL can prompt on the terminal only when file input is not selected.
-    "${client[@]}" -c "$(<"$work_dir/$query")" "$database" > "$snapshot"
+    cubrid_query "$snapshot" "${client[@]}" -c "$(<"$work_dir/$query")" "$database"
 else
-    "${client[@]}" -i "$work_dir/$query" "$database" > "$snapshot"
+    command_read "$work_dir/$query"
+    cubrid_query "$snapshot" "${client[@]}" -i "$work_dir/$query" "$database"
 fi
 if ! cubrid_valid_account_rows "$snapshot" ""; then
     echo "CUBRID account evidence validation failed. Review required tools, file readability, client output and catalog privileges." >&2
@@ -325,11 +378,9 @@ dbms_input_guide() {
 
 dbms_extract() {
     if [[ "$1" == ACCOUNT_EVIDENCE ]]; then
-        ! type command_ran >/dev/null 2>&1 || command_ran "제출 증적 읽기: $2"
         cubrid_valid_account_rows "$2" "$DBMS_TARGET" && cat "$2"
         return
     fi
-    ! type command_ran >/dev/null 2>&1 || command_ran "제출 증적 읽기: $2"
     LC_ALL=C awk -F '\t' -v target="$DBMS_TARGET" -v field="$1" '
         { sub(/\r$/, "") }
         /^[[:blank:]]*ERROR:/ { bad=1 }
@@ -354,15 +405,38 @@ dbms_auto_catalog() (
     command -v csql >/dev/null || return 0
     : > "$directory/tried-csql"
     ulimit -f 16384 || return 1
-    ! type command_ran >/dev/null 2>&1 || command_ran "csql -C -r -u $account -t -N $DBMS_TARGET (계정 증적 조회 SQL)"
-    dbms_note_source "$directory/source-ACCOUNT_EVIDENCE" "csql -C -r -u $account -t -N $DBMS_TARGET (계정 증적 조회 SQL)"
+    : > "$directory/source-ACCOUNT_EVIDENCE"
+    local rc=0
+    export CIIP_CUBRID_QUERY_LOG="$directory/csql.log"
+    : > "$CIIP_CUBRID_QUERY_LOG.ok" || { command_log_failed; return 125; }
     if ciip_bounded_check 30 bash "$SCRIPT_DIR/D01_check.sh" --collect-account-evidence \
         "$DBMS_TARGET" "$account" </dev/null > "$directory/csql-output" 2>/dev/null; then
         mv "$directory/csql-output" "$directory/ACCOUNT_EVIDENCE"
     else
+        rc=$?
         rm -f -- "$directory/csql-output"
     fi
+    if [[ ! -f "$CIIP_CUBRID_QUERY_LOG.ok" ]]; then command_log_failed; return 125; fi
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && -s "$CIIP_CUBRID_QUERY_LOG.text" ]]; then
+        cat -- "$CIIP_CUBRID_QUERY_LOG" >> "$CIIP_COMMAND_LOG"
+        cat -- "$CIIP_CUBRID_QUERY_LOG.text" >> "$CIIP_COMMAND_LOG.text"
+        : > "$CIIP_COMMAND_LOG.raw"
+    fi
+    if [[ -s "$CIIP_CUBRID_QUERY_LOG.pending" ]]; then
+        command_raw "$(<"$CIIP_CUBRID_QUERY_LOG.pending")" "$CIIP_CUBRID_QUERY_LOG.output" "$rc"
+    fi
 )
+
+cubrid_process_note() {
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    printf -- '- cub_server PID %s: %s\n' "${1##*/}" "$2" >> "$CIIP_COMMAND_LOG.process" || :
+}
+
+cubrid_process_facts() {
+    [[ -n "${CIIP_COMMAND_LOG:-}" && -s "$CIIP_COMMAND_LOG.process" ]] || return 0
+    evidence+="${evidence:+$'\n'}$(awk '!seen[$0]++' "$CIIP_COMMAND_LOG.process")"
+    evidence+=$'\n- 표시 범위: 확인에 쓴 경로와 DB 이름, CUBRID 값만 표시. 나머지 실행 인자와 환경변수는 비밀번호가 있을 수 있어 표시하지 않음'
+}
 
 # Under QEMU user emulation /proc/PID/exe identifies the interpreter. Match
 # the guest image's first file mapping to its path, device and inode instead.
@@ -374,8 +448,7 @@ cubrid_mapped_binary() {
     esac
     # Docker may register the host interpreter without installing it in the guest.
     local interpreter_owner interpreter_mode
-    ! type command_ran >/dev/null 2>&1 || command_ran "stat -Lc '%u %a' $directory/exe"
-    read -r interpreter_owner interpreter_mode < <(stat -Lc '%u %a' "$directory/exe" 2>/dev/null) || return 1
+    read -r interpreter_owner interpreter_mode < <(command_value stat -Lc '%u %a' "$directory/exe" 2>/dev/null) || return 1
     [[ "$interpreter_owner" == 0 && "$interpreter_mode" =~ ^[0-7]{3,4}$ ]] &&
         (( (8#$interpreter_mode & 0022) == 0 )) || return 1
     cubrid_mapping_matches "$directory" "$binary"
@@ -383,12 +456,12 @@ cubrid_mapped_binary() {
 
 cubrid_mapping_matches() {
     local directory=$1 binary=$2 device inode identity
-    read -r device inode < <(stat -Lc '%d %i' -- "$binary" 2>/dev/null) || return 1
+    read -r device inode < <(command_value stat -Lc '%d %i' -- "$binary" 2>/dev/null) || return 1
     [[ "$device" =~ ^[0-9]+$ && "$inode" =~ ^[0-9]+$ ]] || return 1
     # Linux dev_t encoding, formatted like the device field in /proc/PID/maps.
     printf -v identity '%02x:%02x' "$(( ((device >> 8) & 0xfff) | ((device >> 32) & 0xfffff000) ))" \
         "$(( (device & 0xff) | ((device >> 12) & 0xffffff00) ))"
-    LC_ALL=C awk -v device="$identity" -v inode="$inode" -v binary="$binary" '
+    command_exec LC_ALL=C awk -v device="$identity" -v inode="$inode" -v binary="$binary" '
         $2 ~ /^r/ && $3 ~ /^0+$/ && $4 == device && ("i" $5) == ("i" inode) {
             for (i=1; i<=5; i++) sub(/^[^[:space:]]+[[:space:]]+/, "")
             if ($0 == binary) found=1
@@ -402,44 +475,57 @@ cubrid_installation_pid() {
     local before after process_home interpreter found='' names='|' image previous last index
     [[ "$home" == /* && "$home" != / ]] || return 1
     [[ -z "$target" || ( -n "$DBMS_TARGET" && "$target" == "$DBMS_TARGET" ) ]] || return 1
-    if [[ "$target" == *@* && "$host" != localhost && "$host" != 127.0.0.1 && "$host" != "$(uname -n)" ]]; then return 1; fi
-    binary="$(! type command_ran >/dev/null 2>&1 || command_ran "realpath $home/bin/cub_server"; realpath "$home/bin/cub_server" 2>/dev/null)" && [[ -f "$binary" ]] || return 1
-    ! type command_ran >/dev/null 2>&1 || command_ran "/proc/*/comm 읽기 (cub_server 프로세스 탐색)"
+    if [[ "$target" == *@* && "$host" != localhost && "$host" != 127.0.0.1 && "$host" != "$(command_exec uname -n)" ]]; then return 1; fi
+    binary="$(command_exec realpath "$home/bin/cub_server" 2>/dev/null)" && [[ -f "$binary" ]] || return 1
     for directory in /proc/[0-9]*; do
         { IFS= read -r name < "$directory/comm"; } 2>/dev/null || continue
         [[ "$name" == cub_server ]] || continue
-        ! type command_ran >/dev/null 2>&1 || command_ran "$directory/stat, $directory/cmdline 읽기"
-        before=$(awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ {print $22}' "$directory/stat" 2>/dev/null)
+        before=$(command_value awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ {print $22}' "$directory/stat" 2>/dev/null)
         [[ "$before" =~ ^[0-9]+$ ]] || continue
         previous='' last='' image='' index=0
         while IFS= read -r -d '' argument; do
             if (( index == 1 )); then image=$argument; fi
             previous=$last; last=$argument; index=$((index + 1))
-        done 2>/dev/null < "$directory/cmdline" || return 1
+        done 2>/dev/null < "$directory/cmdline" || {
+            cubrid_process_note "$directory" "확인 불가 (실행 인자 읽기 실패)"; return 1
+        }
         if [[ -n "$target" ]]; then
-            [[ "${previous##*/}" == cub_server && "$last" == "$database" ]] || continue
+            [[ "${previous##*/}" == cub_server && "$last" == "$database" ]] || {
+                cubrid_process_note "$directory" "확인 불가 (대상명 불일치)"; continue
+            }
         else
-            [[ "${previous##*/}" == cub_server && "$last" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || return 1
+            [[ "${previous##*/}" == cub_server && "$last" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]] || {
+                cubrid_process_note "$directory" "확인 불가 (실행 인자 형식 불일치)"; return 1
+            }
         fi
-        [[ "$names" != *"|$last|"* ]] || return 1
+        [[ "$names" != *"|$last|"* ]] || { cubrid_process_note "$directory" "확인 불가 (대상명 중복)"; return 1; }
         names+="$last|"
-        ! type command_ran >/dev/null 2>&1 || command_ran "$directory/environ 읽기"
         process_home=''
         while IFS= read -r -d '' argument; do
             if [[ "$argument" == CUBRID=* ]]; then
-                [[ -z "$process_home" ]] || return 1
+                [[ -z "$process_home" ]] || { cubrid_process_note "$directory" "확인 불가 (CUBRID 중복)"; return 1; }
                 process_home=${argument#CUBRID=}
             fi
-        done 2>/dev/null < "$directory/environ" || return 1
-        [[ "$process_home" == /* && "$directory/root$process_home" -ef "$home" ]] || return 1
+        done 2>/dev/null < "$directory/environ" || {
+            cubrid_process_note "$directory" "확인 불가 (환경변수 읽기 실패)"; return 1
+        }
+        [[ "$process_home" == /* && "$directory/root$process_home" -ef "$home" ]] || {
+            cubrid_process_note "$directory" "확인 불가 (설치 경로 불일치)"; return 1
+        }
         if [[ ! "$directory/exe" -ef "$binary" ]]; then
-            ! type command_ran >/dev/null 2>&1 || command_ran "readlink $directory/exe"
-            interpreter=$(readlink "$directory/exe" 2>/dev/null) || return 1
-            [[ "$image" == /* && "$directory/root$image" -ef "$binary" ]] || return 1
-            cubrid_mapped_binary "$directory" "$binary" "$interpreter" || return 1
+            interpreter=$(command_value readlink "$directory/exe" 2>/dev/null) || {
+                cubrid_process_note "$directory" "확인 불가 (실행 파일 읽기 실패)"; return 1
+            }
+            [[ "$image" == /* && "$directory/root$image" -ef "$binary" ]] || {
+                cubrid_process_note "$directory" "확인 불가 (실행 파일 불일치)"; return 1
+            }
+            cubrid_mapped_binary "$directory" "$binary" "$interpreter" || {
+                cubrid_process_note "$directory" "확인 불가 (실행 파일 매핑 미확인)"; return 1
+            }
         fi
-        after=$(awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ {print $22}' "$directory/stat" 2>/dev/null)
-        [[ "$before" == "$after" ]] || return 1
+        after=$(command_value awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ {print $22}' "$directory/stat" 2>/dev/null)
+        [[ "$before" == "$after" ]] || { cubrid_process_note "$directory" "확인 불가 (프로세스 변경)"; return 1; }
+        cubrid_process_note "$directory" "실행 파일 $binary, DB $last, CUBRID=$process_home"
         found="${found:+$found$'\n'}${directory##*/}"
     done
     [[ -n "$found" ]] && printf '%s\n' "$found"

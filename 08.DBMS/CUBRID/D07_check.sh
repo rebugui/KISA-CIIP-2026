@@ -15,10 +15,9 @@ source "$SCRIPT_DIR/lib/cubrid.sh" || exit 1
 collect_dbms_processes() {
     local platform="$1" status_file
     shift
-    command_ran "awk (Name, State, UID) /proc/*/status"
     for status_file in /proc/[0-9]*/status; do
         [[ -r "$status_file" ]] || continue
-        awk -v names=" $* " -v platform="$platform" '
+        command_value awk -v names=" $* " -v platform="$platform" '
             $1 == "Name:" { name = (platform == "Oracle" ? tolower($2) : $2) }
             $1 == "State:" { state = $2 }
             $1 == "Uid:" { uid = $3 }
@@ -50,8 +49,7 @@ diagnose_dbms_service_account() {
     local result="MANUAL" status="수동진단"
     local summary="현재 프로세스 범위에서 ${platform} 데몬의 실행 계정을 확인할 수 없습니다. 서비스가 실행 중인 호스트 또는 컨테이너에서 다시 확인하세요."
 
-    command_ran "ps -e -o uid= -o stat= -o comm="
-    if ! processes="$(LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
+    if ! processes="$(command_exec LC_ALL=C ps -e -o uid= -o stat= -o comm= 2>/dev/null)"; then
         evidence_source="Linux /proc process status (Name, State, effective UID)"
         processes="$(collect_dbms_processes "$platform" "$@")"
     fi
@@ -72,7 +70,7 @@ diagnose_dbms_service_account() {
                 if [[ "$daemon" == "$required" ]]; then
                     required_observed=1
                 fi
-                evidence+="${daemon}: effective UID ${uid}"$'\n'
+                evidence+="- ${daemon}: effective UID ${uid}"$'\n'
                 if [[ "$uid" -eq 0 ]]; then
                     root_found=1
                 fi
@@ -93,8 +91,9 @@ diagnose_dbms_service_account() {
         fi
     fi
 
-    dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$evidence_source" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    evidence="- 조회 범위: $evidence_source"$'\n'"${evidence:-- 데몬 실행 계정: 확인 불가}"
+    dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "${evidence%$'\n'}" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }
@@ -103,9 +102,8 @@ diagnose_dbms_service_account() {
 cubrid_target_pid() {
     local database=$1 home=${CUBRID:-} servers
     [[ "$home" == /* && "$home" != / && -x "$home/bin/cubrid" ]] || return 1
-    command_ran "$home/bin/cubrid server status"
-    servers=$(LC_ALL=C ciip_bounded_check 10 "$home/bin/cubrid" server status 2>/dev/null) || return 1
-    LC_ALL=C awk -v target="$database" '
+    servers=$(command_exec LC_ALL=C ciip_bounded_check 10 "$home/bin/cubrid" server status 2>/dev/null) || return 1
+    command_exec LC_ALL=C awk -v target="$database" '
         /^[[:space:]]*$/ { next }
         /^[[:space:]]*@[[:space:]]+cubrid[[:space:]]+server[[:space:]]+status[[:space:]]*$/ { next }
         NF == 6 && $1 == "Server" && $3 == "(rel" && $4 ~ /^[^,]+,$/ &&
@@ -125,13 +123,20 @@ cubrid_server_argv_matches() {
     while IFS= read -r -d '' argument; do
         previous=$last
         last=$argument
-    done < "$directory/cmdline" 2>/dev/null || return 1
-    [[ "${previous##*/}" == cub_server && "$last" == "$database" ]]
+    done < "$directory/cmdline" 2>/dev/null || {
+        cubrid_process_note "$directory" "확인 불가 (실행 인자 읽기 실패)"; return 1
+    }
+    [[ "${previous##*/}" == cub_server ]] || {
+        cubrid_process_note "$directory" "확인 불가 (실행 인자 형식 불일치)"; return 1
+    }
+    [[ "$last" == "$database" ]] || {
+        cubrid_process_note "$directory" "확인 불가 (대상명 불일치)"; return 1
+    }
+    cubrid_process_note "$directory" "실행 파일 $previous, DB $last"
 }
 
 cubrid_scope_processes() {
     local directory key name
-    command_ran "/proc/*/cmdline, stat (cub_server)"
     for directory in /proc/[0-9]*; do
         if ! { read -r key name < "$directory/status"; } 2>/dev/null; then
             [[ ! -d "$directory" ]] || printf '%s\n' '? ? ? ? unreadable'
@@ -141,7 +146,7 @@ cubrid_scope_processes() {
             cub_server|cub_pl|cub_javasp|cub_master|cub_broker|cub_manager|cub_cas) ;;
             *) continue ;;
         esac
-        awk -v pid="${directory##*/}" '
+        command_value awk -v pid="${directory##*/}" '
             $1 == "Name:" {name=$2}
             $1 == "State:" {state=$2}
             $1 == "PPid:" {parent=$2}
@@ -156,23 +161,23 @@ diagnose_named_cubrid_account() {
     local requested=$1 database=${1%%@*} host=${1#*@} pid="" directory before after
     local evidence="" status="수동진단" result="MANUAL"
     local summary="대상 DB가 실행 중인 호스트에서 cubrid server status의 PID와 실제 cub_server 실행 계정을 대조하세요."
-    local source="cubrid server status, 로컬 /proc의 서버 PID·실행 인수·부모 PID·유효 UID 대조"
     if [[ -z "$DBMS_TARGET" || "$requested" != "$DBMS_TARGET" ]]; then
-        evidence="지정한 대상의 형식을 확인하세요."
-    elif [[ "$requested" == *@* && "$host" != localhost && "$host" != 127.0.0.1 && "$host" != "$(uname -n)" ]]; then
-        evidence="대상 DB $requested: 로컬 호스트로 확인할 수 없습니다."
+        evidence="- 대상 DB: 확인 불가 (대상 형식 오류)"
+        command_none "대상 형식 오류"
+    elif [[ "$requested" == *@* && "$host" != localhost && "$host" != 127.0.0.1 && "$host" != "$(command_exec uname -n)" ]]; then
+        evidence="- 대상 DB $requested: 로컬 호스트 확인 불가"
     elif ! pid=$(cubrid_target_pid "$database"); then
-        evidence="대상 DB $requested: 로컬 서버 상태 목록에서 유일한 대상 PID를 확인할 수 없습니다."
+        evidence="- 대상 DB $requested: 로컬 서버 상태 목록에서 유일한 대상 PID 확인 불가"
+        command_none "로컬 cubrid 실행 경로 확인 불가"
     else
-        command_ran "awk /proc/$pid/status, /proc/self/mountinfo"
         directory="/proc/$pid"
-        evidence="대상 DB $requested, 서버 상태 PID $pid"
+        evidence="- 대상 DB: $requested"$'\n'"- 서버 상태 PID: $pid"
         local snapshot state comm process_id parent uid
         local target_seen=0 root_owned=0 uncertain=0 other=0 shared=0 shared_root=0 pl=0
-        if before=$(awk '$2 == "(cub_server)" && $22 ~ /^[0-9]+$/ {print $22}' "$directory/stat" 2>/dev/null) &&
+        if before=$(command_exec awk '$2 == "(cub_server)" && $22 ~ /^[0-9]+$/ {print $22}' "$directory/stat" 2>/dev/null) &&
            [[ -n "$before" ]] && cubrid_server_argv_matches "$directory" "$database" &&
            snapshot=$(cubrid_scope_processes); then
-            if ! awk '
+            if ! command_exec awk '
                 $5 == "/proc" {
                     found=1
                     for (i=6; i<=NF; i++) {
@@ -184,7 +189,7 @@ diagnose_named_cubrid_account() {
                 END {exit !found || hidden}
             ' /proc/self/mountinfo 2>/dev/null; then
                 uncertain=1
-                evidence+=$'\n'"현재 /proc의 호스트 프로세스 열거 범위 확인 필요"
+                evidence+=$'\n- /proc의 호스트 프로세스 열거 범위: 확인 필요'
             fi
             while read -r process_id parent uid state comm; do
                 [[ "$state" != [ZXx]* ]] || continue
@@ -204,11 +209,12 @@ diagnose_named_cubrid_account() {
                     *) continue ;;
                 esac
                 if [[ ! "$uid" =~ ^[0-9]+$ || ! "$state" =~ ^[[:alpha:]] ]]; then uncertain=1; continue; fi
-                evidence+=$'\n'"${comm##*/} PID $process_id: effective UID $uid"
+                evidence+=$'\n'"- ${comm##*/} PID $process_id: effective UID $uid"
                 [[ "$uid" != 0 ]] || root_owned=1
             done <<< "$snapshot"
-            evidence+=$'\n'"대상 직속 cub_pl ${pl}개, 다른 cub_server ${other}개, 호스트 공용 구성요소 ${shared}개(UID 0: ${shared_root}개)"
-            after=$(awk '$2 == "(cub_server)" {print $22}' "$directory/stat" 2>/dev/null) || after=""
+            evidence+=$'\n'"- 대상 직속 cub_pl: ${pl}개"$'\n'"- 다른 cub_server: ${other}개"
+            evidence+=$'\n'"- 호스트 공용 구성요소: ${shared}개"$'\n'"- 공용 구성요소 중 UID 0: ${shared_root}개"
+            after=$(command_exec awk '$2 == "(cub_server)" {print $22}' "$directory/stat" 2>/dev/null) || after=""
             if [[ "$after" == "$before" && "$target_seen" == 1 ]]; then
                 if (( root_owned )); then
                     result="VULNERABLE"; status="취약"
@@ -220,13 +226,14 @@ diagnose_named_cubrid_account() {
                     summary="대상 DB의 실행 계정과 공용 CUBRID 구성요소의 UID 및 서비스 범위를 확인하세요."
                 fi
             else
-                evidence+=$'\n'"조회 중 서버 프로세스가 바뀌었거나 유효한 실행 상태를 확인하지 못했습니다."
+                evidence+=$'\n- 서버 상태: 확인 불가 (프로세스 변경 또는 유효한 실행 상태 미확인)'
             fi
         else
-            evidence+=$'\n'"대상 서버의 프로세스 이름, 실행 인수 또는 UID 목록 조회 미완료"
+            evidence+=$'\n- 프로세스 이름·실행 인수·UID 목록: 조회 미완료'
         fi
     fi
-    dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "$source" \
+    cubrid_process_facts
+    dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 }
 

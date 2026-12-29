@@ -29,6 +29,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-20'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport $Database
 
 # Parameters
@@ -71,16 +72,15 @@ WHERE o.is_ms_shipped = 0
   AND USER_NAME(COALESCE(o.principal_id, s.principal_id)) NOT IN ('dbo', 'sys', 'INFORMATION_SCHEMA')
 ORDER BY schema_name, object_name;
 "@
-$commandExecuted = "read-only SQL Server object ownership inventory"
 $inspection_summary = "선택한 데이터베이스($Database)의 개체 소유자를 조회할 수 없습니다."
 try {
     $owners = @(Get-CiipMssqlRows $ITEM_ID $Database $ownerQuery)
     if ($owners.Count -eq 1 -and $null -ne $owners[0].CatalogTotal) {
-        $command_result = "사용자 개체 $($owners[0].CatalogTotal)개, 실효 소유자가 dbo 이외인 개체 $($owners[0].NonDbo)개"
+        $command_result = "- 사용자 개체: $($owners[0].CatalogTotal)개`n- 실효 소유자가 dbo 이외인 개체: $($owners[0].NonDbo)개"
     } else {
-        $resultDetails = @("비-dbo 소유자 객체 수: $($owners.Count)")
+        $resultDetails = @("- 비-dbo 소유자 객체 수: $($owners.Count)")
         foreach ($owner in $owners) {
-            $resultDetails += "  - $($owner.schema_name).$($owner.object_name): 소유자=$($owner.owner)"
+            $resultDetails += "- $($owner.schema_name).$($owner.object_name) 소유자: $($owner.owner)"
         }
         $command_result = $resultDetails -join "`n"
     }

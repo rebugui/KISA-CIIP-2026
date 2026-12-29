@@ -57,10 +57,12 @@ fi
 result="MANUAL"
 status="수동진단"
 summary="적용 중인 WebtoB 5 http.m 사본을 지정하세요. 다른 버전은 해당 버전의 제한 설정을 확인하세요."
-evidence=""
+evidence="- WebtoB 5 설정 사본: 미지정 또는 확인 불가"
+command_none "http.m 입력 없음 또는 읽기 불가"
 if [[ $# -gt 0 ]] && scan="$(inspect_evidence "$@" 2>/dev/null)"; then
     read -r nodes enabled incomplete <<< "$scan"
-    evidence="확인한 NODE ${nodes}개, UpperDirRestrict=Y ${enabled}개, 해석하지 못한 사본 ${incomplete}개"
+    printf -v evidence -- '- 확인한 NODE: %s개\n- UpperDirRestrict=Y: %s개\n- 해석하지 못한 사본: %s개\n- 확인 범위: WebtoB 5 http.m' \
+        "$nodes" "$enabled" "$incomplete"
     if (( nodes && nodes == enabled && ! incomplete )); then
         result="GOOD"
         status="양호"
@@ -70,6 +72,6 @@ if [[ $# -gt 0 ]] && scan="$(inspect_evidence "$@" 2>/dev/null)"; then
     fi
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

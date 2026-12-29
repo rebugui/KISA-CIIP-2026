@@ -82,24 +82,24 @@ ORACLE_SYSDBA="${ORACLE_SYSDBA:-sys as sysdba}"
 
 diagnose() {
     local output setting
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- OS 인증·역할 옵션: 확인 불가"
     local summary="대상 Oracle 서비스에서 OS_ROLES, REMOTE_OS_ROLES, REMOTE_OS_AUTHENT의 유효 설정을 조회할 수 있는지 확인하세요."
 
     if output="$(run_oracle_sql query_os_auth_inventory)"; then
         setting="$(awk '/^CIIP:D19:/{print}' <<< "$output")"
         case "$setting" in
             CIIP:D19:DISABLED:END)
-                result="GOOD" status="양호" evidence="적용 대상 OS 인증·역할 옵션 비활성"
+                result="GOOD" status="양호" evidence="- 적용 대상 OS 인증·역할 옵션: 비활성"
                 summary="조회된 모든 인스턴스의 적용 대상 OS 인증·역할 옵션이 비활성화되어 있습니다."
                 ;;
             CIIP:D19:ENABLED:END)
-                result="VULNERABLE" status="취약" evidence="활성 OS 인증·역할 옵션 확인"
+                result="VULNERABLE" status="취약" evidence="- 활성 OS 인증·역할 옵션: 있음"
                 summary="OS 인증·역할 관련 옵션이 활성화된 인스턴스가 있습니다."
                 ;;
         esac
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only Oracle effective operating system authentication and roles" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

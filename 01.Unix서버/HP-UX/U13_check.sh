@@ -44,7 +44,6 @@ diagnose() {
     local status="미진단"
     local inspection_summary=""
     local command_result=""
-    local command_executed=""
     local newline=$'\n'
 
     # 진단 로직 구현
@@ -58,7 +57,7 @@ diagnose() {
     # 1) HP-UX: /etc/default/security 확인 (PASSWORD_* 파라미터)
     if [ -f /etc/default/security ]; then
         # HP-UX에서는 CRYPT_* 또는 PASSWORD_ALGORITHM 파라미터 확인
-        encrypt_method=$(command_ran "awk /^(PASSWORD_ALGORITHM|CRYPT_ALGORITHM|CRYPT_ALGORITHMS_ALLOW)[[:space:]]*=/ { print; exit } /etc/default/security"; awk '/^(PASSWORD_ALGORITHM|CRYPT_ALGORITHM|CRYPT_ALGORITHMS_ALLOW)[[:space:]]*=/ { print; exit }' /etc/default/security 2>/dev/null || true)
+        encrypt_method=$(command_exec awk '/^(PASSWORD_ALGORITHM|CRYPT_ALGORITHM|CRYPT_ALGORITHMS_ALLOW)[[:space:]]*=/ { print; exit }' /etc/default/security 2>/dev/null || true)
         if [ -n "$encrypt_method" ]; then
             details="/etc/default/security: ${encrypt_method}"
         fi
@@ -75,8 +74,7 @@ diagnose() {
         if [ -f "$pam_file" ]; then
             # HP-UX PAM에서 pam_unix.so 알고리즘 확인
             # SHA512 확인 (우선)
-            command_ran "grep -q ^[^#]*pam_unix.so[^#]*sha512 $pam_file"
-            if grep -q "^[^#]*pam_unix.so[^#]*sha512" "$pam_file" 2>/dev/null; then
+            if command_exec grep -q "^[^#]*pam_unix.so[^#]*sha512" "$pam_file" 2>/dev/null; then
                 pam_algorithm="sha512"
                 is_secure=true
                 if [ -n "$details" ]; then
@@ -86,7 +84,7 @@ diagnose() {
                 fi
                 break
             # SHA256 확인 (최소 허용)
-            elif { command_ran "grep -q ^[^#]*pam_unix.so[^#]*sha256 $pam_file"; grep -q "^[^#]*pam_unix.so[^#]*sha256" "$pam_file" 2>/dev/null; }; then
+            elif command_exec grep -q "^[^#]*pam_unix.so[^#]*sha256" "$pam_file" 2>/dev/null; then
                 pam_algorithm="sha256"
                 is_secure=true
                 if [ -n "$details" ]; then
@@ -96,7 +94,7 @@ diagnose() {
                 fi
                 break
             # yescrypt 확인 (더 강력함)
-            elif { command_ran "grep -q ^[^#]*pam_unix.so[^#]*yescrypt $pam_file"; grep -q "^[^#]*pam_unix.so[^#]*yescrypt" "$pam_file" 2>/dev/null; }; then
+            elif command_exec grep -q "^[^#]*pam_unix.so[^#]*yescrypt" "$pam_file" 2>/dev/null; then
                 pam_algorithm="yescrypt"
                 is_secure=true
                 if [ -n "$details" ]; then
@@ -121,7 +119,7 @@ diagnose() {
     # CRYPT_DEFAULT가 있으면 새 비밀번호에 쓰는 값이므로 우선한다.
     local crypt_default=""
     if [ -f /etc/default/security ]; then
-        crypt_default=$(command_ran "awk -F= /^[[:space:]]*CRYPT_DEFAULT[[:space:]]*=/ { v=\$2; sub(/#.*/, \"\", v); gsub(/[[:space:]]/, \"\", v); last=v } END { print last } /etc/default/security"; awk -F= '/^[[:space:]]*CRYPT_DEFAULT[[:space:]]*=/ { v=$2; sub(/#.*/, "", v); gsub(/[[:space:]]/, "", v); last=v } END { print last }' /etc/default/security 2>/dev/null || true)
+        crypt_default=$(command_exec awk -F= '/^[[:space:]]*CRYPT_DEFAULT[[:space:]]*=/ { v=$2; sub(/#.*/, "", v); gsub(/[[:space:]]/, "", v); last=v } END { print last }' /etc/default/security 2>/dev/null || true)
     fi
     if [ -n "$crypt_default" ]; then
         details="/etc/default/security: CRYPT_DEFAULT=${crypt_default}"
@@ -135,27 +133,32 @@ diagnose() {
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="안전한 비밀번호 암호화 알고리즘 사용됨 (${details})"
-        command_result="${details}"
-        command_executed="grep -E '^PASSWORD_ALGORITHM|^CRYPT_' /etc/default/security && grep 'pam_unix.so' /etc/pam.d/passwd /etc/pam.d/login"
     else
         diagnosis_result="VULNERABLE"
         status="취약"
         if [ -z "$details" ]; then
             inspection_summary="비밀번호 암호화 알고리즘 미설정 또는 약한 알고리즘 사용 (MD5, DES 등)"
-            local encrypt_check=$(command_ran "grep -E ^PASSWORD_ALGORITHM|^CRYPT_ /etc/default/security"; grep -E '^PASSWORD_ALGORITHM|^CRYPT_' /etc/default/security 2>/dev/null || echo "No encryption algorithm configured")
-            command_result="${encrypt_check}"
         else
             inspection_summary="비밀번호 암호화 알고리즘 부적절 (${details})"
-            command_result="${details}"
         fi
-        command_executed="grep -E '^PASSWORD_ALGORITHM|^CRYPT_' /etc/default/security && grep 'pam_unix.so' /etc/pam.d/passwd /etc/pam.d/login"
     fi
 
-    # echo ""
-    # echo "진단 결과: ${status}"
-    # echo "판정: ${diagnosis_result}"
-    # echo "설명: ${inspection_summary}"
-    # echo ""
+    local policy_lines pam_lines
+    if [[ -f /etc/default/security ]]; then
+        policy_lines=$(command_exec grep -E '^[[:space:]]*(PASSWORD_ALGORITHM|CRYPT_)' /etc/default/security 2>/dev/null || {
+            if [[ $? == 1 ]]; then echo "설정 없음"; else echo "확인 불가 (조회 실패)"; fi
+        })
+    else
+        policy_lines="파일 없음"
+    fi
+    command_result="- /etc/default/security: ${policy_lines//$'\n'/$'\n'- 설정: }"
+    if [[ -n "$pam_algorithm" ]]; then
+        pam_lines=$(command_exec grep "^[^#]*pam_unix.so[^#]*$pam_algorithm" "$pam_file" 2>/dev/null || true)
+        command_result+="${newline}- $pam_file: ${pam_lines//$'\n'/$'\n'- PAM: }"
+    else
+        command_result+="${newline}- PAM 암호화 알고리즘: 식별되지 않음"
+    fi
+    command_none "/etc/default/security 및 점검 대상 PAM 파일 없음"
 
     if [ "$is_secure" != true ] && [ -z "${crypt_default:-}" ] && [ -e /etc/default/security ] && [ ! -r /etc/default/security ]; then
         diagnosis_result="MANUAL"
@@ -173,7 +176,7 @@ diagnose() {
                 [[ "$hash_file" == /etc/passwd ]] && hash_unknown="$hash_file"
                 continue
             fi
-            if [[ ! -r "$hash_file" ]] || ! hash_result=$(command_ran "awk $hash_file"; awk -F: '
+            if [[ ! -r "$hash_file" ]] || ! hash_result=$(command_exec awk -F: '
                 /^[#+-]/ { next }
                 $2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/) { printf "%s ", $1 }
             ' "$hash_file" 2>/dev/null); then
@@ -186,11 +189,14 @@ diagnose() {
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="취약한 알고리즘(MD5·crypt 등)으로 저장된 계정: ${weak_names% }"
-            command_result="${command_result} / ${inspection_summary}"
+            command_result+="${newline}- 취약한 알고리즘 사용 계정: ${weak_names% }"
         elif [[ -n "$hash_unknown" ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="${hash_unknown}의 저장 해시를 확인하지 못함"
+            command_result+="${newline}- 저장 해시: 확인 불가 ($hash_unknown 조회 실패)"
+        else
+            command_result+="${newline}- 취약한 알고리즘 사용 계정: 발견되지 않음"
         fi
     fi
 
@@ -201,7 +207,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

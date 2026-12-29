@@ -26,7 +26,7 @@ collect_schedule_files() {
     local directory="$1" entry
     if [[ ! -d "$directory" || ! -r "$directory" || ! -x "$directory" ]]; then
         unknown=$((unknown + 1))
-        evidence+="$directory: 검색 불가"$'\n'
+        evidence+="- $directory: 검색 불가"$'\n'
         return
     fi
 
@@ -47,7 +47,7 @@ audit_unix_schedule_permissions() {
     inspection_summary="cron 및 at의 점검 범위나 파일 메타데이터를 확인할 수 없습니다."
     local file directory metadata mode uid allowed evidence="" ls_flags
     ls_flags="$(unix_access_ls_flags)"
-    command_executed="ls로 crontab·at 관련 파일의 UID·권한 및 확장 권한 표시 조회"
+    command_none "조회 가능한 cron 및 at 관련 파일 없음"
     local checked=0 violations=0 unknown=0
     local files=("$command_directory/crontab" "$command_directory/at")
     diagnosis_result="MANUAL"
@@ -55,7 +55,7 @@ audit_unix_schedule_permissions() {
     for directory in "$@"; do
         if unix_path_blocked "$directory"; then
             unknown=$((unknown + 1))
-            evidence+="$directory: 접근 거부로 조회 불가"$'\n'
+            evidence+="- $directory: 접근 거부로 조회 불가"$'\n'
             continue
         fi
         [[ -e "$directory" || -L "$directory" ]] || continue
@@ -70,7 +70,7 @@ audit_unix_schedule_permissions() {
         [[ -e "$file" || -L "$file" ]] || continue
         if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
             unknown=$((unknown + 1))
-            evidence+="$file: 메타데이터 조회 불가"$'\n'
+            evidence+="- $file: 메타데이터 조회 불가"$'\n'
             continue
         fi
         mode="${BASH_REMATCH[1]}"
@@ -80,16 +80,17 @@ audit_unix_schedule_permissions() {
             "$command_directory/crontab"|"$command_directory/at") allowed=0750 ;;
         esac
         checked=$((checked + 1))
-        evidence+="$file: 권한 $mode, UID $uid"$'\n'
+        evidence+="- $file: 권한 $mode, UID $uid"$'\n'
         if [[ "$uid" != 0 ]] || (( (8#$mode & ~8#$allowed) != 0 )); then
             violations=$((violations + 1))
         elif ! unix_file_has_standard_access "$file" "$ls_flags"; then
             unknown=$((unknown + 1))
-            evidence+="$file: 확장 권한 또는 조회 상태 추가 확인 필요"$'\n'
+            evidence+="- $file: 확장 권한 또는 조회 상태 추가 확인 필요"$'\n'
         fi
     done
 
-    command_result="조회 ${checked}건, 기준 미충족 ${violations}건, 확인 불가 ${unknown}건"$'\n'"${evidence%$'\n'}"
+    printf -v command_result -- '- 조회: %s건\n- 기준 미충족: %s건\n- 확인 불가: %s건' "$checked" "$violations" "$unknown"
+    [[ -z "$evidence" ]] || command_result+=$'\n'"${evidence%$'\n'}"
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -134,7 +135,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

@@ -29,8 +29,9 @@ GUIDELINE_CRITERIA_GOOD="xp_cmdshell이 비활성화되어 있거나, 활성화�
 GUIDELINE_CRITERIA_BAD="xp_cmdshell이 활성화되어 있고, 양호의 조건을 만족하지 않는 경우"
 GUIDELINE_REMEDIATION="xp_cmdshell 설정 값을 0 또는 False로 설정"
 
+command_none "SQL Server의 xp_cmdshell은 MySQL에 해당하지 않음"
 catalog_save_result "$ITEM_ID" "$ITEM_NAME" "N/A" "N/A" \
-    "Microsoft SQL Server의 xp_cmdshell 사용 제한 항목입니다." "" "KISA D-23 applicability and evidence" \
+    "Microsoft SQL Server의 xp_cmdshell 사용 제한 항목입니다." "- SQL Server xp_cmdshell: MySQL 해당 없음" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

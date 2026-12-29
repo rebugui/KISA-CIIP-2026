@@ -42,7 +42,6 @@ diagnose() {
     local status="미진단"
     local inspection_summary=""
     local command_result=""
-    local command_executed=""
     local newline=$'\n'
 
     # 진단 로직 구현
@@ -55,8 +54,7 @@ diagnose() {
     local is_secure=false
     local check_type=""
     local pam_output=""
-    local wheel_group_output=""
-    local su_perm_output=""
+    local wheel_group_output="" pam_lines pam_line
     local details=""
 
     local group_query_output="" group_query_status=0 group_lookup_unknown=false group_query_errors=""
@@ -64,7 +62,7 @@ diagnose() {
         group_query_status=0
         group_query_output="$(ciip_getent group "$1")" || group_query_status=$?
         if (( group_query_status != 0 && group_query_status != 2 )); then
-            group_query_errors+="그룹 조회 실패(키: $1, 종료: $group_query_status)${newline}"
+            group_query_errors+="${newline}- 그룹 조회($1): 확인 불가 (종료코드 $group_query_status)"
             [[ "${2:-decision}" != decision ]] || group_lookup_unknown=true
         fi
         return "$group_query_status"
@@ -72,7 +70,7 @@ diagnose() {
 
     # Separate enforcing rules from comments and permissive control flags.
     if [ -r "$pam_file" ]; then
-        pam_output="$(command_ran "sed s/#.*// $pam_file"; sed 's/#.*//' "$pam_file" |
+        pam_output="$(command_exec sed 's/#.*//' "$pam_file" |
             grep -E '^[[:space:]]*auth[[:space:]]+(required|requisite)[[:space:]]+([^[:space:]]*/)?pam_wheel[.]so([[:space:]]|$)' || true)"
         local rule group
         while IFS= read -r rule; do
@@ -94,12 +92,12 @@ diagnose() {
     fi
 
     # 2. File Permission Assessment (Alternative or Secondary)
-    local su_stat=$(command_ran "ls -l $su_bin"; ls -l "$su_bin" 2>/dev/null || true)
-    local su_perm=$(command_ran "stat -Lc %a $su_bin"; stat -Lc "%a" "$su_bin" 2>/dev/null || true)
+    local su_stat=$(command_exec ls -l "$su_bin" 2>/dev/null || true)
+    local su_perm=$(command_exec stat -Lc "%a" "$su_bin" 2>/dev/null || true)
     local su_owner_group group_unverified=false root_group
-    su_owner_group="$(command_ran "stat -Lc %u:%g $su_bin"; stat -Lc '%u:%g' "$su_bin" 2>/dev/null)" || su_owner_group=""
+    su_owner_group="$(command_exec stat -Lc '%u:%g' "$su_bin" 2>/dev/null)" || su_owner_group=""
 
-    su_perm_output="[File: $su_bin]${newline}${su_stat}"
+
 
     if [[ "$is_secure" == false && "$su_perm" =~ ^[0-7]{3,4}$ ]] &&
         (( (8#$su_perm & 0001) == 0 )); then
@@ -108,7 +106,7 @@ diagnose() {
             { (( (8#$su_perm & 0010) == 0 )) ||
               { [[ "$su_owner_group" == 0:0 ]] &&
                 lookup_su_group 0 && root_group="$group_query_output" && [[ "$root_group" == *:0: ]] &&
-                { command_ran "awk -F: (GID 0 계정) /etc/passwd"; awk -F: '$4 == 0 && $3 != 0 { found=1 } END { exit found }' /etc/passwd; }; }; }; then
+                command_exec awk -F: '$4 == 0 && $3 != 0 { found=1 } END { exit found }' /etc/passwd; }; }; then
             is_secure=true
             check_type="File Permission"
         fi
@@ -116,27 +114,34 @@ diagnose() {
 
     # 3. Wheel Group Check
     if lookup_su_group wheel information; then
-        wheel_group_output="[Group: wheel]${newline}${group_query_output}"
+        wheel_group_output="- wheel 그룹: ${group_query_output//$newline/, }"
     elif (( group_query_status == 2 )); then
-        wheel_group_output="[Group: wheel]${newline}Group not found"
+        wheel_group_output="- wheel 그룹: 없음"
     else
-        wheel_group_output="[Group: wheel]${newline}조회 실패 (종료: ${group_query_status})"
+        wheel_group_output="- wheel 그룹: 확인 불가 (조회 종료코드 ${group_query_status})"
     fi
 
-    # Construct Raw Output
-    command_result="[File: $pam_file]${newline}$(command_ran "grep pam_wheel.so $pam_file"; grep "pam_wheel.so" "$pam_file" 2>/dev/null || echo "[pam_wheel.so not configured]")${newline}${newline}${su_perm_output}${newline}${newline}${wheel_group_output}"
-    [[ -z "$group_query_errors" ]] || command_result+="${newline}${group_query_errors}"
-    command_executed="grep pam_wheel.so $pam_file; ls -l $su_bin; getent group wheel"
+    local pam_rc=0
+    pam_lines="$(command_exec grep "pam_wheel.so" "$pam_file" 2>/dev/null)" || pam_rc=$?
+    if (( pam_rc == 0 )); then
+        while IFS= read -r pam_line; do
+            command_result+="- ${pam_file}의 pam_wheel.so 행: ${pam_line}${newline}"
+        done <<< "$pam_lines"
+    elif (( pam_rc == 1 )); then
+        command_result="- ${pam_file}: pam_wheel.so 설정 없음${newline}"
+    else
+        command_result="- ${pam_file}: 확인 불가 (grep 종료코드 $pam_rc)${newline}"
+    fi
+    command_result+="- ${su_bin}: ${su_stat:-확인 불가}${newline}${wheel_group_output}${group_query_errors}"
 
     local interactive_accounts external_accounts=""
-    interactive_accounts="$(command_ran "awk /etc/passwd"; awk -F: '
+    interactive_accounts="$(command_exec awk -F: '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid=1; next }
         $1 == "root" && $3+0 == 0 { root++; next }
         $7 !~ /(^|\/)(nologin|false|sync|shutdown|halt)$/ { count++ }
         END { if (invalid || root != 1) exit 1; print count+0 }
     ' /etc/passwd 2>/dev/null)" || interactive_accounts=""
-    command_result+="${newline}root 외 로컬 대화형 계정 ${interactive_accounts:-확인 불가}개"
-    command_executed+="; /etc/passwd"
+    command_result+="${newline}- root 외 로컬 대화형 계정: ${interactive_accounts:-확인 불가}${interactive_accounts:+개}"
 
     # 최종 판정
     if [ "$is_secure" = true ]; then
@@ -157,8 +162,8 @@ diagnose() {
             NF == 7 && $1 != "" && !($1 == "root" && $3+0 == 0) && $7 !~ /(^|\/)(nologin|false|sync|shutdown|halt)$/ { count++ }
             END { print count+0 }
         ')" || external_accounts=0
-        command_executed+="; getent passwd"
-        command_result+="${newline}[담당자 값 불일치] CIIP_UNIX_SU_ROOT_ONLY=1, 외부 계정 저장소 사용(또는 확인 불가), getent로 확인한 외부 대화형 계정 ${external_accounts}개"
+        command_result+="${newline}- 담당자 값 불일치: CIIP_UNIX_SU_ROOT_ONLY=1이지만 외부 계정 저장소 사용 또는 확인 불가"
+        command_result+="${newline}- getent로 확인한 외부 대화형 계정: ${external_accounts}개"
         if (( external_accounts > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -194,7 +199,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

@@ -27,11 +27,10 @@ audit_unix_device_inventory() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="/dev 파일 시스템을 모두 확인할 수 없습니다."
-    command_executed="find ${directory} ${UNIX_DEVICE_SUBMOUNTS[*]-} -xdev로 장치 노드, 일반 파일, 일반 파일 링크 및 끊어진 링크 집계"
-    command_result=""
+    command_result="- 장치 목록: 확인 불가 (검색 또는 집계 실패)"
 
     [[ -d "$directory" && -x "$BASH" ]] || return 0
-    counts="$(command_ran "find $directory ${UNIX_DEVICE_SUBMOUNTS[*]-} -xdev (-type b -o -type c -o -type f -o -type l)"; find "$directory" ${UNIX_DEVICE_SUBMOUNTS[@]+"${UNIX_DEVICE_SUBMOUNTS[@]}"} -xdev \( -type b -o -type c -o -type f -o -type l \) \
+    counts="$(command_exec find "$directory" ${UNIX_DEVICE_SUBMOUNTS[@]+"${UNIX_DEVICE_SUBMOUNTS[@]}"} -xdev \( -type b -o -type c -o -type f -o -type l \) \
         \( -exec "$BASH" -c '
             for entry do
                 if [[ -b "$entry" || -c "$entry" ]]; then
@@ -56,7 +55,9 @@ audit_unix_device_inventory() {
     if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local devices="${BASH_REMATCH[1]}" files="${BASH_REMATCH[2]}" filelinks="${BASH_REMATCH[3]}"
         local broken="${BASH_REMATCH[4]}" unknown="${BASH_REMATCH[5]}"
-        command_result="/dev 장치 노드 ${devices}개, 일반 파일 ${files}개, 일반 파일 링크 ${filelinks}개, 끊어진 링크 ${broken}개, 확인 필요 ${unknown}개, 검색 완료 ${complete}"
+        local scan="완료"
+        [[ "$complete" == true ]] || scan="미완료"
+        printf -v command_result -- '- 장치 노드: %s개\n- 일반 파일: %s개\n- 일반 파일 링크: %s개\n- 끊어진 링크: %s개\n- 확인 필요: %s개\n- 검색 상태: %s' "$devices" "$files" "$filelinks" "$broken" "$unknown" "$scan"
         if [[ "$complete" == true ]] && (( unknown == 0 )); then
             if (( devices > 0 && files == 0 && filelinks == 0 && broken == 0 )); then
                 diagnosis_result="GOOD"
@@ -89,7 +90,7 @@ GUIDELINE_REMEDIATION="major, minor number를 가지지 않는 device 파일 제
 # 진단 수행
 
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     local submounts=()
     if unix_read_mounts AIX /dev; then
         submounts=(${UNIX_SUBMOUNTS[@]+"${UNIX_SUBMOUNTS[@]}"})
@@ -105,7 +106,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

@@ -63,7 +63,9 @@ diagnose() {
         local total=$((10#${BASH_REMATCH[1]})) enabled=$((10#${BASH_REMATCH[2]}))
         local started=$((10#${BASH_REMATCH[3]})) filtered=$((10#${BASH_REMATCH[6]}))
         if (( filtered <= started && started <= enabled && enabled <= total )); then
-            evidence="SQL Server Audit 구성 ${total}개, 활성화 ${enabled}개, 실행 중 ${started}개, 실행 대상에 연결된 활성 서버 감사 사양 ${BASH_REMATCH[4]}개, 선택한 DB의 활성 감사 사양 ${BASH_REMATCH[5]}개, 실행 중 필터 적용 감사 ${filtered}개"
+            evidence="- SQL Server Audit 구성: ${total}개"$'\n'"- 활성화: ${enabled}개"$'\n'"- 실행 중: ${started}개"
+            evidence+=$'\n'"- 실행 대상에 연결된 활성 서버 감사 사양: ${BASH_REMATCH[4]}개"$'\n'"- 선택한 DB의 활성 감사 사양: ${BASH_REMATCH[5]}개"
+            evidence+=$'\n'"- 실행 중 필터 적용 감사: ${filtered}개"
             summary="감사 사양과 실제 기록을 기관 정책의 이벤트, 보존 기간, 접근 권한과 대조하세요. 다른 데이터베이스는 CIIP_MSSQL_DATABASE 또는 첫 번째 인수로 지정해 조회하세요."
             if (( started == 0 )); then
                 summary="실행 중인 SQL Server Audit이 없습니다. 기관 정책에 따라 다른 감사 수단의 실제 기록 여부와 적용 상태를 확인하세요."
@@ -71,8 +73,8 @@ diagnose() {
         fi
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "read-only SQL Server Audit configuration and runtime state" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

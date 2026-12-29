@@ -22,6 +22,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $SCRIPT_DIR 'lib/mssql_catalog.ps1')
 if ($PrintEvidenceSql) { Get-CiipMssqlEvidenceSql 'D-16'; exit 0 }
 . (Join-Path $SCRIPT_DIR 'lib/item-report.ps1')
+Start-CiipCommandLog
 Initialize-CiipMssqlReport 'master'
 
 # Parameters
@@ -48,7 +49,7 @@ $diagnosis_result = "MANUAL"
 $status = "수동진단"
 $inspection_summary = "실행 중인 SQL Server 데이터베이스 엔진 인스턴스를 하나로 확인할 수 없습니다."
 $command_result = ""
-$commandExecuted = "Get-Service (SQL Server Database Engine)"
+$commandExecuted = ""
 
 $query = @"
 IF IS_SRVROLEMEMBER('sysadmin') = 1
@@ -59,13 +60,16 @@ IF IS_SRVROLEMEMBER('sysadmin') = 1
 
 try {
     $inspection_summary = "대상 인스턴스의 인증 모드와 기본 관리자 로그인 상태를 확인할 수 없습니다."
-    $commandExecuted = "read-only SQL Server authentication mode and built-in login policy"
     $rows = @(Get-CiipMssqlRows $ITEM_ID "master" $query)
     if ($rows.Count -eq 1) {
         $row = $rows[0]
         $state = "$($row.Mode):$($row.Disabled):$($row.Policy)"
         if ($state -match '\A[01]:[01]:[01]\z') {
-            $command_result = "통합 인증 전용=$($row.Mode), 기본 관리자 로그인 비활성=$($row.Disabled), 비밀번호 정책 적용=$($row.Policy)"
+            $command_result = @(
+                "- 인증 모드: $(@('혼합 인증','통합 인증 전용')[[int]$row.Mode])"
+                "- 기본 관리자 로그인: $(@('활성','비활성')[[int]$row.Disabled])"
+                "- 비밀번호 정책: $(@('미적용','적용')[[int]$row.Policy])"
+            ) -join "`n"
             $inspection_summary = "대상 인증 정책과 기본 관리자 로그인에 적용되는 비밀번호 정책의 강도를 확인하세요."
             if ($state -like '1:1:*') {
                 $diagnosis_result = "GOOD"

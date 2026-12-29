@@ -27,27 +27,31 @@ audit_unix_time_sync() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="활성 시각 동기화 방식과 선택된 소스가 기관 기준에 부합하는지 확인하세요."
-    command_executed="$*; ntpq -pn 127.0.0.1; awk로 $config 소스 선언 집계"
-    command_result=""
-
-    if service_state=$(command_ran "$*"; LC_ALL=C "$@" 2>/dev/null) && [[ -n "$service_state" ]]; then
-        command_result="서비스 상태 조회:"$'\n'"$service_state"
+    if ! command -v "$1" >/dev/null 2>&1; then
+        command_result="- $1: 명령 없음"
+    elif service_state=$(command_exec LC_ALL=C "$@" 2>/dev/null) && [[ -n "$service_state" ]]; then
+        command_result="- xntpd 서비스 상태: ${service_state//$'\n'/, }"
     else
-        command_result="서비스 상태 조회 불가"
+        command_result="- xntpd 서비스 상태: 조회 불가"
     fi
     if [[ -f "$config" ]] &&
-       count=$(command_ran "awk (server·pool·peer 선언) $config"; awk '$1 ~ /^(server|pool|peer)$/ && NF >= 2 && $2 !~ /^#/ { n++ }
+       count=$(command_exec awk '$1 ~ /^(server|pool|peer)$/ && NF >= 2 && $2 !~ /^#/ { n++ }
            END { print n+0 }' "$config" 2>/dev/null); then
-        command_result+=$'\n'"$config 직접 소스 선언 ${count}개 (실행 설정 대조 필요)"
+        command_result+=$'\n'"- $config 직접 소스 선언: ${count}개 (실행 설정 대조 필요)"
     else
-        command_result+=$'\n'"$config 조회 불가"
+        command_result+=$'\n'"- $config: 조회 불가"
     fi
-    if sources=$(command_ran "ntpq -pn 127.0.0.1"; LC_ALL=C ntpq -pn 127.0.0.1 2>/dev/null); then
+    if ! command -v ntpq >/dev/null 2>&1; then
+        command_result+=$'\n- ntpq: 명령 없음'
+        if [[ ! -f "$config" ]] && ! command -v "$1" >/dev/null 2>&1; then
+            command_none "시각 동기화 명령 및 설정 파일 없음"
+        fi
+    elif sources=$(command_exec LC_ALL=C ntpq -pn 127.0.0.1 2>/dev/null); then
         count=$(awk '/^\*[^[:space:]]/ && $1 !~ /^\*127[.]127[.]/ && $4 != "l" { n++ }
             END { print n+0 }' <<< "$sources")
-        command_result+=$'\n'"NTP 선택된 피어 ${count}개"
+        command_result+=$'\n'"- NTP 선택된 피어: ${count}개"
     else
-        command_result+=$'\n'"NTP 피어 조회 불가"
+        command_result+=$'\n'"- NTP 피어: 조회 불가"
     fi
 }
 
@@ -71,7 +75,7 @@ GUIDELINE_REMEDIATION="NTP 설정 및 동기화 주기 설정"
 # 진단 수행
 
 diagnose() {
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_unix_time_sync "/etc/ntp.conf" lssrc -s xntpd
 
     save_dual_result \
@@ -81,7 +85,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

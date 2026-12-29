@@ -28,10 +28,9 @@ audit_unix_rpc_evidence() {
     local names='(rpc[.-])?(cmsd|ttdbserverd?|sadmind|rusersd?|walld?|rwalld?|sprayd?|rstatd?|nisd|rexd?|pcnfsd|statd|ypupdated|rquotad?|kcms_server|cachefsd)'
     local service_pattern="^${names}$" result file name
     local legacy=0 unknown=0 registered="조회 불가"
-    command_executed="inetd·xinetd의 구형 RPC 설정과 로컬 rpcinfo -p 목록 조회"
     if [[ -e "$inetd" || -L "$inetd" ]]; then
         if [[ -f "$inetd" ]] &&
-           result=$(command_ran "awk $inetd"; awk -v pattern="$service_pattern" '
+           result=$(command_exec awk -v pattern="$service_pattern" '
                { name=$1; sub(/\/.*/, "", name) }
                name ~ pattern { count++ }
                END { print count+0 }
@@ -47,7 +46,7 @@ audit_unix_rpc_evidence() {
                 name="${file##*/}"
                 [[ "$name" =~ $service_pattern ]] || continue
                 if [[ -f "$file" ]] &&
-                   result=$(command_ran "awk $file"; awk -F= '
+                   result=$(command_exec awk -F= '
                        { sub(/#.*/, "") }
                        tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ {
                            gsub(/[[:space:]]/, "", $2)
@@ -69,8 +68,7 @@ audit_unix_rpc_evidence() {
     fi
 
     if [[ "$platform" == Solaris ]]; then
-        command_executed+=" 및 inetadm SMF 상태 조회"
-        if result=$(command_ran "inetadm"; LC_ALL=C inetadm 2>/dev/null | awk -v pattern="$service_pattern" '
+        if result=$(command_exec LC_ALL=C inetadm 2>/dev/null | awk -v pattern="$service_pattern" '
             $1 == "ENABLED" && $2 == "STATE" && $3 == "FMRI" { header=1; next }
             NF == 0 { next }
             $3 !~ /^svc:\// { invalid=1; next }
@@ -92,7 +90,7 @@ audit_unix_rpc_evidence() {
         fi
     fi
 
-    if result=$(command_ran "rpcinfo -p"; LC_ALL=C ciip_bounded_check 5 rpcinfo -p 2>/dev/null | awk '
+    if result=$(command_exec LC_ALL=C ciip_bounded_check 5 rpcinfo -p 2>/dev/null | awk '
         $1 == "program" && $2 == "vers" && $3 == "proto" && $4 == "port" { header=1; next }
         NF == 0 { next }
         $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ && $3 ~ /^(tcp|udp)6?$/ && $4 ~ /^[0-9]+$/ { seen[$1]=1; next }
@@ -109,7 +107,9 @@ audit_unix_rpc_evidence() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실제 등록된 RPC 서비스의 업무상 필요 여부를 기관 승인 목록과 대조하세요."
-    command_result="구형 RPC 활성 설정 ${legacy}건, 설정 추가 확인 ${unknown}건, 등록된 RPC 프로그램 종류 ${registered}"
+    printf -v command_result -- '- 구형 RPC 활성 설정: %s건\n- 설정 추가 확인: %s건\n- 등록된 RPC 프로그램 종류: %s' "$legacy" "$unknown" "$registered"
+    command -v inetadm >/dev/null 2>&1 || command_result+=$'\n- inetadm: 명령 없음'
+    command -v rpcinfo >/dev/null 2>&1 || command_result+=$'\n- rpcinfo: 명령 없음'
     if (( legacy > 0 )); then
         inspection_summary="구형 RPC 활성 설정이 발견됐습니다. 실제 기동 상태와 업무상 필요 여부를 확인하세요."
     elif (( unknown == 0 )) && [[ "$registered" == 0 ]]; then
@@ -149,7 +149,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

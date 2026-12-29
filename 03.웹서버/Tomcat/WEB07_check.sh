@@ -21,6 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
 
 default_content_exists() (
     local path="$1" relative="$2" component
@@ -39,6 +40,7 @@ default_content_exists() (
     done
     [[ -r "$path" && -x "$path" ]] || return 2
     shopt -s dotglob nullglob
+    tomcat_record_entries "$path"
     entries=("$path"/*)
     if (( ${#entries[@]} )); then
         return 0
@@ -60,7 +62,7 @@ inspect_app_bases() {
     local marker="${CATALINA_HOME:-}/bin/catalina.sh"
     local shipped_root="${CATALINA_HOME:-}/webapps.dist/ROOT/index.jsp"
     local app_bases app_base path deployed_root found=0 incomplete=0
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 기본 콘텐츠: 확인 불가 (CATALINA_HOME 또는 catalina.sh 확인 필요)"
     local summary="Tomcat Host의 배포 경로와 기본 샘플 및 매뉴얼을 확인하세요."
 
     app_bases="$(inspect_tomcat_app_bases "$catalina_base" "${CATALINA_HOME:-}" 2>/dev/null)" ||
@@ -72,7 +74,7 @@ inspect_app_bases() {
                 continue
             fi
             if [[ "$app_base" != /* ]] ||
-                ! app_base="$(cd -- "$app_base" 2>/dev/null && pwd -P)" || [[ "$app_base" == / ]]; then
+                ! app_base="$(web_log_directory "$app_base")" || [[ "$app_base" == / ]]; then
                 incomplete=$((incomplete + 1))
                 continue
             fi
@@ -84,9 +86,8 @@ inspect_app_bases() {
                 fi
             done
             deployed_root="$app_base/ROOT/index.jsp"
-            ! type command_ran >/dev/null 2>&1 || command_ran "test -e $app_base/docs, examples, ROOT; cmp -s $shipped_root $deployed_root"
             if [[ -f "$shipped_root" && -f "$deployed_root" && ! -L "$shipped_root" && ! -L "$deployed_root" ]] &&
-                cmp -s -- "$shipped_root" "$deployed_root"; then
+                command_exec cmp -s -- "$shipped_root" "$deployed_root"; then
                 found=$((found + 1))
             elif [[ ( -e "$deployed_root" || -L "$deployed_root" ) &&
                     ( -L "$deployed_root" || -L "$shipped_root" || ! -f "$shipped_root" || ! -r "$shipped_root" || ! -r "$deployed_root" ) ]]; then
@@ -97,7 +98,8 @@ inspect_app_bases() {
                 incomplete=$((incomplete + 1))
             fi
         done <<< "$app_bases"
-        evidence="기본 콘텐츠 ${found}건, 추가 확인 ${incomplete}건"
+        evidence="- 기본 콘텐츠: ${found}건
+- 추가 확인: ${incomplete}건"
         if (( found )); then
             result="VULNERABLE" status="취약"
             summary="Tomcat 배포 경로에 기본 샘플 또는 매뉴얼이 남아 있습니다."
@@ -107,7 +109,7 @@ inspect_app_bases() {
         fi
     fi
     tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report 'CATALINA_BASE 확인 불가 또는 server.xml 판독 불가')" "$GUIDELINE_PURPOSE" \
+        "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

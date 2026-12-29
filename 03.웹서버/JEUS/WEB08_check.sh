@@ -32,19 +32,22 @@ esac
 result="MANUAL"
 status="수동진단"
 summary="실제 업로드 설정과 다운로드 경로의 제한 여부를 확인하세요."
-evidence=""
+evidence="- 업로드 제한: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(web_servlet_transfer_limits jeus_facts JEUS UNKNOWN "$@" 2>/dev/null)"; then
     read -r _ limited unlimited unresolved <<< "$scan"
-    evidence="업로드 제한 ${limited}건, 미제한 ${unlimited}건, 확인 필요 ${unresolved}건. 다운로드 담당자 입력 ${download}."
+    printf -v evidence -- '- 업로드 제한: %s건\n- 미제한: %s건\n- 확인 필요: %s건\n- 다운로드 담당자 입력: %s' \
+        "$limited" "$unlimited" "$unresolved" "$download"
     if (( unlimited )); then
         summary="서술자에 제한 없는 업로드 설정이 있습니다. 실제 배포·프록시 제한과 다운로드 정책을 확인하세요."
     fi
 fi
 if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
-    evidence+=" 읽을 수 있는 입력 파일 $(web_readable_input_count "$@")개."
+    evidence+=$'\n- xsltproc: 명령 없음\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
+    command_none "xsltproc 명령 없음"
     summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

@@ -20,6 +20,7 @@ $ErrorActionPreference = 'Stop'
 # 결과 저장 및 출력
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "PC-05"
@@ -37,7 +38,7 @@ if (-not (Test-RunallMode)) {
 $commandExecuted = 'Get-Service -ErrorAction Stop'
 $commandOutput = ""
 try {
-    $inventory = @(Get-Service -ErrorAction Stop)
+    $inventory = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop })
     if (!$inventory.Count) { throw '서비스 목록이 비어 있습니다.' }
     $listed = @(
         'Alerter', 'wuauserv', 'ClipSrv', 'Browser', 'CryptSvc', 'Dhcp',
@@ -50,10 +51,10 @@ try {
         if (!$service.Name -or !$service.Status) { throw '서비스 이름 또는 상태를 확인할 수 없습니다.' }
         if ($service.Name -in $listed) {
             if ($service.Status -ne 'Stopped') { $review += $service.Name }
-            "$($service.Name): $($service.Status)"
+            "- $($service.Name): $($service.Status)"
         }
     }
-    $commandOutput = "조회한 서비스 수: $($inventory.Count)`n" + ($details -join "`n")
+    $commandOutput = "- 조회한 서비스 수: $($inventory.Count)`n" + $(if ($details) { $details -join "`n" } else { '- 가이드 목록에 해당하는 서비스: 없음' })
     if ($review.Count) {
         $finalResult = "MANUAL"
         $summary = "가이드 목록에서 중지되지 않은 서비스의 업무상 필요 여부를 확인하세요: $($review -join ', ')"
@@ -67,7 +68,7 @@ try {
     $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
-    $commandOutput = "진단 실패: $_"
+    $commandOutput = '- 서비스 목록 또는 상태: 확인 불가'
 }
 
 # 2. 결과 저장

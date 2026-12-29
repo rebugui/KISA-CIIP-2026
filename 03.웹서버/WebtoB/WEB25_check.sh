@@ -31,10 +31,9 @@ diagnose_web_patch_evidence() {
     local webtob_label="^[[:blank:]]*(\\|[[:blank:]]*)?([Vv]ersion=|${product_pattern}[[:blank:]]+[Vv]ersion:)[[:blank:]]*"
     local jeus_build_pattern='^[[:blank:]]*(\([0-9]+(\.[0-9]+){3}-b[0-9]+\))([[:blank:]]|\.?$)'
 
-    [[ "$home" != /* || "$home" == / || ! -x "${home%/}/bin/$command" ]] ||
-        command_ran "${launcher[*]+${launcher[*]} }${home%/}/bin/$command $option"
+    command_none "설치 경로 미지정 또는 실행 파일 없음"
     if [[ "$home" == /* && "$home" != / && -x "${home%/}/bin/$command" ]] &&
-        output="$(LC_ALL=C ${launcher[@]+"${launcher[@]}"} "${home%/}/bin/$command" "$option" </dev/null 2>/dev/null)"; then
+        output="$(command_exec LC_ALL=C ${launcher[@]+"${launcher[@]}"} "${home%/}/bin/$command" "$option" </dev/null 2>/dev/null)"; then
         while IFS= read -r line; do
             if [[ "$product" == WebtoB && "$line" =~ $webtob_label ]]; then
                 line="${line#"${BASH_REMATCH[0]}"}"
@@ -63,8 +62,14 @@ diagnose_web_patch_evidence() {
         fi
     fi
 
+    evidence="- $product 버전: ${evidence:-확인 불가}"
+    if [[ "$home" != /* || "$home" == / ]]; then
+        evidence+=$'\n- 설치 경로: 미지정 또는 확인 불가'
+    elif [[ ! -x "${home%/}/bin/$command" ]]; then
+        evidence+=$'\n'"- $command: 명령 없음 또는 실행 불가"
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
-        "$(command_report '설치 경로 미지정 또는 실행 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

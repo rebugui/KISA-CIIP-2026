@@ -65,24 +65,24 @@ GUIDELINE_REMEDIATION="기본(관리자)계정의 초기 비밀번호 및 권한
 
 diagnose() {
     local output setting
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 영구 잠금되지 않은 초기 비밀번호 계정: 확인 불가"
     local summary="대상 Oracle 서비스에서 기본 비밀번호 계정과 잠금 상태을 조회할 수 있는지 확인하세요."
 
     if output="$(run_oracle_sql query_default_credential_inventory)"; then
         setting="$(awk '/^CIIP:D01:/{print}' <<< "$output")"
         case "$setting" in
             CIIP:D01:SAFE:END)
-                result="GOOD" status="양호" evidence="잠금이 유지되지 않는 초기 비밀번호 계정 없음"
+                result="GOOD" status="양호" evidence="- 영구 잠금되지 않은 초기 비밀번호 계정: 없음"
                 summary="Oracle 카탈로그에서 초기 비밀번호를 사용하면서 영구 잠금되지 않은 계정이 확인되지 않았습니다."
                 ;;
             CIIP:D01:DEFAULT:END)
-                result="VULNERABLE" status="취약" evidence="잠금이 유지되지 않는 초기 비밀번호 계정 확인"
+                result="VULNERABLE" status="취약" evidence="- 영구 잠금되지 않은 초기 비밀번호 계정: 있음"
                 summary="초기 비밀번호를 유지하면서 영구 잠금되지 않은 계정이 있습니다."
                 ;;
         esac
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only Oracle default credentials and account lock state" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

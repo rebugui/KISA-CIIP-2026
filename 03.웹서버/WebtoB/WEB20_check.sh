@@ -33,16 +33,18 @@ fi
 result="MANUAL"
 status="수동진단"
 summary="운영 TLS 리스너와 인증서 설정, 루프백 연결 증적을 확인하세요."
-evidence=""
+evidence="- TLS 설정: 확인 불가"
+command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(webtob_tls_inspect "$@" 2>/dev/null)"; then
     read -r result enabled disabled verified unknown <<< "$scan"
-    evidence="TLS 설정 ${enabled}개, TLS 미설정 ${disabled}개, 인증서 검증 연결 ${verified}개, 확인 필요 ${unknown}개"
+    printf -v evidence -- '- TLS 설정: %s개\n- TLS 미설정: %s개\n- 인증서 검증 연결: %s개\n- 확인 필요: %s개' \
+        "$enabled" "$disabled" "$verified" "$unknown"
     case "$result" in
         GOOD) status="양호"; summary="설정된 TLS 서비스의 인증서와 연결을 확인했습니다." ;;
         VULNERABLE) status="취약"; summary="제공된 운영 설정에 활성화된 TLS 리스너가 없습니다." ;;
     esac
 fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-    "$(command_report '입력 파일 없음 또는 읽기 불가')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+    "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
 verify_result_saved "$ITEM_ID"

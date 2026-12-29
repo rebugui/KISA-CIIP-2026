@@ -26,9 +26,9 @@ audit_system_account_shells() {
     status="수동진단"
     inspection_summary="/etc/passwd의 시스템 계정 셸을 확인할 수 없습니다."
     local counts
-    command_executed="/etc/passwd의 가이드 지정 시스템 계정 셸 분류"
+    command_result="- 시스템 계정 셸: 확인 불가 (/etc/passwd 조회 또는 집계 실패)"
 
-    if counts="$(command_ran "awk -F: (시스템 계정 셸 분류) /etc/passwd"; awk -F: '
+    if counts="$(command_exec awk -F: '
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid++; next }
         { records++ }
         $1 ~ /^(daemon|bin|sys|adm|listen|nobody|nobody4|noaccess|diag|operator|games|gopher)$/ {
@@ -41,7 +41,7 @@ audit_system_account_shells() {
        [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local records="${BASH_REMATCH[1]}" checked="${BASH_REMATCH[2]}"
         local interactive="${BASH_REMATCH[3]}" invalid="${BASH_REMATCH[4]}"
-        command_result="가이드 지정 시스템 계정 ${checked}개, 로그인 차단 셸 미설정 ${interactive}개, 형식 오류 ${invalid}건"
+        printf -v command_result -- '- 점검 대상: 시스템 계정 %s개\n- 로그인 차단 셸 미설정: %s개\n- 형식 오류: %s건' "$checked" "$interactive" "$invalid"
         if (( interactive > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -52,6 +52,7 @@ audit_system_account_shells() {
             inspection_summary="가이드 지정 로컬 시스템 계정에 로그인 차단 셸이 적용되어 있습니다."
         fi
     fi
+    command_result+=$'\n- 확인 범위: 로컬 /etc/passwd의 가이드 지정 시스템 계정'
 
 }
 
@@ -73,7 +74,7 @@ GUIDELINE_REMEDIATION="로그인이 필요하지 않은 계정에 대해 /bin/fa
 
 
 diagnose() {
-    local status="" inspection_summary="" command_result="" command_executed=""
+    local status="" inspection_summary="" command_result=""
     audit_system_account_shells
     save_dual_result \
         "${ITEM_ID}" \
@@ -82,7 +83,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

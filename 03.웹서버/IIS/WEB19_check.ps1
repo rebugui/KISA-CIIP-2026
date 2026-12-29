@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 # lib 로드
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -29,15 +30,19 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 function Get-IisSsiMappingState($Handlers, $Modules, $SsiModules) {
     if ($null -eq $Handlers -or $null -eq $Modules) { throw '처리기 또는 모듈 구성을 확인할 수 없습니다.' }
     $enabled = @{}
-    $moduleList = $Modules.GetCollection()
-    $handlerList = $Handlers.GetCollection()
+    try { $moduleList = $Modules.GetCollection() }
+    catch { Add-CiipCommandResult -Display '$Modules.GetCollection()' -Errors $_; throw }
+    Add-CiipCommandResult -Display '$Modules.GetCollection()' -Value (Format-CiipValue $moduleList)
+    try { $handlerList = $Handlers.GetCollection() }
+    catch { Add-CiipCommandResult -Display '$Handlers.GetCollection()' -Errors $_; throw }
+    Add-CiipCommandResult -Display '$Handlers.GetCollection()' -Value (Format-CiipValue $handlerList)
     if ($null -eq $moduleList -or $null -eq $handlerList) { throw '구성 컬렉션 조회 실패' }
     foreach ($module in $moduleList) {
-        $key = [string]$module.GetAttributeValue('name')
+        $key = [string](Invoke-CiipCommand { $module.GetAttributeValue('name') })
         if (-not $key) { throw '모듈 이름 조회 실패' }
-        $enabled[$key] = [string]$module.GetAttributeValue('preCondition')
+        $enabled[$key] = [string](Invoke-CiipCommand { $module.GetAttributeValue('preCondition') })
     }
-    $access = [string]$Handlers.GetAttributeValue('accessPolicy')
+    $access = [string](Invoke-CiipCommand { $Handlers.GetAttributeValue('accessPolicy') })
     $masks = @{None=0; Read=1; Write=2; Script=512; Execute=4; Source=16}
     # requireAccess is an enumeration. accessPolicy uses distinct bit flags.
     $requires = @{'0'=0; '1'=1; '2'=2; '3'=512; '4'=4; None=0; Read=1; Write=2; Script=512; Execute=4}
@@ -53,18 +58,24 @@ function Get-IisSsiMappingState($Handlers, $Modules, $SsiModules) {
     $uncertain = $false
     $prior = New-Object System.Collections.ArrayList
     foreach ($handler in $handlerList) {
-        $path = [string]$handler.GetAttributeValue('path')
-        $verb = [string]$handler.GetAttributeValue('verb')
-        $names = @(([string]$handler.GetAttributeValue('modules') -split ',') | ForEach-Object { $_.Trim() })
+        $path = [string](Invoke-CiipCommand { $handler.GetAttributeValue('path') })
+        $verb = [string](Invoke-CiipCommand { $handler.GetAttributeValue('verb') })
+        $names = @(([string](Invoke-CiipCommand { $handler.GetAttributeValue('modules') }) -split ',') | ForEach-Object { $_.Trim() })
         if (-not $path -or -not $verb) { throw '처리기 경로 또는 동작 조회 실패' }
-        $processor = [string]$handler.GetAttributeValue('scriptProcessor')
+        try { $processor = [string]$handler.GetAttributeValue('scriptProcessor') }
+        catch { Add-CiipCommandResult -Display '$handler.GetAttributeValue(''scriptProcessor'')' -Errors $_; throw }
+        $parts = $processor -split '\|', 2
+        $program = if ($parts[0]) { $parts[0] } else { '없음' }
+        $arguments = if ($parts.Count -gt 1 -and $parts[1]) { '있음 (생략)' } else { '없음' }
+        Add-CiipCommandResult -Display '$handler.GetAttributeValue(''scriptProcessor'')' `
+            -Value @('(표시 속성: 실행 파일 경로 및 인자 유무. 인자 내용 생략)', "처리 프로그램: $program", "인자: $arguments")
         $isapiSsi = $processor -match '(?i)(^|[\\/])(ssinc|iis_ssi)\.dll(?:$|\|)' -and 'IsapiModule' -in $names
         $ssi = @($names | Where-Object { $SsiModules.ContainsKey($_) })
         $standardPath = $path -match '(?i)\.(stm|shtm|shtml)$'
         if ($ssi.Count -or $isapiSsi -or $standardPath) {
-            $required = [string]$handler.GetAttributeValue('requireAccess')
+            $required = [string](Invoke-CiipCommand { $handler.GetAttributeValue('requireAccess') })
             $needed = if ($requires.ContainsKey($required)) { $requires[$required] } else { -1 }
-            $condition = [string]$handler.GetAttributeValue('preCondition')
+            $condition = [string](Invoke-CiipCommand { $handler.GetAttributeValue('preCondition') })
             $available = $ssi.Count -eq 1 -and $names.Count -eq 1 -and $enabled.ContainsKey($ssi[0]) -and
                 -not $enabled[$ssi[0]] -and -not $SsiModules[$ssi[0]]
             # A conventional static-file handler cannot process SSI directives.
@@ -90,6 +101,21 @@ function Get-IisSsiMappingState($Handlers, $Modules, $SsiModules) {
     return 'GOOD'
 }
 
+function Read-IisSsiState($manager, $siteName, $url, $ssiModules) {
+    $display = "`$manager.GetWebConfiguration($(ConvertTo-CiipArgument $siteName), $(ConvertTo-CiipArgument $url))"
+    try { $config = $manager.GetWebConfiguration($siteName,$url) }
+    catch { Add-CiipCommandResult -Display $display -Value $null -Errors $_; throw }
+    Add-CiipCommandResult -Display $display -Value (Format-CiipValue $config)
+    try { $handlers = $config.GetSection('system.webServer/handlers') }
+    catch { Add-CiipCommandResult -Display '$config.GetSection(''system.webServer/handlers'')' -Errors $_; throw }
+    Add-CiipCommandResult -Display '$config.GetSection(''system.webServer/handlers'')' -Value (Format-CiipValue $handlers)
+    try { $modules = $config.GetSection('system.webServer/modules') }
+    catch { Add-CiipCommandResult -Display '$config.GetSection(''system.webServer/modules'')' -Errors $_; throw }
+    Add-CiipCommandResult -Display '$config.GetSection(''system.webServer/modules'')' -Value (Format-CiipValue $modules)
+    $state = Get-IisSsiMappingState $handlers $modules $ssiModules
+    return [pscustomobject]@{Configuration=$config; State=$state}
+}
+
 $checked = 0
 $active = 0
 $unknown = 0
@@ -97,23 +123,32 @@ $manager = $null
 try {
     $commandExecuted = '실행 없음: IIS 구성 조회 전 중단'
     $dll = Join-Path ([Environment]::SystemDirectory) 'inetsrv\Microsoft.Web.Administration.dll'
-    Add-Type -Path $dll -ErrorAction Stop
-    $manager = New-Object Microsoft.Web.Administration.ServerManager
-    $commandExecuted = '(New-Object Microsoft.Web.Administration.ServerManager).GetApplicationHostConfiguration() system.webServer/globalModules, GetLocationPaths()'
-    $hostConfig = $manager.GetApplicationHostConfiguration()
-    $global = $hostConfig.GetSection('system.webServer/globalModules').GetCollection()
+    Invoke-CiipCommand { Add-Type -Path $dll -ErrorAction Stop } -Display "Add-Type -Path $(ConvertTo-CiipArgument $dll) -ErrorAction Stop"
+    try { $manager = New-Object Microsoft.Web.Administration.ServerManager }
+    catch { Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Errors $_; throw }
+    Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
+    try { $hostConfig = $manager.GetApplicationHostConfiguration() }
+    catch { Add-CiipCommandResult -Display '$manager.GetApplicationHostConfiguration()' -Errors $_; throw }
+    Add-CiipCommandResult -Display '$manager.GetApplicationHostConfiguration()' -Value (Format-CiipValue $hostConfig)
+    try { $global = $hostConfig.GetSection('system.webServer/globalModules').GetCollection() }
+    catch { Add-CiipCommandResult -Display '$hostConfig.GetSection(''system.webServer/globalModules'').GetCollection()' -Errors $_; throw }
+    Add-CiipCommandResult -Display '$hostConfig.GetSection(''system.webServer/globalModules'').GetCollection()' -Value (Format-CiipValue $global)
     if ($null -eq $global) { throw '네이티브 모듈 등록 조회 실패' }
     $ssiModules = @{ServerSideIncludeModule='등록 확인 필요'}
     foreach ($entry in $global) {
-        $name = [string]$entry.GetAttributeValue('name')
-        $image = [string]$entry.GetAttributeValue('image')
+        $name = [string](Invoke-CiipCommand { $entry.GetAttributeValue('name') })
+        $image = [string](Invoke-CiipCommand { $entry.GetAttributeValue('image') })
         if (-not $name -or -not $image) { throw '네이티브 모듈 정보 조회 실패' }
         if ($image -match '(?i)(^|[\\/])iis_ssi\.dll$') {
-            $ssiModules[$name] = [string]$entry.GetAttributeValue('preCondition')
+            $ssiModules[$name] = [string](Invoke-CiipCommand { $entry.GetAttributeValue('preCondition') })
         } elseif ($name -eq 'ServerSideIncludeModule') { $ssiModules[$name] = '등록 DLL 확인 필요' }
     }
-    $hostLocations = $hostConfig.GetLocationPaths()
-    foreach ($site in $manager.Sites) {
+    try { $hostLocations = $hostConfig.GetLocationPaths() }
+    catch { Add-CiipCommandResult -Display '$hostConfig.GetLocationPaths()' -Errors $_; throw }
+    Add-CiipCommandResult -Display '$hostConfig.GetLocationPaths()' -Value $hostLocations
+    $sites = $manager.Sites
+    Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings -Nested @{Bindings='Protocol','BindingInformation'}
+    foreach ($site in $sites) {
         $locations = @{}
         $prefix = $site.Name + '/'
         foreach ($loc in $hostLocations) {
@@ -123,8 +158,12 @@ try {
         }
         $paths = @{}
         $pending = New-Object System.Collections.Stack
-        foreach ($app in $site.Applications) {
-            foreach ($virtual in $app.VirtualDirectories) {
+        $apps = $site.Applications
+        Add-CiipCommandResult -Display '$site.Applications' -Value $apps -Fields Path
+        foreach ($app in $apps) {
+            $directories = $app.VirtualDirectories
+            Add-CiipCommandResult -Display '$app.VirtualDirectories' -Value $directories -Fields Path,PhysicalPath
+            foreach ($virtual in $directories) {
                 $url = ($app.Path.TrimEnd('/') + $virtual.Path).TrimEnd('/') + '/'
                 $paths[$url] = [Environment]::ExpandEnvironmentVariables($virtual.PhysicalPath)
             }
@@ -137,28 +176,34 @@ try {
             $url = $entry.Url.TrimEnd('/')
             if (-not $url) { $url='/' }
             try {
-                if ($paths.ContainsKey($entry.Url)) { $commandExecuted += "; GetWebConfiguration('$($site.Name)', '$url' 및 하위) system.webServer/handlers, system.webServer/modules" }
-                $config = $manager.GetWebConfiguration($site.Name,$url)
-                $state = Get-IisSsiMappingState ($config.GetSection('system.webServer/handlers')) ($config.GetSection('system.webServer/modules')) $ssiModules
+                $mapping = Read-IisSsiState $manager $site.Name $url $ssiModules
+                $config = $mapping.Configuration
+                $state = $mapping.State
                 $checked++
                 $inspected[$url] = $true
                 if ($state -eq 'VULNERABLE') { $active++ } elseif ($state -ne 'GOOD') { $unknown++ }
                 if ($entry.Physical -notmatch '^[a-zA-Z]:[\\/]') { throw '로컬 실제 경로 확인 필요' }
-                if ($paths.ContainsKey($entry.Url)) { $commandExecuted += "; Get-Item, Test-Path web.config, Get-ChildItem -Directory -LiteralPath '$($entry.Physical)' (하위 디렉터리 포함)" }
-                $physical = Get-Item -LiteralPath $entry.Physical -Force -ErrorAction Stop
+                $physical = Invoke-CiipCommand { Get-Item -LiteralPath $entry.Physical -Force -ErrorAction Stop } `
+                    -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $entry.Physical) -Force -ErrorAction Stop"
                 if ($physical -isnot [IO.DirectoryInfo]) { throw '디렉터리 확인 필요' }
                 for ($part=$physical; $null -ne $part; $part=$part.Parent) {
                     if (([int]$part.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) { throw '재분석 지점 확인 필요' }
                 }
-                if (Test-Path -LiteralPath (Join-Path $physical.FullName 'web.config') -PathType Leaf -ErrorAction Stop) {
-                    foreach ($loc in $config.GetLocationPaths()) {
+                $webConfig = Join-Path $physical.FullName 'web.config'
+                if (Invoke-CiipCommand { Test-Path -LiteralPath $webConfig -PathType Leaf -ErrorAction Stop } `
+                    -Display "Test-Path -LiteralPath $(ConvertTo-CiipArgument $webConfig) -PathType Leaf -ErrorAction Stop") {
+                    try { $configPaths = $config.GetLocationPaths() }
+                    catch { Add-CiipCommandResult -Display '$config.GetLocationPaths()' -Errors $_; throw }
+                    Add-CiipCommandResult -Display '$config.GetLocationPaths()' -Value $configPaths
+                    foreach ($loc in $configPaths) {
                         if ($loc -and $loc -ne '.') {
                             if ($loc -match '(^/|(^|/)\.\.(/|$)|[?*\\])') { $unknown++ }
                             else { $locations[$entry.Url + $loc.Trim('/')] = $true }
                         }
                     }
                 }
-                foreach ($child in (Get-ChildItem -LiteralPath $physical.FullName -Directory -Force -ErrorAction Stop)) {
+                foreach ($child in (Invoke-CiipCommand { Get-ChildItem -LiteralPath $physical.FullName -Directory -Force -ErrorAction Stop } `
+                    -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $physical.FullName) -Directory -Force -ErrorAction Stop")) {
                     $childUrl = $entry.Url + $child.Name + '/'
                     if (-not $paths.ContainsKey($childUrl)) { $pending.Push(@{Url=$childUrl; Physical=$child.FullName}) }
                 }
@@ -168,9 +213,7 @@ try {
             $url = $loc.TrimEnd('/')
             if (-not $url -or $inspected.ContainsKey($url)) { continue }
             try {
-                $commandExecuted += "; GetWebConfiguration('$($site.Name)', '$url') system.webServer/handlers, system.webServer/modules"
-                $config = $manager.GetWebConfiguration($site.Name,$url)
-                $state = Get-IisSsiMappingState ($config.GetSection('system.webServer/handlers')) ($config.GetSection('system.webServer/modules')) $ssiModules
+                $state = (Read-IisSsiState $manager $site.Name $url $ssiModules).State
                 $checked++
                 if ($state -eq 'VULNERABLE') { $active++ } elseif ($state -ne 'GOOD') { $unknown++ }
             } catch { $unknown++ }
@@ -185,7 +228,7 @@ if ($active) {
 } else {
     $finalResult='MANUAL'; $status='수동진단'; $summary='사이트·응용 프로그램의 처리기 매핑 순서, 유효 모듈 및 조회하지 못한 설정을 확인하세요.'
 }
-$commandOutput="IIS 구성 경로 $checked 개, 활성 SSI 매핑 경로 $active 개, 추가 확인 $unknown 건."
+$commandOutput="- IIS 구성 경로: ${checked}개`n- 활성 SSI 매핑 경로: ${active}개`n- 추가 확인: ${unknown}건"
 
 # 2. lib를 통한 결과 저장
 $purpose = '웹 서비스 내 SSI 사용을 제한하여 불법적인 데이터 접근을 차단하여 웹 서버의 보안을 강화하기 위함'

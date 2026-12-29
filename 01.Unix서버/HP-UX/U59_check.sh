@@ -29,20 +29,22 @@ audit_unix_snmp_versions() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 중인 SNMP 에이전트의 허용 버전과 SNMPv3 접근 정책을 확인하세요."
-    command_executed="Net-SNMP 및 플랫폼 기본 에이전트의 접근 지시자 집계"
+    command_none "기본 경로에 읽을 수 있는 SNMP 접근 설정 파일 없음"
     command_result=""
 
     if [[ "$platform" == Solaris ]]; then
         net_configs+=("$etc/sma/snmp/snmpd.conf" "$etc/net-snmp/snmp/snmpd.conf")
     fi
-    command_ran "파일 존재 확인: ${net_configs[*]}"
     for file in "${net_configs[@]}"; do
         [[ -e "$file" || -L "$file" ]] || continue
         if [[ -f "$file" ]] && counts=$(query_snmp_access_counts "$file") && [[ "$counts" =~ $count_pattern ]]; then
             IFS=: read -r legacy v3 broad includes <<< "$counts"
-            command_result+="Net-SNMP community 기반 지시자 ${legacy}건, SNMPv3 접근 지시자 ${v3}건, 원본 전체 허용 후보 ${broad}건, 포함 지시자 ${includes}건"$'\n'
+            command_result+="- Net-SNMP community 기반 지시자: ${legacy}건"$'\n'
+            command_result+="- SNMPv3 접근 지시자: ${v3}건"$'\n'
+            command_result+="- 원본 전체 허용 후보: ${broad}건"$'\n'
+            command_result+="- 포함 지시자: ${includes}건"$'\n'
         else
-            command_result+="Net-SNMP 설정 조회 불가"$'\n'
+            command_result+="- Net-SNMP 설정: 조회 불가"$'\n'
         fi
     done
 
@@ -50,7 +52,7 @@ audit_unix_snmp_versions() {
         AIX)
             for file in "$etc/snmpdv3.conf" "$etc/snmpd.conf"; do
                 [[ -e "$file" || -L "$file" ]] || continue
-                if [[ -f "$file" ]] && counts=$(command_ran "awk $file"; LC_ALL=C awk '
+                if [[ -f "$file" ]] && counts=$(command_exec LC_ALL=C awk '
                     {
                         directive=tolower($1)
                         model=tolower($3)
@@ -62,29 +64,32 @@ audit_unix_snmp_versions() {
                     END { print community+0, legacy+0, usm+0, users+0 }
                 ' "$file" 2>/dev/null); then
                     read -r legacy groups v3 users <<< "$counts"
-                    command_result+="AIX community 선언 ${legacy}건, v1·v2c 그룹 ${groups}건, USM 그룹 ${v3}건, USM 사용자 선언 ${users}건"$'\n'
+                    command_result+="- AIX community 선언: ${legacy}건"$'\n'
+                    command_result+="- v1·v2c 그룹: ${groups}건"$'\n'
+                    command_result+="- USM 그룹: ${v3}건"$'\n'
+                    command_result+="- USM 사용자 선언: ${users}건"$'\n'
                 else
-                    command_result+="AIX 네이티브 SNMP 설정 조회 불가"$'\n'
+                    command_result+="- AIX 네이티브 SNMP 설정: 조회 불가"$'\n'
                 fi
             done
             ;;
         HP-UX)
             file="$etc/SnmpAgent.d/snmpd.conf"
             if [[ -e "$file" || -L "$file" ]]; then
-                if [[ -f "$file" ]] && counts=$(command_ran "awk $file"; LC_ALL=C awk '
+                if [[ -f "$file" ]] && counts=$(command_exec LC_ALL=C awk '
                     tolower($0) ~ /^[[:space:]]*(get|set)-community-name[[:space:]]*:/ { count++ }
                     END { print count+0 }
                 ' "$file" 2>/dev/null); then
-                    command_result+="HP-UX community 지시자 ${counts}건"$'\n'
+                    command_result+="- HP-UX community 지시자: ${counts}건"$'\n'
                 else
-                    command_result+="HP-UX 네이티브 SNMP 설정 조회 불가"$'\n'
+                    command_result+="- HP-UX 네이티브 SNMP 설정: 조회 불가"$'\n'
                 fi
             fi
             ;;
     esac
 
     command_result="${command_result%$'\n'}"
-    command_result="${command_result:-기본 경로에서 SNMP 접근 설정을 조회하지 못했습니다.}"
+    command_result="${command_result:-- SNMP 접근 설정: 기본 경로에 파일 없음}"
 }
 
 
@@ -119,7 +124,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

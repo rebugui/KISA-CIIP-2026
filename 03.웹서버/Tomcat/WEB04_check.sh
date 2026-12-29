@@ -38,6 +38,7 @@ diagnose() {
     local scope="partial" base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
     local diagnosis_result="MANUAL" status="수동진단" summary
     local checked=0 enabled=0 incomplete=0 output=""
+    local evidence="- 테스트 파일 목록: 확인 불가"
 
     if [[ "${1:-}" == "--listing-response" ]]; then
         shift
@@ -47,11 +48,12 @@ diagnose() {
             diagnosis_result="VULNERABLE"
             status="취약"
             summary="실제 디렉터리 응답에서 테스트 파일 목록이 노출됩니다."
+            evidence="- 테스트 파일 목록: 노출"
         else
             summary="제출한 응답에서 테스트 파일 목록을 확인하지 못했습니다."
         fi
-        save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" "$summary" "" \
-            "$(command_report '저장 응답 파일 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" "$summary" "$evidence" \
+            "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
             "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
         verify_result_saved "$ITEM_ID"
         return
@@ -85,7 +87,15 @@ diagnose() {
             ;;
     esac
 
-    tomcat_save_xml_result "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}"         "${summary}" "범위=${scope}; 확인=${checked}; 활성=${enabled}; 추가 확인=${incomplete}"         "$(command_report '점검할 XML 파일 없음 또는 판독 불가')" "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}"         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
+    local coverage="일부 또는 미확인"
+    if [[ "$scope" == complete ]]; then coverage="전체"; fi
+    evidence="- 확인한 배포 서술자: ${checked}개
+- 디렉터리 리스팅 활성: ${enabled}건
+- 추가 확인: ${incomplete}건
+- 확인 범위: $coverage"
+    tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" \
+        "$summary" "$evidence" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "${ITEM_ID}"
     show_diagnosis_complete "${ITEM_ID}" "${diagnosis_result}"
 }

@@ -63,24 +63,24 @@ ORACLE_SYSDBA="${ORACLE_SYSDBA:-sys as sysdba}"
 
 diagnose() {
     local output setting
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- RESOURCE_LIMIT: 확인 불가"
     local summary="대상 Oracle 서비스에서 RESOURCE_LIMIT의 유효 설정을 조회할 수 있는지 확인하세요."
 
     if output="$(run_oracle_sql query_resource_limit_inventory)"; then
         setting="$(awk '/^CIIP:D22:/{print}' <<< "$output")"
         case "$setting" in
             CIIP:D22:TRUE:END)
-                result="GOOD" status="양호" evidence="RESOURCE_LIMIT=TRUE"
+                result="GOOD" status="양호" evidence="- RESOURCE_LIMIT: 활성"
                 summary="조회된 모든 인스턴스에서 RESOURCE_LIMIT이 활성화되어 있습니다."
                 ;;
             CIIP:D22:FALSE:END)
-                result="VULNERABLE" status="취약" evidence="RESOURCE_LIMIT=FALSE"
+                result="VULNERABLE" status="취약" evidence="- RESOURCE_LIMIT: 비활성"
                 summary="RESOURCE_LIMIT이 꺼진 인스턴스가 있습니다."
                 ;;
         esac
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only Oracle effective resource limit" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

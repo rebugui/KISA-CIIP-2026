@@ -49,11 +49,14 @@ diagnose() {
         elif [[ ! "$candidate" -ef "$file" ]]; then others=1
         fi
     done
-    [[ -z "$file" ]] || command_ran "stat -L -c '%a' $file"
+    if [[ -z "$file" ]]; then evidence="- 계정 파일: tomcat-users.xml을 찾지 못함"
+    else evidence="- 계정 파일: $file
+- tomcat-users.xml 권한: 확인 불가 (권한 조회 실패)"; fi
     if [[ -n "$file" ]] &&
-        mode="$(stat -L -c '%a' "$file" 2>/dev/null || stat -L -f '%OLp' "$file" 2>/dev/null)" &&
+        mode="$(command_exec stat -L -c '%a' "$file" 2>/dev/null || command_exec stat -L -f '%OLp' "$file" 2>/dev/null)" &&
         [[ "$mode" =~ ^[0-7]{1,4}$ ]]; then
-        evidence="tomcat-users.xml 모드 ${mode}"
+        evidence="- 계정 파일: $file
+- tomcat-users.xml 권한: $mode"
         if (( (8#$mode & 07177) != 0 )); then
             result="VULNERABLE"
             status="취약"
@@ -65,11 +68,12 @@ diagnose() {
         fi
     fi
     if [[ "$result" == GOOD ]] && (( others )); then
+        evidence+=$'\n- 확인 범위: 여러 인스턴스 중 첫 번째 파일'
         result="MANUAL" status="수동진단"
         summary="tomcat-users.xml이 여러 인스턴스에 있습니다. CATALINA_BASE를 지정해 인스턴스별로 점검하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "$(command_report 'tomcat-users.xml 없음')" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

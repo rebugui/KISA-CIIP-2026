@@ -49,7 +49,8 @@ diagnose() {
     if state="$(query_mssql_catalog "$(mssql_item_sql)")" &&
        [[ "$state" =~ ^CIIP:D16:([01]):([01]):([01]):END$ ]]; then
         mode="${BASH_REMATCH[1]}" disabled="${BASH_REMATCH[2]}" policy="${BASH_REMATCH[3]}"
-        evidence="통합 인증 전용=${mode}, 기본 관리자 로그인 비활성=${disabled}, 비밀번호 정책 적용=${policy}"
+        local -a authentication=("혼합 인증" "통합 인증 전용") login_state=("활성" "비활성") policy_state=("미적용" "적용")
+        evidence="- 인증 모드: ${authentication[mode]}"$'\n'"- 기본 관리자 로그인: ${login_state[disabled]}"$'\n'"- 비밀번호 정책: ${policy_state[policy]}"
         summary="대상 인증 정책과 기본 관리자 로그인에 적용되는 비밀번호 정책의 강도를 확인하세요."
         if [[ "$mode:$disabled" == "1:1" ]]; then
             result="GOOD" status="양호"
@@ -60,8 +61,8 @@ diagnose() {
         fi
     fi
 
-    catalog_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "read-only SQL Server authentication mode and built-in login policy" \
+    mssql_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
+        "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

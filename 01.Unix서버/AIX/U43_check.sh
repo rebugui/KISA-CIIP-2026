@@ -30,9 +30,8 @@ audit_unix_nis_evidence() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="NIS 실행 상태 또는 구성 범위를 모두 확인할 수 없습니다."
-    command_executed="NIS 데몬, 이름 서비스 설정 및 플랫폼별 서비스 관리 상태 조회"
 
-    if result=$(command_ran "ps -e -o comm"; LC_ALL=C ps -e -o comm 2>/dev/null | awk -v names="$nis" '
+    if result=$(command_exec LC_ALL=C ps -e -o comm 2>/dev/null | awk -v names="$nis" '
         NR > 1 && NF {
             seen++
             name=$1
@@ -50,7 +49,7 @@ audit_unix_nis_evidence() {
 
     file="$etc/nsswitch.conf"
     if [[ -e "$file" || -L "$file" ]]; then
-        if [[ -f "$file" ]] && result=$(command_ran "awk $file"; awk '
+        if [[ -f "$file" ]] && result=$(command_exec awk '
             { sub(/#.*/, ""); gsub(/\[[^]]*\]/, "") }
             /^[[:space:]]*[^[:space:]:]+[[:space:]]*:/ {
                 sub(/^[^:]*:/, "")
@@ -65,7 +64,7 @@ audit_unix_nis_evidence() {
     fi
     file="$etc/yp.conf"
     if [[ -e "$file" || -L "$file" ]]; then
-        if [[ -f "$file" ]] && result=$(command_ran "awk { sub(/#.*/, \"\") } NF { count++ } END { print count+0 } $file"; awk '{ sub(/#.*/, "") } NF { count++ } END { print count+0 }' "$file" 2>/dev/null); then
+        if [[ -f "$file" ]] && result=$(command_exec awk '{ sub(/#.*/, "") } NF { count++ } END { print count+0 }' "$file" 2>/dev/null); then
             leftover=$((leftover + result))
         else
             unknown=$((unknown + 1))
@@ -74,7 +73,7 @@ audit_unix_nis_evidence() {
 
     case "$platform" in
         AIX)
-            if result=$(command_ran "lssrc -g yp"; LC_ALL=C lssrc -g yp 2>/dev/null | awk -v names="$nis" '
+            if result=$(command_exec LC_ALL=C lssrc -g yp 2>/dev/null | awk -v names="$nis" '
                 $1 ~ ("^(" names ")$") && $2 == "yp" {
                     if ($NF == "active") active++
                     else if ($NF != "inoperative") unknown++
@@ -111,7 +110,7 @@ audit_unix_nis_evidence() {
             [[ "$found" == true ]] || unknown=$((unknown + 1))
             ;;
         Solaris)
-            if result=$(command_ran "svcs -a -H -o state,fmri"; LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
+            if result=$(command_exec LC_ALL=C svcs -a -H -o state,fmri 2>/dev/null | awk '
                 $2 ~ /^svc:\// { seen++ }
                 $2 ~ /^svc:\/network\/nis\/(client|server)(:|$)/ {
                     if ($1 == "online" || $1 == "degraded") active++
@@ -129,7 +128,8 @@ audit_unix_nis_evidence() {
 
     # HP-UX·Solaris는 기동 변수·SMF 비활성이 확인되면 남은 이름 서비스 설정을 참고로만 남긴다.
     [[ "$platform" != AIX ]] || configured=$((configured + leftover))
-    command_result="NIS 데몬 ${running}개, 서비스 활성 상태 ${native_running}건, NIS+ 데몬 ${nisplus}개, NIS 구성 또는 상태 확인 필요 ${configured}건, 조회 불가 ${unknown}건, 남은 이름 서비스 설정 ${leftover}건"
+    printf -v command_result -- '- NIS 데몬: %s개\n- 서비스 활성 상태: %s건\n- NIS+ 데몬: %s개\n- NIS 구성 또는 상태 확인 필요: %s건\n- 조회 불가: %s건\n- 남은 이름 서비스 설정: %s건' \
+        "$running" "$native_running" "$nisplus" "$configured" "$unknown" "$leftover"
     if (( running + native_running > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -163,7 +163,7 @@ GUIDELINE_REMEDIATION="NIS 관련 서비스 비활성화 설정"
 
 diagnose() {
 
-    local status inspection_summary command_result command_executed
+    local status inspection_summary command_result
     audit_unix_nis_evidence AIX /etc
 
     save_dual_result \
@@ -173,7 +173,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

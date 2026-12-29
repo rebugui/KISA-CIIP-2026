@@ -37,17 +37,18 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="로컬 계정의 업무상 필요 여부를 기관 승인 목록과 대조하세요."
 
+    command_none "last 명령과 읽을 수 있는 로컬 계정 파일 없음"
     if [[ -n "$policy" && -f "$policy" && -r "$policy" ]]; then
         policy_input="$policy"
     fi
-    if command -v last >/dev/null 2>&1 && history=$(command_ran "last -n 1000"; LC_ALL=C last -n 1000 2>/dev/null); then
+    if command -v last >/dev/null 2>&1 && history=$(command_exec LC_ALL=C last -n 1000 2>/dev/null); then
         history_available=true
     else
         history=""
     fi
 
     if [[ -f "$account_file" && -r "$account_file" ]] &&
-        counts=$(command_ran "awk /dev/fd/3"; LC_ALL=C awk -F: '
+        counts=$(command_exec LC_ALL=C awk -F: '
             FILENAME == ARGV[1] {
                 sub(/\r$/, "")
                 if ($0 == "") next
@@ -80,14 +81,14 @@ diagnose() {
             }
         ' /dev/fd/3 /dev/fd/4 /dev/fd/5 3< "$policy_input" 4<<< "$history" 5< "$account_file"); then
         read -r total candidates matched excess valid_policy <<< "$counts"
-        evidence="로컬 계정 ${total}개, 일반 로그인 후보 ${candidates}개"
+        evidence="- 로컬 계정: ${total}개"$'\n'"- 일반 로그인 후보: ${candidates}개"
         if [[ "$history_available" == true ]]; then
-            evidence+=", 최근 1000개 이내 last 기록에서 일치 ${matched}개"
+            evidence+=$'\n'"- 최근 1000개 이내 last 기록에서 일치: ${matched}개"
         else
-            evidence+=", last 조회 불가"
+            evidence+=$'\n'"- last: 조회 불가"
         fi
         if (( valid_policy )); then
-            evidence+=", 승인 목록에 없는 계정 ${excess}개"
+            evidence+=$'\n'"- 승인 목록에 없는 계정: ${excess}개"
             if (( excess )); then
                 result="VULNERABLE"
                 status="취약"
@@ -101,6 +102,7 @@ diagnose() {
             summary="승인 목록을 읽을 수 있는지 확인하고 계정명을 중복 없이 한 줄에 하나씩 지정하세요."
         fi
     else
+        evidence="- 로컬 계정: 조회 불가 또는 형식 오류"
         summary="로컬 계정 파일을 읽을 수 있는지와 계정 행 형식을 확인하세요."
     fi
 
@@ -114,8 +116,9 @@ diagnose() {
         status="수동진단"
         summary="외부 계정 저장소를 사용하거나 확인할 수 없어 전체 계정을 확인했다고 볼 수 없습니다. 외부 계정을 추가로 점검하세요."
     fi
+    evidence+=$'\n'"- 확인 범위: $account_file (승인 목록: ${policy:-미지정})"
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "/etc/passwd, last -n 1000, 기관 승인 목록" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"
 }

@@ -22,6 +22,7 @@ $ErrorActionPreference = 'Stop'
 # ============================================================================
 $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $PSScriptRoot "lib/item-report.ps1")
+Start-CiipCommandLog
 
 
 
@@ -45,17 +46,19 @@ $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "IIS 관리에 사용되는 Windows·도메인 계정과 IIS Manager 사용자에 실제 적용되는 비밀번호 정책을 확인하세요."
 $commandExecuted = '실행 없음: net.exe를 찾지 못함'
-$commandOutput = "Windows 로컬 계정 정책을 조회할 수 없습니다."
+$commandOutput = "- net.exe: 명령 없음"
 $net = Get-Command net.exe -CommandType Application -ErrorAction SilentlyContinue
 if ($net) {
     try {
-        $commandExecuted = "& '$($net.Source)' accounts"
-        $policy = & $net.Source accounts 2>$null
+        $commandExecuted = ''
+        $policy = Invoke-CiipCommand { & $net.Source accounts 2>$null } -Native `
+            -Display "& $(ConvertTo-CiipArgument $net.Source) accounts"
+        $commandOutput = "- Windows 로컬 계정 정책: 확인 불가 (종료코드 $LASTEXITCODE)"
         if ($LASTEXITCODE -eq 0 -and $policy) {
-            $commandOutput = ($policy -join "`n")
+            $commandOutput = "- Windows 로컬 계정 정책: 조회 완료 (관리 계정 적용 여부 확인 필요)"
         }
     } catch {
-        $commandOutput = "Windows 로컬 계정 정책을 조회할 수 없습니다."
+        $commandOutput = "- Windows 로컬 계정 정책: 확인 불가 (조회 오류)"
     }
 }
 

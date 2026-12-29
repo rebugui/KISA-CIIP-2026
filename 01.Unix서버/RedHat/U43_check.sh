@@ -41,24 +41,23 @@ diagnose() {
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="NIS 사용 여부를 모두 확인할 수 없습니다."
-    local command_result="" command_executed="NIS 데몬과 systemd 상태, NSS 및 yp.conf 조회"
+    local command_result=""
     local active=0 enabled=0 nisplus=0 nss="" yp_config=0 process_file process_name svc
 
     local state_rc=0 state_unknown=0
     for svc in ypbind.service ypserv.service yppasswdd.service ypxfrd.service; do
         state_rc=0
-        command_ran "systemctl is-active $svc"
-        systemctl is-active --quiet "$svc" 2>/dev/null || state_rc=$?
+        command_exec systemctl is-active --quiet "$svc" 2>/dev/null || state_rc=$?
         case "$state_rc" in
             0) active=1 ;;
             3|4|127) ;;
-            *) if [[ ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then state_unknown=1; fi ;;
+            *) if [[ -r /proc/1/comm ]]; then command_read /proc/1/comm; fi
+               if [[ ! -r /proc/1/comm || "$(</proc/1/comm)" == systemd ]]; then state_unknown=1; fi ;;
         esac
-        command_ran "systemctl is-enabled $svc"
-        if systemctl is-enabled --quiet "$svc" 2>/dev/null; then enabled=1; fi
+        if command_exec systemctl is-enabled --quiet "$svc" 2>/dev/null; then enabled=1; fi
     done
     if [[ -r /proc/self/comm ]]; then
-        command_ran "/proc/[0-9]*/comm 읽기"
+        command_processes
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null; then
                 case "$process_name" in
@@ -68,19 +67,26 @@ diagnose() {
             fi
         done
     fi
-    nss="$(command_ran "awk /etc/nsswitch.conf"; awk '
+    nss="$(command_exec awk '
         { sub(/#.*/, ""); if ($1 == "netgroup:") next; sub(/^[^:]*:/, "") }
         { for (i=1; i<=NF; i++) if ($i == "nis") sources++ }
         END { print sources+0 }
     ' /etc/nsswitch.conf 2>/dev/null)" || nss=""
+    local yp_label="기본 경로에서 파일을 찾지 못함"
     if [[ -e /etc/yp.conf || -L /etc/yp.conf ]]; then
         if [[ -f /etc/yp.conf ]]; then
-            yp_config="$(command_ran "awk { sub(/#.*/, \"\") } NF { n++ } END { print n+0 } /etc/yp.conf"; awk '{ sub(/#.*/, "") } NF { n++ } END { print n+0 }' /etc/yp.conf 2>/dev/null)" || yp_config=""
+            yp_config="$(command_exec awk '{ sub(/#.*/, "") } NF { n++ } END { print n+0 }' /etc/yp.conf 2>/dev/null)" || yp_config=""
         else
             yp_config=""
         fi
+        yp_label="${yp_config:-확인 불가 (설정 조회 실패)}"
     fi
-    command_result="NIS 데몬 실행 근거 ${active}, 기동 등록 근거 ${enabled}, NIS+ 실행 근거 ${nisplus}, NSS nis 항목 ${nss:-조회 불가}, yp.conf 설정 ${yp_config:-조회 불가}"
+    local daemon="확인되지 않음" startup="확인되지 않음" plus="확인되지 않음"
+    if (( active )); then daemon="발견"; fi
+    if (( enabled )); then startup="발견"; fi
+    if (( nisplus )); then plus="발견"; fi
+    command_result="- NIS 데몬 실행 근거: $daemon"$'\n'"- 기동 등록 근거: $startup"$'\n'"- NIS+ 실행 근거: $plus"
+    command_result+=$'\n'"- NSS nis 항목 수: ${nss:-확인 불가 (조회 실패)}"$'\n'"- /etc/yp.conf 설정 행 수: $yp_label"
     if (( active > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -100,7 +106,7 @@ diagnose() {
         "${diagnosis_result}" \
         "${inspection_summary}" \
         "${command_result}" \
-        "${command_executed}" \
+        "" \
         "${GUIDELINE_PURPOSE}" \
         "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" \

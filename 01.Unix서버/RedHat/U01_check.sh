@@ -39,7 +39,6 @@ diagnose() {
     diagnosis_result="GOOD"
     local inspection_summary="root 계정 원격 접속 제한 설정이 적절합니다."
     local command_result=""
-    local command_executed="systemctl 및 /proc에서 SSH 서비스·소켓 확인; 식별된 sshd 실행 -f/-o 범위의 sshd -T (10초 제한); Telnet 서비스·프로세스 및 현재 네임스페이스 TCP 22·23 수신 상태 확인"
 
     local newline=$'\n'
 
@@ -49,29 +48,27 @@ diagnose() {
     local ssh_active=false
     local telnet_active=false
     if command -v systemctl >/dev/null; then
-        command_ran "systemctl is-active sshd.service ssh.service sshd.socket ssh.socket"
-        if systemctl is-active --quiet sshd.service ssh.service sshd.socket ssh.socket 2>/dev/null; then
+        if command_exec systemctl is-active --quiet sshd.service ssh.service sshd.socket ssh.socket 2>/dev/null; then
             ssh_active=true
         fi
-        command_ran "systemctl is-active telnetd.service"
-        if systemctl is-active --quiet telnetd.service 2>/dev/null; then
+        if command_exec systemctl is-active --quiet telnetd.service 2>/dev/null; then
             telnet_active=true
         fi
     fi
 
     # Process identity and TCP listeners are independent observations.
     local process_file process_name process_state process_seen=false process_unknown=false dispatcher=false
-    local proc_scope="현재 PID 네임스페이스" socket_note="" uncertain=false
+    local proc_scope="현재 PID·네트워크 네임스페이스" socket_note="" uncertain=false
     if [[ $EUID != 0 ]] && { [[ ! -r /proc/mounts ]] ||
-        { command_ran "awk (hidepid) /proc/mounts"; awk '$2=="/proc" && $4 ~ /(^|,)hidepid=([12]|4|noaccess|invisible|ptraceable)(,|$)/ {hidden=1} END {exit !hidden}' /proc/mounts; }; }; then
+        command_exec awk '$2=="/proc" && $4 ~ /(^|,)hidepid=([12]|4|noaccess|invisible|ptraceable)(,|$)/ {hidden=1} END {exit !hidden}' /proc/mounts; }; then
         process_unknown=true
     fi
     if command -v systemctl >/dev/null &&
-        { command_ran "systemctl is-active telnet.socket telnetd.socket"; systemctl is-active --quiet telnet.socket telnetd.socket 2>/dev/null; }; then
+        command_exec systemctl is-active --quiet telnet.socket telnetd.socket 2>/dev/null; then
         dispatcher=true
     fi
     local -a ssh_processes=()
-    command_ran "/proc/[0-9]*/comm 읽기"
+    command_processes
     for process_file in /proc/[0-9]*/comm; do
         if ! { IFS= read -r process_name < "$process_file"; } 2>/dev/null; then
             [[ ! -d "${process_file%/comm}" ]] || process_unknown=true
@@ -83,7 +80,7 @@ diagnose() {
             *) continue ;;
         esac
         # A zombie retains its comm but cannot serve requests.
-        if ! process_state="$(command_ran "awk \$1==\"State:\" {print \$2} ${process_file%/comm}/status"; awk '$1=="State:" {print $2}' "${process_file%/comm}/status" 2>/dev/null)" ||
+        if ! process_state="$(command_exec awk '$1=="State:" {print $2}' "${process_file%/comm}/status" 2>/dev/null)" ||
             [[ -z "$process_state" ]]; then
             [[ ! -d "${process_file%/comm}" ]] || process_unknown=true
             continue
@@ -101,7 +98,7 @@ diagnose() {
     if [[ -e /proc/net/tcp6 || -d /proc/sys/net/ipv6 ]]; then
         socket_tables+=(/proc/net/tcp6)
     fi
-    if ports="$(command_ran "awk ${socket_tables[*]}"; LC_ALL=C awk '
+    if ports="$(command_exec LC_ALL=C awk '
         FNR==1 {if ($2!="local_address" || $4!="st") exit 1; tables++; next}
         $4=="0A" {
             split($2, a, ":")
@@ -114,9 +111,9 @@ diagnose() {
             if (telnet) print 23
         }
     ' "${socket_tables[@]}" 2>/dev/null)"; then
-        socket_note="[TCP] 현재 네트워크 네임스페이스: TCP 22·23 수신 없음"
+        socket_note="- TCP 22·23: 수신 없음"
         if [[ -n "$ports" ]]; then
-            socket_note="[TCP] 현재 네트워크 네임스페이스 수신:"
+            socket_note="- TCP 수신 포트:"
             while IFS= read -r listener; do
                 socket_note+=" ${listener}"
                 if [[ "$listener" == 22 && "$ssh_active" == false ||
@@ -126,14 +123,17 @@ diagnose() {
             done <<< "$ports"
         fi
     else
-        socket_note="[TCP] IPv4/IPv6 수신 목록 조회 불가"
+        socket_note="- TCP 22·23: 확인 불가 (IPv4/IPv6 수신 목록 조회 실패)"
         uncertain=true
     fi
     if [[ "$dispatcher" == true || "$process_unknown" == true ]]; then
         uncertain=true
         proc_scope+=": 위임 서비스 또는 프로세스 가시성 추가 확인"
     fi
-    local inventory="[${proc_scope}] SSH 식별=${ssh_active}, Telnet 식별=${telnet_active}${newline}${socket_note}"
+    local ssh_note="식별되지 않음" telnet_note="식별되지 않음"
+    [[ "$ssh_active" != true ]] || ssh_note="식별됨"
+    [[ "$telnet_active" != true ]] || telnet_note="식별됨"
+    local inventory="- SSH: ${ssh_note}${newline}- Telnet: ${telnet_note}${newline}${socket_note}${newline}- 확인 범위: ${proc_scope}"
 
     # ==========================================================================
     # 2. 서비스 미사용 시 양호 판정
@@ -147,7 +147,7 @@ diagnose() {
         fi
         save_dual_result \
             "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-            "${inspection_summary}" "${command_result}" "${command_executed}" \
+            "${inspection_summary}" "${command_result}" "" \
             "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
             "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
         verify_result_saved "${ITEM_ID}"
@@ -175,9 +175,7 @@ diagnose() {
 
     # --- Telnet 진단 ---
     if [ "$telnet_active" = true ]; then
-        command_ran "grep -Eq ^[[:space:]]*pts/ /etc/securetty"
-        command_ran "grep -E pts/ /etc/securetty"
-        if grep -Eq '^[[:space:]]*pts/' /etc/securetty 2>/dev/null; then
+        if command_exec grep -Eq '^[[:space:]]*pts/' /etc/securetty 2>/dev/null; then
             telnet_secure=false
             details="${details}[Telnet] /etc/securetty에 pts 설정 존재 (취약). "
         else
@@ -199,11 +197,11 @@ diagnose() {
         inspection_summary="접속 조건에 적용되는 root 계정 원격 접속 제한을 확인하세요."
     fi
 
-    command_result="${details}${newline}${inventory}"
+    command_result="${details//\[Telnet\] /- Telnet 정책: }${newline}${inventory}"
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
-        "${inspection_summary}" "${command_result}" "${command_executed}" \
+        "${inspection_summary}" "${command_result}" "" \
         "${GUIDELINE_PURPOSE}" "${GUIDELINE_THREAT}" \
         "${GUIDELINE_CRITERIA_GOOD}" "${GUIDELINE_CRITERIA_BAD}" "${GUIDELINE_REMEDIATION}"
 

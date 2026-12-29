@@ -32,7 +32,7 @@ source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 
 diagnose_dbms_account_sharing() {
     local catalog="$1" usage="$2" anchor="${3-SYS}" counts total reviewed shared
-    local result="MANUAL" status="수동진단" evidence=""
+    local result="MANUAL" status="수동진단" evidence="- 계정과 사용 유형: 대조 불가"
     local summary="동일한 DB의 전체 계정 조회 및 실제 사용 구분 증적을 지정하세요."
 
     if [[ -f "$catalog" && -r "$catalog" && -f "$usage" && -r "$usage" ]]; then
@@ -83,7 +83,7 @@ diagnose_dbms_account_sharing() {
             }
         ' /dev/fd/3 /dev/fd/4 3< "$catalog" 4< "$usage")"; then
             read -r total reviewed shared <<< "$counts"
-            evidence="전체 계정 ${total}개, 사용 확인 ${reviewed}개, 공유 계정 ${shared}개"
+            printf -v evidence -- '- 전체 계정: %s개\n- 사용 확인: %s개\n- 공유 계정: %s개' "$total" "$reviewed" "$shared"
             if (( shared )); then
                 result="VULNERABLE"
                 status="취약"
@@ -101,7 +101,7 @@ diagnose_dbms_account_sharing() {
     fi
 
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
-        "catalog and account usage evidence" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
+        "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     return 0
 }
