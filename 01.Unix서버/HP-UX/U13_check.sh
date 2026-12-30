@@ -217,6 +217,12 @@ diagnose() {
         inspection_summary="/etc/default/security를 읽을 수 없어 비밀번호 암호화 설정을 확인하지 못함"
     fi
 
+    # 가이드: PHI와 shadow password를 사용하지 않으면 취약. Trusted Mode(/tcb)도 /etc/shadow를 쓰지 않는다.
+    local no_shadow=false
+    if [[ ! -e /etc/shadow && ! -L /etc/shadow ]] && ! unix_path_blocked /etc/shadow; then
+        no_shadow=true
+    fi
+
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
     # Run-all 모드 확인
     # 정책을 바꿔도 재설정하지 않은 계정의 해시는 남으므로 저장 값을 확인한다.
@@ -224,7 +230,7 @@ diagnose() {
         local hash_file hash_result="" weak_names="" odd_names="" hash_unknown="" trusted_unknown=""
         for hash_file in /etc/shadow /etc/passwd; do
             if [[ ! -e "$hash_file" ]]; then
-                [[ "$hash_file" == /etc/passwd ]] && hash_unknown="$hash_file"
+                [[ "$hash_file" == /etc/shadow && "$no_shadow" == true ]] || hash_unknown="$hash_file"
                 continue
             fi
             if [[ ! -r "$hash_file" ]] || ! hash_result=$(command_exec awk -F: '
@@ -271,6 +277,17 @@ diagnose() {
             command_result+="${newline}- 확인하지 못한 저장 해시:$trusted_unknown"
         else
             command_result+="${newline}- 취약한 알고리즘 사용 계정: 발견되지 않음"
+        fi
+    fi
+    if [[ "$no_shadow" == true ]]; then
+        command_result+="${newline}- /etc/shadow: 파일 없음"
+        [[ ! -d /tcb/files/auth ]] || command_result+=" (Trusted Mode: /tcb/files/auth 있음)"
+        if [[ "$diagnosis_result" == VULNERABLE ]]; then
+            inspection_summary+=". /etc/shadow도 사용하지 않습니다."
+        else
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="/etc/shadow를 사용하지 않습니다. 가이드는 shadow password를 사용하지 않는 경우를 취약으로 봅니다."
         fi
     fi
 
