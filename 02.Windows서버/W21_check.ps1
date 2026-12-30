@@ -118,6 +118,8 @@ try {
         Add-CiipCommandResult -Display '$manager.Sites' -Value $sites -Fields Name,Bindings `
             -Nested @{ Bindings = 'Protocol','BindingInformation' }
         if ($null -eq $sites) { throw '사이트 목록 조회 실패' }
+        # FTP 서비스가 실행 중이면 중지된 사이트도 설정대로 판정한다.
+        $ftpSites = 0
         foreach ($site in $sites) {
             try {
                 if (!$site.Name -or $null -eq $site.Bindings) { throw '바인딩 조회 미완료' }
@@ -133,6 +135,7 @@ try {
                     } else { $uncertain = $true }
                 }
                 if (!$ftpBinding) { continue }
+                $ftpSites++
                 try {
                     $ftp = $site.GetChildElement('ftpServer')
                 } catch {
@@ -148,8 +151,7 @@ try {
                 }
                 Add-CiipCommandResult -Display '$ftp[''state'']' -Value $state
                 $details += "- $($site.Name) FTP 상태: $state"
-                if ($state -in 'Stopped','3') { continue }
-                if ($state -notin 'Started','1') { $uncertain = $true; continue }
+                if ($state -notin 'Started','1','Stopped','3') { $uncertain = $true }
                 try {
                     $ssl = $ftp.GetChildElement('security').GetChildElement('ssl')
                 } catch {
@@ -175,6 +177,10 @@ try {
             }
         }
     }
+    if ($inspect -and !$ftpSites) {
+        $details += '- IIS FTP 사이트: 확인된 사이트 없음 (서비스 실행 중)'
+        $uncertain = $true
+    }
     if ($exposed) { $finalResult = 'VULNERABLE' }
     elseif (!$uncertain) { $finalResult = 'GOOD' }
 } catch { $details += '- Windows FTP 서비스 또는 설정: 확인 불가' }
@@ -188,8 +194,8 @@ if ($finalResult -eq 'GOOD') {
 }
 $commandOutput = $details -join "`n"
 switch ($finalResult) {
-    'GOOD' { $status = '양호'; $summary = 'Windows 기본 FTP를 사용하지 않거나 실행 중인 모든 IIS FTP 사이트에서 양쪽 채널에 TLS를 요구합니다.' }
-    'VULNERABLE' { $status = '취약'; $summary = '실행 중인 IIS FTP 사이트에서 평문 제어 또는 데이터 채널을 허용합니다.' }
+    'GOOD' { $status = '양호'; $summary = 'Windows 기본 FTP를 사용하지 않거나 모든 IIS FTP 사이트에서 양쪽 채널에 TLS를 요구합니다.' }
+    'VULNERABLE' { $status = '취약'; $summary = 'IIS FTP 사이트에서 평문 제어 또는 데이터 채널을 허용합니다.' }
     default { $status = '수동진단'; $summary = '서비스 상태, 사이트별 바인딩 및 제어·데이터 채널의 실효 TLS 정책을 확인하세요.' }
 }
 

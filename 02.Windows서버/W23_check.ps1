@@ -82,10 +82,10 @@ try {
                     $ftp = Invoke-CiipCommand { $site.GetChildElement('ftpServer') } -Fields ElementTagName
                     $state = Invoke-CiipCommand { $ftp['state'] }
                     $ftpFacts += "- $($site.Name) FTP 상태: $(if ($null -eq $state) { '확인 불가' } else { $state })"
-                    if ([string]$state -in 'Stopped','3') { continue }
-                    if ([string]$state -notin 'Started','1') { throw 'FTP 상태 확인 불가' }
+                    # FTP 서비스가 실행 중이면 중지된 사이트도 설정대로 판정한다. 수신 포트는 시작된 사이트만 확인한다.
+                    if ([string]$state -notin 'Started','1','Stopped','3') { $other += "$($site.Name) FTP 상태 확인 불가" }
                     foreach ($binding in $site.Bindings) {
-                        if ($binding.Protocol -ne 'ftp') { continue }
+                        if ($binding.Protocol -ne 'ftp' -or [string]$state -in 'Stopped','3') { continue }
                         if ($binding.BindingInformation -match '^.+:([0-9]{1,5}):[^:]*$' -and
                             [int]$Matches[1] -ge 1 -and [int]$Matches[1] -le 65535) {
                             $ftpPorts += [int]$Matches[1]
@@ -170,7 +170,7 @@ try {
     } elseif ($anonymousAllowed) {
         $finalResult = 'VULNERABLE'
         $status = '취약'
-        $summary = '실행 중인 IIS FTP 사이트에서 익명 인증을 허용합니다.'
+        $summary = 'IIS FTP 사이트에서 익명 인증을 허용합니다.'
     } elseif (!$other.Count -and (!$shares.Count -or ($restricted -is [int] -and $restricted -eq 1))) {
         $finalResult = 'GOOD'
         $status = '양호'
@@ -183,7 +183,7 @@ try {
     if ($anonymousAllowed) {
         $finalResult = 'VULNERABLE'
         $status = '취약'
-        $summary = '실행 중인 IIS FTP 사이트에서 익명 인증을 허용합니다.'
+        $summary = 'IIS FTP 사이트에서 익명 인증을 허용합니다.'
     }
 }
 
