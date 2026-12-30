@@ -74,7 +74,11 @@ try {
             continue
         }
 
-        if ($null -eq $effectiveValue) {
+        if ($null -eq $effectiveValue -and $regName -eq 'fAllowUnsolicited' -and !$effectiveSource) {
+            # 원격 지원 제공은 정책을 구성하지 않으면 사용할 수 없다.
+            $disabledSettings += $regName
+            $commandOutputLines += "- ${regName}: 미설정 (구성하지 않으면 꺼짐, $sourcePath)"
+        } elseif ($null -eq $effectiveValue) {
             $missingSettings += $regName
             $commandOutputLines += "- ${regName}: 미설정 ($sourcePath)"
         } else {
@@ -93,7 +97,11 @@ try {
 
     if ($enabledSettings.Count -gt 0) {
         $finalResult = "VULNERABLE"
-        $summary = "원격 지원 기능 허용 설정 감지: $($enabledSettings -join ', ') = 1"
+        $names = @{ fAllowToGetHelp = '원격 지원 요청'; fAllowUnsolicited = '원격 지원 제공' }
+        $summary = "원격 지원 기능 허용 설정 감지: $(@($enabledSettings | ForEach-Object { "$($names[$_])($_)" }) -join ', ') = 1"
+        if ('fAllowToGetHelp' -in $enabledSettings) {
+            $summary += ". 원격 지원 제공을 사용 안 함으로 설정해도 원격 지원 요청은 꺼지지 않으므로 '요청된 원격 지원 구성' 정책도 사용 안 함으로 설정하세요."
+        }
         $status = "취약"
     } elseif ($failedSettings.Count -gt 0) {
         $finalResult = "MANUAL"
@@ -109,7 +117,7 @@ try {
         $status = "수동진단"
     } else {
         $finalResult = "GOOD"
-        $summary = "원격 지원 요청 및 원격 지원 제안 모두 금지됨 (fAllowToGetHelp=0, fAllowUnsolicited=0)"
+        $summary = "원격 지원 요청과 원격 지원 제공이 모두 꺼져 있음"
         $status = "양호"
     }
 

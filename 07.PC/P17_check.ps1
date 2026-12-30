@@ -35,28 +35,63 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Check autorun settings for removable media
+# 정책은 컴퓨터 설정이 사용자 설정보다 우선한다. 제어판 설정(DisableAutoplay)은 점검을 실행한 계정의 값이다.
 $commandExecuted = '실행 없음: 자동 실행 정책 조회 전 중단'
 $finalResult = 'MANUAL'
 $status = '수동진단'
-$allDrivesDisabled = $false
-try {
-    $policy = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -ErrorAction Stop } -Fields NoDriveTypeAutoRun
-    $mask = $policy.NoDriveTypeAutoRun
-    $allDrivesDisabled = ($mask -is [int] -or $mask -is [uint32]) -and $mask -eq 255
-    $maskText = if ($null -ne $mask) { $mask }
-        elseif ($null -ne $policy -and !$policy.PSObject.Properties['NoDriveTypeAutoRun']) { '미설정' }
-        else { '확인 불가' }
-    $commandOutput = "- NoDriveTypeAutoRun: $maskText"
-} catch [System.Management.Automation.ItemNotFoundException] {
-    $commandOutput = '- NoDriveTypeAutoRun: 미설정'
-} catch {
-    $commandOutput = '- NoDriveTypeAutoRun: 확인 불가 (조회 실패)'
+$values = @{}
+$facts = @()
+$failed = $false
+foreach ($entry in @(
+    @{Label='컴퓨터 정책 NoDriveTypeAutoRun'; Name='NoDriveTypeAutoRun'; Path='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'}
+    @{Label='사용자 정책 NoDriveTypeAutoRun'; Name='NoDriveTypeAutoRun'; Path='HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'}
+    @{Label='제어판 자동 실행 DisableAutoplay'; Name='DisableAutoplay'; Path='HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers'}
+)) {
+    $value = $null
+    $text = '미설정'
+    try {
+        $key = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $entry.Path -ErrorAction Stop } `
+            -Display "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $entry.Path) -ErrorAction Stop" -Fields $entry.Name
+        if ($null -ne $key -and $key.PSObject.Properties[$entry.Name]) {
+            $value = $key.($entry.Name)
+            $text = "$value"
+            if ($value -isnot [int] -and $value -isnot [uint32]) {
+                $text = "$value (DWORD 형식 확인 불가)"
+                $value = $null
+                $failed = $true
+            }
+        }
+    } catch [System.Management.Automation.ItemNotFoundException] {
+    } catch {
+        $text = '확인 불가 (조회 실패)'
+        $failed = $true
+    }
+    $values[$entry.Label] = $value
+    if ($entry.Path -like 'HKLM:*') { $machineFailed = $failed }
+    $facts += "- $($entry.Label): $text ($($entry.Path))"
 }
+$mask = $values['컴퓨터 정책 NoDriveTypeAutoRun']
+# 우선하는 컴퓨터 정책을 읽지 못했으면 사용자 정책으로 대신하지 않는다.
+if ($null -eq $mask -and !$machineFailed) { $mask = $values['사용자 정책 NoDriveTypeAutoRun'] }
+$autoplay = $values['제어판 자동 실행 DisableAutoplay']
+# 4(0x04)는 이동식 드라이브, 32(0x20)는 CD-ROM의 자동 실행을 끈다.
+$mediaOff = if ($null -ne $mask) { $mask -band 0x24 } else { 0 }
+$commandOutput = $facts -join "`n"
 
-$summary = if ($allDrivesDisabled) {
-    '모든 드라이브의 자동 실행 금지 정책을 확인했습니다. 기관 관리 절차 문서와 이행 기록을 별도로 대조하세요.'
+if ($mask -eq 255) {
+    $summary = '모든 드라이브의 자동 실행 금지 정책을 확인했습니다. 기관 관리 절차 문서와 이행 기록을 별도로 대조하세요.'
+} elseif ($autoplay -eq 1) {
+    $summary = '점검을 실행한 계정의 제어판에서 자동 실행이 꺼져 있습니다. PC를 사용하는 다른 계정의 설정과 기관 관리 절차 이행 여부를 확인하세요.'
+} elseif ($failed) {
+    $summary = '자동 실행 설정을 일부 확인하지 못했습니다. 이동식 미디어의 유효 자동 실행 설정과 기관 관리 절차 이행 여부를 확인하세요.'
+} elseif ($mediaOff) {
+    $summary = '일부 드라이브에만 자동 실행 금지 정책이 있습니다. 이동식 미디어의 유효 자동 실행 설정과 기관 관리 절차 이행 여부를 확인하세요.'
+} elseif ($null -eq $autoplay -or $autoplay -eq 0) {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = 'CD와 이동식 미디어의 자동 실행을 끄는 정책과 제어판 설정이 없습니다. 제어판 설정은 점검을 실행한 계정에서만 확인했으므로, PC를 사용하는 계정이 다르면 그 계정에서도 확인하세요.'
 } else {
-    '이동식 미디어의 유효 자동 실행 설정과 기관 관리 절차 이행 여부를 확인하세요.'
+    $summary = '제어판 자동 실행 설정값이 예상 범위를 벗어났습니다. 이동식 미디어의 유효 자동 실행 설정과 기관 관리 절차 이행 여부를 확인하세요.'
 }
 $review = $env:CIIP_PC_MEDIA_PROCEDURE_REVIEW
 if ($review -in 'ABSENT','IMPLEMENTED') {
