@@ -37,35 +37,69 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 $commandExecuted = "Get-Volume"
 $commandOutput = ""
+$finalResult = "MANUAL"
+$status = "수동진단"
 try {
-    $formats = @()
+    $volumes = @(Invoke-CiipCommand { Get-Volume -ErrorAction Stop } -Fields DriveLetter,Path,DriveType,FileSystem)
+    $weakFormats = @('FAT', 'FAT12', 'FAT16', 'FAT32', 'exFAT')
+    # EFI 시스템 파티션은 UEFI 부팅에 FAT32가 필요하므로 파티션 형식으로 확인해 제외한다.
+    $efiPaths = @()
+    $dataPaths = @()
+    if (@($volumes | Where-Object { [string]$_.DriveType -eq 'Fixed' -and [string]$_.FileSystem -in $weakFormats }).Count) {
+        try {
+            $partitions = @(Invoke-CiipCommand { Get-Partition -ErrorAction Stop } -Fields DiskNumber,PartitionNumber,GptType,MbrType,AccessPaths)
+            foreach ($partition in $partitions) {
+                $gpt = ([string]$partition.GptType).Trim('{', '}')
+                $paths = @($partition.AccessPaths | Where-Object { $_ } | ForEach-Object { ([string]$_).TrimEnd('\') })
+                # 239(0xEF)는 MBR 디스크의 EFI 시스템 파티션이다.
+                if ($gpt -eq 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b' -or $partition.MbrType -eq 239) { $efiPaths += $paths }
+                elseif ($gpt -or $partition.MbrType) { $dataPaths += $paths }
+            }
+        } catch { $dataPaths = @() }
+    }
+    $checked = 0
+    $weak = @()
+    $unknown = @()
     $volumeDetails = @()
-    foreach ($vol in (Invoke-CiipCommand { Get-Volume -ErrorAction Stop } -Fields DriveLetter,Path,DriveType,FileSystem)) {
+    foreach ($vol in $volumes) {
         $kind = [string]$vol.DriveType
         if ($kind -in @('CD-ROM', 'Network', 'RAM Disk')) { continue }
         $format = [string]$vol.FileSystem
-        $volumeDetails += "- 볼륨 $($volumeDetails.Count + 1) 파일 시스템: $(if ($format) { $format } else { '확인 불가' }) ($kind $($vol.DriveLetter) $($vol.Path))"
-        if ($kind -notin @('Fixed', 'Removable')) { $format = 'Unknown' }
-        $formats += $format
+        $label = "볼륨 $($volumeDetails.Count + 1)"
+        $place = if ($vol.DriveLetter) { "$($vol.DriveLetter):" } else { $label }
+        $note = ''
+        $keys = @(([string]$vol.Path).TrimEnd('\'); if ($vol.DriveLetter) { "$($vol.DriveLetter):" }) | Where-Object { $_ }
+        if ($kind -eq 'Removable') { $note = ', 판정 제외: 이동식 디스크' }
+        elseif (@($keys | Where-Object { $_ -in $efiPaths }).Count) { $note = ', 판정 제외: EFI 시스템 파티션' }
+        else {
+            $checked++
+            if ($kind -ne 'Fixed') { $unknown += $place }
+            elseif ($format -in $weakFormats) {
+                # 드라이브 문자가 없는 볼륨은 EFI가 아닌 파티션으로 확인될 때만 취약으로 본다.
+                if (!$vol.DriveLetter -and !@($keys | Where-Object { $_ -in $dataPaths }).Count) {
+                    $unknown += $place
+                    $note = ', EFI 시스템 파티션 여부 확인 불가'
+                } else { $weak += "$place $format" }
+            } elseif ($format -ne 'NTFS') { $unknown += $place }
+        }
+        $volumeDetails += "- $label 파일 시스템: $(if ($format) { $format } else { '확인 불가' }) ($kind $($vol.DriveLetter) $($vol.Path)$note)"
     }
-    $commandOutput = (@("- 대상 볼륨 수: $($formats.Count)") + $volumeDetails) -join "`n"
-    if ($formats.Count -gt 0 -and @($formats -ne 'NTFS').Count -eq 0) {
-        $finalResult = "GOOD"
-        $summary = "대상 디스크 볼륨 $($formats.Count)개 모두 NTFS"
-        $status = "양호"
-    } elseif ($formats.Count -gt 0 -and @($formats -ne 'FAT32').Count -eq 0) {
+    $commandOutput = (@("- 대상 볼륨 수: $checked") + $volumeDetails) -join "`n"
+    if ($weak.Count) {
         $finalResult = "VULNERABLE"
-        $summary = "대상 디스크 볼륨 $($formats.Count)개 모두 FAT32"
+        $summary = "NTFS가 아닌 디스크 볼륨이 있습니다: $($weak -join ', ')"
         $status = "취약"
+    } elseif ($unknown.Count) {
+        $summary = "디스크 관리에서 다음 볼륨의 종류와 파일 시스템을 확인하세요: $($unknown -join ', ')"
+    } elseif ($checked) {
+        $finalResult = "GOOD"
+        $summary = "대상 디스크 볼륨 ${checked}개 모두 NTFS"
+        $status = "양호"
     } else {
-        $finalResult = "MANUAL"
-        $summary = "디스크 관리에서 대상 볼륨과 파일 시스템을 확인하세요. 수집 결과가 전부 NTFS 또는 전부 FAT32인지 확인할 수 없습니다."
-        $status = "수동진단"
+        $summary = "점검할 하드디스크 볼륨을 찾지 못했습니다. 디스크 관리에서 확인하세요."
     }
 } catch {
-    $finalResult = "MANUAL"
     $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
     $commandOutput = '- 디스크 볼륨: 확인 불가 (조회 실패)'
 }
 
