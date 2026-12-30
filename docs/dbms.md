@@ -93,7 +93,7 @@ PostgreSQL Bash 스크립트의 SQL 연결에는 `DB_ADMIN_USER`, `DB_ADMIN_PASS
 
 카탈로그를 조회하는 17개 항목은 `--print-evidence-sql`로 DBA용 읽기 전용 SQL을 출력합니다. 예를 들어 `bash D04_check.sh --print-evidence-sql > d04.sql`을 실행한 뒤 DBA가 같은 서버의 `postgres` DB에서 `psql -XqAt -f d04.sql > d04.rows`로 수집합니다. D-11·18·21은 접속 가능한 모든 DB에서 수집하고, D-26은 원래 점검과 동일한 로그인 역할을 사용하세요. D-14의 파일 권한은 대상 OS에서 확인합니다.
 
-PostgreSQL `D-14`는 데이터 디렉터리의 `postmaster.pid`와 서버 시작 시각을 비교해 같은 서버에서 실행 중인지 확인합니다. 같은 서버이면 설정 파일, 데이터 디렉터리, 로그와 서버 계정의 `.psql_history` 권한을 확인합니다. `include`, `include_if_exists`, `include_dir`로 지정한 파일은 비어 있어도 확인합니다. 설정 파일, 데이터 디렉터리, 상위 디렉터리, 로그와 `.psql_history`의 소유자가 root나 서버 계정이 아니면 소유자를 표시하고 수동진단으로 기록합니다. 데이터 디렉터리를 읽을 수 있는 root나 서버 계정으로 실행하세요. `CIIP_POSTGRES_LOCAL_FILESYSTEM`에 1을 지정하면 비교를 생략하고, 0을 지정하면 파일을 확인하지 않습니다.
+PostgreSQL `D-14`는 데이터 디렉터리의 `postmaster.pid`와 서버 시작 시각을 비교해 같은 서버에서 실행 중인지 확인합니다. 같은 서버이면 설정 파일, 데이터 디렉터리, 로그와 서버 계정의 `.psql_history` 권한을 확인합니다. `include`, `include_if_exists`, `include_dir`로 지정한 파일은 비어 있어도 확인합니다. `include_dir` 폴더에 그룹이나 기타 사용자의 쓰기 권한이 있으면 서버가 읽을 설정 파일을 넣을 수 있으므로 취약입니다. 그 위의 폴더는 기타 사용자의 쓰기 권한만 판정합니다. 설정 파일, 데이터 디렉터리, 상위 디렉터리, 로그와 `.psql_history`의 소유자가 root나 서버 계정이 아니면 소유자를 표시하고 수동진단으로 기록합니다. 데이터 디렉터리를 읽을 수 있는 root나 서버 계정으로 실행하세요. `CIIP_POSTGRES_LOCAL_FILESYSTEM`에 1을 지정하면 비교를 생략하고, 0을 지정하면 파일을 확인하지 않습니다.
 
 PostgreSQL `D-10`은 외부 수신이면 적용 중인 `pg_hba` 규칙을 읽습니다. 원격 접속을 허용하는 규칙이 모두 IP 주소 하나씩만 지정하면 양호입니다. 대역, 호스트 이름, `all`이 있거나 형식 오류가 있는 규칙이 있으면 수동진단입니다. 파일을 바꾸고 설정을 다시 적용하지 않았거나 DBA 제출 자료를 사용한 경우도 수동진단입니다.
 

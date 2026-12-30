@@ -3,7 +3,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-30
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : D-14
@@ -105,6 +105,18 @@ same_filesystem() {
     [[ "$line" =~ ^[0-9]+$ ]] && (( started - line <= 2 && line - started <= 2 ))
 }
 
+# Several settings can name the same folder, directly or through a link. Count it once.
+count_folder() {
+    local folder seen
+    folder=$(cd -P -- "$1" 2>/dev/null && pwd -P) || folder=$1
+    while [[ "$folder" == //* ]]; do folder=${folder#/}; done
+    for seen in ${counted[@]+"${counted[@]}"}; do
+        [[ "$folder" != "$seen" ]] || return 0
+    done
+    counted+=("$folder")
+    unsafe=$((unsafe + 1))
+}
+
 inspect_ancestor_modes() {
     local parent="$1" physical seen mode display
     if ! physical="$(cd -P -- "$parent" 2>/dev/null &&
@@ -124,7 +136,7 @@ inspect_ancestor_modes() {
             details+=$'\n'"- 상위 디렉터리 $display: $mode"
             parents=$((parents + 1))
             # Other users need both write and search access to change directory entries.
-            if (( (8#$mode & 01003) == 0003 )); then unsafe=$((unsafe + 1)); fi
+            if (( (8#$mode & 01003) == 0003 )); then count_folder "$parent"; fi
         else
             details+=$'\n'"- 상위 디렉터리 $display: 권한 확인 불가 (stat 실패 또는 형식 오류)"
             incomplete=1
@@ -137,7 +149,8 @@ inspect_ancestor_modes() {
 }
 
 # The server lists only files that hold a setting or a rule, so an empty included
-# file is found from the include lines. Targets are added to rows: F file, I directory.
+# file is found from the include lines. Targets are added to rows: F file, C include_dir
+# folder, I folder where a missing optional file could be created.
 add_included_files() {
     # Comments may use another encoding, which would hide the line from grep and the patterns below.
     local LC_ALL=C file text line keyword value folder parent display status seen index=0
@@ -173,7 +186,7 @@ add_included_files() {
             folder=${folder:-/}
             if parent=$(cd -- "$folder" 2>/dev/null && pwd); then folder=$parent; fi
             if [[ "$keyword" == *_[Dd][Ii][Rr] ]]; then
-                if [[ $'\n'"$rows"$'\n' != *$'\n'"I:$folder"$'\n'* ]]; then rows+=$'\n'"I:$folder"; fi
+                if [[ $'\n'"$rows"$'\n' != *$'\n'"C:$folder"$'\n'* ]]; then rows+=$'\n'"C:$folder"; fi
                 if [[ -d "$folder" && ! -r "$folder" ]]; then
                     ciip_display_name value "$folder"
                     details+=$'\n'"- 포함 폴더 $value: 확인 불가 (목록 조회 권한 없음)"
@@ -274,8 +287,8 @@ diagnose() {
     local inspection_summary="점검하는 호스트가 대상 서버의 파일시스템을 쓰는지 확인하지 못했습니다. DB 서버에서 root나 서버 계정으로 실행하세요. 이미 확인했다면 CIIP_POSTGRES_LOCAL_FILESYSTEM=1을 지정하세요."
     local command_result="- 대상 서버와 동일한 파일시스템 사용 여부: 미확인" command_executed=""
     local rows version auth_rows path mode kind parent display details=""
-    local -a checked_parents=()
-    local files=0 directories=0 parents=0 unsafe=0 incomplete=0 logs=0 owners=0 server_uid="" data_directory="" same="${CIIP_POSTGRES_LOCAL_FILESYSTEM:-}"
+    local -a checked_parents=() counted=()
+    local scope="설정 파일" files=0 directories=0 parents=0 unsafe=0 incomplete=0 logs=0 owners=0 server_uid="" data_directory="" same="${CIIP_POSTGRES_LOCAL_FILESYSTEM:-}"
     local inventory="$(pg_item_query)"
 
     if [[ -z "$same" ]] && ! pg_has_submission && check_postgresql_tools && prompt_postgresql_connection && same_filesystem; then
@@ -309,10 +322,20 @@ diagnose() {
                 [[ -n "$path" ]] || continue
                 kind="${path%%:*}"
                 path="${path#*:}"
-                if [[ "$kind" == I ]]; then
+                if [[ "$kind" == [CI] ]]; then
                     inspect_ancestor_modes "$path"
+                    if [[ "$kind" == C ]]; then
+                        # Every *.conf file in this folder is a setting, so it is judged like the data directory.
+                        scope="설정 파일, 포함 폴더"
+                        if mode="$(read_mode "$path")"; then
+                            ciip_display_name display "$path"
+                            details+=$'\n'"- 포함 폴더 $display: $mode"
+                            if (( (8#$mode & 0022) != 0 )); then count_folder "$path"; fi
+                        fi
+                        continue
+                    fi
                     # The sticky bit does not stop other users from adding a file that the server will read.
-                    if mode="$(read_mode "$path")" && (( (8#$mode & 01003) == 01003 )); then unsafe=$((unsafe + 1)); fi
+                    if mode="$(read_mode "$path")" && (( (8#$mode & 01003) == 01003 )); then count_folder "$path"; fi
                     continue
                 fi
                 if [[ "$kind" == D ]]; then data_directory=${path%/}; read_server_uid "$data_directory"; fi
@@ -339,13 +362,13 @@ diagnose() {
                         details+=$'\n'"- 데이터 디렉터리 $display: $mode"
                         [[ -d "$path" ]] || { details+=" (디렉터리 유형 미확인)"; incomplete=1; continue; }
                         directories=$((directories + 1))
-                        if (( (8#$mode & 0022) != 0 )); then unsafe=$((unsafe + 1)); fi
+                        if (( (8#$mode & 0022) != 0 )); then count_folder "$path"; fi
                         ;;
                     L)
                         details+=$'\n'"- 로그 디렉터리 $display: $mode"
                         [[ -d "$path" ]] || { details+=" (디렉터리 유형 미확인)"; incomplete=1; continue; }
                         logs=1
-                        if (( (8#$mode & 0022) != 0 )); then unsafe=$((unsafe + 1)); fi
+                        if (( (8#$mode & 0022) != 0 )); then count_folder "$path"; fi
                         inspect_log_files "$path"
                         ;;
                     F)
@@ -372,15 +395,15 @@ diagnose() {
             if (( unsafe )); then
                 diagnosis_result="VULNERABLE"
                 status="취약"
-                inspection_summary="설정 파일, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로에 그룹·기타 사용자가 수정할 수 있는 항목이 있습니다."
+                inspection_summary="$scope, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로에 그룹·기타 사용자가 수정할 수 있는 항목이 있습니다."
             elif (( incomplete || files < 3 || directories != 1 )); then
-                inspection_summary="설정 파일, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로의 권한 일부를 확인할 수 없습니다."
+                inspection_summary="$scope, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로의 권한 일부를 확인할 수 없습니다."
             elif (( owners )); then
-                inspection_summary="설정 파일, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로의 소유자가 root나 서버 실행 계정이 아닙니다. 파일을 고칠 수 있는 일반 사용자 계정인지 확인하세요."
+                inspection_summary="$scope, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로의 소유자가 root나 서버 실행 계정이 아닙니다. 파일을 고칠 수 있는 일반 사용자 계정인지 확인하세요."
             else
                 diagnosis_result="GOOD"
                 status="양호"
-                inspection_summary="활성 설정 파일, 데이터 디렉터리, 로그와 psql 히스토리에 그룹·기타 사용자의 수정 권한이 없습니다."
+                inspection_summary="활성 $scope, 데이터 디렉터리, 로그와 psql 히스토리에 그룹·기타 사용자의 수정 권한이 없습니다."
             fi
         elif ! pg_has_submission && ! command -v psql >/dev/null 2>&1; then
             command_none "psql 명령 없음"
