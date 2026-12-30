@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-30
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-12
@@ -9,7 +9,7 @@
 # @Platform    : IIS (Windows Server)
 # @Severity    : 중
 # @Title       : 웹 서비스 링크 사용 금지
-# @Description : 심볼릭 링크(Symbolic Links) 사용을 제한하여 디렉터리 트래버설 공격을 방지합니다. IIS는 기본적으로 심볼릭 링크를 지원하지 않지만 추가 모듈 설치 시 확인이 필요합니다.
+# @Description : 심볼릭 링크(Symbolic Links) 사용을 제한하여 디렉터리 트래버설 공격을 방지합니다. 사이트와 가상 디렉터리의 실제 경로에 있는 바로가기 파일, 심볼릭 링크, 정션으로 판정합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
@@ -32,8 +32,34 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
 $finalResult = "MANUAL"
 $status = "수동진단"
-$summary = "IIS 사이트 및 가상 디렉터리의 실제 경로를 확인하고, 웹 루트 아래 링크와 별칭의 접근 범위를 검토하세요."
+$summary = "웹 경로 전체를 확인하지 못했습니다. IIS 사이트와 가상 디렉터리의 실제 경로 아래에 바로가기 파일, 심볼릭 링크, 정션이 있는지 확인하세요."
 $missingPath = $false
+$discovered = $null
+$virtual = [Collections.Generic.List[string]]::new()
+$paths = [Collections.Generic.List[string]]::new()
+$shortcuts = 0
+$links = 0
+$otherReparse = 0
+$unreadable = 0
+$nonLocal = 0
+
+# 심볼릭 링크와 정션만 링크로 센다. 폴더에 탑재한 볼륨도 LinkType이 Junction이지만 다른 폴더로 가는 링크가 아니다.
+# 탑재한 볼륨과 중복 제거, 클라우드 파일 같은 다른 재분석 지점은 따로 적고 수동진단한다.
+function Add-ReparsePoint($Item) {
+    $type = [string]$Item.LinkType
+    $target = $Item.Target -join ', '
+    Add-CiipCommandResult -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $Item.FullName) -Force | Select-Object LinkType,Target" -Value "LinkType: $type", "Target: $target"
+    if ($type -eq 'Junction' -and $target -match '^[\\?]*Volume\{[^}]+\}\\?$') {
+        $script:otherReparse++
+        $paths.Add("- 폴더에 탑재한 볼륨: $($Item.FullName) (대상: $target)")
+    } elseif ($type -in 'SymbolicLink','Junction') {
+        $script:links++
+        $paths.Add("- 링크 경로: $($Item.FullName) ($type, 대상: $(if ($target) { $target } else { '확인 불가' }))")
+    } else {
+        $script:otherReparse++
+        $paths.Add("- 종류를 확인하지 못한 재분석 지점: $($Item.FullName)")
+    }
+}
 $commandExecuted = '실행 없음: 경로 미지정, IIS 자동 조회 환경 아님'
 $commandOutput = "- 점검할 물리 경로: 확인 불가 (경로 미지정, IIS 자동 조회 환경 아님)"
 
@@ -52,13 +78,16 @@ if (-not $PhysicalRoot -and $env:OS -eq "Windows_NT" -and $env:windir) {
         $sites = Read-CiipIisSites $manager
         $discovered = foreach ($site in $sites) {
             $apps = $site.Applications
-            if ($null -eq $apps) { $missingPath = $true }
+            if (!$apps.Count) { $missingPath = $true }
             Add-CiipCommandResult -Display '$site.Applications' -Value $apps -Fields Path
             foreach ($application in $apps) {
                 $dirs = $application.VirtualDirectories
-                if ($null -eq $dirs) { $missingPath = $true }
-                Add-CiipCommandResult -Display '$application.VirtualDirectories' -Value $dirs -Fields PhysicalPath
+                if (!$dirs.Count) { $missingPath = $true }
+                Add-CiipCommandResult -Display '$application.VirtualDirectories' -Value $dirs -Fields Path,PhysicalPath
                 foreach ($directory in $dirs) {
+                    if ($directory.Path -and $directory.Path -ne '/') {
+                        $virtual.Add("- 가상 디렉터리(사용 여부는 WEB-17에서 판정): $($site.Name)$(([string]$application.Path).TrimEnd('/'))$($directory.Path) (실제 경로: $($directory.PhysicalPath))")
+                    }
                     if ($directory.PhysicalPath) {
                         [Environment]::ExpandEnvironmentVariables($directory.PhysicalPath)
                     } else { $missingPath = $true }
@@ -80,11 +109,8 @@ if (-not $PhysicalRoot -and $env:OS -eq "Windows_NT" -and $env:windir) {
 
 if ($PhysicalRoot) {
     $commandExecuted = '실행 없음: 로컬 드라이브 경로 확인 불가'
-    $paths = [Collections.Generic.List[string]]::new()
-    $shortcuts = 0
-    $links = 0
-    $unreadable = 0
-    $nonLocal = 0
+    # 앱 폴더가 사이트 폴더 안에 있어도 한 번만 센다.
+    $seen = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
     foreach ($path in $PhysicalRoot) {
         if ($env:OS -eq "Windows_NT") {
             if ($path -notmatch '^[A-Za-z]:[\\/]') {
@@ -117,21 +143,20 @@ if ($PhysicalRoot) {
                     $unreadable++
                     continue
                 }
+                if (!$seen.Add($directory.FullName.TrimEnd('\', '/'))) { continue }
                 if ($directory.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-                    $links++
-                    $paths.Add("- 재분석 지점 경로: $($directory.FullName)")
+                    Add-ReparsePoint $directory
                     continue
                 }
                 foreach ($entry in (Invoke-CiipCommand { Get-ChildItem -LiteralPath $directory.FullName -Force } `
                     -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $directory.FullName) -Force" -Fields FullName,Attributes,PSIsContainer,Extension)) {
-                    if ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
-                        $links++
-                        $paths.Add("- 재분석 지점 경로: $($entry.FullName)")
-                    } elseif ($entry.PSIsContainer) {
+                    if ($entry.PSIsContainer) {
                         $pending.Push($entry.FullName)
                     } elseif ($entry.Extension -in ".lnk", ".url") {
                         $shortcuts++
                         $paths.Add("- 바로가기 파일 경로: $($entry.FullName)")
+                    } elseif ($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) {
+                        Add-ReparsePoint $entry
                     }
                 }
             } catch {
@@ -142,14 +167,27 @@ if ($PhysicalRoot) {
     $commandOutput = @(
         if ($missingPath) { '- 일부 경로: 확인 불가 (애플리케이션 또는 가상 디렉터리 정보 누락)' }
         "- 지정 경로: $($PhysicalRoot.Count)개"
-        if (($unreadable -or $nonLocal) -and !$shortcuts) { '- 바로가기 확장자 파일: 확인 불가 (경로 검색 미완료)' }
+        if (($unreadable -or $nonLocal -or $otherReparse) -and !$shortcuts) { '- 바로가기 확장자 파일: 확인 불가 (경로 검색 미완료)' }
         else { "- 바로가기 확장자 파일: ${shortcuts}개" }
-        if (($unreadable -or $nonLocal) -and !$links) { '- 재분석 지점: 확인 불가 (경로 검색 미완료)' }
-        else { "- 재분석 지점: ${links}개" }
+        if (($unreadable -or $nonLocal -or $otherReparse) -and !$links) { '- 심볼릭 링크와 정션: 확인 불가 (경로 검색 미완료)' }
+        else { "- 심볼릭 링크와 정션: ${links}개" }
+        if ($otherReparse) { "- 탑재한 볼륨 또는 종류를 확인하지 못한 재분석 지점: ${otherReparse}개" }
         "- 조회 실패: ${unreadable}개"
         "- 별도 확인 경로: ${nonLocal}개"
         $paths
+        $virtual
     ) -join "`n"
+}
+if ($shortcuts -or $links) {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = '웹 경로에 바로가기 파일, 심볼릭 링크 또는 정션이 있습니다. 제거하세요. 링크로 구성한 페이지는 제거하면 동작하지 않을 수 있습니다.'
+} elseif ($discovered -and !$missingPath -and !$unreadable -and !$nonLocal -and !$otherReparse) {
+    $finalResult = 'GOOD'
+    $status = '양호'
+    $summary = '모든 IIS 사이트와 가상 디렉터리의 실제 경로에 바로가기 파일, 심볼릭 링크, 정션이 없습니다.'
+} elseif ($PhysicalRoot -and !$discovered) {
+    $summary = '지정한 경로에서는 링크를 찾지 못했습니다. 지정한 경로가 모든 사이트와 가상 디렉터리를 포함하는지, 읽지 못한 경로가 있는지 확인하세요.'
 }
 
 # 가이드라인 변수

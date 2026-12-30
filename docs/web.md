@@ -187,6 +187,7 @@ $env:CIIP_IIS_RESPONSE_HEADERS = ConvertTo-Json -InputObject @('C:\evidence\site
 
 # WEB-12는 IIS 사이트와 가상 디렉터리 경로를 자동 조회합니다.
 # 자동 조회가 불가능하면 IIS 관리자에서 확인한 실제 경로를 직접 전달합니다.
+# 직접 전달한 경로에서 링크가 나오면 취약, 나오지 않으면 전체 경로인지 확인하도록 수동진단합니다.
 .\WEB12_check.ps1 -PhysicalRoot @('C:\inetpub\wwwroot', 'D:\sites\assets')
 ```
 
