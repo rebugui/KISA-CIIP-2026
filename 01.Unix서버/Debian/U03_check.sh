@@ -54,11 +54,14 @@ pam_rows() {
 }
 
 # auth의 pam_faillock 행마다 적용되는 deny를 비교한다. 잠금은 preauth(없으면 authsucc)가 하고 authfail은 자기 deny까지만 센다.
-# 인자는 faillock.conf의 deny이며 없으면 모듈 기본값 3을 쓴다. 출력: 상태(ok·missing·differ·unknown)와 행별 값.
+# 인자는 faillock.conf의 deny이며 없으면 모듈 기본값 3을 쓴다. 출력: 상태(ok·missing·order·differ·unknown)와 행별 값.
+# 앞의 pam_unix 성공이나 pam_deny 거부로 인증이 끝나 실행되지 않는 행은 세지 않는다(order).
 faillock_rows() {
     awk -v conf="${1:-3}" '
         { sub(/#.*/, "") }
         $1 !~ /^-?auth$/ { next }
+        /pam_unix[.]so/ && ($2 == "sufficient" || /success=done/) { passed = 1 }
+        /pam_deny[.]so/ && $2 == "requisite" { denied = 1 }
         {
             for (i=2; i<=NF && $i !~ /(^|\/)pam_faillock[.]so$/; i++) ;
             kind = deny = other = ""
@@ -66,8 +69,10 @@ faillock_rows() {
                 if ($i ~ /^(preauth|authfail|authsucc)$/) kind = $i
                 else if ($i ~ /^deny=/) deny = substr($i, 6)
                 else if ($i ~ /^conf=/) other = 1
+                else if ($i ~ /^\[(deny|conf)=/) deny = "확인 불가(" $i ")"
             }
             if (kind == "") next
+            if (kind == "authfail" ? denied : passed) { late[kind] = 1; next }
             if (deny == "") deny = other ? "확인 불가(conf= 파일)" : conf
             list = list (list == "" ? "" : ", ") kind " " deny
             seen[kind] = 1
@@ -79,7 +84,8 @@ faillock_rows() {
         }
         END {
             guard = ("preauth" in seen) ? "preauth" : "authsucc"
-            if (!(guard in seen)) print "missing"
+            if (!(guard in seen)) print (("preauth" in late) || ("authsucc" in late)) ? "order" : "missing"
+            else if (!("authfail" in seen) && ("authfail" in late)) print "order"
             else if ((guard in unknown) || ("authfail" in unknown)) print "unknown"
             else print (((guard in zero) || (limit && top[guard] > limit)) ? "differ" : "ok")
             print list
@@ -176,7 +182,7 @@ diagnose() {
     done || true
 
     # 2) faillock.conf 확인 (Debian/Ubuntu)
-    local conf_output="" conf_deny="" lock_state="" lock_rows=""
+    local conf_output="" conf_deny="" lock_state="" lock_rows="" default_deny=false
     if [[ "$pam_module_name" == pam_faillock.so ]] &&
        { [[ -d /etc/security && ! -x /etc/security ]] ||
          { [[ -L /etc/security/faillock.conf || -e /etc/security/faillock.conf ]] &&
@@ -205,6 +211,12 @@ diagnose() {
     if [[ "$pam_module_name" == pam_faillock.so ]]; then
         lock_rows=$(faillock_rows "$conf_deny" <<< "$pam_content")
         lock_state="${lock_rows%%$newline*}" lock_rows="${lock_rows#*$newline}"
+        # PAM 행과 faillock.conf에 deny가 모두 없으면 모듈 기본값 3으로 잠근다.
+        if [[ -z "$deny_val$conf_deny$conf_output" && "$lock_state" != unknown ]]; then
+            is_secure=true default_deny=true
+            config_details="${pam_module_name} deny 설정 없음, 모듈 기본값 3 적용"
+            [[ "$pam_content" != *deny=* ]] || config_details="${pam_module_name} 행별 deny: ${lock_rows}"
+        fi
     fi
 
     # --- 현황 ---
@@ -233,8 +245,18 @@ diagnose() {
         command_result+="${newline}- /etc/security/faillock.conf: ${conf_output//$newline/ / }"
     fi
 
+    if [[ "$default_deny" == true ]] && (( ! ${#unreadable[@]} )); then
+        if [[ -f /etc/security/faillock.conf ]]; then
+            command_result+="${newline}- /etc/security/faillock.conf deny: 설정 없음"
+        else
+            command_result+="${newline}- /etc/security/faillock.conf: 파일 없음"
+        fi
+        command_result+=" (deny가 없는 PAM 행은 모듈 기본값 3 적용)"
+    fi
+
     case "$lock_state" in
         missing) command_result+="${newline}- pam_faillock preauth·authsucc 행: 없음" ;;
+        order) command_result+="${newline}- pam_faillock 행 순서: 앞의 pam_unix·pam_deny에서 인증이 끝나 실행되지 않는 행이 있을 수 있음" ;;
         differ|unknown) command_result+="${newline}- pam_faillock 행별 deny: ${lock_rows}" ;;
     esac
 
@@ -245,14 +267,18 @@ diagnose() {
         [[ -n "$matched_pam_file" ]] || command_result="- 계정 잠금 모듈: 확인 불가"
         command_result+="${newline}- 조회하지 못한 설정: ${unreadable[*]}"
         inspection_summary="계정 잠금 정책이 적용되는 PAM 설정 및 임계값 파일의 조회 권한을 확인하세요."
-    elif [ "$is_secure" = true ] && [[ "$matched_pam_file" == */login && -f /etc/pam.d/common-auth ]]; then
+    elif [ "$is_secure" = true ] && [[ "$matched_pam_file" != */common-auth && -f /etc/pam.d/common-auth ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
-        inspection_summary="잠금 설정이 /etc/pam.d/login에만 있고 common-auth에는 없습니다. 다른 로그인 경로의 잠금 적용을 확인하세요."
+        inspection_summary="잠금 설정이 ${matched_pam_file}에 있고 common-auth에는 없습니다. 다른 로그인 경로의 잠금 적용을 확인하세요."
     elif [[ "$is_secure" == true && "$lock_state" == missing ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="pam_faillock authfail 행은 있으나 계정을 잠그는 preauth·authsucc 행이 없습니다. 실제 잠금 적용을 확인하세요."
+    elif [[ "$is_secure" == true && "$lock_state" == order ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="pam_faillock 행이 pam_unix·pam_deny 뒤에 있어 실행되지 않을 수 있습니다. 실제 잠금 적용을 확인하세요."
     elif [[ "$is_secure" == true && "$lock_state" == differ ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
