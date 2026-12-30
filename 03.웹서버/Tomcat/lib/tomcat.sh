@@ -56,6 +56,21 @@ tomcat_installed_info() {
     printf '%s' "$info"
 }
 
+# Lowest major version that the files of an installation name. Fails when none names one.
+# server.info can be edited to hide the version, so RELEASE-NOTES is read as well.
+tomcat_installed_major() {
+    local home="$1" info notes="" line major=""
+    info="$(tomcat_installed_info "$home")"
+    if [[ -f "$home/RELEASE-NOTES" && -r "$home/RELEASE-NOTES" ]]; then
+        notes="$(command_exec grep -m1 -E 'Apache Tomcat Version [0-9]+' "$home/RELEASE-NOTES" 2>/dev/null)" || notes=""
+    fi
+    for line in "$notes" "$info"; do
+        [[ "$line" =~ Apache\ Tomcat(/|\ Version\ )([0-9]{1,2})\. ]] || continue
+        if [[ -z "$major" ]] || (( 10#${BASH_REMATCH[2]} < major )); then major=$((10#${BASH_REMATCH[2]})); fi
+    done
+    [[ -n "$major" ]] && printf '%s' "$major"
+}
+
 # 1 only for a file of the local instance whose installed version reads as Tomcat 7.
 tomcat_is_version7_file() {
     local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" home="${CATALINA_HOME:-${CATALINA_BASE:-}}" dir info=""

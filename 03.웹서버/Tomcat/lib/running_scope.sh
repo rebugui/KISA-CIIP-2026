@@ -244,10 +244,10 @@ tc_inventory_apps() {
 # Keep each application's mappings separate. Later local declarations override
 # defaults with the same servlet name or URL, never another application's.
 tc_effective_web() {
-    local mode=$1 index dir file facts records="" common="" block response unknown_count
+    local mode=$1 index dir file facts records="" common="" block response unknown_count omitted major
     local -a files
     tc_inventory_apps
-    tc_enabled=0 tc_checked=0 tc_secure_apps=0 tc_constraints=0 tc_code=0
+    tc_enabled=0 tc_checked=0 tc_secure_apps=0 tc_constraints=0 tc_code=0 tc_version=""
     if [[ -z "$tc_base" ]]; then return 0; fi
     for file in "${tc_contexts[@]}"; do
         [[ "$file" != "$tc_server" ]] || continue
@@ -276,7 +276,8 @@ tc_effective_web() {
     for index in "${!tc_apps[@]}"; do
         dir=${tc_apps[index]}
         block=$common
-        files=("${tc_defaults[index]}/web.xml.default" "$dir/WEB-INF/web.xml" "$dir/WEB-INF/tomcat-web.xml")
+        # A later file wins: Tomcat uses tomcat-web.xml only where web.xml says nothing.
+        files=("${tc_defaults[index]}/web.xml.default" "$dir/WEB-INF/tomcat-web.xml" "$dir/WEB-INF/web.xml")
         for file in "${files[@]}"; do
             if [[ ! -e "$file" && ! -L "$file" ]]; then
                 if [[ "$file" == "$dir/WEB-INF/web.xml" ]]; then
@@ -297,7 +298,12 @@ tc_effective_web() {
     done
     if ! response=$(LC_ALL=C awk -F '\t' '
         $1=="APP" { app=$2; next }
-        $1=="SOURCE" { file=$2; next }
+        $1=="SOURCE" {
+            file=$2
+            layer=(file ~ /\/WEB-INF\/web\.xml$/ ? 3 : file ~ /\/WEB-INF\/tomcat-web\.xml$/ ? 2 : 1)
+            next
+        }
+        $1=="UNSURE" { unsure[app]=1; next }
         $1=="DEF" {
             key=app SUBSEP $3 SUBSEP $4
             if ($5!="") cls[key]=$5
@@ -305,13 +311,15 @@ tc_effective_web() {
         }
         $1=="LISTING" {
             key=app SUBSEP $3 SUBSEP $4
+            if ((key,file) in listed) unsure[app]=1
+            listed[key,file]=1
             setting[key]=tolower($5); place[key]=file ":" $2
         }
         $1=="USE" {
             key=app SUBSEP $3 SUBSEP $4
             url=app SUBSEP $3 SUBSEP $5
             if ($3=="filter") url=url SUBSEP $4
-            targets[url]=key; mapping[url]=file ":" $2
+            uses++; use_key[uses]=key; use_url[uses]=url; use_layer[uses]=layer; use_place[uses]=file ":" $2
         }
         $1=="TRANSPORT" && mode=="transport" {
             rules++
@@ -320,15 +328,23 @@ tc_effective_web() {
             print "- " file ":" $2 " " app " url-pattern=" $3 " transport-guarantee=" $4
         }
         END {
+            # Tomcat drops a mapping when a stronger file maps the same URL or the same servlet.
+            for (layer=3;layer>=1;layer--) for (i=1;i<=uses;i++) {
+                key=use_key[i]; url=use_url[i]
+                if (use_layer[i]!=layer || mapped[key]>layer || taken[url]>layer) continue
+                targets[url]=key; mapping[url]=use_place[i]; mapped[key]=layer; taken[url]=layer
+            }
             for (url in targets) {
                 key=targets[url]; split(key,a,SUBSEP); split(url,b,SUBSEP)
                 type=cls[key]; dav=(type=="org.apache.catalina.servlets.WebdavServlet")
                 if (mode=="listings" && (dav || type=="org.apache.catalina.servlets.DefaultServlet")) {
-                    # Without a readable value a reviewer checks the default: the declaration may have been missed.
+                    # An omitted value is off in Tomcat 7 and later. The caller checks the version.
+                    none=!(key in place)
                     val=setting[key]
                     if (val=="true") active++
+                    else if (none) omitted++
                     else if (val!="false") unknown++
-                    label=(val=="true"?"켜짐":val=="false"?"꺼짐":val==""?"확인 필요 (listings 값 미확인)":"확인 필요 (" val ")")
+                    label=(val=="true"?"켜짐":val=="false"?"꺼짐":none?"listings 설정 없음":val==""?"확인 필요 (listings 값 미확인)":"확인 필요 (" val ")")
                     print "- " (key in place?place[key]:source[key]) " " a[1] " " a[3] " 디렉터리 목록 표시: " label " 매핑 " mapping[url] " " b[3]
                 } else if ((mode=="dav" && dav) || (mode=="ssi" && type=="org.apache.catalina.ssi." (a[2]=="filter"?"SSIFilter":"SSIServlet"))) {
                     active++
@@ -336,14 +352,38 @@ tc_effective_web() {
                 }
                 if (type=="" && mode!="transport") unknown++
             }
+            # A reviewer reads files whose declarations Tomcat may understand in another way.
+            if (mode=="listings") for (app in unsure) {
+                unknown++; print "- " app " 디렉터리 목록 표시: 확인 필요 (web.xml에 자동으로 판독하지 못하는 서블릿 선언이 있음)"
+            }
             for (app in secure) if (!other[app]) full++
-            print active+0,unknown+0,full+0,rules+0
+            print active+0,unknown+0,full+0,rules+0,omitted+0
         }' mode="$mode" <<< "$records"); then
         tc_unknown '배포 서술자 해석'; return
     fi
-    read -r tc_enabled unknown_count tc_secure_apps tc_constraints <<< "${response##*$'\n'}"
+    read -r tc_enabled unknown_count tc_secure_apps tc_constraints omitted <<< "${response##*$'\n'}"
     if (( unknown_count )); then tc_unknown '서블릿 등록 또는 매핑'; fi
     if [[ "$response" == *$'\n'* ]]; then tc_details+=$'\n'"${response%$'\n'*}"; fi
+    if (( omitted )); then
+        file=$tc_home
+        if (( ! tc_running )); then file=${CATALINA_HOME:-$tc_base}; fi
+        file=${file%/}
+        files=("$file")
+        # Tomcat loads the classes below catalina.base first.
+        if [[ -e "$tc_base/lib/catalina.jar" || -L "$tc_base/lib/catalina.jar" ]]; then files+=("$tc_base"); fi
+        for file in "${files[@]}"; do
+            if [[ "$file" != /* || "$file" == *[[:cntrl:]]* ]] || ! major=$(tomcat_installed_major "$file"); then tc_version=""; break; fi
+            if [[ -z "$tc_version" ]] || (( major < tc_version )); then tc_version=$major; fi
+        done
+        if [[ -z "$tc_version" ]]; then
+            tc_unknown 'listings를 적지 않은 서블릿의 기본값 (설치본이 Tomcat 7 이상인지)'
+        elif (( tc_version < 7 )); then
+            tc_partial=1
+            tc_note "설치본 버전: Tomcat $tc_version (listings를 적지 않은 서블릿의 기본값 확인 필요)"
+        else
+            tc_note "설치본 버전: Tomcat $tc_version (listings를 적지 않으면 꺼짐)"
+        fi
+    fi
 }
 
 tc_mapping_result() {
@@ -358,6 +398,7 @@ tc_mapping_result() {
     elif (( ! tc_partial && tc_checked )); then
         result=GOOD status=양호
         summary="전체 배포 서술자에 활성 $label 매핑이 없습니다."
+        if [[ -n "$tc_version" ]]; then summary+=" listings를 적지 않은 서블릿은 Tomcat 7 이상의 기본값인 꺼짐으로 판정했습니다."; fi
         if (( tc_code )); then summary+=" 앱 라이브러리의 web-fragment.xml이나 Java 코드로 켠 설정은 확인하지 않았습니다."; fi
     elif (( ! tc_checked )) && [[ "$mode" == dav ]]; then
         summary="WebDAV 매핑 정보를 자동 수집하지 못했습니다. $summary"

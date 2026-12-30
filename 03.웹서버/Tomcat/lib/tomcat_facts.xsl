@@ -101,6 +101,16 @@
         </xsl:for-each>
       </xsl:when>
       <xsl:when test="$mode='effective-web'">
+        <!-- Tomcat ignores namespaces, fills in ${...}, keeps the last of repeated elements and skips the text
+             of nested ones. The records below do not, so report a file that relies on any of these. -->
+        <xsl:if test="//*[local-name()='servlet' or local-name()='servlet-mapping']/descendant-or-self::*[local-name()='servlet' or local-name()='servlet-mapping' or local-name()='init-param' or local-name()='servlet-name' or local-name()='servlet-class' or local-name()='param-name' or local-name()='param-value' or local-name()='url-pattern'][
+            namespace-uri()!=namespace-uri(/*)
+            or (contains(local-name(),'-name') or local-name()='servlet-class' or local-name()='param-value' or local-name()='url-pattern') and *
+            or (contains(local-name(),'-name') or local-name()='servlet-class') and contains(.,'${')
+            or count(*[local-name()='servlet-name'])&gt;1 or count(*[local-name()='servlet-class'])&gt;1
+            or count(*[local-name()='param-name'])&gt;1 or count(*[local-name()='param-value'])&gt;1]">
+          <xsl:text>UNSURE&#10;</xsl:text>
+        </xsl:if>
         <xsl:for-each select="/*/*[namespace-uri()=namespace-uri(/*) and (local-name()='servlet' or local-name()='filter' or local-name()='servlet-mapping' or local-name()='filter-mapping')]">
           <xsl:variable name="kind" select="substring-before(concat(local-name(),'-'),'-')"/>
           <xsl:variable name="name" select="normalize-space(*[local-name()=concat($kind,'-name') and namespace-uri()=namespace-uri(/*)])"/>
