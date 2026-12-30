@@ -577,6 +577,10 @@ function awk_pattern(text,    out, i, c, size, atom, group, any_case, end, negat
             c=substr(text, ++i, 1); atom=1
             if (c == "d") out=out "[0-9]"
             else if (c == "w") out=out "[A-Za-z0-9_]"
+            # \b is read only where a word and the pattern end together.
+            else if (c == "b" && !group && substr(text, i-2, 1) ~ /[A-Za-z0-9)]/ && substr(text, i+1, 1) ~ /^[|]?$/) {
+                out=out "([^A-Za-z0-9_]|$)"; atom=2
+            }
             else if (c == "" || c ~ /[A-Za-z0-9\\^]/ || c == "[" || c == "]") return ""
             else out=out "[" c "]"
         } else if (c == "[") {
@@ -715,7 +719,7 @@ function keeps_handler(ext, p,    j, reach) {
 # 1 when lines for the same files may take CGI back from every file that the handler row i runs.
 # The order in which sections merge is not followed: a reviewer decides those cases.
 # AddHandler also runs t.cgi.txt and t.CGI. middle_runs and case_runs give the end of a name
-# that still runs although t.<ext> is blocked. Only middle_runs changes the result.
+# that still runs although t.<ext> is blocked.
 function files_override(i, p,    n, k, m, j, words, name, state, found, tried, open) {
     if (rd[i] == "addhandler") for (k=2; k<=rn[i]; k++) words[++n]=handler_ext(ra[i, k])
     else if (files_section) n=split(sarg[files_section], words, /[^A-Za-z0-9]+/)
@@ -733,8 +737,9 @@ function files_override(i, p,    n, k, m, j, words, name, state, found, tried, o
                 if (takes_back(j, i) || (rd[i] == "addhandler" && removes_handler(j, words[k]))) state=covers_name(j, name, words[k], p)
             if (m <= 2) found+=(state > 0)
             if (state) continue
-            if (m > 8) { case_runs=ending(words[k], m); break }
-            open=1; if (m > 2 && found == 2) middle_runs=ending(words[k], m)
+            open=1
+            if (m > 8) case_runs=ending(words[k], m)
+            else if (m > 2 && found == 2) middle_runs=ending(words[k], m)
             break
         }
     }
@@ -974,12 +979,14 @@ function report(    i, h, k, count, state, good, bad, maybe, wanted, filter, hid
             state=0; extra=token=""
             for (k=1; k<=rows; k++) {
                 middle_runs=case_runs=""
-                if (runs_cgi(k, i)) { state=1; if (middle_runs != "") extra=middle_runs }
-                else if (case_runs != "") token=case_runs
+                if (!runs_cgi(k, i)) continue
+                state=1
+                if (middle_runs != "") extra=middle_runs
+                if (case_runs != "") token=case_runs
             }
             if (state) { bad++; note("- 디렉터리 제한 없음: " place(i) " 전체에서 CGI 실행 가능") }
             if (extra != "") note("- 이름 끝의 확장자만 차단: t" extra "처럼 중간에 있으면 실행됨")
-            if (!state && token != "") note("- 대소문자를 구분하는 차단: t" token "처럼 대소문자가 다르면 실행됨")
+            if (token != "") note("- 대소문자를 구분하는 차단: t" token "처럼 대소문자가 다르면 실행됨")
         }
         finish(bad ? "VULNERABLE" : count ? "MANUAL" : "GOOD")
     } else if (scope == "parent") {
