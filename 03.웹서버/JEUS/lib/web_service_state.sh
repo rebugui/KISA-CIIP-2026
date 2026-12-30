@@ -316,11 +316,13 @@ ciip_web_open_folders() {
 # Others who can write to a directory above the configuration can replace the folders below
 # it. A sticky bit keeps entries of other accounts in place. $1 is the number of leading
 # arguments: a copy may sit in a shared folder, so directories above those only ask for a
-# review. Directories among the checked paths are judged by the caller. Sets web_above_open,
+# review. The owner of a directory can always replace what is inside, so an owner other than
+# root and approved_uid asks for a review too, as does the owner of a link in a sticky folder.
+# Directories among the checked paths are judged by the caller. Sets web_above_open,
 # web_above_count (the same number as text), web_above_review and web_above_notes, whose lines
 # each start with a newline.
 ciip_web_above() {
-    local supplied="$1" phase index path rest part current target hops seen=$'\n'
+    local supplied="$1" phase index path rest part current target hops mode seen=$'\n'
     web_above_open=0 web_above_count="" web_above_review=0 web_above_notes=""
     shift
     declare -F ciip_read_link >/dev/null || source "$SCRIPT_DIR/lib/account_sources.sh" || return 1
@@ -347,6 +349,18 @@ ciip_web_above() {
                     web_above_notes+=$'\n'"- 링크 원본 확인 불가: $part"
                     break
                 fi
+                if [[ "$seen" != *$'\n'"$current/$part"$'\n'* ]]; then
+                    seen+="$current/$part"$'\n'
+                    # Only a shared folder with the sticky bit lets the owner of a link replace
+                    # it while other accounts cannot. The other folders are judged themselves.
+                    mode="$(command_value stat -Lc '%a' "${current:-/}" 2>/dev/null ||
+                            command_value stat -Lf '%Mp%Lp' "${current:-/}" 2>/dev/null)" || mode=""
+                    if [[ "$mode" =~ ^[0-7]{1,4}$ ]] && (( (8#$mode & 01000) && (8#$mode & 0022) )); then
+                        mode="$(command_value stat -c '%u' "$current/$part" 2>/dev/null ||
+                                command_value stat -f '%u' "$current/$part" 2>/dev/null)" || mode=""
+                        ciip_web_above_owner "$mode" "$current/$part" "링크"
+                    fi
+                fi
                 [[ "$target" != /* ]] || current=""
                 rest="$target${rest:+/$rest}"
             done
@@ -371,18 +385,29 @@ ciip_web_acl_write() {
     [[ $'\n'"$listing" =~ $'\n'(user|group):[1-9][0-9]*:.w ]]
 }
 
+# Uses approved_uid of the caller. Without it the check never passes, so nothing is added.
+ciip_web_above_owner() {
+    local shown label="$3의 소유자가 root나 승인된 계정이 아님"
+    [[ "${approved_uid:-}" =~ ^[0-9]+$ && "$1" != 0 && "$1" != "$approved_uid" ]] || return 0
+    ciip_display_name shown "$2"
+    web_above_review=$((web_above_review+1))
+    [[ -n "$1" ]] || label="$3의 소유자 확인 불가"
+    web_above_notes+=$'\n'"- $label: $shown${1:+ (소유자 UID $1)}"
+}
+
 # Uses phase, path, current and seen of ciip_web_above.
 ciip_web_above_check() {
-    local other mode shown folder="${current:-/}" label=""
+    local other mode shown folder="${current:-/}" label="" uid=""
     # The folder of a file argument is handled by ciip_web_open_folders.
     if [[ "$phase" == supplied && ! -d "$path" && "${path%/*}/" -ef "$folder" ]]; then return 0; fi
     seen+="$folder"$'\n'
     for other in "$@"; do
         if [[ "$other" == /* && -d "$other" && ! -L "${other%/}" && "$other" -ef "$folder" ]]; then return 0; fi
     done
-    mode="$(command_value stat -Lc '%a' "$folder" 2>/dev/null ||
-            command_value stat -Lf '%Mp%Lp' "$folder" 2>/dev/null)" || mode=""
-    if [[ ! "$mode" =~ ^[0-7]{1,4}$ ]]; then
+    mode="$(command_value stat -Lc '%a %u' "$folder" 2>/dev/null ||
+            command_value stat -Lf '%Mp%Lp %u' "$folder" 2>/dev/null)" || mode=""
+    if [[ "$mode" =~ ^[0-7]{1,4}\ [0-9]+$ ]]; then uid="${mode#* }" mode="${mode% *}"; else mode=""; fi
+    if [[ -z "$mode" ]]; then
         label="상위 폴더의 권한 확인 불가"
         web_above_review=$((web_above_review+1))
     elif (( (8#$mode & 01002) == 0002 )); then
@@ -397,4 +422,5 @@ ciip_web_above_check() {
         ciip_display_name shown "$folder"
         web_above_notes+=$'\n'"- $label: $shown (권한 ${mode:-알 수 없음})"
     fi
+    if [[ -n "$uid" ]]; then ciip_web_above_owner "$uid" "$folder" "상위 폴더"; fi
 }
