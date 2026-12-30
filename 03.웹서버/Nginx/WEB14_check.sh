@@ -28,7 +28,7 @@ collect_config_path() {
     local path="$1" folder
     web_paths=("$path")
     [[ -L "${path%/}" ]] || return 0
-    if ! ciip_web_link_origin "${path%/}" "$approved_uid"; then return 0; fi
+    if ! ciip_web_link_origin "${path%/}" "$approved_uid" nginx_root_group; then return 0; fi
     web_paths=("$web_link_original")
     if [[ ! -d "$web_link_original" ]]; then
         folder="${web_link_original%/*}"
@@ -127,7 +127,7 @@ diagnose_web_config_permissions() {
     evidence="$ng_details$details"
     if (( $# )); then evidence+="
 - 점검 경로: ${checked}개
-- 기타 사용자 권한 부여: ${exposed}개
+- 기타 사용자 권한 부여: ${exposed}개${web_above_count}
 - 추가 확인: ${unresolved}건"; fi
     if (( ! $# )); then evidence+=$'\n- 점검 대상: 설정 경로 확인 불가'; fi
     if (( exposed )); then

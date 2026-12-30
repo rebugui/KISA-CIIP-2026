@@ -30,8 +30,8 @@ unix_path_blocked() {
 
 audit_unix_snmp_community() {
     local platform="$1" etc="$2" file dialect counts checked weak unresolved
-    local total=0 violations=0 pending=0 details="" display
-    local files=("$etc/snmp/snmpd.conf" "$etc/snmp/snmpd.local.conf")
+    local total=0 own=0 violations=0 scoped_weak=0 pending=0 details="" display
+    local files=("$etc/snmp/snmpd.conf" "$etc/snmp/snmpd.local.conf" "$etc/snmp/snmp.conf" "$etc/snmp/snmp.local.conf") scoped
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실행 설정의 범위와 SNMPv3 인증 정책을 확인하세요."
@@ -53,8 +53,20 @@ audit_unix_snmp_community() {
             "$etc/SnmpAgent.d/snmpd.conf") dialect=hpux ;;
             *) dialect=net ;;
         esac
-        if [[ -f "$file" ]] && counts=$(command_exec LC_ALL=C awk -v dialect="$dialect" '# Count policy results without emitting community values or credentials.
+        scoped=0
+        [[ "$file" != */snmp.conf && "$file" != */snmp.local.conf ]] || scoped=1
+        if [[ -f "$file" ]] && counts=$(command_exec LC_ALL=C awk -v scoped="$scoped" -v dialect="$dialect" '# Count policy results without emitting community values or credentials.
 /^[[:space:]]*#/ { next }
+# snmpd는 snmp.conf에서 [snmpd] 구역만 읽는다. 구역 이름 뒤에 지시자가 있으면 그 줄에만 적용된다.
+scoped {
+    inside=section
+    if ($0 ~ /^[[:space:]]*\[/) {
+        inside=(tolower($0) ~ /^[[:space:]]*\[[[:space:]]*snmpd[[:space:]]*\]/)
+        sub(/^[^]]*\][[:space:]]*/, "")
+        if ($0 == "" || $0 ~ /^#/) { section=inside; next }
+    }
+    if (!inside) next
+}
 {
     directive=tolower($1)
     if (directive ~ /^include(file|dir|search)?$/) {
@@ -96,11 +108,22 @@ END { printf "%d:%d:%d", checked, weak, unresolved }' "$file" 2>/dev/null) &&
             IFS=: read -r checked weak unresolved <<< "${counts##*$'\n'}"
             if (( weak > 0 )); then
                 ciip_display_name display "$file"
-                details+=$'\n'"- 미충족 $display:"$'\n'"${counts%$'\n'*}"
+                if (( scoped )); then
+                    scoped_weak=$((scoped_weak + weak))
+                    details+=$'\n'"- 적용 여부 확인 필요 $display의 [snmpd] 구역(기준 미충족 ${weak}건):"$'\n'"${counts%$'\n'*}"
+                else
+                    details+=$'\n'"- 미충족 $display:"$'\n'"${counts%$'\n'*}"
+                fi
             fi
             total=$((total + checked))
-            violations=$((violations + weak))
-            pending=$((pending + unresolved))
+            # snmp.conf의 값은 실행 중인 snmpd에 적용되는지 확인할 수 없어 양호나 취약의 근거로 쓰지 않는다.
+            if (( scoped )); then
+                pending=$((pending + weak + unresolved))
+            else
+                own=$((own + checked))
+                violations=$((violations + weak))
+                pending=$((pending + unresolved))
+            fi
         else
             pending=$((pending + 1))
         fi
@@ -112,10 +135,12 @@ END { printf "%d:%d:%d", checked, weak, unresolved }' "$file" 2>/dev/null) &&
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="확인한 SNMP 설정에서 community 복잡성 기준을 충족하지 않는 항목이 있습니다."
-    elif (( total > 0 && pending == 0 )); then
+    elif (( own > 0 && pending == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="확인한 기본 경로의 community가 복잡성 기준을 충족합니다."
+    elif (( scoped_weak > 0 )); then
+        inspection_summary="snmp.conf의 [snmpd] 구역에 복잡성 기준을 충족하지 않는 community가 있습니다. 실행 중인 snmpd에 적용되는지 확인하세요."
     fi
 }
 

@@ -84,7 +84,8 @@ function expand(f,    i,k,path,j,re,d,match_key) {
                 else plain[j]=1
             }
             if (name[k]=="rewrite" || (name[k]=="return" && (first[k] ~ /^30[1278]$/ || first[k] ~ /^https?:/))) redirects[server[j]]++
-            if (name[k] ~ /^(more_set_headers|more_clear_headers|add_header_inherit|header_filter_by_lua.*)$/) header_extra=1
+            if (name[k] ~ /^(more_set_headers|more_clear_headers|add_header_inherit|js_header_filter|header_filter_by_lua.*)$/)
+                header_extra=header_extra (header_extra==""?"":", ") at[k] " " name[k]
             if (name[k]=="ssl_reject_handshake" && first[k]=="on") tls_unknown=1
             if (tolower(val[k]) ~ /x[-_]forwarded[-_](proto|ssl|scheme)|front[-_]end[-_]https/ ||
                 name[k]=="real_ip_header" || (name[k]=="listen" && args[k] ~ /(^| )proxy_protocol( |$)/)) {
@@ -139,15 +140,17 @@ function inspect_header(b,    t,i,k,h,v) {
     }
 }
 # Headers of the server behind are passed on unless a line hides them.
-function backend_headers(    b,i,j,k,t,hide,hidden,places) {
-    for (b=1;b<=nodes;b++) for (i=1;server[b] && gateway[b] && i<=size[b];i++) {
+function backend_headers(    b,i,j,k,t,hide,hidden,places,programs) {
+    for (b=1;b<=nodes;b++) for (i=1;server[b] && (gateway[b] || generated[b]) && i<=size[b];i++) {
         k=entry[b,i]
+        if (name[k]=="js_content") programs=programs (programs==""?"":", ") at[k] route[b]
         if (name[k] !~ /^(proxy|fastcgi|grpc|scgi|uwsgi|cgi)_pass$/) continue
         hide=name[k]; sub(/pass$/,"hide_header",hide); t=source_of(b,hide); hidden=0
         for (j=1;j<=size[t];j++) if (name[entry[t,j]]==hide && tolower(first[entry[t,j]])=="x-powered-by") hidden=1
         if (!hidden) places=places (places==""?"":", ") at[k] route[b]
     }
     if (places!="") print "- 뒷단 서버가 보낸 헤더(X-Powered-By 등)는 확인하지 않음: " places
+    if (programs!="") print "- njs 프로그램(js_content)이 보낸 헤더는 확인하지 않음: " programs
 }
 # An "if" block that sets nothing for this item keeps the value above it. Only a
 # safe value settles it, because a covered server value is not judged elsewhere.
@@ -329,7 +332,7 @@ function report(    b,p,k,i,key,v) {
     }
     if (scope=="errors" && !defined && missing && !unknown) bad++
     if (missing) unknown++
-    if (scope=="server_tokens" && header_extra) unknown++
+    if (scope=="server_tokens" && header_extra!="") { print "- 응답 헤더를 바꿀 수 있는 설정: " header_extra; unknown++ }
     if (scope=="server_tokens") backend_headers()
     if (scope=="auth_basic" || (candidates && scope!="password")) unknown++
     if (scope=="client_max_body_size" || (scope=="password" && !candidates)) unknown++

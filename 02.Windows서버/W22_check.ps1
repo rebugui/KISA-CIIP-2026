@@ -48,8 +48,9 @@ function Get-OtherFtpEvidence {
         }
         $running = @($all | Where-Object { $_.Status -eq 'Running' })
         $found = @($running | Where-Object {
-            ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
-            $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
+            # SFTP, TFTP, FTP 클라이언트라는 말을 빼고도 FTP 서버로 보이는 이름만 센다. 이름에 FTP가 없는 제품은 따로 적는다.
+            $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and
+            ("$($_.Name)|$($_.DisplayName)" -replace '[ts]ftp|softp|ftps? client(?!.*server)', '') -match 'ftp|filezilla|serv-u|globalscape'
         } | ForEach-Object { "서비스 $($_.Name)" })
         if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
             try {
@@ -229,6 +230,8 @@ if (!$signals.Count) {
         $summary = "Microsoft FTP 외의 FTP 서버가 실행 중이거나 실행 여부를 확인하지 못했습니다. 해당 서버의 설정을 확인하세요: $($otherFtp -join ', ')"
         $commandOutput += "`n- 타사 FTP: $($otherFtp -join ', ')"
     }
+} elseif ($finalResult -eq 'MANUAL' -and $signals[0] -notmatch '^(MS)?FTPSVC ') {
+    $summary += " FTP 서비스 조회 결과: $($signals -join ', ')"
 }
 # 2. lib를 통한 결과 저장
 $purpose = "FTP 서비스 디렉터리의 접근 권한을 적절하게 설정하여 의도치 않은 정보 유출을 방지하기 위함"

@@ -62,6 +62,11 @@ try {
     $summary = "진단 실패: 수동 확인 필요"
     $status = "수동진단"
     $commandOutput = '- CrashOnAuditFail: 확인 불가'
+    # 레지스트리 값이나 키가 없는 것과 읽지 못한 것을 구분한다. 판정은 같다.
+    if ($_.Exception -is [System.Management.Automation.PSArgumentException] -or $_.Exception -is [System.Management.Automation.ItemNotFoundException]) {
+        $commandOutput = '- CrashOnAuditFail: 값 없음'
+        $summary = "CrashOnAuditFail 값이 없습니다. 로컬 보안 정책에서 '감사: 보안 감사를 로그 할 수 없는 경우 즉시 시스템 종료' 정책의 적용 상태를 확인하세요."
+    }
 }
 
 # 2. lib를 통한 결과 저장

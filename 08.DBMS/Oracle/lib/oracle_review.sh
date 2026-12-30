@@ -402,8 +402,10 @@ oracle_listener_status() {
 # Compare the last change of file $2 with the start time in the lsnrctl output $1.
 # Sets listener_file_age to before, after, zone or unknown, and listener_file_mtime_before.
 # The change time counts too: cp -p and touch can set an old modification time.
+# A link on the path can be pointed at an old file after the start, so its own time counts as well.
 oracle_listener_file_age() {
-    local start start_epoch="" times uptime now changed margin=86400
+    local start start_epoch="" times uptime now changed margin=86400 path link target steps=0
+    local -a paths
     listener_file_age=unknown listener_file_mtime_before=0
     start="$(sed -n 's/^Start Date[[:blank:]][[:blank:]]*\([0-9]\{2\}-[A-Z]\{3\}-[0-9]\{4\} [0-9]\{2\}:[0-9]\{2\}:[0-9]\{2\}\)[[:blank:]]*$/\1/p' <<< "$1")"
     if [[ -n "$start" ]]; then
@@ -416,6 +418,27 @@ oracle_listener_file_age() {
     changed="${BASH_REMATCH[2]}"
     (( BASH_REMATCH[1] >= start_epoch )) || listener_file_mtime_before=1
     (( BASH_REMATCH[1] <= changed )) || changed="${BASH_REMATCH[1]}"
+    paths=("$2")
+    while (( ${#paths[@]} && steps < 200 )); do
+        steps=$((steps + 1))
+        path="${paths[${#paths[@]}-1]}"
+        unset "paths[${#paths[@]}-1]"
+        while [[ "$path" == *//* ]]; do path="${path%%//*}/${path#*//}"; done
+        path="${path%/}"
+        [[ "$path" == */* ]] || continue
+        if [[ -L "$path" ]]; then
+            link="$(command_exec stat -c '%Z' -- "$path" 2>/dev/null || command_exec stat -f '%c' "$path" 2>/dev/null)" || link=""
+            target="$(readlink "$path" 2>/dev/null)" || target=""
+            if [[ ! "$link" =~ ^[0-9]+$ || -z "$target" ]]; then listener_file_mtime_before=0; return 0; fi
+            if (( link >= start_epoch )); then listener_file_mtime_before=0; fi
+            (( link <= changed )) || changed="$link"
+            [[ "$target" == /* ]] || target="${path%/*}/$target"
+            paths+=("$target")
+        fi
+        paths+=("${path%/*}")
+    done
+    # Too many links to follow means the comparison stays unknown.
+    if (( ${#paths[@]} )); then listener_file_mtime_before=0; return 0; fi
     # The start date has no time zone. The uptime shows whether it was read in the right one.
     uptime="$(sed -n 's/^Uptime[[:blank:]][[:blank:]]*\([0-9]\{1,6\}\) days* \([0-9]\{1,2\}\) hr[.]* \([0-9]\{1,2\}\) min[.]* \([0-9]\{1,2\}\) sec.*$/\1 \2 \3 \4/p' <<< "$1")"
     if [[ "$uptime" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then

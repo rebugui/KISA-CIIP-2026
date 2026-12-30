@@ -76,7 +76,9 @@ ciip_sshd_scope_file() {
     for path in ${stack[@]+"${stack[@]}"}; do
         [[ ! "$path" -ef "$file" ]] || return 1
     done
-    local -a stack=(${stack[@]+"${stack[@]}"} "$file")
+    # Bash 4.4는 같은 이름의 지역 배열을 먼저 비우므로 다른 이름에 옮긴 뒤 만든다.
+    local -a above=(${stack[@]+"${stack[@]}"})
+    local -a stack=(${above[@]+"${above[@]}"} "$file")
     directives=$(command_exec LC_ALL=C awk -v no_match="${no_match:-false}" '
         {
             sub(/^[ \t]+/, "")

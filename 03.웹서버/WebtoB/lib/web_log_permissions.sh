@@ -69,27 +69,35 @@ web_log_group_is_approved() {
 
 # 0: 그룹 구성원이 root·승인 UID뿐, 1: 다른 구성원 있음, 2: 확인 불가.
 web_log_group_member_state() {
-    local gid="$1" passwd=/etc/passwd group=/etc/group
+    local gid="$1" passwd=/etc/passwd group=/etc/group shadow=""
     [[ -f "$passwd" && -r "$passwd" && -f "$group" && -r "$group" ]] || return 2
     declare -F ciip_external_account_source >/dev/null || return 2
     ! ciip_external_account_source passwd || return 2
     ! ciip_external_account_source group || return 2
+    if [[ -f /etc/gshadow && -r /etc/gshadow ]]; then shadow=/etc/gshadow; fi
     command_exec CIIP_LOG_GID="$gid" CIIP_LOG_UID="$approved_uid" awk -F: '
+        function members(text,    list, n, i) {
+            n=split(text, list, ",")
+            for (i=1; i<=n; i++) {
+                if (!(list[i] in uid)) unknown=1
+                else if (uid[list[i]] != 0 && uid[list[i]] != approved) other=1
+            }
+        }
+        # Anyone who knows the password of a group can join it.
+        function password(text) { if (text !~ /^(x|[!*].*)?$/) unknown=1 }
         BEGIN { gid=ENVIRON["CIIP_LOG_GID"]; approved=ENVIRON["CIIP_LOG_UID"] }
         FILENAME == ARGV[1] {
             uid[$1]=$3
             if ($4 == gid && $3 != 0 && $3 != approved) other=1
             next
         }
-        $3 == gid {
-            found=1; n=split($4, list, ",")
-            for (i=1; i<=n; i++) {
-                if (!(list[i] in uid)) unknown=1
-                else if (uid[list[i]] != 0 && uid[list[i]] != approved) other=1
-            }
+        FILENAME == ARGV[3] {
+            if ($1 in names) { password($2); members($3); members($4) }
+            next
         }
+        $3 == gid { found=1; names[$1]=1; password($2); members($4) }
         END { exit other ? 1 : (unknown || !found) ? 2 : 0 }
-    ' "$passwd" "$group"
+    ' "$passwd" "$group" ${shadow:+"$shadow"}
 }
 
 web_log_path_needs_acl_review() {

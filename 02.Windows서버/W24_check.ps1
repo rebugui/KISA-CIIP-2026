@@ -96,8 +96,9 @@ function Get-OtherFtpEvidence {
         }
         $running = @($all | Where-Object { $_.Status -eq 'Running' })
         $found = @($running | Where-Object {
-            ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
-            $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
+            # SFTP, TFTP, FTP 클라이언트라는 말을 빼고도 FTP 서버로 보이는 이름만 센다. 이름에 FTP가 없는 제품은 따로 적는다.
+            $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and
+            ("$($_.Name)|$($_.DisplayName)" -replace '[ts]ftp|softp|ftps? client(?!.*server)', '') -match 'ftp|filezilla|serv-u|globalscape'
         } | ForEach-Object { "서비스 $($_.Name)" })
         if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
             try {
@@ -237,12 +238,14 @@ if (!$signals.Count) {
         $summary = "FTP 사용 여부 또는 추가 FTP 서버를 확인해야 합니다. 해당 서버의 설정을 확인하세요: $($otherFtp -join ', ')"
         $details += "- FTP 추가 확인: $($otherFtp -join ', ')"
     }
+} elseif ($finalResult -eq 'MANUAL' -and $signals[0] -notmatch '^(MS)?FTPSVC ') {
+    $summary += " FTP 서비스 조회 결과: $($signals -join ', ')"
 }
 $commandOutput = $details -join [Environment]::NewLine
 
 # 2. lib를 통한 결과 저장
 $purpose = "FTP 접근 시 특정 IP 주소에 대해 콘텐츠 접근을 허용하여 서비스 보안성을 강화하기 위함"
-$threat = "FTP 프로토콜은 로그온 시 지정된 자격 증명이나 데이터 자체가 암호화되지 않고 모든 자격 증명을 일반 텍스트로 네트워크를 통해 전송되는 특성상 서버 클라이언트 간 트래픽 스니 핑을 통해 인증 정보가 쉽게 노출될 위험이 존재함"
+$threat = "FTP 프로토콜은 로그온 시 지정된 자격 증명이나 데이터 자체가 암호화되지 않고 모든 자격 증명을 일반 텍스트로 네트워크를 통해 전송되는 특성상 서버 클라이언트 간 트래픽 스니핑을 통해 인증 정보가 쉽게 노출될 위험이 존재함"
 $criteria_good = "특정 IP 주소에서만 FTP 서버에 접속하도록 접근 제어 설정을 적용한 경우"
 $criteria_bad = "특정 IP 주소에서만 FTP 서버에 접속하도록 접근 제어 설정을 적용하지 않는 경우 ※조치 시 마스터 속성과 모든 사이트에 적용함"
 $remediation = "특정 IP 주소에서만 FTP 서버에 접속하도록 접근 제어 설정"

@@ -80,9 +80,9 @@ diagnose_web_config_permissions() {
     details+="$web_above_notes"
     if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
 
-    printf -v evidence -- '- 점검 경로: %s개\n- 기타 사용자 권한 부여: %s개\n- 추가 확인: %s개' "$checked" "$exposed" "$unresolved"
+    printf -v evidence -- '- 점검 경로: %s개\n- 기타 사용자 권한 부여: %s개%s\n- 추가 확인: %s개' "$checked" "$exposed" "$web_above_count" "$unresolved"
     evidence+="$details${web_missing_config:-}"
-    if (( ! $# )); then evidence+=$'\n- 확인 범위: 보호 대상 경로 미지정'; fi
+    if (( ! $# )); then evidence+=$'\n- 확인 범위: 보호 대상 경로 미지정'"$jeus_hidden_note"; fi
     if (( exposed )); then
         result="VULNERABLE"
         status="취약"

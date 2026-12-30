@@ -100,7 +100,7 @@ $purpose = "취약한 SNMP 서비스를 비활성화하여 시스템의 주요 �
 $threat = "취약한 SNMP 서비스를 사용하는 경우 서비스 거부 공격(DoS, DDoS), 버퍼오버플로우, 비인가 접속 등의 공격 위험이 존재함"
 $criteria_good = "SNMP 서비스를 사용하지 않는 경우 또는 Community String을 설정하여 SNMP 서비스를 사용하는 경우"
 $criteria_bad = "불필요하게 SNMP 서비스를 사용하는 경우"
-$remediation = "불필요시 서비스 중지/ 사용 안 함"
+$remediation = "불필요시 서비스 중지/사용 안 함"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

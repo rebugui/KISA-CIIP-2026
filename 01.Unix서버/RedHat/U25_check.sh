@@ -78,7 +78,7 @@ audit_linux_world_writable() {
         fi
     done
 
-    for root in "${roots[@]}"; do
+    for root in ${roots[@]+"${roots[@]}"}; do
         if ! device="$(command_exec stat -Lc '%d' -- "$root" 2>/dev/null)"; then
             complete=false
             continue

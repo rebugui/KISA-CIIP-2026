@@ -20,7 +20,7 @@ inspect_evidence() (
     local file value checked=0 enabled=0 partial=0 roots=0 links=0 unavailable=0 linked="" verdict=MANUAL tmp
     tmp=$(mktemp -d) || exit 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
-    local matched scanned_root
+    local matched scanned_root physical
     local -a configs=() scanned_roots=()
     while (( $# )); do
         if [[ "$1" == --document-root ]]; then
@@ -32,6 +32,14 @@ inspect_evidence() (
                 file="${file%/}"
             done
             webtob_input_note "$file" "$root_label"
+            # A path with .. is read as the folder it leads to, so that / is not searched as /.. either.
+            if [[ ! -L "$file" && "$file/" == */../* ]] && physical="$(webtob_physical_directory "$file")"; then
+                file="$physical"
+                webtob_input_note "$file" "위 서비스 루트의 실제 경로"
+            fi
+            for scanned_root in ${scanned_roots[@]+"${scanned_roots[@]}"}; do
+                [[ -L "$file" || ! "$file" -ef "$scanned_root" ]] || continue 2
+            done
             if [[ -L "$file" ]]; then
                 links=$((links+1)); unavailable=$((unavailable+1)); webtob_input_note "$file" "심볼릭 링크"
             elif [[ "$file" != /* || ! -d "$file" || "$file" == / ]] ||
@@ -104,10 +112,10 @@ inspect_evidence() (
 
 ITEM_ID="WEB-12"
 ITEM_NAME="웹 서비스 링크 사용 금지"
-GUIDELINE_PURPOSE="무분별한 심볼 릭 링크, 별칭(aliases) 등을 제거하여 허용하지 않은 경로에서의 접근을 차단해 경로 검증을 우회한 시스템 파일 접근을 방지하기 위함"
-GUIDELINE_THREAT="보안상 민감한 내용이 포함되어 있는 파일이 악의적인 사용자에게 노출될 경우 침해 사고로 이어질 위험이 존재함 접근을 허용한 웹 디렉터리 내에 서버의 다른 디렉터리나 파일들에 접근할 수 있는 심볼 릭 링크, aliases, 바로가기 등이 존재하는 경우 해당 링크를 통해 허용하지 않은 다른 디렉터리에 액세스할 수 있는 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="심볼 릭 링크,aliases, 바로가기 등의 링크 사용을 허용하지 않는 경우"
-GUIDELINE_CRITERIA_BAD="심볼 릭 링크,aliases, 바로가기 등의 링크 사용을 허용하는 경우"
+GUIDELINE_PURPOSE="무분별한 심볼릭 링크, 별칭(aliases) 등을 제거하여 허용하지 않은 경로에서의 접근을 차단해 경로 검증을 우회한 시스템 파일 접근을 방지하기 위함"
+GUIDELINE_THREAT="보안상 민감한 내용이 포함되어 있는 파일이 악의적인 사용자에게 노출될 경우 침해 사고로 이어질 위험이 존재함 접근을 허용한 웹 디렉터리 내에 서버의 다른 디렉터리나 파일들에 접근할 수 있는 심볼릭 링크, aliases, 바로가기 등이 존재하는 경우 해당 링크를 통해 허용하지 않은 다른 디렉터리에 액세스할 수 있는 위험이 존재함"
+GUIDELINE_CRITERIA_GOOD="심볼릭 링크,aliases, 바로가기 등의 링크 사용을 허용하지 않는 경우"
+GUIDELINE_CRITERIA_BAD="심볼릭 링크,aliases, 바로가기 등의 링크 사용을 허용하는 경우"
 GUIDELINE_REMEDIATION="웹 서비스 링크 사용 제한 설정"
 
 # 운영 설정 파일과 서비스 루트를 함께 지정합니다. 루트마다 --document-root PATH를 사용합니다.

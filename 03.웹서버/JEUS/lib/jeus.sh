@@ -2,21 +2,28 @@
 source "$SCRIPT_DIR/lib/web_xml.sh" || return 1
 
 # One installed domain is the review target. Several domains need an explicit choice.
+# jeus_hidden_note names the folders that kept the script from choosing. Its lines start with a newline.
+jeus_hidden_note=""
 if [[ -z "${CIIP_JEUS_SECURITY_DIR:-}" && "${JEUS_HOME:-}" == /* ]]; then
     jeus_domains=()
     for jeus_domain in "${JEUS_HOME%/}"/domains/*/config/security/SYSTEM_DOMAIN "${JEUS_HOME%/}"/*/config/security/SYSTEM_DOMAIN; do
         [[ ! -d "$jeus_domain" ]] || jeus_domains+=("$jeus_domain")
     done
     # A folder that this account cannot open may be another domain.
-    jeus_hidden=0
-    if [[ -d "${JEUS_HOME%/}/domains" && ! -r "${JEUS_HOME%/}/domains" ]]; then jeus_hidden=1; fi
+    if [[ -d "${JEUS_HOME%/}/domains" && ! -r "${JEUS_HOME%/}/domains" && -x "${JEUS_HOME%/}/domains" ]]; then
+        ciip_display_name jeus_domain "${JEUS_HOME%/}/domains"
+        jeus_hidden_note+=$'\n'"- 도메인을 고르지 못함: $jeus_domain 폴더의 목록을 읽을 수 없음"
+    fi
     for jeus_domain in "${JEUS_HOME%/}"/domains "${JEUS_HOME%/}"/domains/* \
                        "${JEUS_HOME%/}"/domains/*/config "${JEUS_HOME%/}"/domains/*/config/security; do
         # A file system mounted on domains has this root-only folder. It is not a domain.
         [[ "$jeus_domain" != */domains/lost+found ]] || continue
-        if [[ -d "$jeus_domain" && ! -x "$jeus_domain" || -L "$jeus_domain" && ! -e "$jeus_domain" ]]; then jeus_hidden=1; fi
+        if [[ -d "$jeus_domain" && ! -x "$jeus_domain" || -L "$jeus_domain" && ! -e "$jeus_domain" ]]; then
+            ciip_display_name jeus_domain "$jeus_domain"
+            jeus_hidden_note+=$'\n'"- 도메인을 고르지 못함: $jeus_domain 폴더를 열 수 없음"
+        fi
     done
-    if (( ${#jeus_domains[@]} == 1 && ! jeus_hidden )); then export CIIP_JEUS_SECURITY_DIR="${jeus_domains[0]}"; fi
+    if (( ${#jeus_domains[@]} == 1 )) && [[ -z "$jeus_hidden_note" ]]; then export CIIP_JEUS_SECURITY_DIR="${jeus_domains[0]}"; fi
 fi
 
 # Sets jeus_domain_dir to the reviewed domain. Fails when another installed domain could be the target.

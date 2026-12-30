@@ -248,6 +248,15 @@ tc_effective_web() {
     local -a files
     tc_inventory_apps
     tc_enabled=0 tc_checked=0 tc_secure_apps=0 tc_constraints=0 tc_code=0
+    if [[ -z "$tc_base" ]]; then return 0; fi
+    for file in "${tc_contexts[@]}"; do
+        [[ "$file" != "$tc_server" ]] || continue
+        if ! facts=$(tomcat_facts inventory "$file") || [[ "$facts" != ROOT$'\t'Context$'\t'* || "$facts"$'\n' == *$'\nDEPLOYMENT\t'*$'\ttrue\n'* ]]; then
+            tc_unknown "$file 적용 범위"
+        fi
+        # Resources can add a library folder from outside the application.
+        if [[ "$mode" != transport && "$facts" == *$'\nLIBRARY\t'* ]]; then tc_dynamic=1; fi
+    done
     if (( tc_dynamic )); then
         # The guideline judges the settings in web.xml. Code can also register these servlets.
         if [[ "$mode" == transport ]]; then tc_unknown '동적 매핑 및 WEB-INF 라이브러리'
@@ -258,13 +267,6 @@ tc_effective_web() {
             tc_code=1
         fi
     fi
-    if [[ -z "$tc_base" ]]; then return 0; fi
-    for file in "${tc_contexts[@]}"; do
-        [[ "$file" != "$tc_server" ]] || continue
-        if ! facts=$(tomcat_facts inventory "$file") || [[ "$facts" != ROOT$'\t'Context$'\t'* || "$facts"$'\n' == *$'\nDEPLOYMENT\t'*$'\ttrue\n'* ]]; then
-            tc_unknown "$file 적용 범위"
-        fi
-    done
     file=$tc_base/conf/web.xml
     if facts=$(tomcat_facts effective-web "$file") && [[ "$facts" == ROOT$'\t'web-app$'\t'* ]]; then
         common="SOURCE"$'\t'"$file"$'\n'"$facts"$'\n'
@@ -279,7 +281,7 @@ tc_effective_web() {
             if [[ ! -e "$file" && ! -L "$file" ]]; then
                 if [[ "$file" == "$dir/WEB-INF/web.xml" ]]; then
                     # web.xml is optional: such an application runs with the shared settings.
-                    if [[ "$mode" != transport && ( ! -e "$dir/WEB-INF" || -x "$dir/WEB-INF" ) ]]; then tc_note "$file: 없음 (공통 web.xml 설정 적용)"; continue; fi
+                    if [[ "$mode" != transport && ( ( ! -e "$dir/WEB-INF" && ! -L "$dir/WEB-INF" ) || -x "$dir/WEB-INF" ) ]]; then tc_note "$file: 없음 (공통 web.xml 설정 적용)"; continue; fi
                     tc_unknown "$file"; block=""; break
                 fi
                 continue

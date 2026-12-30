@@ -43,6 +43,9 @@ read_tmout_setting() {
     command_exec LC_ALL=C awk '
         /^[ \t]*#/ { next }
         { sub(/[ \t]#.*/, "") }
+        # &&나 ||로 끝난 줄의 다음 줄은 조건에 따라 실행된다.
+        joined && /(^|[^A-Za-z0-9_])TMOUT=/ { bad=1 }
+        NF { joined=($0 ~ /(&&|[|][|]|\\)[ \t]*$/) }
         # 조건문, 반복문, 함수 안의 값은 적용 여부를 정하지 않는다.
         /^[ \t]*(function[ \t]+[A-Za-z_]|[A-Za-z_][A-Za-z0-9_]*[ \t]*\(\))/ { body=1 }
         body && /(^|[^A-Za-z0-9_])TMOUT=/ { bad=1 }
@@ -149,7 +152,7 @@ diagnose() {
     # csh 계열 로그인 계정은 TMOUT이 아니라 autologout(분)을 사용한다.
     if [[ "$read_failed" == false ]]; then
         local csh_users="" csh_valid=false csh_file csh_values="" csh_value csh_problem="" csh_unknown=false
-        local shell_scope="" csh_conflict=""
+        local shell_scope="" csh_conflict="" csh_blind=""
         if [ ! -r /etc/passwd ] ||
            ! shell_scope=$(command_exec awk -F: '
                 NF != 7 || $1 == "" || $1 ~ /^[+-]/ { other=1; next }
@@ -191,6 +194,14 @@ diagnose() {
                     continue
                 fi
                 csh_values="${csh_values} ${csh_value}"
+                csh_value=$(unix_startup_includes "$csh_file" "autologout" "^[ \t]*set[ \t]+autologout")
+                if [[ -n "$csh_value" && -z "$(grep -v '^?' <<< "$csh_value")" ]]; then
+                    csh_blind="${csh_value//$'\n'/, }"
+                elif [[ -n "$csh_value" ]]; then
+                    csh_unknown=true
+                    csh_value="${csh_value//\?/}"
+                    csh_conflict=" (autologout을 바꿀 수 있는 다른 파일: ${csh_value//$'\n'/, })"
+                fi
             done
             for csh_value in $csh_values; do
                 if [[ ! "$csh_value" =~ ^[0-9]+$ ]]; then
@@ -207,6 +218,11 @@ diagnose() {
                 csh_conflict=" (파일마다 값이 다름:${csh_values//$'\n'/ })"
             fi
             [ -n "${csh_values// /}" ] || csh_problem="autologout 미설정"
+            # 대상을 정할 수 없는 줄은 양호만 막는다.
+            if [[ -n "$csh_blind" && -z "$csh_problem" && "$csh_unknown" == false ]]; then
+                csh_unknown=true
+                csh_conflict=" (${csh_blind//\?/})"
+            fi
             command_result+="${newline}- csh 계정: ${csh_users% }"
             if [[ "$csh_unknown" == true ]]; then
                 command_result+="${newline}- autologout(분): 확인 불가${csh_conflict:- (설정 조회 또는 해석 실패)}"
@@ -231,6 +247,7 @@ diagnose() {
             inspection_summary="로그인 셸이 모두 csh 계열이고 자동 종료 설정이 10분 이하입니다."
         fi
     fi
+    audit_unix_timeout_includes /etc/profile
     if [[ "$diagnosis_result" == GOOD ]]; then audit_unix_personal_timeouts /etc/passwd; fi
 
     save_dual_result \

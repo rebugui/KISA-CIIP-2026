@@ -297,8 +297,11 @@ audit_unix_inet_services() {
         done
     fi
 
-    if [[ -n "$xinetd_directory" && ( -e "$xinetd_directory" || -L "$xinetd_directory" ) ]]; then
-        if [[ ! -d "$xinetd_directory" || ! -r "$xinetd_directory" || ! -x "$xinetd_directory" ]]; then
+    local defaults_file="${xinetd_directory%/*}/xinetd.conf"
+    if [[ -n "$xinetd_directory" &&
+          ( -e "$xinetd_directory" || -L "$xinetd_directory" || -e "$defaults_file" || -L "$defaults_file" ) ]]; then
+        if [[ ( -e "$xinetd_directory" || -L "$xinetd_directory" ) &&
+              ( ! -d "$xinetd_directory" || ! -r "$xinetd_directory" || ! -x "$xinetd_directory" ) ]]; then
             unknown=$((unknown + 1))
         else
             # Telnet: xinetd 프로세스가 없음을 확인하면 남은 설정은 활성 근거로 세지 않는다.
@@ -314,25 +317,56 @@ audit_unix_inet_services() {
                } END { exit (!seen || found) }' <<< "$processes"; then
                 xinetd_stopped=true
             fi
+            # 서비스는 xinetd.conf 본문이나 include·includedir로 읽는 다른 경로에도 적을 수 있다.
+            local file names_list="${xinetd_services[*]}" index=0 kind included name known=$'\n'"$xinetd_directory"$'\n'
+            local -a xinetd_files=()
+            if [[ "$xinetd_stopped" == false ]]; then
+                xinetd_files=("$defaults_file")
+                # xinetd는 디렉터리에서 이름에 '.'이 있거나 '~'로 끝나는 파일을 읽지 않는다.
+                for name in "$xinetd_directory"/*; do
+                    case "${name##*/}" in *.*|*~) ;; *) xinetd_files+=("$name") ;; esac
+                done
+            fi
+            while (( index < ${#xinetd_files[@]} )); do
+                file="${xinetd_files[index]}"
+                index=$((index + 1))
+                [[ -f "$file" ]] || continue
+                (( index <= 1000 )) || { unknown=$((unknown + 1)); break; }
+                while read -r kind included; do
+                    [[ "$included" == /* && "$known" != *$'\n'"$included"$'\n'* ]] || continue
+                    known+="$included"$'\n'
+                    if [[ "$kind" == include ]]; then
+                        case " ${xinetd_files[*]} " in *" $included "*) continue ;; esac
+                        ! unix_path_blocked "$included" || unknown=$((unknown + 1))
+                        xinetd_files+=("$included")
+                    elif [[ -d "$included" && -r "$included" && -x "$included" ]]; then
+                        for name in "$included"/*; do
+                            case "${name##*/}" in *.*|*~) ;; *) xinetd_files+=("$name") ;; esac
+                        done
+                    elif [[ -e "$included" ]] || unix_path_blocked "$included"; then
+                        unknown=$((unknown + 1))
+                    fi
+                done < <(command_exec awk '$1 == "include" || $1 == "includedir" { sub(/\/+$/, "", $2); print $1, $2 }' "$file" 2>/dev/null)
+            done
             # defaults의 disabled·enabled 목록이 서비스를 끌 수 있으면 disable = no만으로 활성으로 세지 않는다.
-            local defaults_file="${xinetd_directory%/*}/xinetd.conf" defaults_review=false
-            if [[ "$profile" == telnet && "$xinetd_stopped" == false && ( -e "$defaults_file" || -L "$defaults_file" ) ]]; then
+            local defaults_review=false
+            for file in ${xinetd_files[@]+"${xinetd_files[@]}"}; do
+                # 폴더와 끊긴 링크는 xinetd가 읽지 않는다. 아래에서 조회 불가로 센다.
+                [[ "$profile" == telnet && ( -f "$file" || ( "$file" == "$defaults_file" && ( -e "$file" || -L "$file" ) ) ) ]] || continue
+                # 목록은 보통 xinetd.conf에 두므로, xinetd.d의 파일을 읽지 못한 것만으로 목록이 있다고 보지 않는다.
+                [[ -r "$file" || "${file%/*}" != "$xinetd_directory" ]] || continue
                 if ! result=$(command_exec awk '
                     { sub(/#.*/, "") }
                     tolower($0) ~ /^[[:space:]]*(disabled|enabled)[[:space:]]*[-+]?=/ { found=1 }
                     END { print found+0 }
-                ' "$defaults_file" 2>/dev/null) || [[ "$result" != 0 ]]; then
+                ' "$file" 2>/dev/null) || [[ "$result" != 0 ]]; then
                     defaults_review=true
-                    ciip_display_name protocol "$defaults_file"
+                    ciip_display_name protocol "$file"
                     details+=$'\n'"  - xinetd: $protocol (disabled·enabled 목록 확인 필요)"
                 fi
-            fi
-            local file names_list="${xinetd_services[*]}"
-            for file in "$xinetd_directory"/*; do
-                [[ "$xinetd_stopped" == false ]] || break
+            done
+            for file in ${xinetd_files[@]+"${xinetd_files[@]}"}; do
                 [[ -e "$file" || -L "$file" ]] || continue
-                # xinetd는 이름에 '.'이 있거나 '~'로 끝나는 파일을 읽지 않는다.
-                case "${file##*/}" in *.*|*~) continue ;; esac
                 if [[ -f "$file" ]] && result=$(command_exec awk -v names="$names_list" -v base="${file##*/}" '
                     BEGIN { n=split(names, list, " "); for (i=1; i<=n; i++) wanted[list[i]]=1 }
                     function close_block() {
@@ -359,7 +393,8 @@ audit_unix_inet_services() {
                     while IFS= read -r state_line; do
                         case "$state_line" in
                             ""|yes) continue ;;
-                            no) if [[ "$defaults_review" == true ]]; then unknown=$((unknown + 1)); else enabled=$((enabled + 1)); fi ;;
+                            # Telnet 외에는 defaults 목록과 xinetd 실행 여부를 보지 않으므로 xinetd.d 밖의 서비스는 확인 대상으로 둔다.
+                            no) if [[ "$defaults_review" == true || ( "${file%/*}" != "$xinetd_directory" && "$profile" != telnet ) ]]; then unknown=$((unknown + 1)); else enabled=$((enabled + 1)); fi ;;
                             *) unknown=$((unknown + 1)) ;;
                         esac
                         ciip_display_name protocol "$file"
@@ -1178,7 +1213,7 @@ unix_open_nfs_shares() {
             allowed=1
             for (i=1; i<=n; i++) {
                 if (item[i] ~ /^sec=/) { allowed=plain(substr(item[i], 5)); continue }
-                if (item[i] ~ /^(none|access)=/) return 0
+                if (item[i] ~ /^(none|access)=/ || item[i] ~ /^(none|secure)$/) return 0
                 if (item[i] ~ /^(ro|rw)=/) {
                     if (platform == "Solaris" && item[i] ~ /=[*]$/) { if (allowed) bare=1 } else listed=1
                 } else if (item[i] == "ro" || item[i] == "rw") { if (allowed) bare=1; else other=1 }
@@ -1191,7 +1226,7 @@ unix_open_nfs_shares() {
             if ($2 !~ /^-./) return 0
             n=split(substr($2, 2), item, ",")
             for (i=1; i<=n; i++) {
-                if (item[i] ~ /^(access|refer)=/) return 0
+                if (item[i] ~ /^(access|refer)=/ || item[i] == "secure") return 0
                 # AIX는 access=가 없으면 ro=·rw= 목록에 없는 서버도 접근할 수 있다.
                 if (kind == "hpux" && item[i] ~ /^(ro|rw)=/) return 0
                 if (item[i] ~ /^sec=/) { sec=1; if (plain(substr(item[i], 5))) sys=1 }
@@ -1432,6 +1467,116 @@ unix_network_mount_gate() {
         status="수동진단"
         inspection_summary="$note"
     fi
+}
+
+# 시작 파일 $1이 읽어 들이는 파일 가운데 $2(정규식)가 있거나 내용을 확인할 수 없는 것을 한 줄씩 출력한다. 실행하지 않는다.
+# $3(정규식)이 있는 줄보다 앞에서 읽는 파일은 뒤의 값이 우선하므로 뺀다. $4(패턴)는 따로 점검하는 파일이다.
+# $5는 홈이며, 비워 두면 계정마다 따로 점검하는 시작 파일은 뺀다. 대상을 정할 수 없는 줄은 '?'로 시작하며, 양호만 막거나 현황에만 적는다.
+unix_startup_includes() {
+    local file="$1" word="$2" depth="${6:-1}" row name path found display
+    while IFS= read -r row; do
+        [[ -n "$row" ]] || continue
+        name="${row#*:}"
+        ciip_display_name display "$file ${row%%:*}행"
+        [[ "$name" != "?" ]] || { printf '?%s: 읽는 파일이나 명령을 정할 수 없음\n' "$display"; continue; }
+        for path in $name; do
+            [[ -z "${4-}" || "$path" != ${4-} ]] || continue
+            ciip_display_name display "$path"
+            if unix_path_blocked "$path"; then printf '%s: 접근 불가\n' "$display"; continue; fi
+            [[ -e "$path" || -L "$path" ]] || continue
+            if [[ ! -f "$path" ]] || (( depth > 5 )) || ! found=$(command_exec LC_ALL=C awk -v word="$word" '
+                # \\로 이어진 줄은 한 줄로 합친다. csh에서는 그 자리가 빈칸이다.
+                {
+                    line=held $0; held=""
+                    if (!sub(/(^|[ \t])#.*/, "", line) && sub(/\\$/, (line ~ /^[ \t]*set(env)?[ \t]/ ? " " : ""), line)) { held=line; next }
+                }
+                line ~ word { n++ }
+                END { if (held != "" && held ~ word) n++; print n+0 }
+            ' "$path" 2>/dev/null); then
+                printf '%s: 확인 불가\n' "$display"
+            elif (( found > 0 )); then
+                printf '%s: 설정 확인 필요\n' "$display"
+            else
+                unix_startup_includes "$path" "$word" "" "${4-}" "${5-}" "$((depth + 1))"
+            fi
+        done
+    done < <(command_exec LC_ALL=C awk -v assign="${3-}" -v home="${5-}" '
+        BEGIN {
+            simple="[ \t]*((export|readonly|typeset[ \t]+-[A-Za-z]+)[ \t]+[A-Za-z0-9_=\" \t]+|[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_.:/\"-]*)[ \t]*"
+            simple="^" simple "(;" simple ")*;?[ \t]*$"
+        }
+        function add(name) {
+            name=NR ":" (name ~ /^\/[-A-Za-z0-9_.\/+,@:%*?]*$/ ? name : "?")
+            if (name != list[n]) list[++n]=name
+        }
+        { sub(/(^|[ \t])#.*/, "") }
+        assign != "" && $0 ~ assign { n=0 }
+        # 읽기 전용으로 정한 TMOUT은 뒤에서 읽는 파일이 바꾸지 못한다.
+        locked { next }
+        {
+            # for로 도는 변수는 목록의 이름을 하나씩 본다. 한 줄에서 여러 번 정하면 모두 본다.
+            rest=$0
+            while (match(rest, /(^|[;&|{ \t])for[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+in[ \t]/)) {
+                key=substr(rest, RSTART, RLENGTH); sub(/[ \t]+in[ \t]$/, "", key); sub(/.*[ \t]/, "", key)
+                rest=substr(rest, RSTART+RLENGTH)
+                value=rest; sub(/;.*/, "", value); gsub(/["\047]/, "", value)
+                loop[key]=(row[key] == NR ? loop[key] " " : "") value; row[key]=NR
+            }
+            for (key in loop) if (match($0, "(^|[;&|{ \t])" key "=[^ \t;&|]*")) {
+                value=substr($0, RSTART, RLENGTH); sub(/^[^=]*=/, "", value); gsub(/["\047]/, "", value)
+                loop[key]=loop[key] " " value
+            }
+            rest=$0
+            while (match(rest, /(^|[;&|(){!`]|(^|[ \t;])(then|do|else|elif|if|while|until|command|builtin)[ \t])[ \t]*\\?([.]|source|eval)[ \t]+/)) {
+                verb=substr(rest, RSTART, RLENGTH)
+                rest=substr(rest, RSTART+RLENGTH)
+                # 터미널 종류를 정하는 명령의 출력은 시작 설정을 바꾸지 않는다.
+                if (verb ~ /eval/ && rest ~ /^"?(`|[$][(])[ \t]*(\/[-A-Za-z0-9_.\/]*\/)?(ttytype|tset|resize|dircolors|ssh-agent)[ \t`)]/) continue
+                if (verb ~ /eval/) { add("?"); continue }
+                name=rest
+                if (sub(/^"?(~|[$]HOME|[$][{]HOME[}])\//, home "/", name) && home == "") {
+                    if (name !~ /^\/[.](profile|bash_profile|bash_login|bashrc|kshrc|cshrc|tcshrc|login)([" \t;&|)]|$)/) add("?")
+                    continue
+                }
+                if (name ~ /^\047[^\047]*\047/) { sub(/^\047/, "", name); sub(/\047.*/, "", name) }
+                else { sub(/^"/, "", name); sub(/[ \t;&|)<>"].*/, "", name) }
+                key=name; gsub(/[${}]/, "", key)
+                if (name ~ /^[$]/ && (key in loop)) {
+                    count=split(loop[key], item, /[ \t]+/)
+                    for (i=1; i<=count; i++) if (item[i] != "") add(item[i])
+                } else add(name)
+            }
+        }
+        # readonly만 따로 적은 줄은, 값을 정한 줄부터 단순한 대입과 export만 이어질 때 함께 실행된다고 본다.
+        assign ~ /TMOUT/ && NF {
+            if ($0 !~ simple) follows=0
+            else if ($0 ~ /^[ \t]*((export|readonly|typeset[ \t]+-[A-Za-z]+)[ \t]+)?TMOUT=/) follows=1
+            if (follows && $0 ~ /(^|;)[ \t]*(readonly|typeset[ \t]+-[A-Za-z]*r[A-Za-z]*)[ \t]+([A-Za-z0-9_=]+[ \t]+)*TMOUT([ \t=;]|$)/) locked=1
+        }
+        END { for (i=1; i<=n; i++) print list[i] }
+    ' "$file" 2>/dev/null)
+}
+
+# U-12: 전역 파일이 읽어 들이는 다른 파일이 TMOUT을 바꿀 수 있으면 값을 확정하지 않는다.
+audit_unix_timeout_includes() {
+    local file row found="" named=false
+    for file in "$@"; do
+        [[ -f "$file" && -r "$file" ]] || continue
+        while IFS= read -r row; do
+            [[ -n "$row" ]] || continue
+            [[ "$row" == \?* ]] || named=true
+            found+=$'\n'"  - ${row#\?}"
+        done < <(unix_startup_includes "$file" "(^|[^A-Za-z0-9_])(TMOUT=|unset[ \t]+TMOUT)" "(^|[^A-Za-z0-9_])TMOUT=")
+    done
+    [[ -n "$found" ]] || return 0
+    command_result+=$'\n'"- TMOUT을 바꿀 수 있는 다른 파일:$found"
+    # csh 계열은 TMOUT을 쓰지 않는다.
+    [[ "${shell_scope-}" != csh:* && -z "${csh_problem-}" && "$diagnosis_result" != MANUAL ]] || return 0
+    # 대상을 정할 수 없는 줄만 있으면 양호만 막고, 이미 확인한 취약은 바꾸지 않는다(Debian·RedHat과 같다).
+    [[ "$named" == true || "$diagnosis_result" == GOOD ]] || return 0
+    diagnosis_result="MANUAL"
+    status="수동진단"
+    inspection_summary="전역 시작 파일이 읽어 들이는 다른 파일에서 TMOUT을 바꾸는지 확정할 수 없습니다. 표시된 파일과 실제 적용 값을 확인하세요."
 }
 
 # U-12: 전역 값이 기준에 맞을 때 개인 시작 파일의 재지정을 찾는다. 파일은 실행하지 않는다.

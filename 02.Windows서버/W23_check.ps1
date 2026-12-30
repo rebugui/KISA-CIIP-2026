@@ -43,7 +43,7 @@ $ftpFacts = @()
 $anonymousAllowed = $false
 try {
     $services = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop } | Where-Object { $_.Status -eq 'Running' })
-    $other = @($services | Where-Object { $_.Name -match 'ftp|filezilla|^NfsService$|^NfsServer$|^WDSServer$' -or $_.DisplayName -match 'ftp|filezilla' } | ForEach-Object { $_.Name })
+    $other = @($services | Where-Object { $_.Name -match 'ftp|filezilla|serv-u|globalscape|^NfsService$|^NfsServer$|^WDSServer$' -or $_.DisplayName -match 'ftp|filezilla|serv-u|globalscape' } | ForEach-Object { $_.Name })
     try {
         $pendingQuery = '[System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()'
         $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()

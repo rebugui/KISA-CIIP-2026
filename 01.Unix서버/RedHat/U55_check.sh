@@ -40,9 +40,17 @@ diagnose() {
     local inspection_summary="실제 FTP 서비스 계정과 해당 계정의 로그인 셸을 확인하세요."
     local command_result="- 로컬 FTP 계정: 확인 불가 (/etc/passwd 읽기 불가)"
     local config file result configured username entry matched blocked_missing checked=0 violations=0 unresolved=0
-    local -A accounts=([ftp]=1 [anonymous]=1)
+    # 이름과 그 이름을 적은 설정 파일을 같은 순서로 담는다. 설정에 없는 기본 이름은 파일이 비어 있다.
+    local -a accounts=(ftp anonymous) origins=("" "")
+    local index
+    remember_account() {
+        for ((index=0; index<${#accounts[@]}; index++)); do
+            [[ "${accounts[index]}" != "$1" ]] || break
+        done
+        accounts[index]="$1"
+        origins[index]="$2"
+    }
     local checked_names="" bad_names="" pending_names="" shells display
-    local -A origins=()
     for config in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$config" ]] || continue
         if configured="$(command_exec awk '
@@ -61,8 +69,7 @@ diagnose() {
             while IFS= read -r username; do
                 [[ -n "$username" ]] || continue
                 if [[ "$username" =~ ^[A-Za-z0-9_.-]+$ ]]; then
-                    accounts["$username"]=2
-                    origins["$username"]="$config"
+                    remember_account "$username" "$config"
                 else
                     unresolved=$((unresolved + 1))
                     pending_names+=$'\n'"  - $config (계정 설정 해석 불가)"
@@ -116,8 +123,7 @@ diagnose() {
                     unresolved=$((unresolved + 1))
                     pending_names+=$'\n'"  - $file (계정 설정 확인 필요)"
                 else
-                    accounts["$username"]=2
-                    origins["$username"]="$file"
+                    remember_account "$username" "$file"
                 fi
             done <<< "$result"
         else
@@ -127,7 +133,8 @@ diagnose() {
     done
 
     if [[ -r /etc/passwd ]]; then
-        for username in "${!accounts[@]}"; do
+        for ((index=0; index<${#accounts[@]}; index++)); do
+            username="${accounts[index]}"
             if ! entry="$(command_value awk -F: -v name="$username" '
                 $1 == name && NF == 7 {
                     n++
@@ -142,7 +149,7 @@ diagnose() {
             fi
             read -r matched blocked_missing shells <<< "$entry"
             ciip_display_name display "$shells"
-            local account="$username (${origins[$username]:-/etc/passwd}, $display)"
+            local account="$username (${origins[index]:-/etc/passwd}, $display)"
             if (( matched == 1 || blocked_missing > 0 )); then
                 checked=$((checked + 1))
                 checked_names+=$'\n'"  - $account"
@@ -153,9 +160,9 @@ diagnose() {
             elif (( matched > 1 )); then
                 unresolved=$((unresolved + 1))
                 pending_names+=$'\n'"  - $account (중복)"
-            elif [[ "${accounts[$username]}" == 2 ]]; then
+            elif [[ -n "${origins[index]}" ]]; then
                 unresolved=$((unresolved + 1))
-                pending_names+=$'\n'"  - $username (${origins[$username]}, /etc/passwd에 없음)"
+                pending_names+=$'\n'"  - $username (${origins[index]}, /etc/passwd에 없음)"
             fi
         done
         command_result="- 확인된 로컬 FTP 계정: ${checked}개$checked_names"$'\n'"- 로그인 차단 셸 미설정: ${violations}개$bad_names"$'\n'"- 추가 확인 필요: ${unresolved}건$pending_names"

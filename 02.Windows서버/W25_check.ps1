@@ -153,7 +153,7 @@ $purpose = "DNSZoneTransfer 차단 설정을 적용하여 도메인 정보의 �
 $threat = "DNSZoneTransfer 차단 설정이 적용되지 않는 경우 DNS 서버에 저장된 도메인 정보를 승인된 DNS 서버가 아닌 외부로 유출 위험이 존재함"
 $criteria_good = "아래 기준에 해당하는 경우 1.DNS 서비스가 비활성화인 경우 2. 영역 전송 허용을 하지 않는 경우 3. 특정 서버로만 설정이 되어 있는 경우"
 $criteria_bad = "위 3개 기준 중 하나라도 해당하지 않는 경우"
-$remediation = "불필요시 서비스 중지/ 사용 안 함 설정, 사용하는 경우 영역 전송을 특정 서버로 제한하거나'영역 전송 허용'에 체크 해제"
+$remediation = "불필요시 서비스 중지/사용 안 함 설정, 사용하는 경우 영역 전송을 특정 서버로 제한하거나'영역 전송 허용'에 체크 해제"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

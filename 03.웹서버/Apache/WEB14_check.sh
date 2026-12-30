@@ -119,7 +119,7 @@ diagnose_web_config_permissions() {
 
     evidence="$ap_details$details
 - 점검 경로: ${checked}개
-- 기타 사용자 권한 부여: ${exposed}개
+- 기타 사용자 권한 부여: ${exposed}개${web_above_count}
 - 추가 확인: ${unresolved}건"
     result=MANUAL
     if (( exposed )); then

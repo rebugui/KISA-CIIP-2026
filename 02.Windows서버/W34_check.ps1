@@ -95,7 +95,7 @@ $purpose = "취약 프로토콜인 Telnet 서비스의 사용을 원칙적으로
 $threat = "Telnet 서비스는 평문으로 데이터를 송수신하기 때문에 비밀번호 방식으로 인증을 수행할 경우 ID 및 비밀번호가 외부로 노출될 위험이 존재함"
 $criteria_good = "Telnet 서비스가 구동되어 있지 않거나 인증 방법이 NTLM인 경우"
 $criteria_bad = "Telnet 서비스가 구동되어 있으며 인증 방법이 NTLM이 아닌 경우"
-$remediation = "불필요시 서비스 중지/ 사용 안 함 설정, 사용 시 인증 방법으로 NTLM만 사용"
+$remediation = "불필요시 서비스 중지/사용 안 함 설정, 사용 시 인증 방법으로 NTLM만 사용"
 
 # Save results using lib
 Save-DualResult -ItemId $ITEM_ID `

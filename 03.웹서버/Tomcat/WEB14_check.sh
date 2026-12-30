@@ -96,7 +96,7 @@ diagnose_web_config_permissions() {
     if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
 
     evidence="- 점검 경로: ${checked}개
-- 기타 사용자 권한 부여: ${exposed}개
+- 기타 사용자 권한 부여: ${exposed}개${web_above_count}
 - 추가 확인: ${unresolved}개"
     if (( ! checked )); then evidence="- 설정 경로 및 권한: 확인 불가"; fi
     if (( exposed )); then

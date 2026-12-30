@@ -28,10 +28,14 @@
           <xsl:text>BASE&#9;</xsl:text><xsl:call-template name="line"/>
           <xsl:value-of select="concat('&#9;v',../@name,'&#9;v',@name,'&#9;v',@appBase,'&#9;v',@xmlBase,'&#9;',boolean(@deployIgnore or @deployOnStartup='false' or @deployXML='false' or @legacyAppBase),'&#10;')"/>
         </xsl:for-each>
-        <!-- true: another file can take the place of the application's web.xml. -->
-        <xsl:for-each select="//Context">
+        <!-- true: another file can take the place of the application's web.xml. Tomcat reads these
+             elements in any namespace. -->
+        <xsl:for-each select="//*[local-name()='Context']">
           <xsl:text>DEPLOYMENT&#9;</xsl:text><xsl:call-template name="line"/>
-          <xsl:value-of select="concat('&#9;v',ancestor::Host/@name,'&#9;v',@path,'&#9;v',@docBase,'&#9;',boolean(@altDDName or @defaultWebXml or @configFile or Resources[@className and @className!='org.apache.catalina.webresources.StandardRoot'] or Resources/*[self::PreResources or self::JarResources or self::PostResources][starts-with('/WEB-INF/web.xml',@webAppMount) or starts-with('/WEB-INF/tomcat-web.xml',@webAppMount) or contains(@webAppMount,'$') or contains(@webAppMount,'..') or contains(@webAppMount,'//')]),'&#10;')"/>
+          <xsl:value-of select="concat('&#9;v',ancestor::Host/@name,'&#9;v',@path,'&#9;v',@docBase,'&#9;',boolean(@altDDName or @defaultWebXml or @configFile or *[local-name()='Resources'][@className and @className!='org.apache.catalina.webresources.StandardRoot' and @className!='org.apache.catalina.webresources.ExtractingRoot'] or *[local-name()='Resources']/*[local-name()='PreResources' or local-name()='JarResources' or local-name()='PostResources'][starts-with('/WEB-INF/web.xml',@webAppMount) or starts-with('/WEB-INF/tomcat-web.xml',@webAppMount) or contains(@webAppMount,'$') or contains(@webAppMount,'..') or contains(@webAppMount,'//')]),'&#10;')"/>
+        </xsl:for-each>
+        <xsl:for-each select="//*[local-name()='Resources']/*[starts-with(@webAppMount,'/WEB-INF/lib') or starts-with(@webAppMount,'/WEB-INF/classes')]">
+          <xsl:text>LIBRARY&#9;</xsl:text><xsl:call-template name="line"/><xsl:text>&#10;</xsl:text>
         </xsl:for-each>
         <xsl:for-each select="//Realm">
           <xsl:text>REALM&#9;</xsl:text><xsl:call-template name="line"/>
@@ -62,6 +66,10 @@
         <xsl:for-each select="/*/*[local-name()='error-page']">
           <xsl:text>ERRORPAGE&#9;</xsl:text><xsl:call-template name="line"/>
           <xsl:value-of select="concat('&#9;v',normalize-space(*[local-name()='error-code']),'&#9;v',normalize-space(*[local-name()='exception-type']),'&#9;v',normalize-space(*[local-name()='location']),'&#10;')"/>
+        </xsl:for-each>
+        <!-- An application can give the name of the default servlet to another program. -->
+        <xsl:for-each select="/*/*[local-name()='servlet'][normalize-space(*[local-name()='servlet-name'])='default'][normalize-space(*[local-name()='servlet-class'])!='org.apache.catalina.servlets.DefaultServlet']">
+          <xsl:text>SERVLET&#9;</xsl:text><xsl:call-template name="line"/><xsl:text>&#9;v/&#10;</xsl:text>
         </xsl:for-each>
         <!-- URLs that a servlet other than the default one answers. -->
         <xsl:for-each select="/*/*[local-name()='servlet-mapping'][normalize-space(*[local-name()='servlet-name'])!='default']/*[local-name()='url-pattern'] | /*/*[local-name()='jsp-config']/*[local-name()='jsp-property-group']/*[local-name()='url-pattern']">

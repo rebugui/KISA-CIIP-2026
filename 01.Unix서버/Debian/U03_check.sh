@@ -53,26 +53,77 @@ pam_rows() {
     command_exec sed -e ':a' -e 's/#.*//' -e '/\\[[:space:]]*$/{' -e '$!{' -e 'N' -e 's/\\[[:space:]]*\n/ /' -e 'ba' -e '}' -e '}' -- "$1" 2>/dev/null
 }
 
+# 이음(\) 바로 뒤의 주석·빈 줄은 libpam 버전에 따라 건너뛰거나 행을 끝내고, NUL 문자는 그 행의 나머지를 버린다.
+# 그런 파일은 적용되는 인자를 정할 수 없으므로 0을 돌려준다.
+pam_rows_unclear() {
+    IFS= read -r -d '' _ 2>/dev/null <"$1" && return 0
+    command_exec awk '
+        held && /^[[:space:]]*(#|$)/ { bad=1; exit }
+        { sub(/#.*/, ""); held=/\\[[:space:]]*$/ }
+        END { exit !bad }
+    ' "$1" 2>/dev/null
+}
+
 # auth의 pam_faillock 행마다 적용되는 deny를 비교한다. 잠금은 preauth(없으면 authsucc)가 하고 authfail은 자기 deny까지만 센다.
-# 인자는 faillock.conf의 deny이며 없으면 모듈 기본값 3을 쓴다. 출력: 상태(ok·missing·order·differ·unknown)와 행별 값.
+# 인자는 faillock.conf의 deny이며 없으면 모듈 기본값 3을 쓴다. 출력: 상태(ok·missing·order·differ·unknown·effect)와 행별 값.
 # 앞의 pam_unix 성공이나 pam_deny 거부로 인증이 끝나 실행되지 않는 행은 세지 않는다(order).
+# 임계값은 맞지만 다른 설정 때문에 잠기지 않을 수 있으면 effect와 이유를 출력한다. 규칙은 실제 pam_faillock으로 확인했다.
 faillock_rows() {
-    awk -v conf="${1:-3}" '
+    local rows dir file setting=/etc/security/faillock.conf interval=900 base=""
+    if [[ -f "$setting" && -r "$setting" ]]; then
+        { IFS= read -r interval; IFS= read -r base; } < <(command_exec awk '
+            { sub(/#.*/, ""); sub(/=/, " ") }
+            $1 == "fail_interval" { interval=$2 }
+            $1 == "dir" { dir=$2 }
+            BEGIN { interval=900 }
+            END { print interval; print dir }' "$setting" 2>/dev/null)
+    fi
+    rows=$(awk -v conf="${1:-3}" -v interval="$interval" -v base="$base" '
+        # 잠긴 계정(auth_err)의 로그인을 거부하는 제어값인지 본다.
+        function blocks(c) {
+            if (c !~ /^\[/) return c ~ /^(required|requisite)$/
+            if (match(c, /auth_err=[a-z0-9]+/) || match(c, /default=[a-z0-9]+/)) c = substr(c, RSTART, RLENGTH)
+            return c ~ /=(die|bad)$/
+        }
         { sub(/#.*/, "") }
+        $1 == "@include" { print "file " $2; next }
         $1 !~ /^-?auth$/ { next }
+        {
+            row++
+            control = tolower($2)
+            for (i=3; control ~ /^\[/ && control !~ /\]$/ && i<=NF; i++) control = control " " tolower($i)
+        }
+        control ~ /^(include|substack)$/ { print "file " $3; next }
+        !/pam_faillock[.]so/ && match(control, /=[0-9]+/) {
+            jump = row + substr(control, RSTART+1, RLENGTH-1)
+            if (jump > skip) skip = jump
+            # 계정 조건으로 건너뛰는 pam_deny는 나머지 계정을 거부할 뿐이다.
+            if (/pam_succeed_if[.]so/ && control ~ /success=[0-9]/) exempt = jump
+        }
         /pam_unix[.]so/ && ($2 == "sufficient" || /success=done/) { passed = 1 }
-        /pam_deny[.]so/ && $2 == "requisite" { denied = 1 }
+        /pam_unix[.]so/ && (control == "requisite" || control ~ /(default|auth_err)=die/) { denied = 1 }
+        /pam_deny[.]so/ && $2 == "requisite" && row > exempt { denied = 1 }
+        # sufficient인 authsucc는 뒤에서 다른 행이 허용하지 않아야 로그인을 막는다.
+        wait && !/pam_faillock[.]so/ { open = 1 }
+        /pam_deny[.]so/ { wait = open = 0 }
         {
             for (i=2; i<=NF && $i !~ /(^|\/)pam_faillock[.]so$/; i++) ;
-            kind = deny = other = ""
+            kind = deny = other = ""; every = interval; dir = base
             for (i++; i<=NF; i++) {
                 if ($i ~ /^(preauth|authfail|authsucc)$/) kind = $i
                 else if ($i ~ /^deny=/) deny = substr($i, 6)
                 else if ($i ~ /^conf=/) other = 1
+                else if ($i ~ /^\[?fail_interval=/) { every = $i; gsub(/^[^=]*=|\]$/, "", every) }
+                else if ($i ~ /^\[?dir=/) { dir = $i; gsub(/^[^=]*=|\]$/, "", dir) }
                 else if ($i ~ /^\[(deny|conf)=/) deny = "확인 불가(" $i ")"
             }
             if (kind == "") next
-            if (kind == "authfail" ? denied : passed) { late[kind] = 1; next }
+            if (kind == "authfail" ? denied : (passed || row <= skip)) { late[kind] = 1; next }
+            if (kind == "preauth" && !blocks(control)) { loose = 1; next }
+            if (kind == "authsucc" && !blocks(control)) { if (control == "sufficient") wait = 1; else { loose = 1; next } }
+            if (every ~ /^0*$/) why = "fail_interval이 0"
+            if (used && dir != first) why = "행마다 다른 dir"
+            if (!used++) first = dir
             if (deny == "") deny = other ? "확인 불가(conf= 파일)" : conf
             list = list (list == "" ? "" : ", ") kind " " deny
             seen[kind] = 1
@@ -84,12 +135,33 @@ faillock_rows() {
         }
         END {
             guard = ("preauth" in seen) ? "preauth" : "authsucc"
-            if (!(guard in seen)) print (("preauth" in late) || ("authsucc" in late)) ? "order" : "missing"
+            if (!(guard in seen) && loose) why = "잠긴 계정을 거부하지 않는 제어값"
+            else if (guard == "authsucc" && open) why = "authsucc가 막아도 뒤의 행이 허용할 수 있음"
+            if (!(guard in seen)) print loose ? "effect" : (("preauth" in late) || ("authsucc" in late)) ? "order" : "missing"
             else if (!("authfail" in seen) && ("authfail" in late)) print "order"
             else if ((guard in unknown) || ("authfail" in unknown)) print "unknown"
-            else print (((guard in zero) || (limit && top[guard] > limit)) ? "differ" : "ok")
-            print list
-        }'
+            else print (((guard in zero) || (limit && top[guard] > limit)) ? "differ" : (why != "" ? "effect" : "ok"))
+            print (why != "" ? why (list == "" ? "" : " / ") : "") list
+            if (first != "") print "dir " first
+        }')
+    # 기록 폴더를 쓸 수 없거나 포함한 파일이 인증을 끝낼 수 있으면 이 파일의 값만으로 정하지 않는다.
+    while IFS= read -r file; do
+        case "$file" in
+            "file "*)
+                rows="${rows#*$'\n'}" file="${file#file }"
+                [[ "$file" == /* ]] || file="/etc/pam.d/$file"
+                [[ -r "$file" ]] && ! command_exec grep -Eq '^[[:space:]]*(-?auth[[:space:]].*(pam_(unix|sss|deny)[.]so|authfail|authsucc|sufficient|=done|include|substack)|@include)' "$file" 2>/dev/null ||
+                    dir="포함한 파일($file)의 인증 규칙"
+                ;;
+            "dir "*)
+                rows="${rows%$'\n'dir *}" file="${file#dir }"
+                [[ -d "$file" && -w "$file" ]] || [[ ! -e "$file" && ! -L "$file" && -d "${file%/*}" && -w "${file%/*}" ]] ||
+                    dir="실패 기록 폴더($file)에 쓸 수 없음"
+                ;;
+        esac
+    done <<< "$rows"
+    [[ -z "${dir:-}" || "$rows" != ok$'\n'* ]] || rows="effect"$'\n'"$dir / ${rows#*$'\n'}"
+    printf '%s\n' "$rows"
 }
 
 diagnose() {
@@ -217,6 +289,14 @@ diagnose() {
             config_details="${pam_module_name} deny 설정 없음, 모듈 기본값 3 적용"
             [[ "$pam_content" != *deny=* ]] || config_details="${pam_module_name} 행별 deny: ${lock_rows}"
         fi
+        # 잠그는 것은 preauth이므로 authfail의 deny만 크거나 0이면 preauth 값으로 잠긴다(실제 pam_faillock으로 확인).
+        if [[ "$is_secure" == false && "$lock_state" == ok && "$lock_rows" =~ ^preauth\ ([0-9]+), ]] &&
+           (( BASH_REMATCH[1] >= 1 && BASH_REMATCH[1] <= 10 )); then
+            is_secure=true
+            config_details="${pam_module_name} 행별 deny: ${lock_rows}"
+            lock_state=preauth
+        fi
+        if pam_rows_unclear "$matched_pam_file"; then lock_state=unclear; fi
     fi
 
     # --- 현황 ---
@@ -257,8 +337,17 @@ diagnose() {
     case "$lock_state" in
         missing) command_result+="${newline}- pam_faillock preauth·authsucc 행: 없음" ;;
         order) command_result+="${newline}- pam_faillock 행 순서: 앞의 pam_unix·pam_deny에서 인증이 끝나 실행되지 않는 행이 있을 수 있음" ;;
-        differ|unknown) command_result+="${newline}- pam_faillock 행별 deny: ${lock_rows}" ;;
+        effect) command_result+="${newline}- pam_faillock 잠금 적용: 확인 필요 (${lock_rows})" ;;
+        unclear) command_result+="${newline}- PAM 설정(${matched_pam_file}): 이어진 행 사이의 주석·빈 줄 또는 NUL 문자 때문에 적용 값을 정할 수 없음" ;;
+        differ|unknown|preauth) command_result+="${newline}- pam_faillock 행별 deny: ${lock_rows}" ;;
     esac
+
+    # common-auth의 auth 규칙이 잠금 설정이 있는 파일을 포함하는 한 행뿐이면 두 파일의 규칙이 같다.
+    local common_same=false
+    if [[ "$matched_pam_file" == */system-auth && -r /etc/pam.d/common-auth ]] &&
+       [[ "$(pam_rows /etc/pam.d/common-auth | awk 'tolower($1) ~ /^(-?auth|@include)$/ { $1=$1; print }')" =~ ^(@include|auth\ (include|substack))\ system-auth$ ]]; then
+        common_same=true
+    fi
 
     # 최종 판정
     if (( ${#unreadable[@]} )); then
@@ -267,7 +356,11 @@ diagnose() {
         [[ -n "$matched_pam_file" ]] || command_result="- 계정 잠금 모듈: 확인 불가"
         command_result+="${newline}- 조회하지 못한 설정: ${unreadable[*]}"
         inspection_summary="계정 잠금 정책이 적용되는 PAM 설정 및 임계값 파일의 조회 권한을 확인하세요."
-    elif [ "$is_secure" = true ] && [[ "$matched_pam_file" != */common-auth && -f /etc/pam.d/common-auth ]]; then
+    elif [[ "$lock_state" == unclear ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="PAM 설정에서 이어진 행 사이에 주석이나 빈 줄이 있거나 NUL 문자가 있어 적용되는 deny 값을 확인할 수 없습니다."
+    elif [ "$is_secure" = true ] && [[ "$matched_pam_file" != */common-auth && -f /etc/pam.d/common-auth && "$common_same" == false ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="잠금 설정이 ${matched_pam_file}에 있고 common-auth에는 없습니다. 다른 로그인 경로의 잠금 적용을 확인하세요."
@@ -283,6 +376,10 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="pam_faillock 행마다 적용되는 deny가 달라 계정이 잠기지 않을 수 있습니다. 행별 값을 확인하세요."
+    elif [[ "$is_secure" == true && "$lock_state" == effect ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="pam_faillock 임계값은 기준에 맞지만 다른 설정 때문에 계정이 잠기지 않을 수 있습니다. 실제 잠금 적용을 확인하세요."
     elif [[ "$lock_state" == unknown && ( "$is_secure" == true || -z "$deny_val" ) ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"

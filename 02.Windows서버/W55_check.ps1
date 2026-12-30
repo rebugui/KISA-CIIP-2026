@@ -57,6 +57,11 @@ try {
     $summary = '프린터 드라이버 설치 제한 정책값을 확인하십시오.'
     $status = '수동진단'
     $commandOutput = '- AddPrinterDrivers: 확인 불가'
+    # 레지스트리 값이나 키가 없는 것과 읽지 못한 것을 구분한다. 판정은 같다.
+    if ($_.Exception -is [System.Management.Automation.PSArgumentException] -or $_.Exception -is [System.Management.Automation.ItemNotFoundException]) {
+        $commandOutput = '- AddPrinterDrivers: 값 없음'
+        $summary = "AddPrinterDrivers 값이 없습니다. 로컬 보안 정책에서 '장치: 사용자가 프린터 드라이버를 설치할 수 없게 함' 정책의 적용 상태를 확인하세요."
+    }
 }
 
 # 2. lib를 통한 결과 저장

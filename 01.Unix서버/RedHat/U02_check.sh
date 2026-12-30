@@ -36,6 +36,17 @@ pam_rows() {
     command_exec sed -e ':a' -e 's/#.*//' -e '/\\[[:space:]]*$/{' -e '$!{' -e 'N' -e 's/\\[[:space:]]*\n/ /' -e 'ba' -e '}' -e '}' -- "$1" 2>/dev/null
 }
 
+# 이음(\) 바로 뒤의 주석·빈 줄은 libpam 버전에 따라 건너뛰거나 행을 끝내고, NUL 문자는 그 행의 나머지를 버린다.
+# 그런 파일은 적용되는 인자를 정할 수 없으므로 0을 돌려준다.
+pam_rows_unclear() {
+    IFS= read -r -d '' _ 2>/dev/null <"$1" && return 0
+    command_exec awk '
+        held && /^[[:space:]]*(#|$)/ { bad=1; exit }
+        { sub(/#.*/, ""); held=/\\[[:space:]]*$/ }
+        END { exit !bad }
+    ' "$1" 2>/dev/null
+}
+
 # PAM 비밀번호 스택의 이전 비밀번호 기억 설정: ok(4회 이상), low(4회 미만), unknown(미설정·확인 불가).
 password_remember_state() {
     local file="$1" lines line value state=unknown conf=/etc/security/pwhistory.conf by_default
@@ -174,7 +185,7 @@ diagnose() {
     if [[ "$dropin_unknown" == true ]]; then
         command_result+=$'\n'"- $pw_file.d: 확인 불가 (조회 실패)"
     else
-        for file in "${pwquality_files[@]}"; do
+        for file in ${pwquality_files[@]+"${pwquality_files[@]}"}; do
             [[ "$file" != "$pw_file" ]] || continue
             ciip_display_name display "$file"
             command_result+=$'\n'"- 함께 읽은 설정: $display (pwquality.conf에 없는 값만 적용)"
@@ -261,7 +272,7 @@ diagnose() {
                 [[ -n "$value" && ! "$value" =~ ^-?[0-9]*[1-9][0-9]*$ ]] || continue
                 source="PAM 인자"
                 if [[ -z "$(pwquality_files=(); pwquality_value enforcing "$line")" ]]; then
-                    for file in "${pwquality_files[@]}"; do
+                    for file in ${pwquality_files[@]+"${pwquality_files[@]}"}; do
                         [[ -z "$(pwquality_files=("$file"); pwquality_value enforcing "")" ]] || ciip_display_name source "$file"
                     done
                 fi
@@ -299,6 +310,17 @@ diagnose() {
 
     local stacks=(/etc/pam.d/system-auth)
     [[ ! -e /etc/pam.d/password-auth && ! -L /etc/pam.d/password-auth ]] || stacks+=(/etc/pam.d/password-auth)
+    for file in "${stacks[@]}"; do
+        [[ -f "$file" ]] && pam_rows_unclear "$file" || continue
+        command_result+=$'\n'"- ${file##*/}: 이어진 행 사이의 주석·빈 줄 또는 NUL 문자 때문에 적용 값을 정할 수 없음"
+        # PAM 행에 숨은 값이 있을 수 있으므로 값이 없다는 이유만으로 취약으로 정하지 않는다.
+        if [[ "$diagnosis_result" == GOOD ]] ||
+           [[ "$diagnosis_result" == VULNERABLE && -n "$pam_line" && "${bad:-0}" == 0 && "${age_bad:-false}" == false ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="PAM 설정에서 이어진 행 사이에 주석이나 빈 줄이 있거나 NUL 문자가 있어 적용되는 비밀번호 정책을 확인할 수 없습니다."
+        fi
+    done
     apply_password_remember "${stacks[@]}"
 
     save_dual_result \

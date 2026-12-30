@@ -95,7 +95,7 @@ diagnose() {
             candidates=("$named_config")
         fi
     fi
-    for file in "${candidates[@]}"; do
+    for file in ${candidates[@]+"${candidates[@]}"}; do
         [[ -f "$file" ]] || continue
         if config="$(command_exec named-checkconf -p -x "$file" 2>/dev/null)"; then
             if [[ -n "$named_config" && "$file" -ef "$named_config" ]] &&

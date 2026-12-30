@@ -55,6 +55,7 @@ if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
     summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
 fi
 jeus_append_details "${scan:-}"
+if (( ! $# )); then evidence+="$jeus_hidden_note"; fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

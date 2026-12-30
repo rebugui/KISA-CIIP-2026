@@ -98,7 +98,7 @@ try {
 if ($shareFacts) { $commandOutput += "`n" + ($shareFacts -join "`n") }
 
 # 2. lib를 통한 결과 저장
-$purpose = "기본 공유인 C $, D $, Admin $, IPC $ 등을 제외한 공유 폴더에 Everyone 그룹으로 공유되는 것을 금지하여 익명 사용자의 접근을 차단하기 위함"
+$purpose = "기본 공유인 C$, D$, Admin$, IPC$ 등을 제외한 공유 폴더에 Everyone 그룹으로 공유되는 것을 금지하여 익명 사용자의 접근을 차단하기 위함"
 $threat = "Everyone이 공유 계정에 포함되어 있으면 익명 사용자의 접근이 가능하여 내부 정보 유출 및 악성 코드 감염 위험이 존재함"
 $criteria_good = "일반 공유 디렉터리가 없거나 공유 디렉터리 접근 권한에 Everyone 권한이 없는 경우"
 $criteria_bad = "일반 공유 디렉터리의 접근 권한에 Everyone 권한이 있는 경우"

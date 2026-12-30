@@ -21,12 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
-
-unix_path_blocked() {
-    local path="$1"
-    while [[ ! -e "$path" && "$path" == /?*/* ]]; do path="${path%/*}"; done
-    [[ -d "$path" && ! -x "$path" ]]
-}
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 unix_umask_candidates() {
     command_exec LC_ALL=C awk -v login_defaults="$2" '
@@ -45,6 +40,9 @@ unix_umask_candidates() {
             }
             next
         }
+        # &&나 ||로 끝난 줄의 다음 줄은 조건에 따라 실행된다.
+        joined && length($0) { joined=0; if ($0 ~ /umask/) complex=1 }
+        /(&&|[|][|])$/ { joined=1 }
         # 단순 디렉터리 검사와 PATH 대입만 있는 닫힌 블록을 구분한다.
         !found && !phase && /^if[[:space:]]+(test[[:space:]]+-d[[:space:]]+\/[-[:alnum:]_.\/]+|\[[[:space:]]+-d[[:space:]]+\/[-[:alnum:]_.\/]+[[:space:]]+\]);[[:space:]]*then$/ {
             phase=1
@@ -153,6 +151,21 @@ diagnose() {
                 fi 2>/dev/null)"; then
                 invalid=$((invalid + 1))
                 continue
+            fi
+            # 전역 파일이 읽어 들이는 다른 파일에서 약한 값으로 바꾸거나 확인할 수 없으면 확정하지 않는다.
+            if (( is_global && ! login_defaults )) && [[ "$actual_file" != */security/user ]]; then
+                while IFS= read -r value; do
+                    [[ -n "$value" ]] || continue
+                    # 대상을 정할 수 없는 줄은 현황에만 적는다(Debian·RedHat과 같다).
+                    if [[ "$value" == \?* ]]; then
+                        umask_details+=$'\n'"- 따라가지 않은 다른 파일(판정 제외): ${value#\?}"
+                        continue
+                    fi
+                    invalid=$((invalid + 1))
+                    umask_details+=$'\n'"- 읽어 들이는 다른 파일: $value"
+                done < <(unix_startup_includes "$actual_file" \
+                    "(^|[^A-Za-z0-9_])umask[ \t]+([0-7]|[0-7]*([0145][0-7]|[0-7][0145])|[^0-7 \t;][^ \t;]*)([ \t;]|$)" \
+                    "^[ \t]*umask[ \t]+[0-7]+" '/etc/profile.d/*.sh')
             fi
             [[ -n "$candidates" ]] || continue
             while IFS= read -r value; do

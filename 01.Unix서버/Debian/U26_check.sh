@@ -79,6 +79,12 @@ diagnose() {
                 b|c) devices=$((devices+1)); continue ;;
             esac
             IFS= read -r -d '' path || break
+            # find의 -xtype은 버전에 따라 순환 링크에서 오류를 내므로 링크 대상은 셸에서 확인한다.
+            # /dev/stderr처럼 점검 과정의 출력을 가리키는 링크가 섞이지 않게 입출력을 비우고 확인한다.
+            if [[ "$kind" == l ]] && { [[ -e "$path" ]]; } </dev/null >/dev/null 2>&1; then
+                { [[ -f "$path" ]]; } </dev/null >/dev/null 2>&1 || continue
+                kind=filelink
+            fi
             ciip_display_name display "$path"
             case "$kind" in
                 f) files=$((files+1)); regular_list+=$'\n'"  - $display" ;;
@@ -88,8 +94,7 @@ diagnose() {
             esac
         done < <(command_exec find "${dev_roots[@]}" -xdev \( -path /dev/mqueue -o -path /dev/shm \) -prune -o \
             \( -type b -o -type c \) -printf '%y\0' -o \
-            \( -type l -xtype f \) -printf 'filelink\0%p\0' -o \
-            \( -type f -o -xtype l \) -printf '%y\0%p\0' </dev/null 2>/dev/null && printf '\0')
+            \( -type f -o -type l \) -printf '%y\0%p\0' </dev/null 2>/dev/null && printf '\0')
         command_result="- 장치 노드: ${devices}개"$'\n'"- 일반 파일: ${files}개$regular_list"
         command_result+=$'\n'"- 일반 파일 링크(판정 제외): ${filelinks}개$link_list"
         command_result+=$'\n'"- 끊어졌거나 순환하는 링크(판정 제외): ${broken}개$broken_list"

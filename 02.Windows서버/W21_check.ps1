@@ -36,13 +36,16 @@ if (-not (Test-RunallMode)) {
 
 # Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
 function Get-OtherFtpEvidence {
+    param([switch]$IisUsesPort21)
     try {
         $running = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop } | Where-Object { $_.Status -eq 'Running' })
         $found = @($running | Where-Object {
-            ($_.Name -match 'ftp|filezilla' -or $_.DisplayName -match 'ftp|filezilla') -and
-            $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and "$($_.Name) $($_.DisplayName)" -notmatch 'tftp|sftp'
+            # SFTP, TFTP, FTP 클라이언트라는 말을 빼고도 FTP 서버로 보이는 이름만 센다. 이름에 FTP가 없는 제품은 따로 적는다.
+            $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and
+            ("$($_.Name)|$($_.DisplayName)" -replace '[ts]ftp|softp|ftps? client(?!.*server)', '') -match 'ftp|filezilla|serv-u|globalscape'
         } | ForEach-Object { "서비스 $($_.Name)" })
-        if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
+        # 21번에서 시작된 IIS FTP 사이트가 없으면 21번을 받는 프로그램은 IIS FTP가 아니다.
+        if (!$IisUsesPort21) {
             try {
                 $network = [System.Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
             } catch {
@@ -84,6 +87,7 @@ function Get-FtpSslValue($Ssl, $Manager, $Name) {
 
 $finalResult = 'MANUAL'
 $details = @()
+$reasons = @()
 $commandExecuted = '실행 없음: FTP 서비스 조회 전 중단'
 $manager = $null
 try {
@@ -91,6 +95,7 @@ try {
     $uncertain = $false
     $exposed = $false
     $inspect = $false
+    $iisPort21 = $false
     foreach ($svc in $services) {
         $details += "- $($svc.Name): $($svc.Status)"
         if ($svc.Status -eq 'Stopped') { continue }
@@ -125,6 +130,7 @@ try {
                 if (!$site.Name -or $null -eq $site.Bindings) { throw '바인딩 조회 미완료' }
                 $explicit = $false
                 $ftpBinding = $false
+                $port21 = $false
                 foreach ($binding in $site.Bindings) {
                     if (!$binding.Protocol) { $uncertain = $true; continue }
                     if ($binding.Protocol -ne 'ftp') { continue }
@@ -132,6 +138,7 @@ try {
                     if ($binding.BindingInformation -match '^.+:([0-9]{1,5}):[^:]*$' -and
                         [int]$Matches[1] -gt 0 -and [int]$Matches[1] -le 65535) {
                         if ([int]$Matches[1] -ne 990) { $explicit = $true }
+                        if ([int]$Matches[1] -eq 21) { $port21 = $true }
                     } else { $uncertain = $true }
                 }
                 if (!$ftpBinding) { continue }
@@ -151,7 +158,11 @@ try {
                 }
                 Add-CiipCommandResult -Display '$ftp[''state'']' -Value $state
                 $details += "- $($site.Name) FTP 상태: $state"
-                if ($state -notin 'Started','1','Stopped','3') { $uncertain = $true }
+                if ($state -notin 'Started','1','Stopped','3') {
+                    $uncertain = $true
+                    $reasons += "$($site.Name) 사이트의 FTP 상태를 확인하지 못했습니다."
+                }
+                if ($port21 -and $state -in 'Started','1') { $iisPort21 = $true }
                 try {
                     $ssl = $ftp.GetChildElement('security').GetChildElement('ssl')
                 } catch {
@@ -174,11 +185,13 @@ try {
             } catch {
                 $uncertain = $true
                 $details += "- $($site.Name) FTP 구성: 확인 불가"
+                $reasons += "$($site.Name) 사이트의 FTP 구성을 읽지 못했습니다."
             }
         }
     }
     if ($inspect -and !$ftpSites) {
         $details += '- IIS FTP 사이트: 확인된 사이트 없음 (서비스 실행 중)'
+        $reasons += 'FTP 서비스는 실행 중이지만 IIS FTP 사이트를 찾지 못했습니다.'
         $uncertain = $true
     }
     if ($exposed) { $finalResult = 'VULNERABLE' }
@@ -186,17 +199,18 @@ try {
 } catch { $details += '- Windows FTP 서비스 또는 설정: 확인 불가' }
 finally { if ($null -ne $manager) { $manager.Dispose() } }
 if ($finalResult -eq 'GOOD') {
-    $otherFtp = @(Get-OtherFtpEvidence)
+    $otherFtp = @(Get-OtherFtpEvidence -IisUsesPort21:$iisPort21)
     if ($otherFtp.Count) {
         $finalResult = 'MANUAL'
         $details += "- 타사 FTP: $($otherFtp -join ', ')"
+        $reasons += "Windows 기본 FTP가 아닌 FTP 서버를 확인하세요: $($otherFtp -join ', ')."
     }
 }
 $commandOutput = $details -join "`n"
 switch ($finalResult) {
     'GOOD' { $status = '양호'; $summary = 'Windows 기본 FTP를 사용하지 않거나 모든 IIS FTP 사이트에서 양쪽 채널에 TLS를 요구합니다.' }
     'VULNERABLE' { $status = '취약'; $summary = 'IIS FTP 사이트에서 평문 제어 또는 데이터 채널을 허용합니다.' }
-    default { $status = '수동진단'; $summary = '서비스 상태, 사이트별 바인딩 및 제어·데이터 채널의 실효 TLS 정책을 확인하세요.' }
+    default { $status = '수동진단'; $summary = (@($reasons) + '서비스 상태, 사이트별 바인딩 및 제어·데이터 채널의 실효 TLS 정책을 확인하세요.') -join ' ' }
 }
 
 # 2. lib를 통한 결과 저장

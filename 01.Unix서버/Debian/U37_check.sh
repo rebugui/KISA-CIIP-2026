@@ -137,6 +137,16 @@ diagnose() {
             evidence+="- ${display}: 소유자 ${name} (UID ${owner}), 권한 ${mode}${note}"$'\n'
         done
     done
+    # run-parts는 이름이 .으로 시작하는 파일을 실행하지 않으므로 판정에서 빼고 참고로만 표시한다.
+    local hidden="" hidden_count=0
+    for file in /etc/cron.hourly/.[!.]* /etc/cron.daily/.[!.]* /etc/cron.weekly/.[!.]* /etc/cron.monthly/.[!.]*; do
+        [[ -f "$file" ]] || continue
+        hidden_count=$((hidden_count + 1))
+        ciip_display_name display "$file"
+        metadata="$(command_exec stat -Lc '소유자 %U (UID %u), 권한 %a' -- "$file" 2>/dev/null)" || metadata="소유자·권한 확인 불가"
+        hidden+=$'\n'"  - ${display}: ${metadata}"
+    done
+    (( hidden_count == 0 )) || evidence+="- 실행되지 않는 숨김 파일(참고, 판정 제외): ${hidden_count}건${hidden}"$'\n'
     # 사용자 작업 목록(spool). 디렉터리를 볼 수 없으면 확인 불가로 둔다.
     local spool
     for spool in /var/spool/cron /var/spool/cron/crontabs /var/spool/cron/atjobs /var/spool/at; do

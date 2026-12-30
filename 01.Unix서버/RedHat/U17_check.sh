@@ -22,8 +22,8 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 
 linux_startup_link_parent_metadata() {
-    local link target resolved path parent
-    local -A directories=([/]=1)
+    local link target resolved path parent known
+    local -a directories=(/)
     for link in "$@"; do
         if ! IFS= read -r -d '' target < <(readlink -z -- "$link") ||
            ! IFS= read -r -d '' resolved < <(realpath -ez -- "$link"); then
@@ -34,13 +34,16 @@ linux_startup_link_parent_metadata() {
         # Inspect both the written route and the resolved route without opening the unit.
         for path in "$target" "$resolved"; do
             parent="${path%/*}"
-            while [[ -n "$parent" && ! "${directories[$parent]+present}" ]]; do
-                directories["$parent"]=1
+            while [[ -n "$parent" ]]; do
+                for known in "${directories[@]}"; do
+                    [[ "$known" != "$parent" ]] || break 2
+                done
+                directories+=("$parent")
                 parent="${parent%/*}"
             done
         done
     done
-    LC_ALL=C stat -L --printf='%u:%a:%F:%t:%T:linked-parent:%n\0' -- "${!directories[@]}" ||
+    LC_ALL=C stat -L --printf='%u:%a:%F:%t:%T:linked-parent:%n\0' -- "${directories[@]}" ||
         printf 'unresolved-link-parent:%s\0' "$link"
 }
 

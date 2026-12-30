@@ -130,7 +130,8 @@ diagnose() {
 
     command_result+="$missing_tools"
     local package version missing=0
-    local -A installed=() matched=([postfix]=0 [sendmail]=0 [exim]=0)
+    local -a products=(postfix sendmail exim) installed=() matched=(0 0 0)
+    local index
     local approved="${CIIP_REDHAT_APPROVED_MTA_VERSIONS:-}"
     local approval_available=false
     if [[ -n "$approved" && -f "$approved" && -r "$approved" ]] &&
@@ -142,10 +143,11 @@ diagnose() {
        ' "$approved"; then
         approval_available=true
     fi
-    for package in postfix sendmail exim; do
+    for index in 0 1 2; do
+        package="${products[index]}"
         if version="$(command_exec rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}' -- "$package" 2>/dev/null)" &&
            [[ "$version" =~ ^[0-9A-Za-z.+:~_-]+$ ]]; then
-            installed["$package"]=1
+            installed[index]=1
             command_result+="${newline}- ${package} RPM 버전: ${version}"
             if [[ "$approval_available" == true ]] && ! command_exec grep -Fxq -- "$package=$version" "$approved"; then
                 missing=$((missing + 1))
@@ -162,22 +164,24 @@ diagnose() {
                 continue
             }
             case "$executable" in
-                /usr/libexec/postfix/master) package=postfix ;;
-                /usr/sbin/sendmail.sendmail) package=sendmail ;;
-                /usr/sbin/exim) package=exim ;;
+                /usr/libexec/postfix/master) index=0 ;;
+                /usr/sbin/sendmail.sendmail) index=1 ;;
+                /usr/sbin/exim) index=2 ;;
                 *) continue ;;
             esac
-            if [[ "${installed[$package]:-}" == 1 && "$proc_dir/exe" -ef "$executable" &&
+            package="${products[index]}"
+            if [[ "${installed[index]:-}" == 1 && "$proc_dir/exe" -ef "$executable" &&
                "$(command_exec rpm -qf --qf '%{NAME}' -- "$executable" 2>/dev/null)" == "$package" ]]; then
-                matched["$package"]=$((matched[$package] + 1))
+                matched[index]=$((matched[index] + 1))
             fi
         done
-        for package in postfix sendmail exim; do
-            [[ "${installed[$package]:-}" == 1 ]] || continue
+        for index in 0 1 2; do
+            package="${products[index]}"
+            [[ "${installed[index]:-}" == 1 ]] || continue
             if [[ "$proc_error" == true ]]; then
                 command_result+="${newline}- ${package} RPM 실행 파일과 일치하는 프로세스: 확인 불가 (/proc 실행 파일 조회 실패)"
             else
-                command_result+="${newline}- ${package} RPM 실행 파일과 일치하는 프로세스: ${matched[$package]}개"
+                command_result+="${newline}- ${package} RPM 실행 파일과 일치하는 프로세스: ${matched[index]}개"
             fi
         done
     fi

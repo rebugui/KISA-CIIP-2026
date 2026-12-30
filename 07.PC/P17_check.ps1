@@ -45,6 +45,10 @@ $failed = $false
 foreach ($entry in @(
     @{Label='컴퓨터 정책 NoDriveTypeAutoRun'; Name='NoDriveTypeAutoRun'; Path='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'}
     @{Label='사용자 정책 NoDriveTypeAutoRun'; Name='NoDriveTypeAutoRun'; Path='HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'}
+    @{Label='컴퓨터 정책 NoDriveAutoRun'; Name='NoDriveAutoRun'; Path='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'}
+    @{Label='사용자 정책 NoDriveAutoRun'; Name='NoDriveAutoRun'; Path='HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'}
+    @{Label='컴퓨터 정책 NoAutorun'; Name='NoAutorun'; Path='HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'}
+    @{Label='사용자 정책 NoAutorun'; Name='NoAutorun'; Path='HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer'}
     @{Label='제어판 자동 실행 DisableAutoplay'; Name='DisableAutoplay'; Path='HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\AutoplayHandlers'}
 )) {
     $value = $null
@@ -67,7 +71,7 @@ foreach ($entry in @(
         $failed = $true
     }
     $values[$entry.Label] = $value
-    if ($entry.Path -like 'HKLM:*') { $machineFailed = $failed }
+    if ($entry.Path -like 'HKLM:*' -and $entry.Name -eq 'NoDriveTypeAutoRun') { $machineFailed = $failed }
     $facts += "- $($entry.Label): $text ($($entry.Path))"
 }
 $mask = $values['컴퓨터 정책 NoDriveTypeAutoRun']
@@ -76,6 +80,11 @@ if ($null -eq $mask -and !$machineFailed) { $mask = $values['사용자 정책 No
 $autoplay = $values['제어판 자동 실행 DisableAutoplay']
 # 4(0x04)는 이동식 드라이브, 32(0x20)는 CD-ROM의 자동 실행을 끈다.
 $mediaOff = if ($null -ne $mask) { $mask -band 0x24 } else { 0 }
+# NoDriveAutoRun은 드라이브 문자별로 자동 실행을 끄고, NoAutorun이 1이면 autorun.inf 명령을 실행하지 않는다.
+$driveLetters = $values['컴퓨터 정책 NoDriveAutoRun']
+if ($null -eq $driveLetters) { $driveLetters = $values['사용자 정책 NoDriveAutoRun'] }
+$noAutorun = $values['컴퓨터 정책 NoAutorun']
+if ($null -eq $noAutorun) { $noAutorun = $values['사용자 정책 NoAutorun'] }
 $commandOutput = $facts -join "`n"
 
 if ($mask -eq 255) {
@@ -86,6 +95,8 @@ if ($mask -eq 255) {
     $summary = '자동 실행 설정을 일부 확인하지 못했습니다. 이동식 미디어의 유효 자동 실행 설정과 기관 관리 절차 이행 여부를 확인하세요.'
 } elseif ($mediaOff) {
     $summary = '일부 드라이브에만 자동 실행 금지 정책이 있습니다. 이동식 미디어의 유효 자동 실행 설정과 기관 관리 절차 이행 여부를 확인하세요.'
+} elseif ($driveLetters -or $noAutorun -eq 1) {
+    $summary = '드라이브 문자별 자동 실행 금지(NoDriveAutoRun) 또는 autorun 명령 실행 금지(NoAutorun) 정책이 있습니다. 이동식 미디어에 적용되는지와 기관 관리 절차 이행 여부를 확인하세요.'
 } elseif ($null -eq $autoplay -or $autoplay -eq 0) {
     $finalResult = 'VULNERABLE'
     $status = '취약'

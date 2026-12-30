@@ -459,9 +459,21 @@ judge_vsftpd_root() {
     esac
 }
 
+# snmpd는 snmp.conf의 [snmpd] 구역도 읽는다. 그 구역이 있거나 읽을 수 없는 파일을 출력한다.
+linux_snmp_sections() {
+    local file
+    for file in /etc/snmp /usr/share/snmp /usr/lib/snmp /usr/lib64/snmp /usr/lib/*/snmp /root/.snmp /var/lib/snmp /var/lib/net-snmp; do
+        for file in "$file/snmp.conf" "$file/snmp.local.conf"; do
+            [[ -e "$file" || -L "$file" ]] || continue
+            command_exec awk 'tolower($0) ~ /^[[:space:]]*\[[[:space:]]*snmpd[[:space:]]*\]/ { found=1 } END { exit found }' "$file" 2>/dev/null ||
+                printf '%s\n' "$file"
+        done
+    done
+}
+
 # 실행 중인 snmpd가 읽는 설정 파일을 모두 snmpd_files에 넣는다. 확정하지 못하면 1을 반환한다.
 linux_snmpd_files() {
-    local file name arg first count=0 index=0 included previous="" named="" skip=0
+    local file name arg first count=0 index=0 included previous="" named="" skip=0 inside=0
     local -a queue=()
     snmpd_files=() snmpd_local=0 snmpd_trap=0 snmpd_listen=0
     (( EUID == 0 )) || return 1
@@ -485,21 +497,30 @@ linux_snmpd_files() {
                 [[ "$arg" != -[Cc]* ]] || return 1
                 continue
             fi
-            [[ "$previous" != -c ]] || arg="-c$arg"
+            [[ "$previous" != -[cL] ]] || arg="$previous$arg"
             previous="$arg"
             # 값이 없는 옵션은 -fc처럼 묶어 쓸 수 있다.
             [[ ! "$arg" =~ ^-[aAdfhHqrsUVv]+[Cc] ]] || return 1
+            # 묶어 쓴 옵션은 값이 있는 마지막 옵션만 남긴다(-fu → -u).
+            [[ ! "$arg" =~ ^-[aAdfhHqrsUVv]+([^-].*)$ ]] || arg="-${BASH_REMATCH[1]}"
             case "$arg" in
                 -C*|--*) return 1 ;;
                 -c) ;;
                 -c*) named+="${arg#-c}," ;;
                 # 값이 다음 인수에 오는 옵션이다. 나머지 인수는 수신 주소다.
                 -LF|-LS) skip=2 ;;
-                -g|-I|-l|-m|-M|-n|-p|-P|-u|-x|-Lf|-LE|-LO|-Ls) skip=1 ;;
+                -g|-I|-l|-m|-M|-n|-p|-P|-S|-u|-x|-Y|-Lf|-LE|-LO|-Ls) skip=1 ;;
                 -*|/*|"") ;;
-                *127.0.0.1*|*localhost*|*::1*) snmpd_local=1 ;;
-                [Uu][Dd][Pp]6:*|[Tt][Cc][Pp]6:*|[Uu][Dd][Pp][Vv]6:*|[Tt][Cc][Pp][Vv]6:*|*[Ii][Pp][Vv]6:*|\[*|[Uu][Nn][Ii][Xx]:*) ;;
-                *) snmpd_listen=1 ;;
+                *)
+                    # 수신 주소는 쉼표로 이어 적을 수 있다.
+                    while IFS= read -r -d , name; do
+                        case "$name" in
+                            /*|"") ;;
+                            127.*|*:127.*|*127.0.0.1*|*localhost*|*::1*) inside=1 ;;
+                            [Uu][Dd][Pp]6:*|[Tt][Cc][Pp]6:*|[Uu][Dd][Pp][Vv]6:*|[Tt][Cc][Pp][Vv]6:*|*[Ii][Pp][Vv]6:*|\[*|[Uu][Nn][Ii][Xx]:*) ;;
+                            *) snmpd_listen=1 ;;
+                        esac
+                    done <<< "$arg," ;;
             esac
         done <"${file}cmdline"
         (( first == 0 )) || return 1
@@ -512,6 +533,8 @@ linux_snmpd_files() {
         done <"${file}environ"
     done
     (( count == 1 )) || return 1
+    # 외부 주소도 함께 받으면 루프백 전용이 아니다.
+    (( snmpd_listen )) || snmpd_local=$inside
     for file in /etc/snmp /usr/share/snmp /usr/lib/snmp /usr/lib64/snmp /usr/lib/*/snmp /root/.snmp /var/lib/snmp /var/lib/net-snmp; do
         for name in snmpd.conf snmpd.local.conf; do
             [[ ! -e "$file/$name" && ! -L "$file/$name" ]] || queue+=("$file/$name")
@@ -671,12 +694,14 @@ linux_snmpd_facts() {
     for file in "${snmpd_files[@]}"; do command_result+=$'\n'"  - $file"; done
     command_result+=$'\n'"- 접근 허용 선언: v1·v2c ${snmpd_legacy}건, v3 ${snmpd_v3}건 (해석하지 못한 선언 ${snmpd_doubt}건)"
     [[ "$output" != *$'\n'* ]] || command_result+=$'\n'"${output#*$'\n'}"
+    snmpd_sections=$(linux_snmp_sections)
+    [[ -z "$snmpd_sections" ]] || command_result+=$'\n'"- [snmpd] 구역이 있거나 읽지 못한 SNMP 공통 설정: ${snmpd_sections//$'\n'/, }"
     [[ "$snmpd_doubt" -gt 0 ]] || snmpd_known=true
 }
 
 # U-59: community로 접근할 수 있으면 v3를 함께 써도 v2 이하를 사용하는 것이다.
 judge_snmp_version() {
-    local snmpd_known snmpd_legacy snmpd_broad snmpd_v3 snmpd_users snmpd_trap snmpd_doubt snmpd_local snmpd_listen
+    local snmpd_known snmpd_legacy snmpd_broad snmpd_v3 snmpd_users snmpd_trap snmpd_doubt snmpd_local snmpd_listen snmpd_sections=""
     local -a snmpd_files
     linux_snmpd_facts
     [[ "$snmpd_known" == true ]] || return 0
@@ -684,7 +709,7 @@ judge_snmp_version() {
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="실행 중인 SNMP가 community 방식(v1·v2c) 접근을 허용합니다. v3 사용자 인증으로 바꾸고 community 설정을 제거하세요."
-    elif (( snmpd_v3 > 0 && snmpd_users > 0 && snmpd_trap == 0 )); then
+    elif (( snmpd_v3 > 0 && snmpd_users > 0 && snmpd_trap == 0 )) && [[ -z "$snmpd_sections" ]]; then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="실행 중인 SNMP가 v3 사용자 접근만 허용합니다."
@@ -693,7 +718,7 @@ judge_snmp_version() {
 
 # U-61: 허용한 주소가 맞는지는 사람이 확인하고, 모든 출발지를 허용한 경우만 취약으로 정한다.
 judge_snmp_source() {
-    local snmpd_known snmpd_legacy snmpd_broad snmpd_v3 snmpd_users snmpd_trap snmpd_doubt snmpd_local snmpd_listen
+    local snmpd_known snmpd_legacy snmpd_broad snmpd_v3 snmpd_users snmpd_trap snmpd_doubt snmpd_local snmpd_listen snmpd_sections=""
     local -a snmpd_files
     linux_snmpd_facts
     [[ "$snmpd_known" == true ]] && (( snmpd_broad > 0 && snmpd_local == 0 )) || return 0

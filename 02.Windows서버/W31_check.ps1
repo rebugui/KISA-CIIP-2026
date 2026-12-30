@@ -118,7 +118,7 @@ $purpose = "SNMP 트래픽에 대한 Access Control 설정을 적용하여 내�
 $threat = "SNMPAccessControl 설정을 적용하지 않아 인증되지 않은 내부 서버로부터의 SNMP 트래픽을 차단하지 않을 경우, 장치 구성 변경, 라우팅 테이블 조작, 악의적인 TFTP 서버 구동 등의 SNMP 공격에 노출될 위험이 존재함"
 $criteria_good = "SNMP 서비스를 사용하지 않거나 특정 호스트로부터 SNMP 패킷 받아들이기가 설정된 경우"
 $criteria_bad = "모든 호스트로부터 SNMP 패킷 받아들이기가 설정된 경우"
-$remediation = "불필요시 서비스 중지/ 사용 안 함, 사용 시 SNMP 패킷 수령 호스트 지정"
+$remediation = "불필요시 서비스 중지/사용 안 함, 사용 시 SNMP 패킷 수령 호스트 지정"
 
 # Save results using lib
 Save-DualResult -ItemId $ITEM_ID `

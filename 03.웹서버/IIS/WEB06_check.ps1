@@ -34,6 +34,7 @@ $enabled = $false
 $unverified = $false
 $checked = 0
 $siteCount = 0
+$noSites = $false
 $aspState = '확인 불가'
 $manager = $null
 try {
@@ -67,7 +68,10 @@ try {
         $siteCount++
         $name = [string]$site.Name
         $state = ''
-        try { $state = [string]$site.State } catch { }
+        try {
+            $state = [string]$site.State
+            Add-CiipCommandResult -Display '$site.State' -Value $state
+        } catch { Add-CiipCommandResult -Display '$site.State' -Errors $_ }
         $evidence.Add("- [$name] 사이트 상태: $(if ($state) { $state } else { '확인 불가' })")
         $urls = [Collections.Generic.List[string]]::new()
         $applications = $site.Applications
@@ -81,6 +85,10 @@ try {
             Add-CiipCommandResult -Display '$app.VirtualDirectories' -Value $directories -Fields Path,PhysicalPath
             $base = ([string]$app.Path).TrimEnd('/')
             $urls.Add("$base/")
+            if (!$directories.Count) {
+                $unverified = $true
+                $evidence.Add("- [$name$base/] 가상 디렉터리 목록: 확인 불가 (항목 없음)")
+            }
             foreach ($directory in $directories) {
                 $url = $base + $directory.Path
                 $urls.Add($url)
@@ -88,10 +96,54 @@ try {
                 try {
                     $path = [Environment]::ExpandEnvironmentVariables([string]$directory.PhysicalPath).TrimEnd('\', '/')
                     if (![IO.Path]::IsPathRooted($path) -or $path -match '%[^%]+%') { throw '실제 경로 확인 필요' }
-                    $display = "[IO.Directory]::GetFiles($(ConvertTo-CiipArgument "$path\"),'web.config','AllDirectories')"
-                    try { $files = [IO.Directory]::GetFiles($path + [IO.Path]::DirectorySeparatorChar,'web.config','AllDirectories') }
-                    catch { Add-CiipCommandResult -Display $display -Errors $_; throw }
-                    Add-CiipCommandResult -Display $display -Value $(if ($files.Count) { $files } else { '조회 0건' })
+                    $slash = [IO.Path]::DirectorySeparatorChar
+                    $files = [Collections.Generic.List[string]]::new()
+                    # 링크는 따라가되, 지나온 폴더로 돌아가는 링크는 같은 내용이 되풀이되므로 따라가지 않는다.
+                    $folders = 0
+                    $walked = [Collections.Generic.List[string]]::new()
+                    $pending = [Collections.Generic.Stack[object]]::new()
+                    $walked.Add([IO.Path]::GetFullPath("$path$slash").TrimEnd($slash))
+                    $pending.Push(@($path, $walked[0], @()))
+                    while ($pending.Count) {
+                        $folder, $real, $passed = $pending.Pop()
+                        $folders++
+                        $display = "[IO.Directory]::GetFiles($(ConvertTo-CiipArgument "$folder$slash"),'web.config')"
+                        try {
+                            foreach ($file in [IO.Directory]::GetFiles("$folder$slash", 'web.config')) { $files.Add($file) }
+                            $display = "[IO.Directory]::GetDirectories($(ConvertTo-CiipArgument "$folder$slash"))"
+                            foreach ($sub in [IO.Directory]::GetDirectories("$folder$slash")) {
+                                $subReal = "$real$slash$([IO.Path]::GetFileName($sub))"
+                                $subPassed = $passed
+                                if ([IO.File]::GetAttributes($sub) -band [IO.FileAttributes]::ReparsePoint) {
+                                    try {
+                                        $target = (Invoke-CiipCommand { Get-Item -LiteralPath $sub -Force } -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $sub) -Force" -Fields FullName,LinkType,Target).Target -join ''
+                                        if ($target) { $subReal = [IO.Path]::GetFullPath([IO.Path]::Combine($real, $target)).TrimEnd($slash) }
+                                    } catch {
+                                        $unverified = $true
+                                        $evidence.Add("- [$name$url] 링크 대상: 확인 불가 ($sub)")
+                                        continue
+                                    }
+                                    $subPassed = @($passed) + $real
+                                    if (@($subPassed | Where-Object { "$_$slash".StartsWith("$subReal$slash", [StringComparison]::OrdinalIgnoreCase) }).Count) {
+                                        # 검색하는 폴더 안으로 돌아가는 링크이면 빠지는 설정이 없다.
+                                        $known = @($walked | Where-Object { "$subReal$slash".StartsWith("$_$slash", [StringComparison]::OrdinalIgnoreCase) }).Count
+                                        if (!$known) { $unverified = $true }
+                                        $evidence.Add("- [$name$url] 상위 폴더로 돌아가는 링크: $sub (대상: $subReal, $(if ($known) { '이미 검색하는 폴더' } else { '따라가지 않음' }))")
+                                        continue
+                                    }
+                                    $walked.Add($subReal)
+                                }
+                                $pending.Push(@($sub, $subReal, $subPassed))
+                            }
+                        } catch {
+                            # 읽지 못한 폴더가 있어도 읽은 폴더의 설정은 판정에 쓴다.
+                            Add-CiipCommandResult -Display $display -Errors $_
+                            $unverified = $true
+                            $evidence.Add("- [$name$url] 하위 폴더 web.config 목록: 확인 불가 (읽지 못한 폴더: $folder)")
+                        }
+                    }
+                    Add-CiipCommandResult -Display "[IO.Directory]::GetFiles($(ConvertTo-CiipArgument "$path$slash"),'web.config')  # 하위 폴더까지 폴더 ${folders}개에서 실행" `
+                        -Value $(if ($files.Count) { $files } else { '조회 0건' })
                     foreach ($file in $files) {
                         $child = [IO.Path]::GetDirectoryName($file).Substring($path.Length).Replace('\','/').Trim('/')
                         if ($child) { $urls.Add($url.TrimEnd('/') + '/' + $child) }
@@ -133,7 +185,9 @@ try {
             }
             if ($i -ge $configured) { continue }
             try {
-                foreach ($location in $config.GetLocationPaths()) {
+                $locations = @($config.GetLocationPaths())
+                Add-CiipCommandResult -Display "$query.GetLocationPaths()" -Value $(if ($locations.Count) { $locations } else { '조회 0건' })
+                foreach ($location in $locations) {
                     if ($location -and $location -ne '.') { $urls.Add($url.TrimEnd('/') + '/' + $location) }
                 }
             } catch {
@@ -143,7 +197,7 @@ try {
             }
         }
     }
-    if (!$siteCount) { $evidence.Add('- 조회된 IIS 사이트: 없음') }
+    if (!$siteCount) { $noSites = $true; $evidence.Add('- 조회된 IIS 사이트: 없음') }
 } catch {
     $unverified = $true
     $evidence.Add('- IIS 사이트 목록 또는 설정: 조회 실패')
@@ -163,6 +217,10 @@ if ($aspMissing) {
     $finalResult = 'GOOD'
     $status = '양호'
     $summary = '확인한 모든 IIS 사이트와 응용 프로그램에서 Classic ASP의 상위 경로 사용이 꺼져 있습니다. PHP, ASP.NET 등 다른 기능의 상위 경로 접근은 확인하지 않았습니다.'
+} elseif ($noSites) {
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = 'IIS에 등록된 사이트가 없어 사이트별 Classic ASP 상위 경로 설정을 확인하지 않았습니다. IIS 관리자에서 사이트가 없는 것이 맞는지 확인하세요.'
 } else {
     $finalResult = 'MANUAL'
     $status = '수동진단'

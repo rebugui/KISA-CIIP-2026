@@ -10,7 +10,7 @@
 # @Category    : Windows Server
 # @Platform    : Windows Server 2008, 2012, 2016, 2019, 2022
 # @Severity    : 중
-# @Title       : 익명 SID/ 이름 변환 허용 해제
+# @Title       : 익명 SID/이름 변환 허용 해제
 # @Description : 익명 SID/이름 변환 정책 적용 여부 점검으로 Administrator 이름 찾기 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
@@ -26,7 +26,7 @@ Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "W-12"
-$ITEM_NAME = "익명 SID/ 이름 변환 허용 해제"
+$ITEM_NAME = "익명 SID/이름 변환 허용 해제"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 
@@ -83,11 +83,11 @@ try {
 }
 
 # 2. lib를 통한 결과 저장
-$purpose = "익명 SID/ 이름 변환 정책을 '사용 안 함'으로 설정하여, SID(보안 식별자)를 사용하여 관리자 이름을 찾을 수 없도록하기 위함"
+$purpose = "익명 SID/이름 변환 정책을 '사용 안 함'으로 설정하여, SID(보안 식별자)를 사용하여 관리자 이름을 찾을 수 없도록하기 위함"
 $threat = '해당 정책이 ''사용함''으로 설정될 경우 로컬 접근 권한이 있는 사용자가 잘 알려진 Administrator SID를 사용하여 Administrator 계정의 실제 이름을 알아낼 수 있으며 암호 추측 공격 위험이 존재함'
-$criteria_good = '''익명 SID/ 이름 변환 허용''정책이''사용 안 함''으로 설정된 경우'
-$criteria_bad = '''익명 SID/ 이름 변환 허용''정책이''사용''으로 설정된 경우'
-$remediation = '''네트워크 액세스: 익명 SID/ 이름 변환 허용''정책''사용 안 함''설정'
+$criteria_good = '''익명 SID/이름 변환 허용''정책이''사용 안 함''으로 설정된 경우'
+$criteria_bad = '''익명 SID/이름 변환 허용''정책이''사용''으로 설정된 경우'
+$remediation = '''네트워크 액세스: 익명 SID/이름 변환 허용''정책''사용 안 함''설정'
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

@@ -28,9 +28,17 @@ nginx_trusted() {
     local path="$1" above="${2:-}" uid mode
     ng_refused=""
     [[ "$path" == /* && ! "$path" =~ [[:cntrl:]] ]] || return 1
-    # Only root may own or change a link, its original and every directory on the way.
+    # Only root may own or change a link, its original and every directory on the way. A group
+    # without members is accepted above the directory of the original, as below.
     if [[ -L "$path" ]]; then
-        if ! ciip_web_link_origin "$path"; then ng_refused="링크 원본 확인 불가"
+        if ! ciip_web_link_origin "$path" 0 nginx_root_group; then ng_refused="링크 원본 확인 불가"
+        elif [[ -z "$web_link_unsafe" ]]; then
+            path="$web_link_original"
+            uid="$path"
+            if [[ ! -d "$path" ]]; then uid="${path%/*}"; fi
+            if ! nginx_trusted "$path" || ! nginx_trusted "${uid:-/}"; then
+                ng_refused="${ng_refused:-링크 원본의 소유자·쓰기 권한 확인 필요: $path}"
+            fi
         elif [[ -n "$web_link_unsafe" ]]; then ng_refused="링크 경로의 소유자·쓰기 권한 확인 필요: $web_link_unsafe"; fi
         [[ -z "$ng_refused" ]]
         return
@@ -66,7 +74,25 @@ nginx_root_group() {
     esac
     ! web_log_path_needs_acl_review "$1" || return 1
     gid="$(command_value stat -c '%g' "$1" 2>/dev/null || command_value stat -f '%g' "$1" 2>/dev/null)" || return 1
-    [[ "$gid" =~ ^[0-9]+$ ]] && web_log_group_member_state "$gid"
+    [[ "$gid" =~ ^[0-9]+$ ]] && web_log_group_member_state "$gid" && ! nginx_group_running "$gid"
+}
+
+# Succeeds when a process of an account other than root runs with the group $1, or when this
+# cannot be read. "user nginx <group>;" gives the workers a group without members.
+nginx_group_running() {
+    local state=0 filter='/^Uid:/ { rows++; other=($2 != 0 || $3 != 0) }
+        /^(Gid|Groups):/ { if (other) for (i=2; i<=NF; i++) if ($i == gid) found=1 }
+        END { exit found ? 0 : rows ? 1 : 2 }'
+    local -a web_source=(cat /proc/[0-9]*/status)
+    # ps does not show every group. The first process is hidden when others are.
+    [[ -r /proc/1/status ]] || return 0
+    # A process can end while its file is read, so only the result of the filter counts.
+    ciip_web_output "cat /proc/[0-9]*/status | LC_ALL=C awk $(command_quote "$filter") gid=$1 -" \
+        nginx_group_filter "$filter" "gid=$1" 2>/dev/null || state=$?
+    (( state != 1 ))
+}
+nginx_group_filter() {
+    { "${web_source[@]}" 2>/dev/null || :; } | LC_ALL=C awk "$1" "$2" -
 }
 
 # Follow includes without evaluating file contents or loading modules. Keep the
@@ -93,8 +119,11 @@ nginx_preflight() {
             return 1
         fi
         if [[ "$pattern" == *[\*\?\[]* ]]; then
-            local IFS=""
-            for match in $pattern; do
+            # The functions called below split words as usual.
+            local IFS="" matches
+            matches=($pattern)
+            IFS=$' \t\n'
+            for match in "${matches[@]}"; do
                 [[ -e "$match" || -L "$match" ]] || continue
                 nginx_preflight "$match" || return 1
             done

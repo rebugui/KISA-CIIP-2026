@@ -48,7 +48,7 @@ $status = switch ($finalResult) {
 
 # Define guideline variables
 $purpose = "원격에서 로그 파일에 접근하는 것을 차단하여 로그 파일의 훼손 및 변조를 차단하기 위함"
-$threat = "원격 익명 사용자의 시스템 로그 파일에 접근이 가능한 경우'중요 시스템 로그' 파일 및'응용 프로그램 로그'등 중요 보안 감사 정보의 변조· 삭제· 유출의 위험이 존재함"
+$threat = "원격 익명 사용자의 시스템 로그 파일에 접근이 가능한 경우'중요 시스템 로그' 파일 및'응용 프로그램 로그'등 중요 보안 감사 정보의 변조·삭제·유출의 위험이 존재함"
 $criteria_good = "로그 디렉터리의 접근 권한에 Everyone 권한이 없는 경우"
 $criteria_bad = "로그 디렉터리의 접근 권한에 Everyone 권한이 있는 경우"
 $remediation = "로그 디렉터리의 접근 권한에 Everyone 제거"

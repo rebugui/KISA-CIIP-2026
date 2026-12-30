@@ -9,7 +9,7 @@
 # @Category    : Unix Server
 # @Platform    : Debian
 # @Severity    : 상
-# @Title       : NIS, NIS +점검
+# @Title       : NIS, NIS+ 점검
 # @Description : NIS 데몬 실행 상태와 NSS 설정 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
@@ -22,13 +22,13 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 
 ITEM_ID="U-43"
-ITEM_NAME="NIS, NIS +점검"
+ITEM_NAME="NIS, NIS+ 점검"
 SEVERITY="상"
 
 # 가이드라인 정보
-GUIDELINE_PURPOSE="안전하지 않은 NIS 서비스를 비활성화하고 안전한 NIS + 서비스를 활성화하여 시스템의 보안성을 높이기 위함"
+GUIDELINE_PURPOSE="안전하지 않은 NIS 서비스를 비활성화하고 안전한 NIS+ 서비스를 활성화하여 시스템의 보안성을 높이기 위함"
 GUIDELINE_THREAT="NIS 서비스가 활성화된 경우, 비인가자가 타 시스템의 root 권한까지 탈취할 수 있는 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="NIS 서비스가 비활성화되어 있거나, 불가피하게 사용 시 NIS +서비스를 사용하는 경우"
+GUIDELINE_CRITERIA_GOOD="NIS 서비스가 비활성화되어 있거나, 불가피하게 사용 시 NIS+서비스를 사용하는 경우"
 GUIDELINE_CRITERIA_BAD="NIS 서비스가 활성화된 경우"
 GUIDELINE_REMEDIATION="NIS 관련 서비스 비활성화 설정"
 

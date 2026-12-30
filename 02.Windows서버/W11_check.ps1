@@ -10,7 +10,7 @@
 # @Category    : Windows Server
 # @Platform    : Windows Server 2008, 2012, 2016, 2019, 2022
 # @Severity    : 중
-# @Title       : 로컬 로그 온 허용
+# @Title       : 로컬 로그온 허용
 # @Description : 불필요한 계정의 로컬 로그온 허용 여부 점검으로 비인가자의 불법적 시스템 로컬 접근 차단
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
@@ -24,7 +24,7 @@ $SCRIPT_DIR = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 # Parameters
 $ITEM_ID = "W-11"
-$ITEM_NAME = "로컬 로그 온 허용"
+$ITEM_NAME = "로컬 로그온 허용"
 $SEVERITY = "중"
 $CATEGORY = "1.계정관리"
 
@@ -104,9 +104,9 @@ try {
 # 2. lib를 통한 결과 저장
 $purpose = "불필요한 계정에 로컬 로그온이 허용될 경우를 찾아 비인가자의 불법적인 시스템 로컬 접근을 차단하고자함"
 $threat = "불필요한 사용자에게 로컬 로그온이 허용될 경우 비인가자를 통한 권한 상승을 위한 악성 코드 실행 위험이 존재함"
-$criteria_good = "로컬 로그온 허용 정책에 Administrators,IUSR _만 존재하는 경우"
-$criteria_bad = "로컬 로그 온 허용 정책에 Administrators,IUSR _외 다른 계정 및 그룹이 존재하는 경우"
-$remediation = "Administrators,IUSR _외 다른 계정 및 그룹의 로컬 로그온 제한"
+$criteria_good = "로컬 로그온 허용 정책에 Administrators,IUSR_만 존재하는 경우"
+$criteria_bad = "로컬 로그온 허용 정책에 Administrators,IUSR_외 다른 계정 및 그룹이 존재하는 경우"
+$remediation = "Administrators,IUSR_외 다른 계정 및 그룹의 로컬 로그온 제한"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

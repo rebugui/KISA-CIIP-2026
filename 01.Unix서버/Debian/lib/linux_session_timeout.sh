@@ -53,37 +53,64 @@ linux_startup_hidden() {
 }
 
 # 전역 파일이 읽어 들이는 목록 밖의 파일에서 $1(TMOUT 또는 umask)을 찾아 "인자 번호 행 번호 종류 파일"을 출력한다.
-# 종류는 found, fixed(읽기 전용 TMOUT), unread(조회 실패)다. 읽어 들인 파일이 다시 읽는 파일도 다섯 단계까지 본다.
-# 변수나 상대 경로로 적은 이름과 eval로 만든 명령은 따라가지 않는다. 그룹·기타 쓰기를 막는 umask는 출력하지 않는다.
+# 종류는 found, fixed(읽기 전용 TMOUT, 나중에 실행될 수 있는 umask), unread(조회 실패), blind(대상을 정할 수 없음)다. 읽어 들인 파일이 다시 읽는 파일도 다섯 단계까지 본다.
+# 변수·와일드카드·상대 경로로 적은 이름과 eval은 따라가지 않으며 TMOUT을 찾을 때만 blind로 알린다. 배포판 기본 구문과
+# /usr의 패키지 파일, 홈의 개인 파일은 알리지 않는다. 그룹·기타 쓰기를 막는 umask는 출력하지 않는다.
 linux_sourced_files() {
     local word="$1" rows index line name where kind round known=$'\n' other
     shift
     local -a scan=("$@") origins=() next next_origins
     for name in "$@"; do known+="$name"$'\n'; done
     for round in 1 2 3 4 5; do
-        rows=$(command_exec awk '
+        rows=$(command_exec awk -v word="$word" '
             BEGIN { for (i=1; i<ARGC; i++) file[ARGV[i]]=i }
-            FNR == 1 { held="" }
+            function blind(name) { if (word == "TMOUT" && FILENAME !~ /^\/usr\//) print file[FILENAME], start, "?" name }
+            # for로 도는 변수는 목록의 이름을 하나씩 본다. profile.d의 시작 파일은 따로 검사한다.
+            function target(name, depth,    k, count, item) {
+                if (name ~ /^([$]HOME|[$][{]HOME[}]|~|[$][{]XDG_CONFIG_HOME:?-([$][{]?HOME[}]?|~)\/[.]config[}])\//) return
+                if (depth && name ~ /\/profile[.]d\/([*][.]sh|sh[.]local)$/) return
+                k=name
+                if (gsub(/^[$][{]?|[}]?$/, "", k) && (k in list) && !depth) {
+                    if (list[k] ~ /run-parts .*\/profile[.]d/) return
+                    count=split(list[k], item, /[[:space:]]+/)
+                    for (k=1; k<=count; k++) if (item[k] != "") target(item[k], 1)
+                }
+                else if (name ~ /^\// && name !~ /[$`*?[]/) print file[FILENAME], start, name
+                else if (name !~ /^\/usr\//) blind(name)
+            }
+            FNR == 1 { held=""; split("", list) }
             {
                 if (held == "") start=FNR
                 line=held $0; held=""
                 if (line ~ /^[[:space:]]*#/) next
                 # 주석은 다음 줄로 이어지지 않는다.
                 if (!sub(/[[:space:]]#.*/, "", line) && sub(/\\$/, "", line)) { held=line; next }
+                if (match(line, /(^|[;&|[:space:]])for[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]+in[[:space:]]/)) {
+                    name=substr(line, RSTART, RLENGTH); sub(/[[:space:]]+in[[:space:]]$/, "", name); sub(/.*[[:space:]]/, "", name)
+                    text=substr(line, RSTART+RLENGTH); sub(/;.*/, "", text); gsub(/["\047]/, "", text)
+                    list[name]=text
+                }
                 n=split(line, part, /[;&|()]+/)
                 for (i=1; i<=n; i++) {
                     text=part[i]
                     while (sub(/^[[:space:]]*(then|do|else|elif|if|while|until|builtin|command|[!{]|function[[:space:]]+[^[:space:]]+|[A-Za-z_][A-Za-z0-9_]*=[^[:space:]"\047]*)[[:space:]]+/, "", text)) ;
+                    if (text ~ /^[[:space:]]*\\?eval([[:space:]]|$)/ && line !~ /dircolors|lesspipe|locale-check|which_declare|bin\/sed -r -e .*export \\1=\\2/) blind("eval")
                     if (!sub(/^[[:space:]]*\\?([.]|source)[[:space:]]+/, "", text)) continue
                     if (text ~ /^"[^"]*"/) { sub(/^"/, "", text); sub(/".*/, "", text) }
                     else if (text ~ /^\047[^\047]*\047/) { sub(/^\047/, "", text); sub(/\047.*/, "", text) }
                     else sub(/[[:space:]<>].*/, "", text)
-                    if (text ~ /^\// && text !~ /[$`]/) print file[FILENAME], start, text
+                    target(text, 0)
                 }
             }
         ' "${scan[@]}" 2>/dev/null) || return 0
         next=() next_origins=()
         while IFS=' ' read -r index line name; do
+            if [[ "$name" == \?* ]]; then
+                where="$index $line"
+                (( round == 1 )) || where="${origins[index-1]}"
+                while IFS= read -r other; do printf '%s blind %s\n' "$other" "${name#?}"; done <<< "$where"
+                continue
+            fi
             [[ -n "$name" && -f "$name" && "$known" != *$'\n'"$name"$'\n'* ]] || continue
             where="$index $line"
             (( round == 1 )) || where="${origins[index-1]}"
@@ -98,7 +125,9 @@ linux_sourced_files() {
                     kind="found"
                     if (word == "TMOUT" && /(^|[^[:alnum:]_])(readonly|declare|typeset)[[:space:]]/) fixed=1
                 }
-                END { print fixed ? "fixed" : kind }
+                # 함수, 별칭, trap 등에 든 umask는 나중에 실행되어 뒤의 값을 바꿀 수 있다.
+                word == "umask" && (/[(][)]|PROMPT_COMMAND/ || /(^|[;&|{[:space:]])(function|alias|trap|exec)[[:space:]]/) { fixed=1 }
+                END { print kind != "" && fixed ? "fixed" : kind }
             ' "$name" 2>/dev/null); then
                 kind=$other
             else
@@ -218,10 +247,18 @@ linux_tmout_counts() {
         while IFS=' ' read -r index line kind value; do
             # 읽기 전용 값과 같은 파일에서 나중에 다시 지정한 값은 바뀌지 않는다. 다른 파일의 읽기 전용 값이 먼저이면 다르다.
             [[ "$kind" == fixed ]] || { [[ "$locked" == false ]] && (( line > ${last_at[index]:-0} )); } || continue
+            # 대상을 모르는 파일은 양호만 막고, 이미 확인한 취약은 바꾸지 않는다.
+            if [[ "$kind" == blind ]]; then
+                [[ -n "$tmout_final" ]] && (( tmout_final >= 1 && tmout_final <= 600 )) || continue
+            fi
             tmout_final=""
             ciip_display_name display "${paths[index-1]}:$line"
             ciip_display_name value "$value"
-            [[ "$kind" == unread ]] && value="조회하지 못한 $value 파일을 읽음" || value="TMOUT이 있는 $value 파일을 읽음"
+            case "$kind" in
+                unread) value="조회하지 못한 $value 파일을 읽음" ;;
+                blind) value="확인할 수 없는 대상을 읽거나 실행함: $value" ;;
+                *) value="TMOUT이 있는 $value 파일을 읽음" ;;
+            esac
             unsure_list+=$'\n'"  - $display ($value)"
         done <<< "$elsewhere"
     fi
@@ -239,14 +276,18 @@ linux_tmout_standalone() {
 
 # U-30: 로그인할 때 그룹이나 기타 사용자의 쓰기를 허용할 수 있는 pam_umask 행을 "파일:행"으로 출력한다.
 # umask= 값이 약하거나, 개인 그룹(계정과 이름이 같은 기본 그룹) 사용자의 그룹 쓰기를 허용하는 행이 해당한다.
-# 인자는 플랫폼, login.defs, os-release, PAM 파일들이다. 배포판별 규칙은 실제 로그인으로 확인했다.
-#   RedHat: usergroups 옵션이 있을 때만 허용한다.
-#   Debian: nousergroups 옵션이 없으면 허용한다(Debian 13). Debian 12는 usergroups가 있을 때만 허용하지만 구분하지 않는다.
+# pam_umask가 있으면 계정 설명(GECOS)의 umask= 값이 가장 나중에 적용되므로 약한 값을 "passwd (계정)"으로 출력한다.
+# 인자는 플랫폼, login.defs, os-release, passwd, PAM 파일들이다. PAM 파일이 포함하는 파일도 본다. 배포판별 규칙은 실제 로그인으로 확인했다.
+#   RedHat, Debian 12, Ubuntu 22.04: usergroups 옵션이 있을 때만 허용한다.
+#   그 밖의 Debian: nousergroups 옵션이 없으면 허용한다(Debian 13, Ubuntu 24.04).
 #   Ubuntu: login.defs에 UMASK가 있으면 USERGROUPS_ENAB을 옵션보다 먼저 따른다.
 linux_umask_usergroups() {
-    local platform="$1" defs="$2" release="$3" file enabled="" distro=""
-    shift 3
+    local platform="$1" defs="$2" release="$3" passwd="$4" file enabled="" distro="" optin=0 index rows row name active=0
+    shift 4
+    local -a files=("$@")
     if [[ "$platform" == Debian ]]; then
+        command_exec awk -F= '{ gsub(/["\047]/, "") } $1 == "ID" { id=$2 } $1 == "VERSION_ID" { version=$2 }
+            END { exit (id " " version) !~ /^(debian 12|ubuntu 22[.]04)$/ }' "$release" 2>/dev/null && optin=1
         distro=$(command_exec awk -F= '$1 == "ID" { gsub(/["\047]/, "", $2); print $2; exit }' "$release" 2>/dev/null) || distro=""
         [[ "$distro" != ubuntu ]] || enabled=$(command_exec awk '
             $1 == "UMASK" { mask=1 }
@@ -254,24 +295,48 @@ linux_umask_usergroups() {
             END { if (mask) print state }
         ' "$defs" 2>/dev/null) || enabled=""
     fi
-    for file in "$@"; do
+    for ((index=0; index<${#files[@]}; index++)); do
+        file=${files[index]}
         [[ -e "$file" ]] || continue
         if [[ ! -r "$file" ]]; then printf '%s (읽기 불가)\n' "$file"; continue; fi
-        command_exec awk -v platform="$platform" -v enabled="$enabled" '
+        rows=$(command_exec awk -v platform="$platform" -v enabled="$enabled" -v optin="$optin" '
             { sub(/#.*/, "") }
+            # 줄 끝의 \로 이어진 행은 첫 행 번호로 한 번에 본다.
+            held == "" { start=FNR }
+            sub(/\\[[:space:]]*$/, " ") { held=held $0; next }
+            { $0=held $0; held="" }
+            $1 == "@include" { print "include " $2; next }
+            $1 ~ /^-?session$/ && tolower($2) ~ /^(include|substack)$/ { print "include " $3; next }
             $1 !~ /^-?session$/ || !match($0, /(^|[\/[:space:]])pam_umask[.]so([[:space:]]|$)/) { next }
             {
-                options=" " substr($0, RSTART+RLENGTH) " "; gsub(/[[:space:]]/, " ", options)
+                options=" " substr($0, RSTART+RLENGTH) " "; gsub(/[[:space:]]/, " ", options); options=tolower(options)
                 on=(options ~ / usergroups /); off=(options ~ / nousergroups /)
+                print "active"
                 if (platform != "Debian") open=on
                 else if (options !~ / umask=/ && enabled == "yes") open=1
                 else if (options !~ / umask=/ && enabled == "no") open=0
-                else open=(on || !off)
+                else open=(on || (!off && !optin))
                 if (match(options, / umask=[^ ]*/) && substr(options, RSTART+7, RLENGTH-7) !~ /^[0-7]?[0-7]?[2367][2367]$/) open=1
-                if (open) print FILENAME ":" FNR
+                if (open) print "open " FILENAME ":" start
             }
-        ' "$file" 2>/dev/null || printf '%s (읽기 불가)\n' "$file"
+        ' "$file" 2>/dev/null) || { printf '%s (읽기 불가)\n' "$file"; continue; }
+        while IFS= read -r row; do
+            case "$row" in
+                active) active=1 ;;
+                "open "*) printf '%s\n' "${row#open }" ;;
+                "include "*)
+                    row=${row#include }
+                    [[ "$row" == /* ]] || row="${file%/*}/$row"
+                    for name in "${files[@]}"; do [[ "$name" != "$row" ]] || continue 2; done
+                    files+=("$row") ;;
+            esac
+        done <<< "$rows"
     done
+    (( active )) || return 0
+    command_exec awk -F: '$7 !~ /\/(nologin|false)$/ {
+        count=split($5, item, ",")
+        for (i=1; i<=count; i++) if (tolower(item[i]) ~ /^umask=/ && tolower(item[i]) !~ /^umask=[0-7]?[0-7]?[2367][2367]$/) { print FILENAME " (" $1 ")"; next }
+    }' "$passwd" 2>/dev/null || printf '%s (읽기 불가)\n' "$passwd"
 }
 
 # U-30: /etc/profile의 $2행 umask가 조건 없이 실행되고 로그인 셸에서 다시 바뀌지 않으면 0을 돌려준다.
@@ -444,16 +509,17 @@ linux_tmout_verdict() {
 }
 
 # root가 로그인할 때 읽는 설정 파일에서 PATH의 앞이나 중간에 현재 디렉터리를 넣는 줄을 찾는다.
-# 찾은 줄은 path_dot_rows에, 읽지 못한 파일은 path_dot_unread에 적는다. 파일이 읽어 들이는 다른 파일과 여러 줄에 걸친 값은 따라가지 않는다.
+# 찾은 줄은 path_dot_rows에, 읽지 못한 파일은 path_dot_unread에 적는다. 절대 경로로 읽어 들이는 다른 파일도 보며,
+# 변수로 적은 파일 이름은 따라가지 않는다. 앞이나 중간의 변수가 이 파일들에서 비어 있거나 정해지지 않으면 현재 디렉터리로 본다.
 linux_path_dot_files() {
-    local row home shell file found display
+    local row home shell file found display index line kind
     path_dot_rows="" path_dot_unread=""
     row=$(command_exec awk -F: '$1 == "root" { print $6 ":" $7; exit }' /etc/passwd 2>/dev/null) || row=""
     home=${row%%:*} shell=${row#*:}
     home=${home:-/root}
     home=${home%/}
     local -a readable=() files=(/etc/environment /etc/profile /etc/profile.d/*.sh /etc/profile.d/sh.local /etc/bash.bashrc /etc/bashrc
-        "$home/.bash_profile" "$home/.bash_login" "$home/.profile" "$home/.bashrc" "$home/.kshrc")
+        "$home/.bash_profile" "$home/.bash_login" "$home/.profile" "$home/.bashrc" "$home/.bash_aliases" "$home"/.bashrc.d/* "$home/.kshrc")
     [[ "$shell" != *csh ]] || files+=(/etc/csh.cshrc /etc/csh.login /etc/profile.d/*.csh /etc/profile.d/csh.local
         "$home/.tcshrc" "$home/.cshrc" "$home/.login")
     for file in "${files[@]}"; do
@@ -463,18 +529,30 @@ linux_path_dot_files() {
         path_dot_unread+="${path_dot_unread:+, }$display"
     done
     (( ${#readable[@]} )) || return 0
+    while IFS=' ' read -r index line kind file; do
+        [[ -n "$file" ]] || continue
+        for row in "${readable[@]}"; do [[ "$row" != "$file" ]] || continue 2; done
+        if [[ "$kind" != unread ]]; then readable+=("$file"); continue; fi
+        ciip_display_name display "$file"
+        [[ ", $path_dot_unread, " == *", $display, "* ]] || path_dot_unread+="${path_dot_unread:+, }$display"
+    done < <(linux_sourced_files PATH "${readable[@]}")
     if ! found=$(command_exec awk '
             BEGIN { for (i=1; i<ARGC; i++) position[ARGV[i]]=i-1 }
             function current(name) { return name == "" || name ~ /^[.](\/+[.]?)*$/ }
             # 맨 뒤의 현재 디렉터리는 다른 곳에서 PATH 뒤에 경로를 더 붙일 때만 중간이 된다.
             function record(last) {
-                if (hits && hit_file[hits] == file && hit_line[hits] == FNR && !hit_last[hits]) return
-                hits++; hit_file[hits]=file; hit_line[hits]=FNR; hit_text[hits]=source; hit_last[hits]=last
+                if (hits && hit_file[hits] == file && hit_line[hits] == start && !hit_last[hits]) return
+                hits++; hit_file[hits]=file; hit_line[hits]=start; hit_text[hits]=source; hit_last[hits]=last
             }
             function check(n, name,    i, middle, last) {
                 for (i=1; i<=n; i++) {
                     if (current(element[i])) { if (i == 1 || i < n) middle=1; else last=1 }
-                    if (i < n && element[i] == name && element[i+1] !~ /[$]1/) { appends++; append_file[appends]=file; append_line[appends]=FNR }
+                    # 값이 비면 빈 요소가 되는 변수는 끝에서 다시 본다.
+                    else if (n > 1 && i < n && element[i] ~ /^[$][A-Za-z_][A-Za-z0-9_]*$/ && element[i] !~ /^[$](PATH|path|HOME)$/) {
+                        maybe++; maybe_name[maybe]=substr(element[i], 2)
+                        maybe_file[maybe]=file; maybe_line[maybe]=start; maybe_text[maybe]=source
+                    }
+                    if (i < n && element[i] == name && element[i+1] !~ /[$]1/) { appends++; append_file[appends]=file; append_line[appends]=start }
                 }
                 if (middle) record(0); else if (last) record(1)
             }
@@ -482,18 +560,75 @@ linux_path_dot_files() {
             function word(text,    i, c, quote, value) {
                 for (i=1; i<=length(text); i++) {
                     c=substr(text, i, 1)
-                    if (quote != "") { if (c == quote) quote=""; else value=value c }
+                    if (c == "\\" && quote != "\047") value=value substr(text, ++i, 1)
+                    else if (quote != "") { if (c == quote) quote=""; else value=value c }
                     else if (c == "\"" || c == "\047") quote=c
                     else if (c ~ /[[:space:];&|()]/) break
                     else value=value c
                 }
                 return value
             }
+            # 값 뒤에 다른 명령이 있으면 1이다. 다른 대입, 줄 이음, PATH를 남길 수 있는 내장 명령은 제외한다.
+            function single(text,    i, c, quote, name) {
+                for (i=1; i<=length(text); i++) {
+                    c=substr(text, i, 1)
+                    if (c == "\\" && quote != "\047") i++
+                    else if (quote != "") { if (c == quote) quote="" }
+                    else if (c == "\"" || c == "\047") quote=c
+                    else if (c ~ /[[:space:];&|()]/) break
+                }
+                text=substr(text, i)
+                while (sub(/^[[:space:]]*([0-9]*[<>]+&?[[:space:]]*[^[:space:];&|()]+|(builtin|command)[[:space:]])/, "", text)) ;
+                sub(/^[[:space:]]+/, "", text)
+                name=text; sub(/[^A-Za-z0-9_].*/, "", name)
+                return text ~ /^[A-Za-z0-9_.\/"\047]/ && text !~ /^["\047][$]/ && !(name in exports) && text !~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/ && text !~ /^(export|readonly|declare|typeset|eval|exec|source|[.]|setenv)([[:space:]]|$)/
+            }
+            # 화면에 출력하는 문자열은 설정이 아니다.
+            function without_echo(text,    out, i, c, quote) {
+                while (match(text, /(^|[;&|({[:space:]])(echo|printf)[[:space:]]/)) {
+                    out=out substr(text, 1, RSTART); text=substr(text, RSTART+RLENGTH); quote=""
+                    for (i=1; i<=length(text); i++) {
+                        c=substr(text, i, 1)
+                        if (c == "\\" && quote != "\047") i++
+                        else if (quote != "") { if (c == quote) quote="" }
+                        else if (c == "\"" || c == "\047") quote=c
+                        else if (c ~ /[;&|)]/) break
+                    }
+                    text=substr(text, i)
+                }
+                return out text
+            }
+            FNR == 1 { held=function_name="" }
             {
+                # 줄 끝의 \ 뒤에 이어지는 행은 한 행으로 보고 첫 행 번호로 적는다.
+                if (held == "") start=FNR
+                $0=held $0; held=""
+                if ($0 !~ /(^|[[:space:]])#/ && sub(/\\$/, "")) { held=$0; next }
                 file=position[FILENAME]
                 source=$0; sub(/^[[:space:]]+/, "", source)
                 sub(/(^|[[:space:]])#.*/, "")
-                gsub(/[$][{]PATH[}]/, "$PATH")
+                while (match($0, /[$][{][A-Za-z_][A-Za-z0-9_]*[}]/)) $0=substr($0, 1, RSTART) substr($0, RSTART+2, RLENGTH-3) substr($0, RSTART+RLENGTH)
+                # 명령 치환이 PATH에 현재 디렉터리를 붙이는 경우
+                if (/(^|[;&|({[:space:]"\047])PATH=[^;]*([$][(]|`).*[:"\047][.](\/?[:"\047]|\/?$)/) record(0)
+                # 첫 인자를 PATH에 붙이는 함수에 현재 디렉터리를 주는 경우
+                if (match($0, /^[[:space:]]*(function[[:space:]]+[A-Za-z_][A-Za-z0-9_]*|[A-Za-z_][A-Za-z0-9_]*[[:space:]]*[(][)])/)) {
+                    function_name=substr($0, RSTART, RLENGTH); sub(/^[[:space:]]*(function[[:space:]]+)?/, "", function_name); sub(/[[:space:]]*[(].*/, "", function_name)
+                }
+                if (function_name != "" && /PATH=[^;]*[$][1@*]/) adds[function_name]=1
+                if (function_name != "" && /(export|declare|typeset)[[:space:]].*PATH/) exports[function_name]=1
+                count=split($0, part, /[;&|(){}]+/)
+                for (i=1; i<=count; i++) {
+                    split(part[i], element, /[[:space:]]+/); k=(element[1] == "" ? 2 : 1)
+                    if (element[k] in adds && element[k] != "pathmunge" && part[i] ~ /[[:space:]]["\047]?[.]\/?["\047]?([[:space:]]|$)/) record(0)
+                }
+                text=$0
+                while (match(text, /(^|[;&|({[:space:]"\047])[A-Za-z_][A-Za-z0-9_]*=["\047]?[^"\047[:space:];&|)]/)) {
+                    value=substr(text, RSTART, RLENGTH); sub(/=.*/, "", value); sub(/^[^A-Za-z_]/, "", value)
+                    filled[value]=1; text=substr(text, RSTART+RLENGTH)
+                }
+                # export "PATH=..."와 eval "PATH=..."는 따옴표 안의 대입이다.
+                while (match($0, /(export|eval|declare|typeset|readonly)[[:space:]]+(-[A-Za-z]+[[:space:]]+)*["\047]PATH=/))
+                    $0=substr($0, 1, RSTART+RLENGTH-7) "PATH=" substr($0, RSTART+RLENGTH-6, 1) substr($0, RSTART+RLENGTH)
                 # 변수와 명령 치환 안의 콜론은 PATH의 구분자가 아니다.
                 while (gsub(/[$][{][^{}]*[}]/, "V")) ;
                 while (gsub(/[$][(][^()]*[)]/, "V")) ;
@@ -512,17 +647,24 @@ linux_path_dot_files() {
                     else { element[1]=value; element[2]="$PATH" }
                     check(2, "$PATH")
                 }
-                text=$0
+                text=without_echo($0)
                 while (match(text, /(^|[;&|({[:space:]])(PATH[+]?=|setenv[[:space:]]+PATH[[:space:]]+)/)) {
                     append=substr(text, RSTART, RLENGTH) ~ /[+]=$/
+                    before=substr(text, 1, RSTART); sub(/.*[;&|({]/, "", before)
                     text=substr(text, RSTART+RLENGTH)
                     value=word(text)
                     if (value == "") continue
+                    # 뒤에 명령이 이어지면 그 명령에만 쓰는 값이다.
+                    if (before !~ /(export|declare|typeset|readonly|setenv|eval)[[:space:]]/ && single(text)) continue
                     if (append) value="$PATH" value
                     check(split(value, element, ":"), "$PATH")
                 }
             }
             END {
+                for (i=1; i<=maybe; i++) {
+                    if (maybe_name[i] in filled) continue
+                    print maybe_file[i] ":" maybe_line[i] "행 " maybe_text[i] " ($" maybe_name[i] " 값 확인 필요)"
+                }
                 for (i=1; i<=hits; i++) {
                     shown=!hit_last[i]
                     for (k=1; k<=appends && !shown; k++) {

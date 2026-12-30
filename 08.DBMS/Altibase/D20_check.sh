@@ -68,7 +68,23 @@ diagnose_dbms_account_inventory() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="같은 대상 DB의 전체 ${label} 조회 증적과 승인 목록을 지정하세요."
 
-    if [[ -f "$evidence_file" && -r "$evidence_file" &&
+    if [[ -z "$policy_file" ]]; then
+        # 가이드는 객체 소유자가 SYS, SYSTEM_ 같은 관리자 계정으로 제한되면 양호로 본다.
+        if [[ -f "$evidence_file" && -r "$evidence_file" ]] &&
+           counts="$(altibase_inventory_counts "$anchor" "$evidence_id" "$field" 0 0 /dev/null "$evidence_file")"; then
+            observed="${counts%% *}"
+            evidence="- 확인한 ${label}: ${observed}건"$'\n'"- 기본 계정(SYS, SYSTEM_)이 아닌 객체 소유자: 0건"
+            if [[ "${CIIP_ALTIBASE_LIVE:-}" == 1 ]]; then
+                result="GOOD"
+                status="양호"
+                summary="객체 소유자가 제품 기본 계정뿐입니다."
+            elif [[ "${CIIP_ALTIBASE_LIVE:-}" == 0 ]]; then
+                summary="지정한 승인 목록을 읽지 못해 양호를 확정하지 않았습니다. 조회 결과에는 제품 기본 계정이 소유한 객체만 있습니다."
+            else
+                summary="DBA 제출 자료만으로는 양호를 확정할 수 없습니다. 조회 결과에는 제품 기본 계정이 소유한 객체만 있습니다."
+            fi
+        fi
+    elif [[ -f "$evidence_file" && -r "$evidence_file" &&
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
         if counts="$(altibase_inventory_counts "$anchor" "$evidence_id" "$field" "$allow_empty" "$policy_available" "$policy_input" "$evidence_file")"; then
             read -r observed excess public_grants <<< "$counts"

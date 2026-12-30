@@ -149,9 +149,9 @@ try {
 # 2. Define guideline variables
 $purpose = '방화벽 기능 활성화 여부를 점검하여 시스템에서 외부 망의 비인가 접근 및 외부 망으로 통신을 시도하는 프로그램에 대해 통제하고 있는지 확인하기 위함'
 $threat = '방화벽 기능이 비활성화되어 있으면, 외부 및 내부의 접근 통제가 되지 않아 유해 정보가 유입되거나 시스템 사용자의 파일이나 폴더가 외부로 유출될 위험이 존재함'
-$criteria_good = 'Windows 방화벽''사용''으로 설정된 경우 또는 유· 무료 기타 방화벽을 사용한 경우'
-$criteria_bad = 'Windows 방화벽''사용 안 함''으로 설정된 경우 또는 유· 무료 기타 방화벽을 사용하지 않은 경우'
-$remediation = 'Windows 방화벽''사용''으로 설정 또는 유· 무료 기타 방화벽을 사용'
+$criteria_good = 'Windows 방화벽''사용''으로 설정된 경우 또는 유·무료 기타 방화벽을 사용한 경우'
+$criteria_bad = 'Windows 방화벽''사용 안 함''으로 설정된 경우 또는 유·무료 기타 방화벽을 사용하지 않은 경우'
+$remediation = 'Windows 방화벽''사용''으로 설정 또는 유·무료 기타 방화벽을 사용'
 
 # 3. Save results using Save-DualResult
 Save-DualResult -ItemId $ITEM_ID `

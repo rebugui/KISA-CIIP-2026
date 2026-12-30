@@ -97,12 +97,18 @@ diagnose() {
             MANUAL) unknown=$((unknown + 1)); failures+=$'\n'"  - $display"; continue ;;
         esac
         if counts="$(command_exec awk '
-            # 기본 옵션을 다시 적으면 앞의 값에 더해진다. 바로 이어 적은 sec=은 앞의 값만 쓰이므로 앞의 값을 남긴다.
+            # 기본 옵션을 클라이언트 뒤에 다시 적으면 앞의 값에 더해진다.
+            # 기본 옵션 바로 뒤에 이어 적은 기본 옵션은 exportfs가 호스트 이름으로 읽어 버린다.
             function add(text) {
-                text="," substr(text, 2)
-                if (defaults ~ /,sec=/) gsub(/,sec=[^,]*/, "", text)
-                defaults=defaults text
+                if (follows) { follows=0; return }
+                defaults=defaults "," substr(text, 2); follows=1
             }
+            # 모든 주소를 뜻하는 클라이언트면 1이다. 넷마스크가 0이면 앞의 주소와 상관없이 모든 주소다.
+            function everyone(client) {
+                return client == "*" || client == "" || client ~ /^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+\/(0|0[.]0[.]0[.]0)$/ || client ~ /^\[?[0-9A-Fa-f]*:[0-9A-Fa-f:]*\]?\/0$/
+            }
+            # 같은 경로와 클라이언트를 다시 적으면 처음 적은 것만 적용된다.
+            function repeated(client) { return path != "" && seen[path, client]++ }
             # 기본 옵션과 클라이언트 옵션을 합쳐 sec=이 있는데 sys·none이 없으면 Kerberos 인증이 필요한 공유다.
             function kerberos(text, own,    n, k, item) {
                 n=split(text "," own, item, /[,()]/)
@@ -129,10 +135,16 @@ diagnose() {
             { sub(/(^|[[:space:]])#.*/, ""); continued=carry; carry=($0 ~ /\\[[:space:]]*$/) }
             NF == 0 { next }
             { rows++ }
-            !continued { defaults="" }
+            !continued { defaults=""; follows=0; path=($1 ~ /["\\]/ ? "" : $1) }
             /["\\]/ {
                 # 이어지는 행에는 앞 행의 기본 옵션과 오류가 그대로 적용된다.
-                for (i=(continued ? 1 : 2); i<=NF; i++) { if (invalid($i)) stopped=1; if ($i ~ /^-/) add($i) }
+                for (i=(continued ? 1 : 2); i<=NF; i++) {
+                    if (invalid($i)) stopped=1
+                    if ($i ~ /^-/) { add($i); continue }
+                    if ($i == "\\" && i == NF) continue
+                    follows=0; client=$i; sub(/[(].*$/, "", client)
+                    if ($i !~ /["\\]/ && everyone(client) && kerberos(defaults, $i)) repeated(client)
+                }
                 unknown++; print "unknown", NR; next
             }
             {
@@ -140,10 +152,11 @@ diagnose() {
                 for (i=(continued ? 1 : 2); i<=NF; i++) {
                     if (invalid($i)) malformed=1
                     if ($i ~ /^-/) { add($i); continue }
-                    clients++
+                    clients++; follows=0
                     client=$i
                     sub(/[(].*$/, "", client)
-                    if (client == "*" || client ~ /^0[.]0[.]0[.]0\/(0|0[.]0[.]0[.]0)$/ || client == "::/0" || client == "") {
+                    if (everyone(client)) {
+                        if (repeated(client)) { print "repeated", NR, i; continue }
                         broad++
                         if (kerberos(defaults, $i)) print "kerberos", NR, i
                         else { found++; print (client == "" ? "nohost" : "broad"), NR, i }
@@ -156,12 +169,13 @@ diagnose() {
                     }
                 }
                 if (!continued && !clients && $1 ~ /^\//) {
+                    if (repeated("")) { print "repeated", NR, 1; next }
                     broad++
                     if (kerberos(defaults, "")) print "kerberos", NR, 1
                     else { found++; print "missing", NR }
                 }
                 if (malformed) { stopped=1; unknown++; print "malformed", NR }
-                if (!stopped) open+=found
+                if (!stopped) { open+=found; if (found) print "open", NR, found, path }
             }
             END { printf "%d:%d:%d:%d:%d", rows, broad, unsafe, unknown, open }
         ' "$file" 2>/dev/null)" &&
@@ -180,6 +194,13 @@ diagnose() {
                     nohost) broad+="$detail (필드 $column, 옵션 앞에 클라이언트 없음)" ;;
                     kerberos) broad+="$detail (필드 $column, Kerberos 인증 필요)" ;;
                     option) options+="$detail (필드 $column, $option)" ;;
+                    repeated) broad+="$detail (필드 $column, 앞에 같은 공유가 있어 적용되지 않음)" ;;
+                    open)
+                        # 폴더가 없으면 공유되지 않는다. 상위 폴더를 볼 수 없으면 있는 것으로 본다.
+                        if [[ "$option" == /* && ! -e "$option" && ! -L "$option" ]]; then
+                            while [[ ! -e "$option" ]]; do option="${option%/*}"; option="${option:-/}"; done
+                            [[ ! -x "$option" ]] || { open_shares=$((open_shares - column)); broad+="$detail (공유할 폴더 없음)"; }
+                        fi ;;
                     unknown) failures+="$detail" ;;
                     malformed) failures+="$detail (옵션 확인 필요, 이 행부터 공유되지 않을 수 있음)" ;;
                 esac

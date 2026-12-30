@@ -69,9 +69,9 @@ try {
 # 2. lib를 통한 결과 저장
 $purpose = "Autologon 기능을 사용하지 않도록 설정하여 시스템 계정 정보 노출을 차단하기 위함"
 $threat = "Autologon 기능을 사용하면 침입자가 해킹 도구를 이용하여 레지스트리에 저장된 로그인 계정 및 비밀번호 정보 유출 위험이 존재함"
-$criteria_good = "AutoAdminLogon 값이 없거나 0 으로 설정된 경우"
+$criteria_good = "AutoAdminLogon 값이 없거나 0으로 설정된 경우"
 $criteria_bad = "AutoAdminLogon 값이 1로 설정된 경우"
-$remediation = "해당 레지스트리 값이 존재하는 경우 0 으로 설정"
+$remediation = "해당 레지스트리 값이 존재하는 경우 0으로 설정"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

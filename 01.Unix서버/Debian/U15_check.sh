@@ -68,7 +68,7 @@ audit_linux_orphan_ownership() {
 
     collect_linux_local_scan_roots || errors=$((errors + 1))
 
-    for path in "${roots[@]}"; do
+    for path in ${roots[@]+"${roots[@]}"}; do
         if ! device="$(command_exec stat -Lc '%d' -- "$path" 2>/dev/null)"; then
             errors=$((errors + 1))
             continue

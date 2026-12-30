@@ -30,7 +30,7 @@ GUIDELINE_PURPOSE="일부 오래된 시스템의 경우 /etc/passwd 파일에 �
 GUIDELINE_THREAT="사용자 계정 비밀번호가 저장된 파일이 유출 또는 탈취 시 평문으로 저장된 비밀번호 정보가 노출 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="쉐도우 비밀번호를 사용하거나, 비밀번호를 암호화하여 저장하는 경우"
 GUIDELINE_CRITERIA_BAD="쉐도우 비밀번호를 사용하지 않고, 비밀번호를 암호화하여 저장하지 않는 경우"
-GUIDELINE_REMEDIATION="비밀번호 암호화 저장· 관리 설정"
+GUIDELINE_REMEDIATION="비밀번호 암호화 저장·관리 설정"
 
 # ============================================================================
 # 진단 함수

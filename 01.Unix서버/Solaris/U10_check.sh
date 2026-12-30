@@ -80,7 +80,7 @@ GUIDELINE_PURPOSE="UID가 동일한 사용자 계정을 점검함으로써 타 �
 GUIDELINE_THREAT="중복된 UID가 존재할 경우, 시스템은 동일한 사용자로 인식하여 소유자의 권한이 중복되어 불필요한 권한이 부여되며 시스템 로그를 이용한 감사 추적 시 사용자가 구분되지 않는 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="동일한 UID로 설정된 사용자 계정이 존재하지 않는 경우"
 GUIDELINE_CRITERIA_BAD="동일한 UID로 설정된 사용자 계정이 존재하는 경우"
-GUIDELINE_REMEDIATION="동일한 UID를 가진 사용자 계정의 UID 를 중복되지 않도록 변경하도록 설정"
+GUIDELINE_REMEDIATION="동일한 UID를 가진 사용자 계정의 UID를 중복되지 않도록 변경하도록 설정"
 
 # ============================================================================
 # 진단 함수

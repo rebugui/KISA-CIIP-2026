@@ -250,7 +250,7 @@ SEVERITY="(하)"
 GUIDELINE_PURPOSE="비인가자들에게 서버에 대한 불필요한 정보를 제공하지 않고, 서버 접속 시 관계자만 접속해야한다는 경각심을 심어 주기 위함"
 GUIDELINE_THREAT="로그온 시 경고 메시지가 설정되어 있지 않을 경우, 기본 설정 값엔 서버 OS 버전 및 서비스 버전이 비인가자에게 노출되어 해당 정보를 통해 서비스의 취약점을 이용하여 공격을 시도할 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="서버 및 Telnet,FTP,SMTP,DNS 서비스에 로그온 시 경고 메시지가 설정된 경우"
-GUIDELINE_CRITERIA_BAD="서버 및 Telnet,FTP,SMTP,DNS 서비스에 로그 온 시 경고 메시지가 설정되어 있지 않은 경우"
+GUIDELINE_CRITERIA_BAD="서버 및 Telnet,FTP,SMTP,DNS 서비스에 로그온 시 경고 메시지가 설정되어 있지 않은 경우"
 GUIDELINE_REMEDIATION="Telnet,FTP,SMTP,DNS 서비스를 사용하는 경우 설정 파일을 통해 로그온 시 경고 메시지 설정"
 
 
@@ -354,7 +354,7 @@ bind_banner_evidence() {
         # RedHat BIND package default; explicit -c below always takes precedence.
         config=/etc/named.conf
         command_read -0 "${comm%/comm}/cmdline"
-        if ! { mapfile -d '' -t args < "${comm%/comm}/cmdline"; } 2>/dev/null || (( ${#args[@]} == 0 )); then
+        if ! { while IFS= read -r -d '' arg || [[ -n "$arg" ]]; do args+=("$arg"); done < "${comm%/comm}/cmdline"; } 2>/dev/null || (( ${#args[@]} == 0 )); then
             unresolved=$((unresolved + 1))
             continue
         fi
@@ -432,7 +432,7 @@ vsftpd_banner_evidence() {
         fi
         args=()
         command_read -0 "${comm%/comm}/cmdline"
-        if ! { mapfile -d '' -t args < "${comm%/comm}/cmdline"; } 2>/dev/null || (( ${#args[@]} == 0 )); then
+        if ! { while IFS= read -r -d '' arg || [[ -n "$arg" ]]; do args+=("$arg"); done < "${comm%/comm}/cmdline"; } 2>/dev/null || (( ${#args[@]} == 0 )); then
             result="조회 불가"
         elif (( ${#args[@]} == 1 )); then
             result=$(vsftpd_banner_status /etc/vsftpd.conf)

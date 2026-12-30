@@ -38,12 +38,17 @@ if (-not (Test-RunallMode)) {
 $details = @()
 $enabled = $false
 $disabled = $false
+$passive = ''
 try {
-    $defender = @(Invoke-CiipCommand { Get-MpComputerStatus -ErrorAction Stop } -Fields RealTimeProtectionEnabled)
+    $defender = @(Invoke-CiipCommand { Get-MpComputerStatus -ErrorAction Stop } -Fields RealTimeProtectionEnabled,AMRunningMode)
     if ($defender.Count -eq 1 -and $defender[0].RealTimeProtectionEnabled -is [bool]) {
         $enabled = $defender[0].RealTimeProtectionEnabled
         $disabled = !$enabled
         $details += "- Defender 실시간 감시: $(if ($enabled) { '활성' } else { '비활성' })"
+        # 수동 모드의 Defender는 다른 백신을 돕기만 하므로 켜져 있다고 나와도 양호로 보지 않는다.
+        $mode = [string]$defender[0].AMRunningMode
+        if ($mode) { $details += "- Defender 실행 모드: $mode" }
+        if ($enabled -and $mode -match 'Passive|EDR Block|Not running') { $enabled = $false; $passive = $mode }
     } else {
         $details += "- Defender RealTimeProtectionEnabled: 확인 불가"
     }
@@ -59,6 +64,7 @@ if ($enabled) {
     $finalResult = "MANUAL"
     $status = "수동진단"
     $summary = "활성 실시간 감시를 확인하지 못했습니다. 설치된 백신 목록 및 제품 관리 화면에서 실시간 보호 상태를 확인하세요."
+    if ($passive) { $summary = "Windows Defender가 주 백신으로 동작하지 않습니다(실행 모드: $passive). 함께 설치된 다른 백신의 실시간 보호 상태를 제품 관리 화면에서 확인하세요." }
     try {
         $products = @(Invoke-CiipCommand { Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop } -Fields displayName,instanceGuid,productState)
         $details += "- SecurityCenter2 등록 항목 수: $($products.Count)"
@@ -71,7 +77,14 @@ if ($enabled) {
             $_.displayName -notmatch '^(Windows|Microsoft) Defender( Antivirus)?$'
         })
         $details += "- 다른 등록 백신: $(if ($others.Count) { "$($others.Count)개" } else { '없음' })"
+        # 보안 센터 서비스가 꺼져 있으면 다른 백신이 있어도 목록에 나오지 않는다.
+        $center = '확인 불가'
         if ($disabled -and !$others.Count) {
+            try { $center = [string](Invoke-CiipCommand { Get-Service -Name wscsvc -ErrorAction Stop }).Status } catch { }
+            $details += "- Windows 보안 센터 서비스(wscsvc): $(if ($center) { $center } else { '확인 불가' })"
+            if ($center -ne 'Running') { $summary = "Windows Defender 실시간 감시가 꺼져 있습니다. Windows 보안 센터 서비스가 실행 중인지 확인하지 못해 등록 목록에 없는 다른 백신이 있을 수 있습니다. 설치된 백신과 실시간 보호 상태를 확인하세요." }
+        }
+        if ($disabled -and !$others.Count -and $center -eq 'Running') {
             $finalResult = "VULNERABLE"
             $status = "취약"
             $summary = "Windows Defender 실시간 감시가 꺼져 있고 등록된 다른 백신이 없습니다. Windows 보안 센터에 등록되지 않는 백신을 쓰는지 확인하세요."

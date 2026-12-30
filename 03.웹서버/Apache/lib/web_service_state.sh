@@ -238,10 +238,18 @@ ciip_web_state() {
     return 0
 }
 
+# Read a link and record the command.
+ciip_web_read_link() {
+    if command -v readlink >/dev/null 2>&1; then command_value readlink "$1" 2>/dev/null; return; fi
+    command_value LC_ALL=C ls -ld "$1" >/dev/null 2>&1 || return 1
+    ciip_read_link "$1"
+}
+
 # Follow a link. web_link_original is the file or directory it leads to.
 # web_link_unsafe is the first path on the way (directory, link or original) that
-# an account other than root or $2 owns or can change. Fails when the link cannot
-# be followed. Callers load account_sources.sh.
+# an account other than root or $2 owns or can change. The command $3 can accept a
+# directory that only its group can change. Fails when the link cannot be followed.
+# Callers load account_sources.sh.
 ciip_web_link_origin() {
     local rest="${1#/}" current="" part next state hops=0
     web_link_original="" web_link_unsafe=""
@@ -251,7 +259,9 @@ ciip_web_link_origin() {
             command_value stat -f '%u %Op' "${current:-/}" 2>/dev/null)" || return 1
         [[ "$state" =~ ^[0-9]+\ [0-7]+$ ]] || return 1
         [[ -n "$web_link_unsafe" ]] || { [[ "${state% *}" == 0 || "${state% *}" == "${2:-0}" ]] &&
-            (( !(8#${state#* } & 0022) )); } || web_link_unsafe="${current:-/}"
+            { (( !(8#${state#* } & 0022) )) ||
+              { [[ -n "${3:-}" ]] && (( (8#${state#* } & 01022) == 0020 )) && "$3" "${current:-/}"; }; }; } ||
+            web_link_unsafe="${current:-/}"
         while :; do
             [[ -n "$rest" ]] || break 2
             part="${rest%%/*}"
@@ -263,7 +273,7 @@ ciip_web_link_origin() {
             (( hops <= 40 )) || return 1
             state="$(command_value stat -c '%u' "$next" 2>/dev/null || command_value stat -f '%u' "$next" 2>/dev/null)" || return 1
             [[ -n "$web_link_unsafe" || "$state" == 0 || "$state" == "${2:-0}" ]] || web_link_unsafe="$next"
-            part="$(ciip_read_link "$next")" && [[ -n "$part" && ! "$part" =~ [[:cntrl:]] ]] || return 1
+            part="$(ciip_web_read_link "$next")" && [[ -n "$part" && ! "$part" =~ [[:cntrl:]] ]] || return 1
             [[ "$part" != /* ]] || current=""
             rest="${part#/}${rest:+/$rest}"
         done
@@ -307,10 +317,11 @@ ciip_web_open_folders() {
 # it. A sticky bit keeps entries of other accounts in place. $1 is the number of leading
 # arguments: a copy may sit in a shared folder, so directories above those only ask for a
 # review. Directories among the checked paths are judged by the caller. Sets web_above_open,
-# web_above_review and web_above_notes, whose lines each start with a newline.
+# web_above_count (the same number as text), web_above_review and web_above_notes, whose lines
+# each start with a newline.
 ciip_web_above() {
     local supplied="$1" phase index path rest part current target hops seen=$'\n'
-    web_above_open=0 web_above_review=0 web_above_notes=""
+    web_above_open=0 web_above_count="" web_above_review=0 web_above_notes=""
     shift
     declare -F ciip_read_link >/dev/null || source "$SCRIPT_DIR/lib/account_sources.sh" || return 1
     for phase in found supplied; do
@@ -330,7 +341,7 @@ ciip_web_above() {
                 if [[ "$seen" != *$'\n'"${current:-/}"$'\n'* ]]; then ciip_web_above_check "$@"; fi
                 if [[ ! -L "$current/$part" ]]; then current+="/$part"; continue; fi
                 hops=$((hops+1))
-                if (( hops > 40 )) || ! target="$(ciip_read_link "$current/$part")" || [[ -z "$target" ]]; then
+                if (( hops > 40 )) || ! target="$(ciip_web_read_link "$current/$part")" || [[ -z "$target" ]]; then
                     web_above_review=$((web_above_review+1))
                     ciip_display_name part "$current/$part"
                     web_above_notes+=$'\n'"- 링크 원본 확인 불가: $part"
@@ -341,6 +352,23 @@ ciip_web_above() {
             done
         done
     done
+    if (( web_above_open )); then web_above_count=", 상위 폴더 ${web_above_open}개"; fi
+}
+
+# 0 when an ACL may let another account write to the directory $1 with the mode $2.
+ciip_web_acl_write() {
+    local listing permissions
+    # The sticky bit keeps the entries of other accounts in place.
+    (( (8#$2 & 01000) == 0 )) || return 1
+    listing="$(command_value LC_ALL=C ls "${ls_flags:--ld}" "$1" 2>/dev/null)" || return 0
+    if [[ "${ls_flags:-}" == -lde ]]; then [[ "$listing" == *$'\n'*" allow "* ]]; return; fi
+    read -r permissions _ <<< "$listing"
+    [[ "$permissions" == *+ ]] || return 1
+    [[ "$OSTYPE" == linux* ]] || return 0
+    # With an ACL on Linux, the group bits are the most that any entry can give.
+    (( (8#$2 & 0020) != 0 )) || return 1
+    listing="$(command_value LC_ALL=C getfacl -cnp "$1" 2>/dev/null)" && [[ "$listing" == *user::* ]] || return 0
+    [[ $'\n'"$listing" =~ $'\n'(user|group):[1-9][0-9]*:.w ]]
 }
 
 # Uses phase, path, current and seen of ciip_web_above.
@@ -361,6 +389,9 @@ ciip_web_above_check() {
         label="상위 폴더에 기타 사용자 쓰기 권한 있음"
         if [[ "$phase" == found ]]; then web_above_open=$((web_above_open+1))
         else web_above_review=$((web_above_review+1)); fi
+    elif ciip_web_acl_write "$folder" "$mode"; then
+        label="상위 폴더의 ACL 쓰기 권한 확인 필요"
+        web_above_review=$((web_above_review+1))
     fi
     if [[ -n "$label" ]]; then
         ciip_display_name shown "$folder"

@@ -42,6 +42,17 @@ pam_rows() {
     command_exec sed -e ':a' -e 's/#.*//' -e '/\\[[:space:]]*$/{' -e '$!{' -e 'N' -e 's/\\[[:space:]]*\n/ /' -e 'ba' -e '}' -e '}' -- "$1" 2>/dev/null
 }
 
+# 이음(\) 바로 뒤의 주석·빈 줄은 libpam 버전에 따라 건너뛰거나 행을 끝내고, NUL 문자는 그 행의 나머지를 버린다.
+# 그런 파일은 적용되는 인자를 정할 수 없으므로 0을 돌려준다.
+pam_rows_unclear() {
+    IFS= read -r -d '' _ 2>/dev/null <"$1" && return 0
+    command_exec awk '
+        held && /^[[:space:]]*(#|$)/ { bad=1; exit }
+        { sub(/#.*/, ""); held=/\\[[:space:]]*$/ }
+        END { exit !bad }
+    ' "$1" 2>/dev/null
+}
+
 # PAM 비밀번호 스택의 이전 비밀번호 기억 설정: ok(4회 이상), low(4회 미만), unknown(미설정·확인 불가).
 password_remember_state() {
     local file="$1" lines line value state=unknown conf=/etc/security/pwhistory.conf by_default
@@ -406,6 +417,16 @@ diagnose() {
     if (( ${#unreadable[@]} )); then
         command_result+="${newline}- 조회하지 못한 설정: ${unreadable[*]}"
     fi
+    for check_file in "$active_pam_file" /etc/pam.d/common-password; do
+        [[ -f "$check_file" ]] && pam_rows_unclear "$check_file" || continue
+        command_result+="${newline}- ${check_file}: 이어진 행 사이의 주석·빈 줄 또는 NUL 문자 때문에 적용 값을 정할 수 없음"
+        if [[ "$diagnosis_result" == GOOD ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="PAM 설정에서 이어진 행 사이에 주석이나 빈 줄이 있거나 NUL 문자가 있어 적용되는 비밀번호 정책을 확인할 수 없습니다."
+        fi
+        break
+    done
     apply_password_remember /etc/pam.d/common-password
 
     #echo ""

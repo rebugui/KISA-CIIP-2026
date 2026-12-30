@@ -143,12 +143,14 @@ altibase_finish_log() {
 
 altibase_apply_input() {
     local field var
-    # 도구가 직접 조회한 자료만 승인 목록 없이 양호를 낼 수 있다 (D-04, D-21).
+    # 도구가 직접 조회한 자료만 승인 목록 없이 양호를 낼 수 있다 (D-04, D-20, D-21).
     export CIIP_ALTIBASE_LIVE=""
     if [[ ( "$1" == D-04 && -f "$2/live-GRANT_EVIDENCE" ) ||
+          ( "$1" == D-20 && -f "$2/live-OBJECT_OWNER_EVIDENCE" ) ||
           ( "$1" == D-21 && -f "$2/live-GRANT_OPTION_EVIDENCE" ) ]]; then CIIP_ALTIBASE_LIVE=1; fi
     # 지정한 승인 목록을 읽지 못한 것은 목록이 없는 것과 다르다.
-    if [[ "$1" == D-04 && -f "$2/rejected-APPROVED_GRANTS" ]]; then CIIP_ALTIBASE_LIVE=0; fi
+    if [[ ( "$1" == D-04 && -f "$2/rejected-APPROVED_GRANTS" ) ||
+          ( "$1" == D-20 && -f "$2/rejected-APPROVED_OBJECT_OWNERS" ) ]]; then CIIP_ALTIBASE_LIVE=0; fi
     export CIIP_ALTIBASE_NAMES=""
     for field in $(altibase_fields "$1"); do
         var="CIIP_ALTIBASE_$field"
@@ -701,7 +703,7 @@ altibase_inventory_counts() {
             { invalid=1 }
             END {
                 if (invalid || count_seen != 1 || inventory_size != observed+exempted || (!policy_available && observed && !public_grants && prefix != "CIIP:D21:" &&
-                     !(prefix == "CIIP:D04ADMIN:" && reviewed == observed))) exit 1
+                     !(prefix ~ /^CIIP:(D04ADMIN|D20):/ && reviewed == observed))) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {

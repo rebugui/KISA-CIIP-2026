@@ -65,6 +65,7 @@ function pending(reason) {
 /^[[:space:]]*#/ { next }
 {
     directive=tolower($1)
+    if (directive ~ /^\[/) { directive="[...]"; pending("구역 표시 확인 필요"); next }
     if (complete && directive ~ /^include/) next
     # 저장 폴더의 usmUser는 만든 사용자 기록일 뿐이며 접근 허용은 rouser·rwuser·group이 정한다.
     if (directive == "usmuser" && index(FILENAME, "/etc/snmp/") != 1) next
@@ -107,6 +108,13 @@ END { printf "%d:%d:%d%s\t%s", checked, weak, unresolved, details, extra }' "${f
         details="${details%%$'\t'*}"
         (( ! local_unread )) || extra+=$'\n'"  - $local_conf (조회 실패)"
         unresolved=$((unresolved + local_unread))
+        # snmpd는 snmp.conf의 [snmpd] 구역에 적은 community도 읽는다.
+        local section
+        while IFS= read -r section; do
+            [[ -n "$section" ]] || continue
+            unresolved=$((unresolved + 1))
+            extra+=$'\n'"  - $section ([snmpd] 구역의 community 확인 필요)"
+        done < <(linux_snmp_sections)
         command_result="- 확인한 SNMP community: ${checked}건"$'\n'"- 복잡성 기준 미충족: ${weak}건$details"$'\n'"- 추가 확인 필요: ${unresolved}건$extra$snmpd_list"
         if (( weak > 0 )); then
             diagnosis_result="VULNERABLE"

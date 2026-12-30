@@ -135,12 +135,24 @@ else
         summary="다른 애플리케이션이 배포됐을 수 있습니다. --app으로 애플리케이션별 증적을 지정하세요."
     fi
 fi
+# The groups of the running Tomcat can differ from those of its account.
+process_groups() {
+    local pid
+    local -a web_source=(ps -e -ww -o pid= -o uid= -o args=)
+    pid=$(ciip_web_filter awk '
+        $2 == uid && $3 ~ /(^|\/)java$/ && / org[.]apache[.]catalina[.]startup[.]Bootstrap( |$)/ { print $1 }' "uid=$tc_uid" - 2>/dev/null) || pid=""
+    if [[ "$pid" =~ ^[0-9]+$ && -r "/proc/$pid/status" ]]; then
+        command_value awk '/^Gid:/ { print $3 } /^Groups:/ { $1=""; print; found=1 } END { exit !found }' "/proc/$pid/status" 2>/dev/null && return 0
+    fi
+    command_value id -G "$tc_uid" 2>/dev/null
+}
 # 0 when the permission bits let the account that runs Tomcat read the file $1 of the
 # application $2. The administrator who runs this check can read more than that account.
 page_readable() {
     local path=$1 bit=4 state owner group mode groups
     [[ -n "$tc_uid" && "$tc_uid" != 0 ]] || return 0
-    groups=" $(command_value id -G "$tc_uid" 2>/dev/null) " || groups=""
+    groups=$(process_groups) || groups=""
+    groups=" ${groups//$'\n'/ } "
     while :; do
         state=$(command_value stat -c '%u %g %a' "$path" 2>/dev/null || command_value stat -f '%u %g %Lp' "$path" 2>/dev/null) || return 1
         read -r owner group mode <<< "$state"

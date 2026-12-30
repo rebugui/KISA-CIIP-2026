@@ -194,7 +194,7 @@ diagnose() {
         fi
     fi
 
-    local policy_lines pam_lines
+    local policy_lines pam_lines os_release
     if [[ -f /etc/default/security ]]; then
         policy_lines=$(command_exec grep -E '^[[:space:]]*(PASSWORD_ALGORITHM|CRYPT_)' /etc/default/security 2>/dev/null || {
             if [[ $? == 1 ]]; then echo "설정 없음"; else echo "확인 불가 (조회 실패)"; fi
@@ -202,7 +202,10 @@ diagnose() {
     else
         policy_lines="파일 없음"
     fi
-    command_result="- /etc/default/security: ${policy_lines//$'\n'/$'\n'- 설정: }"
+    # SHA-512는 OS 버전과 PHI(Password Hashing Infrastructure)에 따라 지원이 다르다. 버전만 표시한다.
+    os_release=$(command_exec uname -r 2>/dev/null) && [[ -n "$os_release" ]] || os_release="확인 불가"
+    command_result="- OS 버전: ${os_release} (PHI 설치 여부는 확인하지 않음)${newline}"
+    command_result+="- /etc/default/security: ${policy_lines//$'\n'/$'\n'- 설정: }"
     if [[ -n "$pam_algorithm" ]]; then
         pam_lines=$(command_exec grep "^[^#]*pam_unix.so[^#]*$pam_algorithm" "$pam_file" 2>/dev/null || true)
         command_result+="${newline}- $pam_file: ${pam_lines//$'\n'/$'\n'- PAM: }"
@@ -264,6 +267,8 @@ diagnose() {
             status="수동진단"
             inspection_summary="${hash_unknown}의 저장 해시를 확인하지 못함"
             command_result+="${newline}- 저장 해시: 확인 불가 ($hash_unknown 조회 실패)"
+            [[ -z "$odd_names" ]] || command_result+="${newline}- 해시 형식 확인이 필요한 계정: ${odd_names% }"
+            [[ -z "$trusted_unknown" ]] || command_result+="${newline}- 확인하지 못한 저장 해시:$trusted_unknown"
         elif [[ -n "$odd_names" ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"

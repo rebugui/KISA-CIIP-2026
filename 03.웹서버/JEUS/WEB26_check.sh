@@ -34,5 +34,7 @@ if [[ $# == 0 && -z "${CIIP_JEUS_LOG_DIR:-}" ]] && jeus_find_domain; then
         web_log_config_incomplete=1
         web_log_config_evidence="- 자동으로 찾은 로그 폴더 (설정에서 바꾼 로그 경로는 확인 불가):$web_log_config_evidence"
     fi
+elif [[ $# == 0 && -z "${CIIP_JEUS_LOG_DIR:-}" ]]; then
+    web_log_config_evidence="${jeus_hidden_note#$'\n'}"
 fi
 diagnose_web_log_permissions CIIP_JEUS_LOG_DIR "" "$@"

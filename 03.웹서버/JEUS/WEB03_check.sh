@@ -29,7 +29,7 @@ diagnose() {
     command_none "보안 디렉터리 미지정 또는 조회할 일반 파일 없음"
 
     if [[ "$security_dir" != /* || ! -d "$security_dir" ]]; then
-        evidence="- 보안 디렉터리: 확인 불가 (유효한 절대 경로 미지정)"
+        evidence="- 보안 디렉터리: 확인 불가 (유효한 절대 경로 미지정)$jeus_hidden_note"
         result="MANUAL"
         status="수동진단"
         summary="CIIP_JEUS_SECURITY_DIR에 점검 대상 JEUS 도메인의 SYSTEM_DOMAIN 디렉터리 절대 경로를 지정해야 합니다."

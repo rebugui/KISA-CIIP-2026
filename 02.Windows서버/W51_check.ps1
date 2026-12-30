@@ -39,6 +39,7 @@ $commandExecuted = '실행 없음: 익명 열거 정책 조회 전 중단'
 $evidence = @()
 $disabled = $false
 $unknown = $false
+$missing = $false
 foreach ($name in 'RestrictAnonymous', 'RestrictAnonymousSAM') {
     try {
         $value = (Invoke-CiipCommand { Get-ItemProperty -LiteralPath $policyPath -Name $name -ErrorAction Stop } `
@@ -50,8 +51,10 @@ foreach ($name in 'RestrictAnonymous', 'RestrictAnonymousSAM') {
         # 판단기준의 정책은 RestrictAnonymous이며 SAM 값은 참고로만 기록한다.
         if ($value -eq 0 -and $name -eq 'RestrictAnonymous') { $disabled = $true }
     } catch {
-        if ($name -eq 'RestrictAnonymous') { $unknown = $true }
-        $evidence += "- $($name): 확인 불가"
+        # 레지스트리 값이나 키가 없는 것과 읽지 못한 것을 구분한다. 판정은 같다.
+        $absent = $_.Exception -is [System.Management.Automation.PSArgumentException] -or $_.Exception -is [System.Management.Automation.ItemNotFoundException]
+        if ($name -eq 'RestrictAnonymous') { $unknown = $true; $missing = $absent }
+        $evidence += "- $($name): $(if ($absent) { '값 없음' } else { '확인 불가' })"
     }
 }
 $commandOutput = $evidence -join "`n"
@@ -63,6 +66,7 @@ if ($disabled) {
     $finalResult = 'MANUAL'
     $status = '수동진단'
     $summary = '익명 열거 금지 정책의 사용 여부를 확인할 수 없습니다.'
+    if ($missing) { $summary = "RestrictAnonymous 값이 없습니다. 로컬 보안 정책에서 '네트워크 액세스: SAM 계정과 공유의 익명 열거 허용 안 함' 정책의 적용 상태를 확인하세요." }
 } else {
     $finalResult = 'GOOD'
     $status = '양호'

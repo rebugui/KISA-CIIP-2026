@@ -9,7 +9,7 @@
 # @Category    : Unix Server
 # @Platform    : AIX
 # @Severity    : 상
-# @Title       : NIS, NIS +점검
+# @Title       : NIS, NIS+ 점검
 # @Description : NIS 실행 및 기동 설정과 NIS+ 사용 여부 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ==============================================================================
@@ -27,7 +27,7 @@ audit_unix_nis_evidence() {
     local running=0 nisplus=0 native_running=0 configured=0 unknown=0 leftover=0
     local nis='ypbind|ypserv|(rpc[.])?yp(passwdd|xfrd|updated)'
     local pair='^([0-9]+):([0-9]+)$'
-    local details="" display
+    local details="" display running_count="확인 불가" nisplus_count="확인 불가"
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="NIS 실행 상태 또는 구성 범위를 모두 확인할 수 없습니다."
@@ -42,11 +42,16 @@ audit_unix_nis_evidence() {
             if (name == "rpc.nisd" || name == "nisd") { plus++; list=list "\n- NIS+ 프로세스: " name }
         }
         # 일반 계정에 init도 NIS 데몬도 보이지 않으면 다른 계정의 프로세스가 숨겨진 것이다.
-        END { if (!seen || (uid != 0 && !init && !active)) exit 1; printf "%d:%d%s", active, plus, list }
-    ') && [[ "${result%%$'\n'*}" =~ $pair ]]; then
+        END { if (!seen) exit 1; printf "%d:%d:%d%s", active, plus, (uid != 0 && !init), list }
+    ') && [[ "${result%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([01])$ ]]; then
         running="${BASH_REMATCH[1]}"
         nisplus="${BASH_REMATCH[2]}"
         details+="${result#"${BASH_REMATCH[0]}"}"
+        running_count="${running}개" nisplus_count="${nisplus}개"
+        if [[ "${BASH_REMATCH[3]}" == 1 ]]; then
+            (( running > 0 )) || { running_count="확인 불가"; unknown=$((unknown + 1)); }
+            (( nisplus > 0 )) || nisplus_count="확인 불가"
+        fi
     else
         unknown=$((unknown + 1))
     fi
@@ -147,8 +152,8 @@ audit_unix_nis_evidence() {
 
     # HP-UX·Solaris는 기동 변수·SMF 비활성이 확인되면 남은 이름 서비스 설정을 참고로만 남긴다.
     [[ "$platform" != AIX ]] || configured=$((configured + leftover))
-    printf -v command_result -- '- NIS 데몬: %s개\n- 서비스 활성 상태: %s건\n- NIS+ 데몬: %s개\n- NIS 구성 또는 상태 확인 필요: %s건\n- 조회 불가: %s건\n- 남은 이름 서비스 설정: %s건' \
-        "$running" "$native_running" "$nisplus" "$configured" "$unknown" "$leftover"
+    printf -v command_result -- '- NIS 데몬: %s\n- 서비스 활성 상태: %s건\n- NIS+ 데몬: %s\n- NIS 구성 또는 상태 확인 필요: %s건\n- 조회 불가: %s건\n- 남은 이름 서비스 설정: %s건' \
+        "$running_count" "$native_running" "$nisplus_count" "$configured" "$unknown" "$leftover"
     command_result+="$details"
     if (( running + native_running > 0 )); then
         diagnosis_result="VULNERABLE"
@@ -167,13 +172,13 @@ audit_unix_nis_evidence() {
 
 
 ITEM_ID="U-43"
-ITEM_NAME="NIS, NIS +점검"
+ITEM_NAME="NIS, NIS+ 점검"
 SEVERITY="상"
 
 # 가이드라인 정보
-GUIDELINE_PURPOSE="안전하지 않은 NIS 서비스를 비활성화하고 안전한 NIS + 서비스를 활성화하여 시스템의 보안성을 높이기 위함"
+GUIDELINE_PURPOSE="안전하지 않은 NIS 서비스를 비활성화하고 안전한 NIS+ 서비스를 활성화하여 시스템의 보안성을 높이기 위함"
 GUIDELINE_THREAT="NIS 서비스가 활성화된 경우, 비인가자가 타 시스템의 root 권한까지 탈취할 수 있는 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="NIS 서비스가 비활성화되어 있거나, 불가피하게 사용 시 NIS +서비스를 사용하는 경우"
+GUIDELINE_CRITERIA_GOOD="NIS 서비스가 비활성화되어 있거나, 불가피하게 사용 시 NIS+서비스를 사용하는 경우"
 GUIDELINE_CRITERIA_BAD="NIS 서비스가 활성화된 경우"
 GUIDELINE_REMEDIATION="NIS 관련 서비스 비활성화 설정"
 

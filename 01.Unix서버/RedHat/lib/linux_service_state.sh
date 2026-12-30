@@ -267,7 +267,7 @@ apply_linux_service_state() {
 # 표준 경로의 상위 마스크를 하위 배포 파일보다 먼저 적용한다.
 linux_units_absent() {
     local dir name file unit init states load source_path
-    local -A masked=()
+    local masked=/
     local -a patterns=()
     for dir in /{etc,run,usr/local/lib,usr/lib,lib}/systemd/system; do
         [[ -e "$dir" || -L "$dir" ]] || continue
@@ -276,9 +276,9 @@ linux_units_absent() {
             for file in "$dir/$name.service" "$dir/$name.socket" "$dir/$name@"*.service; do
                 [[ -e "$file" || -L "$file" ]] || continue
                 unit=${file##*/}
-                [[ -z "${masked[$unit]:-}" ]] || continue
+                [[ "$masked" != *"/$unit/"* ]] || continue
                 [[ -L "$file" && "$file" -ef /dev/null ]] || return 1
-                masked[$unit]=1
+                masked+="$unit/"
             done
         done
     done

@@ -8,7 +8,7 @@
 # @Category    : Windows Server
 # @Platform    : Windows Server 2008, 2012, 2016, 2019, 2022
 # @Severity    : 상
-# @Title       : NetBIOS 바인 딩 서비스 구동 점검
+# @Title       : NetBIOS 바인딩 서비스 구동 점검
 # @Description : NetBIOS over TCP/IP 비활성화 여부 점검으로 NetBIOS 관련 공격 방지
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
@@ -23,7 +23,7 @@ Start-CiipCommandLog
 
 # Parameters
 $ITEM_ID = "W-20"
-$ITEM_NAME = "NetBIOS 바인 딩 서비스 구동 점검"
+$ITEM_NAME = "NetBIOS 바인딩 서비스 구동 점검"
 $SEVERITY = "상"
 $CATEGORY = "2.서비스관리"
 
@@ -75,11 +75,11 @@ try {
 }
 
 # 2. lib를 통한 결과 저장
-$purpose = "NetBIOS와 TCP/IP 바인 딩을 제거하여 TCP/IP를 거치게 되는 파일 공유 서비스를 제공하지 못하도록하고, 인터넷에서의 공유 자원에 대한 접근 시도를 방지하고자 함"
+$purpose = "NetBIOS와 TCP/IP 바인딩을 제거하여 TCP/IP를 거치게 되는 파일 공유 서비스를 제공하지 못하도록하고, 인터넷에서의 공유 자원에 대한 접근 시도를 방지하고자 함"
 $threat = "인터넷에 직접 연결된 윈도우 시스템에서 NetBIOS TCP/IP 바인딩이 활성화되어 있으면 공격자가 네트워크 공유 자원을 사용할 위험이 존재함"
-$criteria_good = "TCP/IP와 NetBIOS 간의 바인 딩이 제거되어 있는 경우"
-$criteria_bad = "TCP/IP와 NetBIOS 간의 바인 딩이 제거되어 있지 않은 경우"
-$remediation = "네트워크 제어 판을 이용하여 TCP/IP와 NetBIOS 간의 바인 딩(binding)제거"
+$criteria_good = "TCP/IP와 NetBIOS 간의 바인딩이 제거되어 있는 경우"
+$criteria_bad = "TCP/IP와 NetBIOS 간의 바인딩이 제거되어 있지 않은 경우"
+$remediation = "네트워크 제어판을 이용하여 TCP/IP와 NetBIOS 간의 바인딩(binding)제거"
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

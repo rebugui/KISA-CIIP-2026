@@ -38,6 +38,7 @@ $policyPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters'
 $commandExecuted = '실행 없음: SMB 세션 정책 조회 전 중단'
 $violations = @()
 $unknown = $false
+$missing = @()
 $evidence = @()
 foreach ($name in 'EnableForcedLogOff', 'AutoDisconnect') {
     try {
@@ -53,7 +54,10 @@ foreach ($name in 'EnableForcedLogOff', 'AutoDisconnect') {
         $evidence += "- ${name}: $value"
     } catch {
         $unknown = $true
-        $evidence += "- ${name}: 확인 불가"
+        # 레지스트리 값이나 키가 없는 것과 읽지 못한 것을 구분한다. 판정은 같다.
+        $absent = $_.Exception -is [System.Management.Automation.PSArgumentException] -or $_.Exception -is [System.Management.Automation.ItemNotFoundException]
+        if ($absent) { $missing += $name }
+        $evidence += "- ${name}: $(if ($absent) { '값 없음' } else { '확인 불가' })"
     }
 }
 $commandOutput = $evidence -join "`n"
@@ -65,6 +69,7 @@ if ($violations.Count) {
     $finalResult = 'MANUAL'
     $status = '수동진단'
     $summary = 'SMB 세션 정책의 유효한 설정값을 확인하십시오.'
+    if ($missing.Count) { $summary = "$($missing -join ', ') 값이 없습니다. " + $summary }
 } else {
     $finalResult = 'GOOD'
     $status = '양호'
@@ -75,7 +80,7 @@ if ($violations.Count) {
 $purpose = "Session이 중단되기 전에 SMB(서버 메시지 블록) Session에서 보내야 하는 연속 유휴 시간을 결정하여 서비스 거부 공격 등에 악용되지 않도록하기 위함"
 $threat = "SMB Session에서는 서버 리소스를 사용하며, NULL Session 수가 많으면 서버 속도가 느려지거나 서버에 오류를 발생시킬 수 있으므로 공격자는 이를 악용하여 SMB Session을 반복 설정하여 서버의 SMB 서비스가 느려지거나 응답하지 않게하여 서비스 거부 공격을 실행할 위험이 존재함"
 $criteria_good = '''로그온 시간이 만료되면 클라이언트 연결 끊기''정책을''사용''으로,''세션 연결을 중단하기 전에 필요한 유휴 시간''정책을''15분''이하로 설정한 경우'
-$criteria_bad = '''로그 온 시간이 만료되면 클라이언트 연결 끊기'' 정책이 ''사용 안 함'' 또는 ''세션 연결을 중단하기 전에 필요한 유휴 시간''정책이''15분''초과로 설정한 경우'
+$criteria_bad = '''로그온 시간이 만료되면 클라이언트 연결 끊기'' 정책이 ''사용 안 함'' 또는 ''세션 연결을 중단하기 전에 필요한 유휴 시간''정책이''15분''초과로 설정한 경우'
 $remediation = '''로그인 시간이 만료되면 클라이언트 연결 끊기''정책''사용''설정 ''세션 연결을 중단하기 전에 필요한 유휴 시간''정책''15분''이하로 설정'
 
 Save-DualResult -ItemId $ITEM_ID `

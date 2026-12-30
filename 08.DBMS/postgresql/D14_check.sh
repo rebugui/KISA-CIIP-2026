@@ -39,12 +39,15 @@ pg_item_query() {
             UNION SELECT sourcefile FROM pg_catalog.pg_file_settings
         ) AS paths WHERE path IS NOT NULL
         UNION ALL
+        SELECT 'H:' || setting FROM pg_catalog.pg_settings
+        WHERE name IN ('hba_file', 'ident_file') AND setting IS NOT NULL
+        UNION ALL
         SELECT CASE WHEN current_setting('logging_collector') = 'on'
             THEN 'L:' || current_setting('log_directory') ELSE 'L:' END;"
 }
 
 pg_auth_paths_query() {
-    printf '%s\n' "SELECT DISTINCT 'F:' || file_name FROM (
+    printf '%s\n' "SELECT DISTINCT kind || file_name FROM (VALUES ('F:'), ('H:')) AS kinds(kind), (
                             SELECT file_name FROM pg_catalog.pg_hba_file_rules
                             UNION SELECT file_name FROM pg_catalog.pg_ident_file_mappings
                         ) AS files WHERE file_name IS NOT NULL"
@@ -149,14 +152,18 @@ inspect_ancestor_modes() {
 }
 
 # The server lists only files that hold a setting or a rule, so an empty included
-# file is found from the include lines. Targets are added to rows: F file, C include_dir
-# folder, I folder where a missing optional file could be created.
+# file is found from the include lines. Targets are added to rows: F file, C folder that
+# holds included files or could hold a missing optional file.
 add_included_files() {
     # Comments may use another encoding, which would hide the line from grep and the patterns below.
-    local LC_ALL=C file text line keyword value folder parent display status seen index=0
+    local LC_ALL=C file text extra line keyword value folder parent display status seen index=0
+    # auth holds the files that the server reads like pg_hba.conf (H rows and what they include).
+    local auth=$'\n' continues=1
+    if [[ "$version" =~ ^[0-9]{5,6}$ ]] && (( 10#$version < 140000 )); then continues=0; fi
     local -a files=()
     while IFS= read -r line; do
         [[ "$line" != F:* ]] || files+=("${line#F:}")
+        [[ "$line" != H:* ]] || auth+="${line#H:}"$'\n'
     done <<< "$rows"
     while (( index < ${#files[@]} )); do
         file=${files[index]}
@@ -168,14 +175,76 @@ add_included_files() {
         if (( status > 1 )); then
             details+=$'\n'"- 설정 파일 $display의 include 지시문: 확인 불가 (파일 읽기 실패)"
             incomplete=1
+            continue
         fi
+        # grep skips a file that holds a NUL byte.
+        extra=$(tr -dc '\000' < "$file" 2>/dev/null | wc -c) || extra=1
+        if (( extra )); then
+            details+=$'\n'"- 설정 파일 $display의 include 지시문: 확인 불가 (NUL 문자 포함)"
+            incomplete=1
+            continue
+        fi
+        # Split the lines like the server does for authentication files. O: an include keyword that the
+        # patterns below miss. A: a file named with @. Lines continue after \ since PostgreSQL 14.
+        extra=$(LC_ALL=C awk -v continues="$continues" '
+            function word_end() {
+                if (!started) return
+                words++
+                if (words == 1 && word ~ /^include(_if_exists|_dir)?$/ && (joined || tolower(first) !~ known)) odd=1
+                if (!quoted_first && word ~ /^@./) names[++count]=substr(word, 2)
+                word=""; started=quoted_first=0
+            }
+            function read_line(text,   i, c, in_quote) {
+                words=0
+                for (i=1; i<=length(text); i++) {
+                    c=substr(text, i, 1)
+                    if (c == "\"") {
+                        if (!started) quoted_first=1
+                        started=1; in_quote=!in_quote
+                    } else if (!in_quote && c == "#") break
+                    else if (!in_quote && c ~ /[ \t\r,]/) word_end()
+                    else { started=1; word=word c }
+                }
+                word_end()
+            }
+            BEGIN { known="^[ \t]*(\"include(_if_exists|_dir)?\"|include(_if_exists|_dir)?)[ \t=\"\047]" }
+            {
+                line=$0; sub(/\r$/, "", line)
+                if (!joined) { first=line; whole="" }
+                if (continues && line ~ /\\$/) { whole=whole substr(line, 1, length(line)-1); joined=1; next }
+                read_line(whole line); joined=0; whole=""
+            }
+            END {
+                if (joined) read_line(whole)
+                if (odd) print "O:"
+                for (i=1; i<=count; i++) print "A:" names[i]
+            }
+        ' "$file" 2>/dev/null) || extra=O:
+        while IFS= read -r line; do
+            if [[ "$line" == O:* ]]; then
+                details+=$'\n'"- 설정 파일 $display의 include 지시문: 확인 불가 (해석하지 못한 표기)"
+                incomplete=1
+            elif [[ "$line" == A:* && "$auth" == *$'\n'"$file"$'\n'* ]]; then
+                value=${line#A:}
+                [[ "$value" == /* ]] || value="${file%/*}/$value"
+                folder=${value%/*}
+                folder=${folder:-/}
+                if parent=$(cd -- "$folder" 2>/dev/null && pwd); then folder=$parent; fi
+                value="${folder%/}/${value##*/}"
+                [[ "$auth" != *$'\n'"$value"$'\n'* ]] || continue
+                auth+="$value"$'\n'
+                files+=("$value")
+                rows+=$'\n'"F:$value"
+                if [[ $'\n'"$rows"$'\n' != *$'\n'"C:$folder"$'\n'* ]]; then rows+=$'\n'"C:$folder"; fi
+            fi
+        done <<< "$extra"
         while IFS= read -r line; do
             # pg_hba.conf also accepts the keyword in double quotes.
             if [[ "$line" =~ ^[[:blank:]]*\"([A-Za-z_]+)\"(.*)$ ]]; then line="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"; fi
             [[ "$line" =~ ^[[:blank:]]*([A-Za-z_]+)[[:blank:]]*=?[[:blank:]]*(.*)$ ]] || continue
             keyword=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
             if [[ "$value" =~ ^\'(([^\'\\]|\'\')+)\' ]]; then value=${BASH_REMATCH[1]//\'\'/\'}
-            elif [[ "$value" =~ ^\"([^\"]+)\" || "$value" =~ ^([^[:space:]#\'\"]+) ]]; then value=${BASH_REMATCH[1]}
+            elif [[ "$value" =~ ^\"([^\"]+)\" || "$value" =~ ^([^[:space:]#\'\"]+)([[:space:]#]|$) ]]; then value=${BASH_REMATCH[1]}
             else
                 details+=$'\n'"- 설정 파일 $display의 include 지시문: 확인 불가 (경로 형식 확인 필요)"
                 incomplete=1
@@ -186,7 +255,6 @@ add_included_files() {
             folder=${folder:-/}
             if parent=$(cd -- "$folder" 2>/dev/null && pwd); then folder=$parent; fi
             if [[ "$keyword" == *_[Dd][Ii][Rr] ]]; then
-                if [[ $'\n'"$rows"$'\n' != *$'\n'"C:$folder"$'\n'* ]]; then rows+=$'\n'"C:$folder"; fi
                 if [[ -d "$folder" && ! -r "$folder" ]]; then
                     ciip_display_name value "$folder"
                     details+=$'\n'"- 포함 폴더 $value: 확인 불가 (목록 조회 권한 없음)"
@@ -212,15 +280,16 @@ add_included_files() {
                         folder=$parent
                     done
                     if parent=$(cd -- "$folder" 2>/dev/null && pwd); then folder=$parent; fi
-                    if [[ $'\n'"$rows"$'\n' != *$'\n'"I:$folder"$'\n'* ]]; then rows+=$'\n'"I:$folder"; fi
                 fi
             fi
+            if [[ $'\n'"$rows"$'\n' != *$'\n'"C:$folder"$'\n'* ]]; then rows+=$'\n'"C:$folder"; fi
             for value in "$@"; do
                 for seen in "${files[@]}"; do
                     [[ "$value" != "$seen" ]] || continue 2
                 done
                 files+=("$value")
                 rows+=$'\n'"F:$value"
+                [[ "$auth" != *$'\n'"$file"$'\n'* ]] || auth+="$value"$'\n'
             done
         done <<< "$text"
     done
@@ -322,20 +391,16 @@ diagnose() {
                 [[ -n "$path" ]] || continue
                 kind="${path%%:*}"
                 path="${path#*:}"
-                if [[ "$kind" == [CI] ]]; then
+                [[ "$kind" != H ]] || continue
+                if [[ "$kind" == C ]]; then
                     inspect_ancestor_modes "$path"
-                    if [[ "$kind" == C ]]; then
-                        # Every *.conf file in this folder is a setting, so it is judged like the data directory.
-                        scope="설정 파일, 포함 폴더"
-                        if mode="$(read_mode "$path")"; then
-                            ciip_display_name display "$path"
-                            details+=$'\n'"- 포함 폴더 $display: $mode"
-                            if (( (8#$mode & 0022) != 0 )); then count_folder "$path"; fi
-                        fi
-                        continue
+                    # Whoever can write here can add or replace a setting, so it is judged like the data directory.
+                    scope="설정 파일, 포함 폴더"
+                    if mode="$(read_mode "$path")"; then
+                        ciip_display_name display "$path"
+                        details+=$'\n'"- 포함 폴더 $display: $mode"
+                        if (( (8#$mode & 0022) != 0 )); then count_folder "$path"; fi
                     fi
-                    # The sticky bit does not stop other users from adding a file that the server will read.
-                    if mode="$(read_mode "$path")" && (( (8#$mode & 01003) == 01003 )); then count_folder "$path"; fi
                     continue
                 fi
                 if [[ "$kind" == D ]]; then data_directory=${path%/}; read_server_uid "$data_directory"; fi
