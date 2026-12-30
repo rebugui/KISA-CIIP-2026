@@ -39,14 +39,21 @@ $commandExecuted = 'Get-SmbShare -IncludeHidden'
 $details = @()
 $finalResult = "MANUAL"
 $status = "수동진단"
+$defaultShares = @()
+$openShares = @()
+$needsReview = $false
+$listed = $false
+# Everyone 그룹 이름은 Windows 언어에 따라 다르므로 SID로도 찾는다.
+$everyone = @('Everyone')
+try { $everyone += [Security.Principal.SecurityIdentifier]::new('S-1-1-0').Translate([Security.Principal.NTAccount]).Value } catch { }
 try {
     $shares = @(Invoke-CiipCommand { Get-SmbShare -IncludeHidden -ErrorAction Stop } -Fields Name,ShareType,Path,ScopeName)
-    $needsReview = $false
     foreach ($share in $shares) {
         $name = [string]$share.Name
         $kind = [string]$share.ShareType
         $details += "- SMB 공유: $name ($kind) $($share.Path)"
         if ($kind -in @('IPC', 'PrintQueue', 'CommunicationDevice')) { continue }
+        if ($kind -eq 'FileSystemDirectory' -and $name -match '^([A-Za-z]|ADMIN)\$$') { $defaultShares += $name; continue }
         $needsReview = $true
         if ($kind -ne 'FileSystemDirectory' -or !$name) { continue }
         try {
@@ -59,21 +66,50 @@ try {
             foreach ($entry in $acl) {
                 $details += "- $name 공유 권한: $($entry.AccountName) $($entry.AccessControlType) $($entry.AccessRight)"
             }
+            # 허용과 거부가 함께 있으면 실제 권한을 확정할 수 없다.
+            $types = @($acl | Where-Object { $_.AccountName -in $everyone } | ForEach-Object { [string]$_.AccessControlType })
+            if ($types.Count -and !@($types | Where-Object { $_ -ne 'Allow' }).Count) { $openShares += $name }
         } catch {
             $details += "- $name 공유 권한: 확인 불가 (조회 실패)"
         }
     }
-    if ($needsReview) {
-        $summary = "공유 목록과 권한을 확인하고 담당자에게 업무 필요성, 실제 접근 권한 및 인증 설정 증적을 확인하세요."
-    } else {
-        $finalResult = "GOOD"
-        $status = "양호"
-        $summary = "SMB 목록에 공유 폴더가 없습니다."
-    }
+    $listed = $true
     $details += "- 조회된 SMB 공유 수: $($shares.Count)"
+    $details += "- 기본 공유: $(if ($defaultShares.Count) { $defaultShares -join ', ' } else { '없음' })"
+    $details += "- Everyone 허용 공유: $(if ($openShares.Count) { $openShares -join ', ' } else { '없음' })"
 } catch {
-    $summary = "SMB 공유 목록을 조회할 수 없습니다. 관리자에게 공유 폴더 및 접근 권한 증적을 확인하세요."
     $details += '- SMB 공유 목록: 확인 불가 (조회 실패)'
+}
+$autoShare = $null
+try {
+    $autoShare = (Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' -ErrorAction Stop } `
+        -Fields AutoShareWks).AutoShareWks
+    $autoText = if ($null -eq $autoShare) { '값 없음' } elseif ($autoShare -isnot [int]) { "$autoShare (DWORD 형식 확인 불가)" } else { $autoShare }
+} catch {
+    $autoText = '확인 불가'
+}
+$details += "- AutoShareWks: $autoText"
+
+$reasons = @()
+if ($defaultShares.Count) { $reasons += "기본 공유가 있습니다: $($defaultShares -join ', ')." }
+if ($openShares.Count) { $reasons += "공유 권한에 Everyone 허용이 있습니다: $($openShares -join ', ')." }
+if ($autoShare -is [int] -and $autoShare -eq 1) { $reasons += 'AutoShareWks가 1이라 기본 공유가 자동으로 만들어집니다.' }
+if ($reasons.Count) {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = $reasons -join ' '
+} elseif (!$listed) {
+    $summary = 'SMB 공유 목록을 조회할 수 없습니다. 관리자에게 공유 폴더 및 접근 권한 증적을 확인하세요.'
+} elseif ($needsReview) {
+    $summary = '공유 목록과 권한을 확인하고 담당자에게 업무 필요성, 실제 접근 권한 및 인증 설정 증적을 확인하세요.'
+} elseif ($autoShare -is [int] -and $autoShare -eq 0) {
+    $finalResult = 'GOOD'
+    $status = '양호'
+    $summary = '공유 폴더가 없고 AutoShareWks가 0입니다.'
+} elseif ($autoText -eq '값 없음') {
+    $summary = '현재 공유 폴더는 없지만 AutoShareWks 값이 없어 재부팅 후 기본 공유가 다시 생성될 수 있습니다.'
+} else {
+    $summary = '현재 공유 폴더는 없지만 AutoShareWks 값을 확인하지 못했습니다.'
 }
 $commandOutput = $details -join "`n"
 
