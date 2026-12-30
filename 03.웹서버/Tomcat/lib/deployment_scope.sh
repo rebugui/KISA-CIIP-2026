@@ -9,8 +9,8 @@ tomcat_standard_context() {
     [[ "$status" == 1 ]]
 }
 
-# "restricted" is the web scope for CGI and SSI: Tomcat runs those classes only in
-# privileged contexts, so libraries of other applications cannot enable them.
+# "web" covers the settings in web.xml. "restricted" is the web scope for CGI: Tomcat runs
+# that class only in privileged contexts, so libraries of other applications cannot enable it.
 tomcat_scope_matches() (
     local mode="$1" restricted=0 libraries=0 base="${CATALINA_BASE:-${CATALINA_HOME:-}}" facts tag app xml engine host
     local directory entry file deployed path actual managed=0 unseen=0
@@ -75,11 +75,11 @@ tomcat_scope_matches() (
                 if [[ "$mode" == context ]]; then expected+=("$path"); fi
             fi
             if [[ "$mode" == web ]]; then
-                expected+=("$entry/WEB-INF/web.xml")
+                path="$entry/WEB-INF/web.xml"
+                if (( restricted )) || [[ -e "$path" || -L "$path" ]]; then expected+=("$path"); fi
                 if [[ -e "$entry/WEB-INF/tomcat-web.xml" ]]; then expected+=("$entry/WEB-INF/tomcat-web.xml"); fi
                 for file in "$entry"/WEB-INF/lib/* "$entry"/WEB-INF/classes/*; do
-                    (( restricted )) || return 1
-                    libraries=1; break
+                    libraries=$restricted; break
                 done
             fi
         done

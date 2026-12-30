@@ -28,9 +28,10 @@
           <xsl:text>BASE&#9;</xsl:text><xsl:call-template name="line"/>
           <xsl:value-of select="concat('&#9;v',../@name,'&#9;v',@name,'&#9;v',@appBase,'&#9;v',@xmlBase,'&#9;',boolean(@deployIgnore or @deployOnStartup='false' or @deployXML='false' or @legacyAppBase),'&#10;')"/>
         </xsl:for-each>
+        <!-- true: another file can take the place of the application's web.xml. -->
         <xsl:for-each select="//Context">
           <xsl:text>DEPLOYMENT&#9;</xsl:text><xsl:call-template name="line"/>
-          <xsl:value-of select="concat('&#9;v',ancestor::Host/@name,'&#9;v',@path,'&#9;v',@docBase,'&#9;',boolean(@altDDName or @defaultWebXml or @configFile),'&#10;')"/>
+          <xsl:value-of select="concat('&#9;v',ancestor::Host/@name,'&#9;v',@path,'&#9;v',@docBase,'&#9;',boolean(@altDDName or @defaultWebXml or @configFile or Resources[@className and @className!='org.apache.catalina.webresources.StandardRoot'] or Resources/*[self::PreResources or self::JarResources or self::PostResources][starts-with('/WEB-INF/web.xml',@webAppMount) or starts-with('/WEB-INF/tomcat-web.xml',@webAppMount) or contains(@webAppMount,'$') or contains(@webAppMount,'..') or contains(@webAppMount,'//')]),'&#10;')"/>
         </xsl:for-each>
         <xsl:for-each select="//Realm">
           <xsl:text>REALM&#9;</xsl:text><xsl:call-template name="line"/>

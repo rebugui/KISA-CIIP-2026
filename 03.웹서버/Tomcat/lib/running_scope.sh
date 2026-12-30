@@ -247,16 +247,21 @@ tc_effective_web() {
     local mode=$1 index dir file facts records="" common="" block response unknown_count
     local -a files
     tc_inventory_apps
-    tc_enabled=0 tc_checked=0 tc_secure_apps=0 tc_constraints=0
+    tc_enabled=0 tc_checked=0 tc_secure_apps=0 tc_constraints=0 tc_code=0
     if (( tc_dynamic )); then
-        if [[ "$mode" == ssi ]] && tomcat_unprivileged "${tc_contexts[@]}"; then
+        # The guideline judges the settings in web.xml. Code can also register these servlets.
+        if [[ "$mode" == transport ]]; then tc_unknown '동적 매핑 및 WEB-INF 라이브러리'
+        elif [[ "$mode" == ssi ]] && tomcat_unprivileged "${tc_contexts[@]}"; then
             tc_note 'WEB-INF 라이브러리 또는 클래스: 있음 (SSI 실행에 필요한 privileged Context 없음)'
-        else tc_unknown '동적 매핑 및 WEB-INF 라이브러리'; fi
+        else
+            tc_note 'WEB-INF 라이브러리 또는 클래스: 있음 (라이브러리의 web-fragment.xml이나 Java 코드로 켠 설정은 확인하지 않음)'
+            tc_code=1
+        fi
     fi
     if [[ -z "$tc_base" ]]; then return 0; fi
     for file in "${tc_contexts[@]}"; do
         [[ "$file" != "$tc_server" ]] || continue
-        if ! facts=$(tomcat_facts inventory "$file") || [[ "$facts" != ROOT$'\t'Context$'\t'* || "$facts" == *$'\ttrue' ]]; then
+        if ! facts=$(tomcat_facts inventory "$file") || [[ "$facts" != ROOT$'\t'Context$'\t'* || "$facts"$'\n' == *$'\nDEPLOYMENT\t'*$'\ttrue\n'* ]]; then
             tc_unknown "$file 적용 범위"
         fi
     done
@@ -273,6 +278,8 @@ tc_effective_web() {
         for file in "${files[@]}"; do
             if [[ ! -e "$file" && ! -L "$file" ]]; then
                 if [[ "$file" == "$dir/WEB-INF/web.xml" ]]; then
+                    # web.xml is optional: such an application runs with the shared settings.
+                    if [[ "$mode" != transport && ( ! -e "$dir/WEB-INF" || -x "$dir/WEB-INF" ) ]]; then tc_note "$file: 없음 (공통 web.xml 설정 적용)"; continue; fi
                     tc_unknown "$file"; block=""; break
                 fi
                 continue
@@ -349,6 +356,7 @@ tc_mapping_result() {
     elif (( ! tc_partial && tc_checked )); then
         result=GOOD status=양호
         summary="전체 배포 서술자에 활성 $label 매핑이 없습니다."
+        if (( tc_code )); then summary+=" 앱 라이브러리의 web-fragment.xml이나 Java 코드로 켠 설정은 확인하지 않았습니다."; fi
     elif (( ! tc_checked )) && [[ "$mode" == dav ]]; then
         summary="WebDAV 매핑 정보를 자동 수집하지 못했습니다. $summary"
     fi
