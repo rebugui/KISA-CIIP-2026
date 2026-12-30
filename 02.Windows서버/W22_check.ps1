@@ -35,13 +35,13 @@ if (-not (Test-RunallMode)) {
 
 # Microsoft FTP 이외의 FTP 서버는 이 항목의 설정 조회 범위 밖이므로 양호를 확정하지 않는다.
 function Get-OtherFtpEvidence {
-    param([switch]$NoSites, [switch]$RequireAbsent)
+    param([switch]$RequireStopped)
     try {
         $all = @(Invoke-CiipCommand { Get-Service -ErrorAction Stop })
-        if ($NoSites) {
+        if ($RequireStopped) {
             if (!$all.Count) { return '서비스 목록 확인 불가' }
             foreach ($entry in $all) {
-                if ($entry.Name -in 'FTPSVC','MSFTPSVC' -and ($RequireAbsent -or $entry.Status -ne 'Stopped')) {
+                if ($entry.Name -in 'FTPSVC','MSFTPSVC' -and $entry.Status -ne 'Stopped') {
                     return "$($entry.Name) $($entry.Status)"
                 }
             }
@@ -73,15 +73,12 @@ $status = "수동진단"
 $summary = "IIS FTP 홈 디렉터리의 설정과 접근 권한을 확인할 수 없습니다."
 $commandExecuted = '실행 없음: FTP 사이트 조회 전 중단'
 $commandOutput = ""
-$noSites = $false
-$moduleMissing = $false
 
 try {
     try {
         Import-Module WebAdministration -ErrorAction Stop
         Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $null
     } catch {
-        $moduleMissing = $_.FullyQualifiedErrorId -like 'Modules_ModuleNotFound*' -or $_.Exception -is [IO.FileNotFoundException]
         Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Errors $_
         throw
     }
@@ -93,7 +90,6 @@ try {
     $ftpSites = @($sites | Where-Object {
         $_.Bindings.Collection.Protocol -contains 'ftp'
     })
-    $noSites = !$ftpSites.Count -and !$unknownBindings.Count
     $aclFacts = @()
     $checked = 0
     $unreadable = 0
@@ -217,22 +213,14 @@ try {
     $commandOutput = '- IIS 사이트 구성: 확인 불가'
 }
 
-if ($moduleMissing) {
-    try {
-        $role = @(Invoke-CiipCommand { Get-WindowsFeature -Name Web-Ftp-Service -ErrorAction Stop } -Fields Name,Installed)
-        $noSites = $role.Count -eq 1 -and $role[0].Name -eq 'Web-Ftp-Service' -and $role[0].Installed -is [bool] -and !$role[0].Installed
-        $commandOutput += "`n- Web-Ftp-Service: $(if ($noSites) { '미설치' } else { '미설치 확인 불가' })"
-    } catch { $commandOutput += "`n- Web-Ftp-Service: 조회 실패" }
-}
-if ($noSites) {
-    $signals = @(Get-OtherFtpEvidence -NoSites -RequireAbsent:$moduleMissing)
-    if ($signals.Count) { $commandOutput += "`n- FTP 사용 여부 확인 필요: $($signals -join ', ')" }
-    else {
-        $finalResult = 'GOOD'
-        $status = '양호'
-        $summary = 'FTP 미사용으로 확인했습니다.'
-        $commandOutput += "`n- FTP 사용 여부: 미사용"
-    }
+# FTP 서비스가 실행 중이 아니면 남은 설정과 관계없이 N/A로 판정하고, 설정 점검 결과는 참고로 남긴다.
+$signals = @(Get-OtherFtpEvidence -RequireStopped)
+$commandOutput += "`n- FTP 서비스: $(if ($signals.Count) { $signals -join ', ' } else { '실행 중이 아님' })"
+if (!$signals.Count) {
+    $commandOutput += "`n- 설정 점검 결과(참고): $status - $summary"
+    $finalResult = 'N/A'
+    $status = 'N/A'
+    $summary = 'FTP 서비스가 실행 중이 아니므로 해당 없음입니다.'
 } elseif ($finalResult -eq 'GOOD') {
     $otherFtp = @(Get-OtherFtpEvidence)
     if ($otherFtp.Count) {
