@@ -297,22 +297,29 @@ tc_effective_web() {
         records+="APP"$'\t'"$dir"$'\n'"$block"
     done
     if ! response=$(LC_ALL=C awk -F '\t' '
+        function doubt() {
+            if ((app,file) in doubted) return
+            doubted[app,file]=1; unsure[app]=unsure[app] (unsure[app]==""?"":", ") file
+        }
         $1=="APP" { app=$2; next }
         $1=="SOURCE" {
             file=$2
             layer=(file ~ /\/WEB-INF\/web\.xml$/ ? 3 : file ~ /\/WEB-INF\/tomcat-web\.xml$/ ? 2 : 1)
             next
         }
-        $1=="UNSURE" { unsure[app]=1; next }
+        $1=="UNSURE" {
+            if (mode!="transport" && ($2=="servlet" || $2==(mode=="listings"?"param":mode=="ssi"?"filter":""))) doubt()
+            next
+        }
         $1=="DEF" {
-            key=app SUBSEP $3 SUBSEP $4
-            if ($5!="") cls[key]=$5
-            source[key]=file ":" $2
+            # Within a layer a later definition replaces an earlier one. Layers are merged below.
+            key=app SUBSEP $3 SUBSEP $4 SUBSEP layer
+            cls[key]=$5; source[key]=file ":" $2
+            delete setting[key]; delete place[key]
         }
         $1=="LISTING" {
-            key=app SUBSEP $3 SUBSEP $4
-            if ((key,file) in listed) unsure[app]=1
-            listed[key,file]=1
+            key=app SUBSEP $3 SUBSEP $4 SUBSEP layer
+            if ((key in place) && mode=="listings") doubt()
             setting[key]=tolower($5); place[key]=file ":" $2
         }
         $1=="USE" {
@@ -336,25 +343,29 @@ tc_effective_web() {
             }
             for (url in targets) {
                 key=targets[url]; split(key,a,SUBSEP); split(url,b,SUBSEP)
-                type=cls[key]; dav=(type=="org.apache.catalina.servlets.WebdavServlet")
+                type=val=origin=set_at=""; none=1
+                for (layer=1;layer<=3;layer++) {
+                    if (cls[key,layer]!="") type=cls[key,layer]
+                    if ((key,layer) in source) origin=source[key,layer]
+                    if ((key,layer) in place) { none=0; val=setting[key,layer]; set_at=place[key,layer] }
+                }
+                dav=(type=="org.apache.catalina.servlets.WebdavServlet")
                 if (mode=="listings" && (dav || type=="org.apache.catalina.servlets.DefaultServlet")) {
                     # An omitted value is off in Tomcat 7 and later. The caller checks the version.
-                    none=!(key in place)
-                    val=setting[key]
                     if (val=="true") active++
                     else if (none) omitted++
                     else if (val!="false") unknown++
                     label=(val=="true"?"켜짐":val=="false"?"꺼짐":none?"listings 설정 없음":val==""?"확인 필요 (listings 값 미확인)":"확인 필요 (" val ")")
-                    print "- " (key in place?place[key]:source[key]) " " a[1] " " a[3] " 디렉터리 목록 표시: " label " 매핑 " mapping[url] " " b[3]
+                    print "- " (none?origin:set_at) " " a[1] " " a[3] " 디렉터리 목록 표시: " label " 매핑 " mapping[url] " " b[3]
                 } else if ((mode=="dav" && dav) || (mode=="ssi" && type=="org.apache.catalina.ssi." (a[2]=="filter"?"SSIFilter":"SSIServlet"))) {
                     active++
-                    print "- " source[key] " " a[1] " " a[3] " " type " 매핑 " mapping[url] " " b[3]
+                    print "- " origin " " a[1] " " a[3] " " type " 매핑 " mapping[url] " " b[3]
                 }
                 if (type=="" && mode!="transport") unknown++
             }
             # A reviewer reads files whose declarations Tomcat may understand in another way.
-            if (mode=="listings") for (app in unsure) {
-                unknown++; print "- " app " 디렉터리 목록 표시: 확인 필요 (web.xml에 자동으로 판독하지 못하는 서블릿 선언이 있음)"
+            for (app in unsure) {
+                unknown++; print "- " app " 자동으로 판독하지 못하는 " (mode=="ssi"?"서블릿이나 필터":"서블릿") " 선언: 확인 필요 (" unsure[app] ")"
             }
             for (app in secure) if (!other[app]) full++
             print active+0,unknown+0,full+0,rules+0,omitted+0

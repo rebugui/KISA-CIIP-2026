@@ -101,15 +101,31 @@
         </xsl:for-each>
       </xsl:when>
       <xsl:when test="$mode='effective-web'">
-        <!-- Tomcat ignores namespaces, fills in ${...}, keeps the last of repeated elements and skips the text
-             of nested ones. The records below do not, so report a file that relies on any of these. -->
-        <xsl:if test="//*[local-name()='servlet' or local-name()='servlet-mapping']/descendant-or-self::*[local-name()='servlet' or local-name()='servlet-mapping' or local-name()='init-param' or local-name()='servlet-name' or local-name()='servlet-class' or local-name()='param-name' or local-name()='param-value' or local-name()='url-pattern'][
-            namespace-uri()!=namespace-uri(/*)
-            or (contains(local-name(),'-name') or local-name()='servlet-class' or local-name()='param-value' or local-name()='url-pattern') and *
-            or (contains(local-name(),'-name') or local-name()='servlet-class') and contains(.,'${')
-            or count(*[local-name()='servlet-name'])&gt;1 or count(*[local-name()='servlet-class'])&gt;1
+        <!-- Tomcat ignores namespaces and elements with a prefix, fills in ${...}, keeps the last of repeated
+             elements, skips the text of nested ones and compares names with their inner spaces. The records
+             below do not, so report a file that relies on any of these. -->
+        <xsl:if test="contains(name(/*),':') or //*[local-name()='servlet' or local-name()='servlet-mapping']/descendant-or-self::*[local-name()='servlet' or local-name()='servlet-mapping' or local-name()='servlet-name' or local-name()='servlet-class' or local-name()='url-pattern'][
+            namespace-uri()!=namespace-uri(/*) or contains(name(),':')
+            or (local-name()='servlet-name' or local-name()='servlet-class' or local-name()='url-pattern') and *
+            or (local-name()='servlet-name' or local-name()='servlet-class') and contains(.,'${')
+            or (local-name()='servlet-name' or local-name()='servlet-class' or local-name()='url-pattern') and not(contains(.,normalize-space(.)))
+            or count(*[local-name()='servlet-name'])&gt;1 or count(*[local-name()='servlet-class'])&gt;1]">
+          <xsl:text>UNSURE&#9;servlet&#10;</xsl:text>
+        </xsl:if>
+        <xsl:if test="//*[local-name()='filter' or local-name()='filter-mapping']/descendant-or-self::*[local-name()='filter' or local-name()='filter-mapping' or local-name()='filter-name' or local-name()='servlet-name' or local-name()='filter-class' or local-name()='url-pattern'][
+            namespace-uri()!=namespace-uri(/*) or contains(name(),':')
+            or (local-name()='filter-name' or local-name()='servlet-name' or local-name()='filter-class' or local-name()='url-pattern') and *
+            or (local-name()='filter-name' or local-name()='servlet-name' or local-name()='filter-class') and contains(.,'${')
+            or (local-name()='filter-name' or local-name()='servlet-name' or local-name()='filter-class' or local-name()='url-pattern') and not(contains(.,normalize-space(.)))
+            or count(*[local-name()='filter-name'])&gt;1 or count(*[local-name()='filter-class'])&gt;1]">
+          <xsl:text>UNSURE&#9;filter&#10;</xsl:text>
+        </xsl:if>
+        <xsl:if test="//*[local-name()='servlet']//*[local-name()='init-param' or local-name()='param-name' or local-name()='param-value'][
+            namespace-uri()!=namespace-uri(/*) or contains(name(),':')
+            or (local-name()='param-name' or local-name()='param-value') and *
+            or local-name()='param-name' and contains(.,'${')
             or count(*[local-name()='param-name'])&gt;1 or count(*[local-name()='param-value'])&gt;1]">
-          <xsl:text>UNSURE&#10;</xsl:text>
+          <xsl:text>UNSURE&#9;param&#10;</xsl:text>
         </xsl:if>
         <xsl:for-each select="/*/*[namespace-uri()=namespace-uri(/*) and (local-name()='servlet' or local-name()='filter' or local-name()='servlet-mapping' or local-name()='filter-mapping')]">
           <xsl:variable name="kind" select="substring-before(concat(local-name(),'-'),'-')"/>

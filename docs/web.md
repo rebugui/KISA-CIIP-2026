@@ -84,7 +84,7 @@ Tomcat의 `WEB-02`는 선택한 XML 사용자 DB에서 관리 계정의 이름�
 
 Tomcat의 `WEB-23`에는 실제 서버 및 배포 Context 서술자 경로를 전달할 수 있습니다. 전체 범위를 확인했다면 `CIIP_TOMCAT_LDAP_SCOPE=complete`를 지정합니다. JNDIRealm을 찾으면 인증 방식과 LDAP 비밀번호 정책을 수동으로 확인합니다. LDAP 서버의 현재 기본 정책과 기존 계정에 적용된 저장 알고리즘을 함께 확인하고, 증적에는 알고리즘별 집계만 남깁니다. Tomcat 10.1.62에서 JNDIRealm의 `digest` 속성은 적용되지 않았습니다.
 
-Tomcat의 `WEB-04`에서 배포 서술자 간 목록 설정이 다르면 적용 범위를 확인합니다. `listings`를 적지 않은 서블릿은 설치본이 Tomcat 7 이상이면 기본값인 꺼짐으로 보고, 6 이하이거나 버전을 확인하지 못하면 수동진단으로 보고합니다. 버전은 설치 폴더의 `lib/catalina.jar`와 `RELEASE-NOTES`에서 읽으며 설치 파일을 실행하지 않습니다. `CATALINA_BASE/lib/catalina.jar`가 따로 있으면 함께 읽어 낮은 버전으로 판정합니다. 이름공간이 다르거나 요소가 반복되는 등 자동으로 판독하지 못하는 서블릿 선언이 있으면 `false`가 적혀 있어도 수동진단으로 보고합니다. 실제 디렉터리 목록 응답을 수집한 경우 `bash WEB04_check.sh --listing-response marker.txt response.http`로 승인된 테스트 파일의 목록 노출을 확인할 수 있습니다.
+Tomcat의 `WEB-04`에서 배포 서술자 간 목록 설정이 다르면 적용 범위를 확인합니다. `listings`를 적지 않은 서블릿은 설치본이 Tomcat 7 이상이면 기본값인 꺼짐으로 보고, 6 이하이거나 버전을 확인하지 못하면 수동진단으로 보고합니다. 버전은 설치 폴더의 `lib/catalina.jar`와 `RELEASE-NOTES`에서 읽으며 설치 파일을 실행하지 않습니다. `CATALINA_BASE/lib/catalina.jar`가 따로 있으면 함께 읽어 낮은 버전으로 판정합니다. 이름공간이 다르거나 요소가 반복되는 등 자동으로 판독하지 못하는 서블릿 선언이 있으면 `false`가 적혀 있어도 수동진단으로 보고합니다. `WEB-18`과 `WEB-19`도 이런 서블릿 선언이 있으면 수동진단으로 보고하며(`WEB-19`는 필터 선언 포함), 초기화 매개변수의 형식은 따지지 않습니다. 실제 디렉터리 목록 응답을 수집한 경우 `bash WEB04_check.sh --listing-response marker.txt response.http`로 승인된 테스트 파일의 목록 노출을 확인할 수 있습니다.
 
 Apache의 `WEB-04`는 모듈을 조회하고, 목록 노출을 확인할 때는 `bash WEB04_check.sh ciip-marker.txt response.http`처럼 승인된 테스트 파일 이름과 저장한 HTTP 헤더·본문을 받습니다. 테스트 파일은 운영 데이터가 없는 점검용 디렉터리에 둡니다. 모듈이 로드된 상태에서 목록 노출 증적이 없으면 포함 설정과 디렉터리별 유효 옵션을 수동으로 확인합니다.
 
