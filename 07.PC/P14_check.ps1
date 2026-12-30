@@ -37,10 +37,12 @@ if (-not (Test-RunallMode)) {
 # 1. Run diagnostic
 $details = @()
 $enabled = $false
+$disabled = $false
 try {
     $defender = @(Invoke-CiipCommand { Get-MpComputerStatus -ErrorAction Stop } -Fields RealTimeProtectionEnabled)
     if ($defender.Count -eq 1 -and $defender[0].RealTimeProtectionEnabled -is [bool]) {
         $enabled = $defender[0].RealTimeProtectionEnabled
+        $disabled = !$enabled
         $details += "- Defender 실시간 감시: $(if ($enabled) { '활성' } else { '비활성' })"
     } else {
         $details += "- Defender RealTimeProtectionEnabled: 확인 불가"
@@ -58,10 +60,21 @@ if ($enabled) {
     $status = "수동진단"
     $summary = "활성 실시간 감시를 확인하지 못했습니다. 설치된 백신 목록 및 제품 관리 화면에서 실시간 보호 상태를 확인하세요."
     try {
-        $products = @(Invoke-CiipCommand { Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop } -Fields displayName,productState)
+        $products = @(Invoke-CiipCommand { Get-CimInstance -Namespace 'root/SecurityCenter2' -ClassName AntiVirusProduct -ErrorAction Stop } -Fields displayName,instanceGuid,productState)
         $details += "- SecurityCenter2 등록 항목 수: $($products.Count)"
         foreach ($product in $products) {
             $details += "- 등록 백신: $($product.displayName) (productState: $($product.productState))"
+        }
+        # 다른 백신이 등록되어 있으면 그 제품의 실시간 감시 상태를 알 수 없으므로 수동진단으로 둔다.
+        $others = @($products | Where-Object {
+            ([string]$_.instanceGuid).Trim('{', '}') -ne 'd68ddc3a-831f-4fae-9e44-da132c1acf46' -and
+            $_.displayName -notmatch '^(Windows|Microsoft) Defender( Antivirus)?$'
+        })
+        $details += "- 다른 등록 백신: $(if ($others.Count) { "$($others.Count)개" } else { '없음' })"
+        if ($disabled -and !$others.Count) {
+            $finalResult = "VULNERABLE"
+            $status = "취약"
+            $summary = "Windows Defender 실시간 감시가 꺼져 있고 등록된 다른 백신이 없습니다. Windows 보안 센터에 등록되지 않는 백신을 쓰는지 확인하세요."
         }
     } catch {
         $details += '- SecurityCenter2 등록 목록: 확인 불가 (조회 실패)'
