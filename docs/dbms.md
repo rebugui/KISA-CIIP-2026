@@ -127,9 +127,9 @@ Altibase의 `bash D02_check.sh --print-sql`로 출력한 SQL은 사용자 정의
 
 Altibase `D-01`은 `SYS`와 `SYSTEM_`의 상태와 초기 비밀번호 변경 이력을 확인해야 양호를 반환합니다. `bash D01_check.sh --print-sql`로 출력한 SQL로 현재 상태를 조회한 뒤 검토한 증적을 `CIIP_ALTIBASE_DEFAULT_ACCOUNT_EVIDENCE`로 지정합니다. `SYS`만 기록한 기존 증적에서 초기 비밀번호 유지가 확인되면 취약, 그 외에는 수동진단입니다.
 
-Altibase와 Tibero의 `D-04`는 해당 제품의 `bash D04_check.sh --print-sql`로 출력한 SQL이 수집한 시스템 권한과 역할 부여를 승인 목록과 대조합니다. 제품별 `CIIP_ALTIBASE_GRANT_EVIDENCE` 또는 `CIIP_TIBERO_GRANT_EVIDENCE`와 대응하는 `*_APPROVED_GRANTS`를 지정합니다. 승인 목록에는 조회된 `계정|SYSTEM:권한`, `계정|ROLE:역할`, `SYS|BUILTIN`을 한 줄에 하나씩 기록합니다. Tibero는 관리 권한을 위임할 수 있는 기록의 `:ADMIN` 접미사도 비교합니다.
+Altibase와 Tibero의 `D-04`는 해당 제품의 `bash D04_check.sh --print-sql`로 출력한 SQL이 수집한 시스템 권한과 역할 부여를 승인 목록과 대조합니다. 제품별 `CIIP_ALTIBASE_GRANT_EVIDENCE` 또는 `CIIP_TIBERO_GRANT_EVIDENCE`와 대응하는 `*_APPROVED_GRANTS`를 지정합니다. 승인 목록에는 조회된 `계정|SYSTEM:권한`, `계정|ROLE:역할`, Tibero의 `SYS|BUILTIN`을 한 줄에 하나씩 기록합니다. Tibero는 관리 권한을 위임할 수 있는 기록의 `:ADMIN` 접미사도 비교합니다.
 
-두 제품 모두 관리자 범위로 제한한 `CIIP:D04ADMIN:` 증적을 사용합니다. 기존 증적이 있으면 각 제품의 현재 D-04 조회문으로 다시 수집하세요. 관리자 시스템 권한이 있는 역할은 역할 자체의 권한과 계정에 부여된 역할 기록을 각각 검토합니다. Altibase에서는 `SYSTEM_|BUILTIN`도 기관 승인 기준에 따라 목록에 기록합니다. Tibero에서는 다른 역할을 통해 상속된 관리자 권한에 이르는 각 역할 부여도 검토합니다.
+두 제품 모두 관리자 범위로 제한한 `CIIP:D04ADMIN:` 증적을 사용합니다. 기존 증적이 있으면 각 제품의 현재 D-04 조회문으로 다시 수집하세요. 관리자 시스템 권한이 있는 역할은 역할 자체의 권한과 계정에 부여된 역할 기록을 각각 검토합니다. Altibase의 기본 계정 `SYS`와 `SYSTEM_`은 승인 목록에 적지 않아도 됩니다. 스크립트가 DB를 직접 조회했고 관리자 권한이 두 계정에만 있으면 승인 목록 없이 양호입니다. DBA가 제출한 자료만 있으면 같은 내용이어도 승인 목록이 없을 때 수동진단입니다. 지정한 승인 목록 파일을 읽을 수 없거나 대상 DB 표식이 맞지 않을 때도 수동진단입니다. 조회문은 새 사용자에게 자동으로 부여되는 권한을 관리자 권한으로 세지 않습니다. 가이드 표의 9개와 Altibase SQL Reference에 자동 부여로 적힌 `CREATE DATABASE LINK`, `ALTER SESSION`이 여기에 해당합니다. 이 두 권한은 Administrator's Manual의 자동 부여 목록에는 없습니다. Tibero에서는 다른 역할을 통해 상속된 관리자 권한에 이르는 각 역할 부여도 검토합니다.
 
 Altibase `D-20`은 `bash D20_check.sh --print-sql`로 조회문을 출력합니다. 승인된 읽기 전용 세션에서 조회문을 실행하고 결과를 `CIIP_ALTIBASE_OBJECT_OWNER_EVIDENCE`로 받습니다. 같은 인스턴스의 승인된 객체 소유자 목록은 `CIIP_ALTIBASE_APPROVED_OBJECT_OWNERS`로 지정합니다. 별도 권한을 부여하지 않은 객체도 카탈로그의 실제 소유자를 검사합니다. [Altibase 객체 메타 테이블](https://manual.altibase.com/7.3/ref/general/3.-The-Data-Dictionary/Meta-Tables/)
 

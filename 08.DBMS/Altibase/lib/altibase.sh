@@ -103,6 +103,7 @@ altibase_import() {
                 mv "$directory/payload" "$directory/$field"
             else
                 : > "$directory/rejected-$id"
+                : > "$directory/rejected-$field"
             fi
             rm -f -- "$directory/source" "$directory/payload"
         done
@@ -142,11 +143,12 @@ altibase_finish_log() {
 
 altibase_apply_input() {
     local field var
-    # 도구가 직접 조회한 D-21 자료만 0건 양호를 낼 수 있다.
-    if [[ "$1" == D-21 ]]; then
-        export CIIP_ALTIBASE_D21_LIVE=""
-        [[ ! -f "$2/live-GRANT_OPTION_EVIDENCE" ]] || CIIP_ALTIBASE_D21_LIVE=1
-    fi
+    # 도구가 직접 조회한 자료만 승인 목록 없이 양호를 낼 수 있다 (D-04, D-21).
+    export CIIP_ALTIBASE_LIVE=""
+    if [[ ( "$1" == D-04 && -f "$2/live-GRANT_EVIDENCE" ) ||
+          ( "$1" == D-21 && -f "$2/live-GRANT_OPTION_EVIDENCE" ) ]]; then CIIP_ALTIBASE_LIVE=1; fi
+    # 지정한 승인 목록을 읽지 못한 것은 목록이 없는 것과 다르다.
+    if [[ "$1" == D-04 && -f "$2/rejected-APPROVED_GRANTS" ]]; then CIIP_ALTIBASE_LIVE=0; fi
     export CIIP_ALTIBASE_NAMES=""
     for field in $(altibase_fields "$1"); do
         var="CIIP_ALTIBASE_$field"
@@ -561,11 +563,11 @@ altibase_run() (
     scratch=$(mktemp -d) || return 1
     trap "$(printf 'command_log_clear; rm -rf -- %q' "$scratch")" EXIT
     # 상위 일괄 실행이 넘긴 직접 조회 표시는 유지한다.
-    local inherited_live="${CIIP_ALTIBASE_D21_LIVE:-}" inherited_names="${CIIP_ALTIBASE_NAMES:-}"
+    local inherited_live="${CIIP_ALTIBASE_LIVE:-}" inherited_names="${CIIP_ALTIBASE_NAMES:-}"
     adopted_target="${CIIP_ALTIBASE_TARGET:-}"
     altibase_import "$scratch" "$ITEM_ID"
     altibase_apply_input "$ITEM_ID" "$scratch"
-    if is_runall_mode; then CIIP_ALTIBASE_D21_LIVE="$inherited_live"; CIIP_ALTIBASE_NAMES="$inherited_names"; fi
+    if is_runall_mode; then CIIP_ALTIBASE_LIVE="$inherited_live"; CIIP_ALTIBASE_NAMES="$inherited_names"; fi
     altibase_evaluate "$@"
     if ! is_runall_mode && [[ "${altibase_record[3]}" == MANUAL ]]; then
         if [[ ! -f "$scratch/eof" ]]; then altibase_ask_target; fi
@@ -686,7 +688,9 @@ altibase_inventory_counts() {
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
                     if (policy_available && !(key in approved)) excess++
-                } else if ($0 in exempt) {
+                } else if ($0 in exempt || (prefix == "CIIP:D04ADMIN:" && $0 ~ /^(SYS|SYSTEM_)[|]/)) {
+                    # D-04: the guide reviews ordinary accounts, not the built-in administrators.
+                    reviewed++
                     next
                 } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
                     excess++
@@ -696,7 +700,8 @@ altibase_inventory_counts() {
             }
             { invalid=1 }
             END {
-                if (invalid || count_seen != 1 || inventory_size != observed+exempted || (!policy_available && observed && !public_grants && prefix != "CIIP:D21:")) exit 1
+                if (invalid || count_seen != 1 || inventory_size != observed+exempted || (!policy_available && observed && !public_grants && prefix != "CIIP:D21:" &&
+                     !(prefix == "CIIP:D04ADMIN:" && reviewed == observed))) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {

@@ -1,5 +1,5 @@
 #!/bin/bash
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-30
 # @Severity: 상
 # KISA CIIP 2026 | Altibase | D-04 | 데이터베이스 관리자 권한을 꼭 필요한 계정 및 그룹에 대해서만 허용
 
@@ -13,6 +13,8 @@ if [[ $# == 1 && $1 == --print-sql ]]; then
 -- Altibase administrative grants. Use a read-only session with full catalog visibility.
 -- Roles cannot contain roles. Keep roles with administrative system privileges,
 -- and exclude own-schema and session privileges from this check.
+-- The Altibase SQL Reference lists every excluded privilege as granted to new users, except
+-- CREATE_SEQUENCE, which the Administrator Manual lists.
 WITH administrative_privileges AS (
     SELECT g.GRANTEE_ID, p.PRIV_NAME
     FROM SYSTEM_.SYS_GRANT_SYSTEM_ g
@@ -81,7 +83,23 @@ diagnose_dbms_account_inventory() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="같은 대상 DB의 전체 ${label} 조회 증적과 승인 목록을 지정하세요."
 
-    if [[ -f "$evidence_file" && -r "$evidence_file" &&
+    if [[ -z "$policy_file" ]]; then
+        # 기본 계정(SYS, SYSTEM_)에만 관리자 권한이 있으면 승인 목록이 필요 없다.
+        if [[ -f "$evidence_file" && -r "$evidence_file" ]] &&
+           counts="$(altibase_inventory_counts "$anchor" "$evidence_id" "$field" 0 0 /dev/null "$evidence_file")"; then
+            observed="${counts%% *}"
+            evidence="- 확인한 ${label}: ${observed}건"$'\n'"- 기본 계정(SYS, SYSTEM_)이 아닌 계정의 관리자 권한: 0건"
+            if [[ "${CIIP_ALTIBASE_LIVE:-}" == 1 ]]; then
+                result="GOOD"
+                status="양호"
+                summary="관리자 권한이 제품 기본 계정에만 있습니다."
+            elif [[ "${CIIP_ALTIBASE_LIVE:-}" == 0 ]]; then
+                summary="지정한 승인 목록을 읽지 못해 양호를 확정하지 않았습니다. 조회 결과에는 제품 기본 계정의 관리자 권한만 있습니다."
+            else
+                summary="DBA 제출 자료만으로는 양호를 확정할 수 없습니다. 조회 결과에는 제품 기본 계정의 관리자 권한만 있습니다."
+            fi
+        fi
+    elif [[ -f "$evidence_file" && -r "$evidence_file" &&
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]] &&
        LC_ALL=C grep -q '[^[:space:]]' "$policy_input"; then
         if counts="$(altibase_inventory_counts "$anchor" "$evidence_id" "$field" "$allow_empty" "$policy_available" "$policy_input" "$evidence_file")"; then
@@ -104,7 +122,7 @@ diagnose_dbms_account_inventory() {
                 result="GOOD"
                 status="양호"
                 if (( observed )); then
-                    summary="조회한 ${label} 기록이 모두 승인 목록에 포함됩니다."
+                    summary="조회한 ${label} 기록 중 기본 계정(SYS, SYSTEM_)을 뺀 나머지는 모두 승인 목록에 있습니다."
                 else
                     summary="전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다."
                 fi

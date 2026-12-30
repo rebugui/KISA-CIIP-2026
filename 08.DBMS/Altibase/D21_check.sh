@@ -76,7 +76,7 @@ diagnose_dbms_account_inventory() {
                 if (( public_grants )); then evidence+=$'\n'"- PUBLIC 재부여 권한: ${public_grants}건"; fi
                 if (( policy_available )); then evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"; fi
                 summary="ROLE이 아닌 직접 WITH GRANT OPTION 부여를 확인했습니다. 승인 목록 등재 여부와 관계없이 취약입니다."
-            elif [[ "$ITEM_ID" == D-21 ]] && (( ! observed )) && [[ "${CIIP_ALTIBASE_D21_LIVE:-}" != 1 ]]; then
+            elif [[ "$ITEM_ID" == D-21 ]] && (( ! observed )) && [[ "${CIIP_ALTIBASE_LIVE:-}" != 1 ]]; then
                 summary="DBA 제출 자료만으로는 양호를 확정할 수 없습니다. 조회 결과에 직접 부여 계정은 없습니다."
             elif (( public_grants )); then
                 result="VULNERABLE"
