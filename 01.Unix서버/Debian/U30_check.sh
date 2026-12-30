@@ -190,7 +190,6 @@ diagnose() {
         command_result+=$'\n'"- 해석하거나 확인하지 못한 설정: $((invalid + ftp_invalid))건$invalid_list"
         value="$(command_exec awk '$1 == "USERGROUPS_ENAB" { value=$2 } END { print value }' /etc/login.defs 2>/dev/null)" || value="확인 불가"
         command_result+=$'\n'"- USERGROUPS_ENAB(/etc/login.defs): ${value:-설정 없음}"
-        [[ "$value" != yes ]] || command_result+=" (yes이면 개인 그룹 사용자의 실제 umask는 002가 될 수 있음)"
         if (( invalid == 0 && safe == 0 && (weak > ftp_weak || (weak > 0 && ftp_invalid == 0)) )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -249,6 +248,27 @@ diagnose() {
         status="수동진단"
         inspection_summary="전역 UMASK 설정이 확인되지 않아 계정별 로그인 세션의 적용값을 확인해야 합니다."
         command_result+=$'\n'"- 전역 UMASK 설정: /etc/profile, /etc/profile.d, /etc/login.defs에서 확인되지 않음"
+    fi
+    # 전역 시작 파일에서 조건 없이 UMASK를 정하지 않으면 PAM이 정한 값이 로그인 세션에 남을 수 있다.
+    local usergroups_list="" fixed=false
+    while IFS= read -r file; do
+        [[ -n "$file" ]] || continue
+        ciip_display_name display "$file"
+        usergroups_list+=$'\n'"  - $display"
+    done < <(linux_umask_usergroups Debian /etc/login.defs /etc/os-release /etc/pam.d/common-session /etc/pam.d/postlogin \
+        /etc/pam.d/system-auth /etc/pam.d/password-auth /etc/pam.d/login /etc/pam.d/sshd /etc/pam.d/su /etc/pam.d/su-l)
+    command_result+=$'\n'"- 그룹·기타 쓰기를 허용할 수 있는 PAM 설정(pam_umask): ${usergroups_list:-없음}"
+    if [[ "$diagnosis_result" == GOOD && -n "$usergroups_list" ]]; then
+        for file in ${global_files[@]+"${global_files[@]}"}; do
+            while IFS=: read -r row _; do
+                [[ -z "$row" ]] || ! linux_tmout_standalone "$file" "$row" || fixed=true
+            done < <(command_exec grep -nE '^[[:space:]]*umask[[:space:]]' "$file" 2>/dev/null)
+        done
+        if [[ "$fixed" == false ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="PAM의 pam_umask 설정 때문에 로그인할 때 그룹이나 기타 사용자의 쓰기를 막지 않는 UMASK가 적용될 수 있습니다. 적용값을 확인하고 필요하면 /etc/profile에 umask 022를 설정하세요."
+        fi
     fi
     ciip_account_gate --homes /etc/passwd passwd
     save_dual_result \

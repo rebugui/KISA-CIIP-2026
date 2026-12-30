@@ -34,10 +34,10 @@ record_home_review() {
 audit_unix_home_permissions() {
     local passwd_file="$1" uid_min="$2" platform="${3:-}"
     local user uid home shell listing permissions owner checked=0 violations=0 unknown=0
-    local details="" pending="" reason name path prior
+    local details="" pending="" group_list="" group_only=0 reason name path prior prior_unknown
     diagnosis_result="MANUAL"
     status="수동진단"
-    inspection_summary="누락된 홈, 그룹 쓰기 권한 또는 확장 ACL의 실제 접근 권한을 확인해야 합니다."
+    inspection_summary="누락된 홈 또는 확장 ACL의 실제 접근 권한을 확인해야 합니다."
     command_none "조회 가능한 로컬 계정 파일 또는 홈 디렉터리 없음"
 
     if [[ -r "$passwd_file" ]]; then
@@ -67,6 +67,7 @@ audit_unix_home_permissions() {
             fi
             checked=$((checked + 1))
             prior=$violations
+            prior_unknown=$unknown
             reason=""
             if (( 10#$owner != 10#$uid )); then reason+=", 소유자 불일치"; fi
             if [[ "${permissions:5:1}" == w ]]; then reason+=", 그룹 쓰기 허용"; fi
@@ -78,28 +79,34 @@ audit_unix_home_permissions() {
                 if [[ "${permissions:8:1}" == w && "${permissions:9:1}" != [tT] ]]; then
                     violations=$((violations + 1))
                 elif (( 10#$owner == 0 )) && [[ "$home" =~ ^/(etc|bin|sbin|usr|usr/bin|usr/sbin|var|var/adm)?$ &&
-                        "${permissions:5:1}" != w && "$permissions" != *+ ]]; then
-                    :  # root 소유 시스템 디렉터리를 홈으로 쓰는 시스템 계정(그룹·기타 쓰기 없음)
-                elif (( 10#$owner != 10#$uid )) || [[ "${permissions:5:1}" == w || "${permissions:8:1}" == w || "$permissions" == *+ ]]; then
+                        "${permissions:8:1}" != w && "$permissions" != *+ ]]; then
+                    :  # root 소유 시스템 디렉터리를 홈으로 쓰는 시스템 계정(기타 쓰기 없음)
+                elif (( 10#$owner != 10#$uid )) || [[ "${permissions:8:1}" == w || "$permissions" == *+ ]]; then
                     record_home_review "$user" "$home" "$reason"
                 fi
             elif (( 10#$owner != 10#$uid )) || [[ "${permissions:8:1}" == w ]]; then
                 violations=$((violations + 1))
-            elif [[ "${permissions:5:1}" == w || "$permissions" == *+ ]]; then
+            elif [[ "$permissions" == *+ ]]; then
                 record_home_review "$user" "$home" "$reason"
             fi
             if (( violations > prior )); then
                 ciip_display_name name "$user"
                 ciip_display_name path "$home"
                 details+=$'\n'"- 기준 미충족: $name ($path), 기대 UID $uid, 소유자 UID $owner, 권한 $permissions"
+            elif (( unknown == prior_unknown )) && [[ "${permissions:5:1}" == w ]]; then
+                # 가이드 조치(chmod o-w)는 기타 사용자 쓰기만 없애므로 그룹 쓰기는 참고로 표시한다.
+                group_only=$((group_only + 1))
+                ciip_display_name name "$user"
+                ciip_display_name path "$home"
+                group_list+=$'\n'"- 그룹 쓰기 허용: $name ($path), 권한 $permissions"
             fi
         done < <(ciip_account_list passwd "$passwd_file" homes)
     else
         unknown=$((unknown + 1))
     fi
 
-    printf -v command_result -- '- 확인한 로그인 계정 홈: %s건\n- 기준 미충족: %s건\n- 추가 확인 필요: %s건' "$checked" "$violations" "$unknown"
-    command_result+="$details$pending"
+    printf -v command_result -- '- 확인한 로그인 계정 홈: %s건\n- 기준 미충족: %s건\n- 추가 확인 필요: %s건\n- 그룹 쓰기 허용(판정 제외): %s건' "$checked" "$violations" "$unknown" "$group_only"
+    command_result+="$details$pending$group_list"
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

@@ -43,11 +43,11 @@ diagnose() {
     local status="수동진단"
     local inspection_summary="로컬 로그인 계정의 홈 디렉터리 권한을 모두 확인할 수 없습니다."
     local command_result="- 로그인 계정 홈: 확인 불가 (/etc/passwd 읽기 불가)" command_executed=""
-    local uid_min uid home shell metadata owner mode permissions listing checked=0 violations=0 unknown=0
+    local uid_min uid home shell metadata owner mode permissions listing checked=0 violations=0 unknown=0 group_only=0
 
     uid_min="$(command_exec awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
-    local account display issues="" unknown_list=""
+    local account display issues="" unknown_list="" group_list=""
     if [[ -e /etc/login.defs && ! -r /etc/login.defs ]]; then
         unknown=$((unknown + 1))
         unknown_list+=$'\n  - /etc/login.defs (읽기 불가)'
@@ -79,14 +79,15 @@ diagnose() {
             if (( 10#$owner != 10#$uid || (8#$mode & 0002) != 0 )); then
                 violations=$((violations + 1))
                 issues+=$'\n'"  - $display (계정 UID $uid, 소유 UID $owner, 권한 $mode)"
-            elif (( (8#$mode & 0020) != 0 )); then
-                unknown=$((unknown + 1))
-                unknown_list+=$'\n'"  - $display (그룹 쓰기, 권한 $mode)"
-            elif listing="$(command_exec LC_ALL=C ls -Ld -- "$home" 2>/dev/null)"; then
+            elif listing="$(command_exec LC_ALL=C ls -ldL -- "$home" 2>/dev/null)"; then
                 read -r permissions _ <<< "$listing"
                 if [[ "$permissions" == *+ ]]; then
                     unknown=$((unknown + 1))
                     unknown_list+=$'\n'"  - $display (확장 ACL 확인 필요)"
+                elif (( (8#$mode & 0020) != 0 )); then
+                    # 가이드 조치(chmod o-w)는 기타 사용자 쓰기만 없애므로 그룹 쓰기는 참고로 표시한다.
+                    group_only=$((group_only + 1))
+                    group_list+=$'\n'"  - $display (권한 $mode)"
                 fi
             else
                 unknown=$((unknown + 1))
@@ -95,6 +96,7 @@ diagnose() {
         done < <(ciip_account_list passwd /etc/passwd homes)
         command_result="- 조회한 로그인 계정 홈: ${checked}건"$'\n'"- 소유권·권한 기준 미충족: ${violations}건$issues"
         command_result+=$'\n'"- 확인 불가: ${unknown}건$unknown_list"
+        command_result+=$'\n'"- 그룹 쓰기 허용(판정 제외): ${group_only}건$group_list"
         if (( violations > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -104,7 +106,7 @@ diagnose() {
             status="양호"
             inspection_summary="확인한 로컬 로그인 계정의 홈 디렉터리 소유권과 기타 사용자 쓰기 권한이 기준을 충족합니다."
         elif (( unknown > 0 )); then
-            inspection_summary="누락된 홈 디렉터리, 그룹 쓰기 권한 및 확장 ACL에서 다른 사용자의 쓰기 가능 여부를 확인하세요."
+            inspection_summary="누락된 홈 디렉터리 및 확장 ACL에서 다른 사용자의 쓰기 가능 여부를 확인하세요."
         fi
     fi
 

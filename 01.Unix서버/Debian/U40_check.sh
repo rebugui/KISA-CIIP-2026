@@ -74,7 +74,7 @@ source "$SCRIPT_DIR/lib/linux_service_state.sh" || exit 1
 
 diagnose() {
     local status="" inspection_summary="" command_result=""
-    local file counts rows=0 unrestricted=0 unsafe_options=0 bad_permissions=0 unknown=0
+    local file counts rows=0 unrestricted=0 open_shares=0 unsafe_options=0 bad_permissions=0 unknown=0
     local directory_evidence=""
     local display permissions="" shares="" broad="" options="" failures="" detail tag line column option
     if [[ ( -e /etc/exports.d || -L /etc/exports.d ) &&
@@ -97,18 +97,56 @@ diagnose() {
             MANUAL) unknown=$((unknown + 1)); failures+=$'\n'"  - $display"; continue ;;
         esac
         if counts="$(command_exec awk '
-            { continued=carry; carry=($0 ~ /\\[[:space:]]*$/) }
-            { sub(/#.*/, "") }
+            # 기본 옵션을 다시 적으면 앞의 값에 더해진다. 바로 이어 적은 sec=은 앞의 값만 쓰이므로 앞의 값을 남긴다.
+            function add(text) {
+                text="," substr(text, 2)
+                if (defaults ~ /,sec=/) gsub(/,sec=[^,]*/, "", text)
+                defaults=defaults text
+            }
+            # 기본 옵션과 클라이언트 옵션을 합쳐 sec=이 있는데 sys·none이 없으면 Kerberos 인증이 필요한 공유다.
+            function kerberos(text, own,    n, k, item) {
+                n=split(text "," own, item, /[,()]/)
+                own=0
+                for (k=1; k<=n; k++) if (item[k] ~ /^-?sec=/) {
+                    if (item[k] ~ /[=:](sys|none|null|unix)(:|$)/) return 0
+                    own=1
+                }
+                return own
+            }
+            # exportfs는 모르는 옵션이나 괄호 오류가 있는 행부터 그 파일의 나머지를 공유하지 않는다.
+            # 버전에 따라 다른 옵션(rdirplus, reexport, xprtsec 등)도 공유된다고 단정하지 않는다.
+            function invalid(field,    n, k, item) {
+                if (field ~ /^-/) field=substr(field, 2)
+                else if (field !~ /[()]/) return 0
+                else if (field !~ /^[^()]*[(][^()]*[)]$/) return 1
+                else { sub(/^[^(]*[(]/, "", field); sub(/[)]$/, "", field) }
+                sub(/,$/, "", field)
+                n=split(field, item, /,/)
+                for (k=1; k<=n; k++)
+                    if (item[k] !~ /^(r[ow]|(in)?secure(_locks)?|a?sync|(no)?hide|(no)?crossmnt|(no_)?(wdelay|root_squash|all_squash|subtree_check|auth_nlm|acl|pnfs)|security_label|mp|mountpoint|(mp|mountpoint|fsid|refer|replicas)=.+|anon[ug]id=-?[0-9]+|squash_[ug]ids=[0-9-]+|sec=(sys|unix|none|null|krb5[ip]?)(:(sys|unix|none|null|krb5[ip]?))*)$/) return 1
+                return 0
+            }
+            { sub(/(^|[[:space:]])#.*/, ""); continued=carry; carry=($0 ~ /\\[[:space:]]*$/) }
             NF == 0 { next }
             { rows++ }
-            /["\\]/ { unknown++; print "unknown", NR; next }
-            !continued && NF == 1 && $1 ~ /^\// { broad++; print "missing", NR; next }
+            !continued { defaults="" }
+            /["\\]/ {
+                # 이어지는 행에는 앞 행의 기본 옵션과 오류가 그대로 적용된다.
+                for (i=(continued ? 1 : 2); i<=NF; i++) { if (invalid($i)) stopped=1; if ($i ~ /^-/) add($i) }
+                unknown++; print "unknown", NR; next
+            }
             {
-                for (i=2; i<=NF; i++) {
+                clients=0; found=0; malformed=0
+                for (i=(continued ? 1 : 2); i<=NF; i++) {
+                    if (invalid($i)) malformed=1
+                    if ($i ~ /^-/) { add($i); continue }
+                    clients++
                     client=$i
                     sub(/[(].*$/, "", client)
-                    if (client == "*" || client == "0.0.0.0/0" || client == "::/0" || client == "") {
-                        broad++; print "broad", NR, i
+                    if (client == "*" || client ~ /^0[.]0[.]0[.]0\/(0|0[.]0[.]0[.]0)$/ || client == "::/0" || client == "") {
+                        broad++
+                        if (kerberos(defaults, $i)) print "kerberos", NR, i
+                        else { found++; print (client == "" ? "nohost" : "broad"), NR, i }
                     }
                     if ($i ~ /[(,](no_root_squash|insecure)([,)]|$)/) {
                         unsafe++
@@ -117,22 +155,33 @@ diagnose() {
                         print "option", NR, i, opt
                     }
                 }
+                if (!continued && !clients && $1 ~ /^\//) {
+                    broad++
+                    if (kerberos(defaults, "")) print "kerberos", NR, 1
+                    else { found++; print "missing", NR }
+                }
+                if (malformed) { stopped=1; unknown++; print "malformed", NR }
+                if (!stopped) open+=found
             }
-            END { printf "%d:%d:%d:%d", rows, broad, unsafe, unknown }
+            END { printf "%d:%d:%d:%d:%d", rows, broad, unsafe, unknown, open }
         ' "$file" 2>/dev/null)" &&
-           [[ "${counts##*$'\n'}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+           [[ "${counts##*$'\n'}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
             rows=$((rows + BASH_REMATCH[1]))
             unrestricted=$((unrestricted + BASH_REMATCH[2]))
             unsafe_options=$((unsafe_options + BASH_REMATCH[3]))
             unknown=$((unknown + BASH_REMATCH[4]))
+            open_shares=$((open_shares + BASH_REMATCH[5]))
             (( BASH_REMATCH[1] == 0 )) || shares+=$'\n'"  - $display (${BASH_REMATCH[1]}행)"
             while read -r tag line column option; do
                 detail=$'\n'"  - $display:$line"
                 case "$tag" in
                     missing) broad+="$detail (클라이언트 미지정)" ;;
                     broad) broad+="$detail (필드 $column)" ;;
+                    nohost) broad+="$detail (필드 $column, 옵션 앞에 클라이언트 없음)" ;;
+                    kerberos) broad+="$detail (필드 $column, Kerberos 인증 필요)" ;;
                     option) options+="$detail (필드 $column, $option)" ;;
                     unknown) failures+="$detail" ;;
+                    malformed) failures+="$detail (옵션 확인 필요, 이 행부터 공유되지 않을 수 있음)" ;;
                 esac
             done <<< "$counts"
         else
@@ -177,10 +226,17 @@ diagnose() {
         "no_root_squash·insecure 옵션" "${unsafe_options}건$options" "설정 파일 권한 기준 미충족" "${bad_permissions}건$permissions" \
         "추가 확인 필요" "${unknown}건$failures"
     command_result="${command_result%$'\n'}${directory_evidence}${ganesha_evidence}"
-    if (( bad_permissions > 0 )); then
+    # NFS-Ganesha는 /etc/exports를 읽지 않으므로 이 파일의 공유를 실제 공유로 보지 않는다.
+    if (( open_shares > 0 )) && [[ "$ganesha_running" == false ]] &&
+        ! LC_ALL=C grep -qs '^ganesha[.]nfsd' /proc/[0-9]*/comm; then
         diagnosis_result="VULNERABLE"
         status="취약"
-        inspection_summary="기본 NFS 설정 파일 중 0644 권한 기준을 벗어난 파일이 있습니다."
+        inspection_summary="모든 서버에 열린 NFS 공유가 있습니다. 접근할 클라이언트를 지정하세요."
+    fi
+    if (( bad_permissions > 0 )); then
+        inspection_summary="기본 NFS 설정 파일 중 0644 권한 기준을 벗어난 파일이 있습니다.$([[ "$diagnosis_result" != VULNERABLE ]] || printf ' 모든 서버에 열린 공유도 있습니다.')"
+        diagnosis_result="VULNERABLE"
+        status="취약"
     fi
 
     local service_state="" service_evidence=""

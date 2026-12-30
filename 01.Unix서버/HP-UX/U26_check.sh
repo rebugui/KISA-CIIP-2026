@@ -72,15 +72,16 @@ audit_unix_device_inventory() {
         local broken="${BASH_REMATCH[4]}" unknown="${BASH_REMATCH[5]}"
         local scan="완료"
         [[ "$complete" == true ]] || scan="미완료"
-        printf -v command_result -- '- 점검 대상: %s\n- 장치 노드: %s개\n- 일반 파일: %s개\n- 일반 파일 링크: %s개\n- 끊어진 링크: %s개\n- 확인 필요: %s개\n- 검색 상태: %s' "$directory" "$devices" "$files" "$filelinks" "$broken" "$unknown" "$scan"
+        printf -v command_result -- '- 점검 대상: %s\n- 장치 노드: %s개\n- 일반 파일: %s개\n- 일반 파일 링크(판정 제외): %s개\n- 끊어진 링크(판정 제외): %s개\n- 확인 필요: %s개\n- 검색 상태: %s' "$directory" "$devices" "$files" "$filelinks" "$broken" "$unknown" "$scan"
         command_result+="$details"
         if [[ "$complete" == true ]] && (( unknown == 0 )); then
-            if (( devices > 0 && files == 0 && filelinks == 0 && broken == 0 )); then
+            # 가이드 점검 명령(find /dev -type f)대로 일반 파일만 판정하고 링크는 참고로 표시한다.
+            if (( devices > 0 && files == 0 )); then
                 diagnosis_result="GOOD"
                 status="양호"
-                inspection_summary="/dev에서 일반 파일, 일반 파일 링크 또는 끊어진 링크를 발견하지 못했습니다."
-            elif (( files > 0 || filelinks > 0 || broken > 0 )); then
-                inspection_summary="/dev의 일반 파일, 일반 파일 링크 및 끊어진 링크를 장치 설정과 운영 승인 내역에 대조하세요."
+                inspection_summary="/dev에서 일반 파일을 발견하지 못했습니다."
+            elif (( files > 0 )); then
+                inspection_summary="/dev의 일반 파일을 장치 설정과 운영 승인 내역에 대조하세요."
             fi
         fi
     fi

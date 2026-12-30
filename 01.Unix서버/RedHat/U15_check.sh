@@ -58,7 +58,7 @@ collect_linux_local_scan_roots() {
 }
 
 audit_linux_orphan_ownership() {
-    local path device row display mode complete details="" total=0 errors=0
+    local path device row name display mode complete details="" total=0 group_only=0 errors=0
     local -a roots=()
     diagnosis_result="MANUAL"
     status="수동진단"
@@ -75,13 +75,20 @@ audit_linux_orphan_ownership() {
         complete=false
         while IFS= read -r -d '' row; do
             if [[ "$row" == done ]]; then complete=true; continue; fi
-            [[ "$row" =~ ^([0-9]+):([0-9]+):([0-7]{1,4}):(.*)$ ]] || { errors=$((errors + 1)); continue; }
+            # 판단기준은 소유자만 다루므로 그룹만 없는 항목은 개수만 알린다.
+            if [[ "$row" == group:* ]]; then
+                [[ "${row#group:}" != "$device" ]] || group_only=$((group_only + 1))
+                continue
+            fi
+            # 파일 이름이 로캘에 맞지 않을 수 있으므로 앞의 숫자 부분만 정규식으로 확인한다.
+            name="${row#*:*:*:}"
+            [[ "${row%"$name"}" =~ ^([0-9]+):([0-9]+):([0-7]{1,4}):$ ]] || { errors=$((errors + 1)); continue; }
             [[ "${BASH_REMATCH[1]}" == "$device" ]] || continue
             total=$((total + 1))
             printf -v mode '%04o' "$((8#${BASH_REMATCH[3]}))"
-            ciip_display_name display "${BASH_REMATCH[4]}"
+            ciip_display_name display "$name"
             details+=$'\n'"  - $display ($mode, UID ${BASH_REMATCH[2]}, 계정 없음)"
-        done < <(command_exec find "$path" -xdev -nouser -printf '%D:%U:%m:%p\0' 2>/dev/null && printf 'done\0')
+        done < <(command_exec find "$path" -xdev \( -nouser -printf '%D:%U:%m:%p\0' -o -nogroup -printf 'group:%D\0' \) 2>/dev/null && printf 'done\0')
         [[ "$complete" == true ]] || errors=$((errors + 1))
     done
     command_result="- 검색 시작 경로: ${#roots[@]}개"$'\n'"- 검색 오류: ${errors}건"
@@ -89,7 +96,7 @@ audit_linux_orphan_ownership() {
     if (( errors )); then
         command_result+=" (오류가 발생한 범위는 확인 불가)"
     fi
-    command_result+="$details"
+    command_result+="$details"$'\n'"- 그룹만 없는 항목(판정 제외): ${group_only}건"
     if (( total > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

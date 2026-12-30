@@ -103,22 +103,23 @@ diagnose() {
                         gsub(/["\047]/, "", line)
                         if (line !~ /^[(]/) sub(/[[:space:]].*/, "", line)
                         n=split(line, element, ":")
-                        for (i=1; i<n; i++) if (element[i] == "" || element[i] == "." || element[i] == "./") { print "bad"; exit }
+                        for (i=1; i<n; i++) if (element[i] == "" || element[i] == "." || element[i] == "./") { print NR; exit }
                     }
                 }
             ' "$startup_file" 2>/dev/null); then
                 unread+="$startup_file "
             elif [[ -n "$found" ]]; then
-                bad_files+="$startup_file "
+                bad_files+="$startup_file(${found}행) "
                 local assignments
                 assignments=$(command_exec grep -E 'PATH|set[[:space:]]+path' "$startup_file" 2>/dev/null || true)
                 [[ -z "$assignments" ]] || command_result+=$'\n'"- $startup_file: ${assignments//$'\n'/$'\n'- 설정: }"
             fi
         done
         if [[ -n "$bad_files" ]]; then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="root 환경설정 파일의 PATH 앞이나 중간에 현재 디렉터리 요소가 있습니다: ${bad_files% }"
+            # 세션에 반영되지 않은 설정 파일의 PATH는 적용 여부를 확인하게 한다.
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="root 환경설정 파일의 PATH 앞이나 중간에 현재 디렉터리 요소가 있습니다: ${bad_files% }. root 로그인 PATH에 적용되는지 확인하세요."
             command_result+=$'\n'"- 현재 디렉터리를 우선하는 환경설정 파일: ${bad_files% }"
         elif [[ -n "$unread" && "$diagnosis_result" == GOOD ]]; then
             diagnosis_result="MANUAL"

@@ -25,6 +25,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 audit_unix_nfs_access() {
     local platform="$1" config="$2" table="${3-}"
     local file result reported="" configured=0 violations=0 unknown=0 live="조회 불가"
+    local kind line open_shares=0 open_list=""
     local policy_files=("$config")
     if [[ "$platform" == Solaris ]]; then
         policy_files+=("$table")
@@ -75,6 +76,17 @@ audit_unix_nfs_access() {
             ;;
     esac
 
+    # 접근 제한이 없는 것이 확실한 공유만 센다.
+    for file in "$config"; do
+        kind=aix
+        [[ -f "$file" ]] && result=$(unix_open_nfs_shares "$kind" "$platform" "$file") || continue
+        while read -r line; do
+            [[ -n "$line" ]] || continue
+            open_shares=$((open_shares + 1))
+            open_list+=$'\n'"  - $file:${line}행"
+        done <<< "$result"
+    done
+
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="설정 및 실행 공유를 승인된 디렉터리·클라이언트·권한과 대조하세요."
@@ -82,10 +94,17 @@ audit_unix_nfs_access() {
     if [[ -n "$reported" ]]; then
         command_result+=$'\n'"${reported%$'\n'}"
     fi
-    if (( violations > 0 )); then
+    command_result+=$'\n'"- 모든 서버에 열린 공유: ${open_shares}건$open_list"
+    if (( open_shares > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
+        inspection_summary="모든 서버에 열린 NFS 공유가 있습니다. 접근할 클라이언트를 지정하세요."
+    fi
+    if (( violations > 0 )); then
         inspection_summary="NFS 설정 파일이 소유자 또는 0644 권한 기준을 충족하지 않습니다."
+        (( open_shares == 0 )) || inspection_summary+=" 모든 서버에 열린 공유도 있습니다."
+        diagnosis_result="VULNERABLE"
+        status="취약"
     fi
 }
 

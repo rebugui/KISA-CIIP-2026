@@ -94,8 +94,8 @@ diagnose() {
         esac
         evidence+="${command_result:-- $file: 확인 불가 (일반 파일 또는 메타데이터 미확인)}"$'\n'
     done
-    # 주기별 실행 폴더는 소유자와 쓰기 권한만 판정하고, 실행 권한은 현황에만 표시한다.
-    local folder name owner note display metadata listing
+    # 주기별 실행 폴더는 소유자와 쓰기 권한을, 안의 스크립트는 가이드의 cron 관련 파일 기준(640 이하)을 적용한다.
+    local folder name owner note display metadata listing scripts=0
     for folder in /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly; do
         if [[ -x /etc && ! -e "$folder" && ! -L "$folder" ]]; then
             evidence+="- ${folder}: 없음"$'\n'
@@ -117,15 +117,22 @@ diagnose() {
                 continue
             fi
             owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}" note=""
+            [[ ! -f "$file" ]] || checked=$((checked + 1))
             if [[ "$owner" != 0 ]] || (( 8#$mode & 0022 )); then
                 violations=$((violations + 1))
                 note=" (root 소유가 아니거나 그룹·기타 사용자가 쓸 수 있음)"
+            elif [[ -f "$file" ]] && (( 8#$mode & ~0640 )); then
+                violations=$((violations + 1))
+                note=" (640 초과)"
             elif ! listing="$(command_exec LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
                  [[ "${listing:10:1}" != " " && "${listing:10:1}" != "." ]]; then
                 unknown=$((unknown + 1))
                 note=", 확장 ACL 또는 권한 표시 확인 필요"
-            elif [[ -f "$file" ]] && (( 8#$mode & ~0640 )); then
-                note=" (실행 파일, 640 초과 기준 결정 필요)"
+            fi
+            if [[ -f "$file" ]] && (( 8#$mode & 0100 )); then
+                scripts=$((scripts + 1))
+                if [[ "$note" == *")" ]]; then note="${note%)}, "; else note+=" ("; fi
+                note+="640으로 바꾸면 실행되지 않음)"
             fi
             evidence+="- ${display}: 소유자 UID ${owner} (${name}), 권한 ${mode}${note}"$'\n'
         done
@@ -162,6 +169,9 @@ diagnose() {
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="cron 또는 at 관련 파일이 소유자 또는 권한 기준을 충족하지 않습니다."
+        if (( scripts > 0 )); then
+            inspection_summary+=" 주기별 폴더의 스크립트 ${scripts}건은 권한을 640으로 바꾸면 실행되지 않으므로, 필요한 예약 작업인지 확인하고 다른 실행 방법을 마련한 뒤 조치하세요."
+        fi
     elif (( checked > 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"

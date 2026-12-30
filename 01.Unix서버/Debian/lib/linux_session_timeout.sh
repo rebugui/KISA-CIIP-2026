@@ -1,5 +1,5 @@
 #!/bin/bash
-# 두 배포판의 U-12와 U-30에서 쓰는 함수. 경로는 줄 단위 결과에 섞지 않고 인자 번호로 돌려준다.
+# 두 배포판의 U-12, U-14, U-30에서 쓰는 함수. 경로는 줄 단위 결과에 섞지 않고 인자 번호로 돌려준다.
 # 한 줄에서 읽어 들이는 파일 이름을 구한다. 없으면 빈 값, 둘 이상이면 "?"이다.
 linux_source_name_awk='
     function source_name(text,    n) {
@@ -237,6 +237,43 @@ linux_tmout_standalone() {
     ' bash "$1" "$(($2 - 1))") && [[ -z "$diagnostics" ]]
 }
 
+# U-30: 로그인할 때 그룹이나 기타 사용자의 쓰기를 허용할 수 있는 pam_umask 행을 "파일:행"으로 출력한다.
+# umask= 값이 약하거나, 개인 그룹(계정과 이름이 같은 기본 그룹) 사용자의 그룹 쓰기를 허용하는 행이 해당한다.
+# 인자는 플랫폼, login.defs, os-release, PAM 파일들이다. 배포판별 규칙은 실제 로그인으로 확인했다.
+#   RedHat: usergroups 옵션이 있을 때만 허용한다.
+#   Debian: nousergroups 옵션이 없으면 허용한다(Debian 13). Debian 12는 usergroups가 있을 때만 허용하지만 구분하지 않는다.
+#   Ubuntu: login.defs에 UMASK가 있으면 USERGROUPS_ENAB을 옵션보다 먼저 따른다.
+linux_umask_usergroups() {
+    local platform="$1" defs="$2" release="$3" file enabled="" distro=""
+    shift 3
+    if [[ "$platform" == Debian ]]; then
+        distro=$(command_exec awk -F= '$1 == "ID" { gsub(/["\047]/, "", $2); print $2; exit }' "$release" 2>/dev/null) || distro=""
+        [[ "$distro" != ubuntu ]] || enabled=$(command_exec awk '
+            $1 == "UMASK" { mask=1 }
+            $1 == "USERGROUPS_ENAB" { value=tolower($2); if (value == "yes" || state == "") state=value }
+            END { if (mask) print state }
+        ' "$defs" 2>/dev/null) || enabled=""
+    fi
+    for file in "$@"; do
+        [[ -e "$file" ]] || continue
+        if [[ ! -r "$file" ]]; then printf '%s (읽기 불가)\n' "$file"; continue; fi
+        command_exec awk -v platform="$platform" -v enabled="$enabled" '
+            { sub(/#.*/, "") }
+            $1 !~ /^-?session$/ || !match($0, /(^|[\/[:space:]])pam_umask[.]so([[:space:]]|$)/) { next }
+            {
+                options=" " substr($0, RSTART+RLENGTH) " "; gsub(/[[:space:]]/, " ", options)
+                on=(options ~ / usergroups /); off=(options ~ / nousergroups /)
+                if (platform != "Debian") open=on
+                else if (options !~ / umask=/ && enabled == "yes") open=1
+                else if (options !~ / umask=/ && enabled == "no") open=0
+                else open=(on || !off)
+                if (match(options, / umask=[^ ]*/) && substr(options, RSTART+7, RLENGTH-7) !~ /^[0-7]?[0-7]?[2367][2367]$/) open=1
+                if (open) print FILENAME ":" FNR
+            }
+        ' "$file" 2>/dev/null || printf '%s (읽기 불가)\n' "$file"
+    done
+}
+
 # U-30: /etc/profile의 $2행 umask가 조건 없이 실행되고 로그인 셸에서 다시 바뀌지 않으면 0을 돌려준다.
 # 인자: profile, 행 번호, profile.d, 홈의 시작 파일들. 파일을 실행하지 않고 읽기만 하며 확실하지 않으면 1이다.
 linux_profile_umask_final() {
@@ -404,4 +441,105 @@ linux_tmout_verdict() {
     diagnosis_result="GOOD"
     status="양호"
     inspection_summary="전역 TMOUT이 ${tmout_final}초이며 확인한 로컬 계정의 세션 종료 설정이 기준에 맞습니다."
+}
+
+# root가 로그인할 때 읽는 설정 파일에서 PATH의 앞이나 중간에 현재 디렉터리를 넣는 줄을 찾는다.
+# 찾은 줄은 path_dot_rows에, 읽지 못한 파일은 path_dot_unread에 적는다. 파일이 읽어 들이는 다른 파일과 여러 줄에 걸친 값은 따라가지 않는다.
+linux_path_dot_files() {
+    local row home shell file found display
+    path_dot_rows="" path_dot_unread=""
+    row=$(command_exec awk -F: '$1 == "root" { print $6 ":" $7; exit }' /etc/passwd 2>/dev/null) || row=""
+    home=${row%%:*} shell=${row#*:}
+    home=${home:-/root}
+    home=${home%/}
+    local -a readable=() files=(/etc/environment /etc/profile /etc/profile.d/*.sh /etc/profile.d/sh.local /etc/bash.bashrc /etc/bashrc
+        "$home/.bash_profile" "$home/.bash_login" "$home/.profile" "$home/.bashrc" "$home/.kshrc")
+    [[ "$shell" != *csh ]] || files+=(/etc/csh.cshrc /etc/csh.login /etc/profile.d/*.csh /etc/profile.d/csh.local
+        "$home/.tcshrc" "$home/.cshrc" "$home/.login")
+    for file in "${files[@]}"; do
+        [[ -f "$file" ]] || continue
+        if [[ -r "$file" ]]; then readable+=("$file"); continue; fi
+        ciip_display_name display "$file"
+        path_dot_unread+="${path_dot_unread:+, }$display"
+    done
+    (( ${#readable[@]} )) || return 0
+    if ! found=$(command_exec awk '
+            BEGIN { for (i=1; i<ARGC; i++) position[ARGV[i]]=i-1 }
+            function current(name) { return name == "" || name ~ /^[.](\/+[.]?)*$/ }
+            # 맨 뒤의 현재 디렉터리는 다른 곳에서 PATH 뒤에 경로를 더 붙일 때만 중간이 된다.
+            function record(last) {
+                if (hits && hit_file[hits] == file && hit_line[hits] == FNR && !hit_last[hits]) return
+                hits++; hit_file[hits]=file; hit_line[hits]=FNR; hit_text[hits]=source; hit_last[hits]=last
+            }
+            function check(n, name,    i, middle, last) {
+                for (i=1; i<=n; i++) {
+                    if (current(element[i])) { if (i == 1 || i < n) middle=1; else last=1 }
+                    if (i < n && element[i] == name && element[i+1] !~ /[$]1/) { appends++; append_file[appends]=file; append_line[appends]=FNR }
+                }
+                if (middle) record(0); else if (last) record(1)
+            }
+            # 따옴표를 벗기고 따옴표 밖의 공백이나 구분자에서 끝낸다.
+            function word(text,    i, c, quote, value) {
+                for (i=1; i<=length(text); i++) {
+                    c=substr(text, i, 1)
+                    if (quote != "") { if (c == quote) quote=""; else value=value c }
+                    else if (c == "\"" || c == "\047") quote=c
+                    else if (c ~ /[[:space:];&|()]/) break
+                    else value=value c
+                }
+                return value
+            }
+            {
+                file=position[FILENAME]
+                source=$0; sub(/^[[:space:]]+/, "", source)
+                sub(/(^|[[:space:]])#.*/, "")
+                gsub(/[$][{]PATH[}]/, "$PATH")
+                # 변수와 명령 치환 안의 콜론은 PATH의 구분자가 아니다.
+                while (gsub(/[$][{][^{}]*[}]/, "V")) ;
+                while (gsub(/[$][(][^()]*[)]/, "V")) ;
+                gsub(/`[^`]*`/, "V")
+                text=$0
+                if (match(text, /(^|[;[:space:]])set[[:space:]]+path[[:space:]]*=[[:space:]]*[(]/)) {
+                    text=substr(text, RSTART+RLENGTH); sub(/[)].*/, "", text); gsub(/["\047]/, "", text)
+                    check(split(text, element), "$path")
+                    next
+                }
+                # RedHat의 pathmunge는 경로를 앞에, after를 주면 뒤에 붙인다.
+                while (match(text, /(^|[;&|[:space:]])pathmunge[[:space:]]+/)) {
+                    text=substr(text, RSTART+RLENGTH); value=word(text)
+                    if (value == "") continue
+                    if (text ~ /^[^;&|]*[[:space:]]after([;&|[:space:]]|$)/) { element[1]="$PATH"; element[2]=value }
+                    else { element[1]=value; element[2]="$PATH" }
+                    check(2, "$PATH")
+                }
+                text=$0
+                while (match(text, /(^|[;&|({[:space:]])(PATH[+]?=|setenv[[:space:]]+PATH[[:space:]]+)/)) {
+                    append=substr(text, RSTART, RLENGTH) ~ /[+]=$/
+                    text=substr(text, RSTART+RLENGTH)
+                    value=word(text)
+                    if (value == "") continue
+                    if (append) value="$PATH" value
+                    check(split(value, element, ":"), "$PATH")
+                }
+            }
+            END {
+                for (i=1; i<=hits; i++) {
+                    shown=!hit_last[i]
+                    for (k=1; k<=appends && !shown; k++) {
+                        # 같은 파일은 줄 순서, /etc/environment와 /etc/profile은 먼저 실행되는 순서를 따른다.
+                        if (append_file[k] == hit_file[i]) shown=(append_line[k] > hit_line[i])
+                        else shown=(append_file[k] > hit_file[i] || ARGV[append_file[k]+1] !~ /\/(environment|profile)$/)
+                    }
+                    if (shown) print hit_file[i] ":" hit_line[i] "행 " hit_text[i] (hit_last[i] ? " (뒤에 다른 경로가 붙음)" : "")
+                }
+            }
+        ' "${readable[@]}" 2>/dev/null); then
+        path_dot_unread+="${path_dot_unread:+, }PATH 설정 검색 실패"
+        return 0
+    fi
+    while IFS= read -r row; do
+        [[ -n "$row" ]] || continue
+        ciip_display_name display "${readable[${row%%:*}]} ${row#*:}"
+        path_dot_rows+=$'\n'"  - $display"
+    done <<< "$found"
 }

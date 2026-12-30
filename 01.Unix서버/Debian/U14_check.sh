@@ -25,6 +25,7 @@ fi
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/linux_session_timeout.sh"
 command_log_start
 
 ITEM_ID="U-14"
@@ -49,7 +50,7 @@ diagnose() {
     diagnosis_result="unknown"
     local status="미진단"
     local inspection_summary=""
-    local command_result="" session="점검을 시작한 root 세션 (환경 설정 파일은 확인하지 않음)"
+    local command_result="" session="점검을 시작한 root 세션"
     local newline=$'\n'
 
     # 진단 로직 구현
@@ -123,7 +124,7 @@ diagnose() {
         status="수동진단"
         inspection_summary="root의 PATH를 확인할 수 없습니다. 관리자 로그인 환경에서 실행하세요."
         command_result="- 세션 PATH: 확인 불가 (root 세션이 아니거나 PATH가 비어 있음)"
-        session="root 세션 PATH 확인 불가 (환경 설정 파일은 확인하지 않음)"
+        session="root 세션 PATH 확인 불가"
     elif [ "$path_has_dot" = true ]; then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -152,8 +153,27 @@ diagnose() {
             command_result+="${newline}- 현재 디렉터리 위치: $positions"
         fi
         if [[ -n "${CIIP_U14_SESSION_PATH+x}" ]]; then
-            session="CIIP_U14_SESSION_PATH로 전달된 값 (환경 설정 파일은 확인하지 않음)"
+            session="CIIP_U14_SESSION_PATH로 전달된 값"
         fi
+    fi
+    if (( EUID == 0 )); then
+        # 세션에 반영되지 않은 설정 파일의 PATH는 적용 여부를 확인하게 한다.
+        local path_dot_rows path_dot_unread
+        linux_path_dot_files
+        command_result+="${newline}- 설정 파일의 앞·중간 현재 디렉터리 요소: ${path_dot_rows:-없음}"
+        [[ -z "$path_dot_unread" ]] || command_result+="${newline}- 읽지 못한 설정 파일: $path_dot_unread"
+        session+=", root 로그인 설정 파일"
+        if [[ -n "$path_dot_rows" && "$path_has_dot" == false ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="root 로그인 설정 파일의 PATH 앞이나 중간에 현재 디렉터리 요소가 있습니다. root 로그인 PATH에 적용되는지 확인하세요."
+        elif [[ -n "$path_dot_unread" && "$diagnosis_result" == GOOD ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="root 로그인 설정 파일을 읽지 못했습니다. 파일의 PATH 설정을 확인하세요."
+        fi
+    else
+        session+=" (설정 파일은 확인하지 않음)"
     fi
     command_result+="${newline}- /root 권한(참고, 판정 제외): ${root_home_perms}"
     if [[ -n "$path_dirs_issues" ]]; then

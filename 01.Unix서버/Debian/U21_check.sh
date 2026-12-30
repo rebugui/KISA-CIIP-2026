@@ -97,12 +97,17 @@ diagnose() {
         esac
         evidence+="${command_result:-$file 조회 불가}"$'\n'
     done
+    # 판단기준은 /etc/(r)syslog.conf만 다루므로 포함 파일은 참고로만 표시한다.
+    for file in ${ciip_rsyslog_includes[@]+"${ciip_rsyslog_includes[@]}"}; do
+        audit_linux_root_file "$file" 0640 true
+        evidence+="${command_result:-$file 조회 불가} (포함 파일, 판정 제외)"$'\n'
+    done
     [[ "$ciip_rsyslog_unknown" != true ]] || unknown=$((unknown+1))
     evidence+="$ciip_rsyslog_evidence"
 
     diagnosis_result="MANUAL"
     status="수동진단"
-    inspection_summary="설정 파일 또는 실제 사용·포함 범위가 미확인입니다. 수집 근거의 누락·오류·접근 범위를 확인하세요."
+    inspection_summary="설정 파일 또는 실제 사용 범위가 미확인입니다. 수집 근거의 누락·오류·접근 범위를 확인하세요."
 
     command_result="${evidence%$'\n'}"
     if [[ -z "$evidence" ]]; then
@@ -135,7 +140,7 @@ diagnose() {
     elif (( checked > 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="기본 파일 및 식별된 현재 rsyslog literal 포함 범위의 파일이 소유자·권한 기준을 충족합니다. 로드 시점과 별도 서비스 범위는 별도 확인 대상입니다."
+        inspection_summary="설정 파일이 소유자·권한 기준을 충족합니다. 포함 파일은 참고로 표시하며 판정하지 않습니다."
     fi
 
     save_dual_result \

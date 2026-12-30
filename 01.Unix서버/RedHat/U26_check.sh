@@ -91,8 +91,8 @@ diagnose() {
             \( -type l -xtype f \) -printf 'filelink\0%p\0' -o \
             \( -type f -o -xtype l \) -printf '%y\0%p\0' </dev/null 2>/dev/null && printf '\0')
         command_result="- /dev 장치 노드: ${devices}개"$'\n'"- 일반 파일: ${files}개$regular_list"
-        command_result+=$'\n'"- 일반 파일 링크: ${filelinks}개$link_list"
-        command_result+=$'\n'"- 끊어졌거나 순환하는 링크: ${broken}개$broken_list"
+        command_result+=$'\n'"- 일반 파일 링크(판정 제외): ${filelinks}개$link_list"
+        command_result+=$'\n'"- 끊어졌거나 순환하는 링크(판정 제외): ${broken}개$broken_list"
         command_result+=$'\n'"- 형식 오류: ${invalid}건"
         if [[ "$complete" == true ]]; then
             command_result+=$'\n- 검색: 완료'
@@ -100,12 +100,13 @@ diagnose() {
             command_result+=$'\n- 검색: 미완료 (확인된 항목만 집계)'
         fi
         if [[ "$complete" == true ]] && (( invalid == 0 )); then
-            if (( devices > 0 && files == 0 && filelinks == 0 && broken == 0 )); then
+            # 가이드 점검 명령(find /dev -type f)대로 일반 파일만 판정하고 링크는 참고로 표시한다.
+            if (( devices > 0 && files == 0 )); then
                 diagnosis_result="GOOD"
                 status="양호"
-                inspection_summary="/dev 파일 시스템에서 일반 파일, 일반 파일 링크 또는 끊어진 링크를 발견하지 못했습니다."
-            elif (( files > 0 || filelinks > 0 || broken > 0 )); then
-                inspection_summary="/dev의 일반 파일, 일반 파일 링크 및 끊어진 링크를 장치 설정과 운영 승인 내역에 대조하세요."
+                inspection_summary="/dev 파일 시스템에서 일반 파일을 발견하지 못했습니다."
+            elif (( files > 0 )); then
+                inspection_summary="/dev의 일반 파일을 장치 설정과 운영 승인 내역에 대조하세요."
             fi
         fi
     fi

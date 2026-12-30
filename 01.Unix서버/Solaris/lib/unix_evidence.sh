@@ -1166,6 +1166,81 @@ apply_unix_service_state() {
     fi
 }
 
+# U-40: 모든 서버가 접근할 수 있는 것이 확실한 NFS 공유의 행 번호를 출력한다.
+# 여러 줄로 나뉜 행, Kerberos·DH 인증만 허용하는 공유와 뜻이 분명하지 않은 행은 출력하지 않는다.
+# 형식: aix·hpux(/etc/exports), dfstab(share 명령), sharetab(현재 공유 목록)
+unix_open_nfs_shares() {
+    command_exec LC_ALL=C awk -v kind="$1" -v platform="$2" '
+        # AUTH_SYS나 AUTH_NONE으로 접근할 수 있는 sec= 목록인지 본다.
+        function plain(list) { return (":" list ":") ~ /:(sys|unix|none|default):/ }
+        function share_open(options,    n, i, item, allowed, bare, listed, other) {
+            n=split(options, item, ",")
+            allowed=1
+            for (i=1; i<=n; i++) {
+                if (item[i] ~ /^sec=/) { allowed=plain(substr(item[i], 5)); continue }
+                if (item[i] ~ /^(none|access)=/) return 0
+                if (item[i] ~ /^(ro|rw)=/) {
+                    if (platform == "Solaris" && item[i] ~ /=[*]$/) { if (allowed) bare=1 } else listed=1
+                } else if (item[i] == "ro" || item[i] == "rw") { if (allowed) bare=1; else other=1 }
+            }
+            return bare || (!listed && !other && allowed)
+        }
+        function exports_open(    n, i, item, sec, sys) {
+            if ($1 !~ /^\// || NF > 2 || $0 ~ /["\047]/) return 0
+            if (NF == 1) return 1
+            if ($2 !~ /^-./) return 0
+            n=split(substr($2, 2), item, ",")
+            for (i=1; i<=n; i++) {
+                if (item[i] ~ /^(access|refer)=/) return 0
+                # AIX는 access=가 없으면 ro=·rw= 목록에 없는 서버도 접근할 수 있다.
+                if (kind == "hpux" && item[i] ~ /^(ro|rw)=/) return 0
+                if (item[i] ~ /^sec=/) { sec=1; if (plain(substr(item[i], 5))) sys=1 }
+            }
+            return !sec || sys
+        }
+        # share 명령 한 줄을 셸처럼 낱말로 나눈다. 변수나 연결된 명령이 있으면 0을 돌려준다.
+        function words(text,    i, c, quote, token, started) {
+            count=0
+            for (i=1; i<=length(text); i++) {
+                c=substr(text, i, 1)
+                if (c == "\\" || (c ~ /[$`]/ && quote != "\047")) return 0
+                if (quote != "") { if (c == quote) quote=""; else token=token c; continue }
+                if (c == "\"" || c == "\047") { quote=c; started=1; continue }
+                if (c ~ /[;&|<>()]/) return 0
+                if (c == "#" && !started) break
+                if (c ~ /[[:space:]]/) { if (started) word[++count]=token; token=""; started=0; continue }
+                token=token c; started=1
+            }
+            if (started) word[++count]=token
+            return quote == ""
+        }
+        function command_open(    i, option, fs, options, paths, first) {
+            if (!words($0) || word[1] !~ /^(\/usr\/sbin\/)?share$/) return 0
+            for (i=2; i<=count; i++) {
+                if (word[i] == "-p") continue
+                if (word[i] ~ /^-[Fod]/) {
+                    option=substr(word[i], 2, 1)
+                    first=length(word[i]) > 2 ? substr(word[i], 3) : word[++i]
+                    if (option == "F") fs=first
+                    if (option == "o") options=options (options == "" ? "" : ",") first
+                } else if (word[i] ~ /^\// && !paths) paths++
+                else if (word[i] !~ /^-/ && paths == 1) paths++
+                else return 0
+            }
+            return paths && (fs == "" || fs == "nfs") && share_open(options)
+        }
+        { more=($0 ~ /\\[[:space:]]*$/); joined=carry; carry=more }
+        more || joined { next }
+        kind == "sharetab" {
+            count=split($0, field, "\t")
+            if (field[1] ~ /^\// && field[3] == "nfs" && share_open(field[4])) print NR
+            next
+        }
+        kind == "dfstab" { if (command_open()) print NR; next }
+        { sub(/(^|[[:space:]])#.*/, ""); if (NF && exports_open()) print NR }
+    ' "$3" 2>/dev/null
+}
+
 # U-50·U-51: DNS가 중지되면 영역 전송과 동적 업데이트가 동작하지 않으므로 양호다.
 apply_unix_dns_state() {
     command_result+=$'\n'"${service_evidence}"

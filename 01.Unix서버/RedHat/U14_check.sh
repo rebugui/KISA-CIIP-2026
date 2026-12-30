@@ -21,6 +21,7 @@ export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/linux_session_timeout.sh"
 command_log_start
 
 ITEM_ID="U-14"
@@ -60,15 +61,31 @@ diagnose() {
         inspection_summary="sudo로 실행되어 확인한 PATH가 root 로그인 PATH와 다를 수 있습니다. root 로그인 환경의 PATH를 확인하세요. su - 로 root 로그인 셸에서 다시 실행하세요."
     fi
 
+    # 세션에 반영되지 않은 설정 파일의 PATH는 적용 여부를 확인하게 한다.
+    local path_dot_rows path_dot_unread
+    linux_path_dot_files
+    if [[ -n "$path_dot_rows" && "$diagnosis_result" != VULNERABLE ]]; then
+        status="수동진단"
+        diagnosis_result="MANUAL"
+        inspection_summary="root 로그인 설정 파일의 PATH 앞이나 중간에 현재 디렉터리 요소가 있습니다. root 로그인 PATH에 적용되는지 확인하세요."
+    elif [[ -n "$path_dot_unread" && "$diagnosis_result" == GOOD ]]; then
+        status="수동진단"
+        diagnosis_result="MANUAL"
+        inspection_summary="root 로그인 설정 파일을 읽지 못했습니다. 파일의 PATH 설정을 확인하세요."
+    fi
+
     # 3. command_result에 실제 PATH 전체 기록
     command_result="- 세션 PATH: ${current_path:-확인 불가 (빈 값)}"
     if [[ -n "${CIIP_U14_SESSION_PATH+x}" ]]; then
-        command_result+=$'\n- 확인 범위: CIIP_U14_SESSION_PATH로 지정한 값'
+        command_result+=$'\n- 확인 범위: CIIP_U14_SESSION_PATH로 지정한 값, root 로그인 설정 파일'
     elif [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != root ]]; then
-        command_result+=$'\n- 확인 범위: sudo 실행 세션 (root 로그인 환경 미확인)'
+        command_result+=$'\n- 확인 범위: sudo 실행 세션, root 로그인 설정 파일'
     else
-        command_result+=$'\n- 확인 범위: 실행 세션 (환경 설정 파일 미확인)'
+        command_result+=$'\n- 확인 범위: 실행 세션, root 로그인 설정 파일'
     fi
+
+    command_result+=$'\n'"- 설정 파일의 앞·중간 현재 디렉터리 요소: ${path_dot_rows:-없음}"
+    [[ -z "$path_dot_unread" ]] || command_result+=$'\n'"- 읽지 못한 설정 파일: $path_dot_unread"
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

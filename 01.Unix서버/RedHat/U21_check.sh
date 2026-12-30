@@ -74,7 +74,7 @@ GUIDELINE_REMEDIATION="/etc/(r)syslog.conf 파일 소유자 및 권한 변경 �
 diagnose() {
     local status="" inspection_summary="" command_result=""
     command_none "기본 설정 파일과 rsyslogd 프로세스를 조회할 수 없음"
-    local file evidence="" checked=0 failed=0 unknown=0
+    local file line evidence="" checked=0 failed=0 unknown=0
     for file in /etc/syslog.conf /etc/rsyslog.conf; do
         [[ -e "$file" || -L "$file" ]] || continue
         audit_linux_root_file "$file" 0640 true
@@ -97,12 +97,19 @@ diagnose() {
         esac
         evidence+="${command_result:-$file 조회 불가}"$'\n'
     done
+    # 판단기준은 /etc/(r)syslog.conf만 다루므로 포함 파일은 참고로만 표시한다.
+    for file in ${ciip_rsyslog_includes[@]+"${ciip_rsyslog_includes[@]}"}; do
+        audit_linux_root_file "$file" 0640 true
+        while IFS= read -r line; do
+            evidence+="$line (포함 파일, 판정 제외)"$'\n'
+        done <<< "${command_result:-$file 조회 불가}"
+    done
     [[ "$ciip_rsyslog_unknown" != true ]] || unknown=$((unknown+1))
     evidence+="$ciip_rsyslog_evidence"
 
     diagnosis_result="MANUAL"
     status="수동진단"
-    inspection_summary="설정 파일 또는 실제 사용·포함 범위가 미확인입니다. 수집 근거의 누락·오류·접근 범위를 확인하세요."
+    inspection_summary="설정 파일 또는 실제 사용 범위가 미확인입니다. 수집 근거의 누락·오류·접근 범위를 확인하세요."
     command_result="${evidence%$'\n'}"
     if [[ -z "$evidence" ]]; then
         command_result="- 기본 경로에서 확인된 설정 파일: 0개"
@@ -127,7 +134,7 @@ diagnose() {
             command_result+=$'\n- rsyslogd·syslogd·syslog-ng: 설치 여부 확인 불가'
         fi
     fi
-    command_result+=$'\n- 확인 범위: /etc/syslog.conf 및 /etc/rsyslog.conf와 식별된 rsyslogd의 현재 포함 파일 (로드 시점 별도 확인)'
+    command_result+=$'\n- 확인 범위: /etc/syslog.conf 및 /etc/rsyslog.conf와 rsyslogd가 사용하는 설정 파일 (포함 파일은 판정 제외)'
     if (( failed > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -135,7 +142,7 @@ diagnose() {
     elif (( checked > 0 && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
-        inspection_summary="기본 파일 및 식별된 현재 rsyslog literal 포함 범위의 파일이 소유자·권한 기준을 충족합니다. 로드 시점과 별도 서비스 범위는 별도 확인 대상입니다."
+        inspection_summary="설정 파일이 소유자·권한 기준을 충족합니다. 포함 파일은 참고로 표시하며 판정하지 않습니다."
     fi
 
     save_dual_result \
