@@ -141,7 +141,7 @@ function include_children(node, value, optional,    pattern, wild, child, path, 
 function add_row(directive, conditional, count,    i) {
     rows++
     rd[rows]=directive; ro[rows]=current_name; rf[rows]=current_file; rl[rows]=current_line; rc[rows]=conditional
-    rs[rows]=section[depth]; rh[rows]=host[depth]; rn[rows]=count; method_only[rows]=methods[depth]
+    rs[rows]=section[depth]; rh[rows]=host[depth]; rn[rows]=count; method_only[rows]=methods[depth]; rw[rows]=conditions[depth]
     for (i=1; i<=count; i++) ra[rows, i]=word[i]
     row_of[section[depth], ++row_count[section[depth]]]=rows
 }
@@ -154,6 +154,7 @@ function open_section(line,    name, rest, count, state, negative) {
     section[depth]=section[depth-1]; host[depth]=host[depth-1]; active[depth]=1
     # Rules inside Limit and LimitExcept apply to some methods only.
     methods[depth]=(name ~ /^limit(except)?$/ ? 1 : methods[depth-1])
+    conditions[depth]=conditions[depth-1] (name ~ /^(else)?if$/ ? " " rest : "")
     if (state == 0) return
     count=split_words(rest, word)
     if (name == "ifmodule") {
@@ -501,7 +502,7 @@ function scan_access_files(    list, count, i, p, category, path, dir, node, bef
     for (i=1; i<=count; i++) if (list[i] != "") {
         path=list[i]; dir=path; sub(/\/[^\/]*$/, "", dir); if (dir == "") dir="/"
         before=rows; depth=0; section[0]=0; host[0]=0
-        section[1]=new_section("htaccess", dir, path, 0, 0); host[1]=0; active[1]=1; depth=1
+        section[1]=new_section("htaccess", dir, path, 0, 0); host[1]=0; active[1]=1; methods[1]=0; conditions[1]=""; depth=1
         access_section[++access_count]=sections
         node=++nodes; node_path[node]=path; child_count[node]=0; next_child[node]=1
         walk(node); depth=0
@@ -563,14 +564,82 @@ function needs_cgi(i) {
     return rd[i] ~ /^scriptalias(match)?$/
 }
 function handler_ext(text) { sub(/^[.]/, "", text); return tolower(text) }
+# An Apache pattern as an awk expression after "i" (any letter case) or "c". Empty when it uses
+# syntax that awk reads differently.
+function awk_pattern(text,    out, i, c, size, atom, group, any_case, end, negated, class) {
+    any_case=sub(/^[(][?]i[)]/, "", text)
+    if (any_case) { if (text ~ /\\[A-Z]/) return ""; text=tolower(text) }
+    # atom: 0 nothing to repeat or close, 1 may be repeated, 2 may only be closed.
+    size=length(text)
+    for (i=1; i<=size; i++) {
+        c=substr(text, i, 1)
+        if (c == "\\") {
+            c=substr(text, ++i, 1); atom=1
+            if (c == "d") out=out "[0-9]"
+            else if (c == "w") out=out "[A-Za-z0-9_]"
+            else if (c == "" || c ~ /[A-Za-z0-9\\^]/ || c == "[" || c == "]") return ""
+            else out=out "[" c "]"
+        } else if (c == "[") {
+            negated=(substr(text, i+1, 1) == "^"); i+=1+negated
+            end=index(substr(text, i), "]"); if (end < 2) return ""
+            class=substr(text, i, end-1); gsub(/\\[.]/, ".", class); if (index(class, "\\") || index(class, "[")) return ""
+            # Programs disagree on any other hyphen between two characters.
+            c=class; gsub(/[0-9]-[0-9]|[a-z]-[a-z]|[A-Z]-[A-Z]/, "x", c); if (c ~ /.-./) return ""
+            out=out "[" (negated ? "^" : "") class "]"; i+=end-1; atom=1
+        } else if (c == "(") {
+            if (substr(text, i+1, 1) == "?") { if (substr(text, i+2, 1) != ":") return ""; i+=2 }
+            out=out "("; group++; atom=0
+        } else if (c == ")") { if (!atom || !group) return ""; out=out c; group--; atom=1 }
+        else if (c == "|") { if (!atom) return ""; out=out c; atom=0 }
+        else if (c ~ /[*+?]/) {
+            if (atom != 1 || substr(text, i+1, 1) ~ /[*+]/) return ""
+            if (substr(text, i+1, 1) == "?") i++
+            out=out c; atom=2
+        } else if (c ~ /[{}]/ || (c == "$" && substr(text, i+1, 1) !~ /^[|)]?$/)) return ""
+        else { out=out c; atom=(c == "^" || c == "$" ? 2 : 1) }
+    }
+    return atom && !group ? (any_case ? "i" : "c") out : ""
+}
+# 1: the pattern matches the text, 0: it does not, 2: unknown.
+function pattern_state(pattern, text) {
+    if (!(pattern in awk_patterns)) awk_patterns[pattern]=awk_pattern(pattern)
+    if (awk_patterns[pattern] == "") return 2
+    if (awk_patterns[pattern] ~ /^i/) text=tolower(text)
+    return text ~ substr(awk_patterns[pattern], 2) ? 1 : 0
+}
+function files_state(s, name) {
+    return stype[s] == "files" ? (name ~ (glob(sarg[s]) "$")) + 0 : pattern_state(sarg[s], name)
+}
+# 1 when a text has the extension after a dot, also inside a group. /cgi-bin/ and
+# cgi.example.com do not count as .cgi.
+function mentions(text, ext) {
+    gsub(/\\[.]|\[[.]\]/, ".", text); gsub(/\\[A-Za-z]/, " ", text); text=tolower(text); ext=tolower(ext)
+    if (ext !~ /^[a-z0-9_-]+$/) return index(text, "." ext) > 0
+    return text ~ ("[.]([^/]*[].(|:?])?" ext "([^a-z0-9_.-]|[.][^a-z0-9]|[.]?$)")
+}
+# File names that stand for all names with an extension. Rules that name a file or limit the
+# characters of a name do not cover both of the first parts.
+function sample(k) { return k % 2 ? "zq7w" : "Q-9_x" }
+function ending(ext, k) {
+    k=int((k+1)/2)
+    return "." (k == 5 || k == 7 ? toupper(ext) : k == 6 ? toupper(substr(ext, 1, 1)) substr(ext, 2) : ext) \
+        (k == 2 || k == 7 ? ".txt" : k == 3 ? ".zq7" : k == 4 ? ".a.b" : "")
+}
 # A Files section named by extension only, so it covers every directory below its parent.
-function by_extension(s) {
-    if (stype[s] == "files") return sarg[s] ~ /^[*]([.][A-Za-z0-9*?]+)?$/
-    return stype[s] == "filesmatch" && sarg[s] ~ /^([(][?]i[)])?(\^?[.][*+])?(\\[.]|\[[.]\])[A-Za-z0-9()|?:]+[$]?$/
+function by_extension(s,    n, k, m, words) {
+    if (stype[s] == "files") { if (sarg[s] ~ /^[*]([.][A-Za-z0-9*?]+)?$/) return 1 }
+    else if (stype[s] != "filesmatch") return 0
+    else if (sarg[s] ~ /^([(][?]i[)])?(\^?[.][*+])?(\\[.]|\[[.]\])[A-Za-z0-9()|?:]+[$]?$/) return 1
+    n=split(sarg[s], words, /[^A-Za-z0-9]+/)
+    for (k=1; k<=n; k++) if (words[k] != "") for (m=1; m<=7; m+=2)
+        if (files_state(s, sample(m) ending(words[k], m)) == 1 && files_state(s, sample(m+1) ending(words[k], m+1)) == 1) return 1
+    return 0
 }
 # 1 when row j takes CGI back from the files of the handler row i.
 function takes_back(j, i,    k, value, on, plain) {
     if (method_only[j]) return 0
+    if (rd[j] == "redirectmatch") return 1
+    if (rd[j] == "rewriterule") return tolower(ra[j, 3]) ~ /[\[,](f|forbidden|g|gone|r|redirect)(=[^],]*)?[],]/
     if (rd[j] == "sethandler") return !needs_cgi(j) && (tolower(ra[j, 1]) != "none" || rd[i] == "sethandler")
     if (rd[j] ~ /^(require|deny)$/) return tolower(ra[j, 1] " " ra[j, 2]) == (rd[j] == "deny" ? "from all" : "all denied")
     if (rd[j] != "options") return 0
@@ -582,29 +651,98 @@ function takes_back(j, i,    k, value, on, plain) {
     }
     return plain && !on
 }
-# 1 when row j sits in a section that covers the files x.<ext> of the location p.
-function covers_files(j, ext, p,    s, up, text) {
+# 1 when the line j, which blocks CGI, applies to a file name with the extension ext at the
+# location p. 2 when this cannot be read from the line, but the line names the extension.
+function covers_name(j, name, ext, p,    s, up, state) {
     s=rs[j]
+    if (rh[j] != 0 && rh[j] != point_host[p]) return 0
+    if (rd[j] ~ /^(redirectmatch|rewriterule)$/) {
+        # A rule that sends every address elsewhere, such as to HTTPS, does not block CGI.
+        state=(rd[j] == "redirectmatch" && ra[j, 1] ~ /^([0-9]+|gone|permanent|temp|seeother)$/ ? 2 : 1)
+        if (!reaches(j, p) || !mentions(ra[j, state], ext)) return 0
+        if (rd[j] == "redirectmatch") return url_state(ra[j, state], name, "/")
+        # In a folder the address starts below that folder.
+        return rewrites(j, p) ? url_state((tolower(ra[j, 3]) ~ /[\[,](nc|nocase)[],]/ ? "(?i)" : "") ra[j, 1], name,
+                                          s && stype[s] != "host" ? "" : "/") : 0
+    }
     if (stype[s] == "location") return rd[j] != "sethandler" && reaches(j, p) == 1
-    if (!by_extension(s) || (rh[j] != 0 && rh[j] != point_host[p])) return 0
-    up=sparent[s]
-    if (stype[up] ~ /^(directory|htaccess)$/ && !under(point_dir[p], sarg[up])) return 0
-    if (stype[up] == "directoryglob" && point_dir[p] !~ (glob(sarg[up]) "(/.*)?$")) return 0
-    text=sarg[s]; if (sub(/^[(][?]i[)]/, "", text)) text=tolower(text)
-    gsub(/[^A-Za-z0-9]+/, " ", text)
-    return text == " " || index(" " text " ", " " ext " ")
+    if (stype[s] ~ /^files/) {
+        up=sparent[s]
+        if (stype[up] ~ /^(directory|htaccess)$/ && !under(point_dir[p], sarg[up])) return 0
+        if (stype[up] == "directoryglob" && point_dir[p] !~ (glob(sarg[up]) "(/.*)?$")) return 0
+        state=files_state(s, name)
+        return state == 2 && !mentions(sarg[s], ext) ? 0 : state
+    }
+    if (stype[s] == "locationmatch") {
+        state=url_state(sarg[s], name, "/")
+        return state == 2 && !mentions(sarg[s], ext) ? 0 : state
+    }
+    if (stype[s] ~ /(match|glob)$/) return mentions(sarg[s], ext) ? 2 : 0
+    return rc[j] && reaches(j, p) && mentions(rw[j], ext) ? 2 : 0
 }
-# 1 when lines for the same files may take CGI back from every extension of the handler row i.
+# The state for a file name in the document root and in a folder below it.
+function url_state(pattern, name, start,    top) {
+    top=pattern_state(pattern, start name)
+    return top == pattern_state(pattern, start "zq7w/" name) ? top : 0
+}
+# 1 when the RewriteRule j is in use at the location p. A virtual host does not take over the
+# rules of the main server unless RewriteOptions says so. RewriteEngine of the server also
+# covers its folders.
+function rewrites(j, p,    k, on, folder, inherits, own) {
+    folder=(rs[j] && stype[rs[j]] != "host")
+    for (k=1; k<=rows; k++) {
+        if (rd[k] == "rewriteoptions" && tolower(ra[k, 1]) ~ /^inherit/ && (!rh[k] || rh[k] == point_host[p]) &&
+            (!rs[k] || stype[rs[k]] == "host")) inherits=1
+        if (rd[k] != "rewriteengine") continue
+        # The value of the folder or virtual host itself comes first.
+        if (folder ? rs[k] == rs[j] : rh[k] == point_host[p] && (!rs[k] || stype[rs[k]] == "host")) { on=(tolower(ra[k, 1]) == "on"); own=1 }
+        else if (!own && (folder ? reaches(k, p) : !rs[k])) on=(tolower(ra[k, 1]) == "on")
+    }
+    return on && (folder || rh[j] == point_host[p] || inherits)
+}
+function removes_handler(j, ext,    k) {
+    if (rd[j] == "removehandler") for (k=1; k<=rn[j]; k++) if (handler_ext(ra[j, k]) == ext) return 1
+    return 0
+}
+# 1 when the folders of the location p keep the CGI handler of an extension.
+# files_override decides the Files sections.
+function keeps_handler(ext, p,    j, reach) {
+    select_feature("handler", ext, ""); if (value_at(p, 0) != "cgi-script") return 0
+    for (j=1; j<=rows; j++) if (removes_handler(j, ext) && (reach=reaches(j, p)))
+        if (reach == 1 || stype[rs[j]] !~ /^files/) return 0
+    return 1
+}
+# 1 when lines for the same files may take CGI back from every file that the handler row i runs.
 # The order in which sections merge is not followed: a reviewer decides those cases.
-function files_override(i, p,    n, k, j, words, text) {
+# AddHandler also runs t.cgi.txt and t.CGI. middle_runs and case_runs give the end of a name
+# that still runs although t.<ext> is blocked. Only middle_runs changes the result.
+function files_override(i, p,    n, k, m, j, words, name, state, found, tried, open) {
     if (rd[i] == "addhandler") for (k=2; k<=rn[i]; k++) words[++n]=handler_ext(ra[i, k])
-    else if (files_section) { text=sarg[files_section]; sub(/^[(][?]i[)]/, "", text); n=split(text, words, /[^A-Za-z0-9]+/) }
+    else if (files_section) n=split(sarg[files_section], words, /[^A-Za-z0-9]+/)
     else return 0
     for (k=1; k<=n; k++) if (words[k] != "") {
-        for (j=1; j<=rows; j++) if (takes_back(j, i) && covers_files(j, words[k], p)) break
-        if (j > rows) return 0
+        if (rd[i] == "addhandler" && !keeps_handler(words[k], p)) continue
+        found=0
+        # 1 and 2 are t.<ext>, up to 8 have more behind it, up to 14 differ in letter case.
+        for (m=1; m<=14; m++) {
+            if (m > 8 && (open || toupper(words[k]) == words[k])) break
+            name=sample(m) ending(words[k], m)
+            if (files_section && files_state(files_section, name) != 1) continue
+            tried=1; state=0
+            for (j=1; j<=rows && !state; j++)
+                if (takes_back(j, i) || (rd[i] == "addhandler" && removes_handler(j, words[k]))) state=covers_name(j, name, words[k], p)
+            if (m <= 2) found+=(state > 0)
+            if (state) continue
+            if (m > 8) { case_runs=ending(words[k], m); break }
+            open=1; if (m > 2 && found == 2) middle_runs=ending(words[k], m)
+            break
+        }
     }
-    return 1
+    if (tried) return !open
+    # No sample name fits the section of the handler: only lines for the same files count.
+    for (j=1; j<=rows; j++) if (takes_back(j, i) && (rh[j] == 0 || rh[j] == point_host[p]))
+        if (stype[rs[j]] == "location" ? covers_name(j, "", "", p) : stype[rs[j]] ~ /^files/ && (sarg[rs[j]] == "*" || sarg[rs[j]] == sarg[files_section])) return 1
+    return 0
 }
 # 1 when row i makes files at the location p CGI programs and no line takes that back.
 function runs_cgi(i, p,    s, found) {
@@ -619,11 +757,11 @@ function runs_cgi(i, p,    s, found) {
     found=keeps_cgi(i, p); files_section=0
     return found
 }
-function keeps_cgi(i, p,    j, k, m, value, reach, left, removed) {
+function keeps_cgi(i, p,    j, k, value, reach) {
     for (j=1; j<=rows; j++) if (rd[j] == "sethandler" && !needs_cgi(j)) {
         value=tolower(ra[j, 1]); reach=reaches(j, p)
         # files_override decides these by the order in which they merge.
-        if (reach == 2 && by_extension(rs[j]) && (files_section || rd[i] == "addhandler")) continue
+        if (reach == 2 && stype[rs[j]] ~ /^files/ && (files_section || rd[i] == "addhandler")) continue
         if (value == "none") { if (rd[i] == "sethandler" && reach && (rc[j] || (files_section && reach == 2))) return 0 }
         else if (reach == 1 || (reach == 2 && (value == "default-handler" || (files_section && sarg[rs[j]] == sarg[files_section])))) return 0
     }
@@ -631,13 +769,8 @@ function keeps_cgi(i, p,    j, k, m, value, reach, left, removed) {
     if (files_section) { select_feature("options", "execcgi", version < 2.3); if (!value_at(p, 0)) return 0 }
     # The value merged last decides.
     if (rd[i] == "sethandler") { select_feature("last", "sethandler", ""); return value_at(p, 0) == "cgi-script" }
-    for (k=2; k<=rn[i]; k++) {
-        select_feature("handler", handler_ext(ra[i, k]), ""); removed=(value_at(p, 0) != "cgi-script")
-        for (j=1; j<=rows; j++) if (rd[j] == "removehandler" && reaches(j, p))
-            for (m=1; m<=rn[j]; m++) if (handler_ext(ra[j, m]) == handler_ext(ra[i, k])) removed=1
-        if (!removed) left=1
-    }
-    return left+0
+    for (k=2; k<=rn[i]; k++) if (keeps_handler(handler_ext(ra[i, k]), p)) return 1
+    return 0
 }
 function tls_hint(    i, k, text) {
     for (i=1; i<=rows; i++) {
@@ -838,8 +971,15 @@ function report(    i, h, k, count, state, good, bad, maybe, wanted, filter, hid
         if (good) for (i=1; i<=points; i++) {
             select_feature("options", "execcgi", version < 2.3)
             if (point_url[i] != "/" || point_dir[i] != docroot[point_host[i]] || !value_at(i, 0) || !value_at(i, 1)) continue
-            state=0; for (k=1; k<=rows; k++) if (runs_cgi(k, i)) state=1
+            state=0; extra=token=""
+            for (k=1; k<=rows; k++) {
+                middle_runs=case_runs=""
+                if (runs_cgi(k, i)) { state=1; if (middle_runs != "") extra=middle_runs }
+                else if (case_runs != "") token=case_runs
+            }
             if (state) { bad++; note("- 디렉터리 제한 없음: " place(i) " 전체에서 CGI 실행 가능") }
+            if (extra != "") note("- 이름 끝의 확장자만 차단: t" extra "처럼 중간에 있으면 실행됨")
+            if (!state && token != "") note("- 대소문자를 구분하는 차단: t" token "처럼 대소문자가 다르면 실행됨")
         }
         finish(bad ? "VULNERABLE" : count ? "MANUAL" : "GOOD")
     } else if (scope == "parent") {
