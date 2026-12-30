@@ -1,7 +1,7 @@
 ﻿# ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-30
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-06
@@ -9,7 +9,7 @@
 # @Platform    : IIS (Windows Server)
 # @Severity    : 상
 # @Title       : 웹 서비스 상위 디렉터리 접근 제한 설정
-# @Description : 상위 디렉터리 접근(Path Traversal, ../)을 차단하여 웹 문서 루트 외부의 중요 파일 및 디렉터리에 대한 무단 접근을 방지합니다. IIS는 기본적으로 상위 디렉터리 접근을 차단하지만 URL Rewrite 등의 설정에 따라 우회될 수 있으므로 확인이 필요합니다.
+# @Description : 상위 디렉터리 접근(Path Traversal, ../)을 차단하여 웹 문서 루트 외부의 중요 파일 및 디렉터리에 대한 무단 접근을 방지합니다. 사이트와 응용 프로그램, 하위 경로별 Classic ASP의 부모 경로 사용(enableParentPaths) 설정으로 판정합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
@@ -28,67 +28,146 @@ $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-$finalResult = 'MANUAL'
-$status = '수동진단'
-$summary = '사이트와 응용 프로그램의 Classic ASP 상위 경로 설정을 확인하고, 하위 경로별 재정의 및 다른 처리기의 접근 제한을 담당자와 대조하세요.'
 $commandExecuted = ''
 $evidence = [System.Collections.Generic.List[string]]::new()
+$enabled = $false
+$unverified = $false
+$checked = 0
+$siteCount = 0
+$aspState = '확인 불가'
+$manager = $null
 try {
+    $role = Invoke-CiipCommand { Get-WindowsFeature -Name Web-ASP -ErrorAction Stop } -Fields Name,InstallState
+    if ($role.Name -eq 'Web-ASP' -and $role.InstallState) { $aspState = [string]$role.InstallState }
+} catch { }
+# Available과 Removed만 설치되지 않은 상태다. 설치·제거 대기 중이거나 읽지 못하면 설정값으로 판정한다.
+$aspMissing = $aspState -in 'Available','Removed'
+$evidence.Add("- Classic ASP 설치 상태: $aspState$(if ($aspMissing) { ' (설치되지 않음)' })")
+try {
+    $assembly = "$env:windir\System32\inetsrv\Microsoft.Web.Administration.dll"
+    Invoke-CiipCommand { Add-Type -Path $assembly } -Display "Add-Type -Path $(ConvertTo-CiipArgument $assembly)"
     try {
-        $imported = Import-Module WebAdministration -ErrorAction Stop
-        Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $imported
+        $manager = New-Object Microsoft.Web.Administration.ServerManager
     } catch {
-        Add-CiipCommandResult -Display 'Import-Module WebAdministration -ErrorAction Stop' -Value $null -Errors $_
+        Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Errors $_
         throw
     }
-    $aspState = '확인 불가'
+    Add-CiipCommandResult -Display 'New-Object Microsoft.Web.Administration.ServerManager' -Value (Format-CiipValue $manager)
+    $sites = Read-CiipIisSites $manager
+    $hostLocations = @()
     try {
-        $role = Invoke-CiipCommand { Get-WindowsFeature -Name Web-ASP -ErrorAction Stop } -Fields Name,InstallState
-        if ($role.Name -eq 'Web-ASP' -and $role.InstallState) { $aspState = [string]$role.InstallState }
-    } catch { }
-    $evidence.Add("- Classic ASP 설치 상태: $aspState")
-    $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,State,applicationPool)
-    if (!$sites.Count) { $evidence.Add('- 조회된 IIS 사이트: 없음') }
+        $hostLocations = @($manager.GetApplicationHostConfiguration().GetLocationPaths())
+        Add-CiipCommandResult -Display '$manager.GetApplicationHostConfiguration().GetLocationPaths()' -Value $hostLocations
+    } catch {
+        Add-CiipCommandResult -Display '$manager.GetApplicationHostConfiguration().GetLocationPaths()' -Errors $_
+        $unverified = $true
+        $evidence.Add('- 서버 설정의 하위 경로별 설정 목록: 확인 불가')
+    }
     foreach ($site in $sites) {
-        $locations = @([string]$site.Name)
-        $pools = @{}
-        $pools[[string]$site.Name] = $site.applicationPool
-        $evidence.Add("- [$($site.Name)] 사이트 상태: $(if ($site.State) { $site.State } else { '확인 불가' })")
-        try {
-            foreach ($app in @(Invoke-CiipCommand { Get-WebApplication -Site $site.Name -ErrorAction Stop } `
-                -Display "Get-WebApplication -Site $(ConvertTo-CiipArgument $site.Name) -ErrorAction Stop" -Fields Path,applicationPool)) {
-                $location = "$($site.Name)$($app.Path)"
-                $locations += $location
-                $pools[$location] = $app.applicationPool
+        $siteCount++
+        $name = [string]$site.Name
+        $state = ''
+        try { $state = [string]$site.State } catch { }
+        $evidence.Add("- [$name] 사이트 상태: $(if ($state) { $state } else { '확인 불가' })")
+        $urls = [Collections.Generic.List[string]]::new()
+        $applications = $site.Applications
+        Add-CiipCommandResult -Display '$site.Applications' -Value $applications -Fields Path,ApplicationPoolName
+        if (!$applications.Count) {
+            $unverified = $true
+            $evidence.Add("- [$name] 응용 프로그램 목록: 확인 불가 (항목 없음)")
+        }
+        foreach ($app in $applications) {
+            $directories = $app.VirtualDirectories
+            Add-CiipCommandResult -Display '$app.VirtualDirectories' -Value $directories -Fields Path,PhysicalPath
+            $base = ([string]$app.Path).TrimEnd('/')
+            $urls.Add("$base/")
+            foreach ($directory in $directories) {
+                $url = $base + $directory.Path
+                $urls.Add($url)
+                # 하위 폴더의 web.config가 설정을 바꿀 수 있다.
+                try {
+                    $path = [Environment]::ExpandEnvironmentVariables([string]$directory.PhysicalPath).TrimEnd('\', '/')
+                    if (![IO.Path]::IsPathRooted($path) -or $path -match '%[^%]+%') { throw '실제 경로 확인 필요' }
+                    $display = "[IO.Directory]::GetFiles($(ConvertTo-CiipArgument "$path\"),'web.config','AllDirectories')"
+                    try { $files = [IO.Directory]::GetFiles($path + [IO.Path]::DirectorySeparatorChar,'web.config','AllDirectories') }
+                    catch { Add-CiipCommandResult -Display $display -Errors $_; throw }
+                    Add-CiipCommandResult -Display $display -Value $(if ($files.Count) { $files } else { '조회 0건' })
+                    foreach ($file in $files) {
+                        $child = [IO.Path]::GetDirectoryName($file).Substring($path.Length).Replace('\','/').Trim('/')
+                        if ($child) { $urls.Add($url.TrimEnd('/') + '/' + $child) }
+                    }
+                } catch {
+                    $unverified = $true
+                    $evidence.Add("- [$name$url] 하위 폴더 web.config 목록: 확인 불가")
+                }
             }
-        } catch { $evidence.Add("- $($site.Name) 응용 프로그램 목록: 조회 실패") }
-        foreach ($location in $locations) {
-            $value = '확인 불가'
+        }
+        $configured = $urls.Count
+        foreach ($location in $hostLocations) {
+            if ($location -like "$([WildcardPattern]::Escape($name))/*") { $urls.Add($location.Substring($name.Length)) }
+        }
+        $seen = @{}
+        # web.config 안의 location 경로는 읽는 도중 목록 끝에 더하고, 더한 경로에서는 다시 찾지 않는다.
+        for ($i = 0; $i -lt $urls.Count; $i++) {
+            $url = '/' + $urls[$i].Trim('/')
+            if ($seen.ContainsKey($url)) { continue }
+            $seen[$url] = $true
+            $scope = if ($url -eq '/') { $name } else { "$name$url" }
+            $query = "`$manager.GetWebConfiguration($(ConvertTo-CiipArgument $name), $(ConvertTo-CiipArgument $url))"
+            $value = $null
             try {
-                $property = Invoke-CiipCommand { Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $location -Filter 'system.webServer/asp' -Name enableParentPaths -ErrorAction Stop } `
-                    -Display "Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $(ConvertTo-CiipArgument $location) -Filter 'system.webServer/asp' -Name enableParentPaths -ErrorAction Stop" -Fields Value
-                if ($property.Value -is [bool]) { $value = [string]$property.Value }
-            } catch { }
-            $parentText = if ($value -eq 'True') { '허용' } elseif ($value -eq 'False') { '차단' } else { '확인 불가' }
-            $evidence.Add("- $location ASP 상위 경로: $parentText")
-            if ($value -ne 'True' -or $aspState -ne 'Installed' -or $site.State -ne 'Started') { continue }
-            $pool = [string]$pools[$location]
-            if (!$pool) { $evidence.Add("- [$location] 응용 프로그램 풀: 확인 불가"); continue }
-            $poolState = '확인 불가'
+                $config = $manager.GetWebConfiguration($name, $url)
+                $value = $config.GetSection('system.webServer/asp').GetAttributeValue('enableParentPaths')
+                Add-CiipCommandResult -Display "$query.GetSection('system.webServer/asp').GetAttributeValue('enableParentPaths')" -Value $value
+            } catch {
+                Add-CiipCommandResult -Display "$query.GetSection('system.webServer/asp').GetAttributeValue('enableParentPaths')" -Errors $_
+            }
+            if ($value -is [bool]) {
+                $checked++
+                if ($value) { $enabled = $true }
+                $evidence.Add("- $scope ASP 상위 경로: $(if ($value) { '허용' } else { '차단' })")
+            } else {
+                $unverified = $true
+                $evidence.Add("- $scope ASP 상위 경로: 확인 불가")
+                continue
+            }
+            if ($i -ge $configured) { continue }
             try {
-                $state = Invoke-CiipCommand { Get-WebAppPoolState -Name $pool -ErrorAction Stop } `
-                    -Display "Get-WebAppPoolState -Name $(ConvertTo-CiipArgument $pool) -ErrorAction Stop" -Fields Value
-                if ($state.Value) { $poolState = [string]$state.Value }
-            } catch { }
-            $evidence.Add("- [$location] 응용 프로그램 풀 [$pool] 상태: $poolState")
-            if ($poolState -eq 'Started') {
-                $finalResult = 'VULNERABLE'
-                $status = '취약'
-                $summary = '실행 중인 IIS 사이트와 응용 프로그램 풀에서 Classic ASP 상위 경로 접근을 허용합니다.'
+                foreach ($location in $config.GetLocationPaths()) {
+                    if ($location -and $location -ne '.') { $urls.Add($url.TrimEnd('/') + '/' + $location) }
+                }
+            } catch {
+                Add-CiipCommandResult -Display "$query.GetLocationPaths()" -Errors $_
+                $unverified = $true
+                $evidence.Add("- $scope 하위 경로별 설정 목록: 확인 불가")
             }
         }
     }
-} catch { $evidence.Add('- IIS 사이트 목록 또는 관리 모듈: 조회 실패') }
+    if (!$siteCount) { $evidence.Add('- 조회된 IIS 사이트: 없음') }
+} catch {
+    $unverified = $true
+    $evidence.Add('- IIS 사이트 목록 또는 설정: 조회 실패')
+} finally {
+    if ($null -ne $manager) { $manager.Dispose() }
+}
+$evidence.Add('- PHP, ASP.NET 등 다른 기능의 상위 경로 접근: 확인하지 않음')
+if ($aspMissing) {
+    $finalResult = 'GOOD'
+    $status = '양호'
+    $summary = 'Classic ASP가 설치되지 않아 상위 경로 사용 기능이 없습니다. PHP, ASP.NET 등 다른 기능의 상위 경로 접근은 확인하지 않았습니다.'
+} elseif ($enabled) {
+    $finalResult = 'VULNERABLE'
+    $status = '취약'
+    $summary = 'Classic ASP의 상위 경로 사용이 켜진 IIS 경로가 있습니다. 중지된 사이트도 설정값으로 판정합니다.'
+} elseif ($checked -and !$unverified) {
+    $finalResult = 'GOOD'
+    $status = '양호'
+    $summary = '확인한 모든 IIS 사이트와 응용 프로그램에서 Classic ASP의 상위 경로 사용이 꺼져 있습니다. PHP, ASP.NET 등 다른 기능의 상위 경로 접근은 확인하지 않았습니다.'
+} else {
+    $finalResult = 'MANUAL'
+    $status = '수동진단'
+    $summary = '일부 또는 전체 IIS 경로의 Classic ASP 상위 경로 설정을 읽지 못했습니다. IIS 관리자의 ASP > 부모 경로 사용 값을 사이트와 응용 프로그램별로 확인하세요.'
+}
 $commandOutput = $evidence -join "`n"
 
 # 2. lib를 통한 결과 저장
