@@ -22,6 +22,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
 
 default_content_exists() (
     local path="$1" relative="$2" component
@@ -58,17 +59,26 @@ GUIDELINE_CRITERIA_BAD="기본으로 생성되는 불필요한 파일 및 디렉
 GUIDELINE_REMEDIATION="불필요한 파일 및 디렉터리를 제거하도록 설정"
 
 inspect_app_bases() {
-    local catalina_base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
-    local marker="${CATALINA_HOME:-}/bin/catalina.sh"
-    local shipped_root="${CATALINA_HOME:-}/webapps.dist/ROOT/index.jsp"
+    local given="${CATALINA_BASE:-${CATALINA_HOME:-}}" home="${CATALINA_HOME:-}" known=0
     local app_bases app_base path deployed_root found=0 incomplete=0
     local details="" display requested
     local result="MANUAL" status="수동진단" evidence="- 기본 콘텐츠: 확인 불가 (CATALINA_HOME 또는 catalina.sh 확인 필요)"
     local summary="Tomcat Host의 배포 경로와 기본 샘플 및 매뉴얼을 확인하세요."
 
-    app_bases="$(inspect_tomcat_app_bases "$catalina_base" "${CATALINA_HOME:-}" 2>/dev/null)" ||
+    # Content of another installation says nothing about the instance that is running.
+    tc_select_base
+    local catalina_base="$given"
+    if (( tc_running && ! tc_ambiguous )); then
+        catalina_base=$tc_base home=$tc_home known=1
+        if [[ -n "$given" && ! "$given" -ef "$tc_base" ]]; then
+            tc_note "환경변수로 지정한 경로: $given (실행 중인 Tomcat과 달라 점검하지 않음)"
+        fi
+    fi
+    local marker="$home/bin/catalina.sh"
+    local shipped_root="$home/webapps.dist/ROOT/index.jsp"
+    app_bases="$(inspect_tomcat_app_bases "$catalina_base" "$home" 2>/dev/null)" ||
         app_bases=UNRESOLVED
-    if [[ -n "${CATALINA_HOME:-}" && -f "$marker" && -x "$marker" ]]; then
+    if (( known )) || [[ -n "$home" && -f "$marker" && -x "$marker" ]]; then
         while IFS= read -r app_base; do
             if [[ "$app_base" == DEFAULT_CONTEXT ]]; then
                 found=$((found + 1))
@@ -124,7 +134,9 @@ inspect_app_bases() {
             result="GOOD" status="양호"
             summary="점검한 Tomcat 배포 경로에서 기본 샘플 또는 매뉴얼을 찾지 못했습니다."
         fi
+        if tc_other_installation "$result"; then result="MANUAL" status="수동진단"; fi
     fi
+    evidence+=$'\n'"$tc_details"
     tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

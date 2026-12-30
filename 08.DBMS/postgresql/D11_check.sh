@@ -93,6 +93,63 @@ pg_item_query() {
     END FROM counts;"
 }
 
+# 접근할 수 있는 로그인 역할과, 설치 뒤 추가로 부여된 권한을 이름으로 조회한다.
+pg_item_names_query() {
+    printf '%s\n' "WITH logins AS (
+        SELECT l.oid, l.rolname FROM pg_catalog.pg_roles l
+        WHERE l.rolcanlogin AND NOT l.rolsuper AND NOT EXISTS (
+            SELECT 1 FROM pg_catalog.pg_roles s WHERE s.rolsuper AND pg_has_role(l.oid, s.oid, 'MEMBER')
+        )
+    ), reach AS (
+        SELECT l.oid AS login, l.rolname, g.oid AS role, g.rolname AS via
+        FROM logins l JOIN pg_catalog.pg_roles g ON g.oid = l.oid OR pg_has_role(l.oid, g.oid, 'USAGE')
+            OR pg_has_role(l.oid, g.oid, CASE WHEN current_setting('server_version_num')::integer >= 160000
+                THEN 'SET' ELSE 'MEMBER' END)
+    ), relations AS (
+        SELECT c.oid, c.relname, c.relowner, c.relacl, c.relname IN ('pg_authid', 'pg_shadow') AS protected
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+        WHERE n.nspname = 'pg_catalog' AND c.relkind IN ('r','p','v','m','f')
+    ), access AS (
+        SELECT r.rolname, r.login, r.role, r.via, c.relname, v.priv
+        FROM reach r CROSS JOIN relations c
+        CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','REFERENCES','DELETE','TRUNCATE','TRIGGER']) AS v(priv)
+        WHERE c.protected AND CASE WHEN v.priv IN ('SELECT','INSERT','UPDATE','REFERENCES')
+            THEN has_any_column_privilege(r.role, c.oid, v.priv) AND NOT has_any_column_privilege('public', c.oid, v.priv)
+            ELSE has_table_privilege(r.role, c.oid, v.priv) AND NOT has_table_privilege('public', c.oid, v.priv) END
+    ), acls AS (
+        SELECT oid, relname, relowner, protected, 0 AS subid, NULL::name AS attname, relacl AS acl FROM relations
+        UNION ALL
+        SELECT c.oid, c.relname, c.relowner, c.protected, a.attnum, a.attname, a.attacl
+        FROM relations c JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+        WHERE a.attnum > 0 AND NOT a.attisdropped
+    ), added AS (
+        SELECT c.relname, c.attname, x.grantee, x.privilege_type
+        FROM acls c CROSS JOIN LATERAL pg_catalog.aclexplode(c.acl) x
+        LEFT JOIN pg_catalog.pg_init_privs init ON init.classoid = 'pg_catalog.pg_class'::regclass
+            AND init.objoid = c.oid AND init.objsubid = c.subid
+        WHERE x.grantee <> c.relowner
+          AND NOT EXISTS (
+              SELECT 1 FROM pg_catalog.aclexplode(init.initprivs) original
+              WHERE original.grantee IN (0, x.grantee) AND original.privilege_type = x.privilege_type
+                AND (original.is_grantable OR NOT x.is_grantable)
+          )
+          AND (x.grantee = 0 OR EXISTS (SELECT 1 FROM reach r WHERE r.role = x.grantee))
+          AND NOT (c.protected AND x.grantee IN (SELECT oid FROM logins))
+    ), lines AS (
+        SELECT rolname || ': pg_catalog.' || relname || ' (' || string_agg(DISTINCT priv, ', ') || ')'
+            || COALESCE(', via ' || string_agg(DISTINCT via::text, ', ') FILTER (WHERE role <> login), '') AS line
+        FROM access GROUP BY rolname, relname
+        UNION ALL
+        SELECT 'GRANT TO ' || COALESCE((SELECT g.rolname FROM pg_catalog.pg_roles g WHERE g.oid = a.grantee), 'PUBLIC')
+            || ': pg_catalog.' || a.relname || COALESCE('.' || a.attname, '')
+            || ' (' || string_agg(DISTINCT a.privilege_type, ', ') || ')'
+            || COALESCE(', used by ' || (SELECT string_agg(r.rolname::text, ', ' ORDER BY r.rolname)
+                FROM reach r WHERE r.role = a.grantee AND r.login <> a.grantee), '')
+        FROM added a GROUP BY a.grantee, a.relname, a.attname
+    )
+    SELECT regexp_replace(line, '[[:cntrl:]]', '?', 'g') FROM lines ORDER BY 1;"
+}
+
 if [[ "${1:-}" == --print-evidence-sql ]]; then
     shift
     pg_export_item "$@"
@@ -101,13 +158,15 @@ fi
 
 
 diagnose() {
-    local checked=0 findings=0 incomplete=0
+    local checked=0 findings=0 incomplete=0 scan
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 PostgreSQL 시스템 카탈로그의 유효 권한을 확인하세요."
     local query="$(pg_item_query)"
-    read -r checked findings incomplete < <(scan_postgresql_catalogs "$query" \
-        '^CIIP:D11:2:(0|[1-9][0-9]{0,9}):(0|[1-9][0-9]{0,9}):END$' 'CIIP:D11:2:0:0:END')
-    evidence="- 확인한 데이터베이스: ${checked}개"$'\n'"- 비관리자 접근 확인: ${findings}개"$'\n'"- 추가 확인: ${incomplete}개"
+    scan=$(scan_postgresql_catalogs "$query" \
+        '^CIIP:D11:2:(0|[1-9][0-9]{0,9}):(0|[1-9][0-9]{0,9}):END$' 'CIIP:D11:2:0:0:END' \
+        '인증 카탈로그 접근 역할 %s개, 추가 권한 사용 역할 %s개' "$(pg_item_names_query)")
+    read -r checked findings incomplete <<< "$scan"
+    evidence="- 확인한 데이터베이스: ${checked}개"$'\n'"- 비관리자 접근 확인: ${findings}개"$'\n'"${scan#*$'\n'}"$'\n'"- 추가 확인: ${incomplete}개"
     if (( findings )); then
         result="VULNERABLE" status="취약"
         summary="보호된 인증 카탈로그 또는 추가된 카탈로그 권한에 비관리자 접근이 확인되었습니다."

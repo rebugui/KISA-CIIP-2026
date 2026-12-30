@@ -9,7 +9,7 @@
 # @Category    : Web Server
 # @Platform    : IIS (Windows Server)
 # @Severity    : 상
-# @Title       : 웹 서비스 디렉터리 리 스팅 방지 설정
+# @Title       : 웹 서비스 디렉터리 리스팅 방지 설정
 # @Description : 웹 서버의 디렉터리 리스팅(Directory Listing) 기능을 비활성화하여 중요 파일 및 디렉터리 구조 정보 노출을 방지합니다. 디렉터리 리스팅이 활성화되면 공격자가 웹 서버의 파일 구조를 쉽게 파악할 수 있어 보안 위협이 증가합니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
@@ -22,7 +22,7 @@ Start-CiipCommandLog
 
 
 $ITEM_ID = "WEB-04"
-$ITEM_NAME = "웹 서비스 디렉터리 리 스팅 방지 설정"
+$ITEM_NAME = "웹 서비스 디렉터리 리스팅 방지 설정"
 $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
@@ -90,7 +90,7 @@ try {
                 $checked++
                 if ($value) {
                     $enabled = $true
-                    $evidence.Add("- $scope directoryBrowse.enabled: True")
+                    $evidence.Add("- $scope 디렉터리 검색: 켜짐")
                 }
                 if ($entry.Physical -notmatch '^[a-zA-Z]:\\') { throw '로컬 실제 경로 확인 필요' }
                 $physical = Invoke-CiipCommand { Get-Item -LiteralPath $entry.Physical -Force -ErrorAction Stop } `
@@ -139,8 +139,8 @@ $evidence.Insert(1, "- 디렉터리 검색 허용: $(if ($enabled) {'있음'} el
 $commandOutput = $evidence -join "`n"
 
 # 2. lib를 통한 결과 저장
-$purpose = '웹 서버에 대한 디렉터리 리스 팅 기능을 차단하여 디렉터리 내의 모든 파일에 대한 접근 및 정보 노출을 차단하기 위함'
-$threat = '디렉터리 리스 팅 기능이 차단되지 않은 경우, 비인가자가 해당 디렉터리 내의 모든 파일의 리스트 확인 및 접근이 가능하고, 웹 서버의 구조 및 백업 파일이나 소스 파일 등 공개되면 안 되는 중요 파일들이 노출될 위험이 존재함'
+$purpose = '웹 서버에 대한 디렉터리 리스팅 기능을 차단하여 디렉터리 내의 모든 파일에 대한 접근 및 정보 노출을 차단하기 위함'
+$threat = '디렉터리 리스팅 기능이 차단되지 않은 경우, 비인가자가 해당 디렉터리 내의 모든 파일의 리스트 확인 및 접근이 가능하고, 웹 서버의 구조 및 백업 파일이나 소스 파일 등 공개되면 안 되는 중요 파일들이 노출될 위험이 존재함'
 $criteria_good = '디렉터리 리스팅이 설정되지 않은 경우'
 $criteria_bad = '디렉터리 리스팅이 설정된 경우'
 $remediation = '디렉터리 리스팅 기능 차단 설정'

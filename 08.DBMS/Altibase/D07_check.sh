@@ -182,13 +182,31 @@ altibase_scoped_account() {
             fi
         fi
     fi
-    [[ -n "$evidence" ]] || evidence="- 대상 DB 리스너 소유 계정: 확인 불가"
+    [[ -n "$evidence" ]] || evidence="- 대상 DB 리스너 소유 계정: 확인 불가$(altibase_visible_processes)"
     if [[ -f "$scratch/qemu-paths" ]]; then
         evidence+=$'\n- 표시 범위: 앞 두 실행 경로만 표시. 나머지 실행 인자는 비밀번호가 있을 수 있어 표시하지 않음'
     fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$verdict" "$description" "$evidence" \
         "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
+}
+
+# Listed for review only. Another instance on this host may own these processes.
+altibase_visible_processes() {
+    local rows status_file
+    if ! rows=$(command_exec LC_ALL=C ps -e -o pid= -o uid= -o stat= -o comm= 2>/dev/null); then
+        rows=$(for status_file in /proc/[0-9]*/status; do
+            command_value awk '$1=="Name:" { name=$2 } $1=="State:" { state=$2 } $1=="Uid:" { uid=$3 } $1=="Pid:" { pid=$2 }
+                END { if (name=="altibase") print pid, uid, state, name }' "$status_file" 2>/dev/null || :
+        done)
+    fi
+    LC_ALL=C awk '
+        $3 !~ /^[ZXx]/ && $4 ~ /(^|\/)altibase$/ && $1 ~ /^[0-9]+$/ && $2 ~ /^[0-9]+$/ {
+            printf "\n- 대상 여부 미확인: altibase PID %s, 유효 UID %s", $1, $2; found=1
+        }
+        END { if (!found) printf "\n- 보이는 altibase 프로세스: 없음" }
+    ' <<< "$rows"
+    if dbms_process_view_restricted; then printf '\n- 다른 계정의 프로세스: 볼 수 없음'; fi
 }
 
 ITEM_ID="D-07"

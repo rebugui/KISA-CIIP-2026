@@ -40,7 +40,7 @@ audit_unix_orphan_ownership() {
                     printf "orphan\n"
                     ciip_display_name display "$entry"
                     if metadata=$(LC_ALL=C ls -ldn "$entry") &&
-                       read -r mode links uid rest <<< "$metadata" && [[ "$uid" =~ ^[0-9]+$ ]]; then
+                       read -r mode links uid rest <<< "$metadata" && [[ "$uid" =~ ^-?[0-9]+$ ]]; then
                         printf -- "- 소유자 미등록: %s, 소유자 UID %s, 권한 %s\n" "$display" "$uid" "$mode"
                     else
                         printf -- "- 소유자 미등록: %s, 소유자·권한 조회 불가\n" "$display"

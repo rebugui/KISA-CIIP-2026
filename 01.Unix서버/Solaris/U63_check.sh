@@ -41,7 +41,12 @@ GUIDELINE_REMEDIATION="/etc/sudoers 파일 소유자 및 권한 변경 설정"
 
 diagnose() {
     local status inspection_summary command_result command_executed
-    audit_unix_root_file "/etc/sudoers" 0640
+    local file="/etc/sudoers"
+    audit_unix_root_file "$file" 0640
+    if [[ "$diagnosis_result" == MANUAL && -x "${file%/*}" && ! -e "$file" && ! -L "$file" ]]; then
+        inspection_summary="$file 파일이 없습니다. sudo 설치 여부를 확인하세요."
+        command_result="- 점검 대상: $file"$'\n'"- 파일 상태: 없음"
+    fi
 
     save_dual_result \
         "${ITEM_ID}" \

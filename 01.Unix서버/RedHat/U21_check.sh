@@ -106,6 +106,26 @@ diagnose() {
     command_result="${evidence%$'\n'}"
     if [[ -z "$evidence" ]]; then
         command_result="- 기본 경로에서 확인된 설정 파일: 0개"
+        # 근거가 비어 있으면 root로 프로세스를 모두 읽었고 syslog 데몬이 실행 중이 아니다. 실행 파일까지 없을 때만 해당 없음이다.
+        local dir name binaries="" absent=true
+        for dir in /sbin /usr/sbin /usr/local/sbin /bin /usr/bin /usr/local/bin /opt/syslog-ng/sbin; do
+            [[ -e "$dir" || -L "$dir" ]] || continue
+            [[ -d "$dir" && -r "$dir" && -x "$dir" ]] || absent=false
+            for name in rsyslogd syslogd syslog-ng; do
+                [[ ! -e "$dir/$name" && ! -L "$dir/$name" ]] || binaries+=" $dir/$name"
+            done
+        done
+        ! LC_ALL=C grep -qx busybox /proc/[0-9]*/comm 2>/dev/null || absent=false
+        if [[ -n "$binaries" ]]; then
+            command_result+=$'\n'"- 로그 데몬 실행 파일:$binaries (실행 중 아님)"
+        elif [[ "$absent" == true ]]; then
+            diagnosis_result="N/A"
+            status="N/A"
+            inspection_summary="기본 설정 파일이 없고 rsyslogd·syslogd·syslog-ng가 설치되거나 실행되지 않아 해당 없음입니다."
+            command_result+=$'\n- rsyslogd·syslogd·syslog-ng: 표준 경로의 실행 파일과 실행 중인 프로세스 없음'
+        else
+            command_result+=$'\n- rsyslogd·syslogd·syslog-ng: 설치 여부 확인 불가'
+        fi
     fi
     command_result+=$'\n- 확인 범위: /etc/syslog.conf 및 /etc/rsyslog.conf와 식별된 rsyslogd의 현재 포함 파일 (로드 시점 별도 확인)'
     if (( failed > 0 )); then

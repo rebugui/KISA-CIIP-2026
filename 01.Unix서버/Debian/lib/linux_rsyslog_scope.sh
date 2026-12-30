@@ -95,7 +95,8 @@ ciip_rsyslog_walk() {
             fi
             if [[ -z "${matches[0]:-}" ]]; then
                 ciip_rsyslog_evidence+="- 포함 경로 $pattern: 일치하는 파일 없음 ($mode)"$'\n'
-                [[ "$mode" == optional ]] || ciip_rsyslog_note_unknown "$pattern: 필수/legacy 누락 의미 확인 필요"
+                # 폴더를 읽었고 와일드카드 결과만 없으면 $IncludeConfig도 오류가 아니다. 이름을 지정한 파일은 여기로 오지 않는다.
+                [[ "$mode" == optional || "$mode" == legacy ]] || ciip_rsyslog_note_unknown "$pattern: 필수 포함 누락 의미 확인 필요"
                 continue
             fi
             for candidate in "${matches[@]}"; do
@@ -147,7 +148,7 @@ ciip_linux_rsyslog_scope() {
         for ((i=1;i<${#argv[@]};i++));do
             token=${argv[i]}
             case "$token" in
-                -n|-d|-4|-6|-x) ;;
+                -n|-d|-4|-6|-x|-i?*) ;; # -i 값은 PID 파일 경로다.
                 -f|-i) i=$((i+1));if ((i>=${#argv[@]}));then valid=false;break;fi
                     if [[ "$token" == -f ]];then
                         if [[ "$config_seen" == true && "$config" != "${argv[i]}" ]];then valid=false;fi

@@ -159,9 +159,13 @@ while ($pending.Count) {
         $readDirectories++
     } catch { $gaps++; Add-IisFileEvidence "디렉터리 또는 파일 조회 불가: $path" }
 }
-# The stock sample folder counts even when no site maps it.
-if ($env:SystemDrive) {
-    $sample = "$($env:SystemDrive)\inetpub\iissamples"
+# The stock sample folders count even when no site maps them.
+$samples = @(
+    if ($env:SystemDrive) { "$($env:SystemDrive)\inetpub\iissamples" }
+    if ($env:SystemRoot) { "$($env:SystemRoot)\help\iishelp"; "$($env:SystemRoot)\System32\inetsrv\IISADMPWD" }
+    if ($env:CommonProgramFiles) { "$($env:CommonProgramFiles)\System\msadc\sample" }
+)
+foreach ($sample in $samples) {
     try {
         $null = Invoke-CiipCommand { Get-Item -LiteralPath $sample -Force -ErrorAction Stop } `
             -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $sample) -Force -ErrorAction Stop"

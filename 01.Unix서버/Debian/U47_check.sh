@@ -78,6 +78,7 @@ diagnose() {
             command_result+="- ${file}: 확인 불가 (조회 실패)"$'\n'
         fi
     done
+    linux_relay_lines
     command_result="${command_result%$'\n'}"
     command_result="${command_result:-- 메일 서버 릴레이 설정: 기본 경로에서 찾지 못함}"
 

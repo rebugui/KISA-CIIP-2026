@@ -147,8 +147,11 @@ altibase_apply_input() {
         export CIIP_ALTIBASE_D21_LIVE=""
         [[ ! -f "$2/live-GRANT_OPTION_EVIDENCE" ]] || CIIP_ALTIBASE_D21_LIVE=1
     fi
+    export CIIP_ALTIBASE_NAMES=""
     for field in $(altibase_fields "$1"); do
         var="CIIP_ALTIBASE_$field"
+        # Set only for rows this tool queried. A missing file means the names query failed.
+        if [[ -f "$2/live-$field" ]]; then CIIP_ALTIBASE_NAMES="$2/names-$field"; fi
         if [[ "${3:-}" == forward && -f "$2/planned-$field" ]]; then
             export CIIP_ALTIBASE_SESSION_LOG="$2/session.log"
             if [[ -s "$2/session-$field.log.text" ]]; then
@@ -181,7 +184,11 @@ altibase_collect() {
     [[ -n "${CIIP_ALTIBASE_TARGET:-}" ]] || return 0
     for field in $(altibase_fields "$id"); do
         var="CIIP_ALTIBASE_$field"
-        [[ -z "${!var:-}" && ! -e "$directory/$field" && ! -e "$directory/asked-$field" && ! -e "$directory/eof" ]] || continue
+        [[ ! -e "$directory/asked-$field" && ! -e "$directory/eof" ]] || continue
+        # The live D-26 row covers only the storage state, so the policy evidence is still requested.
+        if [[ "$id" != D-26 || ! -e "$directory/live-$field" ]]; then
+            [[ -z "${!var:-}" && ! -e "$directory/$field" ]] || continue
+        fi
         : > "$directory/asked-$field"
         if (( ! shown )); then
             shown=1
@@ -254,6 +261,7 @@ altibase_collect() {
         # Require exactly one matching source marker; remove it before older field parsers.
         if altibase_extract_scoped "$directory/input" > "$directory/payload"; then
             mv "$directory/payload" "$directory/$field"
+            rm -f -- "$directory/live-$field"
         else
             printf '%s\n' '대상 DB를 증적으로 확인하지 못해 이 자료를 적용하지 않았습니다.' >&2 || :
         fi
@@ -296,6 +304,61 @@ altibase_split_session() {
         }
         END { if (active || done!=n || targets!=1) exit 1 }
     ' "$sql" "$output"
+}
+
+# Names behind the counts. They are queried apart from the rows used for the verdict,
+# so a failed names query cannot change the verdict.
+altibase_names_sql() {
+    local grants="SELECT 'CIIP:NAME:' || CASE WHEN g.GRANTEE_ID = 0 THEN 'PUBLIC' ELSE u.USER_NAME END || ' ' ||
+       p.PRIV_NAME || ' ' || o.USER_NAME || '.' ||
+       CASE WHEN t.TABLE_NAME IS NULL THEN '(' || g.OBJ_TYPE || ' ' || TRIM(TO_CHAR(g.OBJ_ID)) || ')'
+            ELSE t.TABLE_NAME END || ':END'
+FROM SYSTEM_.SYS_GRANT_OBJECT_ g
+LEFT JOIN SYSTEM_.SYS_USERS_ u ON u.USER_ID = g.GRANTEE_ID
+LEFT JOIN SYSTEM_.SYS_USERS_ o ON o.USER_ID = g.USER_ID
+LEFT JOIN SYSTEM_.SYS_PRIVILEGES_ p ON p.PRIV_ID = g.PRIV_ID
+LEFT JOIN SYSTEM_.SYS_TABLES_ t ON t.TABLE_ID = g.OBJ_ID AND t.USER_ID = g.USER_ID AND g.OBJ_TYPE IN ('T', 'S')"
+    case "$1" in
+        D-05|D-09)
+            # One row per account with the two tests that the count query adds up.
+            bash "$SCRIPT_DIR/${1//-/}_check.sh" --print-sql | sed \
+                -e "s/^SELECT 'CIIP:D0[59]:COUNT:' || TRIM(TO_CHAR(COUNT(\*)))/SELECT 'CIIP:NAME:' || USER_NAME/" \
+                -e 's/TRIM(TO_CHAR(COUNT(CASE WHEN/(CASE WHEN/' -e "s/THEN 1 END)))/THEN '1' ELSE '0' END)/" ;;
+        D-18)
+            printf '%s\nWHERE g.GRANTEE_ID = 0;\n' "$grants"
+            cat <<'SQL'
+SELECT 'CIIP:NAME:PUBLIC ' || p.PRIV_NAME || ':END'
+FROM SYSTEM_.SYS_GRANT_SYSTEM_ g
+LEFT JOIN SYSTEM_.SYS_PRIVILEGES_ p ON p.PRIV_ID = g.PRIV_ID
+WHERE g.GRANTEE_ID = 0;
+SQL
+            ;;
+        D-21) printf "%s\nWHERE g.WITH_GRANT_OPTION = 1 AND (g.GRANTEE_ID = 0 OR u.USER_NAME NOT IN ('SYS', 'SYSTEM_'));\n" "$grants" ;;
+    esac
+}
+
+# Print one line per queried name. $1 labels the missing names, $2 the listed rows.
+# $3 is the least number of names to expect. A row without :END was cut by the client.
+altibase_names_display() {
+    local line display flags label names=0 cut=0
+    if [[ -z "${CIIP_ALTIBASE_NAMES:-}" ]]; then printf '\n- %s: 이름은 제출 자료에 없음' "$1"; return 0; fi
+    if [[ ! -f "$CIIP_ALTIBASE_NAMES" ]]; then printf '\n- %s: 이름을 조회하지 못함' "$1"; return 0; fi
+    while IFS= read -r line; do
+        if [[ "$line" != *:END ]]; then cut=1; continue; fi
+        names=$((names+1))
+        line="${line#CIIP:NAME:}"; line="${line%:END}"; label="$2"
+        if [[ -z "$label" ]]; then
+            flags="${line: -4}"; line="${line%:[01]:[01]}"
+            case "$flags" in
+                :1:0) continue ;;
+                :0:1) label="기준 미충족 계정" ;;
+                *) label="확인 필요 계정" ;;
+            esac
+        fi
+        ciip_display_name display "$line"
+        printf '\n- %s: %s' "$label" "$display"
+    done < "$CIIP_ALTIBASE_NAMES"
+    if (( cut || names < $3 )); then printf '\n- %s: 이름을 모두 읽지 못함 (읽은 이름 %s건)' "$1" "$names"; fi
 }
 
 altibase_record_query() {
@@ -380,6 +443,7 @@ altibase_auto_catalog() (
             D-20) field=OBJECT_OWNER_EVIDENCE; prefix=D20 ;;
             D-21) field=GRANT_OPTION_EVIDENCE; prefix=D21 ;;
             D-25) field=RUNNING_BUILD_EVIDENCE; prefix=D25 ;;
+            D-26) field=AUDIT_POLICY_EVIDENCE; prefix=D26 ;;
             *) continue ;;
         esac
         local var="CIIP_ALTIBASE_$field"
@@ -392,7 +456,9 @@ altibase_auto_catalog() (
     altibase_scope_query > "$sql"
     for id in "${ids[@]}"; do
         printf "SELECT 'CIIP:BEGIN:%s' FROM DUAL;\n" "$id" >> "$sql"
-        bash "$SCRIPT_DIR/${id//-/}_check.sh" --print-sql >> "$sql" || return 0
+        # D-26 needs only its first statement. An error in the rows kept for review would discard it.
+        bash "$SCRIPT_DIR/${id//-/}_check.sh" --print-sql |
+            awk -v id="$id" '!done { print } id=="D-26" && /;[[:space:]]*$/ { done=1 }' >> "$sql" || return 0
         printf "SELECT 'CIIP:END:%s' FROM DUAL;\n" "$id" >> "$sql"
     done
     printf 'EXIT;\n' >> "$sql"
@@ -424,6 +490,27 @@ altibase_auto_catalog() (
             : > "$directory/live-${fields[i]}"
         fi
         rm -f -- "$directory/query-output"
+    done
+    # This session connected, so asking for names does not repeat a failed login.
+    for (( i=0; i<${#ids[@]}; i++ )); do
+        [[ -f "$directory/live-${fields[i]}" ]] || continue
+        case "${ids[i]}" in D-05|D-09|D-18|D-21) ;; *) continue ;; esac
+        LC_ALL=C awk -F: '
+            $3=="COUNT" && NF==7 && $4!=$5 { listed=1 }
+            $3=="COUNT" && NF==6 && $5>0 { listed=1 }
+            $3=="COUNT" && NF==5 && $4>0 { listed=1 }
+            END { exit !listed }
+        ' "$directory/${fields[i]}" || continue
+        { altibase_scope_query; altibase_names_sql "${ids[i]}"; echo 'EXIT;'; } > "$directory/names.sql"
+        local log="$CIIP_COMMAND_LOG"
+        if [[ -s "$directory/session-${fields[i]}.log.text" ]]; then log="$directory/session-${fields[i]}.log"; fi
+        if CIIP_COMMAND_LOG="$log" altibase_private_query "$directory/names.sql" "$directory/names.out" &&
+           altibase_extract_scoped "$directory/names.out" > "$directory/names.rows"; then
+            LC_ALL=C sed -n 's/^[[:space:]]*\(CIIP:NAME:.*[^[:space:]]\)[[:space:]]*$/\1/p' \
+                "$directory/names.rows" > "$directory/names-${fields[i]}"
+            [[ -s "$directory/names-${fields[i]}" ]] || rm -f -- "$directory/names-${fields[i]}"
+        fi
+        rm -f -- "$directory/names.sql" "$directory/names.out" "$directory/names.rows"
     done
 )
 
@@ -474,11 +561,11 @@ altibase_run() (
     scratch=$(mktemp -d) || return 1
     trap "$(printf 'command_log_clear; rm -rf -- %q' "$scratch")" EXIT
     # 상위 일괄 실행이 넘긴 직접 조회 표시는 유지한다.
-    local inherited_live="${CIIP_ALTIBASE_D21_LIVE:-}"
+    local inherited_live="${CIIP_ALTIBASE_D21_LIVE:-}" inherited_names="${CIIP_ALTIBASE_NAMES:-}"
     adopted_target="${CIIP_ALTIBASE_TARGET:-}"
     altibase_import "$scratch" "$ITEM_ID"
     altibase_apply_input "$ITEM_ID" "$scratch"
-    if is_runall_mode; then CIIP_ALTIBASE_D21_LIVE="$inherited_live"; fi
+    if is_runall_mode; then CIIP_ALTIBASE_D21_LIVE="$inherited_live"; CIIP_ALTIBASE_NAMES="$inherited_names"; fi
     altibase_evaluate "$@"
     if ! is_runall_mode && [[ "${altibase_record[3]}" == MANUAL ]]; then
         if [[ ! -f "$scratch/eof" ]]; then altibase_ask_target; fi
@@ -526,6 +613,7 @@ altibase_prepare_record() {
             altibase_record[4]+=" 입력 파일의 대상·포트 또는 조회 오류를 확인하고 증적을 다시 수집하세요."
         fi
         altibase_record[4]+=" 후속 인터뷰에서 대상 인스턴스의 원본 조회 결과와 기관 기준을 대조하세요."
+        [[ -n "${altibase_record[5]}" ]] || altibase_record[5]="- 점검 증적: 확인 불가"
     fi
     if is_runall_mode && [[ -n "${CIIP_ALTIBASE_SESSION_LOG:-}" && -s "$CIIP_ALTIBASE_SESSION_LOG.ids" ]]; then
         local ids

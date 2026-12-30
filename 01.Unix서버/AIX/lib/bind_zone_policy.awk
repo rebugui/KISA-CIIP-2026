@@ -39,7 +39,14 @@ acl_depth > 0 {
     if ($0 ~ /[{][[:space:]]*$/) depth++
     next
 }
+# "} keys {" 같은 행은 닫고 다시 열어 깊이가 같다.
+/^[[:space:]]*}.*[{][[:space:]]*$/ { next }
 $1 == "plugin" { review++ }
+# rndc addzone으로 더한 영역은 이 출력에 나오지 않는다.
+$1 == "allow-new-zones" && $2 == "yes;" {
+    review++
+    if (details) rows = rows "\n  - allow-new-zones yes: 실행 중 추가한 영역은 rndc로 확인 필요"
+}
 scope[depth] == "view" && ($1 ~ /^(match-clients|match-destinations)$/ ||
     ($1 == "match-recursive-only" && $2 == "yes;")) { restricted_view[block[depth]] = 1 }
 /[{][[:space:]]*$/ {

@@ -60,7 +60,8 @@ try {
     $validTimeout = [int]::TryParse([string]$effective['ScreenSaveTimeOut'], [ref]$timeout)
     $commandOutput = @(
         foreach ($setting in 'SCRNSAVE.EXE','ScreenSaveActive','ScreenSaveTimeOut','ScreenSaverIsSecure') {
-            $displayValue = if ($null -eq $effective[$setting]) { '확인 불가' } else { Format-CiipValue $effective[$setting] }
+            $displayValue = if (!$effective.ContainsKey($setting)) { '미설정' }
+                elseif ($null -eq $effective[$setting]) { '확인 불가' } else { Format-CiipValue $effective[$setting] }
             $origin = if ($sources[$setting]) { " ($($sources[$setting]))" } else { '' }
             "- $($setting): $displayValue$origin"
         }

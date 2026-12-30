@@ -25,9 +25,16 @@ diagnose_dbms_account_sharing() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="동일한 DB의 전체 계정 조회 및 실제 사용 구분 증적을 지정하세요."
 
-    if [[ -f "$catalog" && -r "$catalog" && -f "$usage" && -r "$usage" ]]; then
-        dbms_submission "$usage"
-        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -F '\t' -v bom=$'\xef\xbb\xbf' '
+    local usage_input="$usage" reason=""
+    if [[ -f "$catalog" && -r "$catalog" ]]; then
+        if [[ -f "$usage" && -r "$usage" ]]; then
+            dbms_submission "$usage"
+        else
+            usage_input=/dev/null
+            reason="경로 미지정"
+            if [[ -n "$usage" ]]; then reason="읽기 실패"; fi
+        fi
+        if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -F '\t' -v missing="$reason" -v bom=$'\xef\xbb\xbf' '
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, "") }
@@ -73,13 +80,17 @@ diagnose_dbms_account_sharing() {
                 print total, reviewed+0, shared+0
                 for (i=1; i<=total; i++) {
                     key=ordered[i]
-                    if (classified[key]=="SHARED") print "공유 계정: " substr(key,9)
+                    if (missing!="") print "사용 유형 미확인 계정: " substr(key,9)
+                    else if (classified[key]=="SHARED") print "공유 계정: " substr(key,9)
                     else if (!classified[key] || classified[key]=="UNKNOWN") print "사용 미확인 계정: " substr(key,9)
                 }
             }
-        ' /dev/fd/3 /dev/fd/4 3< "$catalog" 4< "$usage")"; then
+        ' /dev/fd/3 /dev/fd/4 3< "$catalog" 4< "$usage_input")"; then
             read -r total reviewed shared <<< "$counts"
             evidence="- 전체 계정: ${total}개"$'\n'"- 사용 확인: ${reviewed}개"$'\n'"- 공유 계정: ${shared}개"
+            if [[ -n "$reason" ]]; then
+                evidence="- 전체 계정: ${total}개"$'\n'"- 사용 유형 파일: $reason"
+            fi
             if [[ "$counts" == *$'\n'* ]]; then
                 local line display
                 while IFS= read -r line; do
@@ -87,7 +98,9 @@ diagnose_dbms_account_sharing() {
                     evidence+=$'\n'"- $display"
                 done <<< "${counts#*$'\n'}"
             fi
-            if (( shared )); then
+            if [[ -n "$reason" ]]; then
+                summary="계정별 사용 유형 자료를 지정하세요."
+            elif (( shared )); then
                 result="VULNERABLE"
                 status="취약"
                 summary="여러 사람이 같은 DB 로그인 계정을 사용하고 있습니다."
@@ -117,6 +130,7 @@ diagnose_dbms_account_sharing() {
         fi
     fi
 
+    if [[ -n "${mysql_query_note:-}" ]]; then evidence+=$'\n'"- 카탈로그: $mysql_query_note"; fi
     if [[ "${mysql_submitted_catalog:-}" == 1 ]]; then
         evidence+="${evidence:+$'\n'}- DBA 제출 계정 목록: 접속 대상·서버 UUID·전체 행 수 확인"
     fi

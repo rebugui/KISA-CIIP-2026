@@ -1,7 +1,7 @@
 #!/bin/bash
 # @Last Updated: 2026-12-21
 # @Severity: 상
-# KISA CIIP 2026 | WebtoB | WEB-10 | 불필요한 프 록 시 설정 제한
+# KISA CIIP 2026 | WebtoB | WEB-10 | 불필요한 프록시 설정 제한
 
 set -euo pipefail
 
@@ -62,7 +62,7 @@ inspect_evidence() (
 )
 
 ITEM_ID="WEB-10"
-ITEM_NAME="불필요한 프 록 시 설정 제한"
+ITEM_NAME="불필요한 프록시 설정 제한"
 GUIDELINE_PURPOSE="불필요한 Proxy 설정을 제한하여 자원 낭비 예방 및 관리의 복잡성을 감소시키며, 중간자 공격 등의 해킹 공격으로부터 시스템 관련 정보가 노출되거나 악용되는 것을 방지하기 위함"
 GUIDELINE_THREAT="불필요한 Proxy 설정을 제한하지 않는 경우 공격자가 Proxy 서버를 이용하여 원래 의도되지 않은 방식으로 시스템에 접근하거나 시스템 관련 정보가 유출될 위험이 존재함"
 GUIDELINE_CRITERIA_GOOD="불필요한 Proxy 설정을 제한한 경우"
@@ -85,6 +85,7 @@ if scan="$(inspect_evidence WebtoB "${CIIP_WEBTOB_APPROVED_PROXY_ROUTES:-}" "$@"
     read -r result checked observed excess incomplete <<< "$scan"
     printf -v evidence -- '- 설정: %s개\n- 프록시 경로 또는 후보: %s건\n- 미승인 경로: %s건\n- 확인 불가: %s개' \
         "$checked" "$observed" "$excess" "$incomplete"
+    if (( ! $# )); then evidence="- 프록시 경로: 입력 없음, 확인 불가"; fi
     case "$result" in
         GOOD) status="양호"; summary="확인한 범위의 프록시 설정이 운영 승인 기준을 충족합니다." ;;
         VULNERABLE) status="취약"; summary="승인되지 않은 프록시 경로가 확인되었습니다." ;;

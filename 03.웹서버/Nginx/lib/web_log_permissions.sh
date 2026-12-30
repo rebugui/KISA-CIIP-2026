@@ -22,16 +22,49 @@ read_web_log_owner() {
     command_value stat -c '%u' "$1" 2>/dev/null || command_value stat -f '%u' "$1" 2>/dev/null
 }
 
+# Keep the paths behind the review counts. Only the report reads them.
+web_log_review_note() {
+    local shown
+    ciip_display_name shown "$2"
+    review_rows+="$1"$'\t'"$shown"$'\n'
+}
+
+web_log_missing_note() {
+    local shown
+    ciip_display_name shown "$1"
+    [[ $'\n'"${web_log_missing_paths:-}"$'\n' == *$'\n'"  - $shown"$'\n'* || "${web_log_config_evidence:-}" == *"$shown"* ]] ||
+        web_log_missing_paths+=$'\n'"  - $shown"
+}
+
+# One line per reason, owner or group: the count and up to five paths.
+web_log_review_summary() {
+    LC_ALL=C awk -F '\t' '
+        !($1 in count) { order[++total]=$1 }
+        { count[$1]++ }
+        !seen[$1,$2]++ { if (++paths[$1] <= 5) list[$1]=list[$1] (paths[$1]>1 ? ", " : "") $2 }
+        END {
+            for (i=1; i<=total; i++) {
+                reason=order[i]
+                more=paths[reason]>5 ? " 외 " paths[reason]-5 "개" : ""
+                print "  - " reason ": " count[reason] "건 (" list[reason] more ")"
+            }
+        }' <<< "${review_rows%$'\n'}"
+}
+
 web_log_owner_is_approved() {
     local owner
-    owner="$(read_web_log_owner "$1")" &&
-        [[ "$owner" =~ ^[0-9]+$ && ( "$owner" == 0 || "$owner" == "$approved_uid" ) ]]
+    owner="$(read_web_log_owner "$1")" || owner=""
+    web_log_owner_label="소유 UID 확인 불가"
+    [[ ! "$owner" =~ ^[0-9]+$ ]] || web_log_owner_label="소유 UID $owner"
+    [[ "$owner" =~ ^[0-9]+$ && ( "$owner" == 0 || "$owner" == "$approved_uid" ) ]]
 }
 
 web_log_group_is_approved() {
     local group
-    group=$(command_value stat -c '%g' "$1" 2>/dev/null || command_value stat -f '%g' "$1" 2>/dev/null) &&
-        [[ "$group" =~ ^[0-9]+$ && ( "$group" == 0 || "$group" == "$approved_gid" ) ]]
+    group=$(command_value stat -c '%g' "$1" 2>/dev/null || command_value stat -f '%g' "$1" 2>/dev/null) || group=""
+    web_log_group_label="그룹 GID 확인 불가"
+    [[ ! "$group" =~ ^[0-9]+$ ]] || web_log_group_label="그룹 GID $group"
+    [[ "$group" =~ ^[0-9]+$ && ( "$group" == 0 || "$group" == "$approved_gid" ) ]]
 }
 
 # 0: 그룹 구성원이 root·승인 UID뿐, 1: 다른 구성원 있음, 2: 확인 불가.
@@ -74,20 +107,23 @@ inspect_web_log_ancestors() {
         parent="${parent:-/}"
         if ! mode="$(read_web_log_mode "$parent")"; then
             incomplete=1
+            web_log_review_note "상위 폴더 권한 조회 실패" "$parent"
         elif (( (8#$mode & 01003) == 0003 )); then
             parent_unsafe=$((parent_unsafe + 1))
             ciip_display_name shown_parent "$parent"
             [[ "$parent_paths" == *" [$shown_parent]"* ]] || parent_paths+=" [$shown_parent]"
         else
-            web_log_owner_is_approved "$parent" || owner_unknown=$((owner_unknown+1))
-            if web_log_path_needs_acl_review "$parent"; then acl_unknown=$((acl_unknown+1)); fi
+            web_log_owner_is_approved "$parent" || { owner_unknown=$((owner_unknown+1)); web_log_review_note "$web_log_owner_label" "$parent"; }
+            if web_log_path_needs_acl_review "$parent"; then acl_unknown=$((acl_unknown+1)); web_log_review_note "ACL 확인 필요" "$parent"; fi
             if (( (8#$mode & 0022) != 0 )); then
                 if (( (8#$mode & 01000) != 0 )); then
-                    web_log_owner_is_approved "$child" || owner_unknown=$((owner_unknown+1))
+                    web_log_owner_is_approved "$child" || { owner_unknown=$((owner_unknown+1)); web_log_review_note "$web_log_owner_label" "$child"; }
                 elif (( (8#$mode & 0002) != 0 )); then
                     incomplete=1
+                    web_log_review_note "상위 폴더의 기타 사용자 쓰기 권한" "$parent"
                 elif ! web_log_group_is_approved "$parent"; then
                     group_unknown=$((group_unknown+1))
+                    web_log_review_note "$web_log_group_label" "$parent"
                 fi
             fi
         fi
@@ -117,6 +153,7 @@ diagnose_web_log_permissions() {
     local group_write_unknown=0 members gid
     if [[ -z "${CIIP_COMMAND_LOG:-}" ]] && declare -F command_log_start >/dev/null; then command_log_start; fi
     local parent_paths="" unsafe_paths="" unread_paths="" shown_entry
+    local review_rows="" review_summary="" web_log_missing_paths="" web_log_owner_label="" web_log_group_label=""
     case "$variable" in
         CIIP_JEUS_LOG_DIR|CIIP_WEBTOB_LOG_DIR)
             directory_mask=05027
@@ -143,12 +180,16 @@ diagnose_web_log_permissions() {
             ! directory="$(web_log_directory "$directory")" ||
             [[ "$directory" == / ]]; then
             incomplete=1
+            [[ -z "$requested" ]] || web_log_review_note "절대 경로가 아니거나 링크이거나 열 수 없음" "$requested"
             continue
         fi
         scanned=$((scanned + 1))
         initial_files=$files
         scan_status=1
-        if [[ "$requested" != "$directory" ]]; then incomplete=1; fi
+        if [[ "$requested" != "$directory" ]]; then
+            incomplete=1
+            web_log_review_note "링크가 포함된 경로" "$requested"
+        fi
         inspect_web_log_ancestors "$directory"
         while IFS= read -r -d '' entry; do
             if [[ -z "$entry" ]]; then
@@ -160,6 +201,7 @@ diagnose_web_log_permissions() {
             fi
             if [[ -L "$entry" ]]; then
                 incomplete=1
+                web_log_review_note "심볼릭 링크" "$entry"
                 continue
             elif [[ -d "$entry" ]]; then
                 directories=$((directories + 1))
@@ -169,6 +211,7 @@ diagnose_web_log_permissions() {
                 disallowed=$file_mask
             else
                 incomplete=1
+                web_log_review_note "일반 파일이 아님" "$entry"
                 continue
             fi
             if ! mode="$(read_web_log_mode "$entry")"; then
@@ -193,14 +236,17 @@ diagnose_web_log_permissions() {
                 ciip_display_name shown_entry "$entry"
                 unsafe_paths+=$'\n'"  - $shown_entry (권한 $mode)"
             fi
-            web_log_owner_is_approved "$entry" || owner_unknown=$((owner_unknown+1))
+            web_log_owner_is_approved "$entry" || { owner_unknown=$((owner_unknown+1)); web_log_review_note "$web_log_owner_label" "$entry"; }
             if (( (8#$mode & 0070) != 0 )) && ! web_log_group_is_approved "$entry"; then
                 group_unknown=$((group_unknown+1))
+                web_log_review_note "$web_log_group_label" "$entry"
             fi
-            if web_log_path_needs_acl_review "$entry"; then acl_unknown=$((acl_unknown+1)); fi
+            if web_log_path_needs_acl_review "$entry"; then acl_unknown=$((acl_unknown+1)); web_log_review_note "ACL 확인 필요" "$entry"; fi
         done < <(command_exec find "$directory" -print0 2>/dev/null && printf '\0%s\0' 0 || printf '\0%s\0' "$?")
         if [[ "$scan_status" != 0 ]] || (( initial_files == files )); then
             incomplete=1
+            if [[ "$scan_status" != 0 ]]; then web_log_review_note "하위 경로 목록 조회 실패" "$directory"
+            else web_log_review_note "로그 파일 없음" "$directory"; fi
         fi
     done
 
@@ -226,6 +272,10 @@ diagnose_web_log_permissions() {
     (( ! group_write_unknown )) || evidence+=$'\n'"- 그룹 쓰기 파일의 그룹 구성원 확인 불가: ${group_write_unknown}건"
     [[ -z "$unsafe_paths" ]] || evidence+=$'\n'"- 권고 권한을 초과한 경로:${unsafe_paths}"
     [[ -z "$unread_paths" ]] || evidence+=$'\n'"- 권한을 읽지 못한 경로:${unread_paths}"
+    if [[ -n "$review_rows" ]] && review_summary="$(web_log_review_summary)"; then
+        evidence+=$'\n'"- 확인이 필요한 경로:"$'\n'"$review_summary"
+    fi
+    [[ -z "$web_log_missing_paths" ]] || evidence+=$'\n'"- 점검 대상에 없는 로그 경로:${web_log_missing_paths}"
     [[ -z "${web_log_config_evidence:-}" ]] || evidence+=$'\n'"$web_log_config_evidence"
     [[ -z "$parent_paths" ]] || evidence+=$'\n'"- 해당 상위 경로:${parent_paths}"
     if (( scanned )); then

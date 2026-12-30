@@ -61,6 +61,15 @@ audit_linux_time_sync() {
             command_result+=$'\n'"- ${file}: 확인 불가 (조회 실패)"
         fi
     done
+    for file in /etc/systemd/timesyncd.conf /etc/systemd/timesyncd.conf.d/*.conf; do
+        [[ -f "$file" ]] || continue
+        if sources=$(command_exec awk '/^[[:space:]]*(NTP|FallbackNTP)[[:space:]]*=/ { print }' "$file" 2>/dev/null); then
+            time_source_list "$sources"
+            command_result+=$'\n'"- $file 시간 소스 선언: $count개 (실제 선택 서버는 별도 확인)$details"
+        else
+            command_result+=$'\n'"- $file: 확인 불가 (조회 실패)"
+        fi
+    done
 
     if command -v chronyc >/dev/null 2>&1; then
         if sources=$(command_exec LC_ALL=C chronyc -n sources 2>/dev/null); then

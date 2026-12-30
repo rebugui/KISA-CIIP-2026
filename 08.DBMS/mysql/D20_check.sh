@@ -30,7 +30,7 @@ GUIDELINE_CRITERIA_BAD="ObjectOwner가 일반 사용자에게도 존재하는 �
 GUIDELINE_REMEDIATION="Object Owner를 SYS, SYSTEM, 관리자 계정으로 제한 설정"
 
 evidence="- 대조할 자료: 객체별 관리 책임 계정과 기관의 승인 계정 목록"
-mysql_details evidence "객체와 DEFINER" "SELECT CONCAT(kind, ' ', db, '.', name, ': ', definer) FROM (
+mysql_details evidence "점검 계정에 보이는 객체와 DEFINER" "SELECT CONCAT(kind, ' ', db, '.', name, ': ', definer) FROM (
     SELECT 'VIEW' AS kind, TABLE_SCHEMA AS db, TABLE_NAME AS name, DEFINER AS definer FROM information_schema.VIEWS
     UNION ALL SELECT ROUTINE_TYPE, ROUTINE_SCHEMA, ROUTINE_NAME, DEFINER FROM information_schema.ROUTINES
     UNION ALL SELECT 'TRIGGER', TRIGGER_SCHEMA, TRIGGER_NAME, DEFINER FROM information_schema.TRIGGERS

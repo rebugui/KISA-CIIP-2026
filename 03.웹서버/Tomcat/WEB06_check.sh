@@ -58,11 +58,12 @@ show_context_settings() {
             [[ "$tag" == LINKINFO ]] || continue
             case "$allow" in
                 v) allow=미지정 ;;
-                vtrue|vfalse) allow=${allow#v} ;;
+                vtrue) allow=켜짐 ;;
+                vfalse) allow=꺼짐 ;;
                 *) allow="확인 불가" ;;
             esac
             if [[ "$aliases" == v ]]; then aliases=미지정; else aliases=있음; fi
-            evidence+=$'\n'"- $display:$line $kind allowLinking=$allow, aliases=$aliases"
+            evidence+=$'\n'"- $display:$line $kind 링크 허용: $allow, 별칭: $aliases"
             if [[ "$extra" == true ]]; then evidence+=", 추가 리소스 있음"; fi
         done <<< "$facts"
     done
@@ -70,21 +71,34 @@ show_context_settings() {
 if (( $# )); then
     show_context_settings "$@"
 else
-    # The reference inventory must not change the base or arguments used for the verdict.
+    # An enabled link is a finding wherever it applies. Everything else in this
+    # inventory stays reference material, because blocked access cannot be confirmed here.
     evidence="- 판정용 서술자: 미제출
 - 링크 허용 설정: 확인 불가 (전체 적용 범위 미확인)"
-    if context_notes=$(
+    context_notes=$(
         source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
         tc_select_base
         if [[ -n "$tc_base" ]] && (( ! tc_ambiguous )); then
             tc_inventory_apps
             evidence="$tc_details"
             show_context_settings ${tc_contexts[@]+"${tc_contexts[@]}"}
+            if scan="$(inspect_tomcat_web_descriptors links incomplete ${tc_contexts[@]+"${tc_contexts[@]}"} 2>/dev/null)" &&
+                [[ "$scan" == VULNERABLE\ * ]]; then
+                read -r result checked findings incomplete <<< "$scan"
+                printf '%s\n' "- 링크 허용 설정: ${findings}건"
+                printf '%s' "$evidence"
+                exit 3
+            fi
         else
             evidence="$tc_details"$'\n- Context: 확인 불가 (실행 범위 미확인)'
         fi
         printf '%s' "$evidence"
-    ); then
+    ) && collected=0 || collected=$?
+    if (( collected == 3 )); then
+        result=VULNERABLE status="취약"
+        summary="심볼릭 링크를 허용하는 Context 또는 Resources 설정을 확인했습니다."
+        evidence="$context_notes"
+    elif (( collected == 0 )); then
         evidence+=$'\n- 자동 수집 참고 자료 (판정 제외)\n'"$context_notes"
     else
         evidence+=$'\n- Context 참고 자료: 확인 불가 (목록 조회 실패)'

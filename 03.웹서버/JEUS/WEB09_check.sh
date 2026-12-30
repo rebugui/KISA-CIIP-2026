@@ -35,8 +35,45 @@ collect_web_processes() {
     done
 }
 
+# Print every non-root worker UID with 1 when it owns a directory of its instance. Any user
+# can write any path in a command line, but only an owned directory ties the UID to it.
+other_worker_uids() {
+    local rows uid path dir owned=" " unowned=" "
+    local -a web_source=(ps -e -ww -o uid= -o args=)
+    rows=$(ciip_web_filter awk '
+        {
+            executable=$2
+            sub(/^.*\//, "", executable)
+            if ($1 !~ /^[0-9]+$/ || $1 ~ /^0+$/ || executable !~ /^(java$)/) next
+            path=""; bootstrap=0
+            for (i=3; i<=NF; i++) {
+                if ($i ~ /^-Djeus[.]home=.+/) path=substr($i, index($i, "=")+1)
+                if ($i == "jeus.server.ServerBootstrapper" ||
+                    $i == "jeus.server.admin.MasterServerBootstrapper" ||
+                    $i == "jeus.server.admin.DomainAdminServerBootstrapper") bootstrap=1
+            }
+            if (path != "" && bootstrap) print $1 "\t" path
+        }
+    ' 2>/dev/null) || return 1
+    while IFS=$'\t' read -r uid path; do
+        [[ -n "$uid" && "$owned" != *" $uid "* ]] || continue
+        for dir in "$path" "$path/domains" "$path/logs"; do
+            web_source=(ls -Lnd "$dir")
+            if [[ "$(ciip_web_filter awk 'NR==1 && $1 ~ /^d/ { print $3 }' 2>/dev/null)" == "$uid" ]]; then
+                owned+="$uid "
+                continue 2
+            fi
+        done
+        if [[ "$unowned" != *" $uid "* ]]; then unowned+="$uid "; fi
+    done <<< "$rows"
+    for uid in $owned; do printf '%s 1\n' "$uid"; done
+    for uid in $unowned; do
+        if [[ "$owned" != *" $uid "* ]]; then printf '%s 0\n' "$uid"; fi
+    done
+}
+
 diagnose_vendor_web_worker_account() {
-    local product="$1" approved_uid="$2" counts observed root_workers other
+    local product="$1" approved_uid="$2" counts observed=0 root_workers other
     local -a columns=(-o args=)
     local result="MANUAL" status="수동진단" evidence=""
     local summary="서비스가 구동 중인 호스트에서 실행 계정과 승인된 전용 UID를 확인하세요."
@@ -107,23 +144,41 @@ diagnose_vendor_web_worker_account() {
         evidence="- 요청 처리 프로세스: 조회 불가"
     fi
 
-    if [[ "$result" == GOOD ]]; then
-        local admin=0
-        web_account_admin_state "$approved_uid" || admin=$?
-        case "$admin" in
-            0) evidence+=$'\n- sudo 규칙: 해당 없음' ;;
-            1)
-                result="VULNERABLE" status="취약"
-                summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
-                evidence+=$'\n- sudo 규칙: 전체 명령 허용'
-                ;;
-            *)
-                result="MANUAL" status="수동진단"
-                summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
-                evidence+=$'\n- 관리자 권한: 확인 불완전'
-                ;;
-        esac
-        evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정. doas·polkit·capabilities 등 다른 권한 경로는 확인하지 않았습니다.'
+    # Administrator rights do not depend on the approval.
+    if [[ "$result" != VULNERABLE ]] && (( observed )); then
+        local admin approved=0 queried=0 uid confirmed candidates=""
+        if [[ "$result" == GOOD ]]; then approved=1 candidates="$approved_uid 1"
+        elif ! candidates="$(other_worker_uids)"; then
+            candidates=""
+            evidence+=$'\n- sudo 규칙: 조회하지 않음 (프로세스 재조회 실패)'
+        fi
+        while read -r uid confirmed; do
+            [[ -n "$uid" ]] || continue
+            if [[ "$confirmed" != 1 ]]; then
+                evidence+=$'\n'"- UID $uid sudo 규칙: 조회하지 않음 (프로세스 인자에 적힌 폴더가 이 계정 소유가 아님)"
+                continue
+            fi
+            queried=1 admin=0
+            web_account_admin_state "$uid" || admin=$?
+            case "$admin" in
+                0) evidence+=$'\n'"- UID $uid sudo 규칙: 해당 없음" ;;
+                1)
+                    result="VULNERABLE" status="취약"
+                    summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
+                    evidence+=$'\n'"- UID $uid sudo 규칙: 전체 명령 허용"
+                    ;;
+                *)
+                    if (( approved )); then
+                        result="MANUAL" status="수동진단"
+                        summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
+                    fi
+                    evidence+=$'\n'"- UID $uid 관리자 권한: 확인 불가 (그룹 또는 sudo 권한 미확인)"
+                    ;;
+            esac
+        done <<< "$candidates"
+        if (( queried )); then
+            evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정 (doas·polkit·capabilities 등 미확인)'
+        fi
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \

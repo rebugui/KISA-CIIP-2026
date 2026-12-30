@@ -115,6 +115,15 @@ diagnose() {
         done
         command_result="- 확인한 r 서비스 신뢰 파일: ${checked}건"$'\n'"- 소유자·권한·전체 허용 규칙 기준 미충족: ${violations}건$violation_list"
         command_result+=$'\n'"- 확인 불가: ${unknown}건$unknown_list"
+        local service_probe=""
+        if (( violations > 0 )) && [[ "$service_state" != ACTIVE && "$service_state" != INACTIVE && -z "$r_observed" ]]; then
+            service_probe="$(ciip_r_service_probe /etc/inetd.conf /etc/xinetd.conf /etc/xinetd.d)"
+            case "$service_probe" in
+                active) service_state=ACTIVE; command_result+=$'\n- r 서비스 자동 조회: 사용 중' ;;
+                trace) command_result+=$'\n- r 서비스 자동 조회: 사용 흔적 있음(설정 항목, 이름이 같은 systemd 서비스 또는 TCP 512~514 수신), 실행은 확인되지 않음' ;;
+                *) command_result+=$'\n- r 서비스 자동 조회: 실행 중인 서비스가 확인되지 않음(조회 실패 포함)' ;;
+            esac
+        fi
         if [[ "$service_state" == INACTIVE ]]; then
             diagnosis_result="GOOD"
             status="양호"
@@ -132,7 +141,7 @@ diagnose() {
         fi
     fi
     if [[ -n "$r_observed" ]]; then
-        command_result+=$'\n'"- 담당자 값 불일치: CIIP_R_COMMAND_SERVICE_STATE=INACTIVE이지만 $([[ "$r_observed" == active ]] && echo 'r 서비스 사용 중' || echo 'r 서비스 사용 흔적 있음(설정 항목 또는 TCP 512~514 수신)')"
+        command_result+=$'\n'"- 담당자 값 불일치: CIIP_R_COMMAND_SERVICE_STATE=INACTIVE이지만 $([[ "$r_observed" == active ]] && echo 'r 서비스 사용 중' || echo 'r 서비스 사용 흔적 있음(설정 항목, 이름이 같은 systemd 서비스 또는 TCP 512~514 수신)')"
         if [[ "$diagnosis_result" != VULNERABLE ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"

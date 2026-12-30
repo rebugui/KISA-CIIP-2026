@@ -92,9 +92,11 @@ diagnose_cubrid_accounts() {
                 fi
             else
                 summary="증적 또는 승인 목록 형식을 확인하고 기본 계정이 포함된 전체 조회 결과를 다시 수집하세요."
+                cubrid_unreviewed_accounts "$evidence_file" "승인 미확인 관리자 계정" "$expected_label"
             fi
         else
             summary="대상 DB에 적용되는 승인 계정 목록을 한 줄에 한 계정씩 제공하세요."
+            cubrid_unreviewed_accounts "$evidence_file" "승인 미확인 관리자 계정" "$expected_label"
         fi
     fi
 

@@ -34,16 +34,21 @@ GUIDELINE_CRITERIA_BAD="LDAP 연결 인증 시 안전한 비밀번호 다이제�
 GUIDELINE_REMEDIATION="LDAP 연결 인증 시 SHA-256 이상의 알고리즘을 사용하도록 설정"
 
 scope=partial
+tc_details=""
 if (( $# == 0 )); then
     base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
     if [[ -n "$base" ]]; then
+        # The base of the running instance comes before the environment.
+        source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
+        tc_select_base
+        base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
         shopt -s nullglob
         set -- "$base/conf/server.xml" "$base/conf/context.xml" \
             "$base"/conf/*/*/*.xml "$base"/webapps/*/META-INF/context.xml
     fi
 fi
 
-if tomcat_scope_matches context "$@" 2>/dev/null; then scope=complete; fi
+if tomcat_scope_matches context "$@" 2>/dev/null && [[ -z "${tc_other:-}" ]]; then scope=complete; fi
 result="MANUAL"
 status="수동진단"
 summary="활성 서버 및 애플리케이션의 Realm 설정 범위를 확인하세요."
@@ -61,6 +66,8 @@ if scan="$(web_evidence_details=1 inspect_tomcat_web_descriptors ldap "$scope" "
         summary="LDAP Realm이 구성되어 있습니다. 실제 인증 방식과 LDAP 서버의 기본 다이제스트 정책, 기존 계정에 적용된 알고리즘을 확인하세요."
     fi
 fi
+if [[ -n "$tc_details" ]] && tc_other_installation "$result"; then result="MANUAL" status="수동진단"; fi
+if [[ -n "$tc_details" ]]; then evidence+=$'\n'"$tc_details"; fi
 
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" \

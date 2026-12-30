@@ -75,6 +75,7 @@ diagnose() {
             command_result+="- $file 접근 맵 선언: 확인 불가 (조회 실패)"$'\n'
         fi
     done
+    linux_relay_lines
     command_result="${command_result%$'\n'}"
 
     local service_state service_evidence

@@ -47,19 +47,27 @@ diagnose() {
     audit_linux_password_algorithms "/etc/pam.d/common-password"
 
     if [[ "$diagnosis_result" == GOOD ]]; then
-        local inline_weak=""
-        if ! inline_weak="$(command_exec awk -F: '
-            !/^[#+-]/ && ($2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/)) { printf "%s ", $1 }
+        local inline_weak="" inline_review=""
+        if ! inline_weak="$(command_exec LC_ALL=C awk -F: "$linux_safe_hash_awk"'
+            /^[#+-]/ { next }
+            $2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/) { printf "%s ", $1; next }
+            $2 != "" && $2 != "x" && $2 !~ /^[!*]/ && !safe_hash($2) { review = review $1 " " }
+            END { print ":" review }
         ' /etc/passwd 2>/dev/null)"; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="/etc/passwd의 비밀번호 필드를 확인하지 못함"
             command_result+=$'\n'"- /etc/passwd 비밀번호 필드: 확인 불가"
-        elif [[ -n "$inline_weak" ]]; then
+        elif inline_review="${inline_weak#*:}" inline_weak="${inline_weak%%:*}"; [[ -n "$inline_weak" ]]; then
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="/etc/passwd에 취약한 알고리즘의 해시가 저장된 계정: ${inline_weak% }"
             command_result+=$'\n'"- /etc/passwd에 취약한 해시가 있는 계정: ${inline_weak% }"
+        elif [[ -n "$inline_review" ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="/etc/passwd에 안전한 해시인지 확인되지 않은 비밀번호가 저장된 계정: ${inline_review% }"
+            command_result+=$'\n'"- /etc/passwd에 형식을 확인하지 못한 비밀번호가 있는 계정: ${inline_review% }"
         fi
     fi
 

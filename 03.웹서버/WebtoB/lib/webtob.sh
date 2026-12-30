@@ -297,33 +297,158 @@ web_main_config_missing() {
     return 1
 }
 
+# True when the reviewed http.m is the one WebtoB 5 reads from WEBTOBDIR, not a copy.
+webtob_installed_config() {
+    local base="${WEBTOBDIR:-}" other
+    base="${base%/}"
+    [[ "$base" == /* && -f "$base/config/http.m" && "${CIIP_WEBTOB_CONFIG:-}" -ef "$base/config/http.m" ]] || return 1
+    for other in "${WEBTOB_HOME:-}" "${WEBTOB6_HOME_PATH:-}"; do
+        [[ -z "$other" || "$other" -ef "$base" ]] || return 1
+    done
+}
+
+# True when a NODE names another installation folder than WEBTOBDIR. Its relative paths start there.
+webtob_other_install() {
+    local dir
+    while IFS= read -r dir; do
+        [[ -z "$dir" || "$dir" -ef "${WEBTOBDIR%/}" ]] || return 0
+    done < <(awk -F '\t' '$1=="NODE" && $3=="WEBTOBDIR" {print $4}' <<< "$1")
+    return 1
+}
+
+# Prints every DOCROOT of the installed http.m as an absolute path. Returns 2 with several NODEs.
+webtob_installed_roots() {
+    local base="${WEBTOBDIR%/}" rows
+    rows="$(webtob_collect CIIP_WEBTOB_KEYS=DOCROOT,WEBTOBDIR CIIP_WEBTOB_SECTION= awk -f "$SCRIPT_DIR/lib/webtob_text.awk" "$base/config/http.m" 2>/dev/null)" || return 1
+    ! webtob_other_install "$rows" || return 1
+    LC_ALL=C CIIP_WEB_ROOT="$base" awk -F '\t' '
+        BEGIN { base=ENVIRON["CIIP_WEB_ROOT"] }
+        function add(path) {
+            if (path !~ /^\//) path=base "/" path
+            while (path ~ /.\/[.]?$/) sub(/\/[.]?$/,"",path)
+            if (!seen[path]++) print path
+        }
+        $1=="NODE" && $3=="@" { if (!nodes[$2]++) total++ }
+        ($1=="NODE" || $1=="VHOST") && $3=="DOCROOT" { if ($1=="NODE") set[$2]=1; add($4) }
+        END { for (n in nodes) if (!(n in set)) add("docs"); exit !total ? 1 : total>1 ? 2 : 0 }' <<< "$rows"
+}
+
+# Lists settings that can serve folders outside DOCROOT. An ALIAS is judged on its own.
+webtob_linked_paths() {
+    webtob_text USERDIR,SCRIPTLOC,ICONDIR,REALPATH "" "$1" | LC_ALL=C awk -F '\t' '
+        $1=="DIRECTORY" && $3=="@" { print $6 "행: DIRECTORY " $2 }
+        $1!="ALIAS" && $3!="@" { print $6 "행: " $1 " " $2 ", " $3 "=" $4 }'
+}
+
+webtob_physical_directory() (
+    source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
+    ciip_web_directory "$1" physical 2>/dev/null
+)
+
+# Sets webtob_log_dirs from the installed http.m. Only log folders inside WEBTOBDIR are
+# scanned, because a shared folder such as /var/log also holds logs of other services.
+webtob_find_logs() {
+    local base="${WEBTOBDIR%/}" root rows value path rest known dir shown found="" excluded=""
+    local log_name='(^|[^A-Za-z])[Ll][Oo][Gg]([Ss]|[Ff][Ii][Ll][Ee][Ss]?)?([^A-Za-z]|$)'
+    webtob_log_dirs=()
+    [[ ! -d "$base/log" ]] || webtob_log_dirs+=("$base/log")
+    root="$(webtob_physical_directory "$base")" || root=""
+    if [[ "$(webtob_format "$base/config/http.m" "$base/config/http.m" 2>/dev/null)" == text ]] &&
+        rows="$(webtob_collect CIIP_WEBTOB_KEYS=FILENAME,WEBTOBDIR CIIP_WEBTOB_SECTION= awk -f "$SCRIPT_DIR/lib/webtob_text.awk" "$base/config/http.m" 2>/dev/null)"; then
+        rest="$(awk -F '\t' '
+            $1=="NODE" && $3=="@" {nodes++}
+            $1=="LOGGING" && $3=="@" {logs++}
+            $1=="LOGGING" && $3=="FILENAME" && $4!="" {files++}
+            END {
+                if (!logs) print "  - LOGGING 설정 없음: 로그 경로 확인 불가"
+                else if (logs!=files) print "  - FILENAME이 없는 LOGGING 설정: 로그 경로 확인 불가"
+                if (nodes>1) print "  - 여러 NODE: 다른 서버의 로그는 그 서버에서 확인해야 함"
+            }' <<< "$rows")"
+        if [[ -n "$rest" ]]; then
+            web_log_config_incomplete=1
+            excluded+=$'\n'"$rest"
+        fi
+        if webtob_other_install "$rows"; then
+            web_log_config_incomplete=1
+            excluded+=$'\n  - NODE의 WEBTOBDIR이 환경 변수와 다름: 그 설치 폴더의 로그는 확인 불가'
+        fi
+        while IFS= read -r value; do
+            [[ -n "$value" ]] || continue
+            path="$value"
+            [[ "$path" == /* ]] || path="$base/$path"
+            path="${path%/*}"
+            rest=""
+            if [[ -n "$root" ]] && dir="$(webtob_physical_directory "$path")"; then rest="${dir#"$root"/}"; fi
+            # Names such as blog, catalog or login are not log folders.
+            if [[ -z "$rest" || "$rest" == "$dir" || ! "${rest%%/*}" =~ $log_name ]]; then
+                web_log_config_incomplete=1
+                ciip_display_name shown "$value"
+                excluded+=$'\n'"  - $shown"
+                continue
+            fi
+            known=0
+            for dir in ${webtob_log_dirs[@]+"${webtob_log_dirs[@]}"}; do
+                [[ "$path" != "$dir" && "$path" != "$dir/"* ]] || known=1
+            done
+            (( known )) || webtob_log_dirs+=("$path")
+        done < <(awk -F '\t' '$1=="LOGGING" && $3=="FILENAME" {print $4}' <<< "$rows")
+    else
+        web_log_config_incomplete=1
+        excluded+=$'\n  - http.m의 로그 설정: 확인 불가'
+    fi
+    for dir in ${webtob_log_dirs[@]+"${webtob_log_dirs[@]}"}; do
+        ciip_display_name shown "$dir"
+        found+=$'\n'"  - $shown"
+    done
+    [[ -z "$found" ]] || web_log_config_evidence="- 자동으로 찾은 로그 폴더:$found"
+    [[ -z "$excluded" ]] ||
+        web_log_config_evidence+="${web_log_config_evidence:+$'\n'}- 자동으로 점검하지 않은 http.m 로그 대상:$excluded"
+}
+
 webtob_log_directory() (
     source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
     ciip_web_directory "$1" logical 2>/dev/null
 )
 
 web_log_other_targets() {
-    local config="${CIIP_WEBTOB_CONFIG:-}" rows value parent known
-    if [[ -z "$config" ]]; then webtob_running_present; return; fi
-    local format
-    format="$(webtob_format "$config" "$config" 2>/dev/null)" || return 0
-    if [[ "$format" != text ]]; then
-        ! webtob_policy_query logs "$format" "$config" >/dev/null 2>&1
-        return
+    local config="${CIIP_WEBTOB_CONFIG:-}" rows value target parent known missing=1
+    if [[ -z "$config" ]]; then
+        webtob_running_present || return 1
+        web_log_review_note "실행 중인 WebtoB의 로그 설정 확인 불가" "http.m 미지정"
+        return 0
     fi
-    rows="$(webtob_collect CIIP_WEBTOB_KEYS=FILENAME CIIP_WEBTOB_SECTION=LOGGING awk -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)" || return 0
-    while IFS= read -r value; do
-        [[ -n "$value" ]] || continue
-        [[ "$value" == /* ]] || return 0
-        value="$(webtob_log_directory "${value%/*}")" || return 0
+    local format
+    if ! format="$(webtob_format "$config" "$config" 2>/dev/null)"; then
+        web_log_review_note "로그 설정 확인 불가" "$config"
+        return 0
+    fi
+    if [[ "$format" != text ]]; then
+        ! webtob_policy_query logs "$format" "$config" >/dev/null 2>&1 || return 1
+        web_log_review_note "로그 설정 확인 불가" "$config"
+        return 0
+    fi
+    if ! rows="$(webtob_collect CIIP_WEBTOB_KEYS=FILENAME CIIP_WEBTOB_SECTION=LOGGING awk -f "$SCRIPT_DIR/lib/webtob_text.awk" "$config" 2>/dev/null)"; then
+        web_log_review_note "로그 설정 확인 불가" "$config"
+        return 0
+    fi
+    while IFS= read -r target; do
+        [[ -n "$target" ]] || continue
+        if [[ "$target" != /* ]]; then
+            missing=0; web_log_review_note "절대 경로가 아닌 로그 대상" "$target"
+            continue
+        fi
+        if ! value="$(webtob_log_directory "${target%/*}")"; then
+            missing=0; web_log_missing_note "$target"
+            continue
+        fi
         known=0
         for parent in "$@"; do
             parent="$(webtob_log_directory "$parent")" || continue
             [[ "$value" == "$parent" || "$value" == "$parent/"* ]] && known=1
         done
-        (( known )) || return 0
+        (( known )) || { missing=0; web_log_missing_note "$target"; }
     done < <(awk -F '\t' '$3=="FILENAME" {print $4}' <<< "$rows")
-    return 1
+    return "$missing"
 }
 
 webtob_rewrite_states() {

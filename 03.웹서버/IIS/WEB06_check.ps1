@@ -69,7 +69,8 @@ try {
                     -Display "Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $(ConvertTo-CiipArgument $location) -Filter 'system.webServer/asp' -Name enableParentPaths -ErrorAction Stop" -Fields Value
                 if ($property.Value -is [bool]) { $value = [string]$property.Value }
             } catch { }
-            $evidence.Add("- $location enableParentPaths: $value")
+            $parentText = if ($value -eq 'True') { '허용' } elseif ($value -eq 'False') { '차단' } else { '확인 불가' }
+            $evidence.Add("- $location ASP 상위 경로: $parentText")
             if ($value -ne 'True' -or $aspState -ne 'Installed' -or $site.State -ne 'Started') { continue }
             $pool = [string]$pools[$location]
             if (!$pool) { $evidence.Add("- [$location] 응용 프로그램 풀: 확인 불가"); continue }

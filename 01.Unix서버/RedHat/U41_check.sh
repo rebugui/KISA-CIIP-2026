@@ -45,6 +45,7 @@ diagnose() {
     local inspection_summary="자동 마운트 설정과 실제 서비스 상태를 대조하세요."
     local command_result=""
     local active=0 enabled=0 schedules=0 mount_count="" process_file process_name
+    local matched="" locations=""
 
     local state_rc=0 state_unknown=0
     command_exec systemctl is-active --quiet autofs.service amd.service automountd.service 2>/dev/null || state_rc=$?
@@ -61,21 +62,27 @@ diagnose() {
         command_processes
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null; then
-                case "$process_name" in automount|automountd|amd) active=1; break ;; esac
+                case "$process_name" in automount|automountd|amd) active=1; matched="$process_name"; break ;; esac
             fi
         done
     fi
     schedules="$(command_exec awk '
         /^[[:space:]]*#/ { next }
-        $4 ~ /(^|,)x-systemd[.]automount(,|$)/ || $3 == "autofs" { n++ }
-        END { print n+0 }
+        $4 ~ /(^|,)x-systemd[.]automount(,|$)/ || $3 == "autofs" { n++; rows=rows (n>1 ? ", " : "") NR "행" }
+        END { print n+0 ":" rows }
     ' /etc/fstab 2>/dev/null)" || schedules=""
+    if [[ "$schedules" == *:* ]]; then
+        locations="${schedules#*:}"
+        schedules="${schedules%%:*}"
+    fi
     mount_count="$(command_exec awk '/ - autofs / && $5 != "/proc/sys/fs/binfmt_misc" { n++ } END { print n+0 }' /proc/self/mountinfo 2>/dev/null)" || mount_count=""
     local daemon="확인되지 않음" startup="확인되지 않음" entries="확인 불가 (조회 실패)" mounts="확인 불가 (조회 실패)"
     if (( active )); then daemon="발견"; fi
     if (( enabled )); then startup="발견"; fi
     if [[ -n "$schedules" ]]; then entries="${schedules}건"; fi
     if [[ -n "$mount_count" ]]; then mounts="${mount_count}건"; fi
+    if [[ -n "$matched" ]]; then daemon+=" ($matched)"; fi
+    if [[ -n "$locations" ]]; then entries+=" ($locations)"; fi
     command_result="- 자동 마운트 데몬 실행 근거: $daemon"$'\n'"- 기동 등록 근거: $startup"
     command_result+=$'\n'"- /etc/fstab 자동 마운트 설정: $entries"$'\n'"- autofs 마운트: $mounts"
     if (( active > 0 )); then

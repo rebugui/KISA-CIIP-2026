@@ -71,12 +71,15 @@ diagnose() {
         if setting="$(command_exec awk '
             /^[[:space:]]*O[[:space:]]+PrivacyOptions[[:space:]]*=/ {
                 sub(/^[^=]*=/, "")
+                seen=($0 ~ /^[[:space:]]*[[:alnum:]_-]/)
                 noexpn=($0 ~ /(^|[[:space:],])(noexpn|goaway)([[:space:],]|$)/)
                 novrfy=($0 ~ /(^|[[:space:],])(novrfy|goaway)([[:space:],]|$)/)
             }
-            END { printf "noexpn=%d, novrfy=%d", noexpn, novrfy }
+            END {
+                printf "noexpn=%d, novrfy=%d (1은 설정됨, 0은 %s)", noexpn, novrfy, (seen ? "해당 행에서 미검출" : "미확인")
+            }
         ' "$file" 2>/dev/null)"; then
-            command_result+="- $file PrivacyOptions: ${setting} (1은 설정됨, 0은 미확인)"$'\n'
+            command_result+="- $file PrivacyOptions: ${setting}"$'\n'
         else
             command_result+="- $file PrivacyOptions: 확인 불가 (조회 실패)"$'\n'
         fi

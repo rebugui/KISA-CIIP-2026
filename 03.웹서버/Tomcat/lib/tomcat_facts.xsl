@@ -40,6 +40,43 @@
           <xsl:text>USERS&#9;</xsl:text><xsl:call-template name="line"/>
           <xsl:value-of select="concat('&#9;v',@name,'&#9;v',@pathname,'&#10;')"/>
         </xsl:for-each>
+        <xsl:if test="/Server">
+          <xsl:value-of select="concat('SCOPE&#9;',count(/Server/Service/Engine),'&#9;',count(//Host//Realm),'&#9;',count(//Realm[@localJndiResource]),'&#10;')"/>
+        </xsl:if>
+      </xsl:when>
+      <xsl:when test="$mode='privileged'">
+        <xsl:for-each select="//@privileged[translate(.,'FALSE','false')!='false']">
+          <xsl:value-of select="concat('PRIVILEGED&#9;v',.,'&#10;')"/>
+        </xsl:for-each>
+      </xsl:when>
+      <xsl:when test="$mode='manager-app'">
+        <xsl:for-each select="/*/*[local-name()='servlet' and namespace-uri()=namespace-uri(/*)]/*[local-name()='servlet-class' and starts-with(normalize-space(.),'org.apache.catalina.manager.')]">
+          <xsl:value-of select="concat('MANAGER&#9;',normalize-space(.),'&#10;')"/>
+        </xsl:for-each>
+        <xsl:for-each select="/*/*[local-name()='security-constraint']/*[local-name()='auth-constraint']/*[local-name()='role-name']">
+          <xsl:value-of select="concat('ROLE&#9;',normalize-space(.),'&#10;')"/>
+        </xsl:for-each>
+      </xsl:when>
+      <xsl:when test="$mode='error-pages'">
+        <xsl:for-each select="/*/*[local-name()='error-page']">
+          <xsl:text>ERRORPAGE&#9;</xsl:text><xsl:call-template name="line"/>
+          <xsl:value-of select="concat('&#9;v',normalize-space(*[local-name()='error-code']),'&#9;v',normalize-space(*[local-name()='exception-type']),'&#9;v',normalize-space(*[local-name()='location']),'&#10;')"/>
+        </xsl:for-each>
+        <!-- URLs that a servlet other than the default one answers. -->
+        <xsl:for-each select="/*/*[local-name()='servlet-mapping'][normalize-space(*[local-name()='servlet-name'])!='default']/*[local-name()='url-pattern'] | /*/*[local-name()='jsp-config']/*[local-name()='jsp-property-group']/*[local-name()='url-pattern']">
+          <xsl:text>SERVLET&#9;</xsl:text><xsl:call-template name="line"/>
+          <xsl:value-of select="concat('&#9;v',normalize-space(.),'&#10;')"/>
+        </xsl:for-each>
+      </xsl:when>
+      <xsl:when test="$mode='server-info'">
+        <xsl:for-each select="/Server/Service/Connector[not(contains(@protocol,'AJP'))]">
+          <xsl:text>CONNECTOR&#9;</xsl:text><xsl:call-template name="line"/>
+          <xsl:value-of select="concat('&#9;v',@port,'&#9;v',@server,'&#9;v',@xpoweredBy,'&#10;')"/>
+        </xsl:for-each>
+        <xsl:for-each select="//Valve[contains(@className,'ErrorReportValve')]">
+          <xsl:text>ERRORVALVE&#9;</xsl:text><xsl:call-template name="line"/>
+          <xsl:value-of select="concat('&#9;v',@showServerInfo,'&#9;v',@showReport,'&#9;v&#10;')"/>
+        </xsl:for-each>
       </xsl:when>
       <xsl:when test="$mode='connectors'">
         <xsl:value-of select="concat('FRONT&#9;',boolean(//Connector[contains(@protocol,'AJP')] or //Valve[contains(@className,'RemoteIpValve') or contains(@className,'SSLValve')] or //@*[translate(.,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='x-forwarded-proto' or translate(.,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='x-forwarded-ssl' or translate(.,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='front-end-https' or translate(.,'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')='x-forwarded-scheme']),'&#9;',count(/Server/Service),'&#10;')"/>
@@ -98,6 +135,7 @@
           <xsl:variable name="login" select="translate(string((@username[string(.)] | @name[not(string(../@username))])[1]),'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz')" />
           <xsl:choose>
             <xsl:when test="$mode='user-candidates'"><xsl:value-of select="$login" /></xsl:when>
+            <xsl:when test="$mode='passwords'"><xsl:value-of select="normalize-space((@username[string(.)] | @name[not(string(../@username))])[1])" /></xsl:when>
             <xsl:otherwise><xsl:value-of select="$login='admin' or $login='tomcat' or $login='root'" /></xsl:otherwise>
           </xsl:choose>
           <xsl:text>&#9;</xsl:text>
@@ -139,6 +177,9 @@
         <xsl:text>JDBC</xsl:text>
         <xsl:text>&#9;</xsl:text>
         <xsl:value-of select="boolean(//*[local-name()='Resource' or local-name()='ResourceLink' or local-name()='resource-ref'][@type='javax.sql.DataSource' or starts-with(@name,'jdbc/') or *[local-name()='res-type' and normalize-space(.)='javax.sql.DataSource']])" />
+        <xsl:text>&#10;</xsl:text>
+        <xsl:text>DBRES&#9;</xsl:text>
+        <xsl:value-of select="count(//Resource[@type='javax.sql.DataSource' or starts-with(@name,'jdbc/')])" />
         <xsl:text>&#10;</xsl:text>
       </xsl:when>
       <xsl:when test="$mode='ldap'">

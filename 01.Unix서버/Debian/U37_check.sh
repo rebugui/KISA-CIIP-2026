@@ -94,6 +94,42 @@ diagnose() {
         esac
         evidence+="${command_result}"$'\n'
     done
+    # 주기별 실행 폴더는 소유자와 쓰기 권한만 판정하고, 실행 권한은 현황에만 표시한다.
+    local folder name owner note display metadata listing
+    for folder in /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly; do
+        if [[ -x /etc && ! -e "$folder" && ! -L "$folder" ]]; then
+            evidence+="- ${folder}: 없음"$'\n'
+            continue
+        fi
+        if [[ ! -d "$folder" || ! -r "$folder" || ! -x "$folder" ]]; then
+            unknown=$((unknown + 1))
+            evidence+="- ${folder}: 확인 불가 (디렉터리 목록 또는 검색 권한 없음)"$'\n'
+            continue
+        fi
+        for file in "$folder" "$folder"/*; do
+            [[ -e "$file" || -L "$file" ]] || continue
+            [[ "$file" == "$folder" || ! -d "$file" ]] || continue
+            ciip_display_name display "$file"
+            if ! metadata="$(command_exec stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" ||
+               [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4}):([^:]+)$ ]]; then
+                unknown=$((unknown + 1))
+                evidence+="- ${display}: 확인 불가 (소유자·권한 조회 실패)"$'\n'
+                continue
+            fi
+            owner="${BASH_REMATCH[1]}" mode="${BASH_REMATCH[2]}" name="${BASH_REMATCH[3]}" note=""
+            if [[ "$owner" != 0 ]] || (( 8#$mode & 0022 )); then
+                violations=$((violations + 1))
+                note=" (root 소유가 아니거나 그룹·기타 사용자가 쓸 수 있음)"
+            elif ! listing="$(command_exec LC_ALL=C ls -ldL -- "$file" 2>/dev/null)" ||
+                 [[ "${listing:10:1}" != " " && "${listing:10:1}" != "." ]]; then
+                unknown=$((unknown + 1))
+                note=", 확장 ACL 또는 권한 표시 확인 필요"
+            elif [[ -f "$file" ]] && (( 8#$mode & ~0640 )); then
+                note=" (실행 파일, 640 초과 기준 결정 필요)"
+            fi
+            evidence+="- ${display}: 소유자 ${name} (UID ${owner}), 권한 ${mode}${note}"$'\n'
+        done
+    done
     # 사용자 작업 목록(spool). 디렉터리를 볼 수 없으면 확인 불가로 둔다.
     local spool
     for spool in /var/spool/cron /var/spool/cron/crontabs /var/spool/cron/atjobs /var/spool/at; do

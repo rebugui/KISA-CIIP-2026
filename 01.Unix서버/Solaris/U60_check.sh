@@ -28,9 +28,25 @@ unix_path_blocked() {
     [[ -d "$path" && ! -x "$path" ]]
 }
 
+# Solaris 11에서 SMF의 net-snmp만 실행 중이면 snmpdx용 설정 파일은 판정에서 뺀다.
+only_net_snmp_running() {
+    local line found=0 running="${service_evidence#*근거 }"
+    running="${running%%건*}"
+    [[ "$(command_exec uname -r 2>/dev/null)" == 5.11 && "$service_evidence" == *"조회 불가 0건)"* ]] || return 1
+    while IFS= read -r line; do
+        case "$line" in
+            *"SMF: svc:/application/management/net-snmp:"*" (online)") found=$((found + 1)) ;;
+            *"프로세스: snmpd") ;;
+            *"SMF: "*|*"프로세스: "*) return 1 ;;
+        esac
+    done <<< "$service_evidence"
+    # snmpd가 SMF 인스턴스보다 많으면 SMF 밖에서 옛 파일로 띄운 것일 수 있다(목록에는 이름이 한 번만 나온다).
+    (( found > 0 && running - found <= found ))
+}
+
 audit_unix_snmp_community() {
     local platform="$1" etc="$2" file dialect counts checked weak unresolved
-    local total=0 violations=0 pending=0 details="" display
+    local total=0 violations=0 pending=0 details="" display unused=""
     local files=("$etc/snmp/snmpd.conf" "$etc/snmp/snmpd.local.conf")
     diagnosis_result="MANUAL"
     status="수동진단"
@@ -42,6 +58,7 @@ audit_unix_snmp_community() {
         HP-UX) files+=("$etc/SnmpAgent.d/snmpd.conf") ;;
         Solaris) files+=("$etc/sma/snmp/snmpd.local.conf" "$etc/net-snmp/snmp/snmpd.local.conf" "$etc/snmp/conf/snmpd.conf" "$etc/sma/snmp/snmpd.conf" "$etc/net-snmp/snmp/snmpd.conf") ;;
     esac
+    ! only_net_snmp_running || unused="$etc/snmp/conf/snmpd.conf"
     for file in "${files[@]}"; do
         if unix_path_blocked "$file"; then
             pending=$((pending + 1))
@@ -94,6 +111,11 @@ audit_unix_snmp_community() {
 END { printf "%d:%d:%d", checked, weak, unresolved }' "$file" 2>/dev/null) &&
            [[ "${counts##*$'\n'}" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]]; then
             IFS=: read -r checked weak unresolved <<< "${counts##*$'\n'}"
+            if [[ "$file" == "$unused" ]]; then
+                details+=$'\n'"- 참고 $file: 미충족 ${weak}건, 가이드의 Solaris 11 net-snmp 설정이 아니어서 판정에서 제외"
+                (( weak == 0 )) || details+=$'\n'"${counts%$'\n'*}"
+                continue
+            fi
             if (( weak > 0 )); then
                 ciip_display_name display "$file"
                 details+=$'\n'"- 미충족 $display:"$'\n'"${counts%$'\n'*}"
@@ -128,7 +150,7 @@ SEVERITY="중"
 # 가이드라인 정보
 GUIDELINE_PURPOSE="SNMP 서비스의 Community String의 복잡성 설정을 통해 비인가자의 비밀번호 추측 공격에 대비하기 위함"
 GUIDELINE_THREAT="Community String에 복잡성 설정이 되어 있지 않을 경우, 비인가자가 비밀번호 추측 공격을 통해 계정 탈취 시 환경 설정 파일 열람 및 수정, 각종 정보 수집, 관리자 권한 획득 등 다양한 위험이 존재함"
-GUIDELINE_CRITERIA_GOOD="SNMP Community String 기본값인 'public', 'private'이 아닌 영문자, 숫자 포함 10 자리 이상 또는 영문자, 숫자, 특수 문자 포함 8 자리 이상인 경우 ※ SNMPv3의 경우 별도 인증 기능을 사용하고, 해당 비밀번호가 복잡 도를 만족하는 경우 양호"
+GUIDELINE_CRITERIA_GOOD="SNMP Community String 기본값인 'public', 'private'이 아닌 영문자, 숫자 포함 10 자리 이상 또는 영문자, 숫자, 특수 문자 포함 8 자리 이상인 경우 ※ SNMPv3의 경우 별도 인증 기능을 사용하고, 해당 비밀번호가 복잡도를 만족하는 경우 양호"
 GUIDELINE_CRITERIA_BAD="아래의 내용 중 하나라도 해당되는 경우 1. SNMP Community String 기본값인'public', 'private'일 경우 2. 영문자, 숫자 포함 10 자리 미만인 경우 3. 영문자, 숫자, 특수 문자 포함 8 자리 미만인 경우"
 GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 중지 및 비활성화 설정 SNMP 서비스 사용 시 SNMP Community String 기본값인 'public', 'private'이 아닌 영문자, 숫자 포함 10 자리 이상 또는 영문자, 숫자, 특수 문자 포함 8 자리 이상으로 설정"
 
@@ -141,9 +163,9 @@ diagnose() {
 
 
     local status inspection_summary command_result command_executed
-    audit_unix_snmp_community Solaris /etc
     local service_state="" service_evidence="" service_query=""
     read_unix_service_state Solaris snmp /etc
+    audit_unix_snmp_community Solaris /etc
     apply_unix_service_state SNMP
 
     save_dual_result \

@@ -48,11 +48,21 @@ unix_file_has_standard_access() {
     [[ "$permissions" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-][.-]?$ ]]
 }
 
+# 음수 UID(HP-UX nobody의 -2)는 부호 없는 32비트 값으로 바꾸고, 나머지는 10진수로 읽어 변수에 넣는다.
+unix_uid_number() {
+    if [[ "$2" == -* ]]; then
+        printf -v "$1" '%s' "$(( (4294967296 - 10#${2#-}) % 4294967296 ))"
+    else
+        printf -v "$1" '%s' "$(( 10#$2 ))"
+    fi
+}
+
+# 소유자 UID는 ls가 표시한 그대로 넘긴다. HP-UX에서는 음수일 수 있다.
 read_unix_file_metadata() {
     local file="$1" metadata mask uid links rest index flags=0
     [[ -f "$file" ]] && metadata=$(command_exec LC_ALL=C ls -ldnL "$file" 2>/dev/null) || return 1
     read -r mask links uid rest <<< "$metadata"
-    [[ "$mask" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-] && "$uid" =~ ^[0-9]+$ ]] || return 1
+    [[ "$mask" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-] && "$uid" =~ ^-?[0-9]+$ ]] || return 1
     for ((index=1; index<=9; index++)); do
         case "${mask:index:1}" in
             r|w|x|s|t) flags=$((flags | (1 << (9 - index)))) ;;
@@ -70,7 +80,7 @@ audit_unix_root_file() {
     diagnosis_result="MANUAL"
     status="수동진단"
     command_executed=""
-    if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
+    if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):(-?[0-9]+)$ ]]; then
         inspection_summary="파일 소유자와 권한을 확인할 수 없습니다."
         command_result="- 점검 대상: $file"$'\n'"- 소유자·권한: 확인 불가"
         command_none "$file 경로에서 일반 파일을 확인하지 못함"
@@ -295,8 +305,27 @@ audit_unix_inet_services() {
             local xinetd_stopped=false processes=""
             if [[ "$profile" == telnet ]] &&
                processes=$(command_exec LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null) && [[ -n "$processes" ]] &&
-               ! grep '\(^\|/\)xinetd[[:space:]]*$' <<< "$processes" >/dev/null 2>&1; then
+               awk '{
+                   sub(/^[[:space:]]+/, "")
+                   sub(/[[:space:]]+$/, "")
+                   sub(/^.*\//, "")
+                   if (length($0)) seen=1
+                   if ($0 == "xinetd") found=1
+               } END { exit (!seen || found) }' <<< "$processes"; then
                 xinetd_stopped=true
+            fi
+            # defaults의 disabled·enabled 목록이 서비스를 끌 수 있으면 disable = no만으로 활성으로 세지 않는다.
+            local defaults_file="${xinetd_directory%/*}/xinetd.conf" defaults_review=false
+            if [[ "$profile" == telnet && "$xinetd_stopped" == false && ( -e "$defaults_file" || -L "$defaults_file" ) ]]; then
+                if ! result=$(command_exec awk '
+                    { sub(/#.*/, "") }
+                    tolower($0) ~ /^[[:space:]]*(disabled|enabled)[[:space:]]*[-+]?=/ { found=1 }
+                    END { print found+0 }
+                ' "$defaults_file" 2>/dev/null) || [[ "$result" != 0 ]]; then
+                    defaults_review=true
+                    ciip_display_name protocol "$defaults_file"
+                    details+=$'\n'"  - xinetd: $protocol (disabled·enabled 목록 확인 필요)"
+                fi
             fi
             local file names_list="${xinetd_services[*]}"
             for file in "$xinetd_directory"/*; do
@@ -330,7 +359,7 @@ audit_unix_inet_services() {
                     while IFS= read -r state_line; do
                         case "$state_line" in
                             ""|yes) continue ;;
-                            no) enabled=$((enabled + 1)) ;;
+                            no) if [[ "$defaults_review" == true ]]; then unknown=$((unknown + 1)); else enabled=$((enabled + 1)); fi ;;
                             *) unknown=$((unknown + 1)) ;;
                         esac
                         ciip_display_name protocol "$file"
@@ -344,15 +373,17 @@ audit_unix_inet_services() {
     fi
 
     if [[ -n "$daemon_names" ]]; then
-        if result=$(command_exec LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null | awk -v names="$daemon_names" '
+        if result=$(command_exec LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null | awk -v names="$daemon_names" -v uid="$EUID" '
             {
                 sub(/^[[:space:]]+/, "")
                 sub(/[[:space:]]+$/, "")
             }
             NF { seen++ }
+            /(^|\/)init$/ { init=1 }
             $0 ~ ("(^|/)(" names ")$") { active++; if (!shown[$0]++) list=list "\n  - 실행 중인 프로세스: " $0 }
             END {
-                if (!seen) exit 1
+                # 일반 계정에 init도 대상도 보이지 않으면 다른 계정의 프로세스가 숨겨진 것이다.
+                if (!seen || (uid != 0 && !init && !active)) exit 1
                 printf "%d%s", active, list
             }
         '); then
@@ -409,6 +440,9 @@ audit_unix_inet_services() {
         if processes_list=$(command_exec LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null) && [[ -n "$processes_list" ]]; then
             processes_list=$(awk '{ sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); sub(/^.*\//, ""); print }' <<< "$processes_list")
             review=$(awk '/^(snmpd|snmpdx|snmpdm|snmpdv3(e|ne)?|named)$/ { count++ } END { print count+0 }' <<< "$processes_list")
+            if (( EUID != 0 && review == 0 )) && ! grep '^init$' <<< "$processes_list" >/dev/null; then
+                unknown=$((unknown + 1))
+            fi
             (( review == 0 )) || review_note="SNMP·DNS 서비스가 실행 중입니다. 업무상 필요한 서비스인지 확인하세요."
             if grep -E '^(ntpd|xntpd|chronyd)$' <<< "$processes_list" >/dev/null 2>&1; then
                 review_note+=" (NTP 데몬 실행 중: 시각 동기화 필요 여부는 별도 확인)"
@@ -463,16 +497,18 @@ count_unix_service_ports() {
 }
 
 # 둘째 인자가 details면 첫 줄의 건수 뒤에 찾은 프로세스 이름을 한 줄씩 붙인다.
+# 일반 계정에 init도 대상도 보이지 않으면 다른 계정의 프로세스가 숨겨진 것이므로 조회 실패로 본다.
 count_unix_daemons() {
-    command_exec LC_ALL=C UNIX95=1 ps -e -o comm 2>/dev/null | awk -v names="$1" -v details="${2-}" '
+    command_exec LC_ALL=C UNIX95=1 ps -e -o comm 2>/dev/null | awk -v names="$1" -v details="${2-}" -v uid="$EUID" '
         NR > 1 && NF {
             seen++
             name=$1
             sub(/^.*\//, "", name)
             gsub(/^\[|\]$/, "", name)
+            if (name == "init") init=1
             if (name ~ ("^(" names ")$")) { count++; if (details == "details") list=list "\n- 프로세스: " name }
         }
-        END { if (!seen) exit 1; print (count+0) list }
+        END { if (!seen || (uid != 0 && !init && !count)) exit 1; print (count+0) list }
     '
 }
 
@@ -925,7 +961,7 @@ query_snmp_access_counts() {
 read_unix_service_state() {
     local platform="$1" kind="$2" etc="$3"
     local daemons names fmri tcp="" udp="" result processes="" file protocol
-    local running=0 unknown=0 smf=false inetd=0 init=0 active xinetd details="" missing="" loopback=""
+    local running=0 unknown=0 smf=false inetd=0 init=0 active xinetd details="" missing="" loopback="" reference=""
     case "$kind" in
         nfs)
             daemons='nfsd|rpc[.]nfsd|mountd|rpc[.]mountd|ganesha[.]nfsd|unfsd'
@@ -940,7 +976,9 @@ read_unix_service_state() {
             tcp='21|990'
             ;;
         snmp)
-            daemons='snmpd|snmptrapd|snmpdx|snmpdm|snmpdv1|snmpdv3(e|ne)?|snmpd64|aixmibd'
+            daemons='snmpd|snmptrapd|snmpdx|snmpdm|snmpdv1|snmpdv3(e|ne)?|snmpd64'
+            # AIX의 aixmibd는 SNMP 요청을 직접 받지 않으므로 참고로만 적는다.
+            reference='aixmibd'
             names='snmp|snmpd'
             fmri='(application/management|network)/(sma|net-snmp|snmp|snmpd|snmpdx|snmptrapd)'
             tcp='161' udp='161'
@@ -970,7 +1008,7 @@ read_unix_service_state() {
     service_query=""
 
     if processes=$(command_exec LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null) &&
-       result=$(awk -v daemons="$daemons" '
+       result=$(awk -v daemons="$daemons" -v reference="$reference" '
            {
                sub(/^[[:space:]]+/, "")
                sub(/[[:space:]].*$/, "")
@@ -982,6 +1020,7 @@ read_unix_service_state() {
            /^named-(checkconf|checkzone|compilezone|rrchecker|journalprint)$/ { next }
            $0 == "init" { init=1 }
            $0 ~ ("^(" daemons ")$") { active++; if (!shown[$0]++) list=list "\n  - 실행 중인 프로세스: " $0 }
+           reference != "" && $0 == reference && !noted++ { list=list "\n  - 참고: " $0 " 실행 중(실행 근거로 세지 않음)" }
            $0 == "xinetd" { xinetd++ }
            $0 == "inetd" { inetd++ }
            END { if (!seen) exit 1; printf "%d %d %d %d%s", active, xinetd, inetd, init, list }

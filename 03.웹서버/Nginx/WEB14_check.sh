@@ -22,6 +22,27 @@ command_log_start
 
 source "$SCRIPT_DIR/lib/nginx.sh" || exit 1
 
+# Judge the original of a link that the check found. The link and the directories
+# above it can only add a manual review. Sets web_paths to the paths to inspect.
+collect_config_path() {
+    local path="$1" folder
+    web_paths=("$path")
+    [[ -L "${path%/}" ]] || return 0
+    if ! ciip_web_link_origin "${path%/}" "$approved_uid"; then return 0; fi
+    web_paths=("$web_link_original")
+    if [[ ! -d "$web_link_original" ]]; then
+        folder="${web_link_original%/*}"
+        web_paths+=("${folder:-/}")
+    fi
+    [[ $'\n'"$details"$'\n' != *$'\n'"- ${path%/}: 링크, 원본 "* ]] || return 0
+    details+=$'\n'"- ${path%/}: 링크, 원본 $web_link_original"
+    if [[ -n "$web_link_unsafe" && "$web_link_unsafe" != "$web_link_original" &&
+          "$web_link_unsafe" != "${web_link_original%/*}" ]]; then
+        details+=$'\n'"- $web_link_unsafe: 링크 경로의 소유자·쓰기 권한 확인 필요"
+        unresolved=$((unresolved+1))
+    fi
+}
+
 diagnose_web_config_permissions() {
     local approved_uid="$1" approved_gid="$2"
     shift 2
@@ -33,7 +54,7 @@ diagnose_web_config_permissions() {
         ls_flags="-lde"
     fi
 
-    local seen="" details="" dir mask explicit=$#
+    local seen="" details="" dir mask folders supplied=$# explicit=$#
     if ! nginx_collect config_files; then
         if (( ! explicit )) || nginx_config_unknown; then
             unresolved=1
@@ -44,9 +65,10 @@ diagnose_web_config_permissions() {
     fi
     while IFS= read -r path; do
         [[ "$path" == /* ]] || continue
-        if [[ -d "$path" ]]; then set -- "$@" "$path"; continue; fi
+        collect_config_path "$path"; set -- "$@" "${web_paths[@]}"
+        if [[ -d "$path" ]]; then continue; fi
         dir=${path%/*}
-        set -- "$@" "$path" "${dir:-/}"
+        collect_config_path "${dir:-/}"; set -- "$@" "${web_paths[@]}"
     done <<< "$ng_records"
     for path in "$@"; do
         mask=0007
@@ -87,6 +109,13 @@ diagnose_web_config_permissions() {
         fi
     done
 
+    if (( supplied )); then
+        folders="$(ciip_web_open_folders "$supplied" "$@")"
+        if [[ -n "$folders" ]]; then
+            unresolved=$((unresolved + 1))
+            details+=$'\n'"$folders"
+        fi
+    fi
 
     evidence="$ng_details$details"
     if (( $# )); then evidence+="

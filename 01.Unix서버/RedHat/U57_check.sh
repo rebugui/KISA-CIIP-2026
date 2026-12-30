@@ -108,6 +108,19 @@ diagnose() {
             command_result+=": root 포함 여부 확인 불가 (절대 경로 미지정 또는 파일 조회 실패)"$'\n'
         fi
     done
+    local declaration
+    for config in /etc/proftpd.conf /etc/proftpd/proftpd.conf; do
+        [[ -f "$config" ]] || continue
+        if count=$(command_exec awk 'tolower($1) == "useftpusers" { print NR ":" $0 }' "$config" 2>/dev/null); then
+            while IFS= read -r declaration; do
+                [[ -n "$declaration" ]] || continue
+                ciip_display_name display "$declaration"
+                command_result+="- ProFTPD 참고: $config:$display"$'\n'
+            done <<< "$count"
+        else
+            command_result+="- $config UseFtpUsers: 확인 불가"$'\n'
+        fi
+    done
     command_result="${command_result%$'\n'}"
 
     local service_state service_evidence

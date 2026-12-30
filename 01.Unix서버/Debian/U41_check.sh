@@ -45,6 +45,7 @@ diagnose() {
     local inspection_summary="자동 마운트 설정과 실제 서비스 상태를 대조하세요."
     local command_result=""
     local active=0 enabled=0 schedules=0 mount_count="" process_file process_name
+    local matched="" locations=""
 
     local state_rc=0 state_unknown=0
     command_exec systemctl is-active --quiet autofs.service amd.service automountd.service 2>/dev/null || state_rc=$?
@@ -60,19 +61,25 @@ diagnose() {
         command_processes
         for process_file in /proc/[0-9]*/comm; do
             if { read -r process_name <"$process_file"; } 2>/dev/null; then
-                case "$process_name" in automount|automountd|amd) active=1; break ;; esac
+                case "$process_name" in automount|automountd|amd) active=1; matched="$process_name"; break ;; esac
             fi
         done
     fi
     schedules="$(command_exec awk '
         /^[[:space:]]*#/ { next }
-        $4 ~ /(^|,)x-systemd[.]automount(,|$)/ || $3 == "autofs" { n++ }
-        END { print n+0 }
+        $4 ~ /(^|,)x-systemd[.]automount(,|$)/ || $3 == "autofs" { n++; rows=rows (n>1 ? ", " : "") NR "행" }
+        END { print n+0 ":" rows }
     ' /etc/fstab 2>/dev/null)" || schedules=""
+    if [[ "$schedules" == *:* ]]; then
+        locations="${schedules#*:}"
+        schedules="${schedules%%:*}"
+    fi
     mount_count="$(command_exec awk '/ - autofs / && $5 != "/proc/sys/fs/binfmt_misc" { n++ } END { print n+0 }' /proc/self/mountinfo 2>/dev/null)" || mount_count=""
     command_result="- 자동 마운트 데몬: $( (( active )) && echo '실행 중' || echo '실행 근거 없음')"
+    if [[ -n "$matched" ]]; then command_result+=" ($matched)"; fi
     command_result+=$'\n'"- 기동 등록: $( (( enabled )) && echo 있음 || echo '확인된 등록 없음')"
     command_result+=$'\n'"- /etc/fstab 자동 마운트 설정: ${schedules:-확인 불가}${schedules:+건}"
+    if [[ -n "$locations" ]]; then command_result+=" ($locations)"; fi
     command_result+=$'\n'"- 활성 autofs 마운트: ${mount_count:-확인 불가}${mount_count:+건}"
     (( ! state_unknown )) || command_result+=$'\n'"- systemd 서비스 상태: 확인 불가"
     if (( active > 0 )); then

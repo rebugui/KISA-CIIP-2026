@@ -34,8 +34,13 @@ ciip_r_service_probe() {
         done
     fi
     if command -v systemctl >/dev/null 2>&1; then
-        for unit in rlogin rsh rexec login shell exec; do
+        for unit in rlogin rsh rexec; do
             command_exec systemctl is-active --quiet "$unit.service" "$unit.socket" 2>/dev/null && active=1
+        done
+        # login·shell·exec는 흔한 이름이라 .service만으로는 r 서비스인지 알 수 없다.
+        for unit in login shell exec; do
+            command_exec systemctl is-active --quiet "$unit.socket" 2>/dev/null && active=1
+            command_exec systemctl is-active --quiet "$unit.service" 2>/dev/null && trace=1
         done
     fi
 

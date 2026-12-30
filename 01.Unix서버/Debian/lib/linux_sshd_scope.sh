@@ -26,8 +26,28 @@ ciip_sshd_default_args() {
     done
 }
 
+# 배포판 유닛의 $SSHD_OPTS가 비어 있으면 성공한다. 유닛에 직접 적은 값이나 다른 환경 파일이 있으면 실패한다.
+ciip_sshd_opts_empty() {
+    local file=/etc/default/ssh line rows
+    rows="$(command_exec systemctl show -p Environment -p EnvironmentFiles "$1" 2>/dev/null)" || return 1
+    while IFS= read -r line; do
+        case "$line" in
+            Environment=*SSHD_OPTS=*) return 1 ;;
+            EnvironmentFiles=|"EnvironmentFiles=$file "*) ;;
+            EnvironmentFiles=*) return 1 ;;
+        esac
+    done <<< "$rows"
+    [[ -e "$file" || -L "$file" ]] || return 0
+    command_exec awk '
+        /^[[:space:]]*[#;]/ { next }
+        /SSHD_OPTS/ && !/^[[:space:]]*SSHD_OPTS=(""|\047\047)?[[:space:]]*$/ { set=1 }
+        END { exit set }
+    ' "$file" 2>/dev/null
+}
+
+# 두 번째 인수가 true이면 값이 빈 것을 확인한 $SSHD_OPTS는 인수가 없는 것으로 본다.
 ciip_sshd_socket_default() {
-    local binary="$1" socket service launch executable found=false
+    local binary="$1" empty_opts="${2:-false}" socket service launch executable found=false
     for socket in ssh.socket sshd.socket; do
         command_exec systemctl is-active --quiet "$socket" 2>/dev/null || continue
         service=$(command_exec systemctl show -p Triggers "$socket" 2>/dev/null) || return 1
@@ -37,7 +57,11 @@ ciip_sshd_socket_default() {
         executable=${launch#*"path="}
         ciip_sshd_same_file "$binary" "${executable%% ; *}" || return 1
         launch=${launch#*"argv[]="}
-        ciip_sshd_default_args "$binary" "${launch%% ; *}" || return 1
+        launch=${launch%% ; *}
+        if [[ "$empty_opts" == true && "$launch" == *' $SSHD_OPTS' ]] && ciip_sshd_opts_empty "${service#Triggers=}"; then
+            launch=${launch%' $SSHD_OPTS'}
+        fi
+        ciip_sshd_default_args "$binary" "$launch" || return 1
         found=true
     done
     [[ "$found" == true ]]
@@ -53,9 +77,10 @@ ciip_sshd_scope_file() {
         [[ ! "$path" -ef "$file" ]] || return 1
     done
     local -a stack=(${stack[@]+"${stack[@]}"} "$file")
-    directives=$(command_exec LC_ALL=C awk '
+    directives=$(command_exec LC_ALL=C awk -v no_match="${no_match:-false}" '
         {
             sub(/^[ \t]+/, "")
+            if (no_match=="true" && /^"/) exit 1
             key=tolower($0); sub(/[ \t=\r].*/, "", key)
             if (key=="match") {print "M"; next}
             if (key=="permitrootlogin") {print "P"; next}
@@ -76,7 +101,7 @@ ciip_sshd_scope_file() {
         }' "$file" 2>/dev/null) || return 1
     while IFS= read -r line; do
         case "$line" in
-            M) in_match=true ;;
+            M) [[ "${no_match:-false}" == false ]] || return 1; in_match=true ;;
             P) [[ "$in_match" == false ]] || return 1 ;;
             I*)
                 [[ "$in_match" == false ]] || return 1
@@ -97,13 +122,62 @@ ciip_sshd_scope_file() {
     done <<< "$directives"
 }
 
+# 두 번째 인수가 true이면 포함 파일까지 Match가 하나도 없어야 성공한다.
 ciip_sshd_scope() (
-    local IFS=$' \t\n'
+    local IFS=$' \t\n' no_match="${2:-false}"
     local -a stack=()
     shopt -s nullglob
     shopt -u failglob
     ciip_sshd_scope_file "$1" 0
 )
+
+# U-62: 실행 중인 sshd가 모두 표준 설정 파일을 쓰고 배너를 인수로 바꾸지 않았는지 확인한다.
+# 실행 중인 sshd가 없으면 다음 시작 때 쓸 표준 설정을 본다.
+ciip_sshd_standard_launch() {
+    local config=/etc/ssh/sshd_config binary comm name title token option i running=false socket
+    local -a argv=()
+    binary=$(type -P sshd) && [[ "$binary" == /* ]] || return 1
+    for comm in /proc/[0-9]*/comm; do
+        { read -r name <"$comm"; } 2>/dev/null || continue
+        [[ "$name" == sshd ]] || continue
+        [[ "${comm%comm}exe" -ef "$binary" ]] || return 1
+        command_read -0 "${comm%comm}cmdline"
+        argv=()
+        while IFS= read -r -d '' token; do
+            [[ -z "$token" ]] || argv+=("$token")
+        done 2>/dev/null <"${comm%comm}cmdline" || return 1
+        (( ${#argv[@]} )) || return 1
+        if (( ${#argv[@]} == 1 )) && [[ "${argv[0]}" == 'sshd: '* ]]; then
+            title=${argv[0]#sshd: }
+            [[ "$title" == *' [listener]'* ]] || continue
+            ciip_sshd_default_args "$binary" "${title%%" [listener]"*}" || return 1
+            running=true
+            continue
+        fi
+        running=true
+        for ((i=1; i<${#argv[@]}; i++)); do
+            token=${argv[i]} option=""
+            case "$token" in
+                -D|-e|-d|-dd|-ddd|-q|-4|-6|-i|-p?*|-h?*|-c?*|-g?*|-u?*|-E?*) continue ;;
+                -p|-h|-c|-g|-u|-E) i=$((i+1)); continue ;;
+                -f|-o) i=$((i+1)); option=${argv[i]:-} ;;
+                -f?*|-o?*) option=${token#-?} ;;
+                *) return 1 ;;
+            esac
+            if [[ "$token" == -f* ]]; then
+                [[ "$option" == /* && "$option" -ef "$config" ]] || return 1
+            elif [[ "$(printf %s "$option" | tr '[:upper:]' '[:lower:]')" =~ ^[[:space:]\"]*(banner|include|match)([[:space:]=\"]|$) ]]; then
+                return 1
+            fi
+        done
+    done
+    [[ "$running" == false ]] || return 0
+    for socket in ssh.socket sshd.socket; do
+        command_exec systemctl is-active --quiet "$socket" 2>/dev/null || continue
+        ciip_sshd_socket_default "$binary" true || return 1
+        break
+    done
+}
 
 ciip_linux_sshd_policy() {
     local default_config="$1" binary proc arg title config output value scoped unknown=false

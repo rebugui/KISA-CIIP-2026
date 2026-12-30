@@ -42,9 +42,10 @@ diagnose() {
     local is_vulnerable=false
     local unused_accounts=""
     
+    # 일반 사용자 UID의 시작 값은 서버마다 다르므로 로그인 가능한 계정을 UID와 함께 모두 표시한다.
     local checkable_accounts=""
     if [ -f /etc/passwd ]; then
-        checkable_accounts=$(command_exec awk -F: '$3 >= 1000 && $7 !~ /nologin|false/ {print $1}' /etc/passwd 2>/dev/null || echo "")
+        checkable_accounts=$(command_exec awk -F: 'NF >= 7 && $1 !~ /^([#+-]|$)/ && $7 !~ /nologin|false|\/dev\/null/ {print $1 ":" $3}' /etc/passwd 2>/dev/null || echo "")
     fi
     
     # HP-UX last의 행 제한은 -number 형식이다. 보존된 기록의 한정 범위만 수집한다.
@@ -82,6 +83,7 @@ diagnose() {
 
     if [[ "$last_state" == complete && -n "$checkable_accounts" ]]; then
         while IFS= read -r account; do
+            account="${account%%:*}"
             [ -z "$account" ] && continue
             if ! grep -Fx -- "$account" <<< "$recent_login_accounts" >/dev/null 2>&1; then
                 unused_accounts="${unused_accounts}${account} "
@@ -90,10 +92,14 @@ diagnose() {
         done <<< "$checkable_accounts"
     fi
 
-    local passwd_check_output=""
+    local passwd_check_output="" account uid
     local last_check_output=""
     
-    passwd_check_output="${checkable_accounts//$'\n'/, }"
+    while IFS=: read -r account uid; do
+        [[ -n "$account" ]] || continue
+        ciip_display_name account "$account"
+        passwd_check_output+="${passwd_check_output:+, }${account}(UID ${uid})"
+    done <<< "$checkable_accounts"
     [[ -n "$passwd_check_output" ]] || passwd_check_output="없음"
     [[ -r /etc/passwd ]] || passwd_check_output="확인 불가 (/etc/passwd 읽기 실패)"
     
@@ -106,7 +112,7 @@ diagnose() {
         unparsed) last_check_output="last 출력 해석 불가; 로그인 기록 건수 미확인" ;;
         *) last_check_output="last 명령어 없음; 로그인 기록 건수 미확인" ;;
     esac
-    command_result="- 점검 대상 (UID 1000 이상 로그인 가능 계정): ${passwd_check_output}${newline}- 로그인 이력: ${last_check_output}"
+    command_result="- 점검 대상 (로그인 가능 계정): ${passwd_check_output}${newline}- 로그인 이력: ${last_check_output}"
     [[ -f /etc/passwd ]] || command_none "/etc/passwd 및 last 명령어 없음"
 
     # 로그인 기록만으로는 업무상 필요 여부를 확정할 수 없다.
@@ -120,7 +126,7 @@ diagnose() {
         unused_accounts=$(echo "$unused_accounts" | tr -s ' ' | sed 's/^ *//;s/ *$//')
         inspection_summary="수집 범위에서 계정 이름이 일치하는 로그인 기록을 찾지 못했습니다. 이름 잘림 여부와 업무상 필요 확인: ${unused_accounts}"
     else
-        inspection_summary="로컬 계정의 업무상 필요 여부를 확인 필요. 점검 대상 필터(UID 1000 이상) 밖의 계정과 외부 저장소 계정은 확인하지 않음"
+        inspection_summary="로컬 계정의 업무상 필요 여부를 확인 필요. 로그인 차단 셸을 쓰는 계정과 외부 저장소 계정은 확인하지 않음"
     fi
 
     local policy="${CIIP_UNIX_APPROVED_LOCAL_ACCOUNTS:-}" policy_input counts total excess valid_policy

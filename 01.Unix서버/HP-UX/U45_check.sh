@@ -98,11 +98,6 @@ audit_unix_mail_versions() {
         command_result+="- Sendmail: ${result}"$'\n'
     fi
 
-    if result=$(count_unix_daemons 'sendmail|exim|exim4|postfix'); then
-        command_result+="- 식별한 메일 데몬: ${result}개"$'\n'
-    else
-        command_result+="- 메일 데몬: 조회 불가"$'\n'
-    fi
     case "$platform" in
         AIX)
             if service=$(command_exec LC_ALL=C lssrc -s sendmail 2>/dev/null | awk '

@@ -46,8 +46,18 @@ try {
     foreach ($interface in $interfaces) {
         $option = $interface.TcpipNetbiosOptions
         $optionText = if ($null -eq $option) { '확인 불가' } else { $option }
+        # 0은 DHCP 서버의 설정을 따르고, 고정 IP에서는 NetBIOS를 사용한다.
+        $static = $false
+        if ($null -ne $option -and $option -eq 0) {
+            if ($interface.DHCPEnabled -isnot [bool]) { $optionText = '0 (기본값, DHCP 사용 여부 확인 불가)' }
+            elseif ($interface.DHCPEnabled) { $optionText = '0 (기본값, DHCP 서버 설정 확인 필요)' }
+            elseif (@($interface.IPAddress | Where-Object { $_ -match '\A[0-9]+(\.[0-9]+){3}\z' }).Count) {
+                $optionText = '0 (기본값, 고정 IP라서 NetBIOS 사용)'
+                $static = $true
+            } else { $optionText = '0 (기본값, IPv4 주소 확인 불가)' }
+        }
         $details += "- 어댑터 $($interface.InterfaceIndex) TcpipNetbiosOptions: $optionText"
-        if ($null -ne $option -and $option -eq 1) { $enabled = $true }
+        if ($static -or ($null -ne $option -and $option -eq 1)) { $enabled = $true }
         elseif ($null -eq $option -or $option -ne 2) { $unknown = $true }
     }
     $commandOutput = $details -join [Environment]::NewLine

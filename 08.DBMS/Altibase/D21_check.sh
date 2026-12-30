@@ -108,6 +108,7 @@ diagnose_dbms_account_inventory() {
         inventory_display "$evidence_file" "$evidence_id" "$label (승인 미확인)"
     elif [[ "$counts" == *$'\n'* ]]; then
         evidence+=$'\n'"${counts#*$'\n'}"
+        evidence+="$(altibase_names_display "재부여할 수 있는 권한과 객체" "재부여할 수 있는 권한(계정 권한 객체)" "$observed")"
     fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

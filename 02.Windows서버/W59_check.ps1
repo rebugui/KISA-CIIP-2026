@@ -39,9 +39,11 @@ $status = '수동진단'
 $summary = '적용 중인 보안 정책에서 LAN Manager 인증 수준과 이 서버 역할에 적용되는 기본값을 대조하세요.'
 $commandExecuted = '실행 없음: LAN Manager 인증 수준 조회 전 중단'
 try {
-    $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -Name 'LmCompatibilityLevel' -ErrorAction Stop }
+    $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -ErrorAction Stop } -Fields LmCompatibilityLevel
     $level = $policy.LmCompatibilityLevel
-    if ($level -is [int] -and $level -in 0,1,2,3,4,5) {
+    if ($null -ne $policy -and !$policy.PSObject.Properties['LmCompatibilityLevel']) {
+        $commandOutput = '- LmCompatibilityLevel: 미설정'
+    } elseif ($level -is [int] -and $level -in 0,1,2,3,4,5) {
         $commandOutput = "- LmCompatibilityLevel: $level"
         if ($level -ge 3) {
             $finalResult = 'GOOD'
@@ -55,6 +57,8 @@ try {
     } else {
         $commandOutput = '- LmCompatibilityLevel: 확인 불가 (DWORD 형식 또는 0~5 범위 오류)'
     }
+} catch [System.Management.Automation.ItemNotFoundException] {
+    $commandOutput = '- LmCompatibilityLevel: 미설정'
 } catch {
     $commandOutput = '- LmCompatibilityLevel: 확인 불가 (조회 실패)'
 }

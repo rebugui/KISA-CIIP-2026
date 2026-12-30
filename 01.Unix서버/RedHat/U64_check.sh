@@ -39,6 +39,15 @@ diagnose() {
 
     kernel=$(command_exec uname -r 2>/dev/null || true)
     command_result="- 실행 커널: ${kernel:-확인 불가 (커널 버전 미확인)}"
+    local release
+    if release=$(command_exec awk '/^(PRETTY_NAME|VERSION_ID)=/ { print }' /etc/os-release 2>/dev/null) && [[ -n "$release" ]]; then
+        while IFS= read -r line; do
+            ciip_display_name display "$line"
+            command_result+=$'\n'"- 배포판 ($display)"
+        done <<< "$release"
+    else
+        command_result+=$'\n- 배포판: 확인 불가 (/etc/os-release)'
+    fi
     if security=$(command_exec LC_ALL=C "${dnf_query[@]}" --setopt='*.skip_if_unavailable=False' \
         updateinfo list --updates --security 2>/dev/null); then
         security=$(awk '$1 ~ /^[[:alnum:]_-]+:[0-9]+$/ {

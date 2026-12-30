@@ -78,7 +78,7 @@ audit_unix_mail_queue() {
             continue
         fi
         [[ -e "$file" || -L "$file" ]] || continue
-        if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):[0-9]+$ ]]; then
+        if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):-?[0-9]+$ ]]; then
             unknown=$((unknown + 1))
             command_result+="- ${file##*/} 권한: 조회 불가"$'\n'
             continue

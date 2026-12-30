@@ -172,9 +172,27 @@ audit_unix_login_banner() {
     if [[ -e "$file" || -L "$file" ]]; then
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             $1 ~ /^(telnet|ftp|smtp|submission|smtps|domain)(\/(tcp|udp)6?)?$/ { count++ }
+            $1 ~ /^telnet(\/tcp6?)?$/ && $6 ~ /(^|\/)telnetd$/ {
+                sub(/#.*/, "")
+                for (i=7; i<NF; i++) if ($i == "-b" && $(i+1) ~ /^\//) print $(i+1)
+            }
             END { print count+0 }
         ' "$file" 2>/dev/null); then
-            services=$((services + result))
+            local registrations="${result##*$'\n'}" path text shown_path
+            services=$((services + registrations))
+            if [[ "$result" == *$'\n'* ]]; then
+                while IFS= read -r path; do
+                    if [[ "$path" == "$etc/issue" ]]; then
+                        text=$issue
+                    elif [[ -L "$path" ]] || unix_path_blocked "$path"; then
+                        text="조회 불가"
+                    else
+                        text=$(read_unix_warning_file "$path" "$pattern")
+                    fi
+                    ciip_display_name shown_path "$path"
+                    command_result+=$'\n'"- Telnet 배너 ($shown_path): $text"
+                done <<< "${result%$'\n'*}"
+            fi
         else
             unknown=$((unknown + 1))
         fi

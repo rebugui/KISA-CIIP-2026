@@ -61,7 +61,15 @@ diagnose() {
                 summary="확인된 기본 관리자 계정 모두 로그인이 비활성화되어 있습니다."
                 ;;
             CIIP:D01:ACTIVE_WITHOUT_PASSWORD:END)
-                evidence="- 로그인 가능 계정의 비밀번호 인증 정보: 미설정 계정 있음"
+                evidence="- 기본 관리자(OID 10 또는 postgres) 중 비밀번호 미설정 로그인 계정 있음"
+                local names display
+                if ! pg_has_submission && names="$(PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
+                    "${connection[@]}" -d postgres -c "SELECT json_agg(rolname ORDER BY oid) FROM pg_catalog.pg_authid
+                    WHERE (oid = 10 OR rolname = 'postgres') AND rolcanlogin AND rolpassword IS NULL" </dev/null 2>/dev/null)" &&
+                    [[ "$names" == \[*\] ]]; then
+                    ciip_display_name display "$names"
+                    evidence+=$'\n'"- 미설정 역할: $display"
+                fi
                 summary="기본 계정의 실제 적용 인증 방식과 초기 비밀번호 변경·잠금 기준을 확인하세요."
                 ;;
             CIIP:D01:ACTIVE:END)

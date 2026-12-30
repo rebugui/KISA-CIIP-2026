@@ -134,12 +134,17 @@ foreach ($path in $HeaderPath) {
     }
 }
 $commandOutput = @(
-    "- 확인한 증적: ${checked}개"
-    "- 서버 정보 노출: ${exposed}건"
-    "- 확인 필요: ${incomplete}개"
+    if (!$HeaderPath -and !$configuredPaths) {
+        '- 서버 정보 노출: 확인 불가 (헤더 자료 미제출)'
+    } else {
+        "- 확인한 증적: ${checked}개"
+        "- 서버 정보 노출: ${exposed}건"
+        "- 확인 필요: ${incomplete}개"
+    }
     if ($HeaderPath) { '- 표시 범위: HTTP 응답 첫 줄, Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Version, X-Runtime-Version만 표시. 쿠키, 본문, 다른 헤더는 표시하지 않음' }
     $fileFacts
 ) -join "`n"
+$sites = $null
 $needsReview = $true
 if (!$exposed -and $checked -gt 0 -and !$incomplete) {
     try {
@@ -164,6 +169,30 @@ if (!$exposed -and $checked -gt 0 -and !$incomplete) {
     } catch {
         $commandOutput += "`n- HTTP(S) 사이트: 확인 불가 (사이트 또는 바인딩 조회 실패, $($_.Exception.GetType().Name))"
     }
+} else {
+    try {
+        $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name)
+    } catch {
+        $commandOutput += "`n- IIS 사이트: 확인 불가 (목록 조회 실패)"
+    }
+}
+# 오류 페이지 설정은 참고용이며 헤더 판정에는 사용하지 않는다.
+foreach ($site in $sites) {
+    $name = [string]$site.Name
+    if (!$name) {
+        $commandOutput += "`n- 오류 페이지 설정: 확인 불가 (사이트 이름 누락)"
+        continue
+    }
+    try {
+        $mode = Invoke-CiipCommand { Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $name -Filter 'system.webServer/httpErrors' -Name errorMode -ErrorAction Stop } `
+            -Display "Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $(ConvertTo-CiipArgument $name) -Filter 'system.webServer/httpErrors' -Name errorMode -ErrorAction Stop" -Fields Value
+        # 열거형 설정은 Value 속성이 없는 문자열로 나올 수 있다.
+        $modeValue = if ($mode -is [string]) { $mode } else { [string]$mode.Value }
+        $modeText = if ([string]::IsNullOrWhiteSpace($modeValue)) { '확인 불가' }
+            elseif ($modeValue -in 'Custom','1') { '사용자 지정' }
+            else { $modeValue }
+    } catch { $modeText = '확인 불가 (조회 실패)' }
+    $commandOutput += "`n- [$name] 오류 페이지 설정 (applicationHost.config 기준, 참고): $modeText"
 }
 if ($exposed -gt 0) {
     $finalResult = "VULNERABLE"

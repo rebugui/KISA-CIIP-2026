@@ -36,7 +36,7 @@ default_content_exists() (
     if (( ${#entries[@]} )); then
         return 0
     fi
-    return 2
+    return 3
 )
 
 diagnose_web_default_content() {
@@ -56,7 +56,10 @@ diagnose_web_default_content() {
                 evidence+="- ${path}: 기본 콘텐츠 경로에 항목 존재"$'\n'
             else
                 code=$?
-                if [[ "$code" == 2 ]]; then
+                if [[ "$code" == 3 ]]; then
+                    incomplete=$((incomplete + 1))
+                    evidence+="- ${path}: 빈 폴더"$'\n'
+                elif [[ "$code" == 2 ]]; then
                     incomplete=$((incomplete + 1))
                     evidence+="- ${path}: 확인 필요"$'\n'
                 else

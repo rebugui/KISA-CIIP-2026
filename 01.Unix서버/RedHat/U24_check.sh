@@ -78,7 +78,7 @@ diagnose() {
     local inspection_summary="로컬 계정의 홈 환경 설정을 모두 확인할 수 없습니다."
     local command_result="" command_executed=""
     command_none "확인할 환경 파일이 없고 계정 목록을 읽을 수 없음"
-    local env_files=(.bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
+    local env_files=(.bashrc .profile .bash_profile .bash_login .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
     local account uid home name file
     local checked=0 violations=0 unknown=0
     local display violation_list="" unknown_list=""

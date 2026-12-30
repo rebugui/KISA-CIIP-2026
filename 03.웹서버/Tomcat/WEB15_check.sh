@@ -35,12 +35,27 @@ result="MANUAL"
 status="수동진단"
 summary="운영 web.xml 및 애플리케이션의 유효 매핑과 업무 필요성을 확인하세요."
 evidence="- 서블릿 매핑 이름: 확인 불가"
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
+tc_details=""
+if (( $# == 0 )); then
+    tc_select_base
+    tc_inventory_apps
+    if [[ -n "$tc_base" ]]; then
+        set -- "$tc_base/conf/web.xml"
+        for app in ${tc_apps[@]+"${tc_apps[@]}"}; do
+            for file in "$app/WEB-INF/web.xml" "$app/WEB-INF/tomcat-web.xml"; do
+                if [[ -e "$file" || -L "$file" ]]; then set -- "$@" "$file"; fi
+            done
+        done
+    fi
+fi
 if scan="$(web_evidence_details=1 inspect_tomcat_web_descriptors mappings "$scope" "$@" 2>/dev/null)"; then
     tomcat_descriptor_evidence "$scan" "서블릿 매핑 이름" 개
     case "${CIIP_TOMCAT_MAPPING_REVIEW:-}" in
         APPROVED|UNAPPROVED) evidence+=$'\n'"- 담당자 입력: $CIIP_TOMCAT_MAPPING_REVIEW" ;;
     esac
 fi
+if [[ -n "$tc_details" ]]; then evidence+=$'\n'"$tc_details"; fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

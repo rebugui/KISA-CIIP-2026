@@ -35,13 +35,43 @@ result="MANUAL"
 status="수동진단"
 summary="운영 DB 연결 설정의 소유권과 웹 경로 노출, 불필요한 스크립트 매핑을 확인하세요."
 evidence="- DB 연결 파일 권한: 확인 불가"
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
+tc_details=""
+if (( $# == 0 )); then
+    tc_select_base
+    tc_inventory_apps
+    set -- ${tc_contexts[@]+"${tc_contexts[@]}"}
+fi
+
+# Any account can read the file only when every directory above it lets others pass.
+others_can_read() {
+    local path mode
+    path=$(tomcat_physical_directory "$(dirname -- "$1")") || return 1
+    mode=$(command_value stat -c %a -- "$1" 2>/dev/null || command_value stat -f %Lp "$1" 2>/dev/null) || return 1
+    [[ "$mode" =~ ^[0-7]{1,4}$ ]] && (( 8#$mode & 4 )) || return 1
+    while :; do
+        mode=$(command_value stat -c %a -- "$path" 2>/dev/null || command_value stat -f %Lp "$path" 2>/dev/null) || return 1
+        [[ "$mode" =~ ^[0-7]{1,4}$ ]] && (( 8#$mode & 1 )) || return 1
+        [[ "$path" != / ]] || return 0
+        path=$(dirname -- "$path")
+    done
+}
 if scan="$(web_evidence_details=1 inspect_tomcat_web_descriptors datasources "$scope" "$@" 2>/dev/null)"; then
     read -r _ checked findings incomplete <<< "$scan"
     tomcat_descriptor_evidence "$scan" "접근 권한 초과" 건
     if (( findings )); then
         summary="DB 연결 파일의 그룹·기타 권한이 확인되었습니다. 실제 접근 가능한 계정, 상위 경로 ACL 및 웹 노출 경로를 확인하세요."
     fi
+    for file in "$@"; do
+        facts=$(tomcat_facts datasources "$file" 2>/dev/null) || continue
+        [[ "$facts" =~ $'\nDBRES\t'[1-9] ]] && others_can_read "$file" || continue
+        result=VULNERABLE status="취약"
+        summary="DB 연결 정보가 있는 설정 파일을 일반 사용자가 읽을 수 있습니다."
+        ciip_display_name display "$file"
+        evidence+=$'\n'"- 일반 사용자가 읽을 수 있는 DB 연결 파일: $display"
+    done
 fi
+if [[ -n "$tc_details" ]]; then evidence+=$'\n'"$tc_details"; fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

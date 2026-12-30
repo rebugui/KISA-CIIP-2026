@@ -46,24 +46,31 @@ diagnose() {
     local status="수동진단"
     local inspection_summary="FTP, Samba 및 NFS의 활성 구성을 확인하고 익명 접근 허용 여부를 대조하세요."
     local command_result=""
-    local file count observed=0
+    local file count observed=0 display samba_config=""
     command_none "기본 경로에 FTP·Samba·NFS 설정 파일이 없음"
-    for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd/proftpd.conf /etc/samba/smb.conf /etc/exports; do
+    for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd.conf /etc/proftpd/proftpd.conf /etc/samba/smb.conf /etc/exports; do
         [[ -f "$file" ]] || continue
         if count="$(command_exec awk -v file="$file" '
             { sub(/^[[:space:]]*/, ""); line=tolower($0) }
             line ~ /^[#;]/ || line == "" { next }
-            file ~ /vsftpd/ && line ~ /^anonymous_enable[[:space:]]*=[[:space:]]*yes[[:space:]]*$/ { n++ }
-            file ~ /proftpd/ && line ~ /^<anonymous([[:space:]]|>)/ { n++ }
-            file ~ /samba/ && line ~ /^(guest ok|public)[[:space:]]*=[[:space:]]*(yes|true|1)[[:space:]]*$/ { n++ }
+            file ~ /samba/ && line ~ /^\[/ { section=$0; sub(/[[:space:]]+$/, "", section); section=" " section }
+            file ~ /vsftpd/ && line ~ /^anonymous_enable[[:space:]]*=[[:space:]]*yes[[:space:]]*$/ { note() }
+            file ~ /proftpd/ && line ~ /^<anonymous([[:space:]]|>)/ { note() }
+            file ~ /samba/ && line ~ /^(guest ok|public)[[:space:]]*=[[:space:]]*(yes|true|1)[[:space:]]*$/ { note() }
             file == "/etc/exports" { n++ }
-            END { print n+0 }
+            function note() { n++; rows=rows "\n" NR section " " $0 }
+            END { print n+0 rows }
         ' "$file" 2>/dev/null)"; then
             observed=$((observed + 1))
             if [[ "$file" == /etc/exports ]]; then
                 command_result+="- ${file}: 주석·빈 줄을 제외한 전체 행 ${count}개 (익명 접근 허용 여부는 확인하지 않음)"$'\n'
             else
-                command_result+="- ${file}: 익명·게스트 허용 설정 행 ${count}개"$'\n'
+                command_result+="- ${file}: 익명·게스트 허용 설정 행 ${count%%$'\n'*}개"$'\n'
+                while [[ "$count" == *$'\n'* ]]; do
+                    count=${count#*$'\n'}
+                    ciip_display_name display "${count%%$'\n'*}"
+                    command_result+="  - ${file}:$display"$'\n'
+                done
             fi
         else
             command_result+="- ${file}: 확인 불가 (조회 실패)"$'\n'
@@ -78,34 +85,43 @@ diagnose() {
         fi
     fi
     if [[ -f /etc/samba/smb.conf ]] && command -v testparm >/dev/null 2>&1; then
-        local samba_config
         if samba_config="$(command_exec LC_ALL=C testparm -s /etc/samba/smb.conf 2>/dev/null)"; then
             local guest_allowed guest_only guest_mapping
-            read -r guest_allowed guest_only guest_mapping < <(awk -F= '
+            count=$(awk -F= '
+                /^[[:space:]]*\[/ { section=$0; sub(/^[[:space:]]+/, "", section) }
                 tolower($1) ~ /^[[:space:]]*guest ok[[:space:]]*$/ &&
-                tolower($2) ~ /^[[:space:]]*yes[[:space:]]*$/ { allowed++ }
+                tolower($2) ~ /^[[:space:]]*yes[[:space:]]*$/ { allowed++; names=names "\n" section }
                 tolower($1) ~ /^[[:space:]]*guest only[[:space:]]*$/ &&
                 tolower($2) ~ /^[[:space:]]*yes[[:space:]]*$/ { only++ }
                 tolower($1) ~ /^[[:space:]]*map to guest[[:space:]]*$/ &&
                 tolower($2) !~ /^[[:space:]]*(never)?[[:space:]]*$/ { mapping++ }
-                END { print allowed+0, only+0, mapping+0 }
+                END { print allowed+0, only+0, mapping+0 names }
             ' <<< "$samba_config")
+            read -r guest_allowed guest_only guest_mapping <<< "${count%%$'\n'*}"
             command_result+="- Samba guest ok = Yes 선언: ${guest_allowed}개"$'\n'
+            while [[ "$count" == *$'\n'* ]]; do
+                count=${count#*$'\n'}
+                ciip_display_name display "${count%%$'\n'*}"
+                command_result+="  - $display"$'\n'
+            done
             command_result+="- Samba guest only = Yes 선언: ${guest_only}개"$'\n'
             command_result+="- Samba map to guest 매핑 선언: ${guest_mapping}개"$'\n'
         else
+            samba_config=""
             command_result+="- Samba 설정 구문 검증: 실패"$'\n'
         fi
     fi
     if (( observed == 0 )); then
         command_result+="- 공유 서비스 설정: 기본 경로에서 읽을 수 있는 파일 없음"
     fi
+    command_result="${command_result%$'\n'}"
 
-    local service_state service_evidence kind all_stopped=true others_stopped=true states=""
+    local service_state service_evidence kind all_stopped=true states=""
+    local -a kinds=()
     for kind in ftp samba nfs; do
         read_linux_service_state "$kind"
         [[ "$service_state" == stopped ]] || all_stopped=false
-        [[ "$service_state" == stopped || "$kind" == ftp ]] || others_stopped=false
+        kinds+=("$service_state")
         states+="- $kind"$'\n'"$service_evidence"$'\n'
     done
     command_result="$states$command_result"
@@ -114,7 +130,7 @@ diagnose() {
         status="N/A"
         inspection_summary="FTP, Samba, NFS의 알려진 서버 프로그램과 기본 포트 수신, 동작하는 온디맨드 기동 설정이 없어 해당 없음입니다."
     else
-        judge_vsftpd_anonymous /etc/vsftpd.conf "$others_stopped"
+        judge_share_anonymous /etc/vsftpd.conf "${kinds[@]}" "$samba_config"
     fi
 
     save_dual_result \

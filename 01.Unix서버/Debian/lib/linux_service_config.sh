@@ -124,7 +124,212 @@ judge_vsftpd_tls() {
     fi
 }
 
-# U-35: 양호는 다른 공유 서비스가 모두 중지된 경우에만 정한다.
+# U-35: 실행 중인 NFS의 exports에 anonuid·anongid가 있으면 open, 익명 관련 옵션이 전혀 없으면 closed, 나머지는 unknown이다.
+linux_nfs_anonymous() {
+    local file name output rows="" exports=0 found=0 doubt=0
+    nfs_anonymous=unknown
+    (( EUID == 0 )) || return 0
+    for file in /proc/[0-9]*/comm; do
+        { read -r name <"$file"; } 2>/dev/null || continue
+        case "$name" in ganesha.nfsd|unfsd) return 0 ;; esac
+    done
+    for file in /etc/exports /etc/exports.d/*.exports; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        # 옵션이 있는 행 번호와 종류를 읽는다. 백슬래시로 이어진 행은 한 행으로 본다.
+        if [[ ! -f "$file" ]] || ! output=$(command_exec LC_ALL=C awk '
+            function flush(   text, open, close_) {
+                text=line; line=""
+                sub(/^[[:space:]]+/, "", text)
+                if (text ~ /^"/) { if (!sub(/^"[^"]*"/, "", text)) { print "doubt " start " 따옴표"; return } }
+                else sub(/^[^[:space:]]+/, "", text)
+                open=gsub(/[(]/, "(", text); close_=gsub(/[)]/, ")", text)
+                print "row " start
+                if (text ~ /(^|[[:space:],(-])anon(uid|gid)[[:space:]]*=/) print "open " start " anonuid 또는 anongid"
+                else if (text ~ /(^|[[:space:],(-])all_squash([[:space:],)]|$)/) print "doubt " start " all_squash"
+                else if (text ~ /(^|[[:space:],(-])sec[[:space:]]*=[[:space:]]*([^[:space:],)]*:)?(none|null)([[:space:],:)]|$)/) print "doubt " start " sec=none"
+                else if (open != close_) print "doubt " start " 괄호"
+            }
+            {
+                sub(/\r$/, "")
+                # 따옴표 밖에서 낱말을 시작하는 #부터 그 줄 끝까지가 주석이다.
+                quoted=0
+                for (i=1; i <= length($0); i++) {
+                    if (substr($0, i, 1) == "\"") quoted=!quoted
+                    else if (!quoted && substr($0, i, 1) == "#" && (i == 1 || substr($0, i-1, 1) ~ /[[:space:])]/)) { $0=substr($0, 1, i-1); break }
+                }
+                if (line == "") { if ($0 ~ /^[[:space:]]*(#|$)/) next; start=FNR }
+                if (sub(/\\$/, "")) { line=line $0 " "; next }
+                line=line $0
+                flush()
+            }
+            END { if (line != "") flush() }
+        ' "$file" 2>/dev/null); then
+            doubt=$((doubt + 1))
+            rows+=$'\n'"  - $file: 확인 불가 (조회 실패)"
+            continue
+        fi
+        while read -r name output; do
+            case "$name" in
+                row) exports=$((exports + 1)) ;;
+                open) found=$((found + 1)); rows+=$'\n'"  - $file:${output%% *} (${output#* })" ;;
+                doubt) doubt=$((doubt + 1)); rows+=$'\n'"  - $file:${output%% *} (${output#* } 확인 필요)" ;;
+            esac
+        done <<< "$output"
+    done
+    # 설정 파일에 없이 공유했거나 다시 불러오지 않은 설정은 현재 공유 목록에만 남는다.
+    file=/var/lib/nfs/etab
+    if (( ! found )) && [[ -e "$file" ]]; then
+        command_exec LC_ALL=C awk '
+            /[(,]all_squash[,)]/ || /[(,]sec=([^,)]*:)?(none|null)[,:)]/ { bad=1 }
+            { text=$0; while (match(text, /anon(uid|gid)=-?[0-9]+/)) {
+                value=substr(text, RSTART+8, RLENGTH-8); if (value != 65534 && value != -2) bad=1
+                text=substr(text, RSTART+RLENGTH) } }
+            END { exit bad }
+        ' "$file" 2>/dev/null || { doubt=$((doubt + 1)); rows+=$'\n'"  - $file: 익명 옵션이 있거나 조회 실패 (현재 공유 목록 확인 필요)"; }
+    fi
+    command_result=${command_result/ (익명 접근 허용 여부는 확인하지 않음)/}
+    command_result+=$'\n'"- NFS 공유의 익명 옵션(anonuid·anongid): ${found}건 (공유 ${exports}행, 추가 확인 ${doubt}건)$rows"
+    if (( found )); then nfs_anonymous=open
+    elif (( exports && ! doubt )); then nfs_anonymous=closed
+    fi
+}
+
+# U-35: 막는 설정이 없는 guest ok=yes 공유가 있으면 open이다. 인수 $1은 testparm이 정리한 설정이고 없으면 smb.conf를 직접 읽는다.
+linux_samba_anonymous() {
+    local config="$1" normalized=1 file name arg first found=0 output opened=0 doubt=0 rows="" folder=/var/lib/samba/usershares display
+    samba_anonymous=unknown
+    (( EUID == 0 )) || return 0
+    for file in /proc/[0-9]*/comm; do
+        { read -r name <"$file"; } 2>/dev/null || continue
+        [[ "$name" != samba ]] || return 0
+        [[ "$name" == smbd ]] || continue
+        [[ "${file%comm}exe" -ef /usr/sbin/smbd ]] || return 0
+        command_read -0 "${file%comm}cmdline"
+        first=1
+        while IFS= read -r -d '' arg; do
+            if (( first )); then
+                first=0
+                [[ "$arg" != "smbd: "* ]] || break
+                found=1
+                continue
+            fi
+            case "$arg" in
+                ""|-D|-F|-S|-d[0-9]*|--daemon|--foreground|--no-process-group|--log-stdout|--debug-stdout|--debuglevel=*) ;;
+                *) return 0 ;;
+            esac
+        done 2>/dev/null <"${file%comm}cmdline" || return 0
+    done
+    (( found )) && [[ -f /etc/samba/smb.conf ]] || return 0
+    if [[ -z "$config" ]]; then
+        # 설정 검증이 실패했으면 smbd가 읽은 내용을 알 수 없다.
+        ! command -v testparm >/dev/null 2>&1 || return 0
+        normalized=0
+        config=$(command_exec cat /etc/samba/smb.conf 2>/dev/null) || return 0
+    fi
+    output=$(awk -v normalized="$normalized" '
+        function yes(s) { return tolower(s) ~ /^(yes|true|1|on)$/ }
+        function no(s) { return tolower(s) ~ /^(no|false|0|off)$/ }
+        function loopback(s,    n, i, name, seen) {
+            n=split(tolower(s), name, /[,[:space:]]+/)
+            for (i=1; i<=n; i++) if (name[i] != "") {
+                gsub(/"/, "", name[i]); sub(/;.*/, "", name[i])
+                if (name[i] !~ /^(lo[0-9]*[*]?|localhost|127[.][0-9.]+(\/[0-9.]+)?|::1(\/128)?)$/) return 0
+                seen=1
+            }
+            return seen
+        }
+        function handle(text,   key, value, i) {
+            sub(/^[[:space:]]+/, "", text); sub(/[[:space:]]+$/, "", text)
+            if (text == "" || text ~ /^[#;]/) return
+            if (text ~ /^\[.*\]$/) {
+                section=substr(text, 2, length(text)-2); key=tolower(section)
+                if (key != "global" && !(key in seen)) { seen[key]=1; share[++total]=key; label[key]=section }
+                section=key; return
+            }
+            i=index(text, "="); if (!i) { print "doubt 해석하지 못한 행"; return }
+            key=tolower(substr(text, 1, i-1)); gsub(/[[:space:]]/, "", key)
+            value=substr(text, i+1); sub(/^[[:space:]]+/, "", value); gsub(/^"|"$/, "", value)
+            if (key == "public") key="guestok"
+            if (key ~ /^(allowhosts|denyhosts)$/) key=(key == "allowhosts" ? "hostsallow" : "hostsdeny")
+            if (key == "serversmbencrypt") key="smbencrypt"
+            if (section == "") section="global"
+            set[section, key]=value; has[section, key]=1
+            if (key == "include" && (!normalized || value ~ /%/)) print "doubt include"
+            if (key ~ /^(configfile|copy)$/ && !normalized || key == "configfile") print "doubt " key
+            if (key == "registryshares" && yes(value) || key == "configbackend" && tolower(value) != "file") print "doubt registry"
+            if (key == "usersharepath") print "folder " value
+        }
+        function get(name, key) { return ((name, key) in has) ? set[name, key] : set["global", key] }
+        { sub(/\r$/, ""); if ($0 !~ /^[[:space:]]*[#;]/ && sub(/\\$/, "")) { line=line $0; next } handle(line $0); line="" }
+        END {
+            if (line != "") handle(line)
+            for (i=1; i<=total; i++) {
+                name=share[i]; value=get(name, "guestok")
+                if (value == "" || no(value)) continue
+                if (!yes(value)) { print "doubt guest ok 값 [" label[name] "]"; continue }
+                block=""
+                if (get(name, "validusers") != "" || get(name, "invalidusers") != "") block="valid users·invalid users"
+                else if (get(name, "hostsallow") != "" || get(name, "hostsdeny") != "") block="hosts allow·hosts deny"
+                else if (no(get(name, "available"))) block="available = no"
+                else if (get("global", "restrictanonymous") !~ /^0?$/) block="restrict anonymous"
+                else if (yes(get("global", "bindinterfacesonly")) && loopback(get("global", "interfaces"))) block="bind interfaces only"
+                else if (tolower(get(name, "smbencrypt")) ~ /^(required|mandatory|force|forced|yes|enforced)$/) block="smb encrypt"
+                else if (tolower(get("global", "serversigning")) ~ /^(required|mandatory|force|forced|enforced)$/) block="server signing"
+                print (block == "" ? "open guest ok = yes [" label[name] "]" : "doubt guest ok = yes [" label[name] "], " block)
+            }
+            if (!total) print "doubt 공유 없음"
+        }
+    ' <<< "$config") || return 0
+    while read -r name arg; do
+        case "$name" in
+            open) opened=$((opened + 1)) ;;
+            doubt) doubt=$((doubt + 1)); arg+=" (확인 필요)" ;;
+            folder) folder=$arg; continue ;;
+            *) continue ;;
+        esac
+        ciip_display_name display "$arg"
+        rows+=$'\n'"  - $display"
+    done <<< "$output"
+    # 일반 사용자가 net usershare로 만든 공유는 smb.conf에 나오지 않는다.
+    if [[ "$folder" == /* && -e "$folder" ]]; then
+        first=0
+        [[ -d "$folder" && -r "$folder" && -x "$folder" ]] &&
+            command_exec grep -rqi '^guest_ok=y' "$folder" 2>/dev/null || first=$?
+        if [[ ! -r "$folder" || ! -x "$folder" ]] || (( first != 1 )); then
+            doubt=$((doubt + 1)); ciip_display_name display "$folder"
+            rows+=$'\n'"  - $display: 게스트 허용 사용자 공유가 있거나 조회 실패 (확인 필요)"
+        fi
+    fi
+    command_result+=$'\n'"- 실행 중인 Samba의 게스트 허용 공유: ${opened}개 (추가 확인 ${doubt}건)$rows"
+    if (( opened )); then samba_anonymous=open
+    elif (( ! doubt )); then samba_anonymous=closed
+    fi
+}
+
+# U-35: 하나라도 익명 접근을 허용하면 취약, 실행 중인 제품이 모두 허용하지 않으면 양호다. $2~$4는 ftp·samba·nfs의 상태다.
+judge_share_anonymous() {
+    local samba_anonymous="$3" nfs_anonymous="$4" others=unknown opened=""
+    [[ "$3" != running ]] || linux_samba_anonymous "$5"
+    [[ "$4" != running ]] || linux_nfs_anonymous
+    if [[ "$samba_anonymous$nfs_anonymous" == stoppedstopped ]]; then others=true
+    elif [[ "$samba_anonymous $nfs_anonymous" =~ ^(stopped|closed)\ (stopped|closed)$ ]]; then others=closed
+    fi
+    [[ "$2" == stopped ]] || judge_vsftpd_anonymous "$1" "$others"
+    [[ "$diagnosis_result" != VULNERABLE ]] || opened="FTP(anonymous_enable)"
+    [[ "$samba_anonymous" != open ]] || opened+="${opened:+, }Samba(guest ok)"
+    [[ "$nfs_anonymous" != open ]] || opened+="${opened:+, }NFS(anonuid·anongid)"
+    if [[ "$samba_anonymous$nfs_anonymous" == *open* ]]; then
+        diagnosis_result="VULNERABLE"
+        status="취약"
+        inspection_summary="실행 중인 공유 서비스가 익명 접근을 허용합니다: $opened. 해당 설정을 제거하세요."
+    elif [[ "$2" == stopped && "$others" == closed ]]; then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="실행 중인 공유 서비스의 설정에 익명 접근을 허용하는 옵션이 없습니다."
+    fi
+}
+
+# U-35: 양호는 다른 공유 서비스가 모두 중지됐거나(true) 익명 접근을 허용하지 않는(closed) 경우에만 정한다.
 judge_vsftpd_anonymous() {
     local vsftpd_config vsftpd_settings others_stopped="$2" anonymous account
     linux_vsftpd_config "$1"
@@ -141,6 +346,10 @@ judge_vsftpd_anonymous() {
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="실행 중인 vsftpd가 익명 접속을 막고 있으며 Samba와 NFS는 실행 중이 아닙니다."
+    elif [[ "$anonymous" == NO && "$others_stopped" == closed ]]; then
+        diagnosis_result="GOOD"
+        status="양호"
+        inspection_summary="실행 중인 공유 서비스의 설정에 익명 접근을 허용하는 옵션이 없습니다."
     fi
 }
 
@@ -252,9 +461,9 @@ judge_vsftpd_root() {
 
 # 실행 중인 snmpd가 읽는 설정 파일을 모두 snmpd_files에 넣는다. 확정하지 못하면 1을 반환한다.
 linux_snmpd_files() {
-    local file name arg first count=0 index=0 included
+    local file name arg first count=0 index=0 included previous="" named="" skip=0
     local -a queue=()
-    snmpd_files=() snmpd_local=0 snmpd_trap=0
+    snmpd_files=() snmpd_local=0 snmpd_trap=0 snmpd_listen=0
     (( EUID == 0 )) || return 1
     for file in /proc/[0-9]*/comm; do
         if ! { read -r name <"$file"; } 2>/dev/null; then
@@ -271,14 +480,35 @@ linux_snmpd_files() {
         first=1
         while IFS= read -r -d '' arg; do
             if (( first )); then first=0; continue; fi
+            if (( skip > 0 )); then
+                skip=$((skip - 1))
+                [[ "$arg" != -[Cc]* ]] || return 1
+                continue
+            fi
+            [[ "$previous" != -c ]] || arg="-c$arg"
+            previous="$arg"
+            # 값이 없는 옵션은 -fc처럼 묶어 쓸 수 있다.
+            [[ ! "$arg" =~ ^-[aAdfhHqrsUVv]+[Cc] ]] || return 1
             case "$arg" in
-                -C*|-c*|--*) return 1 ;;
+                -C*|--*) return 1 ;;
+                -c) ;;
+                -c*) named+="${arg#-c}," ;;
+                # 값이 다음 인수에 오는 옵션이다. 나머지 인수는 수신 주소다.
+                -LF|-LS) skip=2 ;;
+                -g|-I|-l|-m|-M|-n|-p|-P|-u|-x|-Lf|-LE|-LO|-Ls) skip=1 ;;
+                -*|/*|"") ;;
                 *127.0.0.1*|*localhost*|*::1*) snmpd_local=1 ;;
+                [Uu][Dd][Pp]6:*|[Tt][Cc][Pp]6:*|[Uu][Dd][Pp][Vv]6:*|[Tt][Cc][Pp][Vv]6:*|*[Ii][Pp][Vv]6:*|\[*|[Uu][Nn][Ii][Xx]:*) ;;
+                *) snmpd_listen=1 ;;
             esac
         done <"${file}cmdline"
         (( first == 0 )) || return 1
         while IFS= read -r -d '' arg; do
-            [[ "$arg" != SNMP*=* ]] || return 1
+            case "$arg" in
+                # 배포판의 시작 옵션 변수는 읽는 파일을 바꾸지 않는다.
+                SNMPDOPTS=*|SNMPDRUN=*|SNMPDCOMPAT=*|SNMPTRAPDOPTS=*|SNMPTRAPDRUN=*) ;;
+                SNMP*=*) return 1 ;;
+            esac
         done <"${file}environ"
     done
     (( count == 1 )) || return 1
@@ -288,6 +518,13 @@ linux_snmpd_files() {
         done
     done
     (( ${#queue[@]} > 0 )) || return 1
+    # -c로 지정한 파일은 위에서 찾은 기본 파일일 때만 모두 읽은 것이다.
+    while IFS= read -r -d , name; do
+        for file in "${queue[@]}"; do
+            [[ "$name" != /* || ! "$name" -ef "$file" ]] || continue 2
+        done
+        return 1
+    done <<< "$named"
     while (( index < ${#queue[@]} )); do
         (( index < 100 )) || return 1
         file="${queue[index]}"
@@ -295,7 +532,7 @@ linux_snmpd_files() {
         [[ -f "$file" && -r "$file" ]] || return 1
         snmpd_files+=("$file")
         included=$(command_exec LC_ALL=C awk '
-            { directive=tolower($1) }
+            { sub(/\r$/, ""); directive=tolower($1) }
             directive == "includefile" && NF == 2 && $2 ~ /^\// { print "f" $2; next }
             directive == "includedir" && NF == 2 && $2 ~ /^\// { print "d" $2; next }
             directive ~ /^include/ { exit 1 }
@@ -317,7 +554,7 @@ linux_snmpd_files() {
 
 # 접근을 허용하는 선언만 센다. 문자열(community) 값은 출력하지 않는다.
 linux_snmpd_access() {
-    command_exec LC_ALL=C awk '
+    command_exec LC_ALL=C awk -v extra="${snmpd_listen:-0}" '
         function all(s) { return s == "" || tolower(s) == "default" || s ~ /^0[.]0[.]0[.]0\/(0|0[.]0[.]0[.]0)$/ }
         function plain(s) { gsub(/^"|"$/, "", s); return s }
         function note(text) { rows=rows "\n  - " FILENAME ":" FNR " " text }
@@ -325,8 +562,14 @@ linux_snmpd_access() {
         /^[[:space:]]*(#|$)/ { next }
         /^[[:space:]]*\[/ { doubt++; next }
         { directive=tolower($1) }
-        directive ~ /^(ro|rw)community$/ {
+        directive ~ /^(ro|rw)community6?$/ {
             if (NF < 2 || $0 ~ /["\\]/ || $3 ~ /^[-#!]/) { doubt++; next }
+            if (directive ~ /6$/) {
+                legacy6++
+                if (all($3) || $3 ~ /^(::|\[::\])\/0$/) broad6++
+                note($1 ", 출발지 " ($3 == "" ? "지정 없음" : $3))
+                next
+            }
             legacy++
             if (all($3)) broad++
             note($1 ", 출발지 " ($3 == "" ? "지정 없음" : $3))
@@ -368,14 +611,19 @@ linux_snmpd_access() {
         directive == "createuser" { created[plain($2 == "-e" ? $4 : $2)]=1; next }
         directive == "usmuser" { if ($5 ~ /^".*"$/) created[plain($5)]=1; next }
         directive ~ /^(trapsink|trap2sink|informsink|trapcommunity|proxy)$/ { trap++; next }
-        directive ~ /^(rocommunity6|rwcommunity6|com2sec6|com2secunix|authcommunity|authuser|authgroup|authaccess|setaccess)$/ { doubt++; next }
+        directive ~ /^(com2sec6|com2secunix|authcommunity|authuser|authgroup|authaccess|setaccess)$/ { doubt++; next }
         directive == "agentaddress" {
             line=$0; sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+/, "", line)
             n=split(line, address, /[,[:space:]]+/)
             for (i=1; i<=n; i++) {
                 if (address[i] == "") continue
                 listen++
+                if (address[i] ~ /^(((udp|tcp)(6|v6|ipv6):)|\[)/) {
+                    listen6++
+                    if (address[i] !~ /\[::1\](:[0-9]+)?$/) open6++
+                }
                 if (address[i] ~ /^((udp|tcp)6?:)?(127[.][0-9.]+|localhost|\[::1\])(:[0-9]+)?$/ || address[i] ~ /^unix:/) inside++
+                else if (address[i] !~ /^(((udp|tcp)(6|v6|ipv6):)|\[)/) open4++
             }
         }
         END {
@@ -391,6 +639,17 @@ linux_snmpd_access() {
             for (name in v3group) {
                 n=split(v3group[name], groups, " ")
                 for (j=1; j<=n; j++) if (groups[j] in modern) { v3++; allowed[name]=1; break }
+            }
+            # IPv4용 community는 외부 IPv4 수신 주소가 있을 때만 다른 서버에서 접근할 수 있다. extra는 명령행의 수신 주소다.
+            if (listen && !open4 && !extra && broad) {
+                rows=rows "\n  - 출발지 제한이 없는 IPv4용 community " broad "건: 외부 IPv4 수신 주소가 없어 전체 허용으로 세지 않음"
+                broad=0
+            }
+            # IPv6용 community는 IPv6 수신 주소가 있을 때만 접근할 수 있다. 다른 근거가 없으면 확인이 필요하다.
+            if (listen6) { legacy+=legacy6; if (open6) broad+=broad6 }
+            else if (legacy6) {
+                rows=rows "\n  - IPv6용 community " legacy6 "건: IPv6 수신 주소가 없어 세지 않음"
+                if (!legacy) doubt++
             }
             # 만든 사용자와 허용한 사용자가 같은 경우만 센다.
             for (name in allowed) if (name in created) users++
@@ -417,7 +676,7 @@ linux_snmpd_facts() {
 
 # U-59: community로 접근할 수 있으면 v3를 함께 써도 v2 이하를 사용하는 것이다.
 judge_snmp_version() {
-    local snmpd_known snmpd_legacy snmpd_broad snmpd_v3 snmpd_users snmpd_trap snmpd_doubt snmpd_local
+    local snmpd_known snmpd_legacy snmpd_broad snmpd_v3 snmpd_users snmpd_trap snmpd_doubt snmpd_local snmpd_listen
     local -a snmpd_files
     linux_snmpd_facts
     [[ "$snmpd_known" == true ]] || return 0
@@ -434,7 +693,7 @@ judge_snmp_version() {
 
 # U-61: 허용한 주소가 맞는지는 사람이 확인하고, 모든 출발지를 허용한 경우만 취약으로 정한다.
 judge_snmp_source() {
-    local snmpd_known snmpd_legacy snmpd_broad snmpd_v3 snmpd_users snmpd_trap snmpd_doubt snmpd_local
+    local snmpd_known snmpd_legacy snmpd_broad snmpd_v3 snmpd_users snmpd_trap snmpd_doubt snmpd_local snmpd_listen
     local -a snmpd_files
     linux_snmpd_facts
     [[ "$snmpd_known" == true ]] && (( snmpd_broad > 0 && snmpd_local == 0 )) || return 0

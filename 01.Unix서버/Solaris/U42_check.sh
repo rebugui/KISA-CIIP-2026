@@ -50,7 +50,7 @@ rpc_stopped() {
 
 audit_unix_rpc_evidence() {
     local platform="$1" inetd="$2" xinetd="$3"
-    local names='(rpc[.-])?(cmsd|ttdbserverd?|sadmind|rusersd?|walld?|rwalld?|sprayd?|rstatd?|nisd|rexd?|pcnfsd|statd|ypupdated|rquotad?|kcms_server|cachefsd)'
+    local names='(rpc[.-])?(cmsd|ttdbserverd?|sadmind|rusersd?|walld?|rwalld?|sprayd?|rstatd?|nisd|rexd?|pcnfsd|statd|ypupdated|rquotad?|kcms_server|cachefsd|cde-ttdbserver|cde-calendar-manager)'
     local service_pattern="^${names}$" result file name
     local legacy=0 unknown=0 registered="조회 불가"
     local details="" display response rc=0 inet_rpc=unknown

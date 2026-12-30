@@ -62,7 +62,9 @@ diagnose() {
     fi
 
     # 3) Check /etc/passwd fields
-    local unknown_users=""
+    local unknown_users="" encrypted_seen=false
+    # 표준 모드의 13자 crypt 해시. 뒤에 쉼표와 비밀번호 사용 기간 값이 붙을 수 있다.
+    local crypt_pattern='^[./0-9A-Za-z]{13}(,[./0-9A-Za-z]{1,4})?$'
     local passwd_file="/etc/passwd"
     local passwd_readable=true
     [ -r "$passwd_file" ] || passwd_readable=false
@@ -73,9 +75,15 @@ diagnose() {
         case "$username" in ''|\#*|+*|-*) continue ;; esac
         if [ "$password" != "*" ] && [ "$password" != "x" ]; then
             case "$password" in
-                '$'[0-9a-z]*'$'*|'{'*'}'?*) ;;  # 암호화된 해시
+                '$'[0-9a-z]*'$'*|'{'*'}'?*) encrypted_seen=true ;;  # 암호화된 해시
                 ''|x|'!'*) passwd_protected=false; non_protected_users="${non_protected_users}${username}, " ;;
-                *) unknown_users="${unknown_users}${username}, " ;;
+                *)
+                    if [[ "$password" =~ $crypt_pattern ]]; then
+                        encrypted_seen=true
+                    else
+                        unknown_users="${unknown_users}${username}, "
+                    fi
+                    ;;
             esac
         fi
     done < "$passwd_file"
@@ -126,7 +134,7 @@ diagnose() {
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="/etc/passwd 비밀번호 필드의 암호화 여부를 구분할 수 없는 계정: ${unknown_users%, }"
-        elif [ "$diagnosis_result" = VULNERABLE ] && command_exec grep '^[^:]*:[${]' "$passwd_file" >/dev/null 2>&1 && ! command_exec grep '^[^:]*:x:' "$passwd_file" >/dev/null 2>&1; then
+        elif [ "$diagnosis_result" = VULNERABLE ] && [ "$encrypted_seen" = true ] && ! command_exec grep '^[^:]*:x:' "$passwd_file" >/dev/null 2>&1; then
             diagnosis_result="GOOD"
             status="양호"
             inspection_summary="/etc/passwd의 비밀번호가 암호화되어 저장됨"

@@ -135,6 +135,109 @@ else
         summary="다른 애플리케이션이 배포됐을 수 있습니다. --app으로 애플리케이션별 증적을 지정하세요."
     fi
 fi
+# 0 when the permission bits let the account that runs Tomcat read the file $1 of the
+# application $2. The administrator who runs this check can read more than that account.
+page_readable() {
+    local path=$1 bit=4 state owner group mode groups
+    [[ -n "$tc_uid" && "$tc_uid" != 0 ]] || return 0
+    groups=" $(command_value id -G "$tc_uid" 2>/dev/null) " || groups=""
+    while :; do
+        state=$(command_value stat -c '%u %g %a' "$path" 2>/dev/null || command_value stat -f '%u %g %Lp' "$path" 2>/dev/null) || return 1
+        read -r owner group mode <<< "$state"
+        [[ "$mode" =~ ^[0-7]{1,4}$ ]] || return 1
+        if [[ "$owner" == "$tc_uid" ]]; then mode=$((8#$mode >> 6))
+        elif [[ "$groups" == *" $group "* ]]; then mode=$((8#$mode >> 3))
+        else mode=$((8#$mode)); fi
+        (( mode & bit )) || return 1
+        [[ "$path" != "$2" ]] || return 0
+        path=${path%/*} bit=1
+    done
+}
+# Without captured responses, read the error-page settings of the running instance. They
+# decide only when every application answers 404 and 500 with the same clean static page.
+review_error_page_settings() {
+    local file facts tag line code type location dir index pattern hosts=0 roots=0 open=0 found404=0 found500=0
+    local -a locations=() rows=() patterns=()
+    tc_select_base
+    [[ -n "$tc_base" ]] || return 0
+    tc_inventory_apps
+    for index in -1 "${!tc_apps[@]}"; do
+        if [[ "$index" == -1 ]]; then rows=("$tc_base/conf/web.xml")
+        else
+            dir=${tc_apps[index]}
+            if [[ "${dir##*/}" == ROOT ]]; then roots=$((roots+1)); fi
+            rows=("$dir/WEB-INF/web.xml" "$dir/WEB-INF/tomcat-web.xml" "${tc_defaults[index]}/web.xml.default")
+        fi
+        for file in "${rows[@]}"; do
+            [[ "$index" == -1 || -e "$file" || -L "$file" ]] || continue
+            if ! facts=$(tomcat_facts error-pages "$file") || [[ "$facts" != ROOT$'\t'web-app$'\t'* ]]; then
+                tc_unknown "$file"
+                continue
+            fi
+            while IFS=$'\t' read -r tag line code type location; do
+                if [[ "$tag" == SERVLET ]]; then patterns+=("${code#v}"); fi
+                [[ "$tag" == ERRORPAGE ]] || continue
+                code=${code#v} type=${type#v} location=${location#v}
+                tc_note "$file:$line 오류 페이지 ${code:-${type:-기본}}: ${location:-미지정}"
+                # An application may replace the shared page with one that shows more.
+                if [[ "$index" != -1 ]]; then open=1; continue; fi
+                if [[ -z "$location" || " ${locations[*]-} " != *" $location "* ]]; then locations+=("$location"); fi
+                case "$code$type" in
+                    '') found404=1 found500=1 ;;
+                    404) found404=1 ;;
+                    500) found500=1 ;;
+                esac
+            done <<< "$facts"
+        done
+    done
+    if [[ -z "${locations[0]:-}" ]]; then
+        tc_note "$tc_base/conf/web.xml 오류 페이지: 미설정"
+        return 0
+    fi
+    # A servlet such as the JSP one may add information to a page that looks static.
+    for location in "${locations[@]}"; do
+        for pattern in ${patterns[@]+"${patterns[@]}"}; do
+            case "$pattern" in
+                '*.'*) [[ "$location" == *"${pattern#\*}" ]] || continue ;;
+                */\*) [[ "$location/" == "${pattern%\*}"* ]] || continue ;;
+                *) [[ "$pattern" == / || "$location" == "$pattern" ]] || continue ;;
+            esac
+            tc_note "오류 페이지 $location: 정적 파일이 아닐 수 있음 (서블릿 매핑 $pattern)"; open=1
+        done
+    done
+    for dir in ${tc_apps[@]+"${tc_apps[@]}"}; do
+        for location in "${locations[@]}"; do
+            file=$dir$location
+            if [[ ! "$location" =~ ^/[[:alnum:]._/-]+\.html?$ || "$location" == *..* || ! -e "$file" ]]; then
+                tc_note "$dir 오류 페이지 파일 ${location:-미지정}: 정적 파일을 찾지 못함"; open=1
+            elif [[ ! -f "$file" || -L "$file" || ! -r "$file" || ! -s "$file" ]] ||
+                [[ "$(tomcat_physical_directory "${file%/*}")" != "$(tomcat_physical_directory "$dir")"* ]]; then
+                tc_note "$file: 확인 불가 (빈 파일, 링크 또는 읽을 수 없는 경로)"; open=1
+            elif ! page_readable "$file" "$dir"; then
+                tc_note "$file: Tomcat 실행 계정(UID $tc_uid)의 읽기 권한 확인 필요"; open=1
+            elif ! LC_ALL=C tr -d '\000' < "$file" | cmp -s - "$file" ||
+                LC_ALL=C grep -Eiq '(JEUS|WebtoB|nginx|Apache|Tomcat|Microsoft-IIS|Java|JDK|JVM|Linux|Windows|Ubuntu)|Exception|<script|<iframe|<!--#|[0-9]+\.[0-9]+\.[0-9]+' "$file"; then
+                tc_note "$file: 내용 확인 필요 (제품·버전 정보 또는 스크립트 가능성)"; open=1
+            fi
+        done
+    done
+    while IFS=$'\t' read -r tag line; do
+        if [[ "$tag" == BASE ]]; then hosts=$((hosts+1)); fi
+    done <<< "$tc_inventory"
+    # Without a ROOT application, unknown paths get the default page of the product.
+    if (( roots != hosts )); then tc_note 'ROOT 애플리케이션: 모든 Host에서 확인되지 않음'; open=1; fi
+    if (( tc_dynamic )); then tc_note 'WEB-INF 라이브러리 또는 클래스: 있음 (별도 오류 페이지 미확인)'; open=1; fi
+    if (( tc_running && found404 && found500 && ! open && ! tc_partial )); then
+        result=GOOD status="양호"
+        summary="모든 애플리케이션의 404·500 오류에 정보가 노출되지 않는 별도 페이지를 지정했습니다."
+        evidence="- 오류 페이지 지정: 404, 500 (배포된 애플리케이션 ${#tc_apps[@]}개에 적용)"
+    fi
+}
+if (( ! $# )); then
+    source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
+    review_error_page_settings
+    evidence+=$'\n'"$tc_details"
+fi
 tomcat_append_xml_errors
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

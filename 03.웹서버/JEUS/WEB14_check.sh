@@ -15,12 +15,14 @@ web_instance_scope || exit 1
 # Inspect explicitly selected protected paths without reading their contents.
 
 source "$SCRIPT_DIR/lib/jeus.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
 
 diagnose_web_config_permissions() {
     local approved_uid="$1" approved_gid="$2"
     shift 2
     local path metadata mode uid gid listing permissions ls_flags="-ld"
-    local checked=0 exposed=0 unresolved=0 details="" shown
+    local checked=0 exposed=0 unresolved=0 details="" shown mask folders supplied=$#
+    if (( auto )); then supplied=0; fi
     local result="MANUAL" status="수동진단" evidence=""
     local summary="실제 운영에 적용된 보호 대상 설정 파일과 디렉터리를 지정하세요."
     if [[ "$(command_exec uname -s)" == Darwin ]]; then
@@ -44,8 +46,13 @@ diagnose_web_config_permissions() {
         fi
         checked=$((checked + 1))
         details+=$'\n'"- $shown (권한 $mode, UID $uid, GID $gid)"
-        if (( (8#$mode & 0007) != 0 )); then
+        # A directory found automatically is VULNERABLE only when others can write to it.
+        mask=0007
+        if (( auto )) && [[ -d "$path" ]]; then mask=0002; fi
+        if (( (8#$mode & mask) != 0 )); then
             exposed=$((exposed + 1))
+        elif (( (8#$mode & 0007) != 0 )); then
+            unresolved=$((unresolved + 1))
         elif ! listing="$(command_value LC_ALL=C ls "$ls_flags" "$path" 2>/dev/null)"; then
             details+=" (목록 조회 실패)"
             unresolved=$((unresolved + 1))
@@ -61,10 +68,17 @@ diagnose_web_config_permissions() {
         fi
     done
 
+    if (( supplied )); then
+        folders="$(ciip_web_open_folders "$supplied" "$@")"
+        if [[ -n "$folders" ]]; then
+            unresolved=$((unresolved + 1))
+            details+=$'\n'"$folders"
+        fi
+    fi
     if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
 
     printf -v evidence -- '- 점검 경로: %s개\n- 기타 사용자 권한 부여: %s개\n- 추가 확인: %s개' "$checked" "$exposed" "$unresolved"
-    evidence+="$details"
+    evidence+="$details${web_missing_config:-}"
     if (( ! $# )); then evidence+=$'\n- 확인 범위: 보호 대상 경로 미지정'; fi
     if (( exposed )); then
         result="VULNERABLE"
@@ -92,4 +106,13 @@ GUIDELINE_CRITERIA_GOOD="주요 설정 파일 및 디렉터리에 불필요한 �
 GUIDELINE_CRITERIA_BAD="주요 설정 파일 및 디렉터리에 불필요한 접근 권한이 부여된 경우"
 GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리에 불필요한 접근 권한 제거 설정"
 
+# Pass both files even when one is absent, so a missing file stays a manual review.
+# Others who can write to their folders can replace the files.
+auto=0
+if [[ $# == 0 ]] && jeus_find_domain; then
+    auto=1
+    set -- "${CIIP_JEUS_SECURITY_DIR%/}/accounts.xml" "$jeus_domain_dir/config/domain.xml" \
+        "${CIIP_JEUS_SECURITY_DIR%/}" "$jeus_domain_dir/config/security" "$jeus_domain_dir/config"
+fi
+web_missing_config=""
 diagnose_web_config_permissions "${CIIP_JEUS_SERVICE_UID:-}" "${CIIP_JEUS_SERVICE_GID:-}" "$@"

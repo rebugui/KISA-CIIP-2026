@@ -108,22 +108,21 @@ diagnose() {
 
     # 결과 저장
     # 기본 GID가 관리자 그룹(0)인 계정은 /etc/group의 구성원 목록에 나타나지 않는다.
-    if [ "$diagnosis_result" = GOOD ]; then
-        local primary_members=""
-        if ! primary_members=$(command_exec awk -F: '!/^[#+-]/ && $4 == "0" && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
-           [ ! -r /etc/passwd ]; then
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            inspection_summary="/etc/passwd를 읽을 수 없어 기본 그룹이 관리자 그룹인 계정을 확인하지 못함"
-            command_result+="${newline}- root 외 기본 GID 0 계정: 조회 불가"
-        elif [ -n "$primary_members" ]; then
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            inspection_summary="기본 그룹(GID 0)이 관리자 그룹인 계정의 필요 여부 확인: ${primary_members% }"
-            command_result+="${newline}- root 외 기본 GID 0 계정: ${primary_members% }"
-        else
-            command_result+="${newline}- root 외 기본 GID 0 계정: 없음"
-        fi
+    local primary_members="" primary_review=""
+    if ! primary_members=$(command_exec awk -F: '!/^[#+-]/ && $4 == "0" && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
+       [ ! -r /etc/passwd ]; then
+        primary_review="/etc/passwd를 읽을 수 없어 기본 그룹이 관리자 그룹인 계정을 확인하지 못함"
+        command_result+="${newline}- root 외 기본 GID 0 계정: 조회 불가"
+    elif [ -n "$primary_members" ]; then
+        primary_review="기본 그룹(GID 0)이 관리자 그룹인 계정의 필요 여부 확인: ${primary_members% }"
+        command_result+="${newline}- root 외 기본 GID 0 계정: ${primary_members% }"
+    else
+        command_result+="${newline}- root 외 기본 GID 0 계정: 없음"
+    fi
+    if [[ "$diagnosis_result" == GOOD && -n "$primary_review" ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="$primary_review"
     fi
 
     ciip_account_gate passwd group

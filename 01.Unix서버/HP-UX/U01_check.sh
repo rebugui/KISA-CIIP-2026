@@ -55,20 +55,25 @@ diagnose() {
     local newline=$'\n'
     local unverified=""
     # comm은 실행 이름만 반환한다. 헤더만 있거나 이름을 읽지 못하면 미사용을 확정하지 않는다.
-    local names name seen=false names_ok=true probe_failed=false ssh_process=false telnet_process=false
+    local names name seen=false names_ok=true hidden=false probe_failed=false ssh_process=false telnet_process=false inetd_process=false
     # 명령 치환에서 끝의 빈 행이 사라지지 않도록 표시를 붙인 뒤 줄바꿈 하나만 제거한다.
     if names=$(command_exec LC_ALL=C UNIX95=1 ps -e -o comm 2>/dev/null && printf .); then
         names=${names%.}
         names=${names%$'\n'}
+        # 일반 계정에 init이 보이지 않으면 다른 계정의 프로세스가 숨겨진 것이다.
+        (( EUID == 0 )) || hidden=true
         while read -r name; do
             case "${name##*/}" in
                 CMD|COMMAND|COMM) continue ;;
                 ''|'?'|'-') names_ok=false; continue ;;
+                init) hidden=false ;;
                 sshd) ssh_process=true ;;
                 telnetd|in.telnetd) telnet_process=true ;;
+                inetd) inetd_process=true ;;
             esac
             seen=true
         done <<< "$names"
+        [[ "$hidden" == false ]] || names_ok=false
     fi
     local ssh_ports=0 telnet_ports=0
     if [[ "$seen" != true ]] || ! ssh_ports=$(count_unix_service_ports TCP 22) ||
@@ -78,6 +83,13 @@ diagnose() {
     fi
     ssh_active=$ssh_process
     telnet_active=$telnet_process
+    # telnetd는 접속할 때만 뜬다. inetd 실행, inetd.conf 등록, TCP 23 수신이 모두 확인될 때만 사용 중으로 본다.
+    local telnet_inetd=""
+    if [[ "$telnet_process" == false && "$inetd_process" == true && "$probe_failed" == false ]] &&
+       (( telnet_ports > 0 )) && [[ -f /etc/inetd.conf ]]; then
+        telnet_inetd=$(command_exec awk '{ sub(/#.*/, "") } $1 == "telnet" { print NR; exit }' /etc/inetd.conf 2>/dev/null || true)
+        [[ -z "$telnet_inetd" ]] || telnet_active=true
+    fi
 
     # ==========================================================================
     # 서비스 미사용 시 양호 판정 (가이드라인: "원격터미널서비스를 사용하지 않거나")
@@ -248,7 +260,11 @@ diagnose() {
         # Telnet 서비스 미실행: 양호로 처리
         telnet_secure=true
         telnet_details="[Telnet] 서비스 미실행 (양호)"
-        [[ "$probe_failed" == false ]] || telnet_details="[Telnet] 확인 불가 (프로세스 또는 포트 조회 실패)"
+        if [[ "$probe_failed" == true ]]; then
+            telnet_details="[Telnet] 확인 불가 (프로세스 또는 포트 조회 실패)"
+        elif (( telnet_ports > 0 )); then
+            telnet_details="[Telnet] TCP 23 수신 프로그램 확인 필요"
+        fi
         securetty_output="N/A"
         pam_login_output="N/A"
     fi
@@ -271,6 +287,7 @@ diagnose() {
     telnet_details=${telnet_details#*] }
     command_result+="${newline}- Telnet: ${telnet_details/, \[PAM\] /${newline}- PAM: }"
     if [ "$telnet_active" = true ]; then
+        [[ -z "$telnet_inetd" ]] || command_result+="${newline}- Telnet 사용 근거: inetd 실행 중, /etc/inetd.conf ${telnet_inetd}행 telnet 등록, TCP 23 수신"
         [[ -z "$securetty_output" ]] || command_result+="${newline}- /etc/securetty: ${securetty_output//$'\n'/$'\n'- /etc/securetty: }"
         [[ -z "$pam_login_output" ]] || command_result+="${newline}- /etc/pam.d/login: ${pam_login_output//$'\n'/$'\n'- /etc/pam.d/login: }"
     fi

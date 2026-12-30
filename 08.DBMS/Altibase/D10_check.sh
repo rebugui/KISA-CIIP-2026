@@ -261,6 +261,14 @@ diagnose_dbms_access_policy() {
             summary+=" 유효 허용 규칙의 프리픽스 길이: IPv4 ${permit4}, IPv6 ${permit6}. 적용 기준(최소 프리픽스): IPv4 ${CIIP_ALTIBASE_D10_MIN_PREFIX_IPV4:-미지정}, IPv6 ${CIIP_ALTIBASE_D10_MIN_PREFIX_IPV6:-미지정}."
         fi
     fi
+    # Shown for review only. A file found on disk does not prove what the running instance uses.
+    local access_keys='ACCESS_LIST(_FILE)?|NET_CONN_IP_STACK'
+    if (( $# == 0 )) && [[ "${ALTIBASE_HOME:-}" == /* ]]; then
+        evidence="- 실행 인스턴스 적용 여부: 미확인"
+        listener_rules_display "${ALTIBASE_HOME%/}/conf/altibase.properties" "$access_keys"
+    elif (( $# > 0 )) && [[ "$result" == MANUAL && ! -L "$1" && -f "$1" && -r "$1" && "$evidence" != *"- ACCESS_LIST="* ]]; then
+        listener_rules_display "$1" "$access_keys"
+    fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -34,19 +34,35 @@ tomcat_facts() {
     web_xml_facts "$SCRIPT_DIR/lib/tomcat_facts.xsl" "$@"
 }
 
+# 0 only when every Context file was read and none turns privileged on.
+tomcat_unprivileged() {
+    local file facts
+    for file in "$@"; do
+        facts=$(tomcat_facts privileged "$file") && [[ "$facts" =~ ^ROOT$'\t'(Server|Context)$'\t' ]] || return 1
+        [[ "$facts" != *$'\nPRIVILEGED\t'* ]] || return 1
+    done
+}
+
+# Version line of an installation, read from its files. Nothing there is executed.
+tomcat_installed_info() {
+    local home="$1" info=""
+    if [[ -r "$home/lib/catalina.jar" ]] && command -v unzip >/dev/null 2>&1; then
+        info="$(command_exec unzip -p "$home/lib/catalina.jar" org/apache/catalina/util/ServerInfo.properties 2>/dev/null |
+            grep -E '^server\.info=')" || info=""
+    fi
+    if [[ -z "$info" && -f "$home/RELEASE-NOTES" && -r "$home/RELEASE-NOTES" ]]; then
+        info="$(command_exec grep -m1 -E 'Apache Tomcat Version [0-9]+' "$home/RELEASE-NOTES" 2>/dev/null)" || info=""
+    fi
+    printf '%s' "$info"
+}
+
 # 1 only for a file of the local instance whose installed version reads as Tomcat 7.
 tomcat_is_version7_file() {
     local base="${CATALINA_BASE:-${CATALINA_HOME:-}}" home="${CATALINA_HOME:-${CATALINA_BASE:-}}" dir info=""
     if [[ "$base" == /* && "$base" != / && "$home" == /* ]] &&
         base="$(tomcat_physical_directory "$base" 2>/dev/null)" &&
         dir="$(tomcat_physical_directory "$(dirname -- "$1")" 2>/dev/null)" && [[ "$dir/" == "$base/"* ]]; then
-        if [[ -r "$home/lib/catalina.jar" ]] && command -v unzip >/dev/null 2>&1; then
-            info="$(command_exec unzip -p "$home/lib/catalina.jar" org/apache/catalina/util/ServerInfo.properties 2>/dev/null |
-                grep -E '^server\.info=')" || info=""
-        fi
-        if [[ -z "$info" && -f "$home/RELEASE-NOTES" && -r "$home/RELEASE-NOTES" ]]; then
-            info="$(command_exec grep -m1 -E 'Apache Tomcat Version [0-9]+' "$home/RELEASE-NOTES" 2>/dev/null)" || info=""
-        fi
+        info="$(tomcat_installed_info "$home")"
     fi
     if [[ "$info" =~ (Tomcat/|Version\ )7\. ]]; then echo 1; else echo 0; fi
 }
@@ -194,6 +210,7 @@ tomcat_descriptor_evidence() {
     tomcat_append_details "$scan"
 }
 
+# TC_ROLES limits the check to the roles one management application accepts.
 inspect_tomcat_manager_accounts() {
     local mode=users facts file handler_summary="" arg
     case "${1:-}" in
@@ -210,8 +227,18 @@ inspect_tomcat_manager_accounts() {
         handler_summary+="$facts"$'\n'
     done
     LC_ALL=C TC_MODE="$mode" TC_SHOW="${web_evidence_details:-}" awk -F '\t' '
-        BEGIN { mode=ENVIRON["TC_MODE"]; show=ENVIRON["TC_SHOW"] }
-        function is_manager(roles) { return ("," roles ",") ~ /,[ ]*(manager|manager-gui|manager-script|manager-jmx|manager-status|admin|admin-gui|admin-script)[ ]*,/ }
+        BEGIN { mode=ENVIRON["TC_MODE"]; show=ENVIRON["TC_SHOW"]; accepted=ENVIRON["TC_ROLES"] }
+        function is_manager(roles,    a,k,j) {
+            if (accepted!="") {
+                k=split(roles,a,",")
+                for (j=1;j<=k;j++) {
+                    gsub(/^ +| +$/,"",a[j])
+                    if (a[j]!="" && index("," accepted ",", "," a[j] ",")) return 1
+                }
+                return 0
+            }
+            return ("," roles ",") ~ /,[ ]*(manager|manager-gui|manager-script|manager-jmx|manager-status|admin|admin-gui|admin-script)[ ]*,/
+        }
         function manager_roles(s,    a,k,j,out) {
             k=split(s,a,",")
             for (j=1;j<=k;j++) if (is_manager(a[j])) out=out (out ? ", " : "") a[j]
@@ -237,7 +264,7 @@ inspect_tomcat_manager_accounts() {
                 if (manager) {
                     accounts++; missing+=absent[i]; defaults+=default_name[i]
                     if (show && mode=="passwords")
-                        info[accounts]="- 관리 계정 " i ": 역할 " manager_roles(effective) ", 비밀번호 속성 " (absent[i] ? "누락 또는 빈 값" : "있음")
+                        info[accounts]="- 관리 계정 " i ": 이름 " (names[i]=="" ? "확인 불가" : names[i]) ", 역할 " manager_roles(effective) ", 비밀번호 속성 " (absent[i] ? "누락 또는 빈 값" : "있음")
                     if (mode=="user-candidates" && default_name[i])
                         printf "Candidate name=%s roles=%s groups=%s\n", names[i], roles[i], memberships[i]
                 }

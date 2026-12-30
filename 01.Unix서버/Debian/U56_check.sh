@@ -58,45 +58,78 @@ diagnose() {
             command_result+="- ${file}: 확인 불가 (조회 실패)"$'\n'
         fi
     done
-    if [[ -f /etc/proftpd/proftpd.conf ]] &&
-       count="$(command_exec awk '
-           /^[[:space:]]*#/ { next }
-           {
-               line=tolower($0)
-               sub(/[[:space:]]*#.*/, "", line)
-               directive=tolower($1)
-           }
-           line ~ /^[[:space:]]*<limit[[:space:]]/ {
-               login=(line ~ /[[:space:]]login([[:space:]]|>)/)
-               next
-           }
-           line ~ /^[[:space:]]*<[/]limit[[:space:]]*>/ { login=0; next }
-           login && directive == "order" {
-               orders=orders "\n" NR ":" $0
-           }
-           login && directive ~ /^(allow|deny|allowall|denyall)$/ {
-               rows=rows "\n" NR ":" $0
-           }
-           directive ~ /^(allow|deny|allowall|denyall)$/ {
-               total++
-               if (login && directive ~ /^allow/) allowed++
-               if (login && directive ~ /^deny/) denied++
-           }
-           END { printf "%d:%d:%d%s%s", total, allowed, denied, rows, orders }
-       ' /etc/proftpd/proftpd.conf 2>/dev/null)" &&
-       [[ "${count%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-        command_result+="- ProFTPD 접근 제어 지시자: ${BASH_REMATCH[1]}건 (LOGIN 허용 ${BASH_REMATCH[2]}건, LOGIN 거부 ${BASH_REMATCH[3]}건)"$'\n'
-        local line display
-        while IFS= read -r line; do
-            [[ "$line" =~ ^[0-9]+:[[:space:]]*[A-Za-z] ]] || continue
-            ciip_display_name display "$line"
-            if [[ "$line" =~ ^[0-9]+:[[:space:]]*[Oo] ]]; then
-                command_result+="- LOGIN 적용 순서: /etc/proftpd/proftpd.conf:$display"$'\n'
-            else
-                command_result+="  - /etc/proftpd/proftpd.conf:$display (LOGIN)"$'\n'
-            fi
-        done <<< "$count"
-    fi
+    local config line display
+    for config in /etc/proftpd.conf /etc/proftpd/proftpd.conf; do
+        if [[ -f "$config" ]] &&
+           count="$(command_exec awk '
+               /^[[:space:]]*#/ { next }
+               {
+                   line=tolower($0)
+                   sub(/[[:space:]]*#.*/, "", line)
+                   directive=tolower($1)
+               }
+               line ~ /^[[:space:]]*<limit[[:space:]]/ {
+                   login=(line ~ /[[:space:]]login([[:space:]]|>)/)
+                   next
+               }
+               line ~ /^[[:space:]]*<[/]limit[[:space:]]*>/ { login=0; next }
+               login && directive == "order" {
+                   orders=orders "\n" NR ":" $0
+               }
+               login && directive ~ /^(allow|deny|allowall|denyall)$/ {
+                   rows=rows "\n" NR ":" $0
+               }
+               directive ~ /^(allow|deny|allowall|denyall)$/ {
+                   total++
+                   if (login && directive ~ /^allow/) allowed++
+                   if (login && directive ~ /^deny/) denied++
+               }
+               END { printf "%d:%d:%d%s%s", total, allowed, denied, rows, orders }
+           ' "$config" 2>/dev/null)" &&
+           [[ "${count%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+            command_result+="- ProFTPD 접근 제어 지시자 ($config): ${BASH_REMATCH[1]}건 (LOGIN 허용 ${BASH_REMATCH[2]}건, LOGIN 거부 ${BASH_REMATCH[3]}건)"$'\n'
+            while IFS= read -r line; do
+                [[ "$line" =~ ^[0-9]+:[[:space:]]*[A-Za-z] ]] || continue
+                ciip_display_name display "$line"
+                if [[ "$line" =~ ^[0-9]+:[[:space:]]*[Oo] ]]; then
+                    command_result+="- LOGIN 적용 순서: $config:$display"$'\n'
+                else
+                    command_result+="  - $config:$display (LOGIN)"$'\n'
+                fi
+            done <<< "$count"
+        elif [[ -f "$config" ]]; then
+            command_result+="- ProFTPD 접근 제어 지시자 ($config): 확인 불가 (설정 조회 실패)"$'\n'
+        fi
+    done
+    local lists=(/etc/vsftpd.user_list /etc/vsftpd/user_list /etc/ftpusers /etc/vsftpd/ftpusers)
+    for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
+        [[ -f "$file" ]] || continue
+        if count=$(command_exec awk '/^[[:space:]]*userlist_(enable|deny|file)[[:space:]]*=/ { print NR ":" $0 }' "$file" 2>/dev/null); then
+            while IFS= read -r line; do
+                [[ -n "$line" ]] || continue
+                ciip_display_name display "$line"
+                command_result+="- vsftpd 계정 제한 참고: $file:$display"$'\n'
+                if [[ "$line" =~ userlist_file=(/[^[:space:]]+) && " ${lists[*]} " != *" ${BASH_REMATCH[1]} "* ]]; then
+                    lists+=("${BASH_REMATCH[1]}")
+                fi
+            done <<< "$count"
+        else
+            command_result+="- $file 계정 제한: 확인 불가"$'\n'
+        fi
+    done
+    local metadata
+    for file in "${lists[@]}"; do
+        ciip_display_name display "$file"
+        command_result+="- 계정 목록 참고 ($display): "
+        if [[ -f "$file" ]] && metadata=$(command_exec stat -Lc '소유자 UID %u, 권한 %a' -- "$file" 2>/dev/null); then
+            command_result+="파일 있음 ($metadata)"$'\n'
+        elif [[ ! -e "$file" && ! -L "$file" && ( ( -d "${file%/*}" && -x "${file%/*}" ) ||
+                ( "${file%/*}" == /etc/vsftpd && -x /etc && ! -e /etc/vsftpd && ! -L /etc/vsftpd ) ) ]]; then
+            command_result+="파일 없음"$'\n'
+        else
+            command_result+="확인 불가"$'\n'
+        fi
+    done
     if rules="$(command_exec nft list ruleset 2>/dev/null)"; then
         count="$(awk '/^[[:space:]]*type[[:space:]].*hook[[:space:]]+input([[:space:];]|$)/ { n++ } END { print n+0 }' <<< "$rules")"
         command_result+="- nftables input 훅 선언: ${count}개"

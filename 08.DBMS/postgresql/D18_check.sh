@@ -52,6 +52,28 @@ pg_item_query() {
     WHERE a.grantee = 0;"
 }
 
+# 판정용 건수와 같은 조건으로 대상 이름을 조회한다.
+pg_item_names_query() {
+    printf '%s\n' "SELECT regexp_replace(n.nspname || '.' || c.relname || COALESCE('.' || x.attname, ''), '[[:cntrl:]]', '?', 'g')
+        || ' (' || string_agg(DISTINCT a.privilege_type, ', ') || ')'
+    FROM pg_catalog.pg_class c
+    JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+    CROSS JOIN LATERAL (
+        SELECT NULL::name AS attname, c.relacl AS acl
+        UNION ALL
+        SELECT t.attname, t.attacl FROM pg_catalog.pg_attribute t
+        WHERE t.attrelid = c.oid AND t.attnum > 0 AND NOT t.attisdropped
+    ) x
+    CROSS JOIN LATERAL pg_catalog.aclexplode(x.acl) a
+    WHERE a.grantee = 0 AND n.nspname NOT IN ('pg_catalog', 'information_schema')
+      AND n.nspname !~ '^pg_(toast|temp_)' AND c.relkind IN ('r','p','v','m','f')
+      AND NOT EXISTS (
+          SELECT 1 FROM pg_catalog.pg_depend d
+          WHERE d.classid = 'pg_catalog.pg_class'::regclass AND d.objid = c.oid AND d.deptype = 'e'
+      )
+    GROUP BY n.nspname, c.relname, x.attname ORDER BY n.nspname, c.relname, x.attname NULLS FIRST;"
+}
+
 if [[ "${1:-}" == --print-evidence-sql ]]; then
     shift
     pg_export_item "$@"
@@ -61,11 +83,12 @@ fi
 
 diagnose() {
     local result="MANUAL" status="수동진단" summary
-    local checked findings incomplete
+    local checked findings incomplete scan
     local query="$(pg_item_query)"
 
-    read -r checked findings incomplete < <(scan_postgresql_catalogs "$query" \
-        '^CIIP:D18:(0|[1-9][0-9]{0,9}):END$' 'CIIP:D18:0:END')
+    scan=$(scan_postgresql_catalogs "$query" \
+        '^CIIP:D18:(0|[1-9][0-9]{0,9}):END$' 'CIIP:D18:0:END' 'PUBLIC 권한 %s건' "$(pg_item_names_query)")
+    read -r checked findings incomplete <<< "$scan"
     if (( findings )); then
         summary="애플리케이션 테이블·뷰 또는 열에 PUBLIC 권한이 있습니다. 응용 프로그램·DBA 역할의 권한인지 확인하세요."
     elif (( checked && ! incomplete )); then
@@ -75,7 +98,7 @@ diagnose() {
         summary="일부 데이터베이스의 객체 권한을 확인할 수 없습니다."
     fi
     pg_save_catalog_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
-        "- 확인한 데이터베이스: ${checked}개"$'\n'"- PUBLIC 권한 확인: ${findings}개"$'\n'"- 추가 확인: ${incomplete}개" \
+        "- 확인한 데이터베이스: ${checked}개"$'\n'"- PUBLIC 권한 확인: ${findings}개"$'\n'"${scan#*$'\n'}"$'\n'"- 추가 확인: ${incomplete}개" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
     verify_result_saved "$ITEM_ID"

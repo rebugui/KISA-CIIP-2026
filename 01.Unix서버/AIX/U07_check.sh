@@ -42,9 +42,10 @@ diagnose() {
     local is_vulnerable=false
     local unused_accounts=""
     
+    # 일반 사용자 UID의 시작 값은 서버마다 다르므로 로그인 가능한 계정을 UID와 함께 모두 표시한다.
     local checkable_accounts="" account_state="확인 불가"
     if [ -f /etc/passwd ]; then
-        if checkable_accounts=$(command_exec awk -F: '$3 >= 1000 && $7 !~ /nologin|false/ {print $1}' /etc/passwd 2>/dev/null); then
+        if checkable_accounts=$(command_exec awk -F: 'NF >= 7 && $1 !~ /^([#+-]|$)/ && $7 !~ /nologin|false|\/dev\/null/ {print $1 ":" $3}' /etc/passwd 2>/dev/null); then
             account_state="없음"
         fi
     fi
@@ -58,8 +59,11 @@ diagnose() {
                 $1 == "USER" && $2 ~ /^(TTY|LINE)$/ { next }
                 {
                     valid=0
-                    for (i=2; i<NF; i++)
+                    # AIX last는 요일 없이 "월 일 시:분"으로 표시한다.
+                    for (i=2; i<NF; i++) {
                         if ($i ~ /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat)$/ && $(i+1) ~ /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/) valid=1
+                        if (i+2 <= NF && $i ~ /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)$/ && $(i+1) ~ /^[0-9][0-9]?$/ && $(i+2) ~ /^[0-9][0-9]?:[0-9][0-9]$/) valid=1
+                    }
                     if (valid && NF >= 5) records++
                     else unknown++
                 }
@@ -84,6 +88,7 @@ diagnose() {
 
     if [[ "$last_state" == complete && -n "$checkable_accounts" ]]; then
         while IFS= read -r account; do
+            account="${account%%:*}"
             [ -z "$account" ] && continue
             if ! grep -Fx -- "$account" <<< "$recent_login_accounts" >/dev/null 2>&1; then
                 unused_accounts="${unused_accounts}${account} "
@@ -93,8 +98,13 @@ diagnose() {
     fi
 
     local last_check_output=""
-    [[ -z "$checkable_accounts" ]] || account_state="${checkable_accounts//$newline/, }"
-    command_result="- 점검 대상: UID 1000 이상 로그인 가능 계정 ($account_state)"
+    local account uid shown_accounts=""
+    while IFS=: read -r account uid; do
+        [[ -n "$account" ]] || continue
+        ciip_display_name account "$account"
+        shown_accounts+="${shown_accounts:+, }${account}(UID ${uid})"
+    done <<< "$checkable_accounts"
+    command_result="- 점검 대상: 로그인 가능 계정 (${shown_accounts:-$account_state})"
     command_none "/etc/passwd 파일과 last 명령을 찾을 수 없음"
     
     case "$last_state" in
@@ -119,7 +129,7 @@ diagnose() {
         unused_accounts=$(echo "$unused_accounts" | tr -s ' ' | sed 's/^ *//;s/ *$//')
         inspection_summary="수집 범위에서 로그인 기록이 확인되지 않은 계정의 업무상 필요 여부 확인 필요: ${unused_accounts}"
     else
-        inspection_summary="로컬 계정의 업무상 필요 여부를 확인 필요. 점검 대상 필터(UID 1000 이상) 밖의 계정과 외부 저장소 계정은 확인하지 않음"
+        inspection_summary="로컬 계정의 업무상 필요 여부를 확인 필요. 로그인 차단 셸을 쓰는 계정과 외부 저장소 계정은 확인하지 않음"
     fi
 
     local policy="${CIIP_UNIX_APPROVED_LOCAL_ACCOUNTS:-}" policy_input counts total excess valid_policy

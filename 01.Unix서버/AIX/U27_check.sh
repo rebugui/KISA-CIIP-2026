@@ -58,6 +58,9 @@ audit_unix_r_command_trust() {
             fi
             if unix_path_blocked "$home/.rhosts"; then
                 unknown=$((unknown + 1))
+                ciip_display_name name "$account"
+                ciip_display_name display "$home/.rhosts"
+                details+=$'\n'"- 경로 접근 불가: $name ($display)"
                 continue
             fi
             files+=("$home/.rhosts")
@@ -67,10 +70,13 @@ audit_unix_r_command_trust() {
         for index in "${!files[@]}"; do
             file="${files[index]}"
             [[ -e "$file" || -L "$file" ]] || continue
+            ciip_display_name display "$file"
+            ciip_display_name name "${accounts[index]}"
             if [[ -L "$file" || ! -f "$file" ]] ||
                ! metadata="$(read_unix_file_metadata "$file")" ||
                [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
                 unknown=$((unknown + 1))
+                details+=$'\n'"- 파일 정보 확인 불가: $name ($display)"
                 continue
             fi
             mode="${BASH_REMATCH[1]}" owner="${BASH_REMATCH[2]}" uid="${expected_owners[index]}"
@@ -78,16 +84,16 @@ audit_unix_r_command_trust() {
                 $1 ~ /^\+|\+$/ || $2 ~ /^\+|\+$/ { wildcards++ }
                 END { print wildcards+0 }' "$file" 2>/dev/null)"; then
                 unknown=$((unknown + 1))
+                details+=$'\n'"- 설정 확인 불가: $name ($display)"
                 continue
             fi
             checked=$((checked + 1))
             if (( (10#$owner != 0 && 10#$owner != 10#$uid) || (8#$mode & ~0600) != 0 || rules > 0 )); then
                 violations=$((violations + 1))
-                ciip_display_name display "$file"
-                ciip_display_name name "${accounts[index]}"
                 details+=$'\n'"- 위반: $name ($display), 소유자 UID $owner, 허용 UID 0 또는 $uid, 권한 $mode, 전체 허용 규칙 ${rules}건"
             elif ! unix_file_has_standard_access "$file" "$ls_flags"; then
                 unknown=$((unknown + 1))
+                details+=$'\n'"- 접근 권한 확인 필요: $name ($display)"
             fi
         done
         if (( violations > 0 )) && [[ "$service_state" == UNKNOWN && -z "$r_observed" ]] &&

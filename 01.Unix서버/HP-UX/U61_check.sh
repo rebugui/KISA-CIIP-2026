@@ -34,7 +34,12 @@ audit_unix_snmp_acl() {
 
     case "$platform" in
         AIX) native_files=("$etc/snmpd.conf" "$etc/snmpdv3.conf") ;;
-        HP-UX) native_files=("$etc/SnmpAgent.d/snmpd.conf") ;;
+        HP-UX)
+            native_files=("$etc/SnmpAgent.d/snmpd.conf")
+            if [[ ! "$etc/snmpd.conf" -ef "${native_files[0]}" ]]; then
+                native_files+=("$etc/snmpd.conf")
+            fi
+            ;;
         Solaris) net_files+=("$etc/sma/snmp/snmpd.conf" "$etc/net-snmp/snmp/snmpd.conf") ;;
     esac
 
@@ -67,10 +72,14 @@ audit_unix_snmp_acl() {
     done
 
     for file in ${native_files[@]+"${native_files[@]}"}; do
+        if unix_path_blocked "$file"; then
+            command_result+="- ${platform} 네이티브 SNMP 설정 ($file): 조회 불가"$'\n'
+            continue
+        fi
         [[ -e "$file" || -L "$file" ]] || continue
-        case "$file" in
-            "$etc/snmpd.conf") dialect=aixv1 ;;
-            "$etc/snmpdv3.conf") dialect=aixv3 ;;
+        case "$platform:$file" in
+            "AIX:$etc/snmpd.conf") dialect=aixv1 ;;
+            "AIX:$etc/snmpdv3.conf") dialect=aixv3 ;;
             *) dialect=hpux ;;
         esac
         if [[ -f "$file" ]] && counts=$(command_exec LC_ALL=C awk -v dialect="$dialect" '# Count source and access declarations without disclosing their contents.
@@ -117,6 +126,9 @@ audit_unix_snmp_acl() {
 END { print broad+0, explicit+0, unknown+0, views+0, access+0 }' "$file" 2>/dev/null); then
             read -r broad explicit unknown views access <<< "${counts##*$'\n'}"
             command_result+="- 점검 대상: $file"$'\n'
+            if [[ "$file" == "$etc/snmpd.conf" ]]; then
+                command_result+="  - 적용 여부 확인 필요"$'\n'
+            fi
             if [[ "$counts" == *$'\n'* ]]; then
                 command_result+="  행번호 지시자"$'\n'"${counts%$'\n'*}"$'\n'
             fi

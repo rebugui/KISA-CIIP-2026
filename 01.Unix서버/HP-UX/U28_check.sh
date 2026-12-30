@@ -27,7 +27,7 @@ audit_unix_access_control_evidence() {
     shift
     diagnosis_result="MANUAL"
     status="수동진단"
-    inspection_summary="수집한 방화벽 및 TCP Wrappers 증적을 실제 수신 서비스와 기관의 허용 IP·포트 정책에 대조하세요."
+    inspection_summary="수집한 inetd.sec, 방화벽 및 TCP Wrappers 증적을 실제 수신 서비스와 기관의 허용 IP·포트 정책에 대조하세요."
     command_none "TCP Wrappers 설정 파일과 사용 가능한 필터 조회 도구 없음"
     command_result=""
 
@@ -65,6 +65,27 @@ audit_unix_access_control_evidence() {
             fi
         elif [[ -e "$file" || -L "$file" ]]; then
             command_result+="- $file: 조회 불가"$'\n'
+        else
+            command_result+="- $file: 파일 없음"$'\n'
+        fi
+    done
+
+    # 가이드가 HP-UX에 정한 설정이다. 저장된 규칙만 보여 주고 적용 여부는 판단하지 않는다.
+    for file in /var/adm/inetd.sec /etc/ipf/ipf.conf; do
+        if [[ -f "$file" ]] &&
+           rules=$(command_exec awk '
+               /^[[:space:]]*(#|$)/ { next }
+               { n++; sub(/^[[:space:]]+/, ""); printf "- %s:%d: %s\n", FILENAME, NR, $0 }
+               END { print n+0 }
+           ' "$file" 2>/dev/null); then
+            command_result+="- $file (저장된 설정): 주석 제외 ${rules##*$'\n'}줄"$'\n'
+            if [[ "$rules" == *$'\n'* ]]; then
+                command_result+="${rules%$'\n'*}"$'\n'
+            fi
+        elif [[ -e "$file" || -L "$file" ]]; then
+            command_result+="- $file: 조회 불가"$'\n'
+        elif unix_path_blocked "$file"; then
+            command_result+="- $file: 확인 불가 (상위 디렉터리 접근 거부)"$'\n'
         else
             command_result+="- $file: 파일 없음"$'\n'
         fi

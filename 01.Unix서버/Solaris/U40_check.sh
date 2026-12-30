@@ -46,8 +46,11 @@ audit_unix_nfs_access() {
     done
     if [[ -e "$config" || -L "$config" ]]; then
         if [[ -f "$config" ]] &&
-           result=$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$config" 2>/dev/null); then
-            configured="$result"
+           result=$(command_exec awk '{ sub(/#.*/, "") }
+               /[^[:space:]]/ { n++; print "- 설정 위치: " FILENAME ":" NR "행" }
+               END { print n+0 }' "$config" 2>/dev/null); then
+            configured="${result##*$'\n'}"
+            if [[ "$result" == *$'\n'* ]]; then reported+="${result%$'\n'*}"$'\n'; fi
         else
             unknown=$((unknown + 1))
         fi

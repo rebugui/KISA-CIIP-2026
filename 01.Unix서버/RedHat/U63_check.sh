@@ -59,7 +59,14 @@ audit_unix_root_file() {
     command_none "$file 경로에서 일반 파일을 확인하지 못함"
     if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
         inspection_summary="파일 소유자와 권한을 확인할 수 없습니다."
-        command_result="- $file: 확인 불가 (파일 또는 메타데이터 미확인)"
+        if [[ -x "${file%/*}" && ! -e "$file" && ! -L "$file" ]]; then
+            inspection_summary="$file 파일이 없어 소유자와 권한을 확인할 수 없습니다."
+            command_none "$file 파일 없음"
+            command_result="- $file: 파일 없음"
+        else
+            command_none "$file 조회 실패 또는 일반 파일 아님"
+            command_result="- $file: 확인 불가 (일반 파일 아님 또는 소유자·권한 조회 실패)"
+        fi
         return
     fi
 

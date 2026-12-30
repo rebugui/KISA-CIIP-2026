@@ -52,8 +52,8 @@ diagnose() {
     local non_root_uid_zero=false
     local malformed=""
     
-    # /etc/passwd에서 UID 0인 계정 찾기
-    local raw_output=$(awk -F: '$3 ~ /^0+$/ {print $1 ":" $3}' <(ciip_account_list passwd /etc/passwd) 2>/dev/null)
+    # /etc/passwd에서 UID 0인 계정 찾기(NIS 계정을 끌어오는 + - 행은 로컬 계정이 아니다)
+    local raw_output=$(awk -F: '$1 !~ /^[+-]/ && $3 ~ /^0+$/ {print $1 ":" $3}' <(ciip_account_list passwd /etc/passwd) 2>/dev/null)
     
     command_result="- UID 0 계정: ${raw_output//$'\n'/, }"
     [[ -n "$raw_output" ]] || command_result="- UID 0 계정: 확인 불가 (조회 결과 없음)"

@@ -29,7 +29,7 @@ audit_system_account_shells() {
     command_result="- 시스템 계정 셸: 확인 불가 (/etc/passwd 조회 또는 집계 실패)"
 
     if counts="$(command_exec awk -F: '
-        NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid++; next }
+        NF != 7 || $1 == "" || $3 !~ /^-?[0-9]+$/ { invalid++; next }
         { records++ }
         $1 ~ /^(daemon|bin|sys|adm|listen|nobody|nobody4|noaccess|diag|operator|games|gopher)$/ {
             checked++

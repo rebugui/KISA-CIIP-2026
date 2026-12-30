@@ -40,10 +40,15 @@ $finalResult = 'MANUAL'
 $status = '수동진단'
 $allDrivesDisabled = $false
 try {
-    $policy = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -Name NoDriveTypeAutoRun -ErrorAction Stop }
+    $policy = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' -ErrorAction Stop } -Fields NoDriveTypeAutoRun
     $mask = $policy.NoDriveTypeAutoRun
     $allDrivesDisabled = ($mask -is [int] -or $mask -is [uint32]) -and $mask -eq 255
-    $commandOutput = "- NoDriveTypeAutoRun: $(if ($null -ne $mask) { $mask } else { '확인 불가' })"
+    $maskText = if ($null -ne $mask) { $mask }
+        elseif ($null -ne $policy -and !$policy.PSObject.Properties['NoDriveTypeAutoRun']) { '미설정' }
+        else { '확인 불가' }
+    $commandOutput = "- NoDriveTypeAutoRun: $maskText"
+} catch [System.Management.Automation.ItemNotFoundException] {
+    $commandOutput = '- NoDriveTypeAutoRun: 미설정'
 } catch {
     $commandOutput = '- NoDriveTypeAutoRun: 확인 불가 (조회 실패)'
 }

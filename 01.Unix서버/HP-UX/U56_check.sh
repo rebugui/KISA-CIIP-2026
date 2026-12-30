@@ -30,7 +30,7 @@ record_unix_ftp_access_list() {
         END { print count+0 }
     ' "$file" 2>/dev/null) &&
        metadata=$(read_unix_file_metadata "$file") &&
-       [[ "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
+       [[ "$metadata" =~ ^([0-7]{4}):(-?[0-9]+)$ ]]; then
         file_status="소유권·0640 기준 충족"
         if [[ "${BASH_REMATCH[2]}" != 0 ]] || (( (8#${BASH_REMATCH[1]} & ~0640) != 0 )); then
             file_status="소유권·0640 기준 미충족"

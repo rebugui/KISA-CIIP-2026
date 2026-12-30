@@ -22,8 +22,8 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 
 audit_unix_log_permissions() {
-    local path files=0 violations=0 links=0 pending=0 traversal_ok=false
-    local bad_rows="" link_rows="" pending_rows="" record display reason owner mode
+    local path files=0 violations=0 links=0 safe_links=0 pending=0 traversal_ok=false
+    local bad_rows="" link_rows="" safe_rows="" pending_rows="" record display reason owner mode
     local roots=()
     for path in "$@"; do
         [[ -e "$path" || -L "$path" ]] || continue
@@ -36,6 +36,12 @@ audit_unix_log_permissions() {
             case "$record" in
                 complete) traversal_ok=true ;;
                 file\ *) files=$((files+1)) ;;
+                safe\ *)
+                    path="${record#* }"
+                    ciip_display_name display "${path#* }"
+                    safe_links=$((safe_links+1))
+                    safe_rows+=$'\n'"  - $display (링크 대상: ${path%% *})"
+                    ;;
                 violation\ *)
                     record="${record#* }"
                     owner="${record%% *}"
@@ -90,6 +96,14 @@ audit_unix_log_permissions() {
                         fi
                         owner=${BASH_REMATCH[1]}
                         mode=$((16#${BASH_REMATCH[2]}))
+                        # 대상이 root 소유 0644 이하 일반 파일이고 확장 권한도 없으면 확인을 마친 링크다.
+                        if (( (mode & 0170000) == 0100000 && owner == 0 && (mode & (07777 & ~0644)) == 0 )) &&
+                           listing=$(LC_ALL=C ls -ldL "$entry" 2>/dev/null); then
+                            read -r flags _ <<< "$listing"
+                            case "$flags" in
+                                -????????? | -?????????- | -?????????.) printf "safe UID=%s,%04o %s\0" "$owner" "$((mode & 07777))" "$entry"; continue ;;
+                            esac
+                        fi
                         printf "link UID=%s,%04o %s\0" "$owner" "$((mode & 07777))" "$entry"
                         if (( (mode & 0170000) == 0100000 )) &&
                            { [[ "$owner" != 0 ]] || (( mode & (07777 & ~0644) )); }; then
@@ -102,6 +116,7 @@ audit_unix_log_permissions() {
 
     command_result="- 점검 경로: ${roots[*]:-없음}"$'\n'"- 일반 로그 파일: ${files}개"$'\n'"- 소유자 또는 권한 위반: ${violations}개$bad_rows"
     command_result+=$'\n'"- 별도 확인할 심볼릭 링크: ${links}개$link_rows"$'\n'"- 확장 권한 확인 필요 또는 조회 실패: ${pending}개$pending_rows"
+    (( ! safe_links )) || command_result+=$'\n'"- 대상 파일이 기준에 맞는 심볼릭 링크: ${safe_links}개$safe_rows"
     if [[ "$traversal_ok" == false ]]; then
         command_result+=$'\n'"- 로그 경로 검색: 확인 불가 (일부 경로 조회 실패)"
     fi

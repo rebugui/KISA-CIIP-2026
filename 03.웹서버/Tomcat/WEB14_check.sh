@@ -28,7 +28,7 @@ diagnose_web_config_permissions() {
     shift 2
     local path metadata mode uid gid listing permissions ls_flags="-ld"
     local checked=0 exposed=0 unresolved=0
-    local auto=0 mask
+    local auto=0 mask folders supplied=$#
     tc_details=""
     if (( $# == 0 )); then
         auto=1
@@ -83,6 +83,13 @@ diagnose_web_config_permissions() {
         fi
     done
 
+    if (( supplied )); then
+        folders="$(ciip_web_open_folders "$supplied" "$@")"
+        if [[ -n "$folders" ]]; then
+            unresolved=$((unresolved + 1))
+            tc_note "${folders#- }"
+        fi
+    fi
     if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
 
     evidence="- 점검 경로: ${checked}개

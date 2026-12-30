@@ -61,7 +61,7 @@ cubrid_account_sources() {
 cubrid_require_tools() {
     local tool
     for tool in "$@"; do
-        if ! command -v "$tool" >/dev/null 2>&1; then
+        if ! type -P "$tool" >/dev/null 2>&1; then
             printf 'Required CUBRID evidence tool unavailable: %s\n' "$tool" >&2
             return 1
         fi
@@ -157,6 +157,28 @@ cubrid_valid_account_rows() {
                roles == 1 && grants == 1 && restricted_role == restricted_grants)
     }
 ' "$1"
+}
+
+# Append the collected names when no approval list could be compared. A list
+# without a matching total is incomplete, so its names are not shown.
+cubrid_unreviewed_accounts() {
+    local label="$2" names name display
+    names="$(LC_ALL=C awk -F '\t' -v item="$ITEM_ID" -v label="$3" -v bom=$'\xef\xbb\xbf' '
+        NR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
+        { sub(/\r$/, "") }
+        $1 != item { next }
+        $2 == "ACCOUNT_COUNT" && $3 != label { counts++; expected=$3+0; next }
+        { names[++total]=$2; seen[$2]=1 }
+        END {
+            if (counts != 1 || total != expected || !("DBA" in seen) || (item == "D-02" && !("PUBLIC" in seen))) exit 1
+            for (i=1; i<=total; i++) print names[i]
+        }
+    ' < "$1")" || return 0
+    evidence+=$'\n'"- 확인한 계정: $(wc -l <<< "$names" | tr -d '[:space:]')개"
+    while IFS= read -r name; do
+        ciip_display_name display "$name"
+        evidence+=$'\n'"- $label: $display"
+    done <<< "$names"
 }
 
 collect_account_evidence() (

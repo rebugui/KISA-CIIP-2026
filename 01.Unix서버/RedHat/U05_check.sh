@@ -46,6 +46,8 @@ diagnose() {
     command_none "/etc/passwd를 읽을 수 없고 외부 계정 조회도 실행되지 않음"
 
     if counts="$(awk -F: '
+        # NIS 계정을 끌어오는 + - 행은 로컬 계정이 아니다. 외부 계정은 ciip_account_gate가 다룬다.
+        $1 ~ /^[+-]/ { next }
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { malformed++; next }
         $3 ~ /^0+$/ && $1 == "root" { root++; next }
         $3 ~ /^0+$/ { names[++other]=$1 }

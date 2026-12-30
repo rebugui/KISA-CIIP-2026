@@ -59,8 +59,14 @@ audit_unix_root_file() {
     status="수동진단"
     if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
         inspection_summary="파일 소유자와 권한을 확인할 수 없습니다."
-        command_none "$file 파일이 없거나 일반 파일이 아님"
-        command_result="- $file: 확인 불가 (파일이 없거나 소유자·권한 조회 실패)"
+        if [[ -x "${file%/*}" && ! -e "$file" && ! -L "$file" ]]; then
+            inspection_summary="$file 파일이 없어 소유자와 권한을 확인할 수 없습니다."
+            command_none "$file 파일 없음"
+            command_result="- $file: 파일 없음"
+        else
+            command_none "$file 조회 실패 또는 일반 파일 아님"
+            command_result="- $file: 확인 불가 (일반 파일 아님 또는 소유자·권한 조회 실패)"
+        fi
         return
     fi
 

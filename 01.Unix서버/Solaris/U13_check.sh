@@ -42,7 +42,7 @@ diagnose() {
     local service="svc:/system/account-policy:default"
     local source="$policy" state="" stencil="" settings="" default="" allowed=""
     local result="MANUAL" status="수동진단" evidence=""
-    local summary="기본 비밀번호 암호화 알고리즘 및 허용 목록을 확인하세요."
+    local summary="기본 비밀번호 암호화 알고리즘 및 허용 목록을 확인하세요." other_allowed=""
 
     command_none "조회할 SMF 명령과 읽을 수 있는 암호화 정책 파일 없음"
     if [[ -z "${CIIP_SOLARIS_CRYPT_POLICY_FILE:-}" ]] && command -v svcs >/dev/null 2>&1; then
@@ -93,19 +93,23 @@ diagnose() {
                 ;;
             5|6|sha256|sha512|yescrypt)
                 allowed=${allowed//[[:blank:],]/ }
-                local token strong_only=true
+                local token valid=true
                 local -a algorithms=()
                 read -r -a algorithms <<< "$allowed"
                 for token in ${algorithms[@]+"${algorithms[@]}"}; do
                     case "$token" in
                         5|6|sha256|sha512|yescrypt) ;;
-                        *) strong_only=false ;;
+                        *[!A-Za-z0-9_]*) valid=false ;;
+                        *) other_allowed+="${other_allowed:+, }$token" ;;
                     esac
                 done
-                if [[ "$strong_only" == true ]] && (( ${#algorithms[@]} )); then
+                if [[ "$valid" == true ]] && (( ${#algorithms[@]} )); then
+                    # 가이드는 CRYPT_DEFAULT와 저장 해시를 본다. 허용 목록에 다른 알고리즘이 남아 있으면 저장 해시로 판정한다.
                     result="GOOD"
                     status="양호"
                     summary="기본 및 허용 비밀번호 암호화 알고리즘이 SHA-2 이상 기준에 부합합니다."
+                    [[ -z "$other_allowed" ]] ||
+                        summary="기본 알고리즘과 저장된 비밀번호 해시가 SHA-2 이상 기준에 부합합니다. 허용 목록에는 다른 알고리즘($other_allowed)도 남아 있습니다."
                 else
                     summary="기본 알고리즘은 기준에 부합합니다. 허용된 나머지 알고리즘과 기존 계정의 적용 상태를 확인하세요."
                 fi
@@ -122,21 +126,36 @@ diagnose() {
         evidence="- 기본 알고리즘·허용 목록: 유효값 확인 불가"
     fi
     # 정책을 바꿔도 재설정하지 않은 계정의 해시는 남으므로 저장 값을 확인한다.
-    if [[ "$result" == GOOD ]]; then
-        local hash_file hash_result="" weak_names="" hash_unknown=""
+    if [[ "$result" != VULNERABLE ]]; then
+        local hash_file hash_result="" weak_names="" hash_unknown="" odd_names="" locked_names=""
         for hash_file in /etc/shadow /etc/passwd; do
             if [[ ! -e "$hash_file" ]]; then
-                [[ "$hash_file" == /etc/passwd ]] && hash_unknown="$hash_file"
+                [[ "$hash_file" == /etc/passwd || -n "$other_allowed" ]] && hash_unknown="$hash_file"
                 continue
             fi
-            if [[ ! -r "$hash_file" ]] || ! hash_result=$(command_exec awk -F: '
+            if [[ ! -r "$hash_file" ]] || ! hash_result=$(command_exec awk -F: -v check_locked="${other_allowed:+1}" '
                 /^[#+-]/ { next }
-                $2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/) { printf "%s ", $1 }
+                # *LK*나 *, ! 뒤에 남은 해시는 잠금을 풀면 다시 쓰인다.
+                check_locked && $2 ~ /^[*!]./ {
+                    hash=$2
+                    sub(/^[*]LK[*]/, "", hash)
+                    sub(/^[*!]+/, "", hash)
+                    if (hash != "" && hash !~ /^(,|x$|NP[*]?$|UP$|NL$)/ && hash !~ /^[$](5|6|sha256|sha512|y)[$,]/) locked=locked $1 " "
+                    next
+                }
+                $2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/) { weak=weak $1 " "; next }
+                # 잠긴 계정과 비밀번호가 없는 계정에는 저장 해시가 없다.
+                $2 == "" || $2 ~ /^([*!]|x$|NP$|UP$|NL$)/ || $2 ~ /^[$](5|6|sha256|sha512|y)[$,]/ { next }
+                { odd=odd $1 " " }
+                END { print weak "|" odd "|" locked }
             ' "$hash_file" 2>/dev/null); then
                 hash_unknown="$hash_file"
                 continue
             fi
-            weak_names+="$hash_result"
+            weak_names+="${hash_result%%|*}"
+            hash_result="${hash_result#*|}"
+            odd_names+="${hash_result%%|*}"
+            locked_names+="${hash_result#*|}"
         done
         if [[ -n "$weak_names" ]]; then
             result="VULNERABLE"
@@ -144,10 +163,24 @@ diagnose() {
             summary="취약한 알고리즘(MD5·crypt 등)으로 저장된 계정: ${weak_names% }"
             evidence+=$'\n'"- 취약한 알고리즘 사용 계정: ${weak_names% }"
         elif [[ -n "$hash_unknown" ]]; then
+            [[ "$result" == MANUAL ]] || summary="${hash_unknown}의 저장 해시를 확인하지 못함"
             result="MANUAL"
             status="수동진단"
-            summary="${hash_unknown}의 저장 해시를 확인하지 못함"
             evidence+=$'\n'"- $hash_unknown 저장 해시: 확인 불가"
+        elif [[ -n "$odd_names" ]]; then
+            [[ "$result" == MANUAL ]] || summary="저장된 비밀번호 해시의 알고리즘을 구분할 수 없는 계정: ${odd_names% }"
+            result="MANUAL"
+            status="수동진단"
+            evidence+=$'\n'"- 해시 형식 확인이 필요한 계정: ${odd_names% }"
+        elif [[ -n "$locked_names" ]]; then
+            [[ "$result" == MANUAL ]] || summary="잠긴 계정에 SHA-2 이상으로 확인되지 않은 해시가 남아 있음: ${locked_names% }"
+            result="MANUAL"
+            status="수동진단"
+            evidence+=$'\n'"- 해시 확인이 필요한 잠긴 계정: ${locked_names% }"
+        elif [[ ! -e /etc/shadow ]]; then
+            evidence+=$'\n'"- /etc/shadow: 파일 없음 (저장 해시 미확인)"
+        else
+            evidence+=$'\n'"- 취약한 알고리즘 사용 계정: 발견되지 않음"
         fi
     fi
 

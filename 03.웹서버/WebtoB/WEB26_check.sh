@@ -7,6 +7,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
+command_log_start
 source "$SCRIPT_DIR/lib/web_instance.sh" || exit 1
 web_instance_scope || exit 1
 source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
@@ -21,4 +22,10 @@ GUIDELINE_CRITERIA_BAD="로그 디렉터리 및 파일에 일반 사용자의 �
 GUIDELINE_REMEDIATION="로그 디렉터리 및 파일에 일반 사용자 접근 권한 제거 설정"
 
 source "$SCRIPT_DIR/lib/webtob.sh" || exit 1
+web_log_config_incomplete=""
+web_log_config_evidence=""
+if [[ $# == 0 && -z "${CIIP_WEBTOB_LOG_DIR:-}" ]] && webtob_installed_config; then
+    webtob_find_logs
+    set -- ${webtob_log_dirs[@]+"${webtob_log_dirs[@]}"}
+fi
 diagnose_web_log_permissions CIIP_WEBTOB_LOG_DIR "" "$@"

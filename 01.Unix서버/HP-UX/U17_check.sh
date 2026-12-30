@@ -68,7 +68,7 @@ audit_unix_startup_permissions() {
                 if [[ "$ls_flags" == -eldnL && "${mode:10}" == "-" ]]; then
                     mode=${mode:0:10}
                 fi
-                if [[ ! "$mode" =~ ^[-d][rwxstST-]{9}[^[:space:]]*$ || ! "$uid" =~ ^[0-9]+$ ]]; then
+                if [[ ! "$mode" =~ ^[-d][rwxstST-]{9}[^[:space:]]*$ || ! "$uid" =~ ^-?[0-9]+$ ]]; then
                     printf "unknown\n"
                     detail "확인 필요" "소유자 UID ${uid:-알 수 없음}, 권한 ${mode:-알 수 없음}"
                     continue

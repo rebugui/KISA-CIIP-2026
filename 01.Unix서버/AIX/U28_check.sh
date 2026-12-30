@@ -70,6 +70,15 @@ audit_unix_access_control_evidence() {
     done
 
     record_unix_native_filter_evidence "$platform"
+    if command -v ipfstat >/dev/null 2>&1; then
+        record_unix_filter_output "IPFilter 인바운드 목록" ipfstat -i
+    fi
+    file=/etc/ipf/ipf.conf
+    if [[ -f "$file" ]] && rules=$(command_exec awk 'NF && $1 !~ /^#/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
+        command_result+="- IPFilter 저장 설정 $file: 주석 제외 ${rules}줄 (적용 여부 확인 필요)"$'\n'
+    elif [[ -e "$file" || -L "$file" ]] || unix_path_blocked "$file"; then
+        command_result+="- IPFilter 저장 설정 $file: 조회 불가"$'\n'
+    fi
     command_result="${command_result%$'\n'}"
 }
 

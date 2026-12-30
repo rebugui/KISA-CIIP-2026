@@ -41,6 +41,12 @@ if [[ "${OSTYPE:-}" == solaris* || "${OSTYPE:-}" == sunos* ]]; then
     ciip_solaris_tool awk && ciip_solaris_tool grep && ciip_solaris_tool sed || exit 1
 fi
 
+# 설정 파일에 다른 인코딩(EUC-KR 등)의 주석이 있으면 UTF-8 로캘의 GNU 도구는 그 글자를
+# ".*"에 맞추지 않거나 파일을 이진 자료로 본다. 세 명령은 언제나 바이트 단위로 읽는다.
+awk() ( export LC_ALL=C; exec awk "$@" )
+sed() ( export LC_ALL=C; exec sed "$@" )
+grep() ( export LC_ALL=C; exec grep "$@" )
+
 if ! declare -F ciip_tmp_init >/dev/null; then
     unset CIIP_TMP_RUN CIIP_TMP_OWNER
     CIIP_SKIP_PREVIEW=0
@@ -101,16 +107,19 @@ ciip_tmp_init() {
     CIIP_TMP_NEW_RESULTS=0
     CIIP_TMP_FIXED_MODE=0
     export TMPDIR=/dev/null
-    [[ ! -L "$base/results" ]] || return 1
-    if [[ ! -d "$base/results" ]] && (umask 077; command -p mkdir "$base/results") 2>/dev/null; then
-        CIIP_TMP_NEW_RESULTS=1
-    fi
-    [[ ! -L "$base/results" && -d "$base/results" && -w "$base/results" && -x "$base/results" ]] || return 1
-    if [[ -d "$CIIP_TMP_ROOT" && ! -L "$CIIP_TMP_ROOT" && ! -O "$CIIP_TMP_ROOT" &&
-          "${CIIP_COMMAND_PARENT:-}" != "$CIIP_TMP_ROOT"/run.* ]]; then
-        CIIP_TMP_ROOT="$CIIP_TMP_ROOT-$EUID"
-    fi
-    for attempt in 1 2 3; do
+    # Another script that ends in the same folder may remove the empty results
+    # folder between these steps, so each attempt starts from it again.
+    for attempt in 1 2 3 4 5 6 7 8; do
+        [[ ! -L "$base/results" ]] || return 1
+        if [[ ! -d "$base/results" ]] && (umask 077; command -p mkdir "$base/results") 2>/dev/null; then
+            CIIP_TMP_NEW_RESULTS=1
+        fi
+        [[ ! -L "$base/results" && -d "$base/results" && -w "$base/results" && -x "$base/results" ]] || continue
+        CIIP_TMP_ROOT="${base%/}/results/tmp"
+        if [[ -d "$CIIP_TMP_ROOT" && ! -L "$CIIP_TMP_ROOT" && ! -O "$CIIP_TMP_ROOT" &&
+              "${CIIP_COMMAND_PARENT:-}" != "$CIIP_TMP_ROOT"/run.* ]]; then
+            CIIP_TMP_ROOT="$CIIP_TMP_ROOT-$EUID"
+        fi
         (umask 077; command -p mkdir "$CIIP_TMP_ROOT") 2>/dev/null || :
         ciip_tmp_prepare_root || continue
         parent="$CIIP_TMP_ROOT"
@@ -662,7 +671,7 @@ ciip_show_batch_item() {
 ciip_require_batch_tools() {
     local tool
     for tool in awk iconv wc date mktemp "$@"; do
-        if ! command -v "$tool" >/dev/null 2>&1; then
+        if ! type -P "$tool" >/dev/null 2>&1; then
             printf '[ERROR] 일괄 보고서 작성 불가 (%s 명령 없음)\n' "$tool" >&2
             return 1
         fi

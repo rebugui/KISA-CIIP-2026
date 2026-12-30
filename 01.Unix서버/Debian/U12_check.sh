@@ -44,7 +44,7 @@ diagnose() {
     local status="수동진단"
     local inspection_summary="전역 Bash 시작 파일의 TMOUT 설정을 확인할 수 없습니다."
     local command_result="- 전역 Bash TMOUT 설정: 확인 불가 (시작 파일 목록 또는 내용 조회 실패)"
-    local compliant=0 out_of_range=0 complex=0 ok_list="" out_list="" review_list=""
+    local compliant=0 out_of_range=0 complex=0 ok_list="" out_list="" review_list="" unsure_list=""
     local global_bash_compliant=false tmout_final=""
     local files=() file
     local -a unreadable=()
@@ -69,10 +69,11 @@ diagnose() {
         command_result="- 전역 Bash TMOUT 1~600초 지정: ${compliant}건$ok_list"
         command_result+=$'\n'"- 전역 Bash TMOUT 범위 밖 지정: ${out_of_range}건$out_list"
         command_result+=$'\n'"- 다른 명령과 함께 있거나 해석이 필요한 TMOUT: ${complex}건$review_list"
+        [[ -z "$unsure_list" ]] || command_result+=$'\n'"- 적용을 확인하지 못한 TMOUT$unsure_list"
         if [[ -n "$tmout_final" ]]; then
             command_result+=$'\n'"- 전역 파일 최종 TMOUT: ${tmout_final}초 (독립 대입 확인)"
             inspection_summary="세션 종료 설정의 사용자별 적용 범위를 확인하세요."
-        elif (( complex > 0 || (compliant > 0 && out_of_range > 0) )); then
+        elif [[ -n "$unsure_list" ]] || (( complex > 0 || (compliant > 0 && out_of_range > 0) )); then
             inspection_summary="세션별 시작 파일의 실행 순서와 실제 TMOUT 적용값을 확인하세요."
         elif (( compliant > 0 )); then
             inspection_summary="전역 Bash 파일에는 1~600초 설정이 있으나 사용자별 실제 적용 범위와 승인 예외는 확인이 필요합니다."

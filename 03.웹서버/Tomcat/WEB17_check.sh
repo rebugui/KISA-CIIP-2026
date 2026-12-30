@@ -22,6 +22,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 source "$SCRIPT_DIR/lib/deployment_scope.sh" || exit 1
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
 
 ITEM_ID="WEB-17"
 ITEM_NAME="웹 서비스 가상 디렉터리 삭제"
@@ -34,7 +35,10 @@ GUIDELINE_CRITERIA_BAD="불필요한 가상 디렉터리가 존재하는 경우"
 GUIDELINE_REMEDIATION="불필요한 가상 디렉터리 존재 여부 점검 및 삭제하도록 설정"
 
 scope=partial
+tc_details=""
 if (( $# == 0 )); then
+    # The base of the running instance comes first; otherwise the environment applies.
+    tc_select_base
     base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
     if [[ -n "$base" ]]; then
         shopt -s nullglob
@@ -42,7 +46,7 @@ if (( $# == 0 )); then
             "$base"/conf/*/*/*.xml "$base"/webapps/*/META-INF/context.xml
     fi
 fi
-if tomcat_scope_matches context "$@" 2>/dev/null; then scope=complete; fi
+if tomcat_scope_matches context "$@" 2>/dev/null && [[ -z "${tc_other:-}" ]]; then scope=complete; fi
 result="MANUAL"
 status="수동진단"
 summary="활성 Context와 가상 디렉터리의 업무 필요성을 확인하세요."
@@ -55,6 +59,7 @@ if scan="$(web_evidence_details=1 inspect_tomcat_web_descriptors contexts "$scop
         summary="검토한 전체 서술자에 별도로 지정된 docBase 또는 Context 경로가 없습니다."
     fi
 fi
+if [[ -n "$tc_details" ]]; then evidence+=$'\n'"$tc_details"; fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

@@ -24,6 +24,15 @@ source "${SCRIPT_DIR}/lib/account_sources.sh"
 source "${SCRIPT_DIR}/lib/r_service_probe.sh"
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
+# 확인하지 못한 신뢰 파일의 계정, 경로와 이유를 남긴다. 호출부의 unknown과 pending을 바꾼다.
+record_trust_review() {
+    local name display
+    ciip_display_name name "$1"
+    ciip_display_name display "$2"
+    unknown=$((unknown + 1))
+    pending+=$'\n'"- 확인 불가: $name (${display:-경로 미지정}), $3"
+}
+
 audit_unix_r_command_trust() {
     local account_file="$1" trust_file="$2"
     diagnosis_result="MANUAL"
@@ -32,7 +41,7 @@ audit_unix_r_command_trust() {
     command_result="- 신뢰 파일: 확인 불가 ($account_file 읽기 실패)"
     local files=("$trust_file") expected_owners=(0)
     local accounts=("시스템") details="" display name
-    local account uid home file metadata owner mode rules index ls_flags
+    local account uid home file metadata owner mode rules index ls_flags owner_value uid_value pending=""
     ls_flags="$(unix_access_ls_flags)"
     local service_state="${CIIP_R_COMMAND_SERVICE_STATE:-UNKNOWN}"
     local checked=0 violations=0 unknown=0
@@ -52,12 +61,12 @@ audit_unix_r_command_trust() {
 
     if [[ -r "$account_file" ]]; then
         while IFS=: read -r account _ uid _ _ home _ || [[ -n "$account$uid$home" ]]; do
-            if [[ ! "$uid" =~ ^[0-9]+$ || "$home" != /* ]]; then
-                unknown=$((unknown + 1))
+            if [[ ! "$uid" =~ ^-?[0-9]+$ || "$home" != /* ]]; then
+                record_trust_review "$account" "$home" "UID(${uid:-없음}) 또는 홈 경로 형식 확인 불가"
                 continue
             fi
             if unix_path_blocked "$home/.rhosts"; then
-                unknown=$((unknown + 1))
+                record_trust_review "$account" "$home/.rhosts" "접근 거부로 조회 불가"
                 continue
             fi
             files+=("$home/.rhosts")
@@ -67,27 +76,32 @@ audit_unix_r_command_trust() {
         for index in "${!files[@]}"; do
             file="${files[index]}"
             [[ -e "$file" || -L "$file" ]] || continue
-            if [[ -L "$file" || ! -f "$file" ]] ||
-               ! metadata="$(read_unix_file_metadata "$file")" ||
-               [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
-                unknown=$((unknown + 1))
+            if [[ -L "$file" || ! -f "$file" ]]; then
+                record_trust_review "${accounts[index]}" "$file" "심볼릭 링크이거나 일반 파일이 아님"
+                continue
+            fi
+            if ! metadata="$(read_unix_file_metadata "$file")" ||
+               [[ ! "$metadata" =~ ^([0-7]{4}):(-?[0-9]+)$ ]]; then
+                record_trust_review "${accounts[index]}" "$file" "소유자·권한 조회 불가"
                 continue
             fi
             mode="${BASH_REMATCH[1]}" owner="${BASH_REMATCH[2]}" uid="${expected_owners[index]}"
             if ! rules="$(command_exec awk '/^[[:space:]]*#/ { next }
                 $1 ~ /^\+|\+$/ || $2 ~ /^\+|\+$/ { wildcards++ }
                 END { print wildcards+0 }' "$file" 2>/dev/null)"; then
-                unknown=$((unknown + 1))
+                record_trust_review "${accounts[index]}" "$file" "내용 조회 불가"
                 continue
             fi
+            unix_uid_number owner_value "$owner"
+            unix_uid_number uid_value "$uid"
             checked=$((checked + 1))
-            if (( (10#$owner != 0 && 10#$owner != 10#$uid) || (8#$mode & ~0600) != 0 || rules > 0 )); then
+            if (( (owner_value != 0 && owner_value != uid_value) || (8#$mode & ~0600) != 0 || rules > 0 )); then
                 violations=$((violations + 1))
                 ciip_display_name display "$file"
                 ciip_display_name name "${accounts[index]}"
                 details+=$'\n'"- 위반: $name ($display), 소유자 UID $owner, 허용 UID 0 또는 $uid, 권한 $mode, 전체 허용 규칙 ${rules}건"
             elif ! unix_file_has_standard_access "$file" "$ls_flags"; then
-                unknown=$((unknown + 1))
+                record_trust_review "${accounts[index]}" "$file" "확장 권한 또는 조회 상태 확인 필요"
             fi
         done
         if (( violations > 0 )) && [[ "$service_state" == UNKNOWN && -z "$r_observed" ]] &&
@@ -100,7 +114,7 @@ audit_unix_r_command_trust() {
             INACTIVE) service_label="미사용" ;;
         esac
         printf -v command_result -- '- 서비스 상태: %s\n- 신뢰 파일: %s건\n- 기준 미충족: %s건\n- 확인 불가: %s건' "$service_label" "$checked" "$violations" "$unknown"
-        command_result+="$details"
+        command_result+="$details$pending"
         if [[ "$service_state" == INACTIVE ]]; then
             diagnosis_result="GOOD"
             status="양호"

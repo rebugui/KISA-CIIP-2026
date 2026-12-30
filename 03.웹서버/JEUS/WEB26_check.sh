@@ -20,4 +20,19 @@ GUIDELINE_CRITERIA_BAD="로그 디렉터리 및 파일에 일반 사용자의 �
 GUIDELINE_REMEDIATION="로그 디렉터리 및 파일에 일반 사용자 접근 권한 제거 설정"
 
 source "$SCRIPT_DIR/lib/jeus.sh" || exit 1
+web_log_config_incomplete=""
+web_log_config_evidence=""
+if [[ $# == 0 && -z "${CIIP_JEUS_LOG_DIR:-}" ]] && jeus_find_domain; then
+    for log_dir in "$jeus_domain_dir"/servers/*/logs; do
+        [[ -d "$log_dir" ]] || continue
+        set -- "$@" "$log_dir"
+        ciip_display_name shown "$log_dir"
+        web_log_config_evidence+=$'\n'"  - $shown"
+    done
+    if (( $# )); then
+        # Servers may write elsewhere, so the default folders alone never pass.
+        web_log_config_incomplete=1
+        web_log_config_evidence="- 자동으로 찾은 로그 폴더 (설정에서 바꾼 로그 경로는 확인 불가):$web_log_config_evidence"
+    fi
+fi
 diagnose_web_log_permissions CIIP_JEUS_LOG_DIR "" "$@"

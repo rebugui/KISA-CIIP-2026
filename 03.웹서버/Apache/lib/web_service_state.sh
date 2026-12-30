@@ -237,3 +237,68 @@ ciip_web_state() {
     fi
     return 0
 }
+
+# Follow a link. web_link_original is the file or directory it leads to.
+# web_link_unsafe is the first path on the way (directory, link or original) that
+# an account other than root or $2 owns or can change. Fails when the link cannot
+# be followed. Callers load account_sources.sh.
+ciip_web_link_origin() {
+    local rest="${1#/}" current="" part next state hops=0
+    web_link_original="" web_link_unsafe=""
+    [[ "$1" == /* && ! "$1" =~ [[:cntrl:]] ]] || return 1
+    while :; do
+        state="$(command_value stat -c '%u %a' "${current:-/}" 2>/dev/null ||
+            command_value stat -f '%u %Op' "${current:-/}" 2>/dev/null)" || return 1
+        [[ "$state" =~ ^[0-9]+\ [0-7]+$ ]] || return 1
+        [[ -n "$web_link_unsafe" ]] || { [[ "${state% *}" == 0 || "${state% *}" == "${2:-0}" ]] &&
+            (( !(8#${state#* } & 0022) )); } || web_link_unsafe="${current:-/}"
+        while :; do
+            [[ -n "$rest" ]] || break 2
+            part="${rest%%/*}"
+            if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+            case "$part" in ''|.) continue ;; ..) current="${current%/*}"; continue ;; esac
+            next="$current/$part"
+            [[ -L "$next" ]] || break
+            hops=$((hops+1))
+            (( hops <= 40 )) || return 1
+            state="$(command_value stat -c '%u' "$next" 2>/dev/null || command_value stat -f '%u' "$next" 2>/dev/null)" || return 1
+            [[ -n "$web_link_unsafe" || "$state" == 0 || "$state" == "${2:-0}" ]] || web_link_unsafe="$next"
+            part="$(ciip_read_link "$next")" && [[ -n "$part" && ! "$part" =~ [[:cntrl:]] ]] || return 1
+            [[ "$part" != /* ]] || current=""
+            rest="${part#/}${rest:+/$rest}"
+        done
+        current="$next"
+    done
+    [[ "${current:-/}" -ef "$1" ]] || return 1
+    web_link_original="${current:-/}"
+}
+
+# Others who can write to the folder of a file argument can replace the file. Prints each
+# such folder that the checked paths leave out. $1 is the number of leading arguments.
+ciip_web_open_folders() {
+    local count="$1" path folder other mode owner shown seen=$'\n'
+    shift
+    for path in "$@"; do
+        (( count-- > 0 )) || break
+        [[ "$path" == /* && -f "$path" ]] || continue
+        folder="${path%/*}"; folder="${folder:-/}"
+        [[ "$seen" != *$'\n'"$folder"$'\n'* ]] || continue
+        seen+="$folder"$'\n'
+        for other in "$@"; do [[ ! "$other" -ef "$folder" ]] || continue 2; done
+        mode="$(command_value stat -Lc '%a %u' "$folder" 2>/dev/null ||
+                command_value stat -Lf '%Mp%Lp %u' "$folder" 2>/dev/null)" || mode=""
+        ciip_display_name shown "$folder"
+        if [[ ! "$mode" =~ ^[0-7]{1,4}\ [0-9]+$ ]]; then
+            printf -- '- 설정 파일이 있는 폴더의 권한 확인 불가: %s\n' "$shown"
+            continue
+        fi
+        owner="${mode#* }" mode="${mode% *}"
+        if (( (8#$mode & 0022) != 0 )); then
+            printf -- '- 설정 파일이 있는 폴더에 그룹 또는 기타 사용자 쓰기 권한 있음: %s (권한 %s)\n' "$shown" "$mode"
+        fi
+        # The folder owner can replace the file even when the file itself is protected.
+        if [[ "${approved_uid:-}" =~ ^[0-9]+$ && "$owner" != 0 && "$owner" != "$approved_uid" ]]; then
+            printf -- '- 설정 파일이 있는 폴더의 소유자가 승인된 계정이 아님: %s (소유자 UID %s)\n' "$shown" "$owner"
+        fi
+    done
+}

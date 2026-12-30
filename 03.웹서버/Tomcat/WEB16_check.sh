@@ -56,6 +56,36 @@ if [[ "$result" == GOOD ]] && tomcat_other_targets listeners "$#"; then
     result="MANUAL" status="수동진단"
     summary="확인하지 않은 다른 리스너·호스트·애플리케이션이 있을 수 있습니다. 대상별 응답을 확인하세요."
 fi
+# The settings explain the responses but do not decide the verdict. Run in a subshell so
+# that the base found here stays away from the scope check above.
+server_info_settings() {
+    local file facts tag line first second third valves=0
+    source "$SCRIPT_DIR/lib/running_scope.sh" || return 1
+    tc_select_base
+    if [[ -n "$tc_base" ]]; then
+        file=$tc_base/conf/server.xml
+        if facts=$(tomcat_facts server-info "$file") && [[ "$facts" == ROOT$'\t'Server$'\t'* ]]; then
+            while IFS=$'\t' read -r tag line first second third; do
+                first=${first#v} second=${second#v} third=${third#v}
+                case "$tag" in
+                    CONNECTOR)
+                        if [[ -n "$second" ]]; then second="server=\"$second\""; else second="server 미설정"; fi
+                        if [[ -n "$third" ]]; then third="xpoweredBy=\"$third\""; else third="xpoweredBy 미설정"; fi
+                        tc_note "$file:$line Connector 포트 ${first:-미지정}: $second, $third" ;;
+                    ERRORVALVE)
+                        valves=1
+                        if [[ -n "$first" ]]; then first="showServerInfo=\"$first\""; else first="showServerInfo 미설정"; fi
+                        if [[ -n "$second" ]]; then second="showReport=\"$second\""; else second="showReport 미설정"; fi
+                        tc_note "$file:$line ErrorReportValve: $first, $second" ;;
+                esac
+            done <<< "$facts"
+            if (( ! valves )); then tc_note "$file ErrorReportValve: 미설정"; fi
+        else tc_unknown "$file"; fi
+    fi
+    printf '%s' "$tc_details"
+}
+settings=$(server_info_settings)
+if [[ -n "$settings" ]]; then evidence+=$'\n'"$settings"; fi
 tomcat_append_xml_errors
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

@@ -64,6 +64,7 @@ if scan="$(webtob_upload_evidence "$@" 2>/dev/null)"; then
     read -r limited unlimited unresolved <<< "$scan"
     printf -v evidence -- '- 업로드 제한: %s건\n- 미제한: %s건\n- 확인 필요: %s건\n- 다운로드 담당자 입력: %s' \
         "$limited" "$unlimited" "$unresolved" "$download"
+    if (( ! $# )); then evidence=$'- 업로드 제한: 입력 없음, 확인 불가\n- 다운로드 담당자 입력: '"$download"; fi
     if webtob_upload_unlimited "$@"; then
         result="VULNERABLE" status="취약"
         summary="http.m의 LimitRequestBody가 0으로 설정돼 업로드 크기를 제한하지 않습니다."

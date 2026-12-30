@@ -22,6 +22,7 @@ source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 source "$SCRIPT_DIR/lib/deployment_scope.sh" || exit 1
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
 
 ITEM_ID="WEB-05"
 ITEM_NAME="지정하지 않은 CGI/ISAPI 실행 제한"
@@ -34,10 +35,13 @@ GUIDELINE_CRITERIA_BAD="CGI 스크립트를 사용하고 CGI 스크립트가 실
 GUIDELINE_REMEDIATION="CGI 스크립트를 정해진 디렉터리 내에서만 실행할 수 있도록 설정"
 
 diagnose() {
-    local scope="partial" base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
+    local scope="partial" base tc_details=""
     local diagnosis_result="MANUAL" status="수동진단" summary
     local checked=0 enabled=0 incomplete=0 output=""
 
+    # The base of the running instance comes first; otherwise the environment applies.
+    if (( $# == 0 )); then tc_select_base; fi
+    base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
     if (( $# == 0 )) && [[ -n "${base}" ]]; then
         local -a deployed=()
         shopt -s nullglob
@@ -45,7 +49,7 @@ diagnose() {
         set -- "$base/conf/web.xml" ${deployed[@]+"${deployed[@]}"}
     fi
 
-    if tomcat_scope_matches web "$@" 2>/dev/null; then scope=complete; fi
+    if tomcat_scope_matches restricted "$@" 2>/dev/null && [[ -z "${tc_other:-}" ]]; then scope=complete; fi
     if command -v xsltproc >/dev/null 2>&1 &&
         output="$(web_evidence_details=1 inspect_tomcat_web_descriptors cgi "${scope}" "$@")"; then
         read -r diagnosis_result checked enabled incomplete <<< "${output}"
@@ -69,6 +73,7 @@ diagnose() {
     if [[ "$scope" == complete ]]; then coverage="전체"; fi
     tomcat_descriptor_evidence "$output" "CGI 매핑 활성" 건
     evidence+=$'\n'"- 확인 범위: $coverage"
+    if [[ -n "$tc_details" ]]; then evidence+=$'\n'"$tc_details"; fi
     tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$diagnosis_result" \
         "$summary" "$evidence" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

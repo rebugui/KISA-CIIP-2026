@@ -77,7 +77,7 @@ diagnose() {
     local status="수동진단"
     local inspection_summary="로컬 계정의 홈 환경 설정을 모두 확인할 수 없습니다."
     local command_result=""
-    local env_files=(.bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
+    local env_files=(.bashrc .profile .bash_profile .bash_login .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
     local account uid home name file
     local checked=0 violations=0 unknown=0
     local display violation_list="" unknown_list=""

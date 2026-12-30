@@ -44,7 +44,8 @@ try {
     $members = @(Invoke-CiipCommand { Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop })
     $details = foreach ($member in $members) { "- 구성원: $($member.Name) ($($member.ObjectClass))" }
     $commandOutput = (@("- 관리자 그룹 직접 구성원: $($members.Count)개") + @($details)) -join "`n"
-    if ($members.Count -eq 0 -or ($members.Count -eq 1 -and $members[0].ObjectClass -eq 'User' -and $members[0].Name)) {
+    # ObjectClass는 표시 언어에 따라 번역될 수 있다.
+    if ($members.Count -eq 0 -or ($members.Count -eq 1 -and $members[0].ObjectClass -in 'User','사용자' -and $members[0].Name)) {
         $finalResult = 'GOOD'
         $status = '양호'
         $summary = '조회된 관리자 그룹의 사용자 수가 1명 이하입니다.'

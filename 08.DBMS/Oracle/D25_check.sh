@@ -26,6 +26,14 @@ FROM sys.gv_$instance;
 ORACLE_SQL
 }
 
+# version_full exists from 18c. The older column has no patch level, so it is shown only.
+query_base_version() {
+    cat <<'ORACLE_SQL'
+SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
+SELECT DISTINCT 'CIIP:D25BASE:' || version || ':END' FROM sys.gv_$instance;
+ORACLE_SQL
+}
+
 query_patch_status_inventory() {
     cat <<'ORACLE_SQL'
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
@@ -115,6 +123,13 @@ diagnose() {
         else
             summary="인스턴스에서 단일 Oracle 빌드를 확인하지 못했습니다. 인스턴스별 버전과 패치 이력을 확인하세요."
         fi
+    # Only an unknown column shows that the login worked, so this never repeats a failed login.
+    elif [[ -s "${CIIP_COMMAND_LOG:-}.text" ]] && grep -q 'ORA-00904' "$CIIP_COMMAND_LOG.text" &&
+         output="$(run_oracle_live_sql query_base_version)" &&
+         versions="$(sed -n 's/^CIIP:D25BASE:\([0-9][0-9.]*\):END[[:space:]]*$/- 실행 버전: \1 (패치 수준 미확인)/p' <<< "$output")" &&
+         [[ -n "$versions" ]]; then
+        evidence+=" (이 버전에는 전체 빌드 번호 열이 없음)"$'\n'"$versions"
+        summary="전체 빌드 번호를 조회할 수 없는 구버전입니다. 지원 종료 여부와 설치된 패치 목록을 벤더 보안 권고와 대조하세요."
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

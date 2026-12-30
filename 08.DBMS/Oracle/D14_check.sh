@@ -107,6 +107,14 @@ diagnose() {
             check_path "$path"
         done
         [[ ! -e "$home/bin/lsnrctl" ]] || check_path "$home/bin/lsnrctl"
+        # Other programs are listed only when everyone can write to them.
+        if output="$(command_exec find "$home/bin/." ! -name . -prune -type f -perm -0002 -print 2>/dev/null)"; then
+            while IFS= read -r path; do
+                if [[ -n "$path" ]]; then check_path "$home/bin/${path#"$home/bin/./"}"; fi
+            done <<< "$output"
+        else
+            uncertain=$((uncertain + 1))
+        fi
         # The running listener may read its parameter file from another directory.
         local listener="${CIIP_ORACLE_LISTENER:-LISTENER}" listener_file=""
         if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&

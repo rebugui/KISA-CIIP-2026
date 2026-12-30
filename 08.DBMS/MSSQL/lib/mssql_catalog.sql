@@ -304,6 +304,22 @@ JOIN sys.database_principals AS grantee ON grantee.principal_id = permission.gra
 WHERE permission.state = 'W' AND grantee.type <> 'R';
 -- END D21 NAMES
 
+-- BEGIN D23 NAMES
+-- Direct members of sysadmin and the members of any server role inside it.
+-- A login that may not see a member's name still sees its principal_id.
+WITH members AS (
+    SELECT m.member_principal_id AS id FROM sys.server_role_members AS m
+    JOIN sys.server_principals AS r ON r.principal_id = m.role_principal_id
+    WHERE r.type = 'R' AND r.name = 'sysadmin'
+    UNION ALL
+    SELECT m.member_principal_id FROM sys.server_role_members AS m
+    JOIN members AS parent ON parent.id = m.role_principal_id
+)
+SELECT DISTINCT CONCAT('CIIP:NAME:', COALESCE(REPLACE(REPLACE(p.name, CHAR(13), ' '), CHAR(10), ' ') COLLATE DATABASE_DEFAULT,
+    CONCAT('principal_id=', members.id)), ' (', COALESCE(p.type_desc COLLATE DATABASE_DEFAULT, 'name not visible'), CASE WHEN p.is_disabled = 1 THEN ', is_disabled=1' ELSE '' END, '):END') AS Line
+FROM members LEFT JOIN sys.server_principals AS p ON p.principal_id = members.id;
+-- END D23 NAMES
+
 -- BEGIN D24 NAMES
 SELECT CONCAT('CIIP:NAME:', USER_NAME(grantee_principal_id), ' ', permission_name COLLATE DATABASE_DEFAULT,
     CASE class WHEN 0 THEN ' DATABASE' ELSE ' SCHEMA sys' END, ':END') AS Line
@@ -319,3 +335,10 @@ WHERE object.type = 'X' AND (object.name LIKE 'xp[_]reg%' OR object.name LIKE 'x
     AND permission.permission_name = 'EXECUTE' AND permission.state IN ('G','W')
     AND permission.grantee_principal_id IN (DATABASE_PRINCIPAL_ID(N'guest'), DATABASE_PRINCIPAL_ID(N'public'));
 -- END D24 NAMES
+
+-- BEGIN D26 NAMES
+-- The login auditing option of the server properties: 0 none, 1 success, 2 failure, 3 both.
+DECLARE @level int;
+EXEC master.dbo.xp_instance_regread N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'AuditLevel', @level OUTPUT;
+SELECT CONCAT('CIIP:NAME:', COALESCE(CONVERT(varchar(11), @level), 'NULL'), ':END') AS Line;
+-- END D26 NAMES

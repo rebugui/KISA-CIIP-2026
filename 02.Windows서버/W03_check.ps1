@@ -43,13 +43,17 @@ $commandExecuted = ''
 try {
     try {
         $accounts = @(Invoke-CiipCommand { Get-LocalUser -ErrorAction Stop } | Select-Object Name, Enabled, LastLogon)
+        $localLogon = $true
     } catch {
+        $localLogon = $false
         $accounts = @(Invoke-CiipCommand { Get-WmiObject -Class Win32_UserAccount -Filter 'LocalAccount=True' -ErrorAction Stop } |
             Select-Object Name, @{Name='Enabled'; Expression={if ($_.Disabled -is [bool]) { !$_.Disabled }}}, @{Name='LastLogon'; Expression={$null}})
     }
     $lines = foreach ($account in $accounts | Sort-Object Name) {
         $enabled = if ($account.Enabled -isnot [bool]) { '확인 불가' } elseif ($account.Enabled) { '활성' } else { '비활성' }
-        $logon = if ($account.LastLogon -is [datetime]) { $account.LastLogon.ToString('yyyy-MM-dd HH:mm:ss') } else { '확인 불가' }
+        $logon = if ($account.LastLogon -is [datetime]) { $account.LastLogon.ToString('yyyy-MM-dd HH:mm:ss') }
+            elseif ($localLogon -and $null -eq $account.LastLogon) { '기록 없음' }
+            else { '확인 불가' }
         "- $($account.Name): 상태 $enabled, 마지막 로그온 $logon"
     }
     $commandOutput = (@("- 조회된 로컬 계정: $($accounts.Count)개") + @($lines)) -join "`n"

@@ -34,6 +34,12 @@ count_unix_share_settings() {
         /^\[[^]]+\]/ && FILENAME ~ /\/smb[.]conf$/ {
             section=substr($0,1,index($0,"]"))
         }
+        FILENAME ~ /\/exports$/ {
+            section=(joined ? "앞 행에서 이어짐" : "anon 미지정")
+            joined=(line ~ /\\$/)
+            if (joined) section="다음 행에 이어짐"
+            if (match(line, /[-,"[:space:]]anon=[^,"[:space:]]*/)) section=substr(line, RSTART+1, RLENGTH-1)
+        }
         line !~ /^[#;]/ && line ~ pattern {
             count++
             print "  -", NR "행" (section=="" ? "" : " " section)
@@ -73,12 +79,17 @@ audit_unix_share_access() {
     fi
     count_unix_share_settings "$etc/inetd.conf" "inetd FTP 등록" '^ftp(/tcp6?)?[[:space:]]'
     count_unix_share_settings "$etc/passwd" "로컬 ftp 계정" '^ftp:'
+    count_unix_share_settings "$etc/passwd" "로컬 anonymous 계정" '^anonymous:'
     for file in "$etc/ftpusers" "$etc/ftpd/ftpusers"; do
         count_unix_share_settings "$file" "ftpusers의 ftp·anonymous 거부 항목" '^(ftp|anonymous)[[:space:]]*$'
     done
 
-    for file in "$etc/samba/smb.conf" "$etc/smb.conf"; do
+    for file in "$etc/samba/smb.conf" "$etc/smb.conf" /usr/lib/smb.conf; do
         [[ -e "$file" || -L "$file" ]] || continue
+        if [[ "$file" == /usr/lib/smb.conf ]]; then
+            [[ ! "$file" -ef "$etc/samba/smb.conf" && ! "$file" -ef "$etc/smb.conf" ]] || continue
+            command_result+="- $file: 적용 여부 확인 필요"$'\n'
+        fi
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C testparm -s "$file" 2>/dev/null | awk -F= '
             /^[[:space:]]*\[[^]]+\]/ { sections++; section=substr($0,1,index($0,"]")) }
             {
@@ -106,7 +117,8 @@ audit_unix_share_access() {
         count_unix_share_settings "$file" "Samba 게스트 허용 원문 선언" '^(guest ok|public)[[:space:]]*=[[:space:]]*(yes|true|1)[[:space:]]*$'
     done
     if [[ ! -e "$etc/samba/smb.conf" && ! -L "$etc/samba/smb.conf" &&
-          ! -e "$etc/smb.conf" && ! -L "$etc/smb.conf" ]]; then
+          ! -e "$etc/smb.conf" && ! -L "$etc/smb.conf" &&
+          ! -e /usr/lib/smb.conf && ! -L /usr/lib/smb.conf ]]; then
         command_result+=$'- Samba 설정: 기본 경로에 파일 없음\n'
     fi
 

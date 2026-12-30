@@ -56,9 +56,10 @@ diagnose() {
     if [ ! -r /etc/passwd ] || [ ! -r /etc/group ]; then
         read_failed=true
     fi
-    used_gids=$(command_exec cut -d: -f4 /etc/passwd 2>/dev/null | sort -u) || read_failed=true
+    # 주석과 NIS 행은 계정이 아니므로 뺀다.
+    used_gids=$(command_exec awk -F: '!/^[#+-]/ { print $4 }' /etc/passwd 2>/dev/null | sort -u) || read_failed=true
     local account_names
-    account_names=$(command_exec cut -d: -f1 /etc/passwd 2>/dev/null) || read_failed=true
+    account_names=$(command_exec awk -F: '!/^[#+-]/ { print $1 }' /etc/passwd 2>/dev/null) || read_failed=true
     [[ -n "$used_gids" && -n "$account_names" ]] || read_failed=true
 
     # 2. Check each group in /etc/group

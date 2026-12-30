@@ -55,23 +55,75 @@ diagnose() {
     # 가이드 참고의 r-command에는 rsync가 포함된다.
     if [[ "$diagnosis_result" == GOOD ]]; then
         local rsync_active=0 rsync_file rsync_details="" display
+        local name argument daemon rsync_process=0 xinetd=0 off=" "
+        local -a rsync_files=(/etc/xinetd.d/* /etc/inetd.conf)
         if command_exec systemctl is-active --quiet rsync.service rsyncd.service rsyncd.socket 2>/dev/null; then
             rsync_active=1
             rsync_details+=$'\n  - rsync.service 또는 rsyncd.service 또는 rsyncd.socket (활성)'
         fi
-        for rsync_file in /etc/xinetd.d/* /etc/inetd.conf; do
+        # rsync 클라이언트와 SSH로 시작한 rsync --server는 서비스로 보지 않는다.
+        command_processes
+        for rsync_file in /proc/[0-9]*/comm; do
+            { read -r name <"$rsync_file"; } 2>/dev/null || continue
+            [[ "$name" != xinetd ]] || xinetd=1
+            [[ "$name" == rsync ]] || continue
+            rsync_process=1 daemon=0
+            command_read -0 "${rsync_file%comm}cmdline"
+            { while IFS= read -r -d '' argument; do
+                case "$argument" in
+                    --server) daemon=0; break ;;
+                    --daemon) daemon=1 ;;
+                esac
+            done <"${rsync_file%comm}cmdline"; } 2>/dev/null || continue
+            if (( daemon )); then
+                rsync_active=1
+                name="${rsync_file%/comm}"
+                rsync_details+=$'\n'"  - rsync --daemon (PID ${name##*/}, 실행 중)"
+            fi
+        done
+        if (( rsync_process && ! rsync_active )) &&
+           { command_exec ss -H -tln 2>/dev/null || command_exec cat /proc/net/tcp /proc/net/tcp6 2>/dev/null || :; } |
+               awk '$4 ~ /:873$/ || ($4 == "0A" && $2 ~ /:0369$/) { found=1 } END { exit !found }'; then
+            rsync_active=1
+            rsync_details+=$'\n  - TCP 873 수신 (rsync 프로세스 실행 중)'
+        fi
+        if (( xinetd )) && [[ -f /etc/xinetd.conf ]]; then
+            rsync_files+=(/etc/xinetd.conf)
+            off=" $(command_exec awk '
+                { sub(/#.*/, ""); gsub(/[+]?=/, " ") }
+                $1 == "defaults" { defaults=1 }
+                defaults && $1 == "disabled" { for (i=2; i<=NF; i++) printf "%s ", $i }
+                /}/ { defaults=0 }
+            ' /etc/xinetd.conf 2>/dev/null)" || off=" "
+        fi
+        for rsync_file in "${rsync_files[@]}"; do
             [[ -f "$rsync_file" && -r "$rsync_file" ]] || continue
             if command_exec awk '
                 { sub(/#.*/, "") }
                 $1 == "service" { current=$2; next }
                 $1 ~ /^}/ { current=""; next }
                 current == "rsync" && $0 ~ /disable[[:space:]]*=[[:space:]]*no/ { found=1 }
-                $1 == "rsync" && NF >= 6 { found=1 }
+                NF >= 6 && ($1 == "rsync" || $3 ~ /^(tcp|udp)/ && $6 ~ /(^|\/)rsync$/) { found=1 }
                 END { exit !found }
             ' "$rsync_file" 2>/dev/null; then
                 rsync_active=1
                 ciip_display_name display "$rsync_file"
                 rsync_details+=$'\n'"  - $display (rsync)"
+            # xinetd는 disable이 없으면 서비스를 켠다. 이름에 점이 있거나 ~로 끝나는 파일은 읽지 않는다.
+            # 서비스 이름이 달라도 server에 적은 실행 파일이 rsync이면 같은 서비스다.
+            elif (( xinetd )) && [[ "$rsync_file" != /etc/inetd.conf ]] &&
+                 [[ "$rsync_file" == /etc/xinetd.conf || "${rsync_file##*/}" != *.* && "$rsync_file" != *~ ]] &&
+                 command_exec awk -v disabled="$off" '
+                    { sub(/#.*/, ""); gsub(/=/, " = ") }
+                    $1 == "service" { name=$2; sub(/[{].*$/, "", name); server=""; off=0; block=1 }
+                    block && $1 == "server" { server=$NF; sub(/^.*\//, "", server) }
+                    block && $1 == "disable" { off=(tolower($NF) == "yes") }
+                    block && /}/ { if (!off && !index(disabled, " " name " ") && (name == "rsync" || server == "rsync")) found=1; block=0 }
+                    END { exit !found }
+                 ' "$rsync_file" 2>/dev/null; then
+                rsync_active=1
+                ciip_display_name display "$rsync_file"
+                rsync_details+=$'\n'"  - $display (rsync, disable=yes 설정 없음)"
             fi
         done
         command_result+=$'\n'"- rsync: $( (( rsync_active )) && echo '활성 (서비스 실행 또는 inetd·xinetd 설정)' || echo '활성 근거 없음')"

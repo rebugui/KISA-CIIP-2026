@@ -42,7 +42,7 @@ WITH grantees AS (
         UNION SELECT User, Host FROM mysql.global_grants WHERE WITH_GRANT_OPTION = 'Y'
         UNION SELECT User, Host FROM mysql.proxies_priv WHERE With_grant = 1
 ), m (s) AS (
-    SELECT REPLACE(REPLACE(REPLACE(REPLACE(@@GLOBAL.mandatory_roles, '`', ''), '\'', ''), '"', ''), ' ', '')
+    SELECT REPLACE(REPLACE(REPLACE(REPLACE(@@GLOBAL.mandatory_roles, '`', ''), CHAR(39), ''), '"', ''), ' ', '')
 ), holders AS (
     SELECT CONCAT(u.User, '@', u.Host) AS account, u.account_locked AS locked,
            u.account_locked = 'Y' AND u.password_expired = 'Y' AND u.authentication_string = '' AS role_like,

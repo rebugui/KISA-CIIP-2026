@@ -73,7 +73,9 @@ diagnose_dbms_password_policy() {
         fi
     fi
 
-    if [[ -n "${total:-}" ]]; then evidence+=$'\n- 계정 명세: 이름은 제출 자료에 없음'; fi
+    if [[ -n "${total:-}" ]] && { [[ "$result" != GOOD ]] || [[ -z "${CIIP_ALTIBASE_NAMES:-}" ]]; }; then
+        evidence+="$(altibase_names_display "계정 명세" "" "$total")"
+    fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

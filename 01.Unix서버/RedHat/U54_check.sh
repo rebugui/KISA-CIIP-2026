@@ -53,22 +53,23 @@ diagnose() {
         [[ -f "$file" ]] || continue
         found=1
         if options="$(command_exec awk -F= '
+            function show(key) { return (key in values) ? values[key] : (seen[key] ? "미확인" : "설정 없음") }
             /^[[:space:]]*#/ { next }
             {
                 gsub(/[[:space:]]/, "", $1)
                 gsub(/[[:space:]]/, "", $2)
-                if ($1 ~ /^(ssl_enable|force_local_logins_ssl|force_local_data_ssl|anonymous_enable)$/ &&
-                    $2 ~ /^(YES|NO)$/) values[$1]=$2
+                if ($1 ~ /^(ssl_enable|force_local_logins_ssl|force_local_data_ssl|anonymous_enable)$/) {
+                    seen[$1]=1
+                    if ($2 ~ /^(YES|NO)$/) values[$1]=$2
+                }
             }
             END {
                 printf "TLS=%s, 로컬 로그인 TLS 강제=%s, 로컬 데이터 TLS 강제=%s, 익명 접근=%s",
-                    values["ssl_enable"], values["force_local_logins_ssl"],
-                    values["force_local_data_ssl"], values["anonymous_enable"]
+                    show("ssl_enable"), show("force_local_logins_ssl"),
+                    show("force_local_data_ssl"), show("anonymous_enable")
             }
         ' "$file" 2>/dev/null)"; then
-            local shown="${options//=,/=미확인,}"
-            if [[ "$shown" == *= ]]; then shown+="미확인"; fi
-            command_result+=$'\n'"- ${file}: ${shown}"
+            command_result+=$'\n'"- $file: $options"
         else
             command_result+=$'\n'"- ${file}: 확인 불가 (조회 실패)"
         fi
@@ -79,7 +80,15 @@ diagnose() {
         inspection_summary="실제 FTP 서비스의 평문 로그인과 데이터 전송 차단 여부를 확인하세요."
         judge_vsftpd_tls /etc/vsftpd/vsftpd.conf
     fi
-    if (( ! found )); then command_result+=$'\n- vsftpd 설정: 기본 경로의 설정 파일 미확인'; fi
+    if (( ! found )); then
+        if [[ -x /etc && ! -e /etc/vsftpd.conf && ! -L /etc/vsftpd.conf &&
+              ( ( ! -e /etc/vsftpd && ! -L /etc/vsftpd ) ||
+                ( -d /etc/vsftpd && -x /etc/vsftpd && ! -e /etc/vsftpd/vsftpd.conf && ! -L /etc/vsftpd/vsftpd.conf ) ) ]]; then
+            command_result+=$'\n- vsftpd 설정: 기본 경로에 파일 없음'
+        else
+            command_result+=$'\n- vsftpd 설정: 기본 경로 조회 불가'
+        fi
+    fi
 
     save_dual_result \
         "${ITEM_ID}" \

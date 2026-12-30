@@ -42,7 +42,10 @@ hidden_mount_class() {
 hidden_inventory() {
     local os="$1" before after type mount class other other_class pattern entry counts
     local i j shm=false root_found=0 scanned=0 remote=0 virtual=0 unknown=0 errors=0 files=0 dirs=0 links=0
-    local -a points=() classes=() expression=()
+    local prune=true path skip
+    local -a points=() classes=() expression=() excluded=()
+    # Solaris 10의 기본 find에는 -path가 없다. 그때는 전체를 찾은 뒤 결과에서 경로로 뺀다.
+    [[ "$os" == Linux ]] || command_exec find / -prune -path / >/dev/null 2>&1 || prune=false
     before="$(hidden_mount_table "$os")" && [[ -n "$before" ]] || return 1
     while IFS=$'\t' read -r type mount; do
         [[ -n "$type" && "$mount" == /* && "$mount" != *$'\t'* ]] || return 1
@@ -85,17 +88,21 @@ hidden_inventory() {
             unknown) unknown=$((unknown+1)); continue ;;
         esac
         expression=("$mount" -xdev)
+        excluded=()
         if [[ -n "${CIIP_TMP_ROOT:-}" && "$CIIP_TMP_ROOT" == "${mount%/}/"* ]]; then
+            excluded+=("$CIIP_TMP_ROOT")
             pattern="${CIIP_TMP_ROOT//\*/\\*}"; pattern="${pattern//\?/\\?}"; pattern="${pattern//\[/\\[}"
             expression+=(-path "$pattern" -prune -o)
         fi
         # Explicit pruning also covers same-device binds and automount boundaries.
         for other in "${points[@]}"; do
             [[ "$other" != "$mount" && "$other" == "${mount%/}/"* ]] || continue
+            excluded+=("$other")
             pattern="${other//\*/\\*}"; pattern="${pattern//\?/\\?}"; pattern="${pattern//\[/\\[}"
             expression+=(-path "$pattern" -prune -o)
         done
-        if [[ "${2:-}" == names ]]; then
+        [[ "$prune" == true ]] || expression=("$mount" -xdev)
+        if [[ "${2:-}" == names || "$prune" == false ]]; then
             local display
             local -a output=(-printf '%y%p\0')
             # 상용 Unix의 find에는 -printf가 없다.
@@ -112,6 +119,14 @@ hidden_inventory() {
             if command_exec LC_ALL=C find "${expression[@]}" -name '.*' ! -name . ! -name .. \
                     \( -type f -o -type d -o -type l \) "${output[@]}" 2>/dev/null |
                 while IFS= read -r -d '' entry; do
+                    skip=false
+                    if [[ "$prune" == false ]]; then
+                        for path in ${excluded[@]+"${excluded[@]}"}; do
+                            [[ "${entry:1}" != "$path" && "${entry:1}" != "$path/"* ]] || { skip=true; break; }
+                        done
+                    fi
+                    [[ "$skip" == false ]] || continue
+                    if [[ "${2:-}" != names ]]; then printf '%s\n' "${entry:0:1}"; continue; fi
                     ciip_display_name display "${entry:1}"
                     printf '%s  - %s\n' "${entry:0:1}" "$display"
                 done; then
@@ -158,7 +173,7 @@ audit_local_hidden_files() {
             names="$(awk '
                 function group(k, label, i) {
                     printf "- %s: %d개\n", label, n[k]
-                    for (i=1; i<=n[k]; i++) print path[k,i]
+                    for (i=1; i<=n[k]; i++) if (path[k,i] != "") print path[k,i]
                 }
                 /^[fdl]/ { k=substr($0,1,1); path[k,++n[k]]=substr($0,2) }
                 END { group("f","숨김 파일"); group("d","숨김 디렉터리"); group("l","숨김 링크") }
@@ -167,7 +182,11 @@ audit_local_hidden_files() {
         fi
         [[ "$values" =~ ^[0-9]+(\ [0-9]+){7}$ ]] || return 0
         read -r scanned remote virtual unknown errors files dirs links <<< "$values"
-        if [[ -z "$names" ]]; then
+        # 검색을 마친 마운트가 없으면 0개가 아니라 확인하지 못한 것이다.
+        if (( scanned == 0 && errors > 0 && !(files || dirs || links || has_entries) )); then
+            names="- 숨김 파일·디렉터리·링크: 확인 불가 (검색 실패)"
+            inspection_summary="숨김 파일 검색에 실패했습니다. 파일시스템 검색 권한과 find 명령을 확인하고 숨김 항목을 직접 점검하세요."
+        elif [[ -z "$names" ]]; then
             printf -v names -- '- 숨김 파일: %s개\n- 숨김 디렉터리: %s개\n- 숨김 링크: %s개' "$files" "$dirs" "$links"
         fi
         printf -v command_result -- '- %s: %s개\n' \

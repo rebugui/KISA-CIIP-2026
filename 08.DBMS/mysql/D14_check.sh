@@ -59,9 +59,20 @@ has_trusted_owner() {
 
 # 확인한 경로를 [현황]에 적는다: note_path 경로 권한 결과
 note_path() {
-    local name
+    local name owner uid shown_owner
     ciip_display_name name "$1"
     paths+=$'\n'"- $name: 권한 ${2:-확인 불가}, $3"
+    if [[ -n "$2" && -f "$1" ]]; then
+        if owner=$(command_exec LC_ALL=C stat -c '%u %U' "$1" 2>/dev/null || command_exec LC_ALL=C stat -f '%u %Su' "$1" 2>/dev/null); then
+            uid=${owner%% *}
+            owner=${owner#* }
+            if [[ -z "$owner" || "$owner" == UNKNOWN ]]; then owner="$uid"; fi
+            ciip_display_name shown_owner "$owner"
+        else
+            shown_owner="확인 불가"
+        fi
+        paths+=", 소유자 $shown_owner"
+    fi
 }
 
 inspect_config_ancestors() {

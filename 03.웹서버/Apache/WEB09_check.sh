@@ -44,7 +44,7 @@ collect_web_processes() {
 diagnose_web_worker_account() {
     local product="$1" approved_uid="$2"
     shift 2
-    local processes counts workers root_workers unknown unapproved pid worker_uid account
+    local processes counts workers root_workers unknown unapproved pid worker_uid master_uid account sudo_uids="" root_children=""
     local source_label="ps"
     local result="MANUAL" status="수동진단" evidence=""
     local summary="현재 프로세스 범위에서 ${product} 요청 처리 프로세스의 권한을 확인할 수 없습니다."
@@ -76,7 +76,7 @@ diagnose_web_worker_account() {
             }
             print workers+0, root_workers+0, unknown+0, unapproved+0
             for (pid in command)
-                if ((parent[pid] in command) && command[parent[pid]] == command[pid]) print pid, uid[pid]
+                if ((parent[pid] in command) && command[parent[pid]] == command[pid]) print pid, uid[pid], uid[parent[pid]]
         }
     ' <<< "$processes")"
     read -r workers root_workers unknown unapproved <<< "$counts"
@@ -86,10 +86,12 @@ diagnose_web_worker_account() {
 - UID 확인 불가: ${unknown}개
 - 승인 여부 확인 필요: ${unapproved}개"
     if (( workers )); then
-        while read -r pid worker_uid; do
+        while read -r pid worker_uid master_uid; do
             account=""
             if [[ "$worker_uid" =~ ^[0-9]+$ ]]; then
                 account="$(command_value id -nu "$worker_uid" 2>/dev/null)" || account=""
+                if [[ " $sudo_uids " != *" $worker_uid "* && "$worker_uid" != 0 ]]; then sudo_uids+=" $worker_uid"; fi
+                if [[ "$master_uid" == 0 ]]; then root_children+=" $worker_uid"; fi
             fi
             evidence+=$'\n'"- 요청 처리 프로세스 PID $pid: UID $worker_uid, 계정 ${account:-확인 불가}"
         done <<< "${counts#*$'\n'}"
@@ -106,25 +108,37 @@ diagnose_web_worker_account() {
         summary="${product} 요청 처리 프로세스에 적용되는 승인된 전용 UID와 실행 계정의 권한을 확인하세요."
     fi
 
-    if [[ "$result" == GOOD ]]; then
-        local admin=0
-        web_account_admin_state "$approved_uid" || admin=$?
-        case "$admin" in
-            0) evidence+=$'\n- sudo 규칙: 해당 없음' ;;
-            1)
-                result="VULNERABLE"
-                status="취약"
-                summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
-                evidence+=$'\n- sudo 규칙: 전체 명령 허용'
-                ;;
-            *)
-                result="MANUAL"
-                status="수동진단"
-                summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
-                evidence+=$'\n- 관리자 권한: 확인 불가 (그룹 또는 sudo 권한 미확인)'
-                ;;
-        esac
-        evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정 (doas·polkit·capabilities 등 미확인)'
+    # Administrator rights do not depend on the approval. Any user can imitate the
+    # process names, so an unapproved UID counts only below a root master.
+    if [[ "$result" != VULNERABLE && -n "$sudo_uids" ]]; then
+        local admin approved=0 queried=0
+        if [[ "$result" == GOOD ]]; then approved=1; fi
+        for worker_uid in $sudo_uids; do
+            if (( ! approved )) && [[ " $root_children " != *" $worker_uid "* ]]; then
+                evidence+=$'\n'"- UID $worker_uid sudo 규칙: 조회하지 않음 (root가 시작한 프로세스가 아님)"
+                continue
+            fi
+            queried=1 admin=0
+            web_account_admin_state "$worker_uid" || admin=$?
+            case "$admin" in
+                0) evidence+=$'\n'"- UID $worker_uid sudo 규칙: 해당 없음" ;;
+                1)
+                    result="VULNERABLE"
+                    status="취약"
+                    summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
+                    evidence+=$'\n'"- UID $worker_uid sudo 규칙: 전체 명령 허용"
+                    ;;
+                *)
+                    if (( approved )); then
+                        result="MANUAL"
+                        status="수동진단"
+                        summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
+                    fi
+                    evidence+=$'\n'"- UID $worker_uid 관리자 권한: 확인 불가 (그룹 또는 sudo 권한 미확인)"
+                    ;;
+            esac
+        done
+        if (( queried )); then evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정 (doas·polkit·capabilities 등 미확인)'; fi
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \

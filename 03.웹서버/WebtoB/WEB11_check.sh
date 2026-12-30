@@ -37,6 +37,7 @@ command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(web_service_roots WebtoB "$@" 2>/dev/null)"; then
     read -r result checked violations incomplete <<< "$scan"
     printf -v evidence -- '- 확인한 문서 루트: %s개\n- 기본·미승인 경로: %s개\n- 확인 필요: %s개' "$checked" "$violations" "$incomplete"
+    if (( ! $# )); then evidence="- 문서 루트: 입력 없음, 확인 불가"; fi
     case "$result" in
         GOOD) status="양호"; summary="제공된 설정의 문서 루트가 승인된 별도 경로로 지정되어 있습니다." ;;
         VULNERABLE) status="취약"; summary="문서 루트가 기본 경로 또는 승인되지 않은 경로로 지정되어 있습니다." ;;

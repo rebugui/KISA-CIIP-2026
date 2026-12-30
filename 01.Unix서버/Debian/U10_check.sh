@@ -29,6 +29,8 @@ audit_duplicate_local_uids() {
     command_result="- 로컬 UID 목록: 확인 불가 (/etc/passwd 조회 또는 분류 실패)"
 
     if counts="$(command_exec awk -F: '
+        # NIS 계정을 끌어오는 + - 행은 로컬 계정이 아니다.
+        $1 ~ /^[+-]/ { external++; next }
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid++; next }
         {
             uid=$3
@@ -39,12 +41,12 @@ audit_duplicate_local_uids() {
             total++
         }
         END {
-            printf "%d:%d:%d", total, duplicates, invalid
+            printf "%d:%d:%d:%d", total, duplicates, invalid, external
             for (i=1; i<=duplicates; i++) printf "\nUID %s: %s", repeated[i], names[repeated[i]]
         }
     ' /etc/passwd 2>/dev/null)" &&
-       [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-        local total="${BASH_REMATCH[1]}" duplicates="${BASH_REMATCH[2]}" invalid="${BASH_REMATCH[3]}"
+       [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        local total="${BASH_REMATCH[1]}" duplicates="${BASH_REMATCH[2]}" invalid="${BASH_REMATCH[3]}" external="${BASH_REMATCH[4]}"
         command_result="- 로컬 계정 레코드: ${total}개"$'\n'"- 중복 UID: ${duplicates}개"
         if (( duplicates > 0 )); then
             local entry display
@@ -63,6 +65,7 @@ audit_duplicate_local_uids() {
             inspection_summary="/etc/passwd의 레코드 형식과 조회 범위를 확인하세요."
         fi
         command_result+=$'\n'"- 형식 오류 레코드: ${invalid}건"
+        (( external == 0 )) || command_result+=$'\n'"- 외부 계정(NIS 항목 ${external}건): 확인하지 않음"
     fi
 
 }

@@ -24,18 +24,20 @@ source "${SCRIPT_DIR}/lib/account_sources.sh"
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 inspect_unix_environment_file() {
-    local file="$1" expected_owner="$2" metadata owner mode
+    local file="$1" expected_owner="$2" metadata owner mode owner_value expected_value
     [[ -e "$file" || -L "$file" ]] || return 0
     if [[ ! -f "$file" ]] ||
         ! metadata="$(read_unix_file_metadata "$file")" ||
-        [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
+        [[ ! "$metadata" =~ ^([0-7]{4}):(-?[0-9]+)$ ]]; then
         unknown=$((unknown + 1))
         evidence+="- $file: 메타데이터 조회 불가"$'\n'
         return
     fi
     mode="${BASH_REMATCH[1]}" owner="${BASH_REMATCH[2]}"
+    unix_uid_number owner_value "$owner"
+    unix_uid_number expected_value "$expected_owner"
     checked=$((checked + 1))
-    if (( (10#$owner != 0 && 10#$owner != 10#$expected_owner) || (8#$mode & 0022) != 0 )); then
+    if (( (owner_value != 0 && owner_value != expected_value) || (8#$mode & 0022) != 0 )); then
         violations=$((violations + 1))
         evidence+="- $file: 권한 $mode, UID $owner (허용 UID 0 또는 $expected_owner)"$'\n'
     elif ! unix_file_has_standard_access "$file" "$ls_flags"; then
@@ -50,7 +52,7 @@ audit_unix_environment_permissions() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="로컬 계정의 홈 환경 설정을 모두 확인할 수 없습니다."
-    local env_files=(.bashrc .profile .bash_profile .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
+    local env_files=(.bashrc .profile .bash_profile .bash_login .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
     local account uid home name file evidence="" ls_flags
     local checked=0 violations=0 unknown=0
     ls_flags="$(unix_access_ls_flags)"
@@ -65,8 +67,9 @@ audit_unix_environment_permissions() {
     done
     if [[ -r "$account_file" ]]; then
         while IFS=: read -r account _ uid _ _ home _ || [[ -n "$account$uid$home" ]]; do
-            if [[ ! "$uid" =~ ^[0-9]+$ || "$home" != /* ]]; then
+            if [[ ! "$uid" =~ ^-?[0-9]+$ || "$home" != /* ]]; then
                 unknown=$((unknown + 1))
+                evidence+="- $account: UID(${uid:-없음}) 또는 홈 경로(${home:-없음}) 형식 확인 불가"$'\n'
                 continue
             fi
             if unix_path_blocked "$home"; then

@@ -66,10 +66,25 @@ function Get-CiipMssqlNames([string]$ItemId) {
         { $_ -in @('D-03','D-05','D-09') } { '해당 계정'; break }
         'D-08' { '위반 또는 확인 필요 계정'; break }
         'D-10' { '수신 주소'; break }
+        'D-23' { 'sysadmin 구성원'; break }
+        'D-26' { '로그인 감사 수준'; break }
         default { '부여된 권한' }
     }
     foreach ($row in @(Invoke-CiipMssqlSql $server $script:CiipMssqlDatabase $body.Groups[1].Value)) {
-        if ("$($row.Line)" -cmatch '(?s)\ACIIP:NAME:(.+):END\z') { "- ${label}: $($Matches[1] -replace '[\p{Cc}\p{Zl}\p{Zp}]', ' ')" }
+        if ("$($row.Line)" -cmatch '(?s)\ACIIP:NAME:(.+):END\z') {
+            $name = $Matches[1] -replace '[\p{Cc}\p{Zl}\p{Zp}]', ' '
+            if ($ItemId -eq 'D-26') {
+                $name = switch ($name) {
+                    '0' { '0 (없음)' }
+                    '1' { '1 (성공한 로그인만)' }
+                    '2' { '2 (실패한 로그인만)' }
+                    '3' { '3 (실패한 로그인과 성공한 로그인 모두)' }
+                    'NULL' { '값 없음' }
+                    default { $name }
+                }
+            }
+            "- ${label}: $name"
+        }
     }
 }
 
@@ -422,6 +437,18 @@ function Save-CiipMssqlResult {
         $ItemId -in @('D-03','D-05','D-08','D-09','D-10','D-11','D-17','D-18','D-21','D-24')) {
         try { $names = @(Get-CiipMssqlNames $ItemId) } catch { $names = @('- 상세 이름: 조회하지 못함') }
         if ($names.Count) { $PSBoundParameters['CommandResult'] += "`n" + ($names -join "`n") }
+    }
+    if ($ItemId -in @('D-23','D-26') -and $PSBoundParameters['FinalResult'] -ne 'GOOD' -and !$gap -and
+        ![string]::IsNullOrWhiteSpace($CommandResult)) {
+        # Neither value is part of the DBA rows, and neither changes the result.
+        $names = @()
+        if (!$script:CiipMssqlSubmitted) { try { $names = @(Get-CiipMssqlNames $ItemId) } catch { } }
+        if (!$names.Count) {
+            $missing = if ($ItemId -eq 'D-23') { 'sysadmin 구성원' } else { '로그인 감사 수준' }
+            $reason = if ($script:CiipMssqlSubmitted) { '제출 자료에 없음' } else { '조회하지 못함' }
+            $names = @("- ${missing}: $reason")
+        }
+        $PSBoundParameters['CommandResult'] += "`n" + ($names -join "`n")
     }
     if ($script:CiipMssqlSubmitted -and $ItemId -in @(
         'D-03','D-05','D-08','D-09','D-10','D-11','D-17','D-18','D-20','D-21','D-24'

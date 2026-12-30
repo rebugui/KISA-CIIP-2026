@@ -69,6 +69,7 @@ if scan="$(inspect_evidence "${CIIP_WEBTOB_APPROVED_ALIASES:-}" "$@" 2>/dev/null
     read -r result checked declared excess incomplete <<< "$scan"
     printf -v evidence -- '- 설정: %s개\n- 가상 디렉터리 선언: %s개\n- 미승인: %s개\n- 확인 필요: %s개' \
         "$checked" "$declared" "$excess" "$incomplete"
+    if (( ! $# )); then evidence="- 가상 디렉터리: 입력 없음, 확인 불가"; fi
     case "$result" in
         GOOD) status="양호"; summary="제공된 설정에 승인 범위를 벗어나는 가상 디렉터리가 없습니다." ;;
         VULNERABLE) status="취약"; summary="제공된 설정에 승인 목록에 없는 가상 디렉터리 선언이 있습니다." ;;

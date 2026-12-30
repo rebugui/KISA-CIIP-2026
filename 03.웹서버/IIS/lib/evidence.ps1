@@ -139,16 +139,30 @@ function Start-CiipWorkspace([string]$Root) {
             if ($sid) { $account = $sid.Value }
         } catch { $sid = $null }
     }
-    $base = [IO.Path]::Combine($results, 'tmp')
-    try {
-        New-CiipPrivateDirectory $base $sid
-        $work = [IO.Path]::Combine($base, [guid]::NewGuid().ToString('N'))
-        New-CiipPrivateDirectory $work $sid -Fresh
-    } catch [UnauthorizedAccessException] {
-        $base = [IO.Path]::Combine($results, "tmp-$account")
-        New-CiipPrivateDirectory $base $sid
-        $work = [IO.Path]::Combine($base, [guid]::NewGuid().ToString('N'))
-        New-CiipPrivateDirectory $work $sid -Fresh
+    # 같은 폴더의 다른 점검이 끝나면서 빈 tmp를 지울 수 있으므로 다시 시도한다.
+    for ($attempt = 1; ; $attempt++) {
+        try {
+            $base = [IO.Path]::Combine($results, 'tmp')
+            try {
+                New-CiipPrivateDirectory $base $sid
+                $work = [IO.Path]::Combine($base, [guid]::NewGuid().ToString('N'))
+                New-CiipPrivateDirectory $work $sid -Fresh
+            } catch [UnauthorizedAccessException] {
+                $base = [IO.Path]::Combine($results, "tmp-$account")
+                New-CiipPrivateDirectory $base $sid
+                $work = [IO.Path]::Combine($base, [guid]::NewGuid().ToString('N'))
+                New-CiipPrivateDirectory $work $sid -Fresh
+            }
+            break
+        } catch {
+            if ($attempt -ge 8) { throw }
+            Start-Sleep -Milliseconds 50
+        }
+    }
+    # 지워진 tmp는 하위 폴더를 만들 때 기본 권한으로 다시 생기므로 소유자 전용으로 되돌린다.
+    if ([Environment]::OSVersion.Platform -eq [PlatformID]::Unix -and
+        !([IO.File]::GetAttributes($base) -band [IO.FileAttributes]::ReparsePoint)) {
+        [IO.File]::SetUnixFileMode($base, [IO.UnixFileMode]'UserRead,UserWrite,UserExecute')
     }
     $script:CiipWorkspace = @{Path=$work; Base=$base; TMP=$env:TMP; TEMP=$env:TEMP; TMPDIR=$env:TMPDIR}
     if ($ciipBatchGuard) { $ciipBatchGuard.Workspace = $script:CiipWorkspace }

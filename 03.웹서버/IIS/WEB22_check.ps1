@@ -274,7 +274,12 @@ if ($observations -match '^VULNERABLE:') {
     $status = '수동진단'
     $summary = '오류 응답의 설정 또는 본문을 확인할 수 없는 범위가 있습니다. 유효 httpErrors 설정과 외부 클라이언트에 반환된 오류 응답 본문을 대조하십시오.'
 }
-$commandOutput = ($observations | ForEach-Object { "- 오류 응답: $_" }) -join "`n"
+$commandOutput = ($observations | ForEach-Object {
+    $text = $_ -replace '^(GOOD|MANUAL|VULNERABLE): ', ''
+    $text = $text -replace '\(errorMode=([^,]+), existingResponse=', '(오류 모드: $1, 기존 응답 처리: '
+    $text = $text -replace ' (\d{3})\.-1\]$', ' $1 하위 코드 전체]'
+    "- 오류 응답: $text"
+}) -join "`n"
 $commandOutput += "`n- 표시 범위: 민감정보 보호를 위해 오류 파일 본문과 절대 주소의 경로·사용자 정보·쿼리 값 생략"
 
 # 2. lib를 통한 결과 저장

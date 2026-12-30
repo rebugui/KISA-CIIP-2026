@@ -33,7 +33,7 @@ GUIDELINE_REMEDIATION="CGI 스크립트를 정해진 디렉터리 내에서만 �
 
 apache_collect cgi
 apache_judge \
-    "Apache 설정에 CGI를 실행하는 설정이 없습니다." \
+    "Apache에서 CGI를 실행하는 설정이 없거나 CGI 모듈이 없습니다." \
     "디렉터리를 제한하지 않고 웹 문서 루트 전체에서 CGI를 실행할 수 있습니다." \
     "표시된 CGI 실행 경로가 업무에 필요한 디렉터리로 제한되는지 확인하세요."
 apache_save

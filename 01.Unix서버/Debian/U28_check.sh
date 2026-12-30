@@ -89,6 +89,45 @@ diagnose() {
         command_result+="- nftables 실행 규칙: 확인 불가 (nft 명령 없음 또는 조회 실패)"
     fi
 
+    # iptables-legacy 규칙은 nft 결과에 나오지 않는다. 모듈을 새로 불러오지 않도록 이미 로드된 filter 테이블만 읽는다.
+    local family tables save version
+    for family in ip ip6; do
+        command_result+=$'\n'"- ${family}tables(legacy) 입력 규칙: "
+        tables="/proc/net/${family}_tables_names"
+        if [[ -d /proc/net && ! -e "$tables" ]]; then
+            command_result+="없음 (커널에 로드되지 않음)"
+            continue
+        elif ! tables="$(command_exec cat -- "$tables" 2>/dev/null)"; then
+            command_result+="확인 불가 (로드된 테이블 조회 실패)"
+            continue
+        elif [[ $'\n'"$tables"$'\n' != *$'\nfilter\n'* ]]; then
+            command_result+="없음 (로드된 filter 테이블 없음)"
+            continue
+        fi
+        save="${family}tables-legacy-save"
+        if ! type -P "$save" >/dev/null; then
+            save="${family}tables-save"
+            # nf_tables 방식의 명령은 legacy 규칙을 보여 주지 않는다.
+            version="$(command_exec "${family}tables" -V 2>/dev/null)" && [[ "$version" != *nf_tables* ]] || save=""
+        fi
+        if [[ -z "$save" ]] || ! rows="$(command_exec "$save" -t filter 2>/dev/null)"; then
+            command_result+="확인 불가 (filter 테이블이 있으나 legacy 명령이 없거나 조회 실패)"
+            continue
+        fi
+        rules=0; details=""
+        while IFS= read -r line; do
+            case "$line" in
+                ":INPUT "*) line="기본 정책 ${line#:INPUT }" ;;
+                "-A INPUT "*) rules=$((rules+1)) ;;
+                *) continue ;;
+            esac
+            ciip_display_name display "$line"
+            details+=$'\n'"  - $display"
+        done <<< "$rows"
+        command_result+="${rules}개$details"
+    done
+    command_result+=$'\n- 확인 범위: 입력 체인에 직접 있는 규칙. 하위 체인은 실행 명령 결과의 전체 규칙에서 확인. firewall-cmd --list-all과 ufw status numbered는 실행하지 않음'
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

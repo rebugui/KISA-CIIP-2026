@@ -20,6 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 command_log_start
 source "$SCRIPT_DIR/lib/apache.sh" || exit 1
+source "$SCRIPT_DIR/lib/account_sources.sh" || exit 1
 
 ITEM_ID="WEB-14"
 ITEM_NAME="웹 서비스 경로 내 파일의 접근 통제"
@@ -31,18 +32,38 @@ GUIDELINE_CRITERIA_GOOD="주요 설정 파일 및 디렉터리에 불필요한 �
 GUIDELINE_CRITERIA_BAD="주요 설정 파일 및 디렉터리에 불필요한 접근 권한이 부여된 경우"
 GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리에 불필요한 접근 권한 제거 설정"
 
+# Judge the original of a link that the check found. The link and the directories
+# above it can only add a manual review. Sets web_paths to the paths to inspect.
+collect_config_path() {
+    local path="$1"
+    web_paths=("$path")
+    [[ -L "${path%/}" ]] || return 0
+    if ! ciip_web_link_origin "${path%/}" "$approved_uid"; then return 0; fi
+    if [[ -d "$web_link_original" ]]; then web_paths=("${web_link_original%/}/")
+    else web_paths=("$web_link_original" "${web_link_original%/*}/"); fi
+    [[ $'\n'"$details"$'\n' != *$'\n'"- ${path%/}: 링크, 원본 "* ]] || return 0
+    details+=$'\n'"- ${path%/}: 링크, 원본 $web_link_original"
+    if [[ -n "$web_link_unsafe" && "$web_link_unsafe" != "$web_link_original" &&
+          "$web_link_unsafe" != "${web_link_original%/*}" ]]; then
+        details+=$'\n'"- $web_link_unsafe: 링크 경로의 소유자·쓰기 권한 확인 필요"
+        unresolved=$((unresolved+1))
+    fi
+}
+
 diagnose_web_config_permissions() {
     local approved_uid="$1" approved_gid="$2"
     shift 2
     local path state mode uid gid listing permissions ls_flags="-ld" mask supplied=$# seen=$'\n' index=0
-    local checked=0 exposed=0 unresolved=0 details="" result summary evidence
+    local checked=0 exposed=0 unresolved=0 details="" result summary evidence folders
     if [[ "$(command_exec uname -s)" == Darwin ]]; then ls_flags="-lde"; fi
 
     # The files Apache reads and their directories follow the supplied paths.
     apache_collect files
     if (( ! ap_complete )) && { (( ! supplied )) || apache_config_unknown; }; then unresolved=$((unresolved+1)); fi
     while IFS= read -r path; do
-        [[ -z "$path" ]] || set -- "$@" "$path" "${path%/*}/"
+        [[ -n "$path" ]] || continue
+        collect_config_path "$path"; set -- "$@" "${web_paths[@]}"
+        collect_config_path "${path%/*}/"; set -- "$@" "${web_paths[@]}"
     done <<< "$(apache_paths config)"
 
     for path in "$@"; do
@@ -80,6 +101,14 @@ diagnose_web_config_permissions() {
             fi
         fi
     done
+
+    if (( supplied )); then
+        folders="$(ciip_web_open_folders "$supplied" "$@")"
+        if [[ -n "$folders" ]]; then
+            unresolved=$((unresolved + 1))
+            details+=$'\n'"$folders"
+        fi
+    fi
 
     evidence="$ap_details$details
 - 점검 경로: ${checked}개

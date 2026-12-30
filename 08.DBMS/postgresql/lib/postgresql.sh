@@ -5,6 +5,11 @@ source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
 CIIP_PG_GIVEN_TARGET="${DB_HOST:-}${DB_PORT:-}${PGHOST:-}${PGPORT:-}"
 pg_missing_ready=""
 
+# D-04: the guide revokes these attributes as administrator rights, like SUPERUSER.
+pg_admin_role_filter="NOT r.rolsuper AND r.rolname !~ '^pg_' AND (r.rolcreaterole OR r.rolcreatedb OR r.rolreplication
+                    OR COALESCE((row_to_json(r)->>'rolbypassrls')::boolean, false) OR EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_roles s WHERE s.rolsuper AND pg_has_role(r.oid, s.oid, 'MEMBER')))"
+
 pg_scope_read() {
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
@@ -27,7 +32,7 @@ dbms_unchecked_targets() {
     # Without a live client the submitted rows are the only source.
     if pg_has_submission; then
         case "$1" in
-            D-04) printf 'DBA 제출 자료만으로는 CREATEROLE·BYPASSRLS 역할과 슈퍼유저 역할 구성원을 확인할 수 없습니다.' ;;
+            D-04) printf 'DBA 제출 자료만으로는 CREATEROLE·CREATEDB·REPLICATION·BYPASSRLS 역할과 슈퍼유저 역할 구성원을 확인할 수 없습니다.' ;;
             D-17|D-20) printf 'DBA 제출 자료만으로는 다른 데이터베이스를 확인할 수 없습니다.' ;;
         esac
         return 0
@@ -37,24 +42,25 @@ dbms_unchecked_targets() {
         D-17) [[ -n "${CIIP_POSTGRESQL_AUDIT_DB:-}" ]] || database=1 ;;
         D-20) [[ -n "${CIIP_POSTGRES_DATABASE:-}" ]] || database=1 ;;
         D-04)
-            rows=$(pg_scope_read "SELECT 'CIIP:ADMIN:' || r.rolname FROM pg_catalog.pg_roles r
-                WHERE NOT r.rolsuper AND r.rolname !~ '^pg_' AND (r.rolcreaterole
-                    OR COALESCE((row_to_json(r)->>'rolbypassrls')::boolean, false) OR EXISTS (
-                    SELECT 1 FROM pg_catalog.pg_roles s WHERE s.rolsuper AND pg_has_role(r.oid, s.oid, 'MEMBER')))
+            rows=$(pg_scope_read "SELECT CASE WHEN r.rolname ~ '[[:cntrl:]]' THEN 'CIIP:ADMIN_REVIEW:' ELSE 'CIIP:ADMIN:' END ||
+                    regexp_replace(r.rolname, '[[:cntrl:]]', '?', 'g') FROM pg_catalog.pg_roles r
+                WHERE $pg_admin_role_filter
                 UNION ALL SELECT 'CIIP:ADMIN_DONE';") || return 1
             [[ $'\n'"$rows"$'\n' == *$'\nCIIP:ADMIN_DONE\n'* ]] || return 1
             while IFS= read -r line; do
-                [[ "$line" == CIIP:ADMIN:* ]] || continue
-                LC_ALL=C awk -v name="${line#CIIP:ADMIN:}" 'NR == 1 { sub(/^\357\273\277/, "") }
-                    { sub(/\r$/, "") } $0 == name { found=1 } END { exit !found }' \
+                [[ "$line" == CIIP:ADMIN:* || "$line" == CIIP:ADMIN_REVIEW:* ]] || continue
+                # A name with control characters cannot be listed, so it is never compared.
+                # The prefix keeps names such as 007 and 7 from being compared as numbers.
+                [[ "$line" == CIIP:ADMIN:* ]] && PG_ROLE="${line#CIIP:ADMIN:}" LC_ALL=C awk 'NR == 1 { sub(/^\357\273\277/, "") }
+                    { sub(/\r$/, "") } ("x" $0) == ("x" ENVIRON["PG_ROLE"]) { found=1 } END { exit !found }' \
                     "${CIIP_POSTGRES_APPROVED_SUPERUSERS:-/dev/null}" 2>/dev/null || {
                     extra=$((extra + 1))
-                    ciip_display_name display "${line#CIIP:ADMIN:}"
+                    ciip_display_name display "${line#CIIP:ADMIN*:}"
                     extra_names+=$'\n'"- 추가 승인 확인 역할: $display"
                 }
             done <<< "$rows"
             if (( extra )); then
-                printf '승인 목록에 없는 CREATEROLE·BYPASSRLS 역할 또는 슈퍼유저 역할 구성원이 %s개 있습니다.' "$extra"
+                printf '승인 목록에 없는 CREATEROLE·CREATEDB·REPLICATION·BYPASSRLS 역할 또는 슈퍼유저 역할 구성원이 %s개 있습니다.' "$extra"
                 printf '%s' "$extra_names"
             fi ;;
     esac
@@ -228,9 +234,11 @@ pg_scan_read() {
     ciip_replay_output "PGPASSWORD=(비밀번호 생략) PGDATABASE=$quoted$label" "$buffer" "${status[0]}"
 }
 
+# Optional $4 is a printf format for each database's counts; $5 lists the names behind them.
+# The names are shown only and never change a result.
 scan_postgresql_catalogs() {
-    local query="$1" pattern="$2" zero="$3" databases database state
-    local details="" display
+    local query="$1" pattern="$2" zero="$3" format="${4:-}" names_query="${5:-}" databases database state
+    local details="" display names line
     local checked=0 findings=0 incomplete=0
     local -a connection=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
@@ -262,18 +270,33 @@ scan_postgresql_catalogs() {
                 continue
             fi
             database="${BASH_REMATCH[1]}"
-            if [[ "${4:-}" == details ]]; then ciip_display_name display "$database"; fi
+            if [[ -n "$format" ]]; then ciip_display_name display "$database"; fi
             # Treat catalog names as database names, never connection strings.
             if state="$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_scan_read "$database" "$buffer" "$label" \
                 "${args[@]}" </dev/null 2>/dev/null)" &&
                 [[ "$state" =~ $pattern ]]; then
                 checked=$((checked + 1))
-                if [[ "${4:-}" == details ]]; then
-                    details+=$'\n'"- DB $display: 직접 재부여 ${BASH_REMATCH[1]}건"
+                if [[ -n "$format" ]]; then
+                    printf -v line "$format" "${BASH_REMATCH[@]:1}"
+                    details+=$'\n'"- DB $display: $line"
                 fi
-                if [[ "$state" != "$zero" ]]; then findings=$((findings + 1)); fi
+                if [[ "$state" != "$zero" ]]; then
+                    findings=$((findings + 1))
+                    if [[ -z "$names_query" ]]; then :
+                    elif pg_has_submission; then details+=$'\n'"- DB $display: 대상 이름은 제출 자료에 없음"
+                    elif names="$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" \
+                        -XAt -w -v ON_ERROR_STOP=1 "${connection[@]}" -c "$names_query" </dev/null 2>/dev/null)" && [[ -n "$names" ]]; then
+                        while IFS= read -r line; do
+                            ciip_display_name line "$line"
+                            details+=$'\n'"- DB $display: $line"
+                        done <<< "$names"
+                    else details+=$'\n'"- DB $display: 대상 이름을 조회하지 못함"; fi
+                fi
+            elif [[ -n "$format" && "$state" == CIIP:D11:REVIEW_SUPERUSER_MEMBERS:END ]]; then
+                details+=$'\n'"- DB $display: 슈퍼유저 역할의 구성원 있음 (DBA 여부 확인 필요)"
+                incomplete=$((incomplete + 1))
             else
-                if [[ "${4:-}" == details ]]; then details+=$'\n'"- DB $display: 확인 불가 (조회 실패 또는 결과 형식 오류)"; fi
+                if [[ -n "$format" ]]; then details+=$'\n'"- DB $display: 확인 불가 (조회 실패 또는 결과 형식 오류)"; fi
                 incomplete=$((incomplete + 1))
             fi
         done <<< "$databases"
@@ -283,7 +306,7 @@ scan_postgresql_catalogs() {
         details=$'\n- DB 목록: 확인 불가 (목록 조회 실패)'
     fi
     printf '%s %s %s\n' "$checked" "$findings" "$incomplete"
-    if [[ "${4:-}" == details ]]; then printf '%s' "${details#$'\n'}"; fi
+    if [[ -n "$format" ]]; then printf '%s' "${details#$'\n'}"; fi
 }
 
 check_postgresql_service() {
@@ -468,6 +491,17 @@ diagnose_postgresql_role_policy() {
         ciip_display_name display "${role#1:}"
         command_result+=$'\n'"- $role_label: $display"
     done <<< "$role_rows"
+    if [[ "$ITEM_ID" == D-04 && -n "$role_rows" ]] && ! pg_has_submission; then
+        local evidence=""
+        pg_report_details "SUPERUSER가 아닌 관리 권한 역할" "SELECT regexp_replace(r.rolname, '[[:cntrl:]]', '?', 'g') || ' (' || concat_ws(', ',
+                CASE WHEN r.rolcreaterole THEN 'CREATEROLE' END, CASE WHEN r.rolcreatedb THEN 'CREATEDB' END,
+                CASE WHEN r.rolreplication THEN 'REPLICATION' END,
+                CASE WHEN COALESCE((row_to_json(r)->>'rolbypassrls')::boolean, false) THEN 'BYPASSRLS' END,
+                CASE WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles s WHERE s.rolsuper AND pg_has_role(r.oid, s.oid, 'MEMBER'))
+                     THEN 'MEMBER OF SUPERUSER' END) || ')'
+                FROM pg_catalog.pg_roles r WHERE $pg_admin_role_filter ORDER BY r.rolname;"
+        command_result+="$evidence"
+    fi
     if [[ "$ITEM_ID" == D-20 ]]; then
         ciip_display_name display "$database"
         command_result+=$'\n'"- 대상 DB: $display"

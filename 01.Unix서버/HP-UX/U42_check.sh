@@ -61,8 +61,12 @@ audit_unix_rpc_evidence() {
     if [[ -e "$inetd" || -L "$inetd" ]]; then
         if [[ -f "$inetd" ]] &&
            result=$(command_exec awk -v pattern="$service_pattern" '
+               # 끝의 역슬래시로 이어진 행을 합친다. 주석 행은 다음 행을 삼키지 않게 그대로 둔다.
+               { row=NR; while ($0 ~ /^[^#]*[\\]$/ && (getline more) > 0) { sub(/[\\]$/, " "); $0=$0 more } }
                { name=$1; sub(/\/.*/, "", name) }
-               name ~ pattern { count++; list=list "\n- inetd.conf:" NR " " name }
+               # HP-UX는 첫 필드가 rpc이고 여섯째 필드가 서버 프로그램이다.
+               $1 == "rpc" { name=$6; sub(/^.*\//, "", name) }
+               name ~ pattern { count++; list=list "\n- inetd.conf:" row " " name }
                $1 !~ /^#/ && tolower($3) ~ /(^|\/)rpc(\/|$)/ { rpc++ }
                END { printf "%d:%d%s", count, rpc, list }
            ' "$inetd" 2>/dev/null); then

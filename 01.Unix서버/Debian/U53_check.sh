@@ -75,28 +75,30 @@ diagnose() {
             command_result+="- ${file}: 확인 불가 (조회 실패)"$'\n'
         fi
     done
-    if [[ -f /etc/proftpd/proftpd.conf ]] &&
-       counts="$(command_exec awk '
-           tolower($1) == "serverident" {
-               rows=rows "\n" NR ":" $0
-               mode=tolower($2)
-               if (mode == "off") disabled++
-               else if (mode == "on" && ($3 == "" || $3 ~ /^#/)) standard++
-               else if (mode == "on") custom++
-               else unknown++
-           }
-           END { printf "%d:%d:%d:%d%s", standard, disabled, custom, unknown, rows }
-       ' /etc/proftpd/proftpd.conf 2>/dev/null)" &&
-       [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-        command_result+="- ProFTPD ServerIdent: 기본 문구 On ${BASH_REMATCH[1]}건, Off ${BASH_REMATCH[2]}건, 사용자 지정 On ${BASH_REMATCH[3]}건, 추가 확인 필요 ${BASH_REMATCH[4]}건"$'\n'
-        while IFS= read -r line; do
-            [[ "$line" =~ ^[0-9]+:[[:space:]]*[Ss] ]] || continue
-            ciip_display_name display "$line"
-            command_result+="  - /etc/proftpd/proftpd.conf:$display"$'\n'
-        done <<< "$counts"
-    elif [[ -f /etc/proftpd/proftpd.conf ]]; then
-        command_result+="- ProFTPD ServerIdent: 확인 불가 (조회 실패)"$'\n'
-    fi
+    for file in /etc/proftpd.conf /etc/proftpd/proftpd.conf; do
+        if [[ -f "$file" ]] &&
+           counts="$(command_exec awk '
+               tolower($1) == "serverident" {
+                   rows=rows "\n" NR ":" $0
+                   mode=tolower($2)
+                   if (mode == "off") disabled++
+                   else if (mode == "on" && ($3 == "" || $3 ~ /^#/)) standard++
+                   else if (mode == "on") custom++
+                   else unknown++
+               }
+               END { printf "%d:%d:%d:%d%s", standard, disabled, custom, unknown, rows }
+           ' "$file" 2>/dev/null)" &&
+           [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+            command_result+="- ProFTPD ServerIdent ($file): 기본 문구 On ${BASH_REMATCH[1]}건, Off ${BASH_REMATCH[2]}건, 사용자 지정 On ${BASH_REMATCH[3]}건, 추가 확인 필요 ${BASH_REMATCH[4]}건"$'\n'
+            while IFS= read -r line; do
+                [[ "$line" =~ ^[0-9]+:[[:space:]]*[Ss] ]] || continue
+                ciip_display_name display "$line"
+                command_result+="  - $file:$display"$'\n'
+            done <<< "$counts"
+        elif [[ -f "$file" ]]; then
+            command_result+="- ProFTPD ServerIdent ($file): 확인 불가 (조회 실패)"$'\n'
+        fi
+    done
     command_result="${command_result%$'\n'}"
     command_result="${command_result:-- FTP 배너 설정: 기본 경로에서 찾지 못함}"
 

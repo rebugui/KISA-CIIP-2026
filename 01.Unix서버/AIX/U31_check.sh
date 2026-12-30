@@ -22,10 +22,19 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
+# 판정을 확정하지 못한 홈의 계정, 경로와 이유를 남긴다. 호출부의 unknown과 pending을 바꾼다.
+record_home_review() {
+    local name path
+    ciip_display_name name "$1"
+    ciip_display_name path "$2"
+    unknown=$((unknown + 1))
+    pending+=$'\n'"- 추가 확인: $name (${path:-경로 미지정}), $3"
+}
+
 audit_unix_home_permissions() {
     local passwd_file="$1" uid_min="$2" platform="${3:-}"
     local user uid home shell listing permissions owner checked=0 violations=0 unknown=0
-    local details="" name path prior
+    local details="" pending="" reason name path prior
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="누락된 홈, 그룹 쓰기 권한 또는 확장 ACL의 실제 접근 권한을 확인해야 합니다."
@@ -36,39 +45,49 @@ audit_unix_home_permissions() {
             case "$user" in ''|\#*|+*|-*) continue ;; esac
             case "${shell##*/}" in false|nologin|null) continue ;; esac
             if [[ ! "$uid" =~ ^[0-9]{1,10}$ ]]; then
-                unknown=$((unknown + 1))
+                record_home_review "$user" "$home" "UID ${uid:-없음} 형식 확인 불가"
                 continue
             fi
             case "$platform:$user:$((10#$uid))" in
                 Solaris:nobody:60001|Solaris:noaccess:60002|Solaris:nobody4:65534) continue ;;
             esac
-            if [[ "$home" != /* || ! -d "$home" ]] ||
-               ! listing=$(command_exec LC_ALL=C ls -eldnL "$home" 2>/dev/null); then
-                unknown=$((unknown + 1))
+            if [[ "$home" != /* || ! -d "$home" ]]; then
+                record_home_review "$user" "$home" "홈 디렉터리가 없거나 접근할 수 없음"
+                continue
+            fi
+            if ! listing=$(command_exec LC_ALL=C ls -eldnL "$home" 2>/dev/null); then
+                record_home_review "$user" "$home" "소유자·권한 조회 실패"
                 continue
             fi
             read -r permissions _ owner _ <<< "$listing"
             if [[ ! "$permissions" =~ ^d[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-][+@.-]?$ ||
                   ! "$owner" =~ ^[0-9]{1,10}$ ]]; then
-                unknown=$((unknown + 1))
+                record_home_review "$user" "$home" "소유자·권한 해석 불가"
                 continue
             fi
             checked=$((checked + 1))
             prior=$violations
+            reason=""
+            if (( 10#$owner != 10#$uid )); then reason+=", 소유자 불일치"; fi
+            if [[ "${permissions:5:1}" == w ]]; then reason+=", 그룹 쓰기 허용"; fi
+            if [[ "${permissions:8:1}" == w ]]; then reason+=", 기타 사용자 쓰기 허용"; fi
+            if [[ "$permissions" == *+ ]]; then reason+=", 확장 ACL 있음"; fi
+            reason="기대 UID $uid, 소유자 UID $owner, 권한 $permissions (${reason#, })"
             # 하한 미만(시스템) 계정은 기타 쓰기만 위반으로 확정하고 소유자 불일치 등은 확인 대상으로 둔다.
-            if (( 10#$uid != 0 && 10#$uid < uid_min )); then
+            # AIX의 nobody(4294967294)처럼 예약된 큰 UID도 시스템 계정이다.
+            if (( (10#$uid != 0 && 10#$uid < uid_min) || 10#$uid >= 4294967294 )); then
                 if [[ "${permissions:8:1}" == w && "${permissions:9:1}" != [tT] ]]; then
                     violations=$((violations + 1))
                 elif (( 10#$owner == 0 )) && [[ "$home" =~ ^/(etc|bin|sbin|usr|usr/bin|usr/sbin|var|var/adm)?$ &&
                         "${permissions:5:1}" != w && "$permissions" != *+ ]]; then
                     :  # root 소유 시스템 디렉터리를 홈으로 쓰는 시스템 계정(그룹·기타 쓰기 없음)
                 elif (( 10#$owner != 10#$uid )) || [[ "${permissions:5:1}" == w || "${permissions:8:1}" == w || "$permissions" == *+ ]]; then
-                    unknown=$((unknown + 1))
+                    record_home_review "$user" "$home" "$reason"
                 fi
             elif (( 10#$owner != 10#$uid )) || [[ "${permissions:8:1}" == w ]]; then
                 violations=$((violations + 1))
             elif [[ "${permissions:5:1}" == w || "$permissions" == *+ ]]; then
-                unknown=$((unknown + 1))
+                record_home_review "$user" "$home" "$reason"
             fi
             if (( violations > prior )); then
                 ciip_display_name name "$user"
@@ -81,7 +100,7 @@ audit_unix_home_permissions() {
     fi
 
     printf -v command_result -- '- 확인한 로그인 계정 홈: %s건\n- 기준 미충족: %s건\n- 추가 확인 필요: %s건' "$checked" "$violations" "$unknown"
-    command_result+="$details"
+    command_result+="$details$pending"
     if (( violations > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

@@ -61,7 +61,10 @@ rpc_runtime_absent() {
             'rpc*' 'portmap*' 'nfs-server*' 'nfs-kernel-server*' 'nfs-mountd*' 'rstat*' 'rusers*' 'rquota*' 'rwall*' 'spray*' 'rexd*' 'cmsd*' 'ttdbserver*' 2>/dev/null) || return 1
         while read -r unit load state rest; do
             [[ -n "$unit" ]] || continue
-            [[ "$state" == inactive || "$state" == failed ]] || return 1
+            if [[ "$state" != inactive && "$state" != failed ]]; then
+                command_result+=$'\n'"- RPC 유닛·소켓: $unit ($state)"
+                return 1
+            fi
         done <<< "$units"
         command_result+=$'\n- 활성 RPC 유닛·소켓: 없음'
     else
@@ -103,11 +106,56 @@ diagnose() {
         fi
     fi
 
-    for file in /etc/xinetd.d/*; do
+    local xinetd=0 off=" "
+    command_processes
+    for file in /proc/[0-9]*/comm; do
+        if { read -r value <"$file"; } 2>/dev/null && [[ "$value" == xinetd ]]; then xinetd=1; fi
+    done
+    if (( xinetd )) && [[ -f /etc/xinetd.conf ]]; then
+        off=" $(command_exec awk '
+            { sub(/#.*/, ""); gsub(/[+]?=/, " ") }
+            $1 == "defaults" { defaults=1 }
+            defaults && $1 == "disabled" { for (i=2; i<=NF; i++) printf "%s ", $i }
+            /}/ { defaults=0 }
+        ' /etc/xinetd.conf 2>/dev/null)" || off=" "
+        # 아래에서 읽지 않는 포함 파일은 확인이 필요하다.
+        if ! command_exec awk -v folder=/etc/xinetd.d '
+            $1 == "include" || ($1 == "includedir" && $2 != folder && $2 != folder "/") { other=1 }
+            END { exit other }
+        ' /etc/xinetd.conf 2>/dev/null; then
+            unknown=$((unknown + 1))
+            pending+=$'\n  - /etc/xinetd.conf (다른 설정 파일을 포함하거나 조회 실패)'
+        fi
+    fi
+    for file in /etc/xinetd.d/* /etc/xinetd.conf; do
         [[ -f "$file" ]] || continue
         case "${file##*/}" in
             rex|rexd|rstatd|rusersd|sprayd|rwalld|rquotad|rpc.cmsd|rpc.ttdbserverd) ;;
-            *) continue ;;
+            *)
+                # 실행 중인 xinetd의 서비스는 파일 이름이 아니라 service 행의 이름으로 찾는다.
+                (( xinetd )) && [[ "$file" == /etc/xinetd.conf || "${file##*/}" != *.* && "$file" != *~ ]] || continue
+                if ! value="$(command_exec awk -v off="$off" '
+                    { sub(/#.*/, ""); gsub(/=/, " = ") }
+                    $1 == "service" { name=$2; sub(/[{].*$/, "", name); row=NR; server=""; disabled=0; block=1 }
+                    block && $1 == "server" { server=$NF; sub(/^.*\//, "", server) }
+                    block && $1 == "disable" { disabled=(tolower($NF) == "yes") }
+                    block && /}/ {
+                        pattern="^((rpc[.-])?(cmsd|ttdbserverd?|rexd?|rstatd?|rusersd?|sprayd?|r?walld?|rquotad?|statd|nisd|pcnfsd|ypupdated)|sadmind|kcms_server|cachefsd)$"
+                        if (!disabled && !index(off, " " name " ") && (name ~ pattern || server ~ pattern)) print row, name
+                        block=0
+                    }
+                ' "$file" 2>/dev/null)"; then
+                    unknown=$((unknown + 1))
+                    pending+=$'\n'"  - $file"
+                    continue
+                fi
+                while IFS= read -r entry; do
+                    [[ -n "$entry" ]] || continue
+                    legacy=$((legacy + 1))
+                    ciip_display_name display "$file:$entry"
+                    activated+=$'\n'"  - $display"
+                done <<< "$value"
+                continue ;;
         esac
         if value="$(command_exec awk -F= '{ sub(/#.*/, "") } tolower($1) ~ /^[[:space:]]*disable[[:space:]]*$/ { gsub(/[[:space:]]/, "", $2); print tolower($2) }' "$file" 2>/dev/null)"; then
             case "$value" in

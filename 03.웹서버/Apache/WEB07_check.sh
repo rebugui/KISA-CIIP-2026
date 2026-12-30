@@ -50,7 +50,17 @@ index_text() {
 
 apache_collect roots
 result=MANUAL evidence="$ap_details"
-checked=0 default_pages=0 found=0 failed=0
+checked=0 default_pages=0 found=0 failed=0 manuals=$'\n'
+aliases=$'\n'"$(apache_paths alias)"$'\n'
+manual_urls=$'\n'"$(apache_paths manual)"$'\n'
+
+add_manual() {
+    [[ "$manuals" != *$'\n'"$1"$'\n'* ]] || return 0
+    manuals+="$1"$'\n'
+    found=$((found+1))
+    evidence+=$'\n'"- 매뉴얼 디렉터리: $1${2:-}"
+}
+
 while IFS= read -r root; do
     [[ -n "$root" ]] || continue
     if [[ "$root" != /* || "$root" == / || ! -d "$root" || ! -r "$root" || ! -x "$root" ]]; then
@@ -63,10 +73,9 @@ while IFS= read -r root; do
         default_pages=$((default_pages+1))
         evidence+=$'\n'"- 기본 시작 페이지: $root/index.html"
     fi
-    if [[ -d "$root/manual" ]]; then
-        found=$((found+1))
-        evidence+=$'\n'"- 매뉴얼 디렉터리: $root/manual"
-    fi
+    if [[ -d "$root/manual" ]]; then add_manual "$root/manual"; fi
+    if [[ "${root##*/}" == manual && "$aliases" == *$'\n'"$root"$'\n'* ]]; then add_manual "$root"
+    elif [[ "$manual_urls" == *$'\n'"$root"$'\n'* ]]; then add_manual "$root" " (별칭 주소 manual)"; fi
     if ! candidates="$(command_exec find -H "$root" \( -type l -o \( -type f \( \
         -name '*.bak' -o -name '*.backup' -o -name '*.old' -o -name '*.orig' -o \
         -name '*.save' -o -name '*~' -o -name '*.swp' -o -name '*.tmp' -o \
@@ -82,6 +91,15 @@ while IFS= read -r root; do
         evidence+=$'\n'"- 확인할 파일: $candidate"
     done <<< "$candidates"
 done <<< "$(apache_paths root; apache_paths alias)"
+# The guide also removes the manual of the installation, which no URL may show.
+while IFS= read -r root; do
+    [[ "$root" == /* && "$root" != / ]] || continue
+    if [[ -d "$root/manual" ]]; then add_manual "$root/manual" " (설치 폴더)"
+    elif [[ -d "$root" && ! -x "$root" ]]; then
+        failed=$((failed+1))
+        evidence+=$'\n'"- 조회하지 못한 경로: $root/manual"
+    fi
+done <<< "${ap_root:-}"$'\n'"$(apache_paths install)"
 evidence+="
 - 조회한 경로: ${checked}개
 - 기본 시작 페이지: ${default_pages}개

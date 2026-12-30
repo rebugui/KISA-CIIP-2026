@@ -20,6 +20,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 ITEM_ID="U-13"
 ITEM_NAME="안전한 비밀번호 암호화 알고리즘 사용"
@@ -35,6 +36,56 @@ GUIDELINE_REMEDIATION="SHA-2 이상의 안전한 비밀번호 암호화 알고�
 # ============================================================================
 # 진단 함수
 # ============================================================================
+
+# Trusted Mode는 해시를 /tcb/files/auth/<첫 글자>/<계정>의 u_pwd에 저장한다.
+# 해시가 보고서에 남지 않도록 종류만 꺼낸다. 호출부의 weak_names와 trusted_unknown을 바꾼다.
+audit_trusted_hashes() {
+    local base="$1" accounts login name file kind display
+    if [[ ! -d "$base" || ! -r "$base" || ! -x "$base" ]]; then
+        trusted_unknown+=$'\n'"  - $base: 접근 불가"
+        return 0
+    fi
+    if ! accounts=$(command_exec awk -F: '
+        $1 !~ /^[[:space:]]*([#+-]|$)/ { print ($7 ~ /\/(false|nologin|null)$/ ? "0:" : "1:") $1 }
+    ' /etc/passwd 2>/dev/null) || [[ -z "$accounts" ]]; then
+        trusted_unknown+=$'\n  - 로컬 계정 목록: 조회 불가'
+        return 0
+    fi
+    while IFS=: read -r login name; do
+        file="$base/${name:0:1}/$name"
+        # 로그인 차단 셸을 쓰는 계정은 저장 파일이 없어도 확인 대상으로 남기지 않는다.
+        if [[ "$login" == 0 && ! -e "$file" ]] && ! unix_path_blocked "$file"; then continue; fi
+        kind=unread
+        if [[ "$name" != */* && -f "$file" ]]; then
+            kind=$(command_exec LC_ALL=C awk -F: '
+                { for (i=1; i<=NF; i++) if ($i ~ /^[ \t]*u_pwd=/) { hash=$i; sub(/^[ \t]*u_pwd=/, "", hash); found=1 } }
+                END {
+                    if (!found) print "missing"
+                    else {
+                        plain=hash
+                        sub(/,.*/, "", plain)
+                        weak=(hash ~ /^[$](1|md5|2[aby]?)[$,]/ || (length(plain) == 13 && plain ~ /^[.\/0-9A-Za-z]+$/))
+                        # 잠금 표시 뒤에 남은 해시는 잠금을 풀면 다시 쓰인다.
+                        sub(/^[*]LK[*]/, "", plain)
+                        sub(/^[*!]+/, "", plain)
+                        if (hash == "" || (hash ~ /^[*!]/ && plain ~ /^(x|NP[*]?)?$/)) print "none"
+                        else if (weak) print "weak"
+                        else if (plain ~ /^[$][56][$]/) print "strong"
+                        else print "unknown"
+                    }
+                }
+            ' "$file" 2>/dev/null) || kind=unread
+        fi
+        ciip_display_name display "$name ($file)"
+        case "$kind" in
+            weak) weak_names+="$name " ;;
+            none|strong) ;;
+            missing) trusted_unknown+=$'\n'"  - $display: u_pwd 값 없음" ;;
+            unknown) trusted_unknown+=$'\n'"  - $display: 해시 형식 확인 필요" ;;
+            *) trusted_unknown+=$'\n'"  - $display: 조회 불가" ;;
+        esac
+    done <<< "$accounts"
+}
 
 # 진단 수행
 diagnose() {
@@ -170,7 +221,7 @@ diagnose() {
     # Run-all 모드 확인
     # 정책을 바꿔도 재설정하지 않은 계정의 해시는 남으므로 저장 값을 확인한다.
     if [[ "$diagnosis_result" == GOOD ]]; then
-        local hash_file hash_result="" weak_names="" hash_unknown=""
+        local hash_file hash_result="" weak_names="" odd_names="" hash_unknown="" trusted_unknown=""
         for hash_file in /etc/shadow /etc/passwd; do
             if [[ ! -e "$hash_file" ]]; then
                 [[ "$hash_file" == /etc/passwd ]] && hash_unknown="$hash_file"
@@ -178,23 +229,46 @@ diagnose() {
             fi
             if [[ ! -r "$hash_file" ]] || ! hash_result=$(command_exec awk -F: '
                 /^[#+-]/ { next }
-                $2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length($2) == 13 && $2 ~ /^[.\/0-9A-Za-z]+$/) { printf "%s ", $1 }
+                # 13자 crypt 뒤에는 쉼표와 비밀번호 사용 기간 값이 붙을 수 있다.
+                { plain=$2; sub(/,.*/, "", plain) }
+                $2 ~ /^[$](1|md5|2[aby]?)[$,]/ || (length(plain) == 13 && plain ~ /^[.\/0-9A-Za-z]+$/) { weak=weak $1 " "; next }
+                # 잠금 표시 뒤에 남은 해시는 잠금을 풀면 다시 쓰인다.
+                { sub(/^[*]LK[*]/, "", plain); sub(/^[*!]+/, "", plain) }
+                plain ~ /^(x|NP[*]?)?$/ || plain ~ /^[$][56][$]/ { next }
+                { odd=odd $1 ($2 ~ /^[*!]/ ? "(잠김) " : " ") }
+                END { print weak "|" odd }
             ' "$hash_file" 2>/dev/null); then
                 hash_unknown="$hash_file"
                 continue
             fi
-            weak_names+="$hash_result"
+            weak_names+="${hash_result%%|*}"
+            odd_names+="${hash_result#*|}"
         done
+        if [[ -d /tcb/files/auth ]] || unix_path_blocked /tcb/files/auth; then
+            audit_trusted_hashes /tcb/files/auth
+        fi
         if [[ -n "$weak_names" ]]; then
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="취약한 알고리즘(MD5·crypt 등)으로 저장된 계정: ${weak_names% }"
             command_result+="${newline}- 취약한 알고리즘 사용 계정: ${weak_names% }"
+            [[ -z "$trusted_unknown" ]] || command_result+="${newline}- 확인하지 못한 저장 해시:$trusted_unknown"
         elif [[ -n "$hash_unknown" ]]; then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="${hash_unknown}의 저장 해시를 확인하지 못함"
             command_result+="${newline}- 저장 해시: 확인 불가 ($hash_unknown 조회 실패)"
+        elif [[ -n "$odd_names" ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="저장된 비밀번호 해시의 알고리즘을 구분할 수 없는 계정: ${odd_names% }"
+            command_result+="${newline}- 해시 형식 확인이 필요한 계정: ${odd_names% }"
+            [[ -z "$trusted_unknown" ]] || command_result+="${newline}- 확인하지 못한 저장 해시:$trusted_unknown"
+        elif [[ -n "$trusted_unknown" ]]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="Trusted Mode 계정의 저장 해시를 모두 확인하지 못함"
+            command_result+="${newline}- 확인하지 못한 저장 해시:$trusted_unknown"
         else
             command_result+="${newline}- 취약한 알고리즘 사용 계정: 발견되지 않음"
         fi

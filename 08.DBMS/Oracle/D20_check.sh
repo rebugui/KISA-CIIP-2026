@@ -71,7 +71,7 @@ GUIDELINE_REMEDIATION="Object Owner를 SYS, SYSTEM, 관리자 계정으로 제�
 
 # Oracle 연결 정보 초기화 (fallback if library not loaded)
 ORACLE_USER="${ORACLE_USER:-system}"
-ORACLE_PASSWORD="${ORACLE_PASSWORD:-manager}"
+ORACLE_PASSWORD="${ORACLE_PASSWORD:-}"
 ORACLE_HOST="${ORACLE_HOST:-localhost}"
 ORACLE_PORT="${ORACLE_PORT:-1521}"
 ORACLE_SID="${ORACLE_SID:-ORCL}"

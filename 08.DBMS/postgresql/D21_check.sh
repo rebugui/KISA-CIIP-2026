@@ -64,6 +64,46 @@ pg_item_query() {
     WHERE a.is_grantable AND a.grantee <> x.owner AND r.rolcanlogin AND NOT r.rolsuper;"
 }
 
+# 판정용 건수와 같은 조건으로 권한을 받은 역할과 객체 이름을 조회한다.
+pg_item_names_query() {
+    printf '%s\n' "WITH items AS (
+        SELECT CASE c.relkind WHEN 'S' THEN 'SEQUENCE ' WHEN 'v' THEN 'VIEW ' WHEN 'm' THEN 'VIEW ' ELSE 'TABLE ' END
+            || n.nspname || '.' || c.relname AS name, c.relowner AS owner, c.relacl AS acl
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp_)'
+        UNION ALL
+        SELECT 'COLUMN ' || n.nspname || '.' || c.relname || '.' || a.attname, c.relowner, a.attacl
+        FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+        JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
+        WHERE a.attnum > 0 AND NOT a.attisdropped
+          AND n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp_)'
+        UNION ALL
+        SELECT 'ROUTINE ' || n.nspname || '.' || p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')',
+            p.proowner, p.proacl
+        FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp_)'
+        UNION ALL
+        SELECT 'SCHEMA ' || n.nspname,
+            CASE WHEN n.nspowner=(SELECT oid FROM pg_catalog.pg_roles WHERE rolname='pg_database_owner')
+                 THEN d.datdba ELSE n.nspowner END, n.nspacl
+        FROM pg_catalog.pg_namespace n JOIN pg_catalog.pg_database d ON d.datname=current_database()
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp_)'
+        UNION ALL
+        SELECT 'TYPE ' || n.nspname || '.' || ty.typname, ty.typowner, ty.typacl
+        FROM pg_catalog.pg_type ty JOIN pg_catalog.pg_namespace n ON n.oid=ty.typnamespace
+        WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_(toast|temp_)'
+        UNION ALL
+        SELECT 'DATABASE ' || d.datname, d.datdba, d.datacl
+        FROM pg_catalog.pg_database d WHERE d.datname=current_database()
+    )
+    SELECT regexp_replace(r.rolname || ': ' || x.name, '[[:cntrl:]]', '?', 'g')
+        || ' (' || string_agg(DISTINCT a.privilege_type, ', ') || ')'
+    FROM items x CROSS JOIN LATERAL pg_catalog.aclexplode(x.acl) a
+    JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
+    WHERE a.is_grantable AND a.grantee <> x.owner AND r.rolcanlogin AND NOT r.rolsuper
+    GROUP BY r.rolname, x.name ORDER BY r.rolname, x.name;"
+}
+
 if [[ "${1:-}" == --print-evidence-sql ]]; then
     shift
     pg_export_item "$@"
@@ -77,7 +117,7 @@ diagnose() {
     local query="$(pg_item_query)"
 
     scan=$(scan_postgresql_catalogs "$query" \
-        '^CIIP:D21:(0|[1-9][0-9]{0,9}):END$' 'CIIP:D21:0:END' details)
+        '^CIIP:D21:(0|[1-9][0-9]{0,9}):END$' 'CIIP:D21:0:END' '직접 재부여 %s건' "$(pg_item_names_query)")
     read -r checked findings incomplete <<< "$scan"
     if (( findings )); then
         result="VULNERABLE" status="취약"

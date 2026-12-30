@@ -44,6 +44,7 @@ diagnose() {
     local inspection_summary="실행 중인 DNS 서버의 BIND 설정 경로를 확인하세요."
     local command_result=""
     local file counts broad blocked review
+    local named_config="" named_transfer_default="" named_version=""
     local -a candidates=()
     local named_state="" proc_file proc_name argument previous named_path other_dns=""
     local named_observed=0 proc_scope_available=false
@@ -103,8 +104,11 @@ diagnose() {
     if [[ "$proc_scope_available" == true ]] &&
         { [[ -z "$other_dns" ]] || (( named_observed > 0 )); } &&
         (( ${#candidates[@]} == 1 )) &&
+        # 실행 중인 named의 설정일 때만 그 버전의 기본값을 적용한다.
+        { linux_named_config /etc/named.conf
+          [[ -n "$other_dns" || -z "$named_config" || ! "$named_config" -ef "${candidates[0]}" ]] || linux_named_transfer_default; } &&
         counts="$(command_exec named-checkconf -p -x "${candidates[0]}" 2>/dev/null |
-            awk '# Read canonical named-checkconf output. Treat complex ACLs as needing review.
+            awk -v fallback="$named_transfer_default" -v version="$named_version" '# Read canonical named-checkconf output. Treat complex ACLs as needing review.
 function effective_policy(zone, policy_name,    result) {
     result = policy["zone:" zone, policy_name]
     if (!result && inherited[zone]) result = policy[inherited[zone], policy_name]
@@ -135,14 +139,16 @@ acl_depth > 0 {
 }
 # "} keys {" 같은 행은 닫고 다시 열어 깊이가 같다.
 /^[[:space:]]*}.*[{][[:space:]]*$/ { next }
-$1 == "plugin" { review++ }
+$1 == "plugin" { review++; special=1 }
+# rndc addzone으로 더한 영역은 이 출력에 나오지 않으므로 전면 차단이라고 볼 수 없다.
+$1 == "allow-new-zones" && $2 == "yes;" { review++; rows = rows "\nallow-new-zones yes: 실행 중 추가한 영역은 rndc로 확인 필요" }
 scope[depth] == "view" && ($1 ~ /^(match-clients|match-destinations)$/ ||
     ($1 == "match-recursive-only" && $2 == "yes;")) { restricted_view[block[depth]] = 1 }
 /[{][[:space:]]*$/ {
     parent = block[depth]
     kind = scope[depth]
     depth++
-    if ($1 == "catalog-zones" || $1 == "dlz" || $1 == "dyndb") review++
+    if ($1 == "catalog-zones" || $1 == "dlz" || $1 == "dyndb") { review++; special=1 }
     if (depth == 1 && $1 == "options") {
         scope[depth] = "options"
         block[depth] = "global"
@@ -172,6 +178,8 @@ scope[depth] == "view" && ($1 ~ /^(match-clients|match-destinations)$/ ||
     next
 }
 scope[depth] == "zone" && mode == "update" && $1 == "update-policy" { key_policy[block[depth]] = 1 }
+# 배포판이 넣는 루프백·빈 영역은 기본값만으로 취약으로 보지 않는다.
+scope[depth] == "zone" && $1 == "file" && $2 ~ /\/?(db|named)[.]empty";$/ { packaged[block[depth]] = 1 }
 scope[depth] == "zone" && $1 == "type" {
     zone_type[block[depth]] = $2
 }
@@ -185,6 +193,11 @@ END {
         if (!(owner in transfer)) owner = inherited[i]
         if (!(owner in transfer)) owner = "global"
         value = (owner in transfer) ? transfer[owner] : "allow-transfer 명시 없음"
+        implied = ""
+        if (!(owner in transfer) && fallback != "" && !special && inherited[i] == "") {
+            value = value " (BIND " version " 기본값 " fallback ")"
+            if (fallback == "none" || !((id in packaged) || tolower(zone_name[i]) ~ /^"([.]|localhost|localhost[.]localdomain|(0|127|255|1[.]0[.]0[.]127)[.]in-addr[.]arpa|(1|0)([.]0)+[.]ip6[.]arpa)[.]?"$/)) implied = fallback
+        }
         prefix = view_name[inherited[i]] == "" ? "" : "view " view_name[inherited[i]] " "
         rows = rows "\n" prefix "zone " zone_name[i] " " value
         if (type !~ /^(primary|master|secondary|slave);$/) {
@@ -207,6 +220,7 @@ END {
             continue
         }
         effective = effective_policy(i, "allow-transfer")
+        if (!effective) effective = implied
         if (effective == "any" && !restricted_view[inherited[i]]) broad++
         else if (effective == "none") blocked++
         else review++
@@ -217,6 +231,7 @@ END {
 }' 2>/dev/null)"; then
         read -r broad blocked review <<< "$counts"
         command_result="- 전송을 모두 허용하는 영역: ${broad}개"$'\n'"- 전송을 전면 차단한 영역: ${blocked}개"$'\n'"- 추가 확인이 필요한 영역: ${review}개"
+        [[ -z "$named_transfer_default" ]] || command_result+=$'\n'"- allow-transfer를 적지 않은 영역의 기본값: ${named_transfer_default} (실행 중인 BIND ${named_version})"
         if (( broad )); then
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -270,7 +285,7 @@ END {
         fi
     fi
 
-    if [[ "$diagnosis_result" == MANUAL && "${counts:-}" == *$'\n'* ]]; then
+    if [[ ( "$diagnosis_result" == MANUAL || ( "$diagnosis_result" == VULNERABLE && -n "$named_transfer_default" ) ) && "${counts:-}" == *$'\n'* ]]; then
         local row display
         command_result+=$'\n- 영역별 전송 설정'
         while IFS= read -r row; do

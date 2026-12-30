@@ -44,6 +44,8 @@ diagnose() {
     local command_result="- UID 0 계정: 확인 불가 (/etc/passwd 조회 또는 분류 실패)" counts
 
     if counts="$(command_value awk -F: '
+        # NIS 계정을 끌어오는 + - 행은 로컬 계정이 아니다. 외부 계정은 ciip_account_gate가 다룬다.
+        $1 ~ /^[+-]/ { next }
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { malformed++; next }
         $3 ~ /^0+$/ && $1 == "root" { root++; next }
         $3 ~ /^0+$/ { names[++other]=$1 }

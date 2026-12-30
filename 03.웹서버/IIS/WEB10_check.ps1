@@ -8,7 +8,7 @@
 # @Category    : Web Server
 # @Platform    : IIS (Windows Server)
 # @Severity    : 상
-# @Title       : 불필요한 프 록 시 설정 제한
+# @Title       : 불필요한 프록시 설정 제한
 # @Description : 불필요한 프록시 설정(Reverse Proxy, Application Request Routing)을 제한하여 내부 네트워크 정보 노출 및 무단 접근을 방지합니다. 프록시가 활성화되면 공격자가 내부망 정보를 획득하거나 프록시 서버를 악용할 수 있는 보안 위협이 있습니다.
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
@@ -23,7 +23,7 @@ Start-CiipCommandLog
 
 
 $ITEM_ID = "WEB-10"
-$ITEM_NAME = "불필요한 프 록 시 설정 제한"
+$ITEM_NAME = "불필요한 프록시 설정 제한"
 $SEVERITY = "상"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
@@ -55,7 +55,7 @@ try {
     $disabled = $false
     if ($arr.Count) {
         $property = Invoke-CiipCommand { Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/proxy' -Name enabled -ErrorAction Stop } -Fields Value
-        $commandOutput += "`n- ARR proxy enabled: $(if ($null -eq $property.Value) {'확인 불가'} else {$property.Value})"
+        $commandOutput += "`n- ARR 프록시: $(if ($property.Value -isnot [bool]) { '확인 불가' } elseif ($property.Value) { '켜짐' } else { '꺼짐' })"
         $disabled = $property.Value -is [bool] -and !$property.Value
         if ($property.Value -is [bool] -and $property.Value) {
             $commandOutput += "`n- 전달 대상 주소: 접속 정보가 있을 수 있어 표시하지 않음"

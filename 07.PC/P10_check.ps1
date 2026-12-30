@@ -38,15 +38,20 @@ if (-not (Test-RunallMode)) {
 try {
     $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update"
     $command = '실행 없음: Windows 업데이트 조회 전 중단'
-    $pendingQuery = "Get-ItemProperty -Path $(ConvertTo-CiipArgument $regPath) -Name AUOptions -ErrorAction SilentlyContinue -ErrorVariable auErrors"
+    $pendingQuery = "Get-ItemProperty -Path $(ConvertTo-CiipArgument $regPath) -ErrorAction SilentlyContinue -ErrorVariable auErrors"
     $commandDetails = @()
 
     $auErrors = @()
-    $auOptions = Get-ItemProperty -Path $regPath -Name AUOptions -ErrorAction SilentlyContinue -ErrorVariable auErrors
+    $auOptions = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue -ErrorVariable auErrors
     Add-CiipCommandResult -Display $pendingQuery -Value $auOptions -Errors $auErrors -Fields AUOptions
     $pendingQuery = $null
-    $auOptionsText = if ($auErrors.Count -gt 0) {
+    $auFailures = @($auErrors | Where-Object {
+        $_.FullyQualifiedErrorId -notmatch '^(PathNotFound|PropertyNotFound)(,|$)'
+    })
+    $auOptionsText = if ($auFailures.Count -gt 0) {
         '- AUOptions: 확인 불가 (조회 실패)'
+    } elseif ($auErrors.Count -gt 0) {
+        '- AUOptions: 미설정'
     } elseif ($null -ne $auOptions -and $null -ne $auOptions.AUOptions) {
         "- AUOptions: $($auOptions.AUOptions)"
     } else { '- AUOptions: 미설정' }

@@ -193,6 +193,8 @@ diagnose() {
 
     local interactive_accounts external_accounts="" account_rows account display
     if account_rows="$(command_exec awk -F: '
+        # NIS 계정을 끌어오는 + - 행은 로컬 계정이 아니다.
+        /^[+-]/ { next }
         NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid=1; next }
         $1 == "root" && $3+0 == 0 { root++; next }
         $7 !~ /(^|\/)(nologin|false|sync|shutdown|halt)$/ { print $1 }
@@ -229,7 +231,7 @@ diagnose() {
         ciip_external_account_source passwd; then
         local external_failed=false
         external_accounts="$(ciip_account_list passwd /etc/passwd "" report_status | awk -F: '
-            NF == 7 && $1 != "" && !($1 == "root" && $3+0 == 0) && $7 !~ /(^|\/)(nologin|false|sync|shutdown|halt)$/ { count++ }
+            NF == 7 && $1 != "" && $1 !~ /^[+-]/ && !($1 == "root" && $3+0 == 0) && $7 !~ /(^|\/)(nologin|false|sync|shutdown|halt)$/ { count++ }
             END { print count+0 }
         ')" || external_failed=true
         command_result+="${newline}- 담당자 값 불일치: CIIP_UNIX_SU_ROOT_ONLY=1이지만 외부 계정 저장소 사용 또는 확인 불가"

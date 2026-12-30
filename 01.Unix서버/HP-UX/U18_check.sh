@@ -61,7 +61,7 @@ audit_trusted_store() {
                 metadata="$(command_value LC_ALL=C ls -ldn "$file" 2>/dev/null)" || metadata=""
                 access="" owner=""
                 read -r access links owner rest <<< "$metadata" || true
-                if [[ ! "$owner" =~ ^[0-9]+$ ||
+                if [[ ! "$owner" =~ ^-?[0-9]+$ ||
                       ! "$access" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]([+@.])?$ ]]; then
                     unknown=$((unknown + 1))
                     continue
@@ -121,7 +121,7 @@ diagnose() {
         if metadata=$(command_exec LC_ALL=C ls -ldn "$target_file" 2>/dev/null); then
             read -r access links owner rest <<< "$metadata"
         fi
-        if [[ "$owner" =~ ^[0-9]+$ &&
+        if [[ "$owner" =~ ^-?[0-9]+$ &&
               "$access" =~ ^-[r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-]([+@.])?$ ]]; then
             printf -v command_result -- '- 점검 대상: %s\n- 소유자 UID: %s\n- 권한: %s' "$target_file" "$owner" "$access"
             if [[ "$owner" != 0 || "${access:2:8}" != '--------' ]]; then

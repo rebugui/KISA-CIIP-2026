@@ -89,8 +89,24 @@ GUIDELINE_CRITERIA_GOOD="DBMS의 감사 로그 저장 정책이 수립되어 있
 GUIDELINE_CRITERIA_BAD="DBMS에 대한 감사 로그 저장을 하지 않거나, 정책 설정이 적용되지 않은 경우"
 GUIDELINE_REMEDIATION="DBMS에 대한 감사 로그 저장 정책 수립, 적용"
 
+# Shown only. The counted rules leave out conditional policies and policies with exceptions,
+# so zero does not prove that nothing is audited.
+oracle_audit_policy_state() {
+    tr -d '\r' <<< "$1" | awk '
+        /^CIIP:D26:MODE:[01]:END$/ { modes++; mode=substr($0,15,1) }
+        /^CIIP:D26:COUNT:[0-9]+:END$/ { split($0,part,":"); counts++; count=part[4] }
+        /^CIIP:D26:SCOPED:/ { scoped++ }
+        END {
+            if (modes!=1 || counts!=1) { print "- 통합 감사 정책: 조회하지 못함"; exit }
+            print "- 통합 감사 전용 모드: " (mode+0 ? "사용" : "사용 안 함")
+            print "- 전체 사용자에게 조건 없이 적용된 통합 감사 규칙: " count "건"
+            print "- 특정 사용자·객체에 적용된 통합 감사 규칙: " scoped+0 "건"
+            print "- 통합 감사 규칙 수에서 제외: 조건이 있거나 예외 사용자가 있는 정책"
+        }'
+}
+
 diagnose() {
-    local baseline="${CIIP_ORACLE_REQUIRED_AUDIT_RULES:-}" output counts required missing
+    local baseline="${CIIP_ORACLE_REQUIRED_AUDIT_RULES:-}" output="" counts required missing
     local result="MANUAL" status="수동진단" evidence="- 통합 감사 정책 대조: 확인 불가"
     local summary="기관의 감사 규칙 목록과 접근·변경·삭제 감사 정책을 확인하세요."
 
@@ -168,11 +184,19 @@ diagnose() {
     # are stored. From 12c unified policies record regardless of audit_trail.
     local trail
     if [[ "$result" == MANUAL ]] && trail="$(run_oracle_live_sql query_audit_trail)" &&
-       trail="$(tr -d ' \t\r' <<< "$trail" | grep '^CIIP:D26TRAIL:')" &&
-       [[ "$trail" =~ ^CIIP:D26TRAIL:(9|10|11)\.[0-9.]+\|(NONE|FALSE):END$ ]]; then
-        result="VULNERABLE" status="취약"
-        evidence="- Oracle 주 버전: ${BASH_REMATCH[1]}"$'\n'"- audit_trail: ${BASH_REMATCH[2]}"
-        summary="audit_trail 설정으로 데이터베이스 감사 기록 저장이 꺼져 있습니다."
+       trail="$(tr -d ' \t\r' <<< "$trail" | grep '^CIIP:D26TRAIL:')"; then
+        if [[ "$trail" =~ ^CIIP:D26TRAIL:(9|10|11)\.[0-9.]+\|(NONE|FALSE):END$ ]]; then
+            result="VULNERABLE" status="취약"
+            evidence="- Oracle 주 버전: ${BASH_REMATCH[1]}"$'\n'"- audit_trail: ${BASH_REMATCH[2]}"
+            summary="audit_trail 설정으로 데이터베이스 감사 기록 저장이 꺼져 있습니다."
+        elif [[ "$trail" =~ ^CIIP:D26TRAIL:([0-9]+)\.[0-9.]+\|([A-Z,_]+):END$ ]]; then
+            evidence+=$'\n'"- Oracle 주 버전: ${BASH_REMATCH[1]}"$'\n'"- audit_trail: ${BASH_REMATCH[2]}"
+            if (( 10#${BASH_REMATCH[1]} >= 12 )); then
+                [[ -n "$output" ]] ||
+                    output="$(run_oracle_sql query_audit_policy_inventory || run_oracle_sql query_audit_policy_inventory_121)" || output=""
+                evidence+=$'\n'"$(oracle_audit_policy_state "$output")"
+            fi
+        fi
     fi
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

@@ -31,6 +31,9 @@ status="수동진단"
 summary="운영 설정과 승인 데이터 소스 및 웹 경로 접근 제한을 확인하세요."
 evidence="- 데이터 소스 설정: 확인 불가"
 command_none "입력 파일 없음 또는 읽기 불가"
+if [[ $# == 0 ]] && jeus_find_domain && [[ -f "$jeus_domain_dir/config/domain.xml" ]]; then
+    set -- "$jeus_domain_dir/config/domain.xml"
+fi
 if [[ $# -gt 0 ]] && scan="$(jeus_datasources "${CIIP_JEUS_APPROVED_DATA_SOURCES:-}" "$@" 2>/dev/null)"; then
     read -r result checked exposed excess incomplete <<< "$scan"
     printf -v evidence -- '- 서술자: %s개\n- 설정 권한 초과: %s개\n- 미승인 연결: %s개\n- 확인 필요: %s개' \

@@ -21,6 +21,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/lib/results.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
 command_log_start
+source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
+source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
 
 ITEM_ID="WEB-25"
 ITEM_NAME="주기적 보안 패치 및 벤더 권고 사항 적용"
@@ -42,6 +44,18 @@ if [[ "$home" == /* && -f "${home%/}/bin/catalina.sh" && -x "${home%/}/bin/catal
     [[ "$output" =~ Server[[:blank:]]+number:[[:blank:]]+([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?) ]]; then
     evidence="- 설치본 버전: ${BASH_REMATCH[1]}"
     summary="조회한 설치본 버전을 실제 실행 버전, 공급사 보안 권고 및 정기 패치 이력과 대조하세요."
+elif [[ -z "$home" ]]; then
+    # Files of the running installation are only read. A path from a command line is never run.
+    tc_select_base
+    if [[ -n "$tc_home" ]]; then
+        info=$(tomcat_installed_info "$tc_home")
+        if [[ "$info" =~ (Tomcat/|Version[[:blank:]]+)([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?) ]]; then
+            evidence="- 설치본 버전: ${BASH_REMATCH[2]}"
+            summary="실행 중인 Tomcat의 설치 폴더에서 읽은 버전을 공급사 보안 권고 및 정기 패치 이력과 대조하세요."
+        fi
+        tc_note "실행 중인 Tomcat의 설치 폴더: $tc_home"
+    fi
+    evidence+=$'\n'"$tc_details"
 fi
 
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \

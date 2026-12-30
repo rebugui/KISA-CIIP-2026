@@ -3,12 +3,16 @@
 function label(k,   a) { split(k,a,SUBSEP); return a[1] " " a[2] }
 # A real backslash is doubled, so "\\?" can only mean a control character.
 function clean(v) { gsub(/\\/,"&&",v); gsub(/\t/,"\\t",v); gsub(/[[:cntrl:]]/,"\\?",v); return v }
-function lacks(k, codes,   a,n,i,name,found,miss,m,c) {
+function lacks(k, codes,   a,n,i,name,found,miss,m,c,status) {
+    extra=""
     n=split(prop[k,"ERRORDOCUMENT"],a,/[ ,]+/)
     for (i=1;i<=n;i++) {
         name=a[i]; if (name=="") continue
         if (!((name,"STATUS") in page) || page[name,"URL"]=="") continue
-        found[page[name,"STATUS"]]=page[name,"URL"]
+        status=page[name,"STATUS"]
+        if (status!="" && !(status in found) && !index(" " codes " "," " status " "))
+            extra=extra (extra==""?"":", ") clean(status) " " clean(page[name,"URL"])
+        found[status]=page[name,"URL"]
     }
     m=split(codes,c," ")
     for (i=1;i<=m;i++) {
@@ -45,7 +49,8 @@ END {
             if (miss=="") good++
             else if (shown=="" && prop[k,"ERRORDOCUMENT"]=="") none++
             else unknown++
-            print "- " label(k) ": 오류 페이지 " (shown==""?"없음":shown) (miss==""?"":", 미지정 " miss)
+            pages=shown (shown!="" && extra!=""?", ":"") extra
+            print "- " label(k) ": 오류 페이지 " (pages==""?"없음":pages) (miss==""?"":", 미지정 " miss)
         } else {
             flag=toupper(prop[k,"SSLFLAG"]); use=toupper(prop[k,"URLREWRITE"])
             if (flag !~ /^[YN]?$/ || use !~ /^[YN]?$/) {

@@ -52,6 +52,7 @@ function Write-IisFilterLog($Records) {
 $records = [Collections.Generic.Queue[object]]::new()
 $query = $null
 $violation = $false
+$executable = $false
 $manager = $null
 try {
     $assembly = "$env:windir\System32\inetsrv\Microsoft.Web.Administration.dll"
@@ -164,7 +165,7 @@ try {
                     }
                     if ($allowed -isnot [bool]) { throw "확장자 허용 설정 확인 불가" }
                     $policy[$ext] = $allowed
-                    if ($current.IsRoot -or ($allowed -and (!$current.ParentPolicy -or !$current.ParentPolicy[$ext]))) { $evidence.Add("- $scope $ext allowed: $allowed") }
+                    if ($current.IsRoot -or ($allowed -and (!$current.ParentPolicy -or !$current.ParentPolicy[$ext]))) { $evidence.Add("- $scope $ext 요청: $(if ($allowed) { '허용' } else { '차단' })") }
                     if ($allowed) { $violation = $true; $allowedCount[$ext]++ }
                 }
                 $checked++
@@ -177,7 +178,8 @@ try {
                     $mapping = $handler.GetAttributeValue('path')
                     $records.Enqueue(@($query, $mapping, 'value', $null))
                     $query = $null
-                    if ($mapping -in '*.asa', '*.asax') {
+                    # 경로는 쉼표로 여러 개를 적거나 '/app/*.asa'처럼 폴더를 붙일 수 있다.
+                    if (@(([string]$mapping).Split(',') | ForEach-Object { $_.Trim().Split('/')[-1] } | Where-Object { $_ -in '*.asa', '*.asax' }).Count) {
                         $query = '$handler.GetAttributeValue(''name'')'
                         $handlerName = $handler.GetAttributeValue('name')
                         $records.Enqueue(@($query, $handlerName, 'value', $null))
@@ -187,11 +189,23 @@ try {
                         $query = '$handler.GetAttributeValue(''type'')'
                         $handlerType = $handler.GetAttributeValue('type')
                         $records.Enqueue(@($query, $handlerType, 'value', $null))
+                        $query = '$handler.GetAttributeValue(''modules'')'
+                        $handlerModules = [string]$handler.GetAttributeValue('modules')
+                        $records.Enqueue(@($query, $handlerModules, 'value', $null))
                         $query = $null
                         $description = "handler=$handlerName path=$handlerPath type=$handlerType"
+                        if (!$handlerType) { $description += " modules=$handlerModules" }
                         if (!$handlersSeen.ContainsKey($description)) {
                             $handlersSeen[$description] = $true
                             $evidence.Add("- $scope 처리기: $description")
+                            # A blocking or static file handler does not run the file.
+                            if ($handlerType -match '^\s*System\.Web\.Http(Forbidden|NotFound|MethodNotAllowed|NotImplemented)Handler\s*(,|$)') {
+                                $evidence.Add("- $scope 처리기 ${handlerName}: 요청을 차단하는 매핑")
+                            } elseif (($handlerType -and $handlerType -notmatch '^\s*System\.Web\.StaticFileHandler\s*(,|$)') -or
+                                (!$handlerType -and $handlerModules.Trim() -and @($handlerModules.Trim() -split '\s*,\s*' | Where-Object { $_ -notin 'StaticFileModule','DefaultDocumentModule','DirectoryListingModule' }).Count)) {
+                                $executable = $true
+                                $evidence.Add("- $scope 처리기 ${handlerName}: 스크립트를 실행하는 매핑")
+                            }
                         }
                     }
                 }
@@ -235,6 +249,10 @@ if ($violation) {
     $finalResult = "VULNERABLE"
     $status = "취약"
     $summary = "IIS 경로의 유효 요청 필터에서 .asa 또는 .asax 확장자를 허용합니다."
+} elseif ($executable) {
+    $finalResult = "VULNERABLE"
+    $status = "취약"
+    $summary = "IIS 처리기에 .asa 또는 .asax 확장자를 실행하는 스크립트 매핑이 있습니다."
 } else {
     $finalResult = "MANUAL"
     $status = "수동진단"

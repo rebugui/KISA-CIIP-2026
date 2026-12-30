@@ -48,11 +48,13 @@ diagnose() {
 
     # 가이드는 SNMP·DNS·NTP도 DoS에 취약한 서비스로 든다.
     local dos_running="" ntp_running="" proc_file proc_name
+    local proc_seen=false proc_failed=false
     command_exec systemctl is-active --quiet snmpd.service 2>/dev/null && dos_running+="SNMP "
     { command_exec systemctl is-active --quiet named.service 2>/dev/null || command_exec systemctl is-active --quiet bind9.service 2>/dev/null; } && dos_running+="DNS "
     command_processes
     for proc_file in /proc/[0-9]*/comm; do
-        { read -r proc_name <"$proc_file"; } 2>/dev/null || continue
+        { read -r proc_name <"$proc_file"; } 2>/dev/null || { proc_failed=true; continue; }
+        proc_seen=true
         case "$proc_name" in
             snmpd) [[ "$dos_running" == *SNMP* ]] || dos_running+="SNMP " ;;
             named) [[ "$dos_running" == *DNS* ]] || dos_running+="DNS " ;;
@@ -68,6 +70,9 @@ diagnose() {
         fi
     fi
     [[ -z "$ntp_running" ]] || inspection_summary+=" (NTP 데몬 ${ntp_running} 실행 중: 시각 동기화 필요 여부는 별도 확인)"
+    if [[ -z "$ntp_running" && "$proc_seen" == true && "$proc_failed" == false ]]; then
+        ntp_running="조회 범위에서 발견되지 않음"
+    fi
     command_result+=$'\n'"- NTP 데몬: ${ntp_running:-실행 여부 미확인}"
 
     save_dual_result \

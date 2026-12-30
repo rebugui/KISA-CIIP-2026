@@ -63,12 +63,22 @@ try {
 try {
     $service = Invoke-CiipCommand { Get-Service -Name Messenger -ErrorAction Stop }
     $lines += "- Messenger 서비스: $(if ($service.Status) { $service.Status } else { '확인 불가' })"
-} catch { $lines += '- Messenger 서비스: 확인 불가' }
+} catch {
+    $lines += if ($_.FullyQualifiedErrorId -match '^NoServiceFoundForGivenName(,|$)') { '- Messenger 서비스: 없음' }
+        else { '- Messenger 서비스: 확인 불가' }
+}
 try {
-    $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Messenger\Client' -Name Disabled -ErrorAction Stop }
-    $lines += "- Disabled 정책: $(if ($null -ne $policy.Disabled) { $policy.Disabled } else { '확인 불가' })"
+    $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Messenger\Client' -ErrorAction Stop } -Fields Disabled
+    $policyText = if ($null -ne $policy.Disabled) { $policy.Disabled }
+        elseif ($null -ne $policy -and !$policy.PSObject.Properties['Disabled']) { '미설정' }
+        else { '확인 불가' }
+    $lines += "- Disabled 정책: $policyText"
+} catch [System.Management.Automation.ItemNotFoundException] {
+    $lines += '- Disabled 정책: 미설정'
 } catch { $lines += '- Disabled 정책: 확인 불가' }
 
+$inventoryComplete = $true
+$installedCandidate = $false
 $roots = @('HKLM:\SOFTWARE', 'HKLM:\SOFTWARE\WOW6432Node', 'HKCU:\SOFTWARE')
 try {
     foreach ($hive in Invoke-CiipCommand { Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction Stop } -Fields Name) {
@@ -76,7 +86,7 @@ try {
             $roots += "Registry::HKEY_USERS\$($hive.PSChildName)\Software"
         }
     }
-} catch { $lines += '- 로드된 사용자 하이브: 확인 불가' }
+} catch { $inventoryComplete = $false; $lines += '- 로드된 사용자 하이브: 확인 불가' }
 foreach ($root in $roots) {
     try {
         $appPath = "$root\Microsoft\Windows\CurrentVersion\Uninstall\*"
@@ -84,15 +94,17 @@ foreach ($root in $roots) {
         $apps = Invoke-CiipCommand { Get-ItemProperty -Path "$root\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction Stop } -Display $query -Fields DisplayName
         foreach ($app in $apps) {
             if ($app.DisplayName -match "(?<![a-z])(?:$knownNames)(?![a-z])") {
+                $installedCandidate = $true
                 $lines += "- 설치 프로그램 후보 ($root): $($app.DisplayName)"
             }
         }
-    } catch { $lines += "- 설치 프로그램 ($root): 확인 불가" }
+    } catch { $inventoryComplete = $false; $lines += "- 설치 프로그램 ($root): 확인 불가" }
 }
 try {
     $packages = @(Invoke-CiipCommand { Get-AppxPackage -AllUsers -ErrorAction Stop } -Fields Name)
     $lines += '- Appx 조회 범위: 전체 사용자'
 } catch {
+    $inventoryComplete = $false
     $lines += '- Appx 전체 사용자: 확인 불가'
     try {
         $packages = @(Invoke-CiipCommand { Get-AppxPackage -ErrorAction Stop } -Fields Name)
@@ -100,8 +112,12 @@ try {
     } catch { $packages = @(); $lines += '- Appx 현재 사용자: 확인 불가' }
 }
 foreach ($package in $packages) {
-    if ($package.Name -match $knownNames) { $lines += "- Appx 후보: $($package.Name)" }
+    if ($package.Name -match $knownNames) {
+        $installedCandidate = $true
+        $lines += "- Appx 후보: $($package.Name)"
+    }
 }
+if ($inventoryComplete -and !$installedCandidate) { $lines += '- 설치 프로그램 후보: 없음' }
 
 if ($clientCandidate) {
     $finalResult = 'MANUAL'

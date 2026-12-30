@@ -71,31 +71,41 @@ diagnose() {
                 if (!(key in approved)) missing[++excess]=$1
                 if ($3+0 >= 100 && $3+0 != 60001 && $3+0 != 60002 && $3+0 != 65534 &&
                     $7 !~ /(^|\/)(nologin|false)$/) {
-                    candidates++
+                    candidate[++candidates]=$1
                     if (key in history) matched++
+                    else unmatched[++unseen]=$1
                 }
             }
             END {
                 if (invalid || !total) exit 1
                 print total, candidates+0, matched+0, excess+0, (entries>0 && !policy_invalid)
-                if (entries && !policy_invalid) for (i=1; i<=excess; i++) print missing[i]
+                for (i=1; i<=candidates; i++) print "candidate:" candidate[i]
+                for (i=1; i<=unseen; i++) print "unseen:" unmatched[i]
+                if (entries && !policy_invalid) for (i=1; i<=excess; i++) print "missing:" missing[i]
             }
         ' /dev/fd/3 /dev/fd/4 /dev/fd/5 3< "$policy_input" 4<<< "$history" 5< "$account_file"); then
         read -r total candidates matched excess valid_policy <<< "$counts"
+        local kind item shown candidate_list="" unseen_list="" missing_list=""
+        while IFS=: read -r kind item; do
+            ciip_display_name shown "$item"
+            case "$kind" in
+                candidate) candidate_list+="${candidate_list:+, }$shown" ;;
+                unseen) unseen_list+="${unseen_list:+, }$shown" ;;
+                missing) missing_list+=$'\n'"  - $shown" ;;
+            esac
+        done <<< "$counts"
         evidence="- 로컬 계정: ${total}개"$'\n'"- 일반 로그인 후보: ${candidates}개"
+        [[ -z "$candidate_list" ]] || evidence+=" ($candidate_list)"
         if [[ "$history_available" == true ]]; then
             evidence+=$'\n'"- 최근 1000개 이내 last 기록에서 일치: ${matched}개"
+            [[ -z "$unseen_list" ]] || evidence+=$'\n'"- 이름이 일치하는 last 기록이 없는 후보: $unseen_list"
         else
             evidence+=$'\n'"- last: 조회 불가"
         fi
         if (( valid_policy )); then
             evidence+=$'\n'"- 승인 목록에 없는 계정: ${excess}개"
             if (( excess )); then
-                local missing_name shown
-                while IFS= read -r missing_name; do
-                    ciip_display_name shown "$missing_name"
-                    evidence+=$'\n'"  - $shown"
-                done <<< "${counts#*$'\n'}"
+                evidence+="$missing_list"
                 result="VULNERABLE"
                 status="취약"
                 summary="기관의 승인 목록에 없는 로컬 계정이 있습니다."

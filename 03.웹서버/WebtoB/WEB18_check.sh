@@ -34,6 +34,7 @@ command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(webtob_methods "$@" 2>/dev/null)"; then
     read -r result disabled enabled unknown <<< "$scan"
     printf -v evidence -- '- WebDAV 미허용: %s개\n- WebDAV 메서드 허용: %s개\n- 확인 필요: %s개' "$disabled" "$enabled" "$unknown"
+    if (( ! $# )); then evidence="- WebDAV: 입력 없음, 확인 불가"; fi
     case "$result" in
         GOOD) status="양호"; summary="제공된 WebtoB HTTP 설정에 WebDAV 메서드 허용이 없습니다." ;;
         VULNERABLE) status="취약"; summary="WebtoB 노드 또는 가상 호스트에 WebDAV 메서드 허용이 설정돼 있습니다." ;;

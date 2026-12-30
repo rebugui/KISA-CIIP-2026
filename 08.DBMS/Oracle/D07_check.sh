@@ -72,15 +72,18 @@ dbms_process_view_restricted() {
 diagnose_dbms_service_account() {
     local platform="$1"
     shift
-    local required="" required_observed=0
+    local required="" required_observed=0 visible=0
     if [[ "${1:-}" == --require ]]; then
         required="$2"
         shift 2
+    elif [[ "${1:-}" == --visible ]]; then
+        visible=1
+        shift
     fi
     local daemon pid resolved linux=0
     [[ "$(command_exec uname -s)" != Linux ]] || linux=1
     local processes uid state command
-    local root_found=0 unresolved=0 observed=0 evidence=""
+    local root_found=0 other_found=0 unresolved=0 observed=0 evidence=""
     local result="MANUAL" status="수동진단"
     local summary="현재 프로세스 범위에서 ${platform} 데몬의 실행 계정을 확인할 수 없습니다. 서비스가 실행 중인 호스트 또는 컨테이너에서 다시 확인하세요."
 
@@ -98,6 +101,17 @@ diagnose_dbms_service_account() {
                 [[ "$uid" != 0 ]] || listener_root=1
                 continue
             fi
+            # Without a SID every visible instance is reviewed together.
+            if (( visible )); then
+                [[ "$command" =~ ^ora_(pmon|smon|lgwr)_ ]] || continue
+                if [[ ! "$command" =~ ^ora_(pmon|smon|lgwr)_[[:alnum:]_]+$ ]]; then
+                    if [[ "$uid" == 0 ]]; then root_found=1; else unresolved=1; fi
+                    ciip_display_name command "$command"
+                    evidence+="- ${command}: effective UID ${uid} (인스턴스 이름 형식 확인 불가)"$'\n'
+                    continue
+                fi
+                set -- "$command"
+            fi
             for daemon in "$@"; do
                 if (( linux && ${#command} == 15 )) && [[ "$command" == "${daemon:0:15}" ]]; then
                     if ! resolved="$(resolve_linux_process "$pid" "$command" 2>/dev/null)"; then
@@ -106,6 +120,7 @@ diagnose_dbms_service_account() {
                         break
                     fi
                     read -r uid state command <<< "$resolved"
+                    if (( visible )); then daemon="$command"; fi
                 fi
                 [[ "$state" == [ZXx]* ]] && break
                 [[ "$command" == "$daemon" ]] || continue
@@ -114,18 +129,24 @@ diagnose_dbms_service_account() {
                     break
                 fi
                 observed=1
-                if [[ "$daemon" == "$required" ]]; then
+                if [[ "$daemon" == "$required" ]] || { (( visible )) && [[ "$daemon" == ora_pmon_* ]]; }; then
                     required_observed=1
                 fi
                 evidence+="- ${daemon}: effective UID ${uid}"$'\n'
                 if [[ "$uid" -eq 0 ]]; then
                     root_found=1
+                else
+                    other_found=1
                 fi
                 break
             done
         done <<< "$processes"
 
-        if (( root_found )); then
+        if (( visible && observed )) && dbms_process_view_restricted; then
+            summary="다른 계정의 프로세스를 볼 수 없는 /proc 환경입니다. 전체 프로세스를 볼 수 있는 권한으로 다시 확인하세요."
+        elif (( visible && root_found )) && (( other_found || unresolved || ! required_observed )); then
+            summary="ORACLE_SID가 지정되지 않아 대상 인스턴스를 고를 수 없습니다. root로 실행 중인 Oracle 프로세스가 대상인지 확인하고 ORACLE_SID를 지정해 다시 점검하세요."
+        elif (( root_found )); then
             result="VULNERABLE"
             status="취약"
             summary="현재 프로세스 범위에 유효 UID가 0인 ${platform} 데몬이 있습니다."
@@ -133,13 +154,21 @@ diagnose_dbms_service_account() {
             summary="root로 실행 중인 tnslsnr가 있습니다. 대상 DB의 리스너인지 확인하세요."
         elif (( observed && ! unresolved )) && dbms_process_view_restricted; then
             summary="다른 계정의 프로세스를 볼 수 없는 /proc 환경입니다. 전체 프로세스를 볼 수 있는 권한으로 다시 확인하세요."
-        elif (( observed && ! unresolved )) && [[ -z "$required" || "$required_observed" == 1 ]]; then
+        elif (( observed && ! unresolved && required_observed )); then
             result="GOOD"
             status="양호"
             summary="대상 ${platform} 인스턴스의 PMON과 확인된 SMON·LGWR의 유효 UID가 모두 0이 아닙니다."
+            if (( visible )); then summary="현재 프로세스 범위에 보이는 모든 ${platform} 인스턴스의 PMON과 확인된 SMON·LGWR의 유효 UID가 모두 0이 아닙니다."; fi
         fi
     fi
 
+    # A service name is not always the SID, so the two are not compared.
+    if (( visible && observed )) && [[ -n "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]]; then
+        local service=ORACLE_SERVICE_NAME shown
+        if [[ -n "${DBMS_SID:-}" ]]; then service=DBMS_SID; fi
+        ciip_display_name shown "${!service}"
+        evidence+="- ${service}=${shown}와 보이는 인스턴스의 관계: 미확인"
+    fi
     evidence="${evidence%$'\n'}"
     evidence="${evidence:-- Oracle 데몬 실행 계정: 확인 불가}"
     oracle_save_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
@@ -168,6 +197,8 @@ if [[ "$sid" =~ ^[[:alnum:]_]+$ ]]; then
     smon="ora_smon_$sid"
     lgwr="ora_lgwr_$sid"
     diagnose_dbms_service_account Oracle --require "$pmon" "$pmon" "$smon" "$lgwr"
+elif [[ -z "$sid" ]]; then
+    diagnose_dbms_service_account Oracle --visible
 else
     diagnose_dbms_service_account Oracle
 fi

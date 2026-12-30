@@ -68,6 +68,7 @@ try {
     if ($details) { $commandOutput += "`n" + ($details -join "`n") }
     if (!$systemPool -and $pools.Count) {
         $members = @(Invoke-CiipCommand { Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop } -Fields Name,SID,ObjectClass)
+        $groups = [Collections.Generic.List[string]]::new()
         foreach ($pool in $pools) {
             $identity = [string]$pool.processModel.identityType
             $account = [string]$pool.processModel.userName
@@ -77,17 +78,28 @@ try {
             $manualMembership = $pool.processModel.manualGroupMembership
             $poolName = "IIS APPPOOL\$($pool.Name)"
             foreach ($member in $members) {
+                $sid = [string]$member.SID
+                # S-1-5-82-0 is the group of every pool. Another named pool account is not this pool.
+                $otherPool = $virtual -and $sid -like 'S-1-5-82-*' -and $sid -ne 'S-1-5-82-0' -and
+                    $member.Name -and [string]$member.Name -ne $sid
                 if (($virtual -and $member.Name -eq $poolName) -or
                     ($identity -in 'SpecificUser','3' -and $account -and $account -eq $member.Name) -or
                     ($virtual -and $manualMembership -is [bool] -and !$manualMembership -and
                         [string]$member.SID -eq 'S-1-5-32-568')) {
                     $systemPool = $true
                     $commandOutput += "`n- 관리자 그룹 직접 권한 확인: $($pool.Name)"
-                } elseif ($member.ObjectClass -eq 'Group') {
-                    $review = $true
+                # ObjectClass can follow the display language, so only a known user is skipped.
+                } elseif (!$otherPool -and ($member.ObjectClass -notin 'User','사용자' -or ($virtual -and $sid -like 'S-1-5-82-*'))) {
+                    $memberName = if ($member.Name) { $member.Name } else { $sid }
+                    # A virtual pool account exists on this server only and is in no domain group.
+                    # Everyone, IIS_IUSRS and similar groups may contain it, so they stay open.
+                    if ($virtual -and $sid -like 'S-1-5-21-*') { $line = "- 관리자 그룹의 로컬·도메인 계정 또는 도메인 그룹: $memberName (앱 풀 가상 계정은 속하지 않음)" }
+                    else { $review = $true; $line = "- 관리자 그룹의 구성원 확인 필요: $memberName (풀 계정의 소속 여부 미확인)" }
+                    if (!$groups.Contains($line)) { $groups.Add($line) }
                 }
             }
         }
+        if ($groups.Count) { $commandOutput += "`n" + ($groups -join "`n") }
     }
     if ($systemPool) {
         $finalResult = 'VULNERABLE'

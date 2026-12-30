@@ -59,14 +59,45 @@ inspect_path_chain() {
     done
 }
 
+# A local port can lead into a container, so the server must use this host's file system.
+local_server_running() {
+    local list pid
+    list=$(command_exec LC_ALL=C ps -e -o pid= -o comm= 2>/dev/null) || return 1
+    for pid in $(LC_ALL=C awk '{ sub(/.*\//, "", $2) } $2 == "sqlservr" { print $1 }' <<< "$list"); do
+        [[ ! "/proc/$pid/root/." -ef /. ]] || return 0
+        if [[ -d "/proc/$pid" && ! -e "/proc/$pid/root/." ]]; then server_hidden=1; fi
+    done
+    return 1
+}
+
+# Linux 설치가 정한 위치에서 실제로 있는 것만 고른다.
+find_default_paths() {
+    local base=/var/opt/mssql path
+    [[ -d "$base" ]] || return 0
+    defaults=("$base")
+    for path in "$base/mssql.conf" "$base/data" "$base/data/master.mdf" "$base/log" "$base/secrets" "$base/secrets/machine-key"; do
+        [[ ! -e "$path" ]] || defaults+=("$path")
+    done
+    if [[ ! -x "$base" ]]; then details+=$'\n'"- 경로 $base 아래 파일: 확인 불가 (접근 권한 없음)"; unavailable=$((unavailable + 1))
+    elif [[ ! -e "$base/mssql.conf" ]]; then details+=$'\n'"- 설정 파일 $base/mssql.conf: 없음"; fi
+}
+
 diagnose() {
-    local path resolved checked=0 writable=0 unavailable=0 evidence="" details="" display
-    local -a checked_paths=()
+    local path resolved checked=0 writable=0 unavailable=0 evidence="" details="" display server_hidden=0
+    local -a checked_paths=() defaults=()
+    local scope="지정 경로"
     local result="MANUAL" status="수동진단"
     local summary="대상 SQL Server의 주요 파일과 디렉터리를 확인하세요. Linux 대상 호스트에서 확인한 경로를 인수로 전달하거나 Windows 대상 호스트의 파일과 레지스트리 ACL을 검토하세요."
 
     if [[ $# == 0 && -n "${CIIP_MSSQL_CONFIG:-}" ]]; then
         set -- "$CIIP_MSSQL_CONFIG"
+    fi
+    if (( ! $# )) && local_server_running; then
+        find_default_paths
+        if (( ${#defaults[@]} )); then
+            scope="기본 설치 경로"
+            set -- "${defaults[@]}"
+        fi
     fi
     for path in "$@"; do
         if [[ "$path" != /* || "$path" =~ [[:cntrl:]] || ! ( -f "$path" || -d "$path" ) ]] ||
@@ -85,7 +116,7 @@ diagnose() {
     done
 
     if (( $# )); then
-        evidence="- 지정 경로 및 상위 디렉터리 권한 조회 성공: ${checked}건"$'\n'"- 조회한 경로 중 기타 사용자 쓰기 권한 위반: ${writable}건"$'\n'"- 조회 불가: ${unavailable}건"
+        evidence="- $scope 및 상위 디렉터리 권한 조회 성공: ${checked}건"$'\n'"- 조회한 경로 중 기타 사용자 쓰기 권한 위반: ${writable}건"$'\n'"- 조회 불가: ${unavailable}건"
         evidence+="$details"
         command_none "조회 가능한 절대경로 없음"
         summary="주요 파일 목록의 완전성, 파일 소유자와 그룹 구성원, 상위 디렉터리 권한 및 ACL을 확인하세요."
@@ -95,6 +126,11 @@ diagnose() {
         fi
     else
         evidence="- 주요 파일 및 디렉터리 경로: 미지정"
+        if (( server_hidden )); then
+            evidence+=$'\n- 기본 설치 경로: 확인 불가 (실행 중인 sqlservr의 루트 경로를 읽을 권한 없음, sqlservr 실행 계정(mssql)으로 실행 필요)'
+        else
+            evidence+=$'\n- 기본 설치 경로: 확인하지 않음 (이 서버에서 실행 중인 sqlservr 또는 /var/opt/mssql 폴더를 확인하지 못함)'
+        fi
         command_none "경로 미지정"
     fi
 

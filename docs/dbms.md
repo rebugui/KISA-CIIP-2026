@@ -93,17 +93,17 @@ PostgreSQL Bash 스크립트의 SQL 연결에는 `DB_ADMIN_USER`, `DB_ADMIN_PASS
 
 카탈로그를 조회하는 17개 항목은 `--print-evidence-sql`로 DBA용 읽기 전용 SQL을 출력합니다. 예를 들어 `bash D04_check.sh --print-evidence-sql > d04.sql`을 실행한 뒤 DBA가 같은 서버의 `postgres` DB에서 `psql -XqAt -f d04.sql > d04.rows`로 수집합니다. D-11·18·21은 접속 가능한 모든 DB에서 수집하고, D-26은 원래 점검과 동일한 로그인 역할을 사용하세요. D-14의 파일 권한은 대상 OS에서 확인합니다.
 
-PostgreSQL `D-14`는 데이터 디렉터리의 `postmaster.pid`와 서버 시작 시각을 비교해 같은 서버에서 실행 중인지 확인합니다. 같은 서버이면 설정 파일, 데이터 디렉터리, 로그와 서버 계정의 `.psql_history` 권한을 확인합니다. 데이터 디렉터리를 읽을 수 있는 root나 서버 계정으로 실행하세요. `CIIP_POSTGRES_LOCAL_FILESYSTEM`에 1을 지정하면 비교를 생략하고, 0을 지정하면 파일을 확인하지 않습니다.
+PostgreSQL `D-14`는 데이터 디렉터리의 `postmaster.pid`와 서버 시작 시각을 비교해 같은 서버에서 실행 중인지 확인합니다. 같은 서버이면 설정 파일, 데이터 디렉터리, 로그와 서버 계정의 `.psql_history` 권한을 확인합니다. `include`, `include_if_exists`, `include_dir`로 지정한 파일은 비어 있어도 확인합니다. 설정 파일, 데이터 디렉터리, 상위 디렉터리, 로그와 `.psql_history`의 소유자가 root나 서버 계정이 아니면 소유자를 표시하고 수동진단으로 기록합니다. 데이터 디렉터리를 읽을 수 있는 root나 서버 계정으로 실행하세요. `CIIP_POSTGRES_LOCAL_FILESYSTEM`에 1을 지정하면 비교를 생략하고, 0을 지정하면 파일을 확인하지 않습니다.
 
 PostgreSQL `D-10`은 외부 수신이면 적용 중인 `pg_hba` 규칙을 읽습니다. 원격 접속을 허용하는 규칙이 모두 IP 주소 하나씩만 지정하면 양호입니다. 대역, 호스트 이름, `all`이 있거나 형식 오류가 있는 규칙이 있으면 수동진단입니다. 파일을 바꾸고 설정을 다시 적용하지 않았거나 DBA 제출 자료를 사용한 경우도 수동진단입니다.
 
 최초 점검의 자료 요청에 파일 경로를 입력하거나 전체 출력을 붙여 넣고 마침표 하나로 마칩니다. 자산대장 또는 대상 서버의 `pg_controldata`에서 독립 확인한 `system_identifier`를 입력하세요. DNS 이름을 쓸 때는 `CIIP_POSTGRESQL_SERVER_ADDRESS`에 대조할 서버 IP를 지정합니다. 조회 범위·건수·커밋 완료 표지가 부족하면 수동진단으로 남습니다.
 
-PostgreSQL의 `D-02`에는 `CIIP_POSTGRES_APPROVED_ROLES`, `D-04`에는 `CIIP_POSTGRES_APPROVED_SUPERUSERS`로 대상 서버의 승인 역할 목록 파일을 지정합니다. 역할 이름은 카탈로그 표기와 동일하게 한 줄에 하나씩 기록합니다. 목록을 제공하지 않으면 해당 항목은 수동 확인으로 보고됩니다.
+PostgreSQL의 `D-02`에는 `CIIP_POSTGRES_APPROVED_ROLES`, `D-04`에는 `CIIP_POSTGRES_APPROVED_SUPERUSERS`로 대상 서버의 승인 역할 목록 파일을 지정합니다. 역할 이름은 카탈로그 표기와 동일하게 한 줄에 하나씩 기록합니다. `D-04` 목록에는 슈퍼유저뿐 아니라 `CREATEROLE`, `CREATEDB`, `REPLICATION`, `BYPASSRLS` 속성이 있는 역할과 슈퍼유저 역할의 구성원도 적습니다. 이 역할이 목록에 없으면 수동진단입니다. 목록을 제공하지 않으면 해당 항목은 수동 확인으로 보고됩니다.
 
 `D-20`은 `CIIP_POSTGRES_DATABASE`에 지정한 데이터베이스의 사용자 관계 객체 및 루틴 소유자를 확인합니다. 기본값은 `postgres`입니다. 데이터베이스마다 실행하고 해당 데이터베이스에 적용되는 승인 소유자 목록을 `CIIP_POSTGRES_APPROVED_OBJECT_OWNERS`로 지정합니다. 이 목록에는 DB 관리자와 응용 프로그램 관리자 역할만 적습니다. 일반 사용자 역할을 적으면 잘못된 양호가 나옵니다. 슈퍼유저가 아닌 소유자가 없으면 목록 없이도 양호입니다.
 
-SQL Server Linux의 Bash `D-14`는 단독 실행에서 주요 파일 또는 디렉터리의 절대 경로를 인수로 받습니다. 일괄 실행에서는 `CIIP_MSSQL_CONFIG`에 확인할 절대 경로 하나를 지정합니다. 지정한 경로와 상위 디렉터리의 권한을 확인하고, 심볼릭 링크를 거치면 실제 대상의 상위 경로도 확인합니다. 전체 주요 파일 목록, 소유권 또는 ACL 검토가 필요하면 수동진단으로 남습니다.
+SQL Server Linux의 Bash `D-14`는 단독 실행에서 주요 파일 또는 디렉터리의 절대 경로를 인수로 받습니다. 일괄 실행에서는 `CIIP_MSSQL_CONFIG`에 확인할 절대 경로 하나를 지정합니다. 경로를 지정하지 않으면 이 서버에서 `sqlservr`가 실행 중일 때만 `/var/opt/mssql`의 설정 파일과 데이터·로그·비밀 폴더를 확인합니다. 확인한 경로와 상위 디렉터리의 권한을 확인하고, 심볼릭 링크를 거치면 실제 대상의 상위 경로도 확인합니다. 전체 주요 파일 목록, 소유권 또는 ACL 검토가 필요하면 수동진단으로 남습니다.
 
 SQL Server Bash·PowerShell의 `D-20`과 `D-21`은 일괄 실행 전에 `CIIP_MSSQL_DATABASE`로 대상 데이터베이스를 지정합니다. 개별 실행에서는 첫 번째 인수가 우선하며, 둘 다 생략하면 `master`를 확인합니다. 승인 정책이 다른 데이터베이스는 각각 실행합니다.
 
@@ -143,7 +143,7 @@ Altibase와 Tibero의 `D-05`는 해당 제품의 `bash D05_check.sh --print-sql`
 - Tibero `D-05`·`D-09`는 누락되거나 중복된 프로파일 값을 확인 필요로 집계합니다. `D-05`에서 재사용 기간과 횟수가 모두 `UNLIMITED`인 경우에는 대상 버전에서 실제 정책 동작을 확인합니다.
 - 위 집계 조건은 합성 카탈로그로 회귀 검증했습니다. 제품의 SQL 클라이언트에서 조회를 성공적으로 마친 증적만 실제 진단에 사용합니다. 실행 중인 Altibase·Tibero에서의 SQL 검증에는 유효한 라이선스가 필요합니다.
 
-Altibase와 Tibero의 `D-10`은 Bash와 기본 시스템 도구로 실행 중인 리스너의 설정 사본을 검사합니다. Altibase는 `altibase.properties`, Tibero는 `$TB_SID.tip` 경로를 첫 번째 인수로 전달합니다. 외부 허용 목록이 적용 중이면 그 사본을 두 번째 인수로 전달합니다. 대상 인스턴스에 적용된 사본인지 확인한 뒤 `CIIP_D10_ACTIVE_CONFIG=1`과 `CIIP_D10_ADDRESS_FAMILY=ipv4|ipv6|both` 중 실제 주소 체계를 지정합니다. 리스너 밖의 방화벽 정책은 별도로 확인합니다. Altibase 설정에 `NET_CONN_IP_STACK`이 명시되어 있으면 입력한 주소 체계와 대조합니다. 값이 일치하지 않거나 설정이 중복되면 수동진단으로 기록합니다. Altibase는 규칙의 적용 순서에 따라 판정이 달라지면 수동진단으로 보고합니다. 적용 순서를 실제 연결이나 해당 버전의 공급사 안내에서 확인했으면 `CIIP_ALTIBASE_ACCESS_RULE_ORDER=first-match` 또는 `permit-priority`를 지정합니다. Altibase의 양호 판정에는 기관이 허용하는 최소 프리픽스 길이 `CIIP_ALTIBASE_D10_MIN_PREFIX_IPV4`(1~32), `CIIP_ALTIBASE_D10_MIN_PREFIX_IPV6`(1~128) 중 주소 체계에 해당하는 값이 필요합니다. 유효한 허용 규칙 하나라도 이보다 넓으면 취약, 값이 없거나 형식이 틀리면 수동진단입니다. 규칙별로 비교하며 여러 규칙을 합친 범위는 계산하지 않습니다. Tibero의 외부 허용 목록에는 세미콜론으로 구분한 주소도 사용할 수 있습니다. [Tibero 외부 허용 목록 안내](https://support.tibero.com/hc/ko/articles/13805819738639-LSNR-INVITED-IP-LSNR-INVITED-IP-FILE-%EC%84%A4%EC%A0%95-%EC%8B%9C-%EC%A3%BC%EC%9D%98-%EC%82%AC%ED%95%AD)
+Altibase와 Tibero의 `D-10`은 Bash와 기본 시스템 도구로 실행 중인 리스너의 설정 사본을 검사합니다. Altibase는 `altibase.properties`, Tibero는 `$TB_SID.tip` 경로를 첫 번째 인수로 전달합니다. 외부 허용 목록이 적용 중이면 그 사본을 두 번째 인수로 전달합니다. 대상 인스턴스에 적용된 사본인지 확인한 뒤 `CIIP_D10_ACTIVE_CONFIG=1`과 `CIIP_D10_ADDRESS_FAMILY=ipv4|ipv6|both` 중 실제 주소 체계를 지정합니다. 리스너 밖의 방화벽 정책은 별도로 확인합니다. 인수를 생략하면 `ALTIBASE_HOME/conf/altibase.properties` 또는 `TB_HOME/config/$TB_SID.tip`의 접속 규칙을 참고로 표시하고 수동진단으로 기록합니다. Altibase 설정에 `NET_CONN_IP_STACK`이 명시되어 있으면 입력한 주소 체계와 대조합니다. 값이 일치하지 않거나 설정이 중복되면 수동진단으로 기록합니다. Altibase는 규칙의 적용 순서에 따라 판정이 달라지면 수동진단으로 보고합니다. 적용 순서를 실제 연결이나 해당 버전의 공급사 안내에서 확인했으면 `CIIP_ALTIBASE_ACCESS_RULE_ORDER=first-match` 또는 `permit-priority`를 지정합니다. Altibase의 양호 판정에는 기관이 허용하는 최소 프리픽스 길이 `CIIP_ALTIBASE_D10_MIN_PREFIX_IPV4`(1~32), `CIIP_ALTIBASE_D10_MIN_PREFIX_IPV6`(1~128) 중 주소 체계에 해당하는 값이 필요합니다. 유효한 허용 규칙 하나라도 이보다 넓으면 취약, 값이 없거나 형식이 틀리면 수동진단입니다. 규칙별로 비교하며 여러 규칙을 합친 범위는 계산하지 않습니다. Tibero의 외부 허용 목록에는 세미콜론으로 구분한 주소도 사용할 수 있습니다. [Tibero 외부 허용 목록 안내](https://support.tibero.com/hc/ko/articles/13805819738639-LSNR-INVITED-IP-LSNR-INVITED-IP-FILE-%EC%84%A4%EC%A0%95-%EC%8B%9C-%EC%A3%BC%EC%9D%98-%EC%82%AC%ED%95%AD)
 
 ### DBMS 진단
 
@@ -210,6 +210,10 @@ SQL Server와 Oracle에 직접 접속해 점검하면 건수만으로 판정하�
 
 Oracle `D-17`과 `D-20`은 조회한 계정이 `SYS`, `SYSTEM` 같은 Oracle 기본 관리자 계정뿐이면 승인 목록 없이도 양호로 판정합니다. 다른 계정이 있으면 승인 목록과 대조합니다.
 
+Oracle `D-07`은 `ORACLE_SID`를 지정하지 않으면 서버에서 보이는 모든 Oracle 인스턴스의 실행 계정을 확인합니다. 모두 root이면 취약, 모두 일반 계정이면 양호이고, 섞여 있거나 인스턴스 이름 또는 계정을 확인할 수 없으면 수동진단입니다. `DBMS_SID`는 서비스 이름일 수 있으므로 인스턴스를 고르는 데 쓰지 않습니다.
+
+Oracle `D-10`은 리스너와 같은 폴더의 `sqlnet.ora`에서 `TCP.VALIDNODE_CHECKING`과 `TCP.INVITED_NODES`를 읽습니다. 검사가 켜져 있고 허용 목록이 모두 IP 주소 하나씩이며 리스너가 시작된 뒤 파일이 바뀌지 않았으면 양호로 판정합니다. 대역, 호스트 이름, 포함 파일이 있거나 적용 여부를 확인할 수 없으면 수동진단입니다. 파일의 수정 시각과 상태 변경 시각을 모두 비교합니다. `lsnrctl status`의 `Uptime`으로 시간대를 확인할 수 없으면 리스너 시작 전후 하루 안에 바뀐 파일은 수동진단입니다. `D-15`의 양호 판정도 같은 방식으로 비교합니다.
+
 Oracle `D-12`는 실행 중인 리스너의 버전과 인증 방식을 함께 확인합니다. [KISA 상세가이드](https://www.kisa.or.kr/2060204/form?lang_type=KO&postSeq=22) 636쪽은 12c Release 2 이후를 적용 제외로 설명합니다. [Oracle의 12c Release 1 변경 내역](https://docs.oracle.com/en/database/oracle/oracle-database/18/upgrd/behavior-changes-oracle-database-12c-121.html)은 12.1부터 리스너 비밀번호 기능 지원이 종료됐다고 명시합니다. 이 프로젝트는 12.1도 로컬 OS 인증이 확인되면 `N/A`로 기록합니다. 12.1 점검 시 두 문서의 기준 차이와 기관의 적용 결정을 별도 검토 기록에 남기세요.
 
 Oracle `D-14`는 Oracle 서버에서 실행하고 주요 파일 목록을 모두 조회할 수 있는 서비스에 연결합니다. `TNS_ADMIN`을 지정할 때는 대상 설치의 네트워크 설정 디렉터리를 사용합니다. `D-15`는 `CIIP_ORACLE_LISTENER`로 지정한 리스너를 검사하며 기본값은 `LISTENER`입니다. 설정 파일의 수정 시각이 리스너 시작 시각과 같거나 더 최근이면 `수동진단`을 보고합니다. 재로드한 환경에서는 관리자가 적용 상태를 별도로 확인합니다. Oracle Free 23.26.3의 로컬 Docker에서 전체 26개 항목을 실행했고, 별도 리스너에서 설정 변경 직후의 `수동진단`과 재시작 후 설정과 권한에 따른 `양호` 및 `취약` 판정을 직접 확인했습니다.
@@ -248,13 +252,13 @@ Windows PowerShell D-07에서 `DB_HOST` 또는 `DB_PORT`를 지정하면 해당 
 
 SQL Server 연결에는 클라이언트가 검증할 수 있는 서버 인증서를 사용합니다. 자체 서명 인증서를 사용하는 격리 로컬 시험에서만 `CIIP_MSSQL_TRUST_SERVER_CERT=1`을 지정하면 스크립트가 `sqlcmd -C`를 사용합니다. 연결 상태는 같은 옵션의 `sqlcmd`에서 `SELECT ORIGINAL_LOGIN();`으로 먼저 확인합니다.
 
-- `D-14`에는 대상 Linux 호스트에서 확인한 주요 파일과 디렉터리의 절대 경로를 전달합니다. Windows 파일 및 레지스트리 ACL은 대상 호스트에서 확인합니다.
+- `D-14`에는 대상 Linux 호스트에서 확인한 주요 파일과 디렉터리의 절대 경로를 전달합니다. 기본 위치가 아닌 곳에 둔 파일은 경로를 전달해야 확인합니다. Windows 파일 및 레지스트리 ACL은 대상 호스트에서 확인합니다.
 - `D-18`, `D-20`, `D-21`, `D-26`에는 대상 데이터베이스 이름을 첫 번째 인수로 전달합니다. 생략하면 `master`를 조회합니다. 사용자 데이터베이스마다 해당 항목을 실행합니다.
 - Windows PowerShell의 `D-02`는 활성 서버 로그인 목록을 `CIIP_MSSQL_APPROVED_ACCOUNTS`로 지정한 UTF-8 파일과 대조합니다. 카탈로그와 대소문자까지 일치하는 로그인 이름을 한 줄에 하나씩 기록합니다.
 - Windows PowerShell의 `D-04`는 서버의 지정 고정 관리자 역할 및 `CONTROL SERVER` 권한의 직접·상속 부여를 승인 목록과 대조합니다. `CIIP_MSSQL_APPROVED_ADMIN_GRANTS`에 해당 인스턴스의 UTF-8 파일을 지정합니다. 예를 들어 `sa|ROLE:sysadmin` 또는 `계정명|SYSTEM:CONTROL SERVER`를 한 줄에 하나씩 기록합니다.
 - Windows PowerShell의 `D-06`은 실행 중인 SQL Server 엔진 인스턴스 하나의 활성 로그인 카탈로그를 확인합니다. `CIIP_MSSQL_ACCOUNT_USAGE_EVIDENCE`에 해당 인스턴스의 `계정명<TAB>사용 유형` UTF-8 파일을 지정합니다. 사용 유형은 `INDIVIDUAL`, `SHARED`, `NON_INTERACTIVE`, `UNKNOWN`입니다. 계정명은 카탈로그와 정확히 일치해야 합니다.
 - `D-25`는 `CIIP_MSSQL_APPROVED_BUILD`에 지정된 전체 빌드 번호와 실행 빌드를 비교합니다. 벤더 보안 권고와 기관 승인 내역을 확인한 빌드를 사용합니다.
-- `D-26`은 감사 대상의 구성, 활성화 및 실행 상태와 해당 대상에 연결된 활성 감사 사양을 집계합니다. SQL Server 2022 로컬 검증에서는 테스트 이벤트가 감사 파일에 기록된 것을 별도로 확인했습니다.
+- `D-26`은 감사 대상의 구성, 활성화 및 실행 상태와 해당 대상에 연결된 활성 감사 사양을 집계합니다. 서버 속성의 로그인 감사 수준도 표시하지만 이 값만으로 판정하지 않습니다. SQL Server 2022 로컬 검증에서는 테스트 이벤트가 감사 파일에 기록된 것을 별도로 확인했습니다.
 
 다음 내용을 `mssql-args.json`에 저장하고, `CIIP_RUN_ALL_ARGUMENTS=./mssql-args.json bash ./08.DBMS_MSSQL_run_all.sh`를 실행합니다. JSON과 텍스트 보고서는 `results/` 아래에 생성됩니다.
 

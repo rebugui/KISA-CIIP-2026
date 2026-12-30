@@ -22,9 +22,49 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
+# 첫 줄에 공유 행 수를, 다음 줄부터 행 번호와 접근 대상 옵션을 적는다.
+list_nfs_shares() {
+    command_exec LC_ALL=C awk '
+        { sub(/#.*/, "") }
+        /^[[:space:]]*$/ { next }
+        {
+            n++
+            more=($0 ~ /\\[[:space:]]*$/)
+            sub(/\\[[:space:]]*$/, "")
+            gsub(/["\047]/, "")
+            text=""
+            if (FILENAME ~ /dfstab$/) {
+                for (i=2; i<=NF; i++) {
+                    if ($i ~ /^-o/) { option=1; text=substr($i, 3) }
+                    else if ($i ~ /^[-\/]/) option=0
+                    else if (option) text=text "," $i
+                }
+                option=0
+            } else for (i=2; i<=NF; i++) text=text "," ($i ~ /^-/ ? substr($i, 2) : "host " $i)
+            shown=""; client=0
+            count=split(text, items, ",")
+            for (i=1; i<=count; i++) {
+                if (items[i] !~ /^(host |(ro|rw|access|root)(=|$))/) continue
+                if (items[i] ~ /^(host |(ro|rw|access)=)/) client=1
+                sub(/^host /, "", items[i])
+                shown=shown (shown == "" ? "" : ", ") items[i]
+            }
+            if (shown == "") shown="접근 옵션 없음"
+            if (more) shown=shown " (다음 행에 이어짐)"
+            else if (joined) shown=shown " (앞 행에서 이어짐)"
+            else if (FILENAME ~ /dfstab$/ && $1 != "share") shown="share 명령이 아님"
+            else if (!client) shown=shown " (클라이언트 미지정)"
+            joined=more
+            gsub(/[[:cntrl:]]/, "?", shown)
+            list=list "\n  - " FILENAME ":" NR "행 " shown
+        }
+        END { print (n+0) list }
+    ' "$1" 2>/dev/null
+}
+
 audit_unix_nfs_access() {
     local platform="$1" config="$2" table="${3-}" dfstab="${4-}"
-    local file result reported="" configured=0 violations=0 unknown=0 live="조회 불가"
+    local file result reported="" shares="" configured=0 violations=0 unknown=0 live="조회 불가"
     local policy_files=("$config")
     if [[ "$platform" == Solaris ]]; then
         policy_files+=("$table")
@@ -52,9 +92,9 @@ audit_unix_nfs_access() {
     done
     for file in "$config" ${dfstab:+"$dfstab"}; do
         [[ -e "$file" || -L "$file" ]] || continue
-        if [[ -f "$file" ]] &&
-           result=$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null); then
-            configured=$((configured + result))
+        if [[ -f "$file" ]] && result=$(list_nfs_shares "$file"); then
+            configured=$((configured + ${result%%$'\n'*}))
+            shares+="${result#"${result%%$'\n'*}"}"
         else
             unknown=$((unknown + 1))
         fi
@@ -67,9 +107,8 @@ audit_unix_nfs_access() {
             fi
             ;;
         HP-UX)
-            if [[ -f "$table" ]] &&
-               result=$(command_exec awk '!/^[[:space:]]*([#]|$)/ { n++ } END { print n+0 }' "$table" 2>/dev/null); then
-                live="${result}건"
+            if [[ -f "$table" ]] && result=$(list_nfs_shares "$table"); then
+                live="${result%%$'\n'*}건${result#"${result%%$'\n'*}"}"
             fi
             ;;
         Solaris)
@@ -82,7 +121,7 @@ audit_unix_nfs_access() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="설정 및 실행 공유를 승인된 디렉터리·클라이언트·권한과 대조하세요."
-    printf -v command_result -- '- 설정 선언: %s건\n- 실행 공유: %s\n- 파일 권한 위반: %s건\n- 설정 조회 불가: %s건' "$configured" "$live" "$violations" "$unknown"
+    printf -v command_result -- '- 설정 선언: %s건%s\n- 실행 공유: %s\n- 파일 권한 위반: %s건\n- 설정 조회 불가: %s건' "$configured" "$shares" "$live" "$violations" "$unknown"
     if [[ -n "$reported" ]]; then
         command_result+=$'\n'"${reported%$'\n'}"
     fi

@@ -3,16 +3,39 @@
 tc_note() { tc_details+="${tc_details:+$'\n'}- $*"; }
 tc_unknown() { tc_partial=1; tc_note "$*: 확인 불가"; }
 
+# Any user can write any path in a command line. Accept it from root or this user,
+# or when root or the process owner owns the directory.
+tc_owned_path() {
+    local -a web_source=(ls -Lnd "$2")
+    owner=""
+    [[ "$1" != 0 && "$1" != "$EUID" ]] || return 0
+    owner=$(ciip_web_filter awk 'NR==1 && $1~/^d/ && $3~/^[0-9]+$/ {print $3}' 2>/dev/null) || owner=""
+    [[ "$1" != '?' && ( "$owner" == 0 || "$owner" == "$1" ) ]]
+}
+
+# A finding or a clean result from an installation that is not running needs a review.
+tc_other_installation() {
+    [[ -n "${tc_other:-}" && ( "$1" == GOOD || ( "$1" == VULNERABLE && "$tc_running" == 1 ) ) ]] || return 1
+    if (( tc_running && tc_unread )); then
+        summary="실행 중인 Tomcat의 경로를 확인하지 못했습니다. 환경변수로 지정한 경로가 실행 중인 경로인지 확인하세요."
+    elif (( tc_running )); then
+        summary="환경변수로 지정한 경로가 실행 중인 Tomcat의 경로와 다릅니다. 실행 중인 경로를 CATALINA_BASE로 지정해 다시 점검하세요."
+    else
+        summary="실행 중인 Tomcat을 조회하지 못했습니다. 환경변수로 지정한 경로가 실행 중인 경로인지 확인하세요."
+    fi
+}
+
 tc_select_base() {
-    local rows row base="" logging="" count=0 uid owner="" process_uid=""
+    local rows row base="" logging="" home="" count=0 uid owner="" process_uid=""
     local -a web_source=(ps -e -ww -o uid= -o args=)
-    tc_details="" tc_partial=0 tc_running=0 tc_ambiguous=0 tc_logging=""
+    tc_details="" tc_partial=0 tc_running=0 tc_ambiguous=0 tc_logging="" tc_home="" tc_uid="" tc_other="" tc_unread=0
+    tc_running_bases=()
     if ! rows=$(ciip_web_filter awk '
         NF { seen=1 }
         {
             start=($1 ~ /^[0-9]+$/ ? 2 : 1)
                 if ($start !~ /(^|\/)java$/) next
-            b=l=""; found=bad=0
+            b=l=h=""; found=bad=0
             for(i=start+1;i<=NF;i++) {
                 if ($i=="org.apache.catalina.startup.Bootstrap") {
                     if ($(i+1)!="stop") found=1
@@ -20,13 +43,14 @@ tc_select_base() {
                 }
                 if ($i=="-config") bad=1
                 if ($i ~ /^-Dcatalina.base=/) {
-                    if (b!="") bad=1
+                    if (b!="" && b!=substr($i,index($i,"=")+1)) bad=1
                     b=substr($i,index($i,"=")+1)
                     if (i<NF && $(i+1) !~ /^-/ && $(i+1)!="org.apache.catalina.startup.Bootstrap") bad=1
                 }
+                if ($i ~ /^-Dcatalina.home=/) h=(h!="" || (i<NF && $(i+1) !~ /^-/ && $(i+1)!="org.apache.catalina.startup.Bootstrap") ? "?" : substr($i,index($i,"=")+1))
                 if ($i ~ /^-Djava.util.logging.config.file=/) l=substr($i,index($i,"=")+1)
             }
-                if(found) print (start==2 ? $1 : "?") "\t" (bad || b=="" ? "?" : b) "\tv" l
+                if(found) print (start==2 ? $1 : "?") "\t" (bad || b=="" ? "?" : b) "\tv" l "\tv" h
         }
         END { if(!seen) exit 1 }' 2>/dev/null); then
         tc_ambiguous=1
@@ -35,29 +59,46 @@ tc_select_base() {
         tc_note 'Tomcat: 실행 중이 아님'
     else
         tc_running=1
-        while IFS=$'\t' read -r uid row logging; do
+        while IFS=$'\t' read -r uid row logging home; do
             count=$((count+1))
             tc_note "실행 중인 catalina.base: $row (UID $uid)"
             process_uid=$uid
             tc_logging=${logging#v}
+            tc_home=${home#v}
             base=$row
+            tc_running_bases+=("$row")
         done <<< "$rows"
+        tc_uid=$process_uid
         if (( count == 1 )) && [[ "$base" == /* && "$base" != / && "$base" != *[[:cntrl:]]* ]]; then
-            if [[ "$process_uid" != 0 && "$process_uid" != "$EUID" ]]; then
-                web_source=(ls -Lnd "$base")
-                owner=$(ciip_web_filter awk 'NR==1 && $1~/^d/ && $3~/^[0-9]+$/ {print $3}' 2>/dev/null) || owner=""
-                if [[ "$process_uid" == '?' || ( "$owner" != 0 && "$owner" != "$process_uid" ) ]]; then
-                    tc_ambiguous=1
-                    tc_unknown "프로세스 UID $process_uid 및 경로 소유자 ${owner:-미확인} 일치 여부"
-                fi
+            if ! tc_owned_path "$process_uid" "$base"; then
+                tc_ambiguous=1
+                tc_unknown "프로세스 UID $process_uid 및 경로 소유자 ${owner:-미확인} 일치 여부"
             fi
             if (( ! tc_ambiguous )); then CATALINA_BASE=${base%/}; fi
         else
             tc_ambiguous=1
             tc_unknown "인스턴스 범위 ($count개)"
         fi
+        tc_home=${tc_home%/}
+        if (( tc_ambiguous )) || [[ "$tc_home" != /* || "$tc_home" == *[[:cntrl:]]* ]] ||
+           ! tc_owned_path "$process_uid" "$tc_home"; then tc_home=""; fi
     fi
     tc_base=${CATALINA_BASE:-${CATALINA_HOME:-}}
+    # An installation that is not running says nothing about the ones that are.
+    # Without a process list nobody knows which one is running.
+    if (( ! tc_running && tc_ambiguous )); then tc_other=$tc_base; fi
+    if (( tc_running && tc_ambiguous )) && [[ -n "$tc_base" ]]; then
+        tc_other=$tc_base
+        for row in "${tc_running_bases[@]}"; do
+            if [[ "$row" != /* ]]; then tc_unread=1; fi
+            if [[ "$tc_base" -ef "$row" ]]; then tc_other=""; fi
+        done
+        if [[ -n "$tc_other" ]]; then
+            row="실행 중인 Tomcat의 경로와 다름"
+            if (( tc_unread )); then row="실행 중인 Tomcat의 경로인지 확인 불가"; fi
+            tc_note "환경변수로 지정한 경로: $tc_other ($row)"
+        fi
+    fi
     tc_base=${tc_base%/}
     if (( tc_ambiguous )); then tc_base=""; fi
     if [[ "$tc_base" != /* || "$tc_base" == *[[:cntrl:]]* ]]; then
@@ -78,6 +119,34 @@ tc_read_server() {
         tc_inventory=""
         return 1
     fi
+}
+
+# Follow the only Realm of server.xml to its user file (tc_users). Succeeds only when
+# that Realm covers every host. A Realm inside a Context is the caller's check.
+tc_linked_users() {
+    local tag line name path extra ref="" realms=0 resources=0 engines=0 nested=1 hosts=0 file=""
+    tc_users=""
+    [[ -n "${tc_inventory:-}" ]] || return 1
+    while IFS=$'\t' read -r tag line name path extra; do
+        case "$tag" in
+            BASE) hosts=$((hosts+1)) ;;
+            DEPLOYMENT) return 1 ;;
+            SCOPE) engines=$line nested=$name; [[ "$path" == 0 ]] || return 1 ;;
+            REALM)
+                case "$name" in
+                    *.UserDatabaseRealm) realms=$((realms+1)); ref=${path#v}; ref=${ref:-UserDatabase} ;;
+                    *.MemoryRealm) realms=$((realms+1)); file=${extra#v}; file=${file:-conf/tomcat-users.xml} ;;
+                    *.LockOutRealm|*.CombinedRealm) ;;
+                    *) return 1 ;;
+                esac ;;
+            USERS)
+                if [[ -n "$ref" && "${name#v}" == "$ref" ]]; then resources=$((resources+1)); file=${path#v}; fi ;;
+        esac
+    done <<< "$tc_inventory"
+    (( realms == 1 && engines == 1 )) && (( hosts == 1 || ! nested )) || return 1
+    [[ -z "$ref" || "$resources" == 1 ]] && [[ -n "$file" && "$file" != *'$'* ]] || return 1
+    [[ "$file" == /* ]] || file=$tc_base/$file
+    tc_users=$file
 }
 
 tc_app() {
@@ -179,7 +248,11 @@ tc_effective_web() {
     local -a files
     tc_inventory_apps
     tc_enabled=0 tc_checked=0 tc_secure_apps=0 tc_constraints=0
-    if (( tc_dynamic )); then tc_unknown '동적 매핑 및 WEB-INF 라이브러리'; fi
+    if (( tc_dynamic )); then
+        if [[ "$mode" == ssi ]] && tomcat_unprivileged "${tc_contexts[@]}"; then
+            tc_note 'WEB-INF 라이브러리 또는 클래스: 있음 (SSI 실행에 필요한 privileged Context 없음)'
+        else tc_unknown '동적 매핑 및 WEB-INF 라이브러리'; fi
+    fi
     if [[ -z "$tc_base" ]]; then return 0; fi
     for file in "${tc_contexts[@]}"; do
         [[ "$file" != "$tc_server" ]] || continue
@@ -242,10 +315,12 @@ tc_effective_web() {
                 key=targets[url]; split(key,a,SUBSEP); split(url,b,SUBSEP)
                 type=cls[key]; dav=(type=="org.apache.catalina.servlets.WebdavServlet")
                 if (mode=="listings" && (dav || type=="org.apache.catalina.servlets.DefaultServlet")) {
+                    # Without a readable value a reviewer checks the default: the declaration may have been missed.
                     val=setting[key]
                     if (val=="true") active++
-                    else if ((key in setting) && val!="false") unknown++
-                    print "- " (key in place?place[key]:source[key]) " " a[1] " " a[3] " listings=" (key in setting?val:"기본값 false") " 매핑 " mapping[url] " " b[3]
+                    else if (val!="false") unknown++
+                    label=(val=="true"?"켜짐":val=="false"?"꺼짐":val==""?"확인 필요 (listings 값 미확인)":"확인 필요 (" val ")")
+                    print "- " (key in place?place[key]:source[key]) " " a[1] " " a[3] " 디렉터리 목록 표시: " label " 매핑 " mapping[url] " " b[3]
                 } else if ((mode=="dav" && dav) || (mode=="ssi" && type=="org.apache.catalina.ssi." (a[2]=="filter"?"SSIFilter":"SSIServlet"))) {
                     active++
                     print "- " source[key] " " a[1] " " a[3] " " type " 매핑 " mapping[url] " " b[3]
@@ -285,7 +360,7 @@ tc_mapping_result() {
 }
 
 tc_transport() {
-    local check=$1 facts tag line service address port ssl redirect proxy cert
+    local check=$1 facts tag line service address port ssl redirect proxy cert tls_text cert_text
     local tls=0 plain=0 front=0 loopback=1 ports=" " redirects="" missing=0
     tc_select_base
     result=MANUAL status=수동진단
@@ -308,7 +383,18 @@ tc_transport() {
         esac
         service=${service#v}; address=${address#v}; port=${port#v}
         ssl=${ssl#v}; redirect=${redirect#v}
-        tc_note "$tc_base/conf/server.xml:$line Service $service Connector ${address:-*}:${port:-미지정} SSLEnabled=${ssl:-false} redirectPort=${redirect:-미지정} 인증서 설정=$cert"
+        case "$ssl" in
+            [Tt][Rr][Uu][Ee]) tls_text=켜짐 ;;
+            [Ff][Aa][Ll][Ss][Ee]) tls_text=꺼짐 ;;
+            '') tls_text='꺼짐 (기본값)' ;;
+            *) tls_text='확인 불가' ;;
+        esac
+        case "$cert" in
+            true) cert_text=있음 ;;
+            false) cert_text=없음 ;;
+            *) cert_text='확인 불가' ;;
+        esac
+        tc_note "$tc_base/conf/server.xml:$line Service $service Connector ${address:-*}:${port:-미지정} TLS: $tls_text, 전환 포트: ${redirect:-미지정}, 인증서 설정: $cert_text"
         if [[ "$proxy" == true ]]; then front=1; fi
         case "$address" in 127.*|::1|'[::1]') ;; *) loopback=0 ;; esac
         if [[ ! "$port" =~ ^[0-9]{1,5}$ || "$address" == *'$'* ]] || (( 10#$port < 1 || 10#$port > 65535 )); then

@@ -93,9 +93,9 @@ try {
         if ($name -eq 'FastCgiModule' -or $image -eq 'iisfcgi.dll') { $fast = $true }
     }
     $evidence.Add("- 서버 전역 모듈: $($modules.Count)개")
-    $evidence.Add("- CGI: $cgi")
-    $evidence.Add("- ISAPI: $isapi")
-    $evidence.Add("- FastCGI: $fast")
+    $evidence.Add("- CGI: $(if ($cgi) { '등록' } else { '미등록' })")
+    $evidence.Add("- ISAPI: $(if ($isapi) { '등록' } else { '미등록' })")
+    $evidence.Add("- FastCGI: $(if ($fast) { '등록' } else { '미등록' })")
     if ($cgi -or $isapi) {
         $stage = '서버 ISAPI/CGI 제한 조회'
         $section = Invoke-CiipCommand { Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/security/isapiCgiRestriction' -ErrorAction Stop } `
@@ -104,16 +104,17 @@ try {
         $flags = @{notListedCgisAllowed=$cgi;notListedIsapisAllowed=$isapi}
         foreach ($flag in $flags.Keys) {
             if (!$flags[$flag]) { continue }
+            $kind = if ($flag -eq 'notListedCgisAllowed') { 'CGI' } else { 'ISAPI' }
             $value = [string]$section.$flag
             if ($value -in 'true','1') {
                 $classicDenied = $false
                 foreach ($n in $known.Keys) { if ($known[$n] -eq $flag) { $openNames[$n]=$true } }
-                $evidence.Add("- ${flag}: true (등록 모듈의 미지정 실행 허용 정책)")
+                $evidence.Add("- 미등록 $kind 실행: 허용")
             } elseif ($value -in 'false','0') {
-                $evidence.Add("- ${flag}: false")
+                $evidence.Add("- 미등록 $kind 실행: 차단")
             } else {
                 $review = $true
-                $evidence.Add("- ${flag}: 확인 불가")
+                $evidence.Add("- 미등록 $kind 실행: 확인 불가")
             }
         }
         if ($null -eq $section.Collection) { throw 'Missing restriction collection' }

@@ -64,7 +64,8 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="계정 잠금 여부와 로그인 실패 임계값의 유효 설정을 확인하세요."
     local source="$policy, $login, $user_attr"
-    local usable=true legacy=false
+    local usable=true legacy=false attr_file attr_readable=true
+    local attr_files=("$user_attr")
 
     version=$(command_exec uname -r)
     case "$version" in
@@ -107,6 +108,17 @@ diagnose() {
         fi
     fi
 
+    # Solaris 11은 /etc/user_attr.d의 파일도 함께 쓴다.
+    if [[ -e "$user_attr.d" || -L "$user_attr.d" ]]; then
+        source+=", $user_attr.d"
+        [[ -d "$user_attr.d" && -r "$user_attr.d" && -x "$user_attr.d" ]] || attr_readable=false
+        for attr_file in "$user_attr.d"/*; do
+            [[ -e "$attr_file" || -L "$attr_file" ]] || continue
+            [[ -f "$attr_file" && -r "$attr_file" ]] || attr_readable=false
+            attr_files+=("$attr_file")
+        done
+    fi
+
     if [[ "$usable" == true && "$locking" =~ ^([Yy][Ee][Ss]|[Nn][Oo])$ && "$retries" =~ ^[0-9]+$ ]]; then
         evidence="- 계정 잠금: ${locking}"$'\n'"- 로그인 실패 임계값: ${retries}회"
         if [[ "$locking" =~ ^[Nn][Oo]$ || ! "$retries" =~ ^0*([1-9]|10)$ ]]; then
@@ -117,12 +129,32 @@ diagnose() {
             result="GOOD"
             status="양호"
             summary="로그인 실패 임계값이 10회 이하로 설정돼 있습니다."
+        elif [[ "$attr_readable" == false ]]; then
+            evidence+=$'\n'"- 로컬 계정별 예외 설정: 확인 불가 ($user_attr.d 읽기 실패)"
         elif [[ -f "$user_attr" && -r "$user_attr" ]] &&
             overrides=$(command_exec LC_ALL=C awk -F: '
-                !/^[[:blank:]]*#/ && $5 ~ /(^|;)[[:blank:]]*(lock_after_retries|pam_policy)=/ { count++ }
-                END { print count+0 }
-            ' "$user_attr"); then
-            evidence+=$'\n'"- 로컬 계정별 예외 설정: ${overrides}건"
+                /^[[:blank:]]*#/ { next }
+                # 속성 값에는 audit_flags=lo\:no처럼 콜론이 들어갈 수 있다.
+                { attributes=$5; for (i=6; i<=NF; i++) attributes=attributes ":" $i }
+                attributes ~ /(^|;)[[:blank:]]*(lock_after_retries|pam_policy)=/ {
+                    line=""
+                    n=split(attributes, attribute, ";")
+                    for (i=1; i<=n; i++) {
+                        sub(/^[[:blank:]]+/, "", attribute[i])
+                        if (attribute[i] ~ /^(lock_after_retries|pam_policy)=/) line=line (line == "" ? "" : ", ") attribute[i]
+                    }
+                    list[++count]=$1 ": " line
+                }
+                END { print count+0; for (i=1; i<=count; i++) print list[i] }
+            ' "${attr_files[@]}"); then
+            local override shown
+            evidence+=$'\n'"- 로컬 계정별 예외 설정: ${overrides%%$'\n'*}건"
+            if [[ "$overrides" == *$'\n'* ]]; then
+                while IFS= read -r override; do
+                    ciip_display_name shown "$override"
+                    evidence+=$'\n'"  - $shown"
+                done <<< "${overrides#*$'\n'}"
+            fi
             if [[ "$overrides" == 0 ]]; then
                 result="GOOD"
                 status="양호"

@@ -34,6 +34,7 @@ root_list="$(mktemp)" || root_list=""
 if scan="$(CIIP_ROOT_LIST="$root_list" web_service_roots JEUS "$@" 2>/dev/null)"; then
     read -r result checked violations incomplete <<< "$scan"
     printf -v evidence -- '- 확인한 문서 루트: %s개\n- 기본·미승인 경로: %s개\n- 확인 필요: %s개' "$checked" "$violations" "$incomplete"
+    if (( ! $# )); then evidence="- 문서 루트: 입력 없음, 확인 불가"; fi
     if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
     case "$result" in
         GOOD) status="양호"; summary="제공된 설정의 문서 루트가 승인된 별도 경로로 지정되어 있습니다." ;;

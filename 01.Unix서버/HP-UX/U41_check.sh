@@ -26,7 +26,7 @@ audit_unix_automount() {
     local platform="$1" nfsconf="$2" mount_table="$3"
     shift 3
     local state result map active=0 configured=0 unknown=0 maps=0 off=false
-    local details="" display
+    local details="" display variable declared=""
     if result=$(count_unix_daemons 'automount|automountd|amd' details) && [[ "${result%%$'\n'*}" =~ ^[0-9]+$ ]]; then
         active="${result%%$'\n'*}"
         details="${result#"$active"}"
@@ -51,25 +51,19 @@ audit_unix_automount() {
             fi
             ;;
         HP-UX)
-            if state=$(read_unix_startup_switch "$nfsconf" AUTOMOUNT); then
-                ciip_display_name display "$nfsconf"
-                details+=$'\n'"- $display: AUTOMOUNT=${state:-미선언}"
+            # 둘 다 미선언이면 확인 불가다. 하나라도 1이거나 해석할 수 없으면 양호가 되지 않는다.
+            ciip_display_name display "$nfsconf"
+            for variable in AUTOMOUNT AUTOFS; do
+                state=$(read_unix_startup_switch "$nfsconf" "$variable") || { declared=""; break; }
+                details+=$'\n'"- $display: $variable=${state:-미선언}"
+                declared+="$state"
                 case "$state" in
                     enabled) configured=$((configured + 1)) ;;
                     disabled) off=true ;;
-                    *) unknown=$((unknown + 1)) ;;
-                esac
-            else
-                unknown=$((unknown + 1))
-            fi
-            if state=$(read_unix_startup_switch "$nfsconf" AUTOFS); then
-                ciip_display_name display "$nfsconf"
-                details+=$'\n'"- $display: AUTOFS=${state:-미선언}"
-                case "$state" in
-                    enabled) configured=$((configured + 1)) ;;
                     unknown) unknown=$((unknown + 1)) ;;
                 esac
-            fi
+            done
+            [[ -n "$declared" ]] || unknown=$((unknown + 1))
             ;;
         Solaris)
             if state=$(command_exec LC_ALL=C svcs -H -o state svc:/system/filesystem/autofs:default 2>/dev/null); then

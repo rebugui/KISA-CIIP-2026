@@ -36,6 +36,7 @@ if scan="$(webtob_handler SSI "" "$@" 2>/dev/null)"; then
     read -r result checked active candidates incomplete <<< "$scan"
     printf -v evidence -- '- 확인한 설정 파일: %s개\n- 처리 서버 연결이 있는 설정 파일: %s개\n- 관련 선언이 있는 설정 파일: %s개\n- 확인 필요: %s개' \
         "$checked" "$active" "$candidates" "$incomplete"
+    if (( ! $# )); then evidence="- SSI 연결: 입력 없음, 확인 불가"; fi
     case "$result" in
         GOOD) status="양호"; summary="확인된 SSI 설정이 가이드의 사용 제한 기준에 부합합니다." ;;
         VULNERABLE) status="취약"; summary="가이드 기준에 어긋나는 SSI 동작 설정이 확인됐습니다." ;;

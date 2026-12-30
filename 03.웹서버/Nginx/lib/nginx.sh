@@ -1,6 +1,7 @@
 #!/bin/bash
 source "$SCRIPT_DIR/lib/web_service_state.sh" || return 1
 source "$SCRIPT_DIR/lib/web_log_permissions.sh" || return 1
+source "$SCRIPT_DIR/lib/account_sources.sh" || return 1
 
 # Only retain build paths. Never log the contents of a configuration or -g.
 nginx_paths() {
@@ -22,17 +23,50 @@ nginx_note() {
 
 # Check metadata before invoking the configuration loader. No argv[0] taken
 # from a process listing is ever executed.
+# $2 is set for a directory above: a sticky bit there keeps the trusted entry in place.
 nginx_trusted() {
-    local path="$1" uid mode
-    [[ "$path" == /* && ! "$path" =~ [[:cntrl:]] && ! -L "$path" ]] || return 1
+    local path="$1" above="${2:-}" uid mode
+    ng_refused=""
+    [[ "$path" == /* && ! "$path" =~ [[:cntrl:]] ]] || return 1
+    # Only root may own or change a link, its original and every directory on the way.
+    if [[ -L "$path" ]]; then
+        if ! ciip_web_link_origin "$path"; then ng_refused="링크 원본 확인 불가"
+        elif [[ -n "$web_link_unsafe" ]]; then ng_refused="링크 경로의 소유자·쓰기 권한 확인 필요: $web_link_unsafe"; fi
+        [[ -z "$ng_refused" ]]
+        return
+    fi
+    [[ -z "$above" || $'\n'"${ng_above:-}" != *$'\n'"$path"$'\n'* ]] || return 0
     uid="$(read_web_log_owner "$path" 2>/dev/null)" || return 1
     mode="$(read_web_log_mode "$path" 2>/dev/null)" || return 1
-    [[ "$uid" =~ ^[0-9]+$ ]] && (( !(8#$mode & 0022) )) || return 1
-    [[ "$uid" == 0 || "$uid" == "$EUID" ]] && return 0
-    if [[ "$ng_workers" == pending ]]; then
-        ng_workers="$(ciip_web_worker_uids Nginx 2>/dev/null)" || ng_workers=""
+    # Debian used to ship /usr/local with a group that has no members. Such a group changes nothing.
+    if [[ -n "$above" ]] && (( (8#$mode & 01022) == 0020 )) && nginx_root_group "$path"; then mode=0; fi
+    [[ "$uid" =~ ^[0-9]+$ ]] && (( !(8#$mode & 0022) || (${above:-0} && 8#$mode & 01000) )) || return 1
+    if [[ "$uid" != 0 && "$uid" != "$EUID" ]]; then
+        if [[ "$ng_workers" == pending ]]; then
+            ng_workers="$(ciip_web_worker_uids Nginx 2>/dev/null)" || ng_workers=""
+        fi
+        [[ $'\n'"$ng_workers"$'\n' == *$'\n'"$uid"$'\n'* ]] || return 1
     fi
-    [[ $'\n'"$ng_workers"$'\n' == *$'\n'"$uid"$'\n'* ]]
+    if [[ "$path" != / ]]; then
+        uid="${path%/*}"
+        if ! nginx_trusted "${uid:-/}" 1; then
+            ng_refused="${ng_refused:-상위 폴더의 소유자·쓰기 권한 확인 필요: ${uid:-/}}"
+            return 1
+        fi
+    fi
+    if [[ -n "$above" ]]; then ng_above+="$path"$'\n'; fi
+}
+
+# Succeeds when root is the only account in the group of a directory and no ACL
+# gives another account access.
+nginx_root_group() {
+    local approved_uid=0 gid ls_flags=""
+    case "$(command_exec LC_ALL=C ls --version 2>/dev/null)" in
+        "ls (GNU coreutils)"*|"ls (uutils coreutils)"*) ls_flags="-ld" ;;
+    esac
+    ! web_log_path_needs_acl_review "$1" || return 1
+    gid="$(command_value stat -c '%g' "$1" 2>/dev/null || command_value stat -f '%g' "$1" 2>/dev/null)" || return 1
+    [[ "$gid" =~ ^[0-9]+$ ]] && web_log_group_member_state "$gid"
 }
 
 # Follow includes without evaluating file contents or loading modules. Keep the
@@ -43,8 +77,8 @@ nginx_preflight() {
     [[ "$ng_checked" != *$'\n'"$file"$'\n'* ]] || return 0
     ng_checked+=$'\n'"$file"$'\n'
     ng_records+="${ng_records:+$'\n'}$file"
-    if [[ ! -f "$file" ]] || ! nginx_trusted "$file" || ! nginx_trusted "${dir:-/}"; then
-        nginx_note "- 설정 검사 생략: $file (파일 또는 디렉터리 소유자·쓰기 권한 확인 필요)"
+    if ! nginx_trusted "$file" || [[ ! -f "$file" ]] || ! nginx_trusted "${dir:-/}"; then
+        nginx_note "- 설정 검사 생략: $file (${ng_refused:-파일 또는 디렉터리 소유자·쓰기 권한 확인 필요})"
         return 1
     fi
     children="$(ciip_web_filter awk -f "$SCRIPT_DIR/lib/nginx_config.awk" scope=includes 2>/dev/null)" || return 1
@@ -52,9 +86,10 @@ nginx_preflight() {
         [[ "$kind" == include ]] || continue
         [[ "$pattern" == /* ]] || pattern="${ng_main%/*}/$pattern"
         dir=${pattern%/*}
+        ng_refused=""
         if [[ "$dir" == *[\*\?\[]* ]] || ! nginx_trusted "${dir:-/}"; then
             ng_records+=$'\n'"${dir:-/}"
-            nginx_note "- include 디렉터리: $dir (권한 또는 범위 확인 필요)"
+            nginx_note "- include 디렉터리: $dir (${ng_refused:-권한 또는 범위 확인 필요})"
             return 1
         fi
         if [[ "$pattern" == *[\*\?\[]* ]]; then
@@ -71,7 +106,7 @@ nginx_preflight() {
 
 nginx_select() {
     local standard masters line owner binary arg value config="" prefix="" requested="${CIIP_NGINX_CONFIG:-}"
-    local ng_checked="" i main="" options="" multiple=0
+    local ng_checked="" ng_above="" ng_refused="" i main="" options="" multiple=0
     local -a argv
     ng_prefix="" ng_main="" ng_options=()
     [[ -z "$requested" ]] || nginx_note "- 지정 설정: ${requested//[[:cntrl:]]/?}"

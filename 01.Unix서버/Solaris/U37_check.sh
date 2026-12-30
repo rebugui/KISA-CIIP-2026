@@ -68,6 +68,22 @@ audit_unix_schedule_permissions() {
 
     for file in "${files[@]}"; do
         [[ -e "$file" || -L "$file" ]] || continue
+        if [[ -p "$file" ]]; then
+            # cron이 만드는 FIFO는 ls 권한으로 비교한다(root 소유, 0640 이내).
+            metadata=$(command_exec LC_ALL=C ls "$ls_flags" "$file" 2>/dev/null) || metadata=""
+            read -r mode _ uid _ <<< "$metadata"
+            checked=$((checked + 1))
+            evidence+="- $file: FIFO ${mode:-조회 불가}, UID ${uid:-확인 불가}"$'\n'
+            if [[ ! "$mode" =~ ^p ]]; then
+                unknown=$((unknown + 1))
+            elif [[ "$uid" != 0 || ! "$mode" =~ ^p[r-][w-]-[r-]----- ]]; then
+                violations=$((violations + 1))
+            elif [[ ! "$mode" =~ ^p.{9}[.-]?$ ]]; then
+                unknown=$((unknown + 1))
+                evidence+="- $file: 확장 권한 추가 확인 필요"$'\n'
+            fi
+            continue
+        fi
         if ! metadata=$(read_unix_file_metadata "$file") || [[ ! "$metadata" =~ ^([0-7]{4}):([0-9]+)$ ]]; then
             unknown=$((unknown + 1))
             evidence+="- $file: 메타데이터 조회 불가"$'\n'

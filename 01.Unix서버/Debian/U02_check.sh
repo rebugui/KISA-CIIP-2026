@@ -37,12 +37,22 @@ GUIDELINE_REMEDIATION="root 계정을 포함한 사용자 계정의 비밀번호
 # ============================================================================
 
 # 진단 수행
+# PAM 파일에서 주석을 지우고 줄 끝의 \로 이어진 행을 한 행으로 합친다.
+pam_rows() {
+    command_exec sed -e ':a' -e 's/#.*//' -e '/\\[[:space:]]*$/{' -e '$!{' -e 'N' -e 's/\\[[:space:]]*\n/ /' -e 'ba' -e '}' -e '}' -- "$1" 2>/dev/null
+}
+
 # PAM 비밀번호 스택의 이전 비밀번호 기억 설정: ok(4회 이상), low(4회 미만), unknown(미설정·확인 불가).
 password_remember_state() {
     local file="$1" lines line value state=unknown conf=/etc/security/pwhistory.conf by_default
     local re='^[[:space:]]*password[[:space:]]+(required|requisite|sufficient|\[[^]]*\])[[:space:]]+[^[:space:]]*pam_(pwhistory|unix)[.]so'
     local arg='[[:space:]]remember=([0-9]+)[[:space:]]'
-    [[ -f "$file" && -r "$file" ]] && lines="$(command_exec sed 's/#.*//' "$file" 2>/dev/null)" || { echo unknown; return 0; }
+    [[ -f "$file" && -r "$file" ]] && lines="$(pam_rows "$file")" || { echo unknown; return 0; }
+    if [[ "$lines" != *pwhistory* && "$lines" != *remember* && "$lines" != *conf=* &&
+          "$lines" != *include* && "$lines" != *substack* ]]; then
+        echo absent
+        return 0
+    fi
     while IFS= read -r line; do
         [[ "$line" =~ $re ]] || continue
         value="" by_default=""
@@ -75,7 +85,8 @@ apply_password_remember() {
         case "$result" in
             ok*) states+=$'\n'"- 비밀번호 기억($file): 4회 이상${result#ok}" ;;
             low) states+=$'\n'"- 비밀번호 기억($file): 4회 미만" ;;
-            *) states+=$'\n'"- 비밀번호 기억($file): 설정 없음 또는 확인 불가" ;;
+            absent) states+=$'\n'"- 비밀번호 기억($file): 설정 없음"; result=unknown ;;
+            *) states+=$'\n'"- 비밀번호 기억($file): 확인 불가" ;;
         esac
         [[ "$result" != low ]] || low=1
         [[ "$result" != unknown ]] || unknown=1
@@ -96,6 +107,22 @@ apply_password_remember() {
             inspection_summary+=" 이전 비밀번호 기억 4회 이상도 확인했습니다."
         fi
     fi
+}
+
+# 실제 적용 순서로 읽을 파일을 정한다: pwquality.conf.d/*.conf를 이름순으로 읽고 본 파일을 마지막에 읽으므로
+# 같은 값은 뒤에 읽은 파일이 이긴다. 하위 파일을 모두 읽지 못하면 본 파일만 쓰고 dropin_unknown을 true로 둔다.
+pwquality_file_list() {
+    local dir="$1.d" file
+    pwquality_files=() dropin_unknown=false
+    if [[ -e "$dir" || -L "$dir" ]]; then
+        [[ -d "$dir" && -r "$dir" && -x "$dir" ]] || dropin_unknown=true
+        while IFS= read -r -d '' file; do
+            [[ -f "$file" && -r "$file" ]] || dropin_unknown=true
+            pwquality_files+=("$file")
+        done < <(LC_ALL=C; shopt -s nullglob dotglob; for file in "$dir"/*.conf; do printf '%s\0' "$file"; done)
+        [[ "$dropin_unknown" == false ]] || pwquality_files=()
+    fi
+    [[ ! -f "$1" || ! -r "$1" ]] || pwquality_files+=("$1")
 }
 
 diagnose() {
@@ -137,33 +164,41 @@ diagnose() {
             continue
         fi
         [[ -e "$pam_file" ]] || continue
-        if pam_output="$(command_exec grep -E "$module_pattern" "$pam_file" 2>/dev/null)"; then
+        if ! pam_rows "$pam_file" >/dev/null; then
+            pam_unknown=true
+            unreadable+=("$pam_file")
+        elif pam_output="$(pam_rows "$pam_file" | grep -E "$module_pattern")"; then
             found_pam_module=true
             active_pam_file="$pam_file"
             break
-        elif (( $? > 1 )); then
-            pam_unknown=true
-            unreadable+=("$pam_file")
         fi
     done
 
     if [ "$found_pam_module" = true ]; then
-        # 각 설정값 추출
-        local minlen=$(echo "$pam_output" | grep -oP 'minlen=\K[0-9]+' | head -1)
-        local ucredit=$(echo "$pam_output" | grep -oP 'ucredit=\K-?[0-9]+' | head -1)
-        local lcredit=$(echo "$pam_output" | grep -oP 'lcredit=\K-?[0-9]+' | head -1)
-        local dcredit=$(echo "$pam_output" | grep -oP 'dcredit=\K-?[0-9]+' | head -1)
-        local ocredit=$(echo "$pam_output" | grep -oP 'ocredit=\K-?[0-9]+' | head -1)
+        # 이름은 대소문자를 구분하지 않으며 한 행에서는 마지막 인자가 적용된다.
+        local minlen=$(echo "$pam_output" | grep -ioP '.*\sminlen=\K[0-9]+' | head -1)
+        local ucredit=$(echo "$pam_output" | grep -ioP '.*\sucredit=\K-?[0-9]+' | head -1)
+        local lcredit=$(echo "$pam_output" | grep -ioP '.*\slcredit=\K-?[0-9]+' | head -1)
+        local dcredit=$(echo "$pam_output" | grep -ioP '.*\sdcredit=\K-?[0-9]+' | head -1)
+        local ocredit=$(echo "$pam_output" | grep -ioP '.*\socredit=\K-?[0-9]+' | head -1)
+        local enforcing=$(echo "$pam_output" | grep -ioP '.*\senforcing=\K[^\s#]*' | head -1)
 
-        # PAM 행에 없는 값은 pwquality.conf에서 읽는다(PAM 인자 우선, 마지막 선언 적용).
-        local pwquality_conf="/etc/security/pwquality.conf" conf_used="" key value
-        if [[ "$pam_output" == *pam_pwquality.so* && "$pam_output" != *[[:space:]]conf=* &&
-              -f "$pwquality_conf" && -r "$pwquality_conf" ]]; then
-            for key in minlen ucredit lcredit dcredit ocredit; do
+        # PAM 행에 없는 값은 pwquality.conf와 pwquality.conf.d에서 읽는다(PAM 인자 우선, 마지막 선언 적용).
+        local pwquality_conf="/etc/security/pwquality.conf" conf_used="" key value source dropin_unknown=false
+        local minlen_from="" ucredit_from="" lcredit_from="" dcredit_from="" ocredit_from="" enforcing_from=""
+        local -a pwquality_files=()
+        if [[ "$pam_output" == *pam_pwquality.so* && "$pam_output" != *[[:space:]]conf=* ]]; then
+            pwquality_file_list "$pwquality_conf"
+            [[ "$dropin_unknown" == false ]] || unreadable+=("$pwquality_conf.d")
+        fi
+        if (( ${#pwquality_files[@]} )); then
+            for key in minlen ucredit lcredit dcredit ocredit enforcing; do
                 [[ -z "${!key}" ]] || continue
-                value="$(command_exec awk -v key="$key" '{ sub(/#.*/, ""); sub(/=/, " ") } $1 == key { v = (NF == 2) ? $2 : "invalid" } END { print v }' "$pwquality_conf" 2>/dev/null)" || value=""
-                [[ "$value" =~ ^-?[0-9]+$ ]] || continue
+                value="$(command_exec awk -v key="$key" '{ sub(/#.*/, ""); sub(/=/, " ") } tolower($1) == key { v = (NF == 2) ? $2 : "invalid"; f = FILENAME } END { print v " " f }' "${pwquality_files[@]}" 2>/dev/null)" || value=""
+                source="${value#* }" value="${value%% *}"
+                [[ "$value" =~ ^-?[0-9]+$ || ( "$key" == enforcing && -n "$value" ) ]] || continue
                 printf -v "$key" '%s' "$value"
+                ciip_display_name "${key}_from" "$source"
                 conf_used+=" ${key}=${value}"
             done
         fi
@@ -174,7 +209,7 @@ diagnose() {
         config_details="${config_details}lcredit=${lcredit:-미설정}, "
         config_details="${config_details}dcredit=${dcredit:-미설정}, "
         config_details="${config_details}ocredit=${ocredit:-미설정}"
-        [[ -z "$conf_used" ]] || config_details+=" (pwquality.conf 값:${conf_used})"
+        [[ -z "$conf_used" ]] || config_details+=" (pwquality 설정 파일 값:${conf_used})"
 
         # 판정: 모든 설정이 적절한지 확인
         # minlen >= 8, ucredit <= -1, lcredit <= -1, dcredit <= -1, ocredit <= -1
@@ -293,7 +328,7 @@ diagnose() {
         login_defs_output="- PASS_MAX_DAYS: ${pass_max_days:-설정 없음}${newline}- PASS_MIN_DAYS: ${pass_min_days:-설정 없음}"
     fi
 
-    local account_age_unknown=true account_age_counts=""
+    local account_age_unknown=true account_age_counts="" account_age_list="" account_name account_min account_max
     if [[ -r /etc/passwd && -r /etc/shadow ]] &&
        account_age_counts="$(command_exec awk -F: '
            FNR == NR { shell[$1] = $7; next }
@@ -301,13 +336,17 @@ diagnose() {
                $2 != "" && $2 !~ /^[!*]/ {
                checked++
                if ($4 !~ /^[0-9]+$/ || $5 !~ /^[0-9]+$/ ||
-                   $4 < 1 || $5 > 90 || $5 < $4) bad++
+                   $4 < 1 || $5 > 90 || $5 < $4) row[++bad] = $1 ":" $4 ":" $5
            }
-           END { printf "%d:%d", checked, bad }
+           END { printf "%d:%d", checked, bad; for (i=1; i<=bad; i++) printf "\n%s", row[i] }
        ' /etc/passwd /etc/shadow 2>/dev/null)" &&
-       [[ "$account_age_counts" =~ ^([0-9]+):([0-9]+)$ ]]; then
+       [[ "${account_age_counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+)$ ]]; then
         account_age_unknown=false
-        login_defs_output+="${newline}- 기존 로컬 계정 사용 기간: 확인 ${BASH_REMATCH[1]}개, 기준 미충족 ${BASH_REMATCH[2]}개"
+        while IFS=: read -r account_name account_min account_max; do
+            ciip_display_name account_name "$account_name"
+            account_age_list+="${newline}  - ${account_name} (최소 ${account_min:-설정 없음}${account_min:+일}, 최대 ${account_max:-설정 없음}${account_max:+일})"
+        done < <(tail -n +2 <<< "$account_age_counts")
+        login_defs_output+="${newline}- 기존 로컬 계정 사용 기간: 확인 ${BASH_REMATCH[1]}개, 기준 미충족 ${BASH_REMATCH[2]}개${account_age_list}"
         config_details+=" | [기존 로컬 계정] 확인 ${BASH_REMATCH[1]}개, 기간 기준 미충족 ${BASH_REMATCH[2]}개"
         if [[ "${BASH_REMATCH[2]}" != 0 ]]; then
             age_ok=false
@@ -339,11 +378,16 @@ diagnose() {
     elif [[ "$complexity_review" == true ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
-        inspection_summary="PAM 행에 없는 복잡성 값을 pwquality.conf 등 실제 적용 설정에서 확인하세요 (${config_details})"
+        inspection_summary="PAM 행에 없는 복잡성 값을 pwquality.conf와 pwquality.conf.d 등 실제 적용 설정에서 확인하세요 (${config_details})"
     elif [[ "$account_age_unknown" == true ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="기존 로컬 계정의 비밀번호 사용 기간을 조회할 수 없습니다 (${config_details})"
+    elif [[ -n "${enforcing:-}" && ! "$enforcing" =~ ^-?[0-9]*[1-9][0-9]*$ ]]; then
+        # enforcing이 0이면 경고만 하고 기준에 맞지 않는 비밀번호로도 바꿔 준다.
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="복잡성 값과 사용 기간은 기준을 충족하지만 enforcing 설정 때문에 기준에 맞지 않는 비밀번호가 거부되지 않을 수 있습니다. enforcing 값을 확인하세요 (${config_details})"
     else
         diagnosis_result="GOOD"
         status="양호"
@@ -352,9 +396,10 @@ diagnose() {
 
     if [[ "$found_pam_module" == true ]]; then
         pam_output="- PAM 복잡성 설정(${active_pam_file}): ${pam_output//$newline/ / }"
-        for key in minlen ucredit lcredit dcredit ocredit; do
+        for key in minlen ucredit lcredit dcredit ocredit ${enforcing:+enforcing}; do
             pam_output+="${newline}- ${key}: ${!key:-설정 없음}"
-            [[ "$conf_used " != *" ${key}="* ]] || pam_output+=" (/etc/security/pwquality.conf)"
+            source="${key}_from"
+            [[ -z "${!source}" ]] || pam_output+=" (${!source})"
         done
     fi
     command_result="${pam_output}${newline}${login_defs_output}"

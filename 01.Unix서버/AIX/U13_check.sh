@@ -140,19 +140,28 @@ diagnose() {
     # echo "설명: ${inspection_summary}"
     # echo ""
 
-    local weak_accounts=""
+    # 알려진 약한 알고리즘만 취약으로 정하고, 모르는 {이름}은 확인 대상으로 둔다.
+    local weak_accounts="" unknown_accounts="" stored=""
     if [ -r /etc/security/passwd ]; then
-        weak_accounts=$(command_exec awk '
+        stored=$(command_exec awk '
             /^[^[:space:]:]+:/ { user=$1; sub(/:.*/, "", user); next }
             $1 == "password" && $2 == "=" {
-                if ($3 ~ /^[{]smd5[}]/ || (length($3) == 13 && $3 ~ /^[.\/0-9A-Za-z]+$/)) printf "%s ", user
+                name=tolower($3)
+                if (name ~ /^[{](smd5|ssha1|sblowfish)[}]/ || (length($3) == 13 && $3 ~ /^[.\/0-9A-Za-z]+$/)) weak=weak user " "
+                else if (name ~ /^[{]/ && name !~ /^[{]s?sha(256|512)[}]/) {
+                    sub(/[}].*/, "}", name)
+                    unknown=unknown user name " "
+                }
             }
+            END { print weak "|" unknown }
         ' /etc/security/passwd 2>/dev/null || true)
+        weak_accounts="${stored%%|*}"
+        unknown_accounts="${stored#*|}"
     fi
     if [ -n "$weak_accounts" ]; then
         diagnosis_result="VULNERABLE"
         status="취약"
-        inspection_summary="취약한 알고리즘(MD5·crypt)으로 저장된 계정: ${weak_accounts% }"
+        inspection_summary="취약한 알고리즘(MD5·SHA-1·Blowfish·crypt)으로 저장된 계정: ${weak_accounts% }"
         command_result="- ${inspection_summary}"
     elif { [ ! -r /etc/security/user ] || [ ! -r /etc/security/passwd ]; } && { [ -z "$pwd_algorithm" ] || [ "$is_secure" = true ]; }; then
         diagnosis_result="MANUAL"
@@ -189,7 +198,7 @@ diagnose() {
                         command_result+=$'\n- 저장 해시: 확인 불가'
                     fi
                     ;;
-                ""|crypt|smd5)
+                ""|crypt|smd5|ssha1|sblowfish)
                     diagnosis_result="VULNERABLE"
                     status="취약"
                     inspection_summary="새 비밀번호에 취약한 알고리즘 사용 (pwd_algorithm: ${usw_algorithm:-미설정, crypt})"
@@ -201,6 +210,13 @@ diagnose() {
                     ;;
             esac
         fi
+    fi
+
+    if [ "$diagnosis_result" = GOOD ] && [ -n "$unknown_accounts" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="저장된 비밀번호 알고리즘의 SHA-2 이상 여부 확인 필요: ${unknown_accounts% }"
+        command_result+=$'\n'"- 알고리즘 확인이 필요한 계정: ${unknown_accounts% }"
     fi
 
     save_dual_result \

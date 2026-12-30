@@ -38,7 +38,7 @@ diagnose() {
     local status="수동진단"
     local inspection_summary="실행 중인 FTP 서비스의 접속 배너에서 제품명·버전·시스템 정보가 노출되는지 확인하세요."
     local command_result=""
-    local file counts line display banners files
+    local file config counts line display banners files
     command_none "기본 경로에서 vsftpd·ProFTPD 설정 파일을 찾지 못함"
     for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
         [[ -f "$file" ]] || continue
@@ -67,28 +67,30 @@ diagnose() {
             command_result+="- ${file}: 확인 불가 (설정 조회 실패)"$'\n'
         fi
     done
-    if [[ -f /etc/proftpd/proftpd.conf ]] &&
-       counts="$(command_exec awk '
-           tolower($1) == "serverident" {
-               rows=rows "\n" NR ":" $0
-               mode=tolower($2)
-               if (mode == "off") disabled++
-               else if (mode == "on" && ($3 == "" || $3 ~ /^#/)) standard++
-               else if (mode == "on") custom++
-               else unknown++
-           }
-           END { printf "%d:%d:%d:%d%s", standard, disabled, custom, unknown, rows }
-       ' /etc/proftpd/proftpd.conf 2>/dev/null)" &&
-       [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
-        command_result+="- ProFTPD ServerIdent: 기본 On ${BASH_REMATCH[1]}건, Off ${BASH_REMATCH[2]}건, 사용자 지정 On ${BASH_REMATCH[3]}건, 추가 확인 ${BASH_REMATCH[4]}건"$'\n'
-        while IFS= read -r line; do
-            [[ "$line" =~ ^[0-9]+:[[:space:]]*[Ss] ]] || continue
-            ciip_display_name display "$line"
-            command_result+="  - /etc/proftpd/proftpd.conf:$display"$'\n'
-        done <<< "$counts"
-    elif [[ -f /etc/proftpd/proftpd.conf ]]; then
-        command_result+="- ProFTPD ServerIdent: 확인 불가 (설정 조회 실패)"$'\n'
-    fi
+    for config in /etc/proftpd.conf /etc/proftpd/proftpd.conf; do
+        if [[ -f "$config" ]] &&
+           counts="$(command_exec awk '
+               tolower($1) == "serverident" {
+                   rows=rows "\n" NR ":" $0
+                   mode=tolower($2)
+                   if (mode == "off") disabled++
+                   else if (mode == "on" && ($3 == "" || $3 ~ /^#/)) standard++
+                   else if (mode == "on") custom++
+                   else unknown++
+               }
+               END { printf "%d:%d:%d:%d%s", standard, disabled, custom, unknown, rows }
+           ' "$config" 2>/dev/null)" &&
+           [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+            command_result+="- ProFTPD ServerIdent ($config): 기본 On ${BASH_REMATCH[1]}건, Off ${BASH_REMATCH[2]}건, 사용자 지정 On ${BASH_REMATCH[3]}건, 추가 확인 ${BASH_REMATCH[4]}건"$'\n'
+            while IFS= read -r line; do
+                [[ "$line" =~ ^[0-9]+:[[:space:]]*[Ss] ]] || continue
+                ciip_display_name display "$line"
+                command_result+="  - $config:$display"$'\n'
+            done <<< "$counts"
+        elif [[ -f "$config" ]]; then
+            command_result+="- ProFTPD ServerIdent ($config): 확인 불가 (설정 조회 실패)"$'\n'
+        fi
+    done
     command_result="${command_result%$'\n'}"
     command_result="${command_result:-- FTP 배너 설정: 확인 불가 (기본 경로의 설정 파일 미확인)}"
 

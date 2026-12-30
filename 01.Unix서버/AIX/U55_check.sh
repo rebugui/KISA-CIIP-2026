@@ -24,7 +24,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
 audit_unix_ftp_accounts() {
-    local etc="$1" file result configured="" checked violations uncertain
+    local etc="$1" file result configured="" checked violations uncertain account accounts=""
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="실제 FTP 서비스 계정과 로컬 또는 디렉터리 서비스의 로그인 셸을 확인하세요."
@@ -113,7 +113,7 @@ audit_unix_ftp_accounts() {
             }
         }
         $1 in candidates {
-            rows[$1]++
+            if (!rows[$1]++) names[++listed]=$1
             if (NF != 7 || $3 !~ /^[0-9]+$/) invalid[$1]=1
             else shells[$1]=$7
         }
@@ -126,10 +126,22 @@ audit_unix_ftp_accounts() {
                 }
             }
             print checked+0, violations+0, unknown+0
+            for (i=1; i<=listed; i++) {
+                name=names[i]
+                if (rows[name] == 1 && !invalid[name] &&
+                    shells[name] !~ /^\/(bin|sbin|usr\/bin|usr\/sbin)\/(false|nologin)$/)
+                    print name " (셸 " (shells[name] == "" ? "비어 있음" : shells[name]) ")"
+            }
         }
     ' "$etc/passwd" 2>/dev/null); then
-        read -r checked violations uncertain <<< "$result"
-        printf -v command_result -- '- 확인한 로컬 FTP 계정: %s개\n- 제한 셸 미설정: %s개\n- 추가 확인: %s건' "$checked" "$violations" "$uncertain"
+        read -r checked violations uncertain <<< "${result%%$'\n'*}"
+        if (( violations > 0 )); then
+            while IFS= read -r account; do
+                ciip_display_name account "$account"
+                accounts+=$'\n'"  - $account"
+            done <<< "${result#*$'\n'}"
+        fi
+        printf -v command_result -- '- 확인한 로컬 FTP 계정: %s개\n- 제한 셸 미설정: %s개%s\n- 추가 확인: %s건' "$checked" "$violations" "$accounts" "$uncertain"
         if (( violations > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"

@@ -7,8 +7,32 @@ if [[ -z "${CIIP_JEUS_SECURITY_DIR:-}" && "${JEUS_HOME:-}" == /* ]]; then
     for jeus_domain in "${JEUS_HOME%/}"/domains/*/config/security/SYSTEM_DOMAIN "${JEUS_HOME%/}"/*/config/security/SYSTEM_DOMAIN; do
         [[ ! -d "$jeus_domain" ]] || jeus_domains+=("$jeus_domain")
     done
-    if (( ${#jeus_domains[@]} == 1 )); then export CIIP_JEUS_SECURITY_DIR="${jeus_domains[0]}"; fi
+    # A folder that this account cannot open may be another domain.
+    jeus_hidden=0
+    if [[ -d "${JEUS_HOME%/}/domains" && ! -r "${JEUS_HOME%/}/domains" ]]; then jeus_hidden=1; fi
+    for jeus_domain in "${JEUS_HOME%/}"/domains "${JEUS_HOME%/}"/domains/* \
+                       "${JEUS_HOME%/}"/domains/*/config "${JEUS_HOME%/}"/domains/*/config/security; do
+        # A file system mounted on domains has this root-only folder. It is not a domain.
+        [[ "$jeus_domain" != */domains/lost+found ]] || continue
+        if [[ -d "$jeus_domain" && ! -x "$jeus_domain" || -L "$jeus_domain" && ! -e "$jeus_domain" ]]; then jeus_hidden=1; fi
+    done
+    if (( ${#jeus_domains[@]} == 1 && ! jeus_hidden )); then export CIIP_JEUS_SECURITY_DIR="${jeus_domains[0]}"; fi
 fi
+
+# Sets jeus_domain_dir to the reviewed domain. Fails when another installed domain could be the target.
+jeus_find_domain() {
+    local security="${CIIP_JEUS_SECURITY_DIR:-}" other
+    jeus_domain_dir=""
+    security="${security%/}"
+    [[ "$security" == /*/config/security/SYSTEM_DOMAIN && -d "$security" ]] || return 1
+    security="${security%/config/security/SYSTEM_DOMAIN}"
+    if [[ -n "${jeus_domains[0]:-}" ]]; then
+        for other in "${JEUS_HOME%/}"/domains/*/config/domain.xml "${JEUS_HOME%/}"/*/config/domain.xml; do
+            [[ ! -e "$other" || "$other" -ef "$security/config/domain.xml" ]] || return 1
+        done
+    fi
+    jeus_domain_dir="$security"
+}
 
 jeus_facts() {
     web_xml_facts "$SCRIPT_DIR/lib/jeus_facts.xsl" "$@"
@@ -118,24 +142,24 @@ jeus_mappings() (
     local details=""
     local -a runner=()
     if declare -F command_exec >/dev/null; then runner=(command_exec); fi
-    local policy="$1" file checked=0 total=0 excess=0 partial=0 metrics count unmatched verdict=MANUAL tmp
+    local policy="$1" file checked=0 total=0 excess=0 partial=0 approved=1 metrics count unmatched verdict=MANUAL tmp
     shift
     tmp=$(mktemp -d) || return 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     if ! web_snapshot "$policy" "$tmp/policy" ||
        ! ${runner[@]+"${runner[@]}"} awk -F '\t' '{sub(/\r$/,"")} NF!=2 || $1=="" || seen[$0]++ {exit 1}' "$tmp/policy"; then
-        details=$'\n- 승인 매핑 목록: 미지정'
-        if [[ -n "$policy" ]]; then details=""; jeus_path_note "승인 매핑 목록 확인 불가" "$policy"; fi
-        printf 'MANUAL 0 0 0 1%s\n' "${CIIP_COMMAND_LOG:+$details}"
-        return
-    fi
-    if declare -F command_read >/dev/null; then command_read "$tmp/policy"; fi
+        # Without a usable list the mappings are only shown, never compared.
+        approved=0; partial=1; : > "$tmp/policy"
+        if [[ -n "$policy" ]]; then jeus_path_note "승인 매핑 목록 확인 불가" "$policy"
+        else details=$'\n- 승인 매핑 목록: 미지정'; fi
+    elif declare -F command_read >/dev/null; then command_read "$tmp/policy"; fi
     for file in "$@"; do
         if jeus_facts mappings "$file" > "$tmp/records"; then
-            metrics=$(awk 'FILENAME==ARGV[1] {sub(/\r$/,""); allow[$0]=1; next}
+            metrics=$(CIIP_APPROVED="$approved" awk 'BEGIN {approved=ENVIRON["CIIP_APPROVED"]+0}
+                FILENAME==ARGV[1] {sub(/\r$/,""); allow[$0]=1; next}
                 !seen[$0]++ {
-                    n++; if (!($0 in allow)) unmatched++
-                    rows[n]=($0 in allow ? "승인" : "미승인") " 매핑: " $0
+                    n++; if (approved && !($0 in allow)) unmatched++
+                    rows[n]=(!approved ? "승인 미확인" : $0 in allow ? "승인" : "미승인") " 매핑: " $0
                 }
                 END {
                     print n+0,unmatched+0
@@ -287,9 +311,9 @@ jeus_datasources() (
                 if (invalid) exit 1
                 for (name in records) { n++; if (approved && !(name in allow)) excess++ }
                 print partial+0,excess+0,n+0
-                for (name in records) if (approved && !(name in allow)) {
+                for (name in records) if (!approved || !(name in allow)) {
                     shown=name; gsub(/[[:cntrl:]]/,"?",shown)
-                    print "  - 미승인 연결: " shown
+                    print "  - " (approved ? "미승인" : "승인 미확인") " 연결: " shown
                 }
             }' "$tmp/policy" "$tmp/domain" "$tmp/facts"); then
             read -r missing unapproved count <<< "$metrics"
@@ -312,8 +336,10 @@ jeus_datasources() (
 )
 
 # Existence checks only, beside the reviewed domain files and log directories.
+# Sets web_missing_config to the paths that the reviewed list left out.
 web_main_config_missing() {
     local path accounts other found dir
+    web_missing_config=""
     # accounts.xml alone does not cover the main configuration beside it.
     for path in "$@"; do
         [[ "${path##*/}" == accounts.xml ]] || continue
@@ -327,7 +353,7 @@ web_main_config_missing() {
             [[ -e "$other" ]] || continue
             found=0
             for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
-            (( found )) || return 0
+            (( found )) || jeus_missing_config "$other"
         done
     done
     for path in "$@"; do
@@ -340,14 +366,21 @@ web_main_config_missing() {
             [[ -e "$other" ]] || continue
             found=0
             for path in "$@"; do [[ "$path" -ef "$other" ]] && found=1; done
-            (( found )) || return 0
+            (( found )) || jeus_missing_config "$other"
         done
     done
-    return 1
+    [[ -n "$web_missing_config" ]]
+}
+
+jeus_missing_config() {
+    local shown="$1"
+    ! declare -F ciip_display_name >/dev/null || ciip_display_name shown "$1"
+    [[ "$web_missing_config"$'\n' == *"미포함: $shown"$'\n'* ]] ||
+        web_missing_config+=$'\n'"- 함께 점검할 설정 파일 미포함: $shown"
 }
 
 web_log_other_targets() {
-    local directory other path known
+    local directory other path known missing=1
     for directory in "$@"; do
         directory="${directory%/}"
         [[ "$directory" == */servers/*/logs ]] || continue
@@ -355,8 +388,8 @@ web_log_other_targets() {
             [[ -d "$other" ]] || continue
             known=0
             for path in "$@"; do [[ "$path" -ef "$other" ]] && known=1; done
-            (( known )) || return 0
+            (( known )) || { missing=0; web_log_missing_note "$other"; }
         done
     done
-    return 1
+    return "$missing"
 }

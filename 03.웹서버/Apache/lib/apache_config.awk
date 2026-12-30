@@ -141,7 +141,7 @@ function include_children(node, value, optional,    pattern, wild, child, path, 
 function add_row(directive, conditional, count,    i) {
     rows++
     rd[rows]=directive; ro[rows]=current_name; rf[rows]=current_file; rl[rows]=current_line; rc[rows]=conditional
-    rs[rows]=section[depth]; rh[rows]=host[depth]; rn[rows]=count
+    rs[rows]=section[depth]; rh[rows]=host[depth]; rn[rows]=count; method_only[rows]=methods[depth]
     for (i=1; i<=count; i++) ra[rows, i]=word[i]
     row_of[section[depth], ++row_count[section[depth]]]=rows
 }
@@ -152,6 +152,8 @@ function open_section(line,    name, rest, count, state, negative) {
     rest=line; sub(/^[^ \t]+[ \t]*/, "", rest); rest=resolve(rest)
     state=merged(); depth++
     section[depth]=section[depth-1]; host[depth]=host[depth-1]; active[depth]=1
+    # Rules inside Limit and LimitExcept apply to some methods only.
+    methods[depth]=(name ~ /^limit(except)?$/ ? 1 : methods[depth-1])
     if (state == 0) return
     count=split_words(rest, word)
     if (name == "ifmodule") {
@@ -394,13 +396,16 @@ function override_value(i, category,    k, item) {
     }
     return 0
 }
-function apply(s, with_conditional,    k, i) {
+function apply(s, with_conditional,    k, i, item) {
     for (k=1; k<=row_count[s]; k++) {
         i=row_of[s, k]
         if (rc[i] && !with_conditional) continue
         if (feature_kind == "options" && rd[i] == "options") { result_value=options_value(result_value, i, feature); setter=i }
         else if (feature_kind == "override" && rd[i] == "allowoverride") { result_value=override_value(i, feature); setter=i }
         else if (feature_kind == "last" && rd[i] == feature) { result_value=tolower(ra[i, 1]); setter=i }
+        else if (feature_kind == "handler" && rd[i] == "addhandler") {
+            for (item=2; item<=rn[i]; item++) if (handler_ext(ra[i, item]) == feature) result_value=tolower(ra[i, 1])
+        }
     }
 }
 function value_at(p, with_conditional,    h, k, s, dir, url) {
@@ -419,6 +424,7 @@ function value_at(p, with_conditional,    h, k, s, dir, url) {
         if (shost[s] != 0 && shost[s] != h) continue
         if (stype[s] ~ /^directorymatch/ && with_conditional) apply(s, 1)
     }
+    if (files_section) apply(files_section, with_conditional)
     if (feature_kind != "override") for (s=1; s<=sections; s++) {
         if (shost[s] != 0 && shost[s] != h) continue
         if (stype[s] == "location" && under(url, sarg[s])) apply(s, with_conditional)
@@ -496,9 +502,10 @@ function scan_access_files(    list, count, i, p, category, path, dir, node, bef
         path=list[i]; dir=path; sub(/\/[^\/]*$/, "", dir); if (dir == "") dir="/"
         before=rows; depth=0; section[0]=0; host[0]=0
         section[1]=new_section("htaccess", dir, path, 0, 0); host[1]=0; active[1]=1; depth=1
+        access_section[++access_count]=sections
         node=++nodes; node_path[node]=path; child_count[node]=0; next_child[node]=1
         walk(node); depth=0
-        access_section[++access_count]=sections; access_first[access_count]=before+1; access_last[access_count]=rows
+        access_first[access_count]=before+1; access_last[access_count]=rows
     }
 }
 # Keep only the lines that AllowOverride permits at that directory.
@@ -548,6 +555,89 @@ function is_mapping(i,    value) {
     if (rd[i] == "addhandler") return value != "type-map" && value != "send-as-is"
     if (rd[i] == "addtype") return value ~ /^application\/x-(httpd|php|perl|python|ruby)|server-parsed/
     return rd[i] ~ /^(scriptalias|scriptaliasmatch|action|script|wsgiscriptalias|wsgiscriptaliasmatch|fcgidwrapper|fastcgiserver|fastcgiexternalserver|jkmount|jkmountfile|passengerenabled|perlhandler|perlresponsehandler|pythonhandler|luamaphandler|cgimapextension)$/
+}
+function cgi_loaded() { return index(modules, " cgi_module ") || index(modules, " cgid_module ") }
+# These lines run a program only through mod_cgi or mod_cgid.
+function needs_cgi(i) {
+    if (rd[i] ~ /^(addhandler|sethandler)$/) return tolower(ra[i, 1]) == "cgi-script"
+    return rd[i] ~ /^scriptalias(match)?$/
+}
+function handler_ext(text) { sub(/^[.]/, "", text); return tolower(text) }
+# A Files section named by extension only, so it covers every directory below its parent.
+function by_extension(s) {
+    if (stype[s] == "files") return sarg[s] ~ /^[*]([.][A-Za-z0-9*?]+)?$/
+    return stype[s] == "filesmatch" && sarg[s] ~ /^([(][?]i[)])?(\^?[.][*+])?(\\[.]|\[[.]\])[A-Za-z0-9()|?:]+[$]?$/
+}
+# 1 when row j takes CGI back from the files of the handler row i.
+function takes_back(j, i,    k, value, on, plain) {
+    if (method_only[j]) return 0
+    if (rd[j] == "sethandler") return !needs_cgi(j) && (tolower(ra[j, 1]) != "none" || rd[i] == "sethandler")
+    if (rd[j] ~ /^(require|deny)$/) return tolower(ra[j, 1] " " ra[j, 2]) == (rd[j] == "deny" ? "from all" : "all denied")
+    if (rd[j] != "options") return 0
+    for (k=1; k<=rn[j]; k++) {
+        value=tolower(ra[j, k])
+        if (value == "-execcgi") return 1
+        if (value ~ /^[+]?(execcgi|all)$/) on=1
+        else if (value !~ /^[-+]/) plain=1
+    }
+    return plain && !on
+}
+# 1 when row j sits in a section that covers the files x.<ext> of the location p.
+function covers_files(j, ext, p,    s, up, text) {
+    s=rs[j]
+    if (stype[s] == "location") return rd[j] != "sethandler" && reaches(j, p) == 1
+    if (!by_extension(s) || (rh[j] != 0 && rh[j] != point_host[p])) return 0
+    up=sparent[s]
+    if (stype[up] ~ /^(directory|htaccess)$/ && !under(point_dir[p], sarg[up])) return 0
+    if (stype[up] == "directoryglob" && point_dir[p] !~ (glob(sarg[up]) "(/.*)?$")) return 0
+    text=sarg[s]; if (sub(/^[(][?]i[)]/, "", text)) text=tolower(text)
+    gsub(/[^A-Za-z0-9]+/, " ", text)
+    return text == " " || index(" " text " ", " " ext " ")
+}
+# 1 when lines for the same files may take CGI back from every extension of the handler row i.
+# The order in which sections merge is not followed: a reviewer decides those cases.
+function files_override(i, p,    n, k, j, words, text) {
+    if (rd[i] == "addhandler") for (k=2; k<=rn[i]; k++) words[++n]=handler_ext(ra[i, k])
+    else if (files_section) { text=sarg[files_section]; sub(/^[(][?]i[)]/, "", text); n=split(text, words, /[^A-Za-z0-9]+/) }
+    else return 0
+    for (k=1; k<=n; k++) if (words[k] != "") {
+        for (j=1; j<=rows; j++) if (takes_back(j, i) && covers_files(j, words[k], p)) break
+        if (j > rows) return 0
+    }
+    return 1
+}
+# 1 when row i makes files at the location p CGI programs and no line takes that back.
+function runs_cgi(i, p,    s, found) {
+    if (rc[i] || rd[i] !~ /^(addhandler|sethandler)$/ || !needs_cgi(i)) return 0
+    s=rs[i]; files_section=0
+    if (reaches(i, p) != 1) {
+        if (!by_extension(s) || (rh[i] != 0 && rh[i] != point_host[p])) return 0
+        if (stype[sparent[s]] ~ /^(directory|htaccess)$/ && !under(point_dir[p], sarg[sparent[s]])) return 0
+        if (sparent[s] && stype[sparent[s]] !~ /^(host|directory|htaccess)$/) return 0
+        files_section=s
+    }
+    found=keeps_cgi(i, p); files_section=0
+    return found
+}
+function keeps_cgi(i, p,    j, k, m, value, reach, left, removed) {
+    for (j=1; j<=rows; j++) if (rd[j] == "sethandler" && !needs_cgi(j)) {
+        value=tolower(ra[j, 1]); reach=reaches(j, p)
+        # files_override decides these by the order in which they merge.
+        if (reach == 2 && by_extension(rs[j]) && (files_section || rd[i] == "addhandler")) continue
+        if (value == "none") { if (rd[i] == "sethandler" && reach && (rc[j] || (files_section && reach == 2))) return 0 }
+        else if (reach == 1 || (reach == 2 && (value == "default-handler" || (files_section && sarg[rs[j]] == sarg[files_section])))) return 0
+    }
+    if (files_override(i, p)) return 0
+    if (files_section) { select_feature("options", "execcgi", version < 2.3); if (!value_at(p, 0)) return 0 }
+    # The value merged last decides.
+    if (rd[i] == "sethandler") { select_feature("last", "sethandler", ""); return value_at(p, 0) == "cgi-script" }
+    for (k=2; k<=rn[i]; k++) {
+        select_feature("handler", handler_ext(ra[i, k]), ""); removed=(value_at(p, 0) != "cgi-script")
+        for (j=1; j<=rows; j++) if (rd[j] == "removehandler" && reaches(j, p))
+            for (m=1; m<=rn[j]; m++) if (handler_ext(ra[j, m]) == handler_ext(ra[i, k])) removed=1
+        if (!removed) left=1
+    }
+    return left+0
 }
 function tls_hint(    i, k, text) {
     for (i=1; i<=rows; i++) {
@@ -732,17 +822,25 @@ function report(    i, h, k, count, state, good, bad, maybe, wanted, filter, hid
         finish(on_count ? "VULNERABLE" : "MANUAL")
     } else if (scope == "cgi") {
         options_item("execcgi", "ExecCGI 켜짐", "ExecCGI 꺼짐", version < 2.3)
-        count=on_count+maybe_count; bad=0
+        good=cgi_loaded(); count=bad=maybe=0
+        note("- CGI 모듈(cgi_module, cgid_module): " (good ? "로드됨" : "미로드"))
         for (i=1; i<=rows; i++) if (!rh[i] || served[rh[i]]) {
-            value=tolower(ra[i, 1])
+            value=tolower(ra[i, 1]); state=(!good && needs_cgi(i))
+            if (is_mapping(i) && !state) maybe++
             if (rd[i] ~ /^(scriptalias|scriptaliasmatch|scriptinterpretersource|action|script|fcgidwrapper|fastcgiserver)$/ ||
                 (rd[i] ~ /^(addhandler|sethandler)$/ && value ~ /cgi/) || (is_proxy(i) && show(i) ~ /(fcgi|scgi|uwsgi):/)) {
-                count++; note("- CGI 실행 설정: " show(i))
-                if (value ~ /^cgi-script$/ && !rc[i] && (rs[i] == 0 || stype[rs[i]] == "host")) handler[rh[i]]=1
+                if (!state) count++
+                note("- CGI 실행 설정: " show(i) (state ? " (CGI 모듈이 없어 실행되지 않음)" : ""))
             }
         }
-        select_feature("options", "execcgi", version < 2.3)
-        for (i=1; i<=points; i++) if (point_url[i] == "/" && point_dir[i] == docroot[point_host[i]] && value_at(i, 0) && value_at(i, 1) && (handler[0] || handler[point_host[i]])) { bad++; note("- 디렉터리 제한 없음: " place(i) " 전체에서 CGI 실행 가능") }
+        # Other handlers such as mod_perl also need ExecCGI.
+        if (good || maybe) count+=on_count+maybe_count
+        if (good) for (i=1; i<=points; i++) {
+            select_feature("options", "execcgi", version < 2.3)
+            if (point_url[i] != "/" || point_dir[i] != docroot[point_host[i]] || !value_at(i, 0) || !value_at(i, 1)) continue
+            state=0; for (k=1; k<=rows; k++) if (runs_cgi(k, i)) state=1
+            if (state) { bad++; note("- 디렉터리 제한 없음: " place(i) " 전체에서 CGI 실행 가능") }
+        }
         finish(bad ? "VULNERABLE" : count ? "MANUAL" : "GOOD")
     } else if (scope == "parent") {
         list_rows("^(allowoverride|allowoverridelist|require|order|allow|deny|satisfy|authtype|authname|authuserfile|authgroupfile|authdigestprovider|authbasicprovider)$", "설정"); finish("MANUAL")
@@ -772,7 +870,7 @@ function report(    i, h, k, count, state, good, bad, maybe, wanted, filter, hid
             token=""; for (count=1; count<=rn[k]; count++) token=token " " tolower(ra[k, count])
             if (rd[k] == "secserversignature") { extra++; note("- Server 헤더를 바꾸는 설정: " show(k)) }
             else if (rd[k] == "header" && token ~ / (add|append|echo|merge|set|setifempty|edit|edit[*]) / && token ~ / (server|x-powered-by|via|x-aspnet-version|x-aspnetmvc-version|x-runtime-version|x-generator) /) { extra++; note("- 제품 정보를 담을 수 있는 헤더 추가: " show(k)) }
-            else if (is_proxy(k) || is_mapping(k)) { extra++; note("- 다른 프로그램이 헤더를 추가할 수 있는 연결: " show(k)) }
+            else if (is_proxy(k) || (is_mapping(k) && (cgi_loaded() || !needs_cgi(k)))) { extra++; note("- 다른 프로그램이 헤더를 추가할 수 있는 연결: " show(k)) }
         }
         if (modules ~ / (php[0-9]*|perl|python|wsgi|passenger)_module /) { extra++; note("- 헤더를 추가할 수 있는 실행 모듈: 로드됨") }
         finish(!hidden && !incomplete && !secured() ? "VULNERABLE" : (!hidden || extra) ? "MANUAL" : "GOOD")
@@ -781,7 +879,8 @@ function report(    i, h, k, count, state, good, bad, maybe, wanted, filter, hid
             note("- 문서 루트: " host_label[h] " " docroot[h] " — " (docroot_row[h] ? rf[docroot_row[h]] ":" rl[docroot_row[h]] : "지정 없음 (제품 기본값)"))
             row_path("root", docroot[h])
         }
-        for (k=1; k<=maps; k++) if (map_url[k] != "/") { note("- 별칭 경로: " host_label[map_host[k]] " " map_url[k] " → " map_dir[k] " (" rf[map_row[k]] ":" rl[map_row[k]] ")"); row_path("alias", map_dir[k]) }
+        if (root != "") row_path("install", root)
+        for (k=1; k<=maps; k++) if (map_url[k] != "/") { note("- 별칭 경로: " host_label[map_host[k]] " " map_url[k] " → " map_dir[k] " (" rf[map_row[k]] ":" rl[map_row[k]] ")"); row_path("alias", map_dir[k]); if (map_url[k] == "/manual") row_path("manual", map_dir[k]) }
         finish("GOOD")
     } else if (scope == "tls" || scope == "redirect") {
         good=bad=maybe=count=0; hidden=0

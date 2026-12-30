@@ -22,10 +22,19 @@ source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
 
+# 판정을 확정하지 못한 홈의 계정, 경로와 이유를 남긴다. 호출부의 unknown과 pending을 바꾼다.
+record_home_review() {
+    local name path
+    ciip_display_name name "$1"
+    ciip_display_name path "$2"
+    unknown=$((unknown + 1))
+    pending+=$'\n'"- 추가 확인: $name (${path:-경로 미지정}), $3"
+}
+
 audit_unix_home_existence() {
     local passwd_file="$1" uid_min="$2" platform="${3:-}"
     local user uid home shell probe checked=0 missing=0 unknown=0
-    local details="" name path prior
+    local details="" pending="" reason state name path system
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="로컬 로그인 계정의 홈 디렉터리를 모두 확인할 수 없습니다."
@@ -36,33 +45,40 @@ audit_unix_home_existence() {
             case "$user" in ''|\#*|+*|-*) continue ;; esac
             case "${shell##*/}" in false|nologin|null) continue ;; esac
             if [[ ! "$uid" =~ ^[0-9]{1,10}$ ]]; then
-                unknown=$((unknown + 1))
+                record_home_review "$user" "$home" "UID ${uid:-없음} 형식 확인 불가"
                 continue
             fi
             case "$platform:$user:$((10#$uid))" in
                 Solaris:nobody:60001|Solaris:noaccess:60002|Solaris:nobody4:65534) continue ;;
             esac
-            # 하한 미만(시스템) 계정의 홈 누락은 위반으로 확정하지 않고 확인 대상으로 둔다.
-            if (( 10#$uid != 0 && 10#$uid < uid_min )); then
-                if [[ "$home" == /* && -d "$home" ]]; then checked=$((checked + 1)); else unknown=$((unknown + 1)); fi
-                continue
-            fi
-            prior=$missing
+            state=missing
+            reason="홈 디렉터리 없음"
             if [[ "$home" != /* ]]; then
-                missing=$((missing + 1))
+                reason="홈 경로가 절대 경로가 아님"
             elif [[ -d "$home" ]]; then
-                checked=$((checked + 1))
+                state=exists
             elif [[ -e "$home" ]]; then
-                missing=$((missing + 1))
+                reason="홈 경로가 디렉터리가 아님"
             elif probe=$(command_exec CDPATH= LC_ALL=C builtin cd -P -- "$home" 2>&1); then
-                checked=$((checked + 1))
+                state=exists
             else
                 case "$probe" in
-                    *": No such file or directory"|*": Not a directory") missing=$((missing + 1)) ;;
-                    *) unknown=$((unknown + 1)) ;;
+                    *": No such file or directory"|*": Not a directory") ;;
+                    *) state=unknown; reason="홈 디렉터리 존재 여부 확인 불가" ;;
                 esac
             fi
-            if (( missing > prior )); then
+            # 하한 미만이거나 예약 UID인 시스템 계정의 홈 누락은 위반으로 확정하지 않고 확인 대상으로 둔다.
+            system=false
+            if (( (10#$uid != 0 && 10#$uid < uid_min) || 10#$uid >= 4294967294 )); then
+                system=true
+            fi
+            if [[ "$state" == exists ]]; then
+                checked=$((checked + 1))
+            elif [[ "$state" == unknown || "$system" == true ]]; then
+                [[ "$system" == false ]] || reason="시스템 계정(UID $uid): $reason"
+                record_home_review "$user" "$home" "$reason"
+            else
+                missing=$((missing + 1))
                 ciip_display_name name "$user"
                 ciip_display_name path "$home"
                 details+=$'\n'"- 유효한 홈 없음: $name (${path:-경로 미지정})"
@@ -72,8 +88,8 @@ audit_unix_home_existence() {
         unknown=$((unknown + 1))
     fi
 
-    printf -v command_result -- '- 로그인 계정 홈 존재: %s건\n- 유효한 디렉터리 없음: %s건\n- 확인 불가: %s건' "$checked" "$missing" "$unknown"
-    command_result+="$details"
+    printf -v command_result -- '- 로그인 계정 홈 존재: %s건\n- 유효한 디렉터리 없음: %s건\n- 추가 확인 필요: %s건' "$checked" "$missing" "$unknown"
+    command_result+="$details$pending"
     if (( missing > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"
@@ -82,6 +98,8 @@ audit_unix_home_existence() {
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="대상 로컬 로그인 계정의 홈 디렉터리가 모두 존재합니다."
+    elif [[ -n "$pending" ]]; then
+        inspection_summary="홈 디렉터리가 없는 시스템 계정이나 홈을 확인하지 못한 계정이 있습니다. 표시된 계정을 확인하세요."
     fi
 }
 

@@ -34,6 +34,14 @@ count_unix_share_settings() {
         /^\[[^]]+\]/ && FILENAME ~ /\/smb[.]conf$/ {
             section=substr($0,1,index($0,"]"))
         }
+        FILENAME ~ /\/dfstab$/ {
+            section=(joined ? "앞 행에서 이어짐" : "anon 미지정")
+            joined=(line ~ /\\$/)
+            if (joined) section="다음 행에 이어짐"
+            if (match(line, /([-,"\047[:space:]]|-o)anon=[^,"\047[:space:]]*/)) {
+                section=substr(line, RSTART, RLENGTH); sub(/^.*anon=/, "anon=", section)
+            }
+        }
         line !~ /^[#;]/ && line ~ pattern {
             count++
             print "  -", NR "행" (section=="" ? "" : " " section)
@@ -73,6 +81,7 @@ audit_unix_share_access() {
     fi
     count_unix_share_settings "$etc/inetd.conf" "inetd FTP 등록" '^ftp(/tcp6?)?[[:space:]]'
     count_unix_share_settings "$etc/passwd" "로컬 ftp 계정" '^ftp:'
+    count_unix_share_settings "$etc/passwd" "로컬 anonymous 계정" '^anonymous:'
     for file in "$etc/ftpusers" "$etc/ftpd/ftpusers"; do
         count_unix_share_settings "$file" "ftpusers의 ftp·anonymous 거부 항목" '^(ftp|anonymous)[[:space:]]*$'
     done

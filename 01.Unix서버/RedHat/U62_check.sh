@@ -20,6 +20,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 source "${SCRIPT_DIR}/lib/linux_mail_policy.sh" || exit 1
+source "${SCRIPT_DIR}/lib/linux_sshd_scope.sh" || exit 1
 
 audit_linux_inet_services() {
     local names="$1" port_pattern="$2" daemon_pattern="$3"
@@ -539,9 +540,13 @@ smtp_banner_evidence() {
             fi
             ;;
         Exim)
-            command -v exim4 >/dev/null 2>&1 || { smtp_evidence='- exim4: 명령 없음'; return 0; }
+            if [[ -z "$exim_command" ]]; then
+                exim_command=exim4
+                command -v exim4 >/dev/null 2>&1 || exim_command=exim
+                command -v "$exim_command" >/dev/null 2>&1 || { smtp_evidence='- exim4·exim: 명령 없음'; return 0; }
+            fi
             defaults='$smtp_active_hostname ESMTP Exim $version_number $tod_full'
-            if banner=$(command_exec exim4 -bP smtp_banner 2>/dev/null) && [[ "$banner" == 'smtp_banner = '* ]]; then
+            if banner=$(command_exec "$exim_command" -bP smtp_banner 2>/dev/null) && [[ "$banner" == 'smtp_banner = '* ]]; then
                 banner=${banner#smtp_banner = }
                 result="문구 검토 필요"
             fi
@@ -583,9 +588,11 @@ diagnose() {
     vsftpd_banner_evidence
     service_evidence+="$(proftpd_banner_evidence)"
     audit_banner_service SMTP 'smtp|submission|smtps' '25|465|587' '^(master|sendmail|exim|exim4)$' smtp postfix exim4 sendmail
-    local smtp_product smtp_evidence
+    local smtp_product smtp_evidence exim_command=""
     if [[ "$banner_daemon" == master || "$banner_daemon" == sendmail ]]; then
         mail_product=$(linux_mail_product) || mail_product=""
+    elif [[ "$banner_daemon" =~ ^(exim|exim4|mixed)$ ]] && exim_command=$(linux_exim_command); then
+        mail_product=Exim
     fi
     for smtp_product in Postfix Exim; do
         smtp_evidence=""
@@ -601,16 +608,17 @@ diagnose() {
     service_evidence+=$'\n'"$bind_line"
     command_result="- /etc/issue: ${issue}"$'\n'"- /etc/motd: ${motd}"$'\n'"- /etc/issue.net(Telnet): ${issue_net}"
     command_result+=$'\n'"- SSH 배너: ${ssh}${service_evidence}"
-    local ssh_requires_review=0 ssh_scoped_config
+    local ssh_requires_review=0
     if [[ -e /etc/ssh/sshd_config || -L /etc/ssh/sshd_config ]] || command -v sshd >/dev/null 2>&1; then
         if [[ "$ssh" != '경고 문구 확인' && "$ssh_banner" != none && "$ssh" != 없음 ]]; then
             ssh_requires_review=1
-        elif ! ssh_scoped_config=$(command_exec awk '
-            tolower($0) ~ /^[[:space:]]*(include|match)([[:space:]=]|$)/ { scoped=1 }
-            END { print scoped+0 }
-        ' /etc/ssh/sshd_config 2>/dev/null) || [[ "$ssh_scoped_config" != 0 ]]; then
+        elif ! ciip_sshd_scope /etc/ssh/sshd_config true; then
+            # Match가 있으면 접속 조건에 따라 배너가 달라져 sshd -T 값만으로 판정할 수 없다.
             ssh_requires_review=1
             command_result+=$'\n'"- SSH Include·Match: 적용 범위 및 접속 조건별 배너 확인 필요"
+        elif ! ciip_sshd_standard_launch; then
+            ssh_requires_review=1
+            command_result+=$'\n'"- 실행 중인 SSH: 표준 설정이 아닌 설정 파일이나 배너 인수를 쓰는지 확인 필요"
         elif [[ "$ssh_banner" == none || "$ssh" == 없음 ]]; then
             ssh_empty=1
             ssh_requires_review=1
@@ -618,6 +626,17 @@ diagnose() {
     else
         ssh_empty=1
     fi
+
+    # 로그인 화면에는 이 폴더의 문구도 나온다. 자동으로 만드는 motd.dynamic은 경고 문구가 있을 때만 센다.
+    local banner_file banner_state banner_extra="" banner_display
+    for banner_file in /{etc,run,usr/lib}/{motd,issue}.d/* /run/motd.dynamic; do
+        [[ -f "$banner_file" || -L "$banner_file" && ! -e "$banner_file" ]] || continue
+        banner_state=$(banner_file_status "$banner_file")
+        [[ "$banner_state" != 없음 && ( "$banner_file" != /run/motd.dynamic || "$banner_state" == '경고 문구 확인' ) ]] || continue
+        ciip_display_name banner_display "$banner_file"
+        banner_extra+=$'\n'"- $banner_display: $banner_state"
+    done
+    command_result+="$banner_extra"
 
     if [[ "$issue" == '경고 문구 확인' && "$motd" == '경고 문구 확인' ]] &&
        (( service_checks == 0 && ssh_requires_review == 0 )) &&
@@ -629,7 +648,7 @@ diagnose() {
         else
             inspection_summary="표준 서버 경고 문구를 확인했습니다. 확인 범위에서 추가 서비스 경고 문구 검토 대상이 발견되지 않았습니다."
         fi
-    elif [[ "$issue" == 없음 && "$motd" == 없음 && "$issue_net" == 없음 ]] &&
+    elif [[ "$issue" == 없음 && "$motd" == 없음 && "$issue_net" == 없음 && -z "$banner_extra" ]] &&
          (( ssh_empty && EUID == 0 && service_targets == 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

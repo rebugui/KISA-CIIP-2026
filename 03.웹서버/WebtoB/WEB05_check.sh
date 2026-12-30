@@ -37,6 +37,7 @@ if scan="$(webtob_handler CGI "${CIIP_WEBTOB_CGI_SCOPE:-}" "$@" 2>/dev/null)"; t
     read -r result checked active candidates incomplete <<< "$scan"
     printf -v evidence -- '- 확인한 설정 파일: %s개\n- 처리 서버 연결이 있는 설정 파일: %s개\n- 관련 선언이 있는 설정 파일: %s개\n- 확인 필요: %s개' \
         "$checked" "$active" "$candidates" "$incomplete"
+    if (( ! $# )); then evidence="- CGI 연결: 입력 없음, 확인 불가"; fi
     case "${CIIP_WEBTOB_CGI_SCOPE:-}" in
         RESTRICTED|UNRESTRICTED) evidence+=$'\n'"- CGI 범위 담당자 입력: ${CIIP_WEBTOB_CGI_SCOPE}" ;;
     esac

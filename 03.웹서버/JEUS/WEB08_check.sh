@@ -38,6 +38,7 @@ if scan="$(web_evidence_details=1 web_servlet_transfer_limits jeus_facts JEUS UN
     read -r _ limited unlimited unresolved <<< "$scan"
     printf -v evidence -- '- 업로드 제한: %s건\n- 미제한: %s건\n- 확인 필요: %s건\n- 다운로드 담당자 입력: %s' \
         "$limited" "$unlimited" "$unresolved" "$download"
+    if (( ! $# )); then evidence=$'- 업로드 제한: 입력 없음, 확인 불가\n- 다운로드 담당자 입력: '"$download"; fi
     if (( unresolved )); then
         for descriptor in "$@"; do
             ciip_display_name shown_descriptor "$descriptor"

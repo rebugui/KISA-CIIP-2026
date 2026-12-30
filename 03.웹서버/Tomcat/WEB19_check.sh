@@ -34,7 +34,7 @@ GUIDELINE_CRITERIA_BAD="웹 서비스 SSI 사용 설정이 활성화되어 있�
 GUIDELINE_REMEDIATION="웹 서비스 내 불필요한 SSI 사용 제한 설정"
 
 scope=partial
-if (( $# == 0 )) || tomcat_scope_matches web "$@" 2>/dev/null; then
+if (( $# == 0 )) || tomcat_scope_matches restricted "$@" 2>/dev/null; then
     source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
     tc_mapping_result ssi SSI
     tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \

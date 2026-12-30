@@ -20,6 +20,8 @@ mssql_item_names() {
         D-08) label="위반 또는 확인 필요 계정" ;;
         D-10) label="수신 주소" ;;
         D-20) label="개체와 소유자" ;;
+        D-23) label="sysadmin 구성원" ;;
+        D-26) label="로그인 감사 수준" ;;
         *) label="부여된 권한" ;;
     esac
     while IFS= read -r line; do
@@ -27,12 +29,21 @@ mssql_item_names() {
         [[ "$line" == CIIP:NAME:*:END ]] || continue
         line="${line#CIIP:NAME:}"
         ciip_display_name display "${line%:END}"
+        if [[ "$1" == D-26 ]]; then
+            case "$display" in
+                0) display="0 (없음)" ;;
+                1) display="1 (성공한 로그인만)" ;;
+                2) display="2 (실패한 로그인만)" ;;
+                3) display="3 (실패한 로그인과 성공한 로그인 모두)" ;;
+                NULL) display="값 없음" ;;
+            esac
+        fi
         printf '\n- %s: %s' "$label" "$display"
     done <<< "$rows"
 }
 
 mssql_save_result() {
-    local facts="$6" names
+    local facts="$6" names missing
     if [[ -z "$facts" ]]; then facts="$mssql_no_rows"; fi
     case "$1" in
         D-03|D-05|D-08|D-09|D-10|D-11|D-17|D-18|D-20|D-21|D-24)
@@ -44,6 +55,14 @@ mssql_save_result() {
                     else facts+=$'\n- 상세 이름: 조회하지 못함'; fi
                 fi
             fi ;;
+        D-23|D-26)
+            # Neither value is part of the DBA rows, and neither changes the result.
+            missing="sysadmin 구성원"
+            if [[ "$1" == D-26 ]]; then missing="로그인 감사 수준"; fi
+            if [[ "$facts" == "$mssql_no_rows" || "$4" == GOOD ]]; then :
+            elif [[ -s "${CIIP_COMMAND_LOG:-}.submissions" ]]; then facts+=$'\n'"- $missing: 제출 자료에 없음"
+            elif names=$(mssql_item_names "$1") && [[ -n "$names" ]]; then facts+="$names"
+            else facts+=$'\n'"- $missing: 조회하지 못함"; fi ;;
     esac
     if ! command -v sqlcmd >/dev/null 2>&1; then facts+=$'\n- sqlcmd: 명령 없음'; fi
     catalog_save_result "${@:1:5}" "$facts" "" "${@:8}"

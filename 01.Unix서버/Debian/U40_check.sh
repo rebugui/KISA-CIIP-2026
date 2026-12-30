@@ -97,10 +97,12 @@ diagnose() {
             MANUAL) unknown=$((unknown + 1)); failures+=$'\n'"  - $display"; continue ;;
         esac
         if counts="$(command_exec awk '
+            { continued=carry; carry=($0 ~ /\\[[:space:]]*$/) }
             { sub(/#.*/, "") }
             NF == 0 { next }
             { rows++ }
             /["\\]/ { unknown++; print "unknown", NR; next }
+            !continued && NF == 1 && $1 ~ /^\// { broad++; print "missing", NR; next }
             {
                 for (i=2; i<=NF; i++) {
                     client=$i
@@ -127,6 +129,7 @@ diagnose() {
             while read -r tag line column option; do
                 detail=$'\n'"  - $display:$line"
                 case "$tag" in
+                    missing) broad+="$detail (클라이언트 미지정)" ;;
                     broad) broad+="$detail (필드 $column)" ;;
                     option) options+="$detail (필드 $column, $option)" ;;
                     unknown) failures+="$detail" ;;

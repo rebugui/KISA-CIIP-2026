@@ -65,12 +65,15 @@ audit_linux_startup_permissions() {
     fi
 
     if (( ${#paths[@]} )); then
-        local row display owner mode bad_files="" review_files="" invalid_files="" parent_files=""
+        local row display owner mode bad_files="" review_files="" invalid_files="" parent_files="" broken_files=""
         # NUL로 경로 경계를 보존한다. 집계에 사용한 동일 레코드에서 표시할 파일만 내보낸다.
         while IFS= read -r -d '' row; do
             case "$row" in
                 done) scan_ok=true ;;
                 counts:*) counts="${row#*:}" ;;
+                broken:*)
+                    ciip_display_name display "${row#*:}"
+                    broken_files+=$'\n'"  - $display" ;;
                 invalid:*)
                     ciip_display_name display "${row#*:}"
                     invalid_files+=$'\n'"  - $display (확인 불가)" ;;
@@ -88,7 +91,9 @@ audit_linux_startup_permissions() {
                     fi ;;
             esac
         done < <(
-            command_exec find -H "${paths[@]}" \( -type l -xtype d -printf 'unscanned-directory:%p\0' \) -o \
+            # 자기 자신을 가리키는 링크에서 -xtype이 오류를 내는 find가 있어 대상 없는 링크를 먼저 가린다.
+            command_exec find -H "${paths[@]}" \( -type l ! -exec test -e {} \; -printf 'broken-link:%p -> %l\0' \) -o \
+                \( -type l -xtype d -printf 'unscanned-directory:%p\0' \) -o \
                 \( \( -type f -o -type l -o -type d \) \
                 -exec env LC_ALL=C stat -L --printf='%u:%a:%F:%t:%T::%n\0' -- {} + \
                 \( ! -type l -o ! -xtype f -o -exec "$BASH" -c \
@@ -96,6 +101,10 @@ audit_linux_startup_permissions() {
             LC_ALL=C awk -F: -v RS='\0' '
                 {
                     path=$0
+                    if ($1 == "broken-link") {
+                        sub(/^[^:]*:/, "", path)
+                        broken++; printf "broken:%s%c", path, 0; next
+                    }
                     if ($1 == "unscanned-directory" || $1 == "unresolved-link-parent") {
                         sub(/^[^:]*:/, "", path)
                         invalid++; printf "invalid:%s%c", path, 0; next
@@ -115,21 +124,25 @@ audit_linux_startup_permissions() {
                     else next
                     printf "%s:%s:%s:%s%c", kind, $1, $2, path, 0
                 }
-                END { printf "counts:%d:%d:%d:%d:%d:%d%c", checked, violations, invalid, group_writable, directories, parent_review, 0 }
+                END { printf "counts:%d:%d:%d:%d:%d:%d:%d%c", checked, violations, invalid, group_writable, directories, parent_review, broken, 0 }
             ' && printf 'done\0'
         )
-        if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
+        if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
             local checked="${BASH_REMATCH[1]}" violations="${BASH_REMATCH[2]}" invalid="${BASH_REMATCH[3]}"
-            local group_writable="${BASH_REMATCH[4]}" directories="${BASH_REMATCH[5]}" parent_review="${BASH_REMATCH[6]}"
+            # root가 아니면 권한이 없어 닿지 못한 대상도 여기에 들어온다.
+            local broken_label="대상 없는 링크"
+            (( EUID == 0 )) || broken_label="대상이 없거나 접근할 수 없는 링크"
+            local group_writable="${BASH_REMATCH[4]}" directories="${BASH_REMATCH[5]}" parent_review="${BASH_REMATCH[6]}" broken="${BASH_REMATCH[7]}"
             printf -v command_result -- '- %s: %s\n' "시작 파일·링크 대상" "${checked}건" "디렉터리" "${directories}건" \
                 "소유자·권한 기준 미충족" "${violations}건$bad_files" "그룹 쓰기 허용" "${group_writable}건$review_files" \
-                "링크 상위 sticky 경로" "${parent_review}건$parent_files" "형식 오류" "${invalid}건$invalid_files"
+                "링크 상위 sticky 경로" "${parent_review}건$parent_files" "형식 오류" "${invalid}건$invalid_files" \
+                "$broken_label" "${broken}건$broken_files"
             command_result+="- 검색: $([[ "$scan_ok" == true ]] && echo 완료 || echo '일부 실패')"
             if (( violations > 0 )); then
                 diagnosis_result="VULNERABLE"
                 status="취약"
                 inspection_summary="root 소유가 아니거나 기타 사용자 쓰기가 허용된 시작 파일이 있습니다."
-            elif [[ "$scan_ok" == true ]] && (( checked > 0 && invalid == 0 && group_writable == 0 && parent_review == 0 )); then
+            elif [[ "$scan_ok" == true ]] && (( checked > 0 && invalid == 0 && group_writable == 0 && parent_review == 0 && broken == 0 )); then
                 diagnosis_result="GOOD"
                 status="양호"
                 inspection_summary="확인한 SysV 및 systemd 시작 파일의 소유자와 그룹 및 기타 사용자 쓰기 권한이 기준을 충족합니다."
@@ -137,6 +150,8 @@ audit_linux_startup_permissions() {
                 inspection_summary="쓰기 권한을 가진 그룹의 구성원과 관리 권한을 확인하세요."
             elif (( parent_review > 0 )); then
                 inspection_summary="sticky 비트가 있는 링크 상위 경로에서 파일을 바꿀 수 있는 계정을 확인하세요."
+            elif (( broken > 0 && invalid == 0 )); then
+                inspection_summary="${broken_label% 링크} 시작 링크가 있습니다. 링크 대상 위치에 파일을 만들 수 있는 계정을 확인하세요."
             fi
         fi
     fi

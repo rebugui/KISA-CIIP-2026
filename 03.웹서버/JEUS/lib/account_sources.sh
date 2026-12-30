@@ -87,14 +87,15 @@ ciip_external_account_source() {
     return 1
 }
 
-# 0: ypbind 실행 중이거나 프로세스 조회 실패.
+# 0: ypbind 실행 중이거나 프로세스 조회 실패. 일반 계정에 init이 보이지 않으면 다른 계정의 프로세스가 숨겨진 것이다.
 ciip_hpux_nis_possible() {
-    local processes line
+    local processes line hidden=$EUID
     processes="$(command_exec LC_ALL=C UNIX95=1 ps -e -o comm= 2>/dev/null)" && [[ -n "$processes" ]] || return 0
     while IFS= read -r line; do
         [[ "$line" =~ (^|/)ypbind[[:space:]]*$ ]] && return 0
+        [[ "$line" =~ (^|/)init[[:space:]]*$ ]] && hidden=0
     done <<< "$processes"
-    return 1
+    (( hidden != 0 ))
 }
 
 ciip_getent() {
@@ -288,7 +289,8 @@ ciip_root_only_accounts() {
     rows="$(ciip_account_list passwd "$file")" || return 2
     printf '%s\n' "$rows" | "$awk_bin" -F: '
         /^[ \t]*$/ || /^#/ { next }
-        NF != 7 || $1 == "" || $3 !~ /^-?[0-9]+$/ { bad=1; next }
+        # NIS 계정을 끌어오는 + - 행의 UID는 사용자 계정의 UID가 아니다.
+        /^[+-]/ || NF != 7 || $1 == "" || $3 !~ /^-?[0-9]+$/ { bad=1; next }
         $1 == "root" && $3+0 == 0 { root=1; next }
         $3+0 == 0 { user=1; next }
         $7 ~ /(^|\/)(nologin|false)$/ { next }

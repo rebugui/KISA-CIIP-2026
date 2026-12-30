@@ -39,6 +39,7 @@ if scan="$(webtob_tls_inspect "$@" 2>/dev/null)"; then
     read -r result enabled disabled verified unknown <<< "$scan"
     printf -v evidence -- '- TLS 설정: %s개\n- TLS 미설정: %s개\n- 인증서 검증 연결: %s개\n- 확인 필요: %s개' \
         "$enabled" "$disabled" "$verified" "$unknown"
+    if (( ! $# )); then evidence="- TLS 설정: 입력 없음, 확인 불가"; fi
     case "$result" in
         GOOD)
             status="양호"; summary="설정된 TLS 서비스의 인증서와 연결을 확인했습니다."

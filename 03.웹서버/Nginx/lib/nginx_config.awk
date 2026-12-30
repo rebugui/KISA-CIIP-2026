@@ -78,6 +78,7 @@ function expand(f,    i,k,path,j,re,d,match_key) {
             entry[j,++size[j]]=k
             if (name[k]=="alias" || name[k]=="root") field[j,"path"]=k
             if (name[k] ~ /^(proxy|fastcgi|grpc|scgi|uwsgi|cgi)_pass$/) gateway[j]=1
+            if (name[k] ~ /^(js_content|js_header_filter|memcached_pass|perl|content_by_lua.*)$/) generated[j]=1
             if (name[k]=="listen") {
                 if (args[k] ~ /(^| )(ssl|quic)( |$)/) tls[j]=1
                 else plain[j]=1
@@ -136,6 +137,30 @@ function inspect_header(b,    t,i,k,h,v) {
             detail(b,k,name[k],first[k]); unknown++
         }
     }
+}
+# Headers of the server behind are passed on unless a line hides them.
+function backend_headers(    b,i,j,k,t,hide,hidden,places) {
+    for (b=1;b<=nodes;b++) for (i=1;server[b] && gateway[b] && i<=size[b];i++) {
+        k=entry[b,i]
+        if (name[k] !~ /^(proxy|fastcgi|grpc|scgi|uwsgi|cgi)_pass$/) continue
+        hide=name[k]; sub(/pass$/,"hide_header",hide); t=source_of(b,hide); hidden=0
+        for (j=1;j<=size[t];j++) if (name[entry[t,j]]==hide && tolower(first[entry[t,j]])=="x-powered-by") hidden=1
+        if (!hidden) places=places (places==""?"":", ") at[k] route[b]
+    }
+    if (places!="") print "- 뒷단 서버가 보낸 헤더(X-Powered-By 등)는 확인하지 않음: " places
+}
+# An "if" block that sets nothing for this item keeps the value above it. Only a
+# safe value settles it, because a covered server value is not judged elsewhere.
+function inherits_safe(b,v,    was_bad,was_unknown,safe) {
+    if (block[b]!="if" || scope !~ /^(autoindex|ssi|dav_methods|disable_symlinks|server_tokens)$/) return 0
+    if (field[b,scope] || gateway[b] || v!=(scope=="disable_symlinks"?"on":"off")) return 0
+    if (scope!="server_tokens") return 1
+    if (generated[b]) return 0
+    was_bad=bad; was_unknown=unknown
+    inspect_header(b)
+    safe=(bad==was_bad && unknown==was_unknown)
+    bad=was_bad; unknown=was_unknown
+    return safe
 }
 function errors(b,    t,i,k,j,p,a,m,found) {
     t=source_of(b,"error_page")
@@ -227,7 +252,7 @@ function inspect(b,    k,v,t,i,key,skip,x,s,j,cond) {
     k=effective(b,scope); v=k?val[k]:defaults[scope]
     if (tolower(v)=="off" || tolower(v)=="on") v=tolower(v)
     detail(b,k,scope,v)
-    if (cond) { unknown++; return }
+    if (cond) { if (!inherits_safe(b,v)) unknown++; return }
     if (scope=="disable_symlinks") {
         if (field[b,"alias"]) { t=field[b,"alias"]; detail(b,t,"alias",val[t]); unknown++ }
         if (v=="off" || v ~ /^if_not_owner/) bad++
@@ -305,6 +330,7 @@ function report(    b,p,k,i,key,v) {
     if (scope=="errors" && !defined && missing && !unknown) bad++
     if (missing) unknown++
     if (scope=="server_tokens" && header_extra) unknown++
+    if (scope=="server_tokens") backend_headers()
     if (scope=="auth_basic" || (candidates && scope!="password")) unknown++
     if (scope=="client_max_body_size" || (scope=="password" && !candidates)) unknown++
     # Count service hosts in the same dump used to judge the response.

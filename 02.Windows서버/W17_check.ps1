@@ -73,7 +73,9 @@ try {
         $status = "양호"
     } else {
         $finalResult = "MANUAL"
-        $summary = "AutoShareServer 값 또는 기본 공유 목록을 확인하지 못함: 수동 확인 필요"
+        $summary = if (!$registryFailed -and !$sharesFailed -and $null -eq $autoShare -and !$defaultShares.Count) {
+            '현재 기본 공유는 없지만 AutoShareServer 값이 없어 재부팅 후 다시 생성될 수 있습니다.'
+        } else { 'AutoShareServer 값 또는 기본 공유 목록을 확인하지 못함: 수동 확인 필요' }
         $status = "수동진단"
     }
     $settingText = if ($registryFailed) { '확인 불가' } elseif ($null -eq $autoShare) { '값 없음' } elseif ($autoShare -isnot [int]) { "$autoShare (DWORD 형식 확인 불가)" } else { $autoShare }

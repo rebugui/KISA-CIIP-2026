@@ -228,15 +228,21 @@ mysql_collect_accounts() {
 }
 
 with_mysql_login_inventory() (
-    local policy="$1" diagnosis="$2" snapshot
+    local policy="$1" diagnosis="$2" snapshot mysql_query_note=""
     shift 2
     snapshot=$(mktemp) || return 1
     trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
-    if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$snapshot" 2>/dev/null &&
-       mysql_parse_account_rows "$snapshot" >/dev/null; then
-        local mysql_account_catalog_available=1
-        "$diagnosis" "$snapshot" "$policy" "$@"
-    elif mysql_read_account_export "${CIIP_MYSQL_CATALOG_ACCOUNTS:-}" > "$snapshot"; then
+    if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$snapshot" 2>/dev/null; then
+        if mysql_parse_account_rows "$snapshot" >/dev/null; then
+            local mysql_account_catalog_available=1
+            "$diagnosis" "$snapshot" "$policy" "$@"
+            return
+        fi
+        mysql_query_note="조회 결과 형식·건수 확인 불가"
+    elif command -v mysql >/dev/null 2>&1; then
+        mysql_query_note="직접 조회 실패"
+    fi
+    if mysql_read_account_export "${CIIP_MYSQL_CATALOG_ACCOUNTS:-}" > "$snapshot"; then
         local mysql_submitted_catalog=1
         "$diagnosis" "$snapshot" "$policy" "$@"
     else
@@ -282,7 +288,7 @@ diagnose_dbms_account_inventory() {
             policy_available=0
         fi
     fi
-    if [[ "$ITEM_ID" != D-02 && ( ! -f "$policy_file" || ! -r "$policy_file" ) ]]; then
+    if [[ ! -f "$policy_file" || ! -r "$policy_file" ]]; then
         policy_available=0
         policy_input=/dev/null
     fi
@@ -387,6 +393,11 @@ diagnose_dbms_account_inventory() {
                 summary="ROLE이 아닌 직접 WITH GRANT OPTION 부여를 확인했습니다. 승인 목록 등재 여부와 관계없이 취약입니다."
             elif (( ! policy_available )) && ! { [[ "$ITEM_ID" == D-21 ]] && (( ! observed && ! review )); }; then
                 evidence="- 확인한 ${label}: ${observed}건${newline}- 기관 승인 목록: 미제공"
+                if [[ "$ITEM_ID" == D-02 ]]; then
+                    local reason="경로 미지정"
+                    if [[ -n "$policy_file" ]]; then reason="읽기 실패"; fi
+                    evidence="- 확인한 ${label}: ${observed}건${newline}- 승인 목록: $reason"
+                fi
                 summary="조회 결과와 대조할 기관 승인 목록을 지정하세요."
             elif (( public_grants )); then
                 result="VULNERABLE"
@@ -430,7 +441,7 @@ diagnose_dbms_account_inventory() {
     if [[ "$result" == MANUAL && -z "$evidence" ]]; then
         if [[ -z "$policy_file" ]]; then
             evidence="- 승인 목록: 경로 미지정"
-        elif [[ "$ITEM_ID" != D-02 && ( ! -f "$policy_file" || ! -r "$policy_file" ) ]]; then
+        elif [[ ! -f "$policy_file" || ! -r "$policy_file" ]]; then
             evidence="- 승인 목록: 읽기 실패"
         elif ! command -v mysql >/dev/null 2>&1; then
             evidence="- 카탈로그 조회: 확인 불가 (mysql 클라이언트를 PATH에서 찾을 수 없음)"
@@ -441,6 +452,7 @@ diagnose_dbms_account_inventory() {
         fi
     fi
 
+    if [[ -n "${mysql_query_note:-}" ]]; then evidence+="${newline}- 카탈로그: $mysql_query_note"; fi
     if [[ "${mysql_submitted_catalog:-}" == 1 ]]; then
         evidence+="${evidence:+$'\n'}- DBA 제출 계정 목록: 접속 대상·서버 UUID·전체 행 수 확인"
     fi
@@ -542,11 +554,13 @@ mysql_read_item_export() {
 
 mysql_item_rows() {
     local code="${ITEM_ID//-/}" user="${DB_USER:-root}" password="${DB_PASSWORD:-}" query rows parsed field
+    local query_failed=0 valid_rows=0
     local submitted=0
     field="CIIP_MYSQL_CATALOG_$code"
     if [[ "$code" == D01 ]]; then user="${DB_ADMIN_USER:-$user}"; password="${DB_ADMIN_PASS:-$password}"; fi
     query=$(mysql_item_sql) || return 1
     if ! rows=$(run_mysql_catalog "$user" "$password" -e "$query" </dev/null 2>/dev/null); then
+        query_failed=1
         rows=""
         local version
         if declare -F mysql_item_sql57 >/dev/null &&
@@ -561,9 +575,27 @@ mysql_item_rows() {
         fi
     fi
     if [[ -n "$rows" ]] && parsed=$(mysql_parse_item_rows "$code" <<< "$rows"); then
+        valid_rows=1
+    elif [[ "$code" == D04 || "$code" == D11 || "$code" == D21 ]]; then
+        if [[ "$code" != D21 && "$rows" == "CIIP:$code:COUNT:0:END" ]] && (( ! query_failed )); then
+            # mandatory_roles, and for D-11 partial revokes on the mysql schema, hide every account.
+            mysql_query_note="조회된 계정 0건, mandatory_roles 설정 확인 필요"
+            if [[ "$code" == D11 ]]; then mysql_query_note="조회된 계정 0건, mandatory_roles 설정 또는 mysql 스키마의 부분 권한 취소 확인 필요"; fi
+        elif [[ -n "$rows" ]]; then
+            mysql_query_note="조회 결과 형식·건수 확인 불가"
+        elif (( query_failed )); then
+            if command -v mysql >/dev/null 2>&1; then mysql_query_note="직접 조회 실패"; fi
+        elif [[ "$code" == D04 || "$code" == D11 ]]; then
+            mysql_query_note="빈 응답, mandatory_roles 설정 확인 필요"
+        else
+            mysql_query_note="빈 응답, 확인 불가"
+        fi
+    fi
+    if (( valid_rows )); then
         if [[ -n "${mysql_catalog_workspace:-}" ]]; then : > "$mysql_catalog_workspace/asked-CATALOG_$code"; fi
     elif [[ -n "${!field:-}" ]] && parsed=$(mysql_read_item_export "${!field}" "$code"); then
         submitted=1
+        if [[ "$code" == D04 || "$code" == D11 || "$code" == D21 ]]; then mysql_submitted_catalog=1; fi
     elif [[ -z "$rows" ]] && declare -F mysql_item_sql_basic >/dev/null &&
         rows=$(run_mysql_catalog "$user" "$password" -e "$(mysql_item_sql_basic)" </dev/null 2>/dev/null) &&
         parsed=$(mysql_parse_item_rows "$code" <<< "$rows"); then
@@ -581,7 +613,7 @@ mysql_item_rows() {
 }
 
 with_mysql_item_inventory() (
-    local policy="$1" anchor="$2" snapshot mysql_rows_ready
+    local policy="$1" anchor="$2" snapshot mysql_rows_ready mysql_query_note="" mysql_submitted_catalog=0
     snapshot=$(mktemp) || return 1
     trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
     if mysql_item_rows > "$snapshot"; then

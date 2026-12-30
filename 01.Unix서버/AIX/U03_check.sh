@@ -111,6 +111,8 @@ diagnose() {
                 if [ "$default_loginretries" -ge 1 ] && [ "$default_loginretries" -le 10 ]; then
                     is_secure=true
                     config_details="loginretries=${default_loginretries}"
+                elif [ "$default_loginretries" -eq 0 ]; then
+                    config_details="loginretries=${default_loginretries} (계정 잠금 없음)"
                 else
                     config_details="loginretries=${default_loginretries} (기준 10회 초과)"
                 fi

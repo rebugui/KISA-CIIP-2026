@@ -73,6 +73,12 @@ function Get-IisBindingEvidence($Binding, $Label) {
             $response = $pendingResponse.GetAwaiter().GetResult()
             Add-CiipCommandResult -Display $display -Value @('(표시 속성: StatusCode)', "StatusCode: $([int]$response.StatusCode)")
             if ([int]$response.StatusCode -ge 200 -and [int]$response.StatusCode -lt 300) { return 'PLAINTEXT' }
+            if ([int]$response.StatusCode -in 301,302,303,307,308) {
+                $destination = $null
+                $https = [Uri]::TryCreate([string]$response.Headers['Location'],[UriKind]::Absolute,[ref]$destination) -and $destination.Scheme -eq 'https'
+                Add-CiipCommandResult -Display '$response.Headers[''Location'']' -Value $(if ($https) { "https://$($destination.Authority) (경로 생략)" } else { 'HTTPS 절대 주소가 아님' })
+                if ($https) { return 'REDIRECT' }
+            }
         } catch {
             $cause = $_.Exception.GetBaseException()
             $failure = if ($cause -is [Net.WebException] -and $cause.Status -eq 'Timeout') { 'TimeoutException' } else { $cause.GetType().Name }
@@ -159,6 +165,49 @@ function Get-IisTlsPeerEvidence([ipaddress]$Address,[int]$Port,[string]$ServerNa
     return 'UNKNOWN'
 }
 
+# 사이트의 모든 앱·가상 디렉터리·하위 설정에서 HTTPS 전환이 유효할 때만 $true를 반환한다.
+function Test-IisHttpsRedirect($Site) {
+    $name = [string]$Site.Name
+    $urls = [Collections.Generic.List[string]]::new()
+    foreach ($app in $Site.Applications) {
+        foreach ($directory in $app.VirtualDirectories) {
+            $base = ([string]$app.Path).TrimEnd('/') + $directory.Path
+            $urls.Add($base)
+            $path = [Environment]::ExpandEnvironmentVariables([string]$directory.PhysicalPath).TrimEnd('\', '/')
+            if (![IO.Path]::IsPathRooted($path) -or $path -match '^[/\\]{2}|%[^%]+%') { return $false }
+            # 하위 web.config가 전환을 끄거나 바꿀 수 있다.
+            $files = [IO.Directory]::GetFiles($path,'web.config','AllDirectories')
+            Add-CiipCommandResult -Display "[IO.Directory]::GetFiles($(ConvertTo-CiipArgument $path),'web.config','AllDirectories')" -Value $(if ($files.Count) { $files } else { '조회 0건' })
+            foreach ($file in $files) {
+                $child = [IO.Path]::GetDirectoryName($file).Substring($path.Length).Replace('\','/')
+                if ($child) { $urls.Add($base.TrimEnd('/') + $child) }
+            }
+        }
+    }
+    if (!$urls.Count) { return $false }
+    # location 태그로 하위 경로만 따로 설정한 경우도 포함한다.
+    $locations = @(foreach ($location in $manager.GetApplicationHostConfiguration().GetLocationPaths()) {
+        if ($location -like "$([WildcardPattern]::Escape($name))/*") { $location.Substring($name.Length) }
+    })
+    foreach ($url in $urls) {
+        foreach ($location in $manager.GetWebConfiguration($name,$url).GetLocationPaths()) {
+            if ($location) { $locations += $url.TrimEnd('/') + '/' + $location }
+        }
+    }
+    foreach ($url in @($urls) + $locations) {
+        $section = $manager.GetWebConfiguration($name,$url).GetSection('system.webServer/httpRedirect')
+        $enabled = $section.GetAttributeValue('enabled')
+        $childOnly = $section.GetAttributeValue('childOnly')
+        $https = [string]$section.GetAttributeValue('destination') -match '^https://[^/]'
+        # wildcard 항목은 일부 경로를 다른 주소로 보낼 수 있다.
+        $entries = @($section.GetCollection()).Count
+        Add-CiipCommandResult -Display "`$manager.GetWebConfiguration($(ConvertTo-CiipArgument $name),$(ConvertTo-CiipArgument $url)).GetSection('system.webServer/httpRedirect')" `
+            -Value @('(표시 속성: enabled, childOnly, destination, 경로별 항목 수)', "enabled: $enabled", "childOnly: $childOnly", "destination: $(if ($https) { 'https 주소' } else { 'https 주소 아님' })", "경로별 항목: ${entries}개")
+        if ($enabled -isnot [bool] -or !$enabled -or $childOnly -isnot [bool] -or $childOnly -or !$https -or $entries) { return $false }
+    }
+    return $true
+}
+
 function Measure-IisTransport($Sites,[string]$SiteName) {
     $result = [ordered]@{Details=[Collections.Generic.List[string]]::new(); Sites=0; Verified=0; CertReview=0; Plain=0; Unknown=0; Result='MANUAL'}
     try {
@@ -171,6 +220,12 @@ function Measure-IisTransport($Sites,[string]$SiteName) {
                 $siteState = [string]$site.State
                 Add-CiipCommandResult -Display '$site.State' -Value $siteState
                 $result.Details.Add("- [$name] 사이트 상태: $(if ($siteState) { $siteState } else { '확인 불가' })")
+                if ($siteState -eq 'Stopped') {
+                    # 중지된 사이트는 요청을 받지 않으므로 이름과 바인딩만 남긴다.
+                    $stopped = @(foreach ($binding in $site.Bindings) { "$($binding.Protocol) $($binding.BindingInformation)".Trim() }) -join ', '
+                    $result.Details.Add("- [$name] 중지되어 판정에서 제외한 바인딩: $(if ($stopped) { $stopped } else { '0개' })")
+                    continue
+                }
                 if ($siteState -ne 'Started') { throw '사이트 실행 상태 확인 필요' }
                 $tls = @()
                 $http = @()
@@ -198,18 +253,26 @@ function Measure-IisTransport($Sites,[string]$SiteName) {
                     }
                 } elseif ($complete -and $http.Count) {
                     $plain = $false
+                    $redirects = 0
                     foreach ($binding in $http) {
                         $label = @{Address='주소 확인 불가'}
                         $detail = '정상 응답 확인 불가'
                         try {
-                            if ((Get-IisBindingEvidence $binding $label) -eq 'PLAINTEXT') {
-                                $plain = $true
-                                $detail = 'HTTPS 없이 HTTP 정상 응답'
+                            switch (Get-IisBindingEvidence $binding $label) {
+                                'PLAINTEXT' { $plain = $true; $detail = 'HTTPS 없이 HTTP 정상 응답' }
+                                'REDIRECT' { $redirects++; $detail = "'/' 요청을 HTTPS로 전환" }
                             }
                         } catch { $result.Unknown++ }
                         $result.Details.Add("- [$name] HTTP $($label.Address): $detail")
                     }
-                    if ($plain) { $result.Plain++ } else { $result.Unknown++ }
+                    if ($plain) { $result.Plain++ }
+                    elseif ($redirects -ne $http.Count) { $result.Unknown++ }
+                    else {
+                        $whole = $false
+                        try { $whole = Test-IisHttpsRedirect $site } catch { $whole = $false }
+                        if ($whole) { $result.Details.Add("- [$name] 전체 경로 HTTPS 전환: 확인 (HTTPS 전환 전용 사이트, 판정에서 제외)") }
+                        else { $result.Unknown++; $result.Details.Add("- [$name] 전체 경로 HTTPS 전환: 확인 필요 ('/' 이외 경로의 전환 설정 미확인)") }
+                    }
                 } else { $result.Unknown++ }
             } catch { $result.Unknown++ }
         }

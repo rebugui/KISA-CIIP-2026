@@ -400,11 +400,33 @@ linux_named_config() {
     named_config=$matched
 }
 
+# allow-transfer를 적지 않은 영역에 적용되는 기본값. BIND 9.18까지는 any, 9.20부터는 none이다.
+# 실행 중인 파일의 버전을 확인하지 못하거나 외부에서 접속할 수 없으면 빈 값으로 두어 수동진단을 유지한다.
+linux_named_transfer_default() {
+    local file name listeners
+    named_transfer_default="" named_version=""
+    for file in /proc/[0-9]*/comm; do
+        { read -r name <"$file"; } 2>/dev/null || continue
+        [[ "$name" != named || "${file%comm}exe" -ef /usr/sbin/named ]] || return 0
+    done
+    named_version=$(command_exec /usr/sbin/named -v 2>/dev/null) || return 0
+    [[ "$named_version" =~ ^BIND\ (9[.]([0-9]+)[.][0-9]+) ]] || return 0
+    named_version=${BASH_REMATCH[1]}
+    if (( 10#${BASH_REMATCH[2]} >= 20 )); then
+        named_transfer_default=none
+    elif (( 10#${BASH_REMATCH[2]} <= 18 )) &&
+         listeners=$(linux_service_listeners dns) && [[ -n "$listeners" ]]; then
+        named_transfer_default=any
+    fi
+}
+
 # named-checkconf -p -x의 정규화된 영역과 ACL을 U-50처럼 블록별로 구분한다.
 # 예외 정책이나 상속 관계를 따져야 하는 설정은 자동 판정하지 않는다.
 linux_updates_blocked() {
     awk '
         $1 ~ /^(view|update-policy|include|plugin|catalog-zones|dlz|dyndb|in-view)$/ { exit 1 }
+        # rndc addzone으로 더한 영역은 이 출력에 나오지 않는다.
+        $1 == "allow-new-zones" && $2 == "yes;" { exit 1 }
         $1 == "allow-update" || $1 == "allow-update-forwarding" {
             if (NF != 2 || $2 != "{") exit 1
             if ((getline) <= 0 || NF != 1 || $1 !~ /^(none|"none");$/) exit 1
@@ -413,6 +435,8 @@ linux_updates_blocked() {
         }
         $1 == "zone" && depth == 0 { zone=1; type="" }
         zone && depth == 1 && $1 == "type" { type=$2 }
+        # "} keys {" 같은 행은 닫고 다시 열어 깊이가 같다.
+        /^[[:space:]]*}.*[{][[:space:]]*$/ { next }
         /[{][[:space:]]*$/ { depth++; next }
         /^[[:space:]]*};[[:space:]]*$/ {
             if (--depth < 0) exit 1

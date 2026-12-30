@@ -38,9 +38,9 @@ diagnose() {
     local path_details=""
     local listener="${CIIP_ORACLE_LISTENER:-LISTENER}"
     local output config log alias oracle_owner="" binary setting="UNKNOWN"
-    local start_date start_epoch="" config_epoch="" config_age="시작 시각 비교 불가"
+    local listener_file_age listener_file_mtime_before config_age="시작 시각 비교 불가"
     local result="MANUAL" status="수동진단" evidence="- 리스너 관리 변경 제한: 확인 불가"
-    local checked=0 writable=0 uncertain=0 predates_start=0 config_writable=0
+    local checked=0 writable=0 uncertain=0 config_writable=0
     local summary="지정한 리스너의 설정 경로와 관리 변경 제한을 확인하세요."
 
     if [[ "$listener" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]] &&
@@ -87,26 +87,20 @@ diagnose() {
                     else print "OFF"
                 }
             ' < "$config")" || setting="UNKNOWN"
-            start_date="$(sed -n 's/^Start Date[[:blank:]][[:blank:]]*\([0-9]\{2\}-[A-Z]\{3\}-[0-9]\{4\} [0-9]\{2\}:[0-9]\{2\}:[0-9]\{2\}\)[[:blank:]]*$/\1/p' <<< "$output")"
-            if [[ -n "$start_date" ]]; then
-                start_epoch="$(command_exec LC_ALL=C date -d "$start_date" +%s 2>/dev/null ||
-                               command_exec LC_ALL=C date -j -f '%d-%b-%Y %H:%M:%S' "$start_date" +%s 2>/dev/null)" || start_epoch=""
-            fi
-            config_epoch="$(command_exec stat -Lc '%Y' -- "$config" 2>/dev/null ||
-                            command_exec stat -Lf '%m' "$config" 2>/dev/null)" || config_epoch=""
-            if [[ "$start_epoch" =~ ^[0-9]+$ && "$config_epoch" =~ ^[0-9]+$ ]]; then
-                config_age="설정 파일이 리스너 시작 시각 이후 또는 같은 초에 수정됨"
-                if (( config_epoch < start_epoch )); then
-                    predates_start=1
-                    config_age="설정 파일이 리스너 시작 전에 수정됨"
-                fi
-            fi
+            oracle_listener_file_age "$output" "$config"
+            case "$listener_file_age" in
+                before) config_age="설정 파일이 리스너 시작 전에 수정됨" ;;
+                zone) config_age="리스너 시작 전후 하루 안에 바뀜 (시간대 확인 불가)" ;;
+                after)
+                    config_age="설정 파일이 리스너 시작 시각 이후 또는 같은 초에 수정됨"
+                    if (( listener_file_mtime_before )); then config_age="수정 시각은 리스너 시작 전이나 파일 상태는 그 뒤에 바뀜"; fi ;;
+            esac
             evidence="- ADMIN_RESTRICTIONS 설정값: ${setting}"$'\n'"- 설정 파일 변경 시점: ${config_age}"$'\n'"- 권한 조회 성공: ${checked}건"$'\n'"- 조회한 경로 중 공개 쓰기: ${writable}건"$'\n'"- 추가 확인: ${uncertain}건"
-            if [[ "$setting" == OFF ]] && (( predates_start && config_writable )); then
+            if [[ "$setting" == OFF ]] && (( listener_file_mtime_before && config_writable )); then
                 result="VULNERABLE" status="취약"
                 summary="리스너 설정의 관리 변경 제한이 꺼져 있고 설정 파일 또는 경로에 공개 쓰기 권한이 있습니다."
-            elif [[ "$setting" == ON && -n "$oracle_owner" ]] &&
-                 (( predates_start && ! writable && ! uncertain )); then
+            elif [[ "$setting" == ON && -n "$oracle_owner" && "$listener_file_age" == before ]] &&
+                 (( ! writable && ! uncertain )); then
                 result="GOOD" status="양호"
                 summary="리스너 설정 파일에서 관리 변경 제한이 활성화되어 있고 설정·로그 경로의 수정 권한이 제한됩니다."
             else

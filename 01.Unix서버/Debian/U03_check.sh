@@ -37,15 +37,53 @@ GUIDELINE_REMEDIATION="계정 잠금 임계값을 10회 이하로 설정"
 # ============================================================================
 
 # 진단 수행
-# 같은 임계값이 여러 행에 있어도 숫자를 이어 붙이지 않는다.
+# PAM 행마다 임계값이 다르면 숫자를 이어 붙이지 않고 쉼표로 구분한다.
 collapse_repeated_deny() {
     awk '{
         gsub(/^[[:space:]]+|[[:space:]]+$/, "")
         if (NR == 1) first=$0
-        if ($0 !~ /^[0-9]+$/ || "v" $0 != "v" first) mixed=1
-        all=all $0
+        if ("v" $0 != "v" first) mixed=1
+        all=all (NR > 1 ? "," : "") $0
     }
-    END { if (mixed) gsub(/[[:space:]]/, "", all); print mixed ? all : first }'
+    END { print mixed ? all : first }'
+}
+
+# PAM 파일에서 주석을 지우고 줄 끝의 \로 이어진 행을 한 행으로 합친다.
+pam_rows() {
+    command_exec sed -e ':a' -e 's/#.*//' -e '/\\[[:space:]]*$/{' -e '$!{' -e 'N' -e 's/\\[[:space:]]*\n/ /' -e 'ba' -e '}' -e '}' -- "$1" 2>/dev/null
+}
+
+# auth의 pam_faillock 행마다 적용되는 deny를 비교한다. 잠금은 preauth(없으면 authsucc)가 하고 authfail은 자기 deny까지만 센다.
+# 인자는 faillock.conf의 deny이며 없으면 모듈 기본값 3을 쓴다. 출력: 상태(ok·missing·differ·unknown)와 행별 값.
+faillock_rows() {
+    awk -v conf="${1:-3}" '
+        { sub(/#.*/, "") }
+        $1 !~ /^-?auth$/ { next }
+        {
+            for (i=2; i<=NF && $i !~ /(^|\/)pam_faillock[.]so$/; i++) ;
+            kind = deny = other = ""
+            for (i++; i<=NF; i++) {
+                if ($i ~ /^(preauth|authfail|authsucc)$/) kind = $i
+                else if ($i ~ /^deny=/) deny = substr($i, 6)
+                else if ($i ~ /^conf=/) other = 1
+            }
+            if (kind == "") next
+            if (deny == "") deny = other ? "확인 불가(conf= 파일)" : conf
+            list = list (list == "" ? "" : ", ") kind " " deny
+            seen[kind] = 1
+            if (deny !~ /^[0-9]+$/) { unknown[kind] = 1; next }
+            deny += 0
+            if (deny == 0) zero[kind] = 1
+            if (deny > top[kind]) top[kind] = deny
+            if (kind == "authfail" && deny && (!limit || deny < limit)) limit = deny
+        }
+        END {
+            guard = ("preauth" in seen) ? "preauth" : "authsucc"
+            if (!(guard in seen)) print "missing"
+            else if ((guard in unknown) || ("authfail" in unknown)) print "unknown"
+            else print (((guard in zero) || (limit && top[guard] > limit)) ? "differ" : "ok")
+            print list
+        }'
 }
 
 diagnose() {
@@ -82,6 +120,7 @@ diagnose() {
     local raw_pam_output=""
     local deny_val=""
     local newline=$'\n'
+    local faillock_seen=false auth_row
 
     for pam_file in "${pam_auth_files[@]}"; do
         if [[ ! -x /etc || ( ( -e /etc/pam.d || -L /etc/pam.d ) && ! -x /etc/pam.d ) ||
@@ -90,13 +129,18 @@ diagnose() {
             continue
         fi
         if [ -f "$pam_file" ]; then
-            if ! pam_content=$(command_exec cat -- "$pam_file" 2>/dev/null); then
+            if ! pam_content=$(pam_rows "$pam_file"); then
                 unreadable+=("$pam_file")
                 continue
             fi
             local auth_pattern='^[[:space:]]*-?auth[[:space:]]'
             local module_pattern='[[:space:]]([^[:space:]]*/)?pam_(faillock|tally2|tally)[.]so([[:space:]]|$)'
-            raw_pam_output="$(sed 's/#.*//' <<< "$pam_content" |
+            while IFS= read -r auth_row; do
+                if [[ "$auth_row" =~ $auth_pattern && "$auth_row" =~ $module_pattern && "$auth_row" == *pam_faillock.so* ]]; then
+                    faillock_seen=true
+                fi
+            done <<< "$pam_content"
+            raw_pam_output="$(printf '%s\n' "$pam_content" |
                 grep -E "$auth_pattern" | grep -E "$module_pattern" |
                 grep -E 'pam_tally2?[.]so([[:space:]]|$)|pam_faillock[.]so[[:space:]].*[[:space:]]authfail([[:space:]]|$)|pam_faillock[.]so[[:space:]]+authfail([[:space:]]|$)' || true)"
             if [[ -n "$raw_pam_output" ]]; then
@@ -115,7 +159,9 @@ diagnose() {
                 deny_val=$(echo "$raw_pam_output" | grep -oE '(^|[[:space:]])deny=[0-9]+([[:space:]]|$)' | cut -d= -f2 | collapse_repeated_deny || echo "")
 
                 if [ -n "$deny_val" ]; then
-                    if [ "$deny_val" -ge 1 ] && [ "$deny_val" -le 10 ]; then
+                    if [[ "$deny_val" == *,* ]]; then
+                        config_details="${pam_module_name} deny=${deny_val} (행마다 값이 다름)"
+                    elif [ "$deny_val" -ge 1 ] && [ "$deny_val" -le 10 ]; then
                         is_secure=true
                         config_details="${pam_module_name} deny=${deny_val}"
                     else
@@ -130,27 +176,35 @@ diagnose() {
     done || true
 
     # 2) faillock.conf 확인 (Debian/Ubuntu)
-    local conf_output=""
-    if [[ "$pam_module_name" == pam_faillock.so && -z "$deny_val" ]] &&
+    local conf_output="" conf_deny="" lock_state="" lock_rows=""
+    if [[ "$pam_module_name" == pam_faillock.so ]] &&
        { [[ -d /etc/security && ! -x /etc/security ]] ||
          { [[ -L /etc/security/faillock.conf || -e /etc/security/faillock.conf ]] &&
            [[ ! -f /etc/security/faillock.conf || ! -r /etc/security/faillock.conf ]]; }; }; then
-        unreadable+=("/etc/security/faillock.conf")
+        # PAM 행에 deny가 있으면 그 값으로 판정하고, 값이 없는 행만 확인 불가로 둔다.
+        conf_deny="확인 불가"
+        [[ -n "$deny_val" ]] || unreadable+=("/etc/security/faillock.conf")
     elif [ "$pam_module_name" == "pam_faillock.so" ] && [ -f "/etc/security/faillock.conf" ]; then
+        conf_output=$(command_exec grep -E "^[[:space:]]*deny([[:space:]=]|$)" /etc/security/faillock.conf 2>/dev/null) || {
+            if (( $? > 1 )); then unreadable+=("/etc/security/faillock.conf"); fi
+        }
+        # pam_faillock은 마지막 deny 값을 적용하며 =는 생략할 수 있다.
+        conf_deny=$(awk '{ sub(/#.*/, ""); gsub(/[[:space:]]+/, " "); sub(/=/, " ") } $1 == "deny" { v = (NF == 2 && $2 ~ /^[0-9]+$/ ? $2 : "해석 불가") } END { print v }' <<< "$conf_output")
         if [ -z "$deny_val" ]; then
-            conf_output=$(command_exec grep -E "^[[:space:]]*deny[[:space:]]*=" /etc/security/faillock.conf 2>/dev/null) || {
-                if (( $? > 1 )); then unreadable+=("/etc/security/faillock.conf"); fi
-            }
-            local conf_deny=$(echo "$conf_output" | sed 's/#.*//' | cut -d= -f2 | collapse_repeated_deny)
             if [[ "$conf_deny" =~ ^[0-9]+$ ]]; then
                 if [ "$conf_deny" -ge 1 ] && [ "$conf_deny" -le 10 ]; then
                     is_secure=true
                     config_details="${config_details:-pam_faillock.so} (conf: deny=${conf_deny})"
                 else
-                    config_details="${config_details:-pam_faillock.so} (conf: deny=${conf_deny} 기준 초과)"
+                    config_details="${config_details:-pam_faillock.so} (conf: deny=${conf_deny}, 허용 범위 1~10회 이탈)"
                 fi
             fi
         fi
+    fi
+
+    if [[ "$pam_module_name" == pam_faillock.so ]]; then
+        lock_rows=$(faillock_rows "$conf_deny" <<< "$pam_content")
+        lock_state="${lock_rows%%$newline*}" lock_rows="${lock_rows#*$newline}"
     fi
 
     # --- 현황 ---
@@ -169,11 +223,20 @@ diagnose() {
             fi
         done
         command_result="- 계정 잠금 모듈: 적용된 auth 행 없음${temp_output}"
+        if [[ "$faillock_seen" == true ]]; then
+            config_details="pam_faillock authfail 행 없음"
+            command_result="- 계정 잠금 모듈: $config_details$temp_output"
+        fi
     fi
 
     if [ -n "$conf_output" ]; then
         command_result+="${newline}- /etc/security/faillock.conf: ${conf_output//$newline/ / }"
     fi
+
+    case "$lock_state" in
+        missing) command_result+="${newline}- pam_faillock preauth·authsucc 행: 없음" ;;
+        differ|unknown) command_result+="${newline}- pam_faillock 행별 deny: ${lock_rows}" ;;
+    esac
 
     # 최종 판정
     if (( ${#unreadable[@]} )); then
@@ -186,6 +249,18 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="잠금 설정이 /etc/pam.d/login에만 있고 common-auth에는 없습니다. 다른 로그인 경로의 잠금 적용을 확인하세요."
+    elif [[ "$is_secure" == true && "$lock_state" == missing ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="pam_faillock authfail 행은 있으나 계정을 잠그는 preauth·authsucc 행이 없습니다. 실제 잠금 적용을 확인하세요."
+    elif [[ "$is_secure" == true && "$lock_state" == differ ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="pam_faillock 행마다 적용되는 deny가 달라 계정이 잠기지 않을 수 있습니다. 행별 값을 확인하세요."
+    elif [[ "$lock_state" == unknown && ( "$is_secure" == true || -z "$deny_val" ) ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="pam_faillock에 적용되는 deny 값을 해석할 수 없습니다. PAM 행과 설정 파일을 확인하세요."
     elif [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"

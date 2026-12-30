@@ -87,62 +87,124 @@ function Get-BroadWriteResult([string]$path, $Records) {
     } catch { return "MANUAL: ACL 조회 실패 ($($_.Exception.GetType().Name))" }
 }
 
+# 개체 하나의 ACL을 확인한다. 하위를 열람할 디렉터리이면 $true를 반환한다.
+function Test-IisNodeAcl([IO.FileSystemInfo]$Node, [string]$Name, $Records) {
+    $script:visited++
+    if (([int]$Node.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
+        $script:unknown++; $observations.Add("MANUAL: 사이트 [$Name] 재분석 지점 $($Node.FullName)"); return $false
+    }
+    $result = Get-BroadWriteResult $Node.FullName $Records
+    if ($result) {
+        $observations.Add("$result [$Name] $($Node.FullName)")
+        if ($result.StartsWith('VULNERABLE:')) { $script:vulnerable++ } else { $script:unknown++ }
+    }
+    if ($Node.Name -match '(?i)\.(bak|old|sql|mdb|db|ini|conf|config)$') { $script:candidate++ }
+    return ($Node -is [IO.DirectoryInfo])
+}
+
+# 사이트별 애플리케이션과 가상 디렉터리의 실제 경로를 모은다. 사이트 루트는 제외한다.
+function Get-IisMappedPaths {
+    $mapped = @{}
+    $manager = $null
+    try {
+        $assembly = "$env:windir\System32\inetsrv\Microsoft.Web.Administration.dll"
+        Invoke-CiipCommand { Add-Type -Path $assembly } -Display "Add-Type -Path $(ConvertTo-CiipArgument $assembly)" | Out-Null
+        $manager = New-Object Microsoft.Web.Administration.ServerManager
+        foreach ($site in (Read-CiipIisSites $manager)) {
+            $mapped[[string]$site.Name] = @(
+                foreach ($app in $site.Applications) {
+                    $dirs = $app.VirtualDirectories
+                    Add-CiipCommandResult -Display '$app.VirtualDirectories' -Value $dirs -Fields Path,PhysicalPath
+                    foreach ($directory in $dirs) {
+                        $url = (([string]$app.Path).TrimEnd('/') + $directory.Path).TrimEnd('/')
+                        if ($url) { @{ Url = $url; Path = [string]$directory.PhysicalPath } }
+                    }
+                }
+            )
+        }
+        return $mapped
+    } finally { if ($manager) { $manager.Dispose() } }
+}
+
 $commandExecuted = ''
 $observations = New-Object 'System.Collections.Generic.List[string]'
 $vulnerable = 0
 $unknown = 0
 $visited = 0
 $candidate = 0
+$mappedCount = '확인 불가'
+$mapped = @{}
+$seen = @{}
+$starts = [Collections.Generic.List[object]]::new()
 try {
     $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,PhysicalPath)
     if (!$sites.Count) { $unknown++; $observations.Add('MANUAL: IIS 사이트 없음') }
+    if ($sites.Count) {
+        try {
+            $mapped = Get-IisMappedPaths
+            $total = 0
+            foreach ($paths in $mapped.Values) { $total += @($paths).Count }
+            $mappedCount = "${total}개"
+        } catch {
+            $unknown++; $observations.Add("MANUAL: 애플리케이션·가상 디렉터리의 실제 경로 조회 실패 ($($_.Exception.GetType().Name))")
+        }
+    }
+    # 매핑된 경로 자체의 ACL을 모두 확인한 뒤 하위를 열람한다. 검색 제한 때문에 뒤쪽 경로가 빠지지 않게 한다.
     foreach ($site in $sites) {
         $name = [string]$site.Name
-        $path = [Environment]::ExpandEnvironmentVariables([string]$site.PhysicalPath)
-        if (!$name -or !$path -or ![IO.Path]::IsPathRooted($path) -or $path -match '^[/\\]{2}|%[^%]+%') {
-            $unknown++; $observations.Add("MANUAL: 사이트 [$name] 물리 경로 확인 필요"); continue
+        $records = [Collections.Generic.Queue[object]]::new()
+        foreach ($entry in @(@{ Url = ''; Path = [string]$site.PhysicalPath }) + @($mapped[$name])) {
+            if (!$entry) { continue }
+            $label = "사이트 [$name]$(if ($entry.Url) { ' ' + $entry.Url })"
+            $path = [Environment]::ExpandEnvironmentVariables($entry.Path)
+            if (!$name -or !$path -or ![IO.Path]::IsPathRooted($path) -or $path -match '^[/\\]{2}|%[^%]+%') {
+                $unknown++; $observations.Add("MANUAL: $label 물리 경로 확인 필요"); continue
+            }
+            try {
+                $root = Invoke-CiipCommand { Get-Item -LiteralPath $path -ErrorAction Stop } `
+                    -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
+                if ($root -isnot [IO.DirectoryInfo]) { throw '사이트 물리 경로가 디렉터리가 아님' }
+                $key = $root.FullName.TrimEnd('\', '/')
+                if ($seen.ContainsKey($key) -or (Test-CiipTemporaryPath $root.FullName)) { continue }
+                $seen[$key] = $true
+                if (Test-IisNodeAcl $root $name $records) { $starts.Add(@{ Name = $name; Node = $root }) }
+            } catch { $unknown++; $observations.Add("MANUAL: $label 물리 경로 조회 실패 ($($_.Exception.GetType().Name))") }
         }
+        Write-IisAclLog $records
+    }
+    foreach ($start in $starts) {
+        $name = $start.Name
         $records = [Collections.Generic.Queue[object]]::new()
         try {
-            $root = Invoke-CiipCommand { Get-Item -LiteralPath $path -ErrorAction Stop } `
-                -Display "Get-Item -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
-            if ($root -isnot [IO.DirectoryInfo]) { throw '사이트 물리 경로가 디렉터리가 아님' }
             $pending = New-Object 'System.Collections.Generic.Stack[System.IO.FileSystemInfo]'
-            $pending.Push($root)
+            $pending.Push($start.Node)
             while ($pending.Count) {
-                if ($visited -ge 5000) {
-                    $unknown++; $observations.Add("MANUAL: 사이트 [$name] ACL 검색 범위 5000개 초과"); break
-                }
                 $node = $pending.Pop()
-                if (Test-CiipTemporaryPath $node.FullName) { continue }
-                $visited++
-                if (([int]$node.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0) {
-                    $unknown++; $observations.Add("MANUAL: 사이트 [$name] 재분석 지점 $($node.FullName)"); continue
-                }
-                $result = Get-BroadWriteResult $node.FullName $records
-                if ($result) {
-                    $observations.Add("$result [$name] $($node.FullName)")
-                    if ($result.StartsWith('VULNERABLE:')) { $vulnerable++ } else { $unknown++ }
-                }
-                if ($node.Name -match '(?i)\.(bak|old|sql|mdb|db|ini|conf|config)$') { $candidate++ }
-                if ($node -is [IO.DirectoryInfo]) {
-                    $children = [Collections.Generic.List[object]]::new()
-                    $enumerationError = $null
-                    try {
-                        foreach ($child in $node.EnumerateFileSystemInfos()) {
-                            if (!(Test-CiipTemporaryPath $child.FullName)) { $pending.Push($child) }
-                            $children.Add($child)
-                        }
-                    } catch {
-                        $enumerationError = $_
-                        $unknown++; $observations.Add("MANUAL: 사이트 [$name] 하위 경로 열거 실패 ($($_.Exception.GetType().Name))")
-                    } finally {
-                        $records.Enqueue(@('children', $children, $enumerationError))
+                if ($node -ne $start.Node) {
+                    if (Test-CiipTemporaryPath $node.FullName) { continue }
+                    # 다른 매핑으로 이미 확인한 경로는 다시 세지 않는다.
+                    if ($seen.ContainsKey($node.FullName)) { continue }
+                    if ($visited -ge 5000) {
+                        $unknown++; $observations.Add("MANUAL: 사이트 [$name] $($start.Node.FullName) 하위 ACL 검색 범위 5000개 초과"); break
                     }
+                    if (!(Test-IisNodeAcl $node $name $records)) { continue }
+                    $seen[$node.FullName] = $true
+                }
+                $children = [Collections.Generic.List[object]]::new()
+                $enumerationError = $null
+                try {
+                    foreach ($child in $node.EnumerateFileSystemInfos()) {
+                        if (!(Test-CiipTemporaryPath $child.FullName)) { $pending.Push($child) }
+                        $children.Add($child)
+                    }
+                } catch {
+                    $enumerationError = $_
+                    $unknown++; $observations.Add("MANUAL: 사이트 [$name] 하위 경로 열거 실패 ($($_.Exception.GetType().Name))")
+                } finally {
+                    $records.Enqueue(@('children', $children, $enumerationError))
                 }
             }
-        } catch { $unknown++; $observations.Add("MANUAL: 사이트 [$name] 물리 경로 조회 실패 ($($_.Exception.GetType().Name))") }
-        finally { Write-IisAclLog $records }
+        } finally { Write-IisAclLog $records }
     }
 } catch { $unknown++; $observations.Add("MANUAL: IIS 사이트 조회 실패 ($($_.Exception.GetType().Name))") }
 
@@ -150,8 +212,10 @@ finally { Stop-CiipWorkspace }
 $commandOutput = @(
     "- ACL 확인 객체: ${visited}개"
     "- 파일명 검토 후보: ${candidate}개"
-    "- 광범위 쓰기: ${vulnerable}개"
+    "- 광범위 쓰기: $(if ($visited -or !$unknown) { "${vulnerable}개" } else { '확인 불가' })$(if ($visited -and $unknown -and !$vulnerable) { ' (확인하지 못한 경로 제외)' })"
     "- 추가 확인: ${unknown}개"
+    "- 애플리케이션·가상 디렉터리 경로: $mappedCount"
+    foreach ($siteName in $mapped.Keys) { foreach ($entry in $mapped[$siteName]) { "- [$siteName] $($entry.Url): $($entry.Path)" } }
     "- 검색 제한: 최대 5000개"
     foreach ($observation in $observations) {
         $observation -replace '^MANUAL:', '- 추가 확인:' -replace '^VULNERABLE:', '- 광범위 쓰기:'

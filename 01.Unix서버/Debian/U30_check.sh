@@ -21,6 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 source "${SCRIPT_DIR}/lib/account_sources.sh"
+source "${SCRIPT_DIR}/lib/linux_session_timeout.sh"
 
 ITEM_ID="U-30"
 ITEM_NAME="UMASK 설정 관리"
@@ -48,6 +49,9 @@ diagnose() {
     local files=() file output value context uid_min uid home shell invalid=0 safe=0 weak=0
     local -A reviewed_homes=()
     local account display location index row weak_list="" invalid_list=""
+    local proftpd_start include profile_line="" profile_weak=false ftp_invalid=0 ftp_weak=0
+    local -a home_files=()
+    local -A proftpd_seen=()
     if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
           ( ! -d /etc/profile.d || ! -r /etc/profile.d || ! -x /etc/profile.d ) ]]; then
         invalid=$((invalid + 1))
@@ -83,7 +87,7 @@ diagnose() {
             [[ -z "${reviewed_homes[$home]+set}" ]] || continue
             reviewed_homes["$home"]=1
             for file in "$home"/.bash_profile "$home"/.bash_login "$home"/.profile "$home"/.bashrc "$home"/.kshrc "$home"/.cshrc "$home"/.login; do
-                [[ -f "$file" ]] && files+=("$file")
+                [[ -f "$file" ]] && files+=("$file") && home_files+=("$file")
             done
         done < <(ciip_account_list passwd /etc/passwd homes)
     else
@@ -91,12 +95,57 @@ diagnose() {
         invalid_list+=$'\n  - /etc/passwd (읽기 불가)'
     fi
 
+    # ProFTPD는 Include로 읽는 파일의 Umask도 적용한다. 목록 끝에 붙여 다른 설정과 구분한다.
+    # 확인하지 못한 ProFTPD 설정은 따로 세어 양호만 막고, 다른 설정으로 확인한 취약은 바꾸지 않는다.
+    proftpd_start=${#files[@]}
+    for file in /etc/proftpd.conf /etc/proftpd/proftpd.conf; do
+        [[ -f "$file" ]] && files+=("$file")
+    done
+    for ((index=proftpd_start; index<${#files[@]}; index++)); do
+        if [[ ! -r "${files[index]}" ]]; then
+            ftp_invalid=$((ftp_invalid + 1))
+            ciip_display_name display "${files[index]}"
+            invalid_list+=$'\n'"  - $display (읽기 불가)"
+            unset 'files[index]'
+            files=("${files[@]}")
+            index=$((index - 1))
+            continue
+        fi
+        proftpd_seen["${files[index]}"]=1
+        while IFS= read -r include; do
+            [[ "$include" != */ ]] || include+='*'
+            [[ ! -d "$include" ]] || include+='/*'
+            row=${include%/*}
+            if [[ "$include" != /* || "$row" == *[*?[]* || ! -r "$row" || ! -x "$row" ||
+                  ( "$include" != *[*?[]* && ! -f "$include" ) ]]; then
+                ftp_invalid=$((ftp_invalid + 1))
+                ciip_display_name display "${files[index]}"
+                invalid_list+=$'\n'"  - $display (Include 대상 확인 불가)"
+                continue
+            fi
+            while IFS= read -r -d '' file; do
+                [[ ! -f "$file" || -n "${proftpd_seen[$file]+set}" ]] || files+=("$file")
+                proftpd_seen["$file"]=1
+            done < <(shopt -s nullglob; IFS=; for file in $include; do printf '%s\0' "$file"; done)
+        done < <(command_exec awk '{ sub(/#.*/, "") } tolower($1) == "include" { sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); gsub(/"/, ""); print }' "${files[index]}" 2>/dev/null)
+    done
+
     # 파일명에 개행이 있어도 한 설정이 한 행이 되도록 인자 번호로 위치를 전달한다.
     if (( ${#files[@]} )) &&
-       output="$(command_exec awk '
+       output="$(command_exec awk -v proftpd="$proftpd_start" '
             BEGIN { for (i=1; i<ARGC; i++) pos[ARGV[i]]=i-1 }
             function emit(v) { print pos[FILENAME] ":" FNR ":" v }
             { sub(/#.*/, "") }
+            # ProFTPD의 Umask는 파일용과 폴더용 값 두 개를 받는다. 안전한 값은 세지 않고, 조건 블록 안의 값은 적용 여부를 알 수 없다.
+            pos[FILENAME] >= proftpd {
+                if (FNR == 1) optional=0
+                if (tolower($1) ~ /^<if/) optional++
+                else if (tolower($1) ~ /^<\/if/) optional--
+                if (tolower($1) != "umask") next
+                for (i=2; i<=NF || i==2; i++)
+                    if ($i !~ /^[0-7]?[0-7]?[2367][2367]$/) { emit(optional || NF > 3 ? "unknown" : ($i == "" ? "unknown" : $i)); break }
+                next
+            }
             FILENAME == "/etc/login.defs" && $1 == "UMASK" {
                 emit(NF == 2 ? $2 : "unknown")
                 next
@@ -120,25 +169,38 @@ diagnose() {
             row=${row#*:}
             value=${row#*:}
             ciip_display_name location "${files[index]}:${row%%:*}"
+            if [[ "${files[index]}" == /etc/profile ]]; then
+                profile_line=${row%%:*} profile_weak=false
+                [[ ! "$value" =~ ^[0-7]{1,4}$ ]] || (( (8#$value & 0022) == 0022 )) || profile_weak=true
+            fi
             if [[ ! "$value" =~ ^[0-7]{1,4}$ ]] || (( 8#$value > 0777 )); then
-                invalid=$((invalid + 1))
+                if (( index < proftpd_start )); then invalid=$((invalid + 1)); else ftp_invalid=$((ftp_invalid + 1)); fi
                 invalid_list+=$'\n'"  - $location (UMASK 해석 불가)"
             elif (( (8#$value & 0022) == 0022 )); then
                 safe=$((safe + 1))
             else
                 weak=$((weak + 1))
+                (( index < proftpd_start )) || ftp_weak=$((ftp_weak + 1))
                 weak_list+=$'\n'"  - $location (UMASK $value)"
             fi
         done <<< "$output"
         context="$(command_exec umask)"
         command_result="- 진단 프로세스 UMASK: ${context}"$'\n'"- 그룹·기타 쓰기를 차단하는 설정: ${safe}건"
         command_result+=$'\n'"- 그룹·기타 쓰기를 차단하지 않는 설정: ${weak}건$weak_list"
-        command_result+=$'\n'"- 해석하거나 확인하지 못한 설정: ${invalid}건$invalid_list"
-        if (( invalid == 0 && weak > 0 && safe == 0 )); then
+        command_result+=$'\n'"- 해석하거나 확인하지 못한 설정: $((invalid + ftp_invalid))건$invalid_list"
+        value="$(command_exec awk '$1 == "USERGROUPS_ENAB" { value=$2 } END { print value }' /etc/login.defs 2>/dev/null)" || value="확인 불가"
+        command_result+=$'\n'"- USERGROUPS_ENAB(/etc/login.defs): ${value:-설정 없음}"
+        [[ "$value" != yes ]] || command_result+=" (yes이면 개인 그룹 사용자의 실제 umask는 002가 될 수 있음)"
+        if (( invalid == 0 && safe == 0 && (weak > ftp_weak || (weak > 0 && ftp_invalid == 0)) )); then
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="확인한 UMASK 설정에서 그룹 또는 기타 사용자의 쓰기 권한을 차단하지 않습니다."
-        elif (( invalid == 0 && safe > 0 && weak == 0 )); then
+        elif (( invalid == 0 )) && [[ "$profile_weak" == true ]] &&
+             linux_profile_umask_final /etc/profile "$profile_line" /etc/profile.d ${home_files[@]+"${home_files[@]}"}; then
+            diagnosis_result="VULNERABLE"
+            status="취약"
+            inspection_summary="로그인할 때 마지막에 적용되는 /etc/profile의 UMASK가 그룹 또는 기타 사용자의 쓰기 권한을 차단하지 않습니다."
+        elif (( invalid == 0 && ftp_invalid == 0 && safe > 0 && weak == 0 )); then
             diagnosis_result="GOOD"
             status="양호"
             inspection_summary="확인한 UMASK 설정이 그룹과 기타 사용자의 쓰기 권한을 차단합니다."
@@ -146,8 +208,42 @@ diagnose() {
     fi
 
     # 사용자 파일만으로는 다른 계정의 적용값을 알 수 없으므로 전역 설정이 있어야 양호다.
-    if [[ "$diagnosis_result" == GOOD ]] &&
-       ! command_exec grep -Eq '^[[:space:]]*umask[[:space:]]' /etc/profile /etc/profile.d/*.sh 2>/dev/null &&
+    # 일반 사용자가 읽지 못하는 파일의 값은 일반 사용자의 세션에 적용되지 않는다.
+    local startup_mode hidden_list=""
+    local -a global_files=()
+    if [[ "$diagnosis_result" == GOOD ]]; then
+        while IFS= read -r -d '' file; do
+            if linux_startup_hidden "$file"; then
+                ciip_display_name display "$file"
+                hidden_list+=$'\n'"  - $display (권한 $startup_mode)"
+            else
+                global_files+=("$file")
+            fi
+        done < <(command_exec grep -ElZ '^[[:space:]]*umask[[:space:]]' /etc/profile /etc/profile.d/*.sh 2>/dev/null)
+    fi
+    # 전역 파일이 읽어 들이는 다른 파일에서 umask를 바꿀 수 있다.
+    if [[ "$diagnosis_result" == GOOD ]]; then
+        local sourced_list="" kind line
+        files=()
+        for file in /etc/profile /etc/bash.bashrc /etc/bashrc /etc/profile.d/*.sh; do
+            [[ ! -f "$file" || ! -r "$file" ]] || files+=("$file")
+        done
+        while IFS=' ' read -r index line kind value; do
+            [[ -n "$value" ]] || continue
+            ciip_display_name location "${files[index-1]}:$line"
+            ciip_display_name value "$value"
+            [[ "$kind" == unread ]] && value+=" 조회 실패" || value+="의 umask 확인 필요"
+            sourced_list+=$'\n'"  - $location ($value)"
+        done < <((( ! ${#files[@]} )) || linux_sourced_files umask "${files[@]}")
+        if [[ -n "$sourced_list" ]]; then
+            command_result+=$'\n'"- 전역 파일이 읽어 들이는 다른 파일:$sourced_list"
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="전역 시작 파일이 읽어 들이는 다른 파일에서 UMASK를 바꿀 수 있습니다. 로그인 세션의 적용값을 확인하세요."
+        fi
+    fi
+    [[ -z "$hidden_list" ]] || command_result+=$'\n'"- 일반 사용자가 읽을 수 없는 전역 UMASK 파일:$hidden_list"
+    if [[ "$diagnosis_result" == GOOD ]] && (( ! ${#global_files[@]} )) &&
        ! command_exec grep -Eq '^[[:space:]]*UMASK[[:space:]]' /etc/login.defs 2>/dev/null; then
         diagnosis_result="MANUAL"
         status="수동진단"

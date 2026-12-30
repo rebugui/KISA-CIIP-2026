@@ -298,6 +298,15 @@ FROM sys.gv_$system_parameter p
 WHERE p.name IN ('os_roles', 'remote_os_roles', 'remote_os_authent') ORDER BY p.inst_id, p.name;
 ORACLE_SQL
             ;;
+        D-21)
+            # The same rows as the count, with the privilege and object to revoke.
+            query_grant_option_inventory | awk '
+                { sub(/SELECT owner, grantee FROM/, "SELECT owner, grantee, table_name, privilege FROM")
+                  sub(/SELECT DISTINCT p[.]grantee$/, "SELECT DISTINCT p.grantee, p.privilege, p.owner, p.table_name") }
+                /^SELECT .CIIP:D21:COUNT:/ {
+                    print "SELECT \047CIIP:NAME:\047 || grantee || \047 \047 || privilege || \047 \047 || owner || \047.\047 || table_name || \047:END\047"
+                    print "FROM direct_grantees ORDER BY 1;"; exit }
+                !/^SET / { print }' ;;
         D-25) cat <<'ORACLE_SQL'
 SELECT 'CIIP:NAME:' || patch_id || ' ' || action || ' ' || status || ' ' || TO_CHAR(action_time, 'YYYY-MM-DD') || ':END'
 FROM sys.dba_registry_sqlpatch ORDER BY action_time;
@@ -313,6 +322,7 @@ oracle_item_names() {
         D-11) label="부여된 권한" ;;
         D-18) label="PUBLIC에 부여된 역할(부여 대상)" ;;
         D-19) label="인스턴스별 설정" ;;
+        D-21) label="재부여할 수 있는 권한(계정 권한 객체)" ;;
         D-25) label="SQL 패치 이력" ;;
         # The rows show each value, so an unconfirmed account is not mistaken for a violation.
         *) label="위반 또는 확인 필요 계정" ;;
@@ -350,11 +360,12 @@ oracle_save_result() {
     local field="CATALOG_${1//-/}" var="CIIP_ORACLE_CATALOG_${1//-/}" file count
     file=${!var:-}
     case "$1" in
-        D-01|D-05|D-08|D-09|D-11|D-18|D-19|D-25)
+        D-01|D-05|D-08|D-09|D-11|D-18|D-19|D-21|D-25)
             if [[ -n "$file" && -s "${CIIP_COMMAND_LOG:-}.submissions" ]] &&
                grep -Fxq "제출 자료: $file" "${CIIP_COMMAND_LOG}.submissions" &&
                [[ "${record[5]}" != *"확인 불가"* ]]; then
-                record[5]+=$'\n- 집계만 제출됨. 이름은 제출 자료에 없음'
+                if [[ "$1" != D-21 ]]; then record[5]+=$'\n- 집계만 제출됨. 이름은 제출 자료에 없음'
+                elif [[ "$4" != GOOD ]]; then record[5]+=$'\n- 재부여할 수 있는 권한과 객체: 제출 자료에 없음'; fi
             elif [[ "$4" != GOOD && -n "${DBMS_PASSWORD:-${ORACLE_PASSWORD:-}}" && "${record[5]}" != *"확인 불가"* ]]; then
                 local names
                 if names=$(oracle_item_names "$1"); then record[5]+="$names"
@@ -386,6 +397,35 @@ oracle_listener_status() {
         return 127
     fi
     command_exec LC_ALL=C lsnrctl status "$1"
+}
+
+# Compare the last change of file $2 with the start time in the lsnrctl output $1.
+# Sets listener_file_age to before, after, zone or unknown, and listener_file_mtime_before.
+# The change time counts too: cp -p and touch can set an old modification time.
+oracle_listener_file_age() {
+    local start start_epoch="" times uptime now changed margin=86400
+    listener_file_age=unknown listener_file_mtime_before=0
+    start="$(sed -n 's/^Start Date[[:blank:]][[:blank:]]*\([0-9]\{2\}-[A-Z]\{3\}-[0-9]\{4\} [0-9]\{2\}:[0-9]\{2\}:[0-9]\{2\}\)[[:blank:]]*$/\1/p' <<< "$1")"
+    if [[ -n "$start" ]]; then
+        start_epoch="$(command_exec LC_ALL=C date -d "$start" +%s 2>/dev/null ||
+                       command_exec LC_ALL=C date -j -f '%d-%b-%Y %H:%M:%S' "$start" +%s 2>/dev/null)" || start_epoch=""
+    fi
+    times="$(command_exec stat -Lc '%Y %Z' -- "$2" 2>/dev/null ||
+             command_exec stat -Lf '%m %c' "$2" 2>/dev/null)" || times=""
+    [[ "$start_epoch" =~ ^[0-9]+$ && "$times" =~ ^([0-9]+)\ ([0-9]+)$ ]] || return 0
+    changed="${BASH_REMATCH[2]}"
+    (( BASH_REMATCH[1] >= start_epoch )) || listener_file_mtime_before=1
+    (( BASH_REMATCH[1] <= changed )) || changed="${BASH_REMATCH[1]}"
+    # The start date has no time zone. The uptime shows whether it was read in the right one.
+    uptime="$(sed -n 's/^Uptime[[:blank:]][[:blank:]]*\([0-9]\{1,6\}\) days* \([0-9]\{1,2\}\) hr[.]* \([0-9]\{1,2\}\) min[.]* \([0-9]\{1,2\}\) sec.*$/\1 \2 \3 \4/p' <<< "$1")"
+    if [[ "$uptime" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)$ ]]; then
+        uptime=$(( 10#${BASH_REMATCH[1]}*86400 + 10#${BASH_REMATCH[2]}*3600 + 10#${BASH_REMATCH[3]}*60 + 10#${BASH_REMATCH[4]} ))
+        now="$(command_exec date +%s 2>/dev/null)" || now=""
+        if [[ "$now" =~ ^[0-9]+$ ]] && (( now-uptime-start_epoch >= -120 && now-uptime-start_epoch <= 120 )); then margin=0; fi
+    fi
+    if (( changed > start_epoch-margin && changed < start_epoch+margin )); then listener_file_age=zone
+    elif (( changed >= start_epoch )); then listener_file_age=after
+    else listener_file_age=before; fi
 }
 
 oracle_local_hostname() {

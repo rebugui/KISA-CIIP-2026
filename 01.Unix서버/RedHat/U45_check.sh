@@ -115,6 +115,8 @@ diagnose() {
         for service in sendmail postfix exim; do
             if command_exec systemctl is-active --quiet "$service" 2>/dev/null; then
                 command_result+="${newline}- $service 서비스 재조회: 실행 중"
+            elif [[ $? == 3 ]]; then
+                command_result+="${newline}- $service 서비스 재조회: 실행 중 아님"
             else
                 command_result+="${newline}- $service 서비스 재조회: 실행 여부 미확인"
             fi

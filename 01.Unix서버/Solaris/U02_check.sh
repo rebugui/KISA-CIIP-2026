@@ -40,7 +40,7 @@ diagnose() {
     local policy="${CIIP_SOLARIS_PASSWORD_DEFAULTS_FILE:-/etc/default/passwd}"
     local service="svc:/system/account-policy:default"
     local state="" stencil="" settings="" source="/etc/default/passwd"
-    local property key value parsed evidence="" usable=true
+    local property key value parsed conflict="" evidence="" usable=true
     local result="MANUAL" status="수동진단"
     local summary="비밀번호 정책의 값과 현재 적용되는 설정을 확인하세요."
 
@@ -106,29 +106,38 @@ diagnose() {
         END {
             days=("MINDAYS" in values || "MAXDAYS" in values)
             weeks=("MINWEEKS" in values || "MAXWEEKS" in values)
-            if (invalid || (days && weeks)) exit 1
+            if (invalid) exit 1
+            if (days && weeks) conflict="MINDAYS·MAXDAYS와 MINWEEKS·MAXWEEKS"
             if (("MINNONALPHA" in values) && ("MINDIGIT" in values || "MINSPECIAL" in values) &&
                 (smf != "false" || (values["MINNONALPHA"]+0>0 &&
-                    (values["MINDIGIT"]+0>0 || values["MINSPECIAL"]+0>0)))) exit 1
+                    (values["MINDIGIT"]+0>0 || values["MINSPECIAL"]+0>0))))
+                conflict=conflict (conflict == "" ? "" : ", ") "MINNONALPHA와 MINDIGIT·MINSPECIAL"
             min_age=days ? values["MINDAYS"]+0 : 7*values["MINWEEKS"]
             max_age=days ? values["MAXDAYS"]+0 : 7*values["MAXWEEKS"]
             good=(values["PASSLENGTH"]+0>=8 && values["MINUPPER"]+0>=1 && values["MINLOWER"]+0>=1 &&
                   values["MINDIGIT"]+0>=1 && values["MINSPECIAL"]+0>=1 && values["HISTORY"]+0>=4 &&
                   (!("WHITESPACE" in values) || values["WHITESPACE"]=="NO") && min_age>=1 && max_age>=min_age && max_age<=90)
-            printf "%s", (good ? "GOOD" : "VULNERABLE")
+            printf "%s", (conflict != "" ? "MANUAL" : (good ? "GOOD" : "VULNERABLE"))
             count=split(keys, order, " ")
             for (i=1; i<=count; i++) {
                 key=order[i]
                 if (key in values) printf " %s=%s", key, values[key]
             }
             print ""
+            if (conflict != "") print conflict
         }
     ' <<< "$settings"); then
+        if [[ "$parsed" == *$'\n'* ]]; then
+            conflict="${parsed#*$'\n'}"
+            parsed="${parsed%%$'\n'*}"
+        fi
         result="${parsed%% *}"
         if [[ "$parsed" == *" "* ]]; then evidence="${parsed#* }"; fi
         if [[ "$result" == GOOD ]]; then
             status="양호"
             summary="기본 비밀번호의 복잡성, 사용 기간과 재사용 제한이 기준을 충족합니다."
+        elif [[ "$result" == MANUAL ]]; then
+            summary="함께 쓸 수 없는 비밀번호 설정이 있어 실제 적용값을 확인해야 합니다: $conflict"
         else
             status="취약"
             summary="기본 비밀번호의 복잡성, 사용 기간 또는 재사용 제한이 기준을 충족하지 않습니다."
@@ -152,6 +161,7 @@ diagnose() {
     else
         evidence="- 비밀번호 정책: 유효값 확인 불가"
     fi
+    [[ -z "$conflict" ]] || evidence+=$'\n'"- 함께 쓸 수 없는 설정: $conflict"
     evidence+=$'\n'"- 확인 범위: $source"
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -47,6 +47,18 @@ diagnose_dbms_access_policy() {
         esac
         evidence+=$'\n- 확인 범위: 접근 정책 키만 원문으로 표시. 나머지 설정 줄은 비밀번호가 있을 수 있어 표시하지 않음'
     fi
+    # Shown for review only. A file found on disk does not prove what the running instance uses.
+    local access_keys='LSNR_(INVITED|DENIED)_IP(_FILE)?'
+    if (( $# == 0 )) && [[ "${TB_HOME:-}" == /* ]]; then
+        evidence="- 실행 인스턴스 적용 여부: 미확인"
+        if [[ "${TB_SID:-}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
+            listener_rules_display "${TB_HOME%/}/config/$TB_SID.tip" "$access_keys"
+        else
+            evidence+=$'\n- 설정 파일: TB_SID가 없거나 형식이 달라 찾지 못함'
+        fi
+    elif (( $# > 0 )) && [[ "$result" != GOOD && ! -L "$1" && -f "$1" && -r "$1" && "$evidence" != *"- LSNR_INVITED_IP"* ]]; then
+        listener_rules_display "$1" "$access_keys"
+    fi
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

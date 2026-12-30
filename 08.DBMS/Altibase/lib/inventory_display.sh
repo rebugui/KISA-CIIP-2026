@@ -45,3 +45,27 @@ inventory_display() {
     ' < "$file") || details="- $label: 상세 표시 확인 불가"
     if [[ -n "$details" ]]; then evidence+="${evidence:+$'\n'}$details"; fi
 }
+
+# 리스너 설정에서 접속 제한 항목만 표시한다. 다른 줄은 비밀번호가 있을 수 있어 읽은 값을 남기지 않는다.
+# listener_rules_display 파일 "키 정규식"
+listener_rules_display() {
+    local file="$1" rows display
+    ciip_display_name display "$file"
+    if [[ ! -e "$file" && ! -L "$file" ]]; then
+        evidence+="${evidence:+$'\n'}- 설정 파일: 확인 불가 (파일이 없거나 접근할 수 없음: $display)"
+        return 0
+    fi
+    if [[ ! -f "$file" || ! -r "$file" ]] ||
+       ! rows=$(command_exec CIIP_KEYS="$2" LC_ALL=C awk '
+            BEGIN { keys="^(" ENVIRON["CIIP_KEYS"] ")[[:space:]]*=" }
+            NR==1 { sub(/^\357\273\277/, "") }
+            { sub(/#.*/, ""); sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+            toupper($0) ~ keys { print "- " $0; if (toupper($0) !~ /^NET_CONN/) found++ }
+            toupper($0) ~ /^INCLUDE/ { print "- 다른 설정 파일 포함: 내용 미확인"; found++ }
+            END { if (!found) print "- 접속 제한 규칙: 설정 없음" }
+        ' "$file" 2>/dev/null); then
+        evidence+="${evidence:+$'\n'}- 설정 파일: 읽기 불가 ($display)"
+        return 0
+    fi
+    evidence+="${evidence:+$'\n'}- 설정 파일: $display"$'\n'"$rows"
+}

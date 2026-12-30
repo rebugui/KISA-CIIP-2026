@@ -17,7 +17,7 @@ source "$SCRIPT_DIR/lib/webtob.sh" || exit 1
 inspect_evidence() (
     local details=""
     shift
-    local file value checked=0 enabled=0 partial=0 roots=0 links=0 unavailable=0 verdict=MANUAL tmp
+    local file value checked=0 enabled=0 partial=0 roots=0 links=0 unavailable=0 linked="" verdict=MANUAL tmp
     tmp=$(mktemp -d) || exit 1
     trap "$(printf 'rm -rf -- %q' "$tmp")" EXIT
     local matched scanned_root
@@ -26,8 +26,14 @@ inspect_evidence() (
         if [[ "$1" == --document-root ]]; then
             (( $# >= 2 )) || return 1
             file="$2"; shift 2
-            webtob_input_note "$file" "지정한 서비스 루트"
-            if [[ -L "$file" ]]; then links=$((links+1)); unavailable=$((unavailable+1))
+            # A trailing slash or dot would hide that the root itself is a link.
+            while [[ "$file" == ?*/ || "$file" == ?*/. ]]; do
+                if [[ "$file" == */. ]]; then file="${file%.}"; fi
+                file="${file%/}"
+            done
+            webtob_input_note "$file" "$root_label"
+            if [[ -L "$file" ]]; then
+                links=$((links+1)); unavailable=$((unavailable+1)); webtob_input_note "$file" "심볼릭 링크"
             elif [[ "$file" != /* || ! -d "$file" || "$file" == / ]] ||
                  ! command_exec find "$file" -type l -print0 > "$tmp/links" 2>/dev/null; then
                 unavailable=$((unavailable+1)); webtob_input_note "$file" "링크 조회 불가"
@@ -43,14 +49,25 @@ inspect_evidence() (
                 checked=$((checked+1)); enabled=$((enabled+value)); configs+=("$1")
                 if (( value )); then webtob_input_note "$1" "별칭 사용"; fi
                 webtob_config_details alias "$1" "$tmp"
+                if [[ -n "$installed_base" ]]; then
+                    linked="$(webtob_linked_paths "$tmp/config")" || linked="연결 경로 설정: 해석 불가"
+                    if [[ -n "$linked" ]]; then
+                        while IFS= read -r value; do
+                            webtob_input_note "$1" "$value (연결된 경로 확인 필요)"
+                        done <<< "$linked"
+                    fi
+                fi
             else
                 partial=$((partial+1)); webtob_input_note "$1" ""
             fi
             shift
         fi
     done
+    if (( several_nodes )); then
+        unavailable=$((unavailable+1)); details+=$'\n- 여러 NODE: 다른 서버의 서비스 루트는 그 서버에서 확인해야 함'
+    fi
     if ((enabled)); then verdict=VULNERABLE
-    elif (( checked && roots && !partial && !links && !unavailable )); then verdict=GOOD; fi
+    elif [[ -z "$linked" ]] && (( checked && roots && !partial && !links && !unavailable )); then verdict=GOOD; fi
     # Every configured DOCROOT must be one of the scanned roots.
     if [[ "$verdict" == GOOD ]]; then
         # An unset DOCROOT serves <install>/docs.
@@ -73,6 +90,7 @@ inspect_evidence() (
                 CIIP_WEB_ROOT="$default_root" awk '{print "VHOST\t-\tDOCROOT\t" ($0=="docs" ? ENVIRON["CIIP_WEB_ROOT"] : $0)}' "$tmp/roots" > "$tmp/rows"
             fi
             while IFS= read -r value; do
+                [[ -z "$installed_base" || "$value" == /* ]] || value="$installed_base/$value"
                 matched=0
                 for scanned_root in ${scanned_roots[@]+"${scanned_roots[@]}"}; do
                     [[ "$value" == "$scanned_root" || "$value" == "$scanned_root/"* || "$value" -ef "$scanned_root" ]] && matched=1
@@ -93,8 +111,19 @@ GUIDELINE_CRITERIA_BAD="심볼 릭 링크,aliases, 바로가기 등의 링크 �
 GUIDELINE_REMEDIATION="웹 서비스 링크 사용 제한 설정"
 
 # 운영 설정 파일과 서비스 루트를 함께 지정합니다. 루트마다 --document-root PATH를 사용합니다.
+root_label="지정한 서비스 루트"
+installed_base="" several_nodes=0
 if [[ $# == 0 && -n "${CIIP_WEBTOB_CONFIG:-}" ]]; then
     set -- "$CIIP_WEBTOB_CONFIG"
+    if webtob_installed_config; then
+        roots_status=0
+        installed_roots="$(webtob_installed_roots)" || roots_status=$?
+        if (( roots_status != 1 )); then
+            installed_base="${WEBTOBDIR%/}" root_label="http.m의 서비스 루트"
+            if (( roots_status == 2 )); then several_nodes=1; fi
+            while IFS= read -r root; do set -- "$@" --document-root "$root"; done <<< "$installed_roots"
+        fi
+    fi
 fi
 result="MANUAL"
 status="수동진단"

@@ -13,8 +13,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ $# == 1 && $1 == --print-sql ]]; then
     cat <<'TIBERO_SQL'
 -- Execute in an authorized session with full DBA catalog visibility.
-WITH grantees AS (
-    SELECT DISTINCT p.GRANTEE AS name
+WITH object_grants AS (
+    SELECT DISTINCT p.GRANTEE AS name, p.PRIVILEGE AS privilege_name, p.OWNER AS owner_name, p.TABLE_NAME AS object_name
     FROM DBA_TAB_PRIVS p
     WHERE p.GRANTABLE = 'YES'
       AND p.OWNER NOT IN ('SYS', 'MDSYS', 'ORDPLUGINS', 'ORDSYS', 'SYSTEM', 'WMSYS', 'SDB', 'LBACSYS')
@@ -23,10 +23,14 @@ WITH grantees AS (
           SELECT 1 FROM DBA_ROLE_PRIVS r
           WHERE r.GRANTEE = p.GRANTEE AND r.GRANTED_ROLE = 'DBA' AND p.GRANTEE <> 'PUBLIC'
       )
+), grantees AS (
+    SELECT DISTINCT name FROM object_grants
 )
 SELECT 'CIIP:D21:COUNT:' || TRIM(TO_CHAR(COUNT(*))) || ':END' AS CIIP_EVIDENCE FROM grantees
 UNION ALL
-SELECT 'CIIP:D21:ACCOUNT:' || name || ':END' FROM grantees;
+SELECT 'CIIP:D21:ACCOUNT:' || name || ':END' FROM grantees
+UNION ALL
+SELECT 'CIIP:D21GRANT:' || name || ' ' || privilege_name || ' ' || owner_name || '.' || object_name || ':END' FROM object_grants;
 TIBERO_SQL
     exit 0
 fi
@@ -107,6 +111,17 @@ diagnose_dbms_account_inventory() {
         inventory_display "$evidence_file" "$evidence_id" "$label (승인 미확인)"
     elif [[ "$counts" == *$'\n'* ]]; then
         evidence+=$'\n'"${counts#*$'\n'}"
+    fi
+    # Review rows only. The counts above never use them, so older submissions still work.
+    if [[ "${observed:-0}" != 0 ]]; then
+        evidence+=$'\n'"$(LC_ALL=C awk '
+            { sub(/^[[:space:]]+/, ""); sub(/[[:space:]]+$/, "") }
+            /^CIIP:D21GRANT:.+:END$/ {
+                $0=substr($0, 15); sub(/:END$/, "")
+                gsub(/[[:cntrl:]]/, "?"); print "- 재부여할 수 있는 권한(계정 권한 객체): " $0; found=1
+            }
+            END { if (!found) print "- 재부여할 수 있는 권한과 객체: 제출 자료에 없음" }
+        ' "$evidence_file")"
     fi
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

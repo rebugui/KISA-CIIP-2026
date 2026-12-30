@@ -9,13 +9,16 @@ tomcat_standard_context() {
     [[ "$status" == 1 ]]
 }
 
+# "restricted" is the web scope for CGI and SSI: Tomcat runs those classes only in
+# privileged contexts, so libraries of other applications cannot enable them.
 tomcat_scope_matches() (
-    local mode="$1" base="${CATALINA_BASE:-${CATALINA_HOME:-}}" facts tag app xml engine host
+    local mode="$1" restricted=0 libraries=0 base="${CATALINA_BASE:-${CATALINA_HOME:-}}" facts tag app xml engine host
     local directory entry file deployed path actual managed=0 unseen=0
     shift
     [[ "$base" == /* && "$base" != / && $# -gt 0 ]] || return 1
     base=$(tomcat_physical_directory "$base") || return 1
-    local -a expected=()
+    local -a expected=() contexts=()
+    if [[ "$mode" == restricted ]]; then mode=web restricted=1; fi
     shopt -s nullglob dotglob
     case "$mode" in
         web) expected=("$base/conf/web.xml") ;;
@@ -24,6 +27,7 @@ tomcat_scope_matches() (
     esac
     tomcat_standard_context "$base/conf/server.xml" && tomcat_standard_context "$base/conf/context.xml" || return 1
     tomcat_facts host-context "$base/conf/context.xml" >/dev/null || return 1
+    contexts=("$base/conf/server.xml" "$base/conf/context.xml")
     facts=$(tomcat_facts hosts "$base/conf/server.xml") || return 1
     while IFS=$'\t' read -r tag app xml engine host; do
         case "$tag" in
@@ -50,6 +54,7 @@ tomcat_scope_matches() (
             done
             if [[ -e "$directory/context.xml.default" ]]; then
                 tomcat_standard_context "$directory/context.xml.default" || return 1
+                contexts+=("$directory/context.xml.default")
             fi
             if [[ -e "$directory/$mode.xml.default" ]]; then expected+=("$directory/$mode.xml.default"); fi
         fi
@@ -66,17 +71,22 @@ tomcat_scope_matches() (
                 tomcat_standard_context "$path" || return 1
                 actual=$(tomcat_facts host-context "$path") || return 1
                 [[ "$actual" != *$'\nDEPLOY'* ]] || return 1
+                contexts+=("$path")
                 if [[ "$mode" == context ]]; then expected+=("$path"); fi
             fi
             if [[ "$mode" == web ]]; then
                 expected+=("$entry/WEB-INF/web.xml")
                 if [[ -e "$entry/WEB-INF/tomcat-web.xml" ]]; then expected+=("$entry/WEB-INF/tomcat-web.xml"); fi
-                for file in "$entry"/WEB-INF/lib/* "$entry"/WEB-INF/classes/*; do return 1; done
+                for file in "$entry"/WEB-INF/lib/* "$entry"/WEB-INF/classes/*; do
+                    (( restricted )) || return 1
+                    libraries=1; break
+                done
             fi
         done
         managed=1
     done <<< "$facts"
     (( managed )) || return 1
+    if (( libraries )); then tomcat_unprivileged "${contexts[@]}" || return 1; fi
     for file in "$@" "${expected[@]}"; do
         [[ "$file" == /* && -f "$file" && -r "$file" && ! -L "$file" && "$file" != *[[:cntrl:]]* &&
             "$(tomcat_physical_directory "${file%/*}")" == "${file%/*}" ]] || return 1

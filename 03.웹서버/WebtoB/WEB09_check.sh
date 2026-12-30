@@ -37,8 +37,31 @@ collect_web_processes() {
 }
 
 
+# Print every non-root worker UID with 1 when a root WebtoB manager started it. Any user can
+# imitate a process name, but not a root parent with that name.
+other_worker_uids() {
+    local -a web_source=(ps -e -o pid= -o ppid= -o uid= -o stat= -o comm=)
+    ciip_web_filter awk '
+        {
+            name=$5
+            sub(/^.*\//, "", name)
+            if (NF == 6 && name == "WebtoB") name=name " " $6
+            else if (NF != 5) next
+            if (tolower(name) ~ /^wsm[0-9]*$/ || name == "WebtoB Manager") { if ($3 ~ /^0+$/) manager[$1]=1 }
+            else if ($4 !~ /^[ZXx]/ && $3 ~ /^[0-9]+$/ && $3 !~ /^0+$/ &&
+                (name ~ /^WebtoB Engine-[0-9]+$/ || tolower(name) ~ /^hth[0-9]*$/ || name == "webtob")) {
+                uid[$1]=$3; parent[$1]=$2
+            }
+        }
+        END {
+            for (pid in uid) { found[uid[pid]]; if (parent[pid] in manager) started[uid[pid]] }
+            for (id in found) print id, ((id in started) ? 1 : 0)
+        }
+    ' 2>/dev/null | LC_ALL=C sort -n
+}
+
 diagnose_vendor_web_worker_account() {
-    local product="$1" approved_uid="$2" counts observed root_workers other
+    local product="$1" approved_uid="$2" counts observed=0 root_workers other
     local -a columns=(-o args=)
     local result="MANUAL" status="수동진단" evidence=""
     local summary="서비스가 구동 중인 호스트에서 실행 계정과 승인된 전용 UID를 확인하세요."
@@ -109,23 +132,41 @@ diagnose_vendor_web_worker_account() {
         evidence="- 요청 처리 프로세스: 조회 불가"
     fi
 
-    if [[ "$result" == GOOD ]]; then
-        local admin=0
-        web_account_admin_state "$approved_uid" || admin=$?
-        case "$admin" in
-            0) evidence+=$'\n- sudo 규칙: 해당 없음' ;;
-            1)
-                result="VULNERABLE" status="취약"
-                summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
-                evidence+=$'\n- sudo 규칙: 전체 명령 허용'
-                ;;
-            *)
-                result="MANUAL" status="수동진단"
-                summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
-                evidence+=$'\n- 관리자 권한: 확인 불완전'
-                ;;
-        esac
-        evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정. doas·polkit·capabilities 등 다른 권한 경로는 확인하지 않았습니다.'
+    # Administrator rights do not depend on the approval.
+    if [[ "$result" != VULNERABLE ]] && (( observed )); then
+        local admin approved=0 queried=0 uid confirmed candidates=""
+        if [[ "$result" == GOOD ]]; then approved=1 candidates="$approved_uid 1"
+        elif ! candidates="$(other_worker_uids)"; then
+            candidates=""
+            evidence+=$'\n- sudo 규칙: 조회하지 않음 (프로세스 재조회 실패)'
+        fi
+        while read -r uid confirmed; do
+            [[ -n "$uid" ]] || continue
+            if [[ "$confirmed" != 1 ]]; then
+                evidence+=$'\n'"- UID $uid sudo 규칙: 조회하지 않음 (root 권한의 WebtoB 관리 프로세스가 시작한 프로세스가 아님)"
+                continue
+            fi
+            queried=1 admin=0
+            web_account_admin_state "$uid" || admin=$?
+            case "$admin" in
+                0) evidence+=$'\n'"- UID $uid sudo 규칙: 해당 없음" ;;
+                1)
+                    result="VULNERABLE" status="취약"
+                    summary="${product} 실행 계정에 sudo 전체 명령 실행 권한이 있습니다."
+                    evidence+=$'\n'"- UID $uid sudo 규칙: 전체 명령 허용"
+                    ;;
+                *)
+                    if (( approved )); then
+                        result="MANUAL" status="수동진단"
+                        summary="${product} 실행 계정의 그룹·sudo 권한을 확정할 수 없습니다(읽기 불가, 복잡한 규칙, 외부 계정 저장소 등). 직접 확인하세요."
+                    fi
+                    evidence+=$'\n'"- UID $uid 관리자 권한: 확인 불가 (그룹 또는 sudo 권한 미확인)"
+                    ;;
+            esac
+        done <<< "$candidates"
+        if (( queried )); then
+            evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정 (doas·polkit·capabilities 등 미확인)'
+        fi
     fi
 
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \

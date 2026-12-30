@@ -67,6 +67,30 @@ read_mode() {
     printf '%s' "$mode"
 }
 
+# The server account creates postmaster.pid, so its owner is the account that runs the server.
+read_server_uid() {
+    local path
+    for path in "$1/postmaster.pid" "$1"; do
+        server_uid=$(command_exec stat -Lc '%u' "$path" 2>/dev/null || command_exec stat -Lf '%u' "$path" 2>/dev/null) || continue
+        [[ ! "$server_uid" =~ ^[0-9]+$ ]] || return 0
+    done
+    server_uid=""
+}
+
+# root와 서버 실행 계정이 아닌 소유자는 파일을 고칠 수 있으므로 이름을 적고 확인을 요청한다.
+inspect_owner() {
+    local owner name
+    if ! owner=$(command_exec stat -Lc '%u %U' "$1" 2>/dev/null || command_exec stat -Lf '%u %Su' "$1" 2>/dev/null) ||
+       [[ ! "$owner" =~ ^[0-9]+\ . ]]; then
+        details+=$'\n'"- 소유자 확인 필요: $display (소유자 조회 실패)"
+    else
+        [[ "${owner%% *}" != 0 && "${owner%% *}" != "$server_uid" ]] || return 0
+        ciip_display_name name "${owner#* }"
+        details+=$'\n'"- 소유자 확인 필요: $display (소유자 $name, UID ${owner%% *})"
+    fi
+    owners=$((owners + 1))
+}
+
 # The server writes its start time to postmaster.pid. The same value in the
 # visible data directory means this host shares the server's file system.
 same_filesystem() {
@@ -105,15 +129,104 @@ inspect_ancestor_modes() {
             details+=$'\n'"- 상위 디렉터리 $display: 권한 확인 불가 (stat 실패 또는 형식 오류)"
             incomplete=1
         fi
+        inspect_owner "$parent"
         [[ "$parent" != / ]] || return 0
         parent="${parent%/*}"
         parent="${parent:-/}"
     done
 }
 
+# The server lists only files that hold a setting or a rule, so an empty included
+# file is found from the include lines. Targets are added to rows: F file, I directory.
+add_included_files() {
+    # Comments may use another encoding, which would hide the line from grep and the patterns below.
+    local LC_ALL=C file text line keyword value folder parent display status seen index=0
+    local -a files=()
+    while IFS= read -r line; do
+        [[ "$line" != F:* ]] || files+=("${line#F:}")
+    done <<< "$rows"
+    while (( index < ${#files[@]} )); do
+        file=${files[index]}
+        index=$((index + 1))
+        [[ -f "$file" ]] || continue
+        status=0
+        text=$(command_exec LC_ALL=C grep -Ei "^[[:blank:]]*\"?include(_if_exists|_dir)?([[:blank:]=\"]|')" "$file" 2>/dev/null) || status=$?
+        ciip_display_name display "$file"
+        if (( status > 1 )); then
+            details+=$'\n'"- 설정 파일 $display의 include 지시문: 확인 불가 (파일 읽기 실패)"
+            incomplete=1
+        fi
+        while IFS= read -r line; do
+            # pg_hba.conf also accepts the keyword in double quotes.
+            if [[ "$line" =~ ^[[:blank:]]*\"([A-Za-z_]+)\"(.*)$ ]]; then line="${BASH_REMATCH[1]} ${BASH_REMATCH[2]}"; fi
+            [[ "$line" =~ ^[[:blank:]]*([A-Za-z_]+)[[:blank:]]*=?[[:blank:]]*(.*)$ ]] || continue
+            keyword=${BASH_REMATCH[1]} value=${BASH_REMATCH[2]}
+            if [[ "$value" =~ ^\'(([^\'\\]|\'\')+)\' ]]; then value=${BASH_REMATCH[1]//\'\'/\'}
+            elif [[ "$value" =~ ^\"([^\"]+)\" || "$value" =~ ^([^[:space:]#\'\"]+) ]]; then value=${BASH_REMATCH[1]}
+            else
+                details+=$'\n'"- 설정 파일 $display의 include 지시문: 확인 불가 (경로 형식 확인 필요)"
+                incomplete=1
+                continue
+            fi
+            [[ "$value" == /* ]] || value="${file%/*}/$value"
+            if [[ "$keyword" == *_[Dd][Ii][Rr] ]]; then folder=$value; else folder=${value%/*}; fi
+            folder=${folder:-/}
+            if parent=$(cd -- "$folder" 2>/dev/null && pwd); then folder=$parent; fi
+            if [[ "$keyword" == *_[Dd][Ii][Rr] ]]; then
+                if [[ $'\n'"$rows"$'\n' != *$'\n'"I:$folder"$'\n'* ]]; then rows+=$'\n'"I:$folder"; fi
+                if [[ -d "$folder" && ! -r "$folder" ]]; then
+                    ciip_display_name value "$folder"
+                    details+=$'\n'"- 포함 폴더 $value: 확인 불가 (목록 조회 권한 없음)"
+                    incomplete=1
+                fi
+                set -- "$folder"/*.conf
+                if [[ ! -e "$1" && ! -L "$1" ]]; then shift; fi
+            else
+                set -- "${folder%/}/${value##*/}"
+                # A missing optional file can still be created by the owner of its folder.
+                if [[ "$keyword" == *_[Ee][Xx]* && ! -e "$1" && ! -L "$1" ]]; then
+                    shift
+                    while [[ ! -d "$folder" ]]; do
+                        parent=${folder%/*}
+                        parent=${parent:-/}
+                        # Behind a dangling link or a closed folder the real location stays unknown.
+                        if [[ -L "$folder" || ( -d "$parent" && ! -x "$parent" ) ]]; then
+                            ciip_display_name value "$folder"
+                            details+=$'\n'"- 포함 폴더 $value: 확인 불가 (끊어진 링크 또는 접근 권한 없음)"
+                            incomplete=1
+                            continue 2
+                        fi
+                        folder=$parent
+                    done
+                    if parent=$(cd -- "$folder" 2>/dev/null && pwd); then folder=$parent; fi
+                    if [[ $'\n'"$rows"$'\n' != *$'\n'"I:$folder"$'\n'* ]]; then rows+=$'\n'"I:$folder"; fi
+                fi
+            fi
+            for value in "$@"; do
+                for seen in "${files[@]}"; do
+                    [[ "$value" != "$seen" ]] || continue 2
+                done
+                files+=("$value")
+                rows+=$'\n'"F:$value"
+            done
+        done <<< "$text"
+    done
+}
+
 # The guide also lists the log files and the .psql_history of the server account.
 inspect_log_files() {
-    local name row
+    local name row display
+    local -a other=(! -user 0)
+    if [[ -n "$server_uid" ]]; then other+=(! -user "$server_uid"); fi
+    if ! row=$(command_exec find -L "$1" -type f "${other[@]}" -print 2>/dev/null); then
+        details+=$'\n- 로그 파일 소유자: 확인 불가 (목록 조회 실패)'
+        incomplete=1
+    elif [[ -n "$row" ]]; then
+        while IFS= read -r name; do
+            ciip_display_name display "$name"
+            inspect_owner "$name"
+        done <<< "$row"
+    fi
     if ! row=$(command_exec find -L "$1" -type f \( -perm -020 -o -perm -002 \) -print 2>/dev/null); then
         details+=$'\n- 로그 파일: 확인 불가 (목록 조회 실패)'
         incomplete=1
@@ -142,9 +255,12 @@ inspect_history() {
     fi
     home="${home%/}/.psql_history"
     ciip_display_name display "$home"
-    if mode=$(read_mode "$home"); then
+    if [[ -c "$home" && "$home" -ef /dev/null ]]; then
+        details+=$'\n'"- psql 히스토리 $display: 기록하지 않음 (/dev/null에 연결)"
+    elif mode=$(read_mode "$home"); then
         details+=$'\n'"- psql 히스토리 $display: $mode"
         if (( (8#$mode & 0022) != 0 )); then unsafe=$((unsafe + 1)); fi
+        inspect_owner "$home"
     elif [[ -x "${home%/*}" || ! -e "${home%/*}" ]]; then
         details+=$'\n'"- psql 히스토리 $display: 파일 없음"
     else
@@ -159,7 +275,7 @@ diagnose() {
     local command_result="- 대상 서버와 동일한 파일시스템 사용 여부: 미확인" command_executed=""
     local rows version auth_rows path mode kind parent display details=""
     local -a checked_parents=()
-    local files=0 directories=0 parents=0 unsafe=0 incomplete=0 logs=0 data_directory="" same="${CIIP_POSTGRES_LOCAL_FILESYSTEM:-}"
+    local files=0 directories=0 parents=0 unsafe=0 incomplete=0 logs=0 owners=0 server_uid="" data_directory="" same="${CIIP_POSTGRES_LOCAL_FILESYSTEM:-}"
     local inventory="$(pg_item_query)"
 
     if [[ -z "$same" ]] && ! pg_has_submission && check_postgresql_tools && prompt_postgresql_connection && same_filesystem; then
@@ -188,11 +304,18 @@ diagnose() {
                     incomplete=1
                 fi
             fi
+            add_included_files
             while IFS= read -r path; do
                 [[ -n "$path" ]] || continue
                 kind="${path%%:*}"
                 path="${path#*:}"
-                if [[ "$kind" == D ]]; then data_directory=${path%/}; fi
+                if [[ "$kind" == I ]]; then
+                    inspect_ancestor_modes "$path"
+                    # The sticky bit does not stop other users from adding a file that the server will read.
+                    if mode="$(read_mode "$path")" && (( (8#$mode & 01003) == 01003 )); then unsafe=$((unsafe + 1)); fi
+                    continue
+                fi
+                if [[ "$kind" == D ]]; then data_directory=${path%/}; read_server_uid "$data_directory"; fi
                 if [[ "$kind" == L ]]; then
                     if [[ -z "$path" ]]; then
                         logs=1
@@ -233,6 +356,7 @@ diagnose() {
                         ;;
                     *) details+=$'\n'"- 경로 $display: $mode (유형 미확인)"; incomplete=1; continue ;;
                 esac
+                inspect_owner "$path"
                 parent=${path%/*}
                 inspect_ancestor_modes "${parent:-/}"
             done <<< "$rows"
@@ -251,6 +375,8 @@ diagnose() {
                 inspection_summary="설정 파일, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로에 그룹·기타 사용자가 수정할 수 있는 항목이 있습니다."
             elif (( incomplete || files < 3 || directories != 1 )); then
                 inspection_summary="설정 파일, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로의 권한 일부를 확인할 수 없습니다."
+            elif (( owners )); then
+                inspection_summary="설정 파일, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로의 소유자가 root나 서버 실행 계정이 아닙니다. 파일을 고칠 수 있는 일반 사용자 계정인지 확인하세요."
             else
                 diagnosis_result="GOOD"
                 status="양호"

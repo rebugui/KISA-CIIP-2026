@@ -24,7 +24,12 @@ diagnose_dbms_account_sharing() {
     local result="MANUAL" status="수동진단" evidence="- 계정 공유 여부: 확인 불가 (계정 목록 또는 사용 구분 자료 부족)"
     local summary="동일한 DB의 전체 계정 조회 및 실제 사용 구분 증적을 지정하세요."
 
-    if [[ -f "$catalog" && -r "$catalog" && -f "$usage" && -r "$usage" ]]; then
+    local missing="미제출"
+    if [[ -n "$usage" ]]; then missing="지정한 파일을 읽지 못함"; fi
+
+    # Without usage records the accounts are still listed as unreviewed.
+    [[ -f "$usage" && -r "$usage" ]] || usage=/dev/null
+    if [[ -f "$catalog" && -r "$catalog" ]]; then
         if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -F '\t' -v bom=$'\xef\xbb\xbf' '
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
@@ -78,6 +83,7 @@ diagnose_dbms_account_sharing() {
         ' /dev/fd/3 /dev/fd/4 3< "$catalog" 4< "$usage")"; then
             read -r total reviewed shared <<< "$counts"
             evidence="- 전체 계정: ${total}개"$'\n'"- 사용 확인: ${reviewed}개"$'\n'"- 공유 계정: ${shared}개"
+            if [[ "$usage" == /dev/null ]]; then evidence="- 전체 계정: ${total}개"$'\n'"- 사용 구분 자료: $missing"; fi
             if [[ "$counts" == *$'\n'* ]]; then
                 local line display
                 while IFS= read -r line; do
@@ -89,6 +95,7 @@ diagnose_dbms_account_sharing() {
                 result="VULNERABLE"
                 status="취약"
                 summary="여러 사람이 같은 DB 로그인 계정을 사용하고 있습니다."
+            elif [[ "$usage" == /dev/null ]]; then :
             elif (( reviewed == total )); then
                 result="GOOD"
                 status="양호"
@@ -139,16 +146,17 @@ diagnose() (
     if [[ -n "${DB_HOST:-}" ]]; then connection+=(-h "$DB_HOST"); fi
     local query="$(pg_item_query)"
 
-    if [[ -f "$usage" && -r "$usage" ]] && snapshot="$(mktemp)"; then
+    if snapshot="$(mktemp)"; then
         trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
-        dbms_submission "$usage"
-        if PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
-            "${connection[@]}" -d postgres -c "$query" </dev/null >"$snapshot" 2>/dev/null; then
+        if [[ -f "$usage" && -r "$usage" ]]; then dbms_submission "$usage"; fi
+        # Bash 3.2 exits the script when a function called with a variable prefix fails, so run it in a subshell.
+        if (PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
+            "${connection[@]}" -d postgres -c "$query" </dev/null >"$snapshot" 2>/dev/null); then
             diagnose_dbms_account_sharing "$snapshot" "$usage" ""
             return
         fi
     else
-        command_none "계정 사용 구분 자료 또는 조회 결과 저장 공간을 준비하지 못함"
+        command_none "조회 결과 저장 공간을 준비하지 못함"
     fi
     diagnose_dbms_account_sharing "" "$usage" ""
 )

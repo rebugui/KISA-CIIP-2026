@@ -66,7 +66,7 @@ GUIDELINE_REMEDIATION="기본(관리자)계정의 초기 비밀번호 및 권한
 diagnose() {
     local output setting
     local result="MANUAL" status="수동진단" evidence="- 영구 잠금되지 않은 초기 비밀번호 계정: 확인 불가"
-    local summary="대상 Oracle 서비스에서 기본 비밀번호 계정과 잠금 상태을 조회할 수 있는지 확인하세요."
+    local summary="대상 Oracle 서비스에서 기본 비밀번호 계정과 잠금 상태를 조회할 수 있는지 확인하세요."
 
     if output="$(run_oracle_sql query_default_credential_inventory)"; then
         setting="$(awk '/^CIIP:D01:/{print}' <<< "$output")"

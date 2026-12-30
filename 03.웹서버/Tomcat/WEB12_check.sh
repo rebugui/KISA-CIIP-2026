@@ -50,7 +50,12 @@ for file in "$@"; do
     while IFS=$'\t' read -r tag line kind value alias custom; do
         [[ "$tag" == LINKINFO ]] || continue
         value=${value#v}; alias=${alias#v}
-        tc_note "$file:$line $kind allowLinking=${value:-미설정} aliases=${alias:-없음}"
+        case "$value" in
+            [Tt][Rr][Uu][Ee]) link_text=켜짐 ;;
+            [Ff][Aa][Ll][Ss][Ee]) link_text=꺼짐 ;;
+            *) link_text=${value:-미설정} ;;
+        esac
+        tc_note "$file:$line $kind 링크 허용: $link_text, 별칭: ${alias:-없음}"
         if [[ -n "$alias" || "$custom" == true ]]; then scope=incomplete; fi
     done <<< "$rows"
 done

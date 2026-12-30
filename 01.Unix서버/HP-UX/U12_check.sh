@@ -118,6 +118,8 @@ diagnose() {
             if [ "$tmout_value" -ge 1 ] && [ "$tmout_value" -le 600 ]; then
                 is_secure=true
                 config_details="TMOUT=${tmout_value}초 (${tmout_source}) - 600초(10분) 이하 [양호]"
+            elif [ "$tmout_value" -eq 0 ]; then
+                config_details="TMOUT=${tmout_value}초 (${tmout_source}) - 시간 제한 없음 [취약]"
             else
                 config_details="TMOUT=${tmout_value}초 (${tmout_source}) - 600초(10분) 초과 [취약]"
             fi

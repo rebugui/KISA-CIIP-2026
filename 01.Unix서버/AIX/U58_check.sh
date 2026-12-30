@@ -26,7 +26,7 @@ audit_unix_snmp_service() {
     local platform="$1" etc="$2" result file variable
     local processes=0 native_active=0 startup=0 ports=0 unknown=0
     local process_report="조회 불가" port_report="조회 불가" state_field=s
-    local names='snmpd|snmptrapd|snmpdx|snmpdm|snmpdv1|snmpdv3(e|ne)?|aixmibd'
+    local names='snmpd|snmptrapd|snmpdx|snmpdm|snmpdv1|snmpdv3(e|ne)?'
     local pair='^([0-9]+):([0-9]+)$'
     local details="" display
     diagnosis_result="MANUAL"
@@ -57,6 +57,11 @@ audit_unix_snmp_service() {
     else
         unknown=$((unknown + 1))
     fi
+    # 일반 계정에 init이 보이지 않으면 다른 계정의 프로세스가 숨겨진 것이다.
+    if [[ "$process_report" != "조회 불가" ]] && ! count_unix_daemons init >/dev/null; then
+        unknown=$((unknown + 1))
+        details+=$'\n- 확인하지 못한 것: 다른 계정의 프로세스'
+    fi
     if result=$(count_unix_service_ports UDP '161|162'); then
         ports="$result"
         port_report="${ports}건"
@@ -80,6 +85,10 @@ audit_unix_snmp_service() {
                 unknown=$((unknown + BASH_REMATCH[2]))
             else
                 unknown=$((unknown + 1))
+            fi
+            # aixmibd는 SNMP 요청을 직접 받지 않으므로 실행 근거로 세지 않는다.
+            if result=$(count_unix_daemons aixmibd) && (( result > 0 )); then
+                details+=$'\n- 참고: aixmibd 실행 중(SNMP 실행 근거로 세지 않음)'
             fi
             ;;
         HP-UX)

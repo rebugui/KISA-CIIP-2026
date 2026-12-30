@@ -56,18 +56,18 @@ diagnose() {
     if [ ! -r /etc/passwd ] || [ ! -r /etc/group ]; then
         read_failed=true
     fi
-    used_gids=$(command_exec cut -d: -f4 /etc/passwd 2>/dev/null | sort -u || true)
-    local account_names
-    account_names=$(command_exec cut -d: -f1 /etc/passwd 2>/dev/null || true)
+    # 주석과 NIS 행은 계정이 아니므로 뺀다.
+    used_gids=$(command_exec awk -F: '!/^[#+-]/ { print $4 }' /etc/passwd 2>/dev/null | sort -u) || read_failed=true
+    local account_names group_rows
+    account_names=$(command_exec awk -F: '!/^[#+-]/ { print $1 }' /etc/passwd 2>/dev/null) || read_failed=true
 
     # 2. Check each group in /etc/group
-    if [ "$read_failed" = false ]; then
-        command_read /etc/group
+    if [ "$read_failed" = false ] && group_rows=$(command_exec cat /etc/group 2>/dev/null); then
         while IFS=: read -r group_name group_pass group_gid group_members || [[ -n "$group_name" ]]; do
             case "$group_name" in ''|\#*|+*|-*) continue ;; esac
 
             local note=""
-            if [[ ! "$group_gid" =~ ^[0-9]+$ ]]; then
+            if [[ ! "$group_gid" =~ ^-?[0-9]+$ ]]; then
                 note="GID 형식 오류"
             elif ! echo "$used_gids" | grep -q "^${group_gid}$"; then
                 note="기본 그룹으로 쓰는 계정 없음"
@@ -89,7 +89,9 @@ diagnose() {
                 raw_output+="- ${group_name} (GID ${group_gid}): ${note}${newline}"
                 ((orphan_count++)) || true
             fi
-        done < /etc/group
+        done <<< "$group_rows"
+    else
+        read_failed=true
     fi
 
     if [ "$read_failed" = true ]; then

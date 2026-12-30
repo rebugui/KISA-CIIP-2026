@@ -16,12 +16,14 @@ web_instance_scope || exit 1
 # Inspect explicitly selected protected paths without reading their contents.
 
 source "$SCRIPT_DIR/lib/webtob.sh" || exit 1
+source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
 
 diagnose_web_config_permissions() {
     local approved_uid="$1" approved_gid="$2"
     shift 2
-    local path metadata mode uid gid listing permissions ls_flags="-ld"
-    local checked=0 exposed=0 unresolved=0 details="" shown
+    local path metadata mode uid gid listing permissions reasons ls_flags="-ld"
+    local checked=0 exposed=0 unresolved=0 details="" shown mask folders supplied=$#
+    if (( auto )); then supplied=0; fi
     local result="MANUAL" status="수동진단" evidence=""
     local summary="실제 운영에 적용된 보호 대상 설정 파일과 디렉터리를 지정하세요."
     if [[ "$(command_exec uname -s)" == Darwin ]]; then
@@ -45,24 +47,47 @@ diagnose_web_config_permissions() {
         fi
         checked=$((checked + 1))
         details+=$'\n'"- $shown (권한 $mode, UID $uid, GID $gid)"
-        if (( (8#$mode & 0007) != 0 )); then
+        # A directory found automatically is VULNERABLE only when others can write to it.
+        mask=0007
+        if (( auto )) && [[ -d "$path" ]]; then mask=0002; fi
+        if (( (8#$mode & mask) != 0 )); then
             exposed=$((exposed + 1))
+        elif (( (8#$mode & 0007) != 0 )); then
+            details+=" (기타 사용자 접근 권한 확인 필요)"
+            unresolved=$((unresolved + 1))
         elif ! listing="$(command_value LC_ALL=C ls "$ls_flags" "$path" 2>/dev/null)"; then
             details+=" (목록 조회 실패)"
             unresolved=$((unresolved + 1))
         else
             read -r permissions _ <<< "$listing"
-            if [[ ! "$approved_uid" =~ ^[0-9]+$ || "$uid" != "$approved_uid" ||
-                  "$permissions" == *+ || "$listing" == *$'\n'* ]] ||
-                (( (8#$mode & 07020) != 0 )) ||
-                { (( (8#$mode & 0070) != 0 )) &&
-                  [[ ! "$approved_gid" =~ ^[0-9]+$ || "$gid" != "$approved_gid" ]]; }; then
+            reasons=""
+            if [[ ! "$approved_uid" =~ ^[0-9]+$ ]]; then reasons+=" 승인 UID 미지정 또는 형식 오류."
+            elif [[ "$uid" != "$approved_uid" ]]; then reasons+=" 소유 UID와 승인 UID 불일치."; fi
+            if [[ "$permissions" == *+ || "$listing" == *$'\n'* ]]; then reasons+=" ACL 확인 필요."; fi
+            if (( (8#$mode & 07000) != 0 )); then reasons+=" 특수 권한 확인 필요."; fi
+            if (( (8#$mode & 0020) != 0 )); then reasons+=" 그룹 쓰기 권한 확인 필요."; fi
+            if (( (8#$mode & 0070) != 0 )); then
+                if [[ ! "$approved_gid" =~ ^[0-9]+$ ]]; then reasons+=" 승인 GID 미지정 또는 형식 오류."
+                elif [[ "$gid" != "$approved_gid" ]]; then reasons+=" 소유 GID와 승인 GID 불일치."; fi
+            fi
+            if [[ -n "$reasons" ]]; then
+                details+="$reasons"
                 unresolved=$((unresolved + 1))
             fi
         fi
     done
 
-    if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
+    if (( supplied )); then
+        folders="$(ciip_web_open_folders "$supplied" "$@")"
+        if [[ -n "$folders" ]]; then
+            unresolved=$((unresolved + 1))
+            details+=$'\n'"$folders"
+        fi
+    fi
+    if (( $# && ! exposed )) && web_main_config_missing "$@"; then
+        details+=$'\n- 점검 대상에 주 설정 파일(http.m)을 포함하세요.'
+        unresolved=$((unresolved + 1))
+    fi
 
     printf -v evidence -- '- 점검 경로: %s개\n- 기타 사용자 권한 부여: %s개\n- 추가 확인: %s개' "$checked" "$exposed" "$unresolved"
     evidence+="$details"
@@ -93,4 +118,11 @@ GUIDELINE_CRITERIA_GOOD="주요 설정 파일 및 디렉터리에 불필요한 �
 GUIDELINE_CRITERIA_BAD="주요 설정 파일 및 디렉터리에 불필요한 접근 권한이 부여된 경우"
 GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리에 불필요한 접근 권한 제거 설정"
 
+# A copy given for review does not carry the permissions of the installed file.
+# Others who can write to its folder can replace the file.
+auto=0
+if [[ $# == 0 ]] && webtob_installed_config; then
+    auto=1
+    set -- "${WEBTOBDIR%/}/config/http.m" "${WEBTOBDIR%/}/config"
+fi
 diagnose_web_config_permissions "${CIIP_WEBTOB_SERVICE_UID:-}" "${CIIP_WEBTOB_SERVICE_GID:-}" "$@"

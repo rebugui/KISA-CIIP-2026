@@ -32,15 +32,17 @@ audit_unix_nis_evidence() {
     status="수동진단"
     inspection_summary="NIS 실행 상태 또는 구성 범위를 모두 확인할 수 없습니다."
 
-    if result=$(command_exec LC_ALL=C ps -e -o comm 2>/dev/null | awk -v names="$nis" '
+    if result=$(command_exec LC_ALL=C ps -e -o comm 2>/dev/null | awk -v names="$nis" -v uid="$EUID" '
         NR > 1 && NF {
             seen++
             name=$1
             sub(/^.*\//, "", name)
+            if (name == "init") init=1
             if (name ~ ("^(" names ")$")) { active++; list=list "\n- NIS 프로세스: " name }
             if (name == "rpc.nisd" || name == "nisd") { plus++; list=list "\n- NIS+ 프로세스: " name }
         }
-        END { if (!seen) exit 1; printf "%d:%d%s", active, plus, list }
+        # 일반 계정에 init도 NIS 데몬도 보이지 않으면 다른 계정의 프로세스가 숨겨진 것이다.
+        END { if (!seen || (uid != 0 && !init && !active)) exit 1; printf "%d:%d%s", active, plus, list }
     ') && [[ "${result%%$'\n'*}" =~ $pair ]]; then
         running="${BASH_REMATCH[1]}"
         nisplus="${BASH_REMATCH[2]}"

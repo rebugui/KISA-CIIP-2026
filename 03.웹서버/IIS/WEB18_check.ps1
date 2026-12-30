@@ -55,9 +55,9 @@ try {
                 $setting = Invoke-CiipCommand { Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $siteName -Filter 'system.webServer/webdav/authoring' -Name enabled -ErrorAction Stop } `
                     -Display "Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Location $(ConvertTo-CiipArgument $siteName) -Filter 'system.webServer/webdav/authoring' -Name enabled -ErrorAction Stop" -Fields Value
                 $enabled = [bool]::Parse([string]$setting.Value)
-                $facts.Add("- [$siteName] WebDAV enabled: $enabled")
+                $facts.Add("- [$siteName] WebDAV: $(if ($enabled) { '켜짐' } else { '꺼짐' })")
             } catch {
-                $facts.Add("- [$siteName] WebDAV enabled: 확인 불가")
+                $facts.Add("- [$siteName] WebDAV: 확인 불가")
                 $unknownSites++
                 continue
             }

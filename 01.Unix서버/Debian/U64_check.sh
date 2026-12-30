@@ -48,6 +48,15 @@ diagnose() {
 
     kernel=$(command_exec uname -r 2>/dev/null)
     command_result="- 실행 커널: ${kernel:-확인 불가}"
+    local release
+    if release=$(command_exec awk '/^(PRETTY_NAME|VERSION_ID)=/ { print }' /etc/os-release 2>/dev/null) && [[ -n "$release" ]]; then
+        while IFS= read -r line; do
+            ciip_display_name display "$line"
+            command_result+=$'\n'"- 배포판 ($display)"
+        done <<< "$release"
+    else
+        command_result+=$'\n- 배포판: 확인 불가 (/etc/os-release)'
+    fi
     for file in /var/lib/apt/lists/*_Packages*; do
         if [[ -s "$file" ]]; then
             indices=$((indices + 1))

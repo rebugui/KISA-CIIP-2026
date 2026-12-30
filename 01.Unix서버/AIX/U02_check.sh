@@ -47,7 +47,7 @@ diagnose() {
 
     # 진단 로직 구현
     # AIX는 /etc/security/user 파일에서 비밀번호 정책 확인
-    # 확인 항목: minlen, minalpha, minother, maxage
+    # 확인 항목: minlen, minalpha, minother, minspecialchar, maxage
 
     local is_secure=false
     local config_details=""
@@ -71,8 +71,8 @@ diagnose() {
         # 각 설정값 추출 (root 계정 기준)
         # root 구획의 값을 우선하고, 없으면 default 구획의 값을 적용한다.
         local effective="" key=""
-        local minlen="" minalpha="" minother="" maxage=""
-        for key in minlen minalpha minother maxage; do
+        local minlen="" minalpha="" minother="" minspecialchar="" maxage=""
+        for key in minlen minalpha minother minspecialchar maxage; do
             effective=$(command_exec awk -v key="$key" '
                 /^[[:space:]]*([*#]|$)/ { next }
                 /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
@@ -85,6 +85,7 @@ diagnose() {
                 minlen) minlen="$effective" ;;
                 minalpha) minalpha="$effective" ;;
                 minother) minother="$effective" ;;
+                minspecialchar) minspecialchar="$effective" ;;
                 maxage) maxage="$effective" ;;
             esac
         done
@@ -97,6 +98,7 @@ diagnose() {
         config_details="${config_details}minlen=${minlen}, "
         config_details="${config_details}minalpha=${minalpha}, "
         config_details="${config_details}minother=${minother}, "
+        config_details="${config_details}minspecialchar=${minspecialchar:-설정 없음}, "
         config_details="${config_details}maxage=${maxage}"
 
         # 판정: minlen >= 8, minalpha >= 1, minother >= 1, maxage <= 90
@@ -106,7 +108,7 @@ diagnose() {
         local maxage_ok=false
 
         # 설정이 하나라도 있는지 확인
-        if command_exec grep -E '^[[:space:]]*(minlen|minalpha|minother|maxage)[[:space:]]*=' "$security_user_file" >/dev/null 2>&1; then
+        if command_exec grep -E '^[[:space:]]*(minlen|minalpha|minother|minspecialchar|maxage)[[:space:]]*=' "$security_user_file" >/dev/null 2>&1; then
             has_policy=true
         fi
 
@@ -162,13 +164,13 @@ diagnose() {
             /^[[:space:]]*([*#]|$)/ { next }
             /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
             $2 == "=" && $1 == "histexpire" && $3+0 > 0 { expire=1 }
-            $2 == "=" && $1 ~ /^(minlen|minalpha|minother|maxage|minage|histsize)$/ {
+            $2 == "=" && $1 ~ /^(minlen|minalpha|minother|minspecialchar|maxage|minage|histsize)$/ {
                 if ($3 !~ /^[0-9]+$/) unknown=1
-                else if (($1 == "minlen" && $3+0 < 8) || ($1 ~ /^min(alpha|other)$/ && $3+0 < 1) || ($1 == "maxage" && ($3+0 < 1 || $3+0 > 12)) || ($1 == "minage" && $3+0 < 1)) failed=1
+                else if (($1 == "minlen" && $3+0 < 8) || ($1 ~ /^min(alpha|other|specialchar)$/ && $3+0 < 1) || ($1 == "maxage" && ($3+0 < 1 || $3+0 > 12)) || ($1 == "minage" && $3+0 < 1)) failed=1
                 else if ($1 == "histsize" && $3+0 < 4) low_history=1
                 if (stanza == "default") seen[$1]=1
             }
-            END { if (low_history && !expire) failed=1; if (failed) exit 1; if (unknown || low_history) exit 3; if (!(seen["minlen"] && seen["minalpha"] && seen["minother"] && seen["maxage"] && seen["minage"] && seen["histsize"])) exit 2 }
+            END { if (low_history && !expire) failed=1; if (failed) exit 1; if (unknown || low_history) exit 3; if (!(seen["minlen"] && seen["minalpha"] && seen["minother"] && seen["minspecialchar"] && seen["maxage"] && seen["minage"] && seen["histsize"])) exit 2 }
         ' "$security_user_file" 2>/dev/null || stanza_state=$?
     fi
 
@@ -183,7 +185,7 @@ diagnose() {
     elif [ "$is_secure" = true ] && [ "$stanza_state" != 0 ]; then
         diagnosis_result="MANUAL"
         status="수동진단"
-        inspection_summary="default 구획에 없는 정책 값(길이·문자 종류·최소/최대 사용 기간·histsize)이 있어 적용값 확인 필요"
+        inspection_summary="default 구획에 없는 정책 값(길이·문자 종류·특수문자·최소/최대 사용 기간·histsize)이 있어 적용값 확인 필요"
     elif [ "$is_secure" = true ]; then
         diagnosis_result="GOOD"
         status="양호"

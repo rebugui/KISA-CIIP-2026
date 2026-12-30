@@ -54,20 +54,24 @@ diagnose() {
     local newline=$'\n'
     local unverified=""
     # comm은 실행 이름만 반환한다. 헤더만 있거나 이름을 읽지 못하면 미사용을 확정하지 않는다.
-    local names name seen=false names_ok=true probe_failed=false ssh_process=false telnet_process=false
+    local names name seen=false names_ok=true hidden=false probe_failed=false ssh_process=false telnet_process=false
     # 명령 치환에서 끝의 빈 행이 사라지지 않도록 표시를 붙인 뒤 줄바꿈 하나만 제거한다.
     if names=$(command_exec LC_ALL=C ps -e -o comm 2>/dev/null && printf .); then
         names=${names%.}
         names=${names%$'\n'}
+        # 일반 계정에 init이 보이지 않으면 다른 계정의 프로세스가 숨겨진 것이다.
+        (( EUID == 0 )) || hidden=true
         while read -r name; do
             case "${name##*/}" in
                 CMD|COMMAND|COMM) continue ;;
                 ''|'?'|'-') names_ok=false; continue ;;
+                init) hidden=false ;;
                 sshd) ssh_process=true ;;
                 telnetd|in.telnetd) telnet_process=true ;;
             esac
             seen=true
         done <<< "$names"
+        [[ "$hidden" == false ]] || names_ok=false
     fi
     local ssh_ports=0 telnet_ports=0
     if [[ "$seen" != true ]] || ! ssh_ports=$(count_unix_service_ports TCP 22) ||
