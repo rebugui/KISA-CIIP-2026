@@ -302,3 +302,68 @@ ciip_web_open_folders() {
         fi
     done
 }
+
+# Others who can write to a directory above the configuration can replace the folders below
+# it. A sticky bit keeps entries of other accounts in place. $1 is the number of leading
+# arguments: a copy may sit in a shared folder, so directories above those only ask for a
+# review. Directories among the checked paths are judged by the caller. Sets web_above_open,
+# web_above_review and web_above_notes, whose lines each start with a newline.
+ciip_web_above() {
+    local supplied="$1" phase index path rest part current target hops seen=$'\n'
+    web_above_open=0 web_above_review=0 web_above_notes=""
+    shift
+    declare -F ciip_read_link >/dev/null || source "$SCRIPT_DIR/lib/account_sources.sh" || return 1
+    for phase in found supplied; do
+        index=0
+        for path in "$@"; do
+            index=$((index+1))
+            if [[ "$phase" == found ]]; then (( index > supplied )) || continue
+            else (( index <= supplied )) || break; fi
+            [[ "$path" == /* && -e "$path" ]] || continue
+            # Look up one name at a time as the system does. Every directory that is searched
+            # counts, including those on the way through a link. current holds no links.
+            rest="${path#/}" current="" hops=0
+            while [[ -n "$rest" ]]; do
+                part="${rest%%/*}"
+                if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+                case "$part" in ''|.) continue ;; ..) current="${current%/*}"; continue ;; esac
+                if [[ "$seen" != *$'\n'"${current:-/}"$'\n'* ]]; then ciip_web_above_check "$@"; fi
+                if [[ ! -L "$current/$part" ]]; then current+="/$part"; continue; fi
+                hops=$((hops+1))
+                if (( hops > 40 )) || ! target="$(ciip_read_link "$current/$part")" || [[ -z "$target" ]]; then
+                    web_above_review=$((web_above_review+1))
+                    ciip_display_name part "$current/$part"
+                    web_above_notes+=$'\n'"- 링크 원본 확인 불가: $part"
+                    break
+                fi
+                [[ "$target" != /* ]] || current=""
+                rest="$target${rest:+/$rest}"
+            done
+        done
+    done
+}
+
+# Uses phase, path, current and seen of ciip_web_above.
+ciip_web_above_check() {
+    local other mode shown folder="${current:-/}" label=""
+    # The folder of a file argument is handled by ciip_web_open_folders.
+    if [[ "$phase" == supplied && ! -d "$path" && "${path%/*}/" -ef "$folder" ]]; then return 0; fi
+    seen+="$folder"$'\n'
+    for other in "$@"; do
+        if [[ "$other" == /* && -d "$other" && ! -L "${other%/}" && "$other" -ef "$folder" ]]; then return 0; fi
+    done
+    mode="$(command_value stat -Lc '%a' "$folder" 2>/dev/null ||
+            command_value stat -Lf '%Mp%Lp' "$folder" 2>/dev/null)" || mode=""
+    if [[ ! "$mode" =~ ^[0-7]{1,4}$ ]]; then
+        label="상위 폴더의 권한 확인 불가"
+        web_above_review=$((web_above_review+1))
+    elif (( (8#$mode & 01002) == 0002 )); then
+        label="상위 폴더에 기타 사용자 쓰기 권한 있음"
+        if [[ "$phase" == found ]]; then web_above_open=$((web_above_open+1))
+        else web_above_review=$((web_above_review+1)); fi
+    fi
+    if [[ -n "$label" ]]; then
+        ciip_display_name shown "$folder"
+        web_above_notes+=$'\n'"- $label: $shown (권한 ${mode:-알 수 없음})"
+    fi
+}

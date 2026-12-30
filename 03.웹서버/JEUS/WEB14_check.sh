@@ -1,5 +1,5 @@
 #!/bin/bash
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-30
 # @Severity: 상
 # KISA CIIP 2026 | JEUS | WEB-14 | 웹 서비스 경로 내 파일의 접근 통제
 # accounts.xml 등 실제 보호 대상의 절대 경로를 인수로 전달합니다.
@@ -75,6 +75,9 @@ diagnose_web_config_permissions() {
             details+=$'\n'"$folders"
         fi
     fi
+    ciip_web_above "$supplied" "$@"
+    unresolved=$((unresolved + web_above_review))
+    details+="$web_above_notes"
     if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
 
     printf -v evidence -- '- 점검 경로: %s개\n- 기타 사용자 권한 부여: %s개\n- 추가 확인: %s개' "$checked" "$exposed" "$unresolved"
@@ -84,6 +87,10 @@ diagnose_web_config_permissions() {
         result="VULNERABLE"
         status="취약"
         summary="보호 대상 설정 파일 또는 디렉터리에 기타 사용자 권한이 부여되어 있습니다."
+    elif (( web_above_open )); then
+        result="VULNERABLE"
+        status="취약"
+        summary="설정 폴더의 상위 폴더에 기타 사용자 쓰기 권한이 있어 다른 계정이 설정 폴더를 바꿀 수 있습니다. 표시된 폴더의 쓰기 권한을 제거하세요."
     elif (( checked && ! unresolved )); then
         result="GOOD"
         status="양호"

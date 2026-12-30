@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-30
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-14
@@ -90,6 +90,9 @@ diagnose_web_config_permissions() {
             tc_note "${folders#- }"
         fi
     fi
+    ciip_web_above "$supplied" "$@"
+    unresolved=$((unresolved + web_above_review))
+    if [[ -n "$web_above_notes" ]]; then tc_note "${web_above_notes#$'\n- '}"; fi
     if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
 
     evidence="- 점검 경로: ${checked}개
@@ -100,6 +103,10 @@ diagnose_web_config_permissions() {
         result="VULNERABLE"
         status="취약"
         summary="보호 대상 설정 파일 또는 디렉터리에 기타 사용자 권한이 부여되어 있습니다."
+    elif (( web_above_open )); then
+        result="VULNERABLE"
+        status="취약"
+        summary="설정 폴더의 상위 폴더에 기타 사용자 쓰기 권한이 있어 다른 계정이 설정 폴더를 바꿀 수 있습니다. 표시된 폴더의 쓰기 권한을 제거하세요."
     elif (( checked && ! unresolved )); then
         result="GOOD"
         status="양호"

@@ -2,7 +2,7 @@
 # ============================================================================
 # @Project: KISA-CIIP-2026 Vulnerability Assessment Scripts
 # @Copyright: Copyright (c) 2026 Yang Uhyeok (양우혁). All rights reserved.
-# @Last Updated: 2026-12-21
+# @Last Updated: 2026-12-30
 # ============================================================================
 # [점검 항목 상세]
 # @ID          : WEB-14
@@ -55,6 +55,7 @@ diagnose_web_config_permissions() {
     shift 2
     local path state mode uid gid listing permissions ls_flags="-ld" mask supplied=$# seen=$'\n' index=0
     local checked=0 exposed=0 unresolved=0 details="" result summary evidence folders
+    local -a originals=()
     if [[ "$(command_exec uname -s)" == Darwin ]]; then ls_flags="-lde"; fi
 
     # The files Apache reads and their directories follow the supplied paths.
@@ -62,6 +63,7 @@ diagnose_web_config_permissions() {
     if (( ! ap_complete )) && { (( ! supplied )) || apache_config_unknown; }; then unresolved=$((unresolved+1)); fi
     while IFS= read -r path; do
         [[ -n "$path" ]] || continue
+        originals+=("$path")
         collect_config_path "$path"; set -- "$@" "${web_paths[@]}"
         collect_config_path "${path%/*}/"; set -- "$@" "${web_paths[@]}"
     done <<< "$(apache_paths config)"
@@ -110,6 +112,11 @@ diagnose_web_config_permissions() {
         fi
     fi
 
+    # The links themselves have parents too, not only their originals.
+    ciip_web_above "$supplied" "$@" ${originals[@]+"${originals[@]}"}
+    unresolved=$((unresolved + web_above_review))
+    details+="$web_above_notes"
+
     evidence="$ap_details$details
 - 점검 경로: ${checked}개
 - 기타 사용자 권한 부여: ${exposed}개
@@ -118,6 +125,9 @@ diagnose_web_config_permissions() {
     if (( exposed )); then
         result=VULNERABLE
         summary="Apache 설정 파일 또는 디렉터리에 기타 사용자 권한이 부여되어 있습니다."
+    elif (( web_above_open )); then
+        result=VULNERABLE
+        summary="설정 폴더의 상위 폴더에 기타 사용자 쓰기 권한이 있어 다른 계정이 설정 폴더를 바꿀 수 있습니다. 표시된 폴더의 쓰기 권한을 제거하세요."
     elif (( checked && ! unresolved )); then
         result=GOOD
         summary="확인한 모든 설정 경로의 접근 권한이 승인된 소유자와 그룹으로 제한됩니다."
