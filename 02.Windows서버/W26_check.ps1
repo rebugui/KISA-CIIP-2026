@@ -107,6 +107,11 @@ $criteria_good = "다음 중 한 가지라도 해당하는 경우 1. IIS를 사�
 $criteria_bad = "양호 기준에 한 가지도 해당하지 않는 경우"
 $remediation = "사용하지 않는 경우 IIS 서비스 중지/사용 안 함, 사용할 경우 레지스트리 키 값 제거 또는 관련 패치 적용"
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

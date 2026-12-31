@@ -53,6 +53,11 @@ $criteria_good = "로그 디렉터리의 접근 권한에 Everyone 권한이 없
 $criteria_bad = "로그 디렉터리의 접근 권한에 Everyone 권한이 있는 경우"
 $remediation = "로그 디렉터리의 접근 권한에 Everyone 제거"
 
+try {
+    $ciipWeb = @(Invoke-CiipCommand { Get-CimInstance Win32_Service -Filter "Name='W3SVC'" -ErrorAction Stop } -Fields Name,State,StartMode)
+    $commandOutput += "`n- 참고 IIS 서비스(W3SVC): $(if ($ciipWeb.Count) { "$($ciipWeb[0].State), 시작 유형 $($ciipWeb[0].StartMode)" } else { '미설치' })"
+} catch { $commandOutput += "`n- 참고 IIS 서비스(W3SVC): 확인 불가" }
+
 # Save results using lib
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

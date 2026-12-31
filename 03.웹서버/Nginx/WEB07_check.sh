@@ -44,9 +44,20 @@ path_has_symlink() {
 
 is_nginx_welcome_page() {
     local path="$1"
-    [[ -f "$path" && -r "$path" ]] &&
-        command_exec grep -Fq '<title>Welcome to nginx!</title>' "$path" &&
+    if [[ ! -e "$path" ]]; then
+        ciip_web_absent "$path" && return 1
+        return 2
+    fi
+    [[ -f "$path" && -r "$path" ]] || return 2
+    if command_exec grep -Fq '<title>Welcome to nginx!</title>' "$path"; then
         command_exec grep -Fq '<h1>Welcome to nginx!</h1>' "$path"
+    elif [[ $? != 1 ]]; then
+        return 2
+    elif command_exec grep -Eiq '<title>[[:space:]]*Test Page for the (Nginx )?HTTP Server( on [^<]+)?[[:space:]]*</title>' "$path"; then
+        command_exec grep -Eiq 'powered by nginx|nginx test page|proper operation of the (nginx )?HTTP server' "$path"
+    else
+        return $?
+    fi
 }
 
 diagnose() {
@@ -56,6 +67,7 @@ diagnose() {
     local -a roots=()
 
     if nginx_collect document_paths; then
+        if [[ -z "$ng_prefix" && "$ng_build_ok" == 1 ]]; then ng_prefix=/usr/local/nginx; fi
         [[ "$ng_result" == GOOD ]] || review=1
         while IFS=$'\t' read -r kind root; do
             [[ -n "$root" ]] || continue
@@ -92,7 +104,7 @@ diagnose() {
             if [[ ! -L "$index" ]] && is_nginx_welcome_page "$index"; then
                 details+=$'\n'"- 기본 시작 페이지: $index"
                 default_pages=$((default_pages + 1))
-            elif [[ -L "$index" || ( -e "$index" && ! -r "$index" ) ]]; then
+            elif [[ $? != 1 || -L "$index" ]]; then
                 review=$((review + 1))
             fi
         done
@@ -104,6 +116,33 @@ diagnose() {
             review=$((review + 1))
         fi
     done
+    # 설치할 때 생긴 시작 페이지는 웹 주소로 열리지 않아도 기본 파일이다. 내용을 바꾼 페이지는 제외한다.
+    if [[ "$ng_prefix" != /* || "$ng_build_ok" != 1 ]]; then
+        details+=$'\n- 설치 폴더 확인 불가 (nginx -V)'
+        review=$((review + 1))
+    fi
+    if [[ "$ng_prefix" == /* ]]; then
+        for filename in index.html index.nginx-debian.html; do
+            index="${ng_prefix%/}/html/$filename"
+            if [[ -d "${ng_prefix%/}/html" && ! -x "${ng_prefix%/}/html" ]] || [[ -e "$index" && ! -r "$index" ]]; then
+                details+=$'\n'"- 설치 폴더 시작 페이지 확인 불가: $index"
+                review=$((review + 1))
+            elif is_nginx_welcome_page "$index"; then
+                [[ "$details" != *"- 기본 시작 페이지: $index"* ]] || continue
+                details+=$'\n'"- 기본 시작 페이지: $index (설치 폴더)"
+                default_pages=$((default_pages + 1))
+            elif [[ $? != 1 ]]; then
+                details+=$'\n'"- 설치 폴더 시작 페이지 확인 불가: $index"
+                review=$((review + 1))
+            elif [[ -e "$index" ]]; then
+                details+=$'\n'"- 설치 폴더 시작 페이지: $index (기본 페이지 아님)"
+            elif [[ -L "$index" ]]; then
+                details+=$'\n'"- 설치 폴더 시작 페이지: $index (대상 없는 링크)"
+            elif [[ "$filename" == index.html ]]; then
+                details+=$'\n'"- 설치 폴더 시작 페이지: $index (없음)"
+            fi
+        done
+    fi
     evidence="$ng_details$details"
     if (( ng_complete )); then evidence+="
 - 조회한 경로: ${checked}개
@@ -112,15 +151,15 @@ diagnose() {
     if ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'
     elif (( ! checked && ! review )); then evidence+=$'\n- 서비스 경로: 확인 불가'; fi
     if (( $# )); then evidence+=$'\n'"- 제출한 경로: $#건"; fi
-    evidence+=$'\n- 확인 범위: nginx -T의 서비스 경로'
+    evidence+=$'\n- 확인 범위: nginx -T의 서비스 경로와 설치 폴더의 html'
     if (( default_pages )); then
         result="VULNERABLE" status="취약"
-        summary="웹 서비스 경로에서 Nginx 기본 시작 페이지를 확인했습니다."
+        summary="웹 서비스 경로 또는 설치 폴더에 Nginx 기본 시작 페이지가 남아 있습니다."
     elif (( checked && !review )); then
         result=GOOD status="양호"
         summary="전체 서비스 경로에서 기본 시작 페이지, 백업 및 링크 후보를 찾지 못했습니다."
     elif (( checked || review )); then
-        summary="서비스 경로의 백업 파일과 링크 후보를 검토하세요. 링크 대상은 Nginx 작업자의 권한, disable_symlinks 설정 및 실제 응답으로 확인하세요."
+        summary="설치 폴더와 서비스 경로의 확인 불가 항목, 백업 파일과 링크 후보를 검토하세요. 링크 대상은 Nginx 작업자의 권한, disable_symlinks 설정 및 실제 응답으로 확인하세요."
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

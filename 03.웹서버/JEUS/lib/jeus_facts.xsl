@@ -28,7 +28,6 @@
     <xsl:value-of select="local-name()"/><xsl:text>=</xsl:text>
     <xsl:choose>
       <xsl:when test="* or not(normalize-space(.))">확인 불가</xsl:when>
-      <xsl:when test="contains(.,'@') or contains(.,'?') or contains(.,'://')">생략</xsl:when>
       <xsl:otherwise><xsl:call-template name="display-field"><xsl:with-param name="value" select="."/></xsl:call-template></xsl:otherwise>
     </xsl:choose>
     <xsl:text> </xsl:text>
@@ -45,7 +44,6 @@
       </xsl:if>
       <xsl:choose>
         <xsl:when test="not(normalize-space($field))">확인 불가</xsl:when>
-        <xsl:when test="contains($field,'://') or contains($field,'?')">생략</xsl:when>
         <xsl:otherwise><xsl:call-template name="display-field"><xsl:with-param name="value" select="$field"/></xsl:call-template></xsl:otherwise>
       </xsl:choose>
     </xsl:for-each>

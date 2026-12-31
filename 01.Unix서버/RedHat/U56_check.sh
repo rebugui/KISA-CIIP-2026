@@ -39,6 +39,7 @@ diagnose() {
     local file config count rules line display
     for file in /etc/hosts.allow /etc/hosts.deny; do
         [[ -f "$file" ]] || continue
+        command_read_files "$file"
         if count="$(command_exec awk -F: '
             /^[[:space:]]*#/ { next }
             $1 ~ /(^|[[:space:],])(vsftpd|proftpd|pure-ftpd|ftpd|in[.]ftpd|ALL)([[:space:],]|$)/ { n++ }

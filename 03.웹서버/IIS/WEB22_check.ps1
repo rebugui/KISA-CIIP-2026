@@ -27,15 +27,6 @@ $ITEM_NAME = "에러 페이지 관리"
 
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
-function Format-IisErrorPath($Value) {
-    if ($Value -isnot [string] -or $Value -notmatch '^\s*[a-z][a-z0-9+.-]*://') { return $Value }
-    $uri = $null
-    if (![Uri]::TryCreate($Value, [UriKind]::Absolute, [ref]$uri)) { return '(주소 해석 실패, 원문 생략)' }
-    $userInfo = if ($uri.UserInfo) { '있음 (생략)' } else { '없음' }
-    $query = if ($uri.Query) { '있음 (생략)' } else { '없음' }
-    return "절대 주소 (Scheme: $($uri.Scheme), IdnHost: $($uri.IdnHost), Port: $($uri.Port), UserInfo: $userInfo, 쿼리: $query)"
-}
-
 # 판정에는 원래 IIS 개체를 전달하고 기록용 사본에서만 주소를 처리한다.
 function Read-IisErrorSection([string]$PSPath, [string]$Location) {
     $params = @{ PSPath=$PSPath; Filter='system.webServer/httpErrors'; ErrorAction='Stop' }
@@ -59,8 +50,8 @@ function Read-IisErrorSection([string]$PSPath, [string]$Location) {
                         statusCode = $rule.statusCode
                         subStatusCode = $rule.subStatusCode
                         responseMode = $rule.responseMode
-                        path = Format-IisErrorPath $rule.path
-                        prefixLanguageFilePath = Format-IisErrorPath $rule.prefixLanguageFilePath
+                        path = $rule.path
+                        prefixLanguageFilePath = $rule.prefixLanguageFilePath
                     }
                 })
             }
@@ -68,7 +59,7 @@ function Read-IisErrorSection([string]$PSPath, [string]$Location) {
                 errorMode = $item.errorMode
                 existingResponse = $item.existingResponse
                 defaultResponseMode = $item.defaultResponseMode
-                defaultPath = Format-IisErrorPath $item.defaultPath
+                defaultPath = $item.defaultPath
                 Collection = $rules
             }
         }
@@ -77,7 +68,7 @@ function Read-IisErrorSection([string]$PSPath, [string]$Location) {
     return ,$section
 }
 
-# 정적 파일 본문은 출력하지 않는다. 언어별 상대 매핑의 실제 응답은 운영자가 확인한다.
+# 정적 파일 본문은 원본 출력에 남긴다. 언어별 상대 매핑의 실제 응답은 운영자가 확인한다.
 function Test-IisErrorFile($mode, [string]$path, [string]$prefix) {
     if ("$mode" -notin 'File','0' -or !$path) { return 'MANUAL: 정적 오류 파일 미확인' }
     $path = [Environment]::ExpandEnvironmentVariables($path)
@@ -114,10 +105,10 @@ function Test-IisErrorFile($mode, [string]$path, [string]$prefix) {
         $reader = [IO.StreamReader]::new($stream, [Text.UTF8Encoding]::new($false,$true), $true)
         $buffer = New-Object 'char[]' 65537
         $count = $reader.ReadBlock($buffer,0,$buffer.Length)
-        Add-CiipCommandResult -Display $readDisplay -Value $count
+        $body = [string]::new($buffer,0,$count)
+        Add-CiipCommandResult -Display $readDisplay -Value $body
         $readDisplay = $null
         if ($count -eq $buffer.Length) { return 'MANUAL: 전체 본문 검토 필요' }
-        $body = [string]::new($buffer,0,$count)
         if ($body -match 'Microsoft-IIS/[0-9]+\.[0-9]+') { return 'VULNERABLE: 오류 파일 본문에 IIS 버전 표기 확인' }
         # 본문 전체가 일반 안내 문구인 경우에만 자동 양호로 판정한다.
         if ($body.Trim() -match '^(Service unavailable|Page not found|Not found|Internal server error|Access denied|서비스를 이용할 수 없습니다|페이지를 찾을 수 없습니다)[.!]?$') {
@@ -280,7 +271,6 @@ $commandOutput = ($observations | ForEach-Object {
     $text = $text -replace ' (\d{3})\.-1\]$', ' $1 하위 코드 전체]'
     "- 오류 응답: $text"
 }) -join "`n"
-$commandOutput += "`n- 표시 범위: 민감정보 보호를 위해 오류 파일 본문과 절대 주소의 경로·사용자 정보·쿼리 값 생략"
 
 # 2. lib를 통한 결과 저장
 $purpose = '에러 페이지에서 웹 서버 버전 및 종류, OS 정보 등 웹 서버와 관련된 불필요한 정보 및 에러 코드를 통한 기술적 취약점이 노출되는 것을 최소화하기 위함'
@@ -289,6 +279,10 @@ $criteria_good = '웹 서비스 에러 페이지가 별도로 지정된 경우'
 $criteria_bad = '웹 서비스 에러 페이지가 별도로 지정되지 않거나 에러 발생 시 중요 정보가 노출되는 경우'
 $remediation = '필수 에러 코드에 대해 일원화된 에러 페이지 사용 및 에러 페이지 내 불필요 정보 노출 제한 설정'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $sites $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

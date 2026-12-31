@@ -38,11 +38,18 @@ $commandExecuted = '실행 없음: 어댑터 조회 전 중단'
 $finalResult = 'MANUAL'
 $status = '수동진단'
 $summary = 'IP 사용 어댑터의 유효 NetBIOS 설정을 확인하십시오.'
+$interfaces = @()
+$unused = @()
 try {
-    $interfaces = @(Invoke-CiipCommand { Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' -ErrorAction Stop })
     $enabled = $false
     $unknown = $false
-    $details = @("- IP 사용 어댑터 수: $($interfaces.Count)")
+    try {
+        $interfaces = @(Invoke-CiipCommand { Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=True' -ErrorAction Stop })
+        $details = @("- IP 사용 어댑터 수: $($interfaces.Count)")
+    } catch {
+        $unknown = $true
+        $details = @('- IP 사용 어댑터 설정: 확인 불가')
+    }
     foreach ($interface in $interfaces) {
         $option = $interface.TcpipNetbiosOptions
         $optionText = if ($null -eq $option) { '확인 불가' } else { $option }
@@ -60,11 +67,48 @@ try {
         if ($static -or ($null -ne $option -and $option -eq 1)) { $enabled = $true }
         elseif ($null -eq $option -or $option -ne 2) { $unknown = $true }
     }
+    # IP를 쓰지 않는 어댑터는 WMI 값이 없으면 레지스트리의 저장값을 본다.
+    $unusedEnabled = $false
+    $unusedUnknown = $false
+    $netbtPath = 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces'
+    try {
+        $unused = @(Invoke-CiipCommand { Get-CimInstance Win32_NetworkAdapterConfiguration -Filter 'IPEnabled=False' -ErrorAction Stop })
+        $details += "- IP를 쓰지 않는 어댑터 수: $($unused.Count)"
+    } catch {
+        $unusedUnknown = $true
+        $details += '- IP를 쓰지 않는 어댑터: 확인 불가'
+    }
+    foreach ($interface in $unused) {
+        $option = $interface.TcpipNetbiosOptions
+        $source = 'TcpipNetbiosOptions'
+        $adapterGuid = [guid]::Empty
+        if ($null -eq $option -and [guid]::TryParse([string]$interface.SettingID, [ref]$adapterGuid)) {
+            $source = 'NetbiosOptions 저장값'
+            $adapterKey = "$netbtPath\Tcpip_$($adapterGuid.ToString('B'))"
+            try {
+                $option = (Invoke-CiipCommand { Get-ItemProperty -LiteralPath $adapterKey -ErrorAction Stop } `
+                    -Display "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $adapterKey) -ErrorAction Stop").NetbiosOptions
+            } catch [System.Management.Automation.ItemNotFoundException] {
+            } catch {
+                $unusedUnknown = $true
+                $source = 'NetbiosOptions 저장값 확인 불가'
+            }
+        }
+        $meaning = if ($null -eq $option) { '값 없음' } else {
+            switch ([string]$option) { '0' { '0 (기본값)' }; '1' { '1 (사용)' }; '2' { '2 (사용 안 함)' }; default { "$option (알 수 없는 값)" } }
+        }
+        if ($option -eq 1) { $unusedEnabled = $true }
+        $details += "- IP를 쓰지 않는 어댑터 $($interface.InterfaceIndex) $($source): $meaning"
+    }
     $commandOutput = $details -join [Environment]::NewLine
     if ($enabled) {
         $finalResult = 'VULNERABLE'
         $status = '취약'
         $summary = 'IP 사용 어댑터에서 NetBIOS 활성 설정을 확인했습니다.'
+    } elseif ($interfaces.Count -gt 0 -and !$unknown -and $unusedEnabled) {
+        $summary = 'IP 사용 어댑터에서는 NetBIOS가 비활성화되어 있지만, IP를 쓰지 않는 어댑터에 NetBIOS 사용 설정이 남아 있습니다. 이 어댑터를 사용할 예정이면 NetBIOS를 끄십시오.'
+    } elseif ($interfaces.Count -gt 0 -and !$unknown -and $unusedUnknown) {
+        $summary = 'IP 사용 어댑터에서는 NetBIOS가 비활성화되어 있지만, IP를 쓰지 않는 어댑터의 NetBIOS 설정을 읽지 못했습니다. 설정을 직접 확인하십시오.'
     } elseif ($interfaces.Count -gt 0 -and !$unknown) {
         $finalResult = 'GOOD'
         $status = '양호'
@@ -94,6 +138,37 @@ try {
         } else { $commandOutput += "`n- 참고 $($ciipLabel): 확인 불가 (SettingID 미확인)" }
     }
 } catch { $commandOutput += "`n- 참고 DhcpNetbiosOptions: 확인 불가" }
+
+try {
+    $ciipStates = @('연결 끊김','연결 중','연결됨','연결 해제 중','하드웨어 없음','하드웨어 사용 안 함','하드웨어 오류','미디어 연결 끊김','인증 중','인증 성공','인증 실패','잘못된 주소','자격 증명 필요')
+    $ciipCards = @{}
+    try {
+        foreach ($ciipCard in @(Invoke-CiipCommand { Get-CimInstance Win32_NetworkAdapter -ErrorAction Stop } -Fields Index,Name,NetConnectionID,NetConnectionStatus)) {
+            $ciipCards[[string]$ciipCard.Index] = $ciipCard
+        }
+    } catch { $commandOutput += "`n- 참고 어댑터 연결 상태: 확인 불가" }
+    foreach ($ciipAdapter in @($interfaces) + @($unused)) {
+        $ciipCard = $ciipCards[[string]$ciipAdapter.Index]
+        $ciipCode = $ciipCard.NetConnectionStatus
+        $ciipState = if (!$ciipCard) { '확인 불가' } elseif ($null -eq $ciipCode) { '값 없음' }
+            elseif ([int]$ciipCode -lt $ciipStates.Count) { "$($ciipStates[[int]$ciipCode]) ($ciipCode)" } else { "$ciipCode" }
+        $ciipName = @($ciipCard.NetConnectionID, $ciipAdapter.Description, $ciipCard.Name | Where-Object { $_ } | Select-Object -Unique -First 2) -join ', '
+        $ciipIp = @($ciipAdapter.IPAddress | Where-Object { $_ }) -join ', '
+        $commandOutput += "`n- 참고 어댑터 $($ciipAdapter.InterfaceIndex): 이름 $(if ($ciipName) { $ciipName } else { '없음' }), IP 사용 $(if ($ciipAdapter.IPEnabled) { '예' } else { '아니요' }), 연결 상태 $ciipState, IP $(if ($ciipIp) { $ciipIp } else { '없음' })"
+    }
+    $ciipKeys = @(Invoke-CiipCommand {
+        foreach ($ciipKey in (Get-ChildItem -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces' -ErrorAction Stop)) {
+            [pscustomobject]@{ Interface = $ciipKey.PSChildName; NetbiosOptions = $ciipKey.GetValue('NetbiosOptions')
+                NameServerList = @($ciipKey.GetValue('NameServerList')) -join ' '; DhcpNameServerList = @($ciipKey.GetValue('DhcpNameServerList')) -join ' ' }
+        }
+    } -Fields Interface,NetbiosOptions,NameServerList,DhcpNameServerList)
+    if (!$ciipKeys.Count) { $commandOutput += "`n- 참고 NetBT 인터페이스 저장값: 없음" }
+    foreach ($ciipKey in $ciipKeys) {
+        $ciipOwner = @(@($interfaces) + @($unused) | Where-Object { $_.SettingID -and "Tcpip_$($_.SettingID)" -eq $ciipKey.Interface })
+        $commandOutput += "`n- 참고 NetBT $($ciipKey.Interface) ($(if ($ciipOwner.Count) { "어댑터 $($ciipOwner[0].InterfaceIndex)" } else { '대응하는 어댑터 없음' })): " +
+            (('NetbiosOptions','NameServerList','DhcpNameServerList' | ForEach-Object { "$_=$(if ([string]$ciipKey.$_) { $ciipKey.$_ } else { '없음' })" }) -join ', ')
+    }
+} catch { $commandOutput += "`n- 참고 NetBT 인터페이스 저장값: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

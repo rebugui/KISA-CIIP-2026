@@ -20,7 +20,7 @@ redhat_limited_check() {
         fi
     done
 
-    # Record only counts, never PAM arguments, credentials or community strings.
+    # Show the declarations with their line numbers.
     case "$ITEM_ID" in
         U-01) pattern='^[[:space:]]*PermitRootLogin[[:space:]]'; policy=/etc/ssh/sshd_config ;;
         U-02) pattern='^[[:space:]]*(minlen|[duloc]credit)[[:space:]]*=[[:space:]]*-?[0-9]+'; policy=/etc/security/pwquality.conf ;;
@@ -28,8 +28,8 @@ redhat_limited_check() {
         U-06) pattern='^[[:space:]]*auth[[:space:]].*pam_wheel[.]so'; policy=/etc/pam.d/su ;;
     esac
     if [[ -n "$policy" && -f "$policy" && -r "$policy" ]] &&
-       count=$(command_exec LC_ALL=C awk -v pattern="$pattern" '$0 ~ pattern {n++} END {print n+0}' "$policy" 2>/dev/null); then
-        evidence+=$'\n'"- ${policy}: 해당 지시자 선언 ${count}건 (Include 및 실제 적용은 별도 확인)"
+       count=$(command_exec LC_ALL=C awk -v pattern="$pattern" '$0 ~ pattern {row[++n]=NR "행 " $0} END {printf "%d건 (Include 및 실제 적용은 별도 확인)", n+0; for (i=1; i<=n; i++) printf "\n  %s", row[i]}' "$policy" 2>/dev/null); then
+        evidence+=$'\n'"- ${policy}: 해당 지시자 선언 $(ciip_first_rows "$count" 1)"
     elif [[ -n "$policy" ]]; then
         evidence+=$'\n'"- ${policy}: 지시자 수 확인 불가 (파일 없음 또는 조회 실패)"
     fi

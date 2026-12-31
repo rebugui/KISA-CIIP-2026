@@ -57,7 +57,7 @@ try {
                 $key = $null
                 $sourcePath = $source[1]
                 $query = "Get-ItemProperty -Path $(ConvertTo-CiipArgument $source[1]) -ErrorAction Stop"
-                try { $key = Invoke-CiipCommand { Get-ItemProperty -Path $source[1] -ErrorAction Stop } -Display $query -Fields $regNames }
+                try { $key = Invoke-CiipCommand { Get-ItemProperty -Path $source[1] -ErrorAction Stop } -Display $query }
                 catch [System.Management.Automation.ItemNotFoundException] { }
                 if ($null -ne $key -and $key.PSObject.Properties.Name -contains $regName) {
                     $effectiveValue = $key.$regName
@@ -144,6 +144,11 @@ $criteria_bad = '원격 지원이''사용''으로 설정된 경우'
 $remediation = '원격 지원 서비스 비활성화'
 
 # 3. Save results using Save-DualResult
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipPcSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

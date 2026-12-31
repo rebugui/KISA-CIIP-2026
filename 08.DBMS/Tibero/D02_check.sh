@@ -15,7 +15,10 @@ SELECT 'CIIP:D02:COUNT:' || TRIM(TO_CHAR(COUNT(*))) || ':END' AS CIIP_EVIDENCE
 FROM DBA_USERS
 UNION ALL
 SELECT 'CIIP:D02:ACCOUNT:' || USERNAME || ':END'
-FROM DBA_USERS;
+FROM DBA_USERS
+UNION ALL
+SELECT 'CIIP:D02:LOCKED:' || USERNAME || ':END'
+FROM DBA_USERS WHERE ACCOUNT_STATUS LIKE '%LOCKED%' AND ACCOUNT_STATUS NOT LIKE '%TIMED%';
 TIBERO_SQL
     exit 0
 fi
@@ -27,7 +30,7 @@ source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 # Optional anchors are separated by newlines when a catalog requires several.
 
 diagnose_dbms_account_inventory() {
-    local evidence_file="$1" policy_file="$2" counts observed excess public_grants
+    local evidence_file="$1" policy_file="$2" counts observed excess public_grants locked
     local evidence_id="${5:-${ITEM_ID//-/}}"
     local policy_input="$policy_file" policy_available=1
     local field="ACCOUNT" anchor="SYS" label="계정" allow_empty=0
@@ -53,18 +56,35 @@ diagnose_dbms_account_inventory() {
             policy_available=0
         fi
     fi
+    if [[ "$ITEM_ID" == D-02 ]] && { [[ ! -f "$policy_input" || ! -r "$policy_input" ]] ||
+        ! LC_ALL=C grep -q '[^[:space:]]' "$policy_input"; }; then
+        policy_available=0
+        policy_input=/dev/null
+    fi
     anchor="${3-$anchor}"
     local result="MANUAL" status="수동진단" evidence="- 계정 증적과 승인 목록: 대조 불가"
     local summary="같은 대상 DB의 전체 ${label} 조회 증적과 승인 목록을 지정하세요."
 
     if [[ -f "$evidence_file" && -r "$evidence_file" &&
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]] &&
-       LC_ALL=C grep -q '[^[:space:]]' "$policy_input"; then
+       { [[ "$ITEM_ID" == D-02 ]] || LC_ALL=C grep -q '[^[:space:]]' "$policy_input"; }; then
         if counts="$(tibero_inventory_counts "$anchor" "$evidence_id" "$field" "$allow_empty" "$policy_available" "$policy_input" "$evidence_file")"; then
-            read -r observed excess public_grants <<< "$counts"
-            printf -v evidence -- '- 확인한 %s: %s건\n- 승인 목록에 없는 항목: %s건' "$label" "$observed" "$excess"
+            read -r observed excess public_grants locked <<< "$counts"
+            if [[ "$ITEM_ID" == D-02 ]]; then
+                evidence="- 확인한 ${label}: ${observed}건"
+                if (( policy_available )); then
+                    evidence+=$'\n'"- 로그인 가능한 미승인 계정: ${excess}건"
+                    evidence+=$'\n'"- 미승인이지만 로그인할 수 없는 계정: ${locked}건"
+                else
+                    evidence+=$'\n'"- 승인 목록: 확인 불가"
+                fi
+            else
+                printf -v evidence -- '- 확인한 %s: %s건\n- 승인 목록에 없는 항목: %s건' "$label" "$observed" "$excess"
+            fi
             if [[ "$counts" == *$'\n'* ]]; then evidence+=$'\n'"${counts#*$'\n'}"; fi
-            if (( public_grants )); then
+            if [[ "$ITEM_ID" == D-02 ]] && (( ! policy_available )); then
+                summary="계정 상태는 확인했으나 승인 목록을 확인할 수 없습니다."
+            elif (( public_grants )); then
                 result="VULNERABLE"
                 status="취약"
                 printf -v evidence -- '- 확인한 %s: %s건\n- PUBLIC 재부여 권한: %s건' "$label" "$observed" "$public_grants"
@@ -79,7 +99,9 @@ diagnose_dbms_account_inventory() {
             else
                 result="GOOD"
                 status="양호"
-                if (( observed )); then
+                if (( locked )); then
+                    summary="승인 목록에 없는 계정은 모두 잠겨 있어 로그인할 수 없습니다."
+                elif (( observed )); then
                     summary="조회한 ${label} 기록이 모두 승인 목록에 포함됩니다."
                 else
                     summary="전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다."

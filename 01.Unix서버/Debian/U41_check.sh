@@ -65,6 +65,7 @@ diagnose() {
             fi
         done
     fi
+    command_read_files /etc/fstab
     schedules="$(command_exec awk '
         /^[[:space:]]*#/ { next }
         $4 ~ /(^|,)x-systemd[.]automount(,|$)/ || $3 == "autofs" { n++; rows=rows (n>1 ? ", " : "") NR "행" }

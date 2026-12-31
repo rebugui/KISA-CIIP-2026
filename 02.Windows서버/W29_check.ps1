@@ -56,19 +56,19 @@ try {
         }
         $pendingQuery = '$key.GetValueNames()'
         $names = @($key.GetValueNames() | Where-Object { $_ })
-        Add-CiipCommandResult -Display $pendingQuery -Value "(커뮤니티 이름 $($names.Count)개 생략)"
+        Add-CiipCommandResult -Display $pendingQuery -Value $names
         $pendingQuery = $null
         $index = 0
         $enabled = 0
         $invalid = 0
         foreach ($name in $names) {
             $index++
-            $pendingQuery = "`$key.GetValue((커뮤니티 $index))"
+            $pendingQuery = "`$key.GetValue($(ConvertTo-CiipArgument $name))"
             $right = $key.GetValue($name)
             if ($source -eq '그룹 정책') {
                 if ($right -is [string] -and $right.Length) {
                     $enabled++
-                    $shown = '(정책 문자열, 읽기 전용, 이름 생략)'
+                    $shown = "$right (정책 문자열, 읽기 전용)"
                 } else {
                     $invalid++
                     $shown = '(정책 문자열 확인 불가)'
@@ -109,18 +109,21 @@ foreach ($ciipTrapRoot in 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\TrapConfigura
         $ciipReceivers = @(Invoke-CiipCommand {
             foreach ($branch in (Get-ChildItem -LiteralPath $ciipTrapRoot -ErrorAction Stop)) {
                 foreach ($slot in $branch.GetValueNames()) {
-                    if ($slot -notmatch '^\d+$') { continue }
                     $address = $branch.GetValue($slot, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-                    if ($address -is [string] -and $address -match '^[a-zA-Z0-9_.:%-]+$') { $address }
-                    else { '확인 불가' }
+                    "$(Format-CiipValue $branch.PSChildName) $(Format-CiipValue $slot)=$(Format-CiipValue $address)"
                 }
             }
-        } -Display "Get-ChildItem -LiteralPath '$ciipTrapRoot' -ErrorAction Stop | ForEach-Object { GetValueNames() 및 번호별 GetValue() (수신 대상만) }")
+        } -Display "Get-ChildItem -LiteralPath '$ciipTrapRoot' -ErrorAction Stop | ForEach-Object { PSChildName, GetValueNames(), GetValue() }")
         $ciipTrapText = if ($ciipReceivers.Count) { $ciipReceivers -join ', ' } else { '없음' }
     } catch [System.Management.Automation.ItemNotFoundException] { $ciipTrapText = '없음' }
     catch { $ciipTrapText = '확인 불가' }
-    $commandOutput = "- 참고 SNMP 트랩 수신 대상 ($ciipTrapLabel): $ciipTrapText`n" + $commandOutput
+    $commandOutput = "- 참고 SNMP 트랩 커뮤니티와 수신 대상 ($ciipTrapLabel): $ciipTrapText`n" + $commandOutput
 }
+
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput = (@(Get-CiipServerSupplement $ITEM_ID) -join "`n") + "`n" + $commandOutput
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

@@ -95,6 +95,7 @@ audit_unix_nfs_server() {
 
     for file in "$@"; do
         [[ -e "$file" || -L "$file" ]] || continue
+        command_read_files "$file"
         if [[ -f "$file" ]] &&
            result="$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { count++ } END { print count+0 }' "$file" 2>/dev/null)" &&
            [[ "$result" =~ ^[0-9]+$ ]]; then

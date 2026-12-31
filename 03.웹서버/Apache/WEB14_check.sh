@@ -136,6 +136,9 @@ diagnose_web_config_permissions() {
     else
         summary="표시된 경로의 소유 계정, 그룹 권한 또는 확장 ACL을 확인하세요. 승인된 계정은 CIIP_APACHE_SERVICE_UID와 CIIP_APACHE_SERVICE_GID에 지정하세요."
     fi
+    if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+        web_notes wn_permissions Apache "$@"
+    fi
     apache_save
 }
 

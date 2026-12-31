@@ -38,7 +38,7 @@ check_disk_space
 
 evidence="- 관리자 인증 경로: 확인 불가 (담당자 확인 필요)
 - 비밀번호 저장 방식 및 정책: 확인 불가 (인증 경로별 확인 필요)"
-summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 관리자 인증 경로와 비밀번호 저장 방식·정책을 확인하세요. 파일 인증, OS 계정, 외부 인증을 구분하고 비밀번호 원문은 보고서에 기록하지 마세요. 자동 수집 증적이 없어 수동 확인이 필요합니다."
+summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 관리자 인증 경로와 비밀번호 저장 방식·정책을 확인하세요. 파일 인증, OS 계정, 외부 인증을 구분하세요. 자동 수집 증적이 없어 수동 확인이 필요합니다."
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
     "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

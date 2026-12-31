@@ -55,7 +55,7 @@ foreach ($entry in @(
     $text = '미설정'
     try {
         $key = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $entry.Path -ErrorAction Stop } `
-            -Display "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $entry.Path) -ErrorAction Stop" -Fields $entry.Name
+            -Display "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $entry.Path) -ErrorAction Stop"
         if ($null -ne $key -and $key.PSObject.Properties[$entry.Name]) {
             $value = $key.($entry.Name)
             $text = "$value"
@@ -106,7 +106,7 @@ if ($mask -eq 255) {
 }
 $review = $env:CIIP_PC_MEDIA_PROCEDURE_REVIEW
 if ($review -in 'ABSENT','IMPLEMENTED') {
-    $commandOutput += "`n- 이동식 미디어 관리 절차(담당자 진술): $(if ($review -eq 'IMPLEMENTED') { '이행' } else { '미수립' })"
+    $commandOutput += "`n- 이동식 미디어 관리 절차(담당자 진술): $(if ($review -eq 'IMPLEMENTED') { '이행' } else { '미수립' }) ($review)"
 }
 
 

@@ -24,6 +24,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 record_unix_ftp_access_list() {
     local file="$1" label="$2" entries metadata file_status
+    command_read_files "$file"
     if [[ -f "$file" ]] && entries=$(command_exec LC_ALL=C awk '
         /^[[:space:]]*#/ || !NF { next }
         { count++ }
@@ -107,6 +108,7 @@ audit_unix_ftp_access() {
 
     for file in "$etc/hosts.allow" "$etc/hosts.deny"; do
         [[ -e "$file" || -L "$file" ]] || continue
+        command_read_files "$file"
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk -F: '
             /^[[:space:]]*#/ { next }
             tolower($1) ~ /(^|[[:space:],])(vsftpd|proftpd|pure-ftpd|ftpd|in[.]ftpd|all)([[:space:],]|$)/ { count++ }

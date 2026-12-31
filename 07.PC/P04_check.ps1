@@ -89,8 +89,7 @@ try {
 }
 $autoShare = $null
 try {
-    $autoShare = (Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' -ErrorAction Stop } `
-        -Fields AutoShareWks).AutoShareWks
+    $autoShare = (Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' -ErrorAction Stop }).AutoShareWks
     $autoText = if ($null -eq $autoShare) { '값 없음' } elseif ($autoShare -isnot [int]) { "$autoShare (DWORD 형식 확인 불가)" } else { $autoShare }
 } catch {
     $autoText = '확인 불가'
@@ -137,6 +136,11 @@ try {
         }
     }
 } catch { $commandOutput += "`n- 참고 공유 NTFS: 확인 불가" }
+
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipPcSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

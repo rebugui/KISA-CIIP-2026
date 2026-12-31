@@ -95,6 +95,7 @@ oracle_valid_nodes() {
         evidence+=$'\n'"- 접속 제한 설정: 읽기 불가 ($display)"
         return 0
     fi
+    command_exec cat -- "$file" >/dev/null 2>&1 || :
     evidence+=$'\n'"- 접속 제한 설정 파일: $display"
     for key in TCP.VALIDNODE_CHECKING TCP.INVITED_NODES TCP.EXCLUDED_NODES; do
         line="$(sed -n "s/^$key=//p" <<< "$rows")"

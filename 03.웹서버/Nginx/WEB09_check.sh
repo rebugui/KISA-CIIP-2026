@@ -150,6 +150,9 @@ diagnose_web_worker_account() {
         if (( queried )); then evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정 (doas·polkit·capabilities 등 미확인)'; fi
     fi
 
+    if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+        web_notes wn_processes Nginx
+    fi
     if (( ! ${workers:-0} || ${unapproved:-0} || ${root_workers:-0} || ${unknown:-0} )); then
         local worker_note
         if ciip_reference_begin; then

@@ -56,6 +56,7 @@ audit_unix_nis_evidence() {
         unknown=$((unknown + 1))
     fi
 
+    command_read_files "$etc/nsswitch.conf" "$etc/yp.conf"
     file="$etc/nsswitch.conf"
     if [[ -e "$file" || -L "$file" ]]; then
         if [[ -f "$file" ]] && result=$(command_exec awk '

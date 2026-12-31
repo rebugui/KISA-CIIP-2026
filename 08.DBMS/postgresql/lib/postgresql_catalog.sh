@@ -93,6 +93,7 @@ pg_export_item() {
         D-14)
             pg_print_sql "$(pg_item_query)"
             pg_print_sql "$(pg_version_number_query)"
+            pg_print_sql "$(pg_log_directory_query)"
             printf '%s\n' "SELECT current_setting('server_version_num')::integer >= 160000 AS pg16 \gset" '\if :pg16'
             pg_print_sql "$(pg_auth_paths_query)"
             printf '%s\n' '\endif' ;;

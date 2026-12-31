@@ -36,37 +36,58 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check logon warning message settings
 $policyPath = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System'
+$winlogonPath = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
 $commandExecuted = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $policyPath) -ErrorAction Stop"
-try {
-    $legalNotice = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $policyPath -ErrorAction Stop } -Display $commandExecuted -Fields LegalNoticeCaption,LegalNoticeText
+function Get-LogonNotice([string]$Path) {
+    $query = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $Path) -ErrorAction Stop"
+    try { $legalNotice = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $Path -ErrorAction Stop } -Display $query }
+    catch [System.Management.Automation.ItemNotFoundException] { $legalNotice = $null }
     $caption = $legalNotice.LegalNoticeCaption
     $text = $legalNotice.LegalNoticeText
     if (($null -ne $caption -and $caption -isnot [string]) -or
         ($null -ne $text -and $text -isnot [string] -and $text -isnot [string[]])) {
         throw '경고 메시지 제목 또는 내용의 레지스트리 형식을 확인하십시오.'
     }
-    $hasCaption = [string]$caption -match '[^\s\p{Cc}\p{Cf}]'
-    $hasText = ($text -join ' ') -match '[^\s\p{Cc}\p{Cf}]'
-    $commandOutput = "- 경고 메시지 제목: $(if ($hasCaption) { '설정' } else { '미설정' })`n- 경고 메시지 내용: $(if ($hasText) { '설정' } else { '미설정' })"
-
-    if ($hasCaption) { $commandOutput += "`n- LegalNoticeCaption: $(Format-CiipValue $caption)" }
-    if ($hasText) { $commandOutput += "`n- LegalNoticeText: $(Format-CiipValue ($text -join ' '))" }
-
-    if ($hasCaption -and $hasText) {
-        $finalResult = "GOOD"
-        $summary = "로그온 시 경고 메시지 제목 및 내용이 설정됨"
-        $status = "양호"
-    } else {
-        $finalResult = "VULNERABLE"
-        $summary = "로그온 시 경고 메시지 제목 또는 내용이 설정되지 않음"
-        $status = "취약"
+    [pscustomobject]@{
+        Caption = $caption
+        Text = $text -join ' '
+        HasCaption = [string]$caption -match '[^\s\p{Cc}\p{Cf}]'
+        HasText = ($text -join ' ') -match '[^\s\p{Cc}\p{Cf}]'
     }
-
+}
+$finalResult = "MANUAL"
+$summary = "진단 실패: 수동 확인 필요"
+$status = "수동진단"
+$policy = $null
+$winlogon = $null
+try {
+    $policy = Get-LogonNotice $policyPath
+    $commandOutput = "- 경고 메시지 제목: $(if ($policy.HasCaption) { '설정' } else { '미설정' })`n- 경고 메시지 내용: $(if ($policy.HasText) { '설정' } else { '미설정' })"
+    if ($policy.HasCaption) { $commandOutput += "`n- LegalNoticeCaption: $(Format-CiipValue $policy.Caption)" }
+    if ($policy.HasText) { $commandOutput += "`n- LegalNoticeText: $(Format-CiipValue $policy.Text)" }
 } catch {
-    $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
-    $status = "수동진단"
     $commandOutput = '- 로그온 경고 메시지: 확인 불가'
+}
+# 구형 위치의 값은 로그온 화면에 표시되는지 확인할 수 없으므로 양호로 판정하지 않는다.
+try {
+    $winlogon = Get-LogonNotice $winlogonPath
+    $commandOutput += "`n- Winlogon LegalNoticeCaption: $(if ($winlogon.HasCaption) { Format-CiipValue $winlogon.Caption } else { '미설정' })"
+    $commandOutput += "`n- Winlogon LegalNoticeText: $(if ($winlogon.HasText) { Format-CiipValue $winlogon.Text } else { '미설정' })"
+} catch { $commandOutput += "`n- Winlogon 경고 메시지: 확인 불가" }
+
+$missing = if ($policy.HasCaption) { '내용' } elseif ($policy.HasText) { '제목' } else { '제목과 내용' }
+if ($policy -and $policy.HasCaption -and $policy.HasText) {
+    $finalResult = "GOOD"
+    $summary = "로그온 시 경고 메시지 제목 및 내용이 설정됨"
+    $status = "양호"
+} elseif ($policy -and $winlogon -and $winlogon.HasCaption -and $winlogon.HasText) {
+    $summary = "보안 정책에 경고 메시지 $missing 설정이 없습니다. Winlogon 레지스트리에는 제목과 내용이 있습니다. 로그온 화면에 메시지가 표시되는지 확인하십시오."
+} elseif ($policy -and $winlogon) {
+    $finalResult = "VULNERABLE"
+    $summary = "로그온 시 경고 메시지 제목 또는 내용이 설정되지 않음"
+    $status = "취약"
+} elseif ($policy) {
+    $summary = "보안 정책에 경고 메시지 $missing 설정이 없습니다. Winlogon 레지스트리는 읽지 못했습니다. 로그온 화면에 메시지가 표시되는지 확인하십시오."
 }
 
 # 2. lib를 통한 결과 저장
@@ -75,12 +96,6 @@ $threat = "로그온 경고 메시지가 없는 경우 악의적인 사용자에
 $criteria_good = "로그인 경고 메시지 제목 및 내용이 설정된 경우"
 $criteria_bad = "로그인 경고 메시지 제목 및 내용이 설정되어 있지 않은 경우"
 $remediation = "로그인 메시지 제목 및 메시지 내용에 경고 문구 삽입"
-
-try {
-    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
-    $commandOutput += Get-CiipRegistryNote 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' `
-        @('LegalNoticeCaption','LegalNoticeText') '구형 Winlogon 저장값 (정책과 대조)'
-} catch { $commandOutput += "`n- 참고 구형 Winlogon: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

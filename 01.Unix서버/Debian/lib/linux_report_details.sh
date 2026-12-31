@@ -13,6 +13,7 @@ audit_linux_inet_services() {
     local inetd_enabled=0 inetd_numeric=0 xinetd_scope=0 xinetd_enabled=0
     local inetd_details="" xinetd_details="" active_details="" pending_details="" display
 
+    command_read_files /etc/inetd.conf /etc/xinetd.conf
     if [[ -e /etc/inetd.conf || -L /etc/inetd.conf ]]; then
         if [[ -f /etc/inetd.conf ]] && config="$(command_exec awk -v names="$names" -v ports="$port_pattern" -v daemons="$daemon_pattern" '
             /^[[:space:]]*#/ { next }
@@ -94,6 +95,7 @@ audit_linux_inet_services() {
         for file in /etc/xinetd.d/*; do
             [[ -e "$file" || -L "$file" ]] || continue
             case "${file##*/}" in *.*|*~) continue ;; esac
+            command_read_files "$file"
             ciip_display_name display "$file"
             if [[ -f "$file" ]] && config="$(command_exec awk -v names="$names" -v base="${file##*/}" -v services="${services[*]}" '
                 BEGIN { n=split(services, list, " "); for (i=1; i<=n; i++) listed[list[i]]=1 }

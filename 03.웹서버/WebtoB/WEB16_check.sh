@@ -53,6 +53,9 @@ if [[ "$result" == GOOD && "$host_verdict" != GOOD ]] && webtob_other_hosts "$#"
     summary="여러 가상 호스트가 구성돼 있어 확인하지 않은 호스트가 있을 수 있습니다. 호스트별 응답을 확인하세요."
     [[ -n "${CIIP_WEBTOB_CONFIG:-}" ]] || summary="실행 중인 WebtoB의 가상 호스트 구성을 확인하지 않았습니다. CIIP_WEBTOB_CONFIG에 운영 설정을 지정하세요."
 fi
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_wtb
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

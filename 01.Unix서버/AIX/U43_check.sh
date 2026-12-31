@@ -21,6 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
+source "${SCRIPT_DIR}/lib/aix_startup.sh"
 
 audit_unix_nis_evidence() {
     local platform="$1" etc="$2" result file variable
@@ -56,6 +57,7 @@ audit_unix_nis_evidence() {
         unknown=$((unknown + 1))
     fi
 
+    command_read_files "$etc/nsswitch.conf" "$etc/yp.conf"
     file="$etc/nsswitch.conf"
     if [[ -e "$file" || -L "$file" ]]; then
         if [[ -f "$file" ]] && result=$(command_exec awk '
@@ -103,6 +105,12 @@ audit_unix_nis_evidence() {
             else
                 unknown=$((unknown + 1))
             fi
+            # 지금 꺼져 있어도 부팅 때 시작되면 비활성화로 보지 않는다.
+            local startup_count=0 startup_unknown=0 startup_details=""
+            aix_startup_nis "$etc/inittab" "$etc/rc.nfs" "$etc/rc.d"
+            configured=$((configured + startup_count))
+            unknown=$((unknown + startup_unknown))
+            details+="$startup_details"
             ;;
         HP-UX)
             local found=false

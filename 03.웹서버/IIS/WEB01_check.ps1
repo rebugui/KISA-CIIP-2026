@@ -41,6 +41,10 @@ $criteria_good = '관리자 페이지를 사용하지 않거나, 계정명이 �
 $criteria_bad = '계정명이 기본 계정명으로 설정되어 있거나, 추측하기 쉬운 문자 조합으로 이루어진 계정명을 사용하는 경우'
 $remediation = '기본 관리자 계정명을 추측하기 어려운 계정명으로 설정'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $null $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

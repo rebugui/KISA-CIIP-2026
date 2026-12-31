@@ -83,6 +83,7 @@ function Get-CiipEventLogAclEvidence {
         $system = ConvertTo-CiipEventLogLocalPath $system $windows
         $paths[$system + '\winevt\Logs'] = $false
         $paths[$system + '\LogFiles'] = $false
+        $paths[$system + '\config'] = $false
         try {
             $commands.Add("Get-WinEvent -ListLog '*' -Force")
             Invoke-CiipCommand { Get-WinEvent -ListLog '*' -Force -ErrorAction Stop } | ForEach-Object {
@@ -168,7 +169,7 @@ function Get-CiipEventLogAclEvidence {
         'GOOD' { '조회한 로그 디렉터리의 접근 권한에 Everyone 허용이 없습니다.' }
     }
     # Only inspect the extra directory when a local event log is actually present.
-    if ($ciipSystemVerified -and !$paths.ContainsKey("$system\config")) {
+    if ($ciipSystemVerified -and !$paths["$system\config"]) {
         try {
             $configDir = "$system\config"
             $ciipLogLabel = if ($unknown) { '로그 (등록 여부 미확인)' } else { '미등록 로그' }
@@ -189,15 +190,10 @@ function Get-CiipEventLogAclEvidence {
                 }
             } -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $configDir) -File -Filter '*.evt*' -Force -ErrorAction Stop (로그 헤더 확인)")
             if ($logFiles.Count) {
-                $extraAcl = Get-CiipEventLogSecurityDescriptor $configDir
-                if ($null -eq $extraAcl.NullDacl) { throw 'ACL 미확인' }
-                $evidence.Add("- 참고 $configDir $($ciipLogLabel): $($logFiles.Count)개, NULL DACL $($extraAcl.NullDacl)")
-                foreach ($rule in $extraAcl.Rules) {
-                    $evidence.Add("- 참고 config ACE: SID $($rule.Sid), 종류 $($rule.Kind), 마스크 $($rule.Mask)")
-                }
+                $evidence.Add("- 참고 $configDir $($ciipLogLabel): $($logFiles.Count)개 ($($logFiles -join ', '))")
             } elseif ($unknown) { $evidence.Add('- 참고 config 이벤트 로그: 없음') }
             else { $evidence.Add('- 참고 config 미등록 이벤트 로그: 없음') }
-        } catch { $evidence.Add('- 참고 config 미등록 이벤트 로그·권한: 확인 불가') }
+        } catch { $evidence.Add('- 참고 config 미등록 이벤트 로그: 확인 불가') }
     }
     [pscustomobject]@{ Result = $result; Summary = $summary; Output = ($evidence -join "`n")
         Command = $(if ($commands.Count) { @($commands | Select-Object -Unique) -join '; ' } else { '실행 없음: 로그 경로 수집 전 중단' }) }

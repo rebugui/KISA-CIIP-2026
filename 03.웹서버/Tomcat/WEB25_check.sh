@@ -36,11 +36,37 @@ GUIDELINE_REMEDIATION="패치 적용에 따른 서비스 영향 정도를 정확
 
 home="${CATALINA_HOME:-}"
 web_source=("${home%/}/bin/catalina.sh" version)
+version_output=""
+have_notes=0
+if source "$SCRIPT_DIR/lib/web_notes.sh"; then have_notes=1; fi
 version_filter='!found && match($0,/Server[[:blank:]]+number:[[:blank:]]+[0-9]+[.][0-9]+[.][0-9]+([.][0-9]+)?/) {print substr($0,RSTART,RLENGTH); found=1}'
 evidence="- 설치본 버전: 확인 불가"
 summary="Tomcat 설치 위치와 실제 실행 버전 및 정기 패치 이력을 확인하세요."
+read_version() {
+    local captured rc=0
+    # 버전은 최초 표준 출력으로 판독한다. 참고 기록의 저장 실패는 판정에 영향을 주지 않는다.
+    if (( ! have_notes )); then
+        output="$(ciip_web_filter awk "$version_filter" 2>/dev/null)" || return 1
+        return 0
+    fi
+    captured="$(LC_ALL=C "${web_source[@]}" </dev/null 2>/dev/null | wn_read_text)" || rc=$?
+    if (( rc == 0 )); then
+        output="$(LC_ALL=C awk "$version_filter" <<< "$captured")" || rc=$?
+    fi
+    if ciip_reference_begin; then
+        version_output="$(ciip_web_output "LC_ALL=C $(command_quote "${web_source[0]}") version" version_report "$rc" 2>/dev/null)" || :
+        ciip_reference_end
+    fi
+    return "$rc"
+}
+
+version_report() {
+    if [[ -n "$captured" ]]; then printf '%s\n' "$captured" || return 1; fi
+    return "$1"
+}
+
 if [[ "$home" == /* && -f "${home%/}/bin/catalina.sh" && -x "${home%/}/bin/catalina.sh" ]] &&
-    output="$(ciip_web_filter awk "$version_filter" 2>/dev/null)" &&
+    read_version &&
     [[ "$output" =~ Server[[:blank:]]+number:[[:blank:]]+([0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?) ]]; then
     evidence="- 설치본 버전: ${BASH_REMATCH[1]}"
     summary="조회한 설치본 버전을 실제 실행 버전, 공급사 보안 권고 및 정기 패치 이력과 대조하세요."
@@ -58,6 +84,9 @@ elif [[ -z "$home" ]]; then
     evidence+=$'\n'"$tc_details"
 fi
 
+if (( have_notes )); then
+    web_notes wn_version Tomcat "$home"
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

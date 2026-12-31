@@ -67,7 +67,7 @@ try {
         }
         $pendingQuery = '$key.GetValueNames()'
         $names = @($key.GetValueNames() | Where-Object { $_ })
-        Add-CiipCommandResult -Display $pendingQuery -Value "(커뮤니티 이름 $($names.Count)개 생략)"
+        Add-CiipCommandResult -Display $pendingQuery -Value $names
         $pendingQuery = $null
         $index = 0
         $defaults = 0
@@ -76,22 +76,22 @@ try {
         if ($isPolicy) { $facts += '- 로컬 목록: 정책이 있어 적용되지 않음' }
         foreach ($name in $names) {
             $index++
-            $pendingQuery = "`$key.GetValue((커뮤니티 $index))"
+            $pendingQuery = "`$key.GetValue($(ConvertTo-CiipArgument $name))"
             $value = $key.GetValue($name)
             if ($isPolicy) {
                 # ADMX 목록의 값 이름은 순번, 문자열 데이터가 커뮤니티 이름이다.
                 $valid = $value -is [string] -and $value.Length -gt 0
                 $community = if ($valid) { $value }
-                $shown = if ($valid) { '정책 문자열, 읽기 전용, 이름 생략' } else { '정책 문자열 확인 불가' }
+                $shown = if ($valid) { '정책 문자열, 읽기 전용' } else { '정책 문자열 확인 불가' }
             } else {
                 $valid = $value -is [int] -and $value -in 2,4,8,16
                 $community = $name
                 $shown = if ($value -is [int]) { $value } else { '확인 불가' }
             }
-            Add-CiipCommandResult -Display $pendingQuery -Value $shown
+            Add-CiipCommandResult -Display $pendingQuery -Value $value
             $pendingQuery = $null
             $label = if (!$community) { '기본값 여부 확인 불가' } elseif ($community -cin 'public','private') { "기본값 $community" } else { '기본값 아님' }
-            $facts += "- 커뮤니티 ${index}: $label, 권한 $shown"
+            $facts += "- 커뮤니티 ${index} [$community]: $label, 권한 $shown"
             if (!$valid) { $unverified++ }
             elseif ($community -cin 'public','private') { $defaults++ }
         }
@@ -119,6 +119,11 @@ $threat = "Community String을 변경하지 않고 public, private 등 기본 �
 $criteria_good = "SNMP 서비스를 사용하지 않거나 CommunityString이 public, private이 아닌 경우"
 $criteria_bad = "SNMP 서비스를 사용하며,Community String이 public, private인 경우"
 $remediation = "불필요시 서비스 중지/사용 안 함, 사용 시 기본 CommunityString 변경"
+
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

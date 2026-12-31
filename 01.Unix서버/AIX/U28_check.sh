@@ -42,7 +42,7 @@ audit_unix_access_control_evidence() {
                    # 서비스와 클라이언트만 표시한다. 대괄호 안의 IPv6 콜론은 구분자가 아니다.
                    n++
                    if (continued) {
-                       printf "- %s:%d: 이어진 규칙 (내용 생략)\n", FILENAME, NR
+                       printf "- %s:%d: 이어진 규칙 (전체 내용은 참고 줄 참조)\n", FILENAME, NR
                        next
                    }
                    bracket=fields=0

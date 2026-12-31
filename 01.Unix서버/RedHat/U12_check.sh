@@ -96,6 +96,7 @@ diagnose() {
         local csh_users="" csh_problem="" csh_unknown=false
         if [ -r /etc/passwd ]; then
             local shell_inventory=""
+            command_read_files /etc/passwd
             if shell_inventory=$(command_exec awk -F: '
                 $7 ~ /\/bash$/ { bash_count++; next }
                 $7 ~ /\/t?csh$/ { csh_count++; next }

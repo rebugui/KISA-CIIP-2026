@@ -68,6 +68,37 @@ try {
     }
 } catch { $unknown += '로컬 계정 목록 조회 실패' }
 
+# 프로필 목록에 없는 폴더도 확인하도록 프로필 상위 폴더 바로 아래를 모두 읽는다.
+$sharedNames = 'Public','Default','Default User','All Users'
+$folders = @()
+$ciipUnreadRoots = @()
+$roots = @('C:\Users')
+$profileList = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList'
+try {
+    $root = (Invoke-CiipCommand { Get-ItemProperty -LiteralPath $profileList -ErrorAction Stop } `
+        -Display "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $profileList) -ErrorAction Stop").ProfilesDirectory
+    if (!$root) { throw '프로필 상위 폴더 미확인' }
+    $root = [Environment]::ExpandEnvironmentVariables($root).TrimEnd('\')
+    if ($root -notmatch '^[A-Za-z]:\\') { throw '프로필 상위 폴더 경로 미확인' }
+    if ($root -ne $roots[0]) { $roots = @($root) + $roots }
+} catch { $unknown += '프로필 상위 폴더 위치 조회 실패' }
+foreach ($root in $roots) {
+    try {
+        $found = @(Invoke-CiipCommand { Get-ChildItem -LiteralPath $root -Directory -Force -ErrorAction Stop } `
+            -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $root) -Directory -Force -ErrorAction Stop" -Fields FullName,Name)
+        $folders += $found
+        # 이전 기본 경로는 등록된 홈이 아닌 한 참고로만 표시한다.
+        if ($root -ne $roots[0]) { continue }
+        $paths += @($found | Where-Object { $_.Name -notin $sharedNames } | ForEach-Object { $_.FullName })
+    } catch [System.Management.Automation.ItemNotFoundException],[System.Management.Automation.DriveNotFoundException] {
+        $ciipUnreadRoots += $root
+        if ($root -eq $roots[0]) { $unknown += "$root 없음" }
+    } catch {
+        $ciipUnreadRoots += $root
+        if ($root -eq $roots[0]) { $unknown += "$root 하위 폴더 조회 실패" }
+    }
+}
+
 foreach ($path in @($paths | Sort-Object -Unique)) {
     if ($path -notmatch '^[A-Za-z]:\\') { $unknown += $path; continue }
     try {
@@ -134,19 +165,16 @@ $remediation = "Everyone 권한 제거"
 
 try {
     . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
-    $ciipFolders = @(Invoke-CiipCommand {
-        $baseFolder = Get-Item -LiteralPath 'C:\Users' -Force -ErrorAction Stop
-        if (!$baseFolder.PSIsContainer -or ($baseFolder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '기본 경로 미확인' }
-        Get-ChildItem -LiteralPath 'C:\Users' -Directory -Force -ErrorAction Stop |
-            Where-Object { $_.FullName -notin $paths -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
-    } -Fields FullName,Name)
-    if (!$ciipFolders.Count) { $commandOutput += "`n- 참고 목록 외 사용자 폴더: 없음" }
-    foreach ($ciipFolder in $ciipFolders) {
-        $ciipKind = if ($ciipFolder.Name -in 'Public','Default','Default User','All Users') { '공용·기본' } else { '수집한 홈 목록 외' }
-        $commandOutput += "`n- 참고 폴더 구분 [$($ciipFolder.FullName)]: $ciipKind"
+    foreach ($ciipUnreadRoot in $ciipUnreadRoots) {
+        $commandOutput += "`n- 참고 사용자 폴더: 확인 불가 ($ciipUnreadRoot)"
+    }
+    if (!$folders.Count -and !$ciipUnreadRoots.Count) { $commandOutput += "`n- 참고 사용자 폴더: 없음" }
+    if ($folders.Count -gt 20) { $commandOutput += "`n- 참고 사용자 폴더: $($folders.Count)개 (앞 20개만 표시, 전체는 원본 출력)" }
+    foreach ($ciipFolder in ($folders | Select-Object -First 20)) {
+        $commandOutput += "`n- 참고 폴더 구분 [$($ciipFolder.FullName)]: $(if ($ciipFolder.FullName -in $paths) { '판정 대상' } elseif ($ciipFolder.Name -in $sharedNames) { '공용·기본 (판정 제외)' } else { '이전 기본 경로 (판정 제외)' })"
         $commandOutput += Get-CiipFolderNote $ciipFolder.FullName -EveryoneOnly
     }
-} catch { $commandOutput += "`n- 참고 목록 외 사용자 폴더: 확인 불가" }
+} catch { $commandOutput += "`n- 참고 사용자 폴더 권한: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

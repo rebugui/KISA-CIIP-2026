@@ -249,6 +249,10 @@ $criteria_bad = '심볼릭 링크,aliases, 바로가기 등의 링크 사용을 
 $remediation = '웹 서비스 링크 사용 제한 설정'
 
 # 결과 저장
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $sites $paths
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId "${ITEM_ID}" `
     -ItemName $ITEM_NAME `
     -Status $status `

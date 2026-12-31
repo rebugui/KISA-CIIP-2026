@@ -72,6 +72,9 @@ if scan="$(web_evidence_details=1 inspect_tomcat_web_descriptors datasources "$s
     done
 fi
 if [[ -n "$tc_details" ]]; then evidence+=$'\n'"$tc_details"; fi
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_tomcat "$@"
+fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

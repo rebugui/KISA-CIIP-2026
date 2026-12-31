@@ -156,6 +156,7 @@ ORDER BY u.User, u.Host" </dev/null 2>/dev/null) || return 1
 
 approved_admin() {
     local policy="${CIIP_MYSQL_SYSTEM_TABLE_APPROVED_ADMINS:-}"
+    dbms_used_material SYSTEM_TABLE_APPROVED_ADMINS "$policy"
     [[ -f "$policy" && -r "$policy" ]] || return 1
     LC_ALL=C CIIP_ACCOUNT="$1" awk 'NR == 1 { sub(/^\357\273\277/, "") } { sub(/\r$/, "") }
         $0 == ENVIRON["CIIP_ACCOUNT"] { found=1 } END { exit !found }' "$policy" 2>/dev/null

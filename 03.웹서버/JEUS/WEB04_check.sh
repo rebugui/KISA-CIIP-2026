@@ -51,7 +51,7 @@ fi
 if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
     evidence+=$'\n- xsltproc: 명령 없음\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     command_none "xsltproc 명령 없음"
-    summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
+    summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 설정 근거를 대조하세요."
 fi
 if [[ -n "${checked:-}" && "${checked:-0}" != 0 ]]; then
     evidence+=$'\n- 확인 범위: 지정한 배포 서술자만 점검했습니다. 지정하지 않은 애플리케이션의 설정은 점검하지 않았습니다.'

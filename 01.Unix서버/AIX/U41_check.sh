@@ -79,6 +79,7 @@ audit_unix_automount() {
     esac
 
     if [[ -e "$mount_table" || -L "$mount_table" ]]; then
+        command_read_files "$mount_table"
         if [[ -f "$mount_table" ]] &&
            result=$(command_exec awk -v platform="$platform" '
                { sub(/#.*/, "") }
@@ -99,6 +100,7 @@ audit_unix_automount() {
 
     for map in "$@"; do
         [[ -e "$map" || -L "$map" ]] || continue
+        command_read_files "$map"
         if [[ -f "$map" ]] &&
            result=$(command_exec awk '
                !/^[[:space:]]*([#]|$)/ { lines=lines (n++ ? ", " : "") NR }

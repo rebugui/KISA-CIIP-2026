@@ -106,6 +106,11 @@ $criteria_good = "계정 비밀번호 관리 정책이 모두 적용된 경우"
 $criteria_bad = "계정 비밀번호 관리 정책이 모두 적용되어 있지 않은 경우"
 $remediation = "비밀번호 복잡성, 최소 비밀번호 길이, 최대/최소 사용 기간을 기준에 맞게 설정"
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

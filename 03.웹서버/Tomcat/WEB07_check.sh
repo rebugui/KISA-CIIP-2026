@@ -24,30 +24,79 @@ source "$SCRIPT_DIR/lib/tomcat.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_log_permissions.sh" || exit 1
 source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
 
-default_content_exists() (
-    local path="$1" relative="$2" component
-    local -a components entries
-    IFS=/ read -r -a components <<< "$relative"
-    for component in "${components[@]}"; do
-        [[ -x "$path" ]] || return 2
-        path="$path/$component"
-        [[ ! -L "$path" ]] || return 2
-        [[ -e "$path" ]] || return 1
-        if [[ "$relative" == *.war && "$path" == */"$relative" && -f "$path" ]]; then
-            [[ -r "$path" ]] && return 0
-            return 2
-        fi
-        [[ -d "$path" ]] || return 2
-    done
-    [[ -r "$path" && -x "$path" ]] || return 2
-    shopt -s dotglob nullglob
-    tomcat_record_entries "$path"
-    entries=("$path"/*)
-    if (( ${#entries[@]} )); then
-        return 0
+# 파일명은 인수로 전달하고, 한 파일에서 확인한 표식만 서로 조합한다.
+default_content_exists() {
+    local path="$1/$2" rows row custom=0 unknown=0 shipped=0 unread=0 marks=0
+    if [[ ! -e "$path" ]]; then
+        ciip_web_absent "$path" && return 1
+        return 2
     fi
+    [[ ! -L "$path" && -d "$path" && -r "$path" && -x "$path" ]] || return 2
+    tomcat_record_entries "$path" || unknown=1
+    # 링크·특수 파일은 열지 않는다. 읽기 실패가 있어도 다른 문서의 판독을 계속한다.
+    if ! rows="$(command_exec LC_ALL=C find "$path" ! -type d -exec "$BASH" -c '
+        parser=$1; shift
+        printf -v newline "\\n"
+        pages=()
+        for file do
+            if [[ -L "$file" || ! -f "$file" || ! -r "$file" ]]; then
+                printf "unknown %s\n" "${file//$newline/\\n}"
+            else
+                case "$file" in
+                    *.css|*.js|*.png|*.gif|*.jpg|*.svg|*.ico) continue ;;
+                    *) pages+=("$file") ;;
+                esac
+            fi
+        done
+        if (( ${#pages[@]} )); then exec awk "$parser" "${pages[@]}"; fi
+    ' inspect '
+        function identify(file,    rc,line,title,example,link,custom,product) {
+            if (tolower(file) !~ /[.](html?|jsp)$|\/web-inf\/web[.]xml$/) return "unknown"
+            while ((rc = (getline line < file)) > 0) {
+                line=tolower(line)
+                if (line ~ /<display-name>[[:space:]]*(servlet and jsp examples|tomcat documentation)[[:space:]]*<\/display-name>/ ||
+                    line ~ /<title[^>]*>[[:space:]]*apache tomcat( examples| documentation| [0-9][^<]* - documentation index)[[:space:]]*<\/title>/) {
+                    close(file)
+                    return "default"
+                }
+                if (line ~ /<title[^>]*>[[:space:]]*apache tomcat [0-9][^<]* - [^<]+<\/title>/) title=1
+                if (line ~ /<h[1-6][^>]*>[[:space:]]*apache tomcat [0-9]/) product=1
+                if (line ~ /<(title|h[1-6])[^>]*>[[:space:]]*(servlet|jsp|websocket) examples[[:space:]]*</) example=1
+                if (line ~ /href[[:space:]]*=[^>]*(servlet\/helloworldexample|jsp2\/|websocket\/echo)/) link=1
+                if (line ~ /<(title|display-name)[^>]*>[[:space:]]*[^<[:space:]][^<]*<\/(title|display-name)>/) custom=1
+            }
+            close(file)
+            if ((title && product) || (example && link)) return "default"
+            if (rc < 0 || product || title || example || link || !custom) return "unknown"
+            return "custom"
+        }
+        BEGIN {
+            for (i=1; i<ARGC; i++) {
+                state=identify(ARGV[i])
+                name=ARGV[i]; gsub(/\n/, "\\\\n", name)
+                print state, name
+            }
+            exit
+        }
+    ' '{}' + 2>/dev/null)"; then unknown=1; fi
+    while IFS= read -r row; do
+        case "$row" in
+            "default "*)
+                shipped=1 marks=$((marks+1))
+                (( marks > 20 )) || details+=$'\n'"- 배포본 표식: ${row#* }" ;;
+            "custom "*) custom=1 ;;
+            "unknown "*)
+                unknown=1 unread=$((unread+1))
+                (( unread > 20 )) || details+=$'\n'"- 콘텐츠 확인 불가: ${row#* }" ;;
+            *) unknown=1 ;;
+        esac
+    done <<< "$rows"
+    if (( marks > 20 )); then details+=$'\n'"- 배포본 표식이 있는 파일: ${marks}개 (앞 20개만 표시, 전체는 원본 출력)"; fi
+    if (( unread > 20 )); then details+=$'\n'"- 콘텐츠 확인 불가 파일: ${unread}개 (앞 20개만 표시, 전체는 원본 출력)"; fi
+    (( shipped )) && return 0
+    (( custom && ! unknown )) && return 3
     return 2
-)
+}
 
 ITEM_ID="WEB-07"
 ITEM_NAME="웹 서비스 경로 내 불필요한 파일 제거"
@@ -77,10 +126,24 @@ inspect_app_bases() {
     local install_apps="${home%/}/webapps" deployed_install=0
     local marker="$home/bin/catalina.sh"
     local shipped_root="$home/webapps.dist/ROOT/index.jsp"
-    app_bases="$(inspect_tomcat_app_bases "$catalina_base" "$home" 2>/dev/null)" ||
+    app_bases="$(inspect_tomcat_app_bases "$catalina_base" "$home" content 2>/dev/null)" ||
         app_bases=UNRESOLVED
     if (( known )) || [[ -n "$home" && -f "$marker" && -x "$marker" ]]; then
         while IFS= read -r app_base; do
+            if [[ "$app_base" == DEFAULT_CONTEXT/* ]]; then
+                path="${app_base#*/}"
+                ciip_display_name display "$home/webapps.dist/$path"
+                if default_content_exists "$home/webapps.dist" "$path"; then
+                    found=$((found + 1))
+                    details+=$'\n'"- Context 기본 콘텐츠: $display"
+                elif [[ $? == 3 ]]; then
+                    details+=$'\n'"- Context 별도 콘텐츠: $display"
+                else
+                    incomplete=$((incomplete + 1))
+                    details+=$'\n'"- Context 기본 콘텐츠 확인 불가: $display"
+                fi
+                continue
+            fi
             if [[ "$app_base" == DEFAULT_CONTEXT ]]; then
                 found=$((found + 1))
                 details+=$'\n- Context: webapps.dist 기본 콘텐츠와 일치'
@@ -102,7 +165,11 @@ inspect_app_bases() {
                 if default_content_exists "$app_base" "$path"; then
                     found=$((found + 1))
                     details+=$'\n'"- 기본 콘텐츠 (${path%.war}): $display/$path"
-                elif [[ $? == 2 ]]; then
+                elif [[ $? == 3 ]]; then
+                    details+=$'\n'"- 별도 콘텐츠: $display/$path"
+                elif ciip_web_absent "$app_base/$path"; then
+                    if [[ -L "$app_base/$path" ]]; then details+=$'\n'"- 대상 없는 링크: $display/$path"; fi
+                else
                     incomplete=$((incomplete + 1))
                     details+=$'\n'"- 기본 콘텐츠 확인 불가: $display/$path"
                 fi
@@ -123,26 +190,41 @@ inspect_app_bases() {
                 details+=$'\n'"- 시작 페이지 확인 불가: $display/ROOT"
             fi
         done <<< "$app_bases"
-        # Installation files outside every Host need review, not a deployment verdict.
+        # 설치할 때 생긴 샘플과 매뉴얼은 배포하지 않아도 기본 파일이다.
         if [[ -n "$home" && "$deployed_install" == 0 ]]; then
             ciip_display_name display "$install_apps"
-            if [[ ! -x "$home" || ( ( -e "$install_apps" || -L "$install_apps" ) &&
+            if [[ -L "$install_apps" ]] && ciip_web_absent "$install_apps"; then
+                details+=$'\n'"- 대상 없는 링크: $display"
+            elif [[ ! -x "$home" || ( ( -e "$install_apps" || -L "$install_apps" ) &&
                   ( ! -d "$install_apps" || ! -r "$install_apps" || ! -x "$install_apps" ) ) ]]; then
                 incomplete=$((incomplete + 1))
                 details+=$'\n'"- 설치 경로 확인 불가: $display"
             elif [[ -d "$install_apps" ]]; then
                 for path in docs examples docs.war examples.war; do
                     if default_content_exists "$install_apps" "$path"; then
-                        details+=$'\n'"- 설치 폴더 기본 콘텐츠 (사용 여부 확인): $display/$path"
-                    elif [[ $? == 2 ]]; then
-                        details+=$'\n'"- 설치 폴더 기본 콘텐츠 확인 불가: $display/$path"
+                        found=$((found + 1))
+                        details+=$'\n'"- 설치 폴더 기본 콘텐츠: $display/$path"
+                    elif [[ $? == 3 ]]; then
+                        details+=$'\n'"- 별도 콘텐츠: $display/$path"
+                    elif ciip_web_absent "$install_apps/$path"; then
+                        if [[ -L "$install_apps/$path" ]]; then details+=$'\n'"- 대상 없는 링크: $display/$path"; fi
                     else
-                        continue
+                        incomplete=$((incomplete + 1))
+                        details+=$'\n'"- 설치 폴더 기본 콘텐츠 확인 불가: $display/$path"
                     fi
-                    incomplete=$((incomplete + 1))
                 done
             fi
         fi
+        for path in docs examples; do
+            if [[ -d "$install_apps/$path" && -r "$install_apps/$path" && -x "$install_apps/$path" ]]; then
+                ciip_display_name display "$install_apps/$path"
+                details+=$'\n'"- 참고 $display 바로 아래: $(command_exec find -H "$install_apps/$path" -mindepth 1 -maxdepth 1 -print 2>/dev/null | sed 's#.*/##' | sort | awk 'NR<=20 {printf "%s ", $0} END {if (NR>20) printf "(총 %d개, 앞 20개만 표시, 나머지 생략)", NR}')"
+            fi
+            if [[ -d "$home/webapps.dist/$path" ]]; then
+                ciip_display_name display "$home/webapps.dist/$path"
+                details+=$'\n'"- 참고 배포하지 않은 원본 보관 폴더: $display"
+            fi
+        done
         evidence="- 기본 콘텐츠: ${found}건
 - 추가 확인: ${incomplete}건$details"
         if (( incomplete && ! found )); then
@@ -151,7 +233,7 @@ inspect_app_bases() {
         fi
         if (( found )); then
             result="VULNERABLE" status="취약"
-            summary="Tomcat 배포 경로에 기본 샘플 또는 매뉴얼이 남아 있습니다."
+            summary="Tomcat 배포 경로 또는 설치 폴더에 기본 샘플이나 매뉴얼이 남아 있습니다."
         elif (( ! incomplete )); then
             result="GOOD" status="양호"
             summary="점검한 Tomcat 배포 경로에서 기본 샘플 또는 매뉴얼을 찾지 못했습니다."

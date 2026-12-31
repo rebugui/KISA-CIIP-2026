@@ -468,7 +468,31 @@ cubrid_process_note() {
 cubrid_process_facts() {
     [[ -n "${CIIP_COMMAND_LOG:-}" && -s "$CIIP_COMMAND_LOG.process" ]] || return 0
     evidence+="${evidence:+$'\n'}$(awk '!seen[$0]++' "$CIIP_COMMAND_LOG.process")"
-    evidence+=$'\n- 표시 범위: 확인에 쓴 경로와 DB 이름, CUBRID 값만 표시. 나머지 실행 인자와 환경변수는 비밀번호가 있을 수 있어 표시하지 않음'
+    # D-07은 실행 경로와 DB 이름만 확인한다.
+    [[ "$ITEM_ID" != D-07 ]] || return 0
+    local pid
+    while IFS= read -r pid; do
+        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+        if [[ -f "$CIIP_COMMAND_LOG.ref.complete.$pid" && -f "$CIIP_COMMAND_LOG.ref.raw" ]]; then
+            evidence+=$'\n'"- PID $pid 실행 인자와 환경변수: 원본 출력에 전체 표시"
+        else
+            evidence+=$'\n'"- PID $pid 실행 인자와 환경변수: 전체 기록 확인 불가"
+        fi
+    done < <(awk '!seen[$4]++ {sub(/:$/, "", $4); print $4}' "$CIIP_COMMAND_LOG.process")
+}
+
+# 설치 확인은 명령 치환 안에서 실행된다. 기록의 성공 여부도 같은 참고 로그에 남긴다.
+cubrid_process_reference() {
+    local directory="$1" part complete=1
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] && ciip_reference_begin || return 0
+    for part in cmdline environ; do
+        if [[ ! -f "$directory/$part" || ! -r "$directory/$part" ]] ||
+           ! command_exec LC_ALL=C tr '\000' '\n' 2>/dev/null < "$directory/$part" >/dev/null; then
+            complete=0
+        fi
+    done
+    if (( complete )); then : > "$CIIP_COMMAND_LOG.complete.${directory##*/}" || :; fi
+    ciip_reference_end
 }
 
 # Under QEMU user emulation /proc/PID/exe identifies the interpreter. Match
@@ -515,6 +539,7 @@ cubrid_installation_pid() {
         [[ "$name" == cub_server ]] || continue
         before=$(command_value awk '$2 == "(cub_server)" && $3 !~ /^[ZX]$/ {print $22}' "$directory/stat" 2>/dev/null)
         [[ "$before" =~ ^[0-9]+$ ]] || continue
+        cubrid_process_reference "$directory"
         previous='' last='' image='' index=0
         while IFS= read -r -d '' argument; do
             if (( index == 1 )); then image=$argument; fi

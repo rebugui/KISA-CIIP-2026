@@ -35,6 +35,7 @@ if (-not (Test-RunallMode)) {
 }
 
 # 1. Run diagnostic
+$ciipAllHotfixes = $null
 try {
     $regPath = "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update"
     $command = '실행 없음: Windows 업데이트 조회 전 중단'
@@ -43,7 +44,7 @@ try {
 
     $auErrors = @()
     $auOptions = Get-ItemProperty -Path $regPath -ErrorAction SilentlyContinue -ErrorVariable auErrors
-    Add-CiipCommandResult -Display $pendingQuery -Value $auOptions -Errors $auErrors -Fields AUOptions
+    Add-CiipCommandResult -Display $pendingQuery -Value $auOptions -Errors $auErrors
     $pendingQuery = $null
     $auFailures = @($auErrors | Where-Object {
         $_.FullyQualifiedErrorId -notmatch '^(PathNotFound|PropertyNotFound)(,|$)'
@@ -72,7 +73,8 @@ try {
 
     $hotfixErrors = @()
     $pendingQuery = 'Get-HotFix -ErrorAction SilentlyContinue -ErrorVariable hotfixErrors | Sort-Object InstalledOn -Descending | Select-Object -First 10'
-    $hotfixes = @(Get-HotFix -ErrorAction SilentlyContinue -ErrorVariable hotfixErrors | Sort-Object InstalledOn -Descending | Select-Object -First 10)
+    $ciipAllHotfixes = @(Get-HotFix -ErrorAction SilentlyContinue -ErrorVariable hotfixErrors | Sort-Object InstalledOn -Descending)
+    $hotfixes = @($ciipAllHotfixes | Select-Object -First 10)
     Add-CiipCommandResult -Display $pendingQuery -Value $hotfixes -Errors $hotfixErrors -Fields HotFixID,InstalledOn,Description
     $pendingQuery = $null
     if ($hotfixErrors.Count -gt 0) {
@@ -111,6 +113,11 @@ try {
     . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
     $commandResult += Get-CiipRegistryNote 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' @('AUOptions','NoAutoUpdate') 'WindowsUpdate AU 그룹 정책'
 } catch { $commandResult += "`n- 참고 WindowsUpdate AU 그룹 정책: 확인 불가" }
+
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandResult += "`n" + (@(Get-CiipPcSupplement $ITEM_ID) -join "`n")
+} catch { $commandResult += "`n- 참고 추가 조회: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

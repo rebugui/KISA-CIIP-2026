@@ -116,6 +116,11 @@ $criteria_good = '모든 디스크 볼륨의 파일 시스템이 NTFS인 경우'
 $criteria_bad = '모든 디스크 볼륨의 파일 시스템이 FAT32인 경우'
 $remediation = '모든 디스크 볼륨에 대해 파일 시스템 NTFS로 변경'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipPcSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

@@ -41,9 +41,12 @@ fi
 if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
     evidence+=$'\n- xsltproc: 명령 없음\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$@")개"
     command_none "xsltproc 명령 없음"
-    summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
+    summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 설정 근거를 대조하세요."
 fi
 jeus_append_details "$scan"
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_proxy
+fi
 if ciip_reference_begin; then
     evidence+="$(jeus_domain_notes proxy '프록시 후보' "$@" 2>/dev/null || printf '\n- 참고 프록시 후보: 확인 불가')"
     ciip_reference_end

@@ -35,7 +35,7 @@ GUIDELINE_REMEDIATION="DB 연결 파일에 대한 접근 권한 제한 또는 �
 show_diagnosis_start "$ITEM_ID" "$ITEM_NAME"
 check_disk_space
 
-summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 웹 루트·별칭·프록시 경로별 DB 연결 설정 파일과 접근 제한·스크립트 처리 설정을 확인하세요. 파일 내용의 비밀번호를 보고서에 기록하지 마세요. 자동 수집 증적이 없어 수동 확인이 필요합니다."
+summary="가이드의 제품 예시만으로 적용 제외를 확정할 수 없습니다. 웹 루트·별칭·프록시 경로별 DB 연결 설정 파일과 접근 제한·스크립트 처리 설정을 확인하세요. 자동 수집 증적이 없어 수동 확인이 필요합니다."
 evidence="- DB 연결 파일 접근 제한: 확인 불가 (서비스 경로별 확인 필요)
 - 스크립트 매핑: 확인 불가 (담당자 확인 필요)"
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" "" \

@@ -235,6 +235,10 @@ $criteria_good = '상위 디렉터리 접근 기능을 제거한 경우'
 $criteria_bad = '상위 디렉터리 접근 기능을 제거하지 않은 경우'
 $remediation = '상위 디렉터리 접근 기능 제거 설정'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $sites $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

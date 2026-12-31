@@ -239,6 +239,10 @@ $criteria_bad = '주요 설정 파일 및 디렉터리에 불필요한 접근 �
 $remediation = '주요 설정 파일 및 디렉터리에 불필요한 접근 권한 제거 설정'
 
 # 결과 저장
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $sites $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId "${ITEM_ID}" `
     -ItemName $ITEM_NAME `
     -Status $status `

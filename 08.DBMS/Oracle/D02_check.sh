@@ -24,7 +24,8 @@ query_approved_account_inventory() {
 SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH login_accounts AS (
     -- 11g에는 ORACLE_MAINTAINED가 없어 하위 조회의 이름이 compat 열로 해석된다.
-    SELECT a.username
+    SELECT a.username,
+           CASE WHEN a.account_status LIKE '%LOCKED%' AND a.account_status NOT LIKE '%LOCKED(TIMED)%' THEN 1 END AS locked
     FROM sys.dba_users a
     CROSS JOIN (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
     WHERE (a.account_status NOT LIKE '%LOCKED%' OR a.account_status LIKE '%LOCKED(TIMED)%'
@@ -35,6 +36,8 @@ WITH login_accounts AS (
 SELECT 'CIIP:D02:COUNT:' || COUNT(*) || ':END' FROM login_accounts
 UNION ALL
 SELECT 'CIIP:D02:ACCOUNT:' || username || ':END' FROM login_accounts
+UNION ALL
+SELECT 'CIIP:D02:LOCKED:' || username || ':END' FROM login_accounts WHERE locked = 1
 UNION ALL
 SELECT 'CIIP:D02:LEGACY:END' FROM (SELECT 'N' AS ORACLE_MAINTAINED FROM SYS.DUAL) compat
 WHERE EXISTS (SELECT 1 FROM SYS.dba_users WHERE username = 'SYS' AND ORACLE_MAINTAINED = 'N');

@@ -89,6 +89,7 @@ diagnose() {
         dot_path+="|set[ \t]+path[ \t]*=[ \t]*[(][ \t]*([^)]*[ \t])?[.]/?[ \t]+[^ \t)]"
         for startup_file in "${startup_files[@]}"; do
             [[ -e "$startup_file" ]] || continue
+            command_read_files "$startup_file"
             if [[ ! -r "$startup_file" ]] || ! found=$(command_exec awk '
                 {
                     # \로 이어진 줄은 한 줄로 합친다. csh에서는 그 자리가 빈칸이다.

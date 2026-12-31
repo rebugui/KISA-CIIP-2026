@@ -26,16 +26,20 @@ SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767
 WITH profile_settings AS (
     SELECT PROFILE,
            MAX(CASE WHEN RESOURCE_NAME = 'PASSWORD_LIFE_TIME' THEN LIMIT END) AS lifetime,
+           MAX(CASE WHEN RESOURCE_NAME = 'PASSWORD_GRACE_TIME' THEN LIMIT END) AS grace,
            MAX(CASE WHEN RESOURCE_NAME = 'PASSWORD_VERIFY_FUNCTION' THEN LIMIT END) AS verify_function
     FROM SYS.DBA_PROFILES
     WHERE RESOURCE_TYPE = 'PASSWORD'
-      AND RESOURCE_NAME IN ('PASSWORD_LIFE_TIME', 'PASSWORD_VERIFY_FUNCTION')
+      AND RESOURCE_NAME IN ('PASSWORD_LIFE_TIME', 'PASSWORD_GRACE_TIME', 'PASSWORD_VERIFY_FUNCTION')
     GROUP BY PROFILE
 ), settings AS (
     SELECT u.USERNAME,
            CASE WHEN u.AUTHENTICATION_TYPE <> 'PASSWORD' THEN 'UNKNOWN' ELSE
            COALESCE(CASE WHEN p.lifetime = 'DEFAULT' THEN d.lifetime ELSE p.lifetime END,
                     'UNKNOWN') END AS lifetime,
+           CASE WHEN u.AUTHENTICATION_TYPE <> 'PASSWORD' THEN 'UNKNOWN' ELSE
+           COALESCE(CASE WHEN p.grace = 'DEFAULT' THEN d.grace ELSE p.grace END,
+                    'UNKNOWN') END AS grace,
            CASE WHEN u.AUTHENTICATION_TYPE <> 'PASSWORD' THEN 'UNKNOWN' ELSE
            COALESCE(CASE WHEN p.verify_function = 'DEFAULT' THEN d.verify_function ELSE p.verify_function END,
                     'UNKNOWN') END AS verify_function
@@ -48,6 +52,9 @@ WITH profile_settings AS (
 SELECT 'CIIP:D03:COUNT:' || TRIM(TO_CHAR(COUNT(*))) || ':END' AS CIIP_EVIDENCE FROM settings
 UNION ALL
 SELECT 'CIIP:D03:ACCOUNT:' || USERNAME || ':' || REPLACE(lifetime, ',', '.') || ':' || verify_function || ':END'
+FROM settings
+UNION ALL
+SELECT 'CIIP:D03:GRACE:' || USERNAME || ':' || REPLACE(grace, ',', '.') || ':END'
 FROM settings;
 ORACLE_SQL
 }
@@ -68,7 +75,8 @@ diagnose_dbms_password_baseline() {
 
     local policy_ready=0
     if [[ -f "$snapshot" && -r "$snapshot" ]]; then
-        if [[ "$max_days" =~ ^[1-9][0-9]{0,5}$ && -f "$functions" && -r "$functions" ]]; then
+        if [[ ! "$max_days" =~ ^[1-9][0-9]{0,5}$ ]]; then max_days=""; fi
+        if [[ -n "$max_days" && -f "$functions" && -r "$functions" ]]; then
             policy_ready=1
             dbms_submission "$functions"
         else
@@ -77,11 +85,11 @@ diagnose_dbms_password_baseline() {
         if counts="$(CIIP_MAX_DAYS="$max_days" CIIP_BOM=$'\xef\xbb\xbf' awk -F ':' '
             BEGIN { max_days=ENVIRON["CIIP_MAX_DAYS"]; bom=ENVIRON["CIIP_BOM"] }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
-            index($0, bom) { invalid=1; next }
+            index($0, bom) { if (FILENAME == ARGV[1]) policy_invalid=1; else invalid=1; next }
             { sub(/\r$/, "") }
             FILENAME == ARGV[1] {
                 if ($0 !~ /^[[:alnum:]_$#.]+$/ ||
-                    $0 ~ /^(NONE|UNKNOWN|NULL|NULL_VERIFY_FUNCTION)$/) invalid=1
+                    $0 ~ /^(NONE|UNKNOWN|NULL|NULL_VERIFY_FUNCTION)$/) policy_invalid=1
                 allowed["function:" $0]=1
                 next
             }
@@ -95,6 +103,10 @@ diagnose_dbms_password_baseline() {
                     expected=$4+0
                     next
                 }
+                if ($3 == "GRACE" && NF == 6 && $6 == "END" && !($4 in grace) && $5 ~ /^([0-9]*[.]?[0-9]+|UNLIMITED|UNKNOWN)$/) {
+                    grace[$4]=$5
+                    next
+                }
                 if ($3 != "ACCOUNT" || NF != 7 || $7 != "END" || $4 == "" ||
                     $4 ~ /[[:cntrl:]]/ || $4 in seen ||
                     $6 !~ /^[[:alnum:]_$#.]+$/) {
@@ -103,14 +115,27 @@ diagnose_dbms_password_baseline() {
                 }
                 seen[$4]=1
                 total++
+                names[total]=$4
                 numeric = ($5 ~ /^[0-9]+([.][0-9]+)?$/ && $5+0 > 0)
                 days=(numeric ? $5 "일" : ($5=="UNLIMITED" ? "무제한" : "확인 불가"))
                 details[total]=$4 ", 사용 기간 " days ", 검증 함수 " $6
-                if ($5 == "UNLIMITED" || (numeric && $5+0 > max_days) ||
-                    $6 ~ /^(NONE|NULL|NULL_VERIFY_FUNCTION)$/) failed++
-                else if (!numeric || !(("function:" $6) in allowed)) unknown++
+                if ($5 == "UNLIMITED" || (numeric && max_days != "" && $5+0 > max_days+0) ||
+                    $6 ~ /^(NONE|NULL|NULL_VERIFY_FUNCTION)$/) bad[total]=1
+                else if (max_days == "" || !numeric || !(("function:" $6) in allowed)) unsure[total]=1
             }
             END {
+                for (name in grace) if (!(name in seen)) invalid=1
+                # 유예 기간이 무제한이면 사용 기간이 지나도 같은 비밀번호로 계속 로그인할 수 있다.
+                # 유예 기간 행이 없는 이전 제출 자료는 양호로 판정하지 않는다.
+                for (i=1; i<=total; i++) {
+                    value=((names[i] in grace) ? grace[names[i]] : "")
+                    if (value == "UNLIMITED") bad[i]=1
+                    else if (value !~ /^[0-9]*[.]?[0-9]+$/) unsure[i]=1
+                    if (bad[i]) failed++
+                    else if (policy_invalid || unsure[i]) unknown++
+                    shown=(value == "UNLIMITED" ? "무제한" : (value ~ /[0-9]/ ? value "일" : "확인 불가"))
+                    details[i]=details[i] ", 만료 유예 " shown
+                }
                 if (invalid || count_rows != 1 || expected != total) exit 1
                 print total, failed+0, unknown+0
                 for (i=1; i<=total; i++) print details[i]
@@ -120,16 +145,17 @@ diagnose_dbms_password_baseline() {
             evidence="- 비밀번호 최대 사용 기간: ${max_days}일"$'\n'"- 대상 계정: ${total}개"$'\n'"- 정책 미충족 계정: ${failed}개"$'\n'"- 확인 필요 계정: ${unknown}개"
             if (( ! policy_ready )); then
                 evidence="- 대상 계정: ${total}개"$'\n- 기관 기준: 승인 미확인'
-            elif (( failed )); then
+            fi
+            if (( failed )); then
                 result="VULNERABLE"
                 status="취약"
-                summary="사용 기간이 기준을 넘거나 복잡도 확인 함수가 설정되지 않은 계정이 있습니다."
-            elif (( ! unknown )); then
+                summary="사용 기간이 기준을 넘거나, 만료 유예 기간이 무제한이거나, 복잡도 확인 함수가 설정되지 않은 계정이 있습니다."
+            elif (( policy_ready && ! unknown )); then
                 result="GOOD"
                 status="양호"
-                summary="대상 계정의 사용 기간과 검증 함수가 기관 정책과 일치합니다."
+                summary="대상 계정의 사용 기간과 검증 함수가 기관 정책과 일치하고, 만료 유예 기간에 제한이 있습니다."
             else
-                summary="유효 사용 기간 또는 복잡도 검증 함수의 실제 동작을 확인하세요."
+                summary="유효 사용 기간, 만료 유예 기간 또는 복잡도 검증 함수의 실제 동작을 확인하세요."
             fi
             local line display
             while IFS= read -r line; do

@@ -36,17 +36,18 @@ if (-not (Test-RunallMode)) {
 
 # 1. Check Internet Explorer temporary file deletion setting
 # GP: 컴퓨터 구성 > 관리 템플릿 > Windows 구성 요소 > Internet Explorer > 인터넷 제어판 > 고급 페이지
-# Reg: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache
+# Reg: HKCU\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Cache, 5.0\Cache
 # Policy: HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache
 
 $commandExecuted = '실행 없음: 레지스트리 조회 전 중단'
 $gpPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings\Cache'
-$iePath = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache'
+$iePaths = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\Cache',
+    'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache'
 $edgePath = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge'
 
 function Get-BrowserFlag([string]$Path, [string]$Name) {
     $query = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $Path) -ErrorAction Stop"
-    try { $key = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $Path -ErrorAction Stop } -Display $query -Fields $Name }
+    try { $key = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $Path -ErrorAction Stop } -Display $query }
     catch [System.Management.Automation.ItemNotFoundException] { return }
     if ($null -eq $key) { return }
     $property = $key.PSObject.Properties[$Name]
@@ -67,11 +68,19 @@ try {
         if ($drive.Provider.Name -ne 'Registry') { throw "$name 레지스트리를 확인할 수 없습니다." }
     }
     $regOutput += "- IE 컴퓨터 정책 경로: $gpPath`n"
+    $ieConflict = $false
     $ie = Get-BrowserFlag $gpPath 'Persistent'
     $ieSource = 'IE 컴퓨터 정책'
     if ($null -eq $ie) {
-        $regOutput += "- IE 현재 사용자 경로: $iePath`n"
-        $ie = Get-BrowserFlag $iePath 'Persistent'
+        $ieValues = @()
+        foreach ($iePath in $iePaths) {
+            $value = Get-BrowserFlag $iePath 'Persistent'
+            $regOutput += "- IE 현재 사용자 경로: $iePath, Persistent: $(if ($null -eq $value) { '없음' } else { $value })`n"
+            if ($null -ne $value) { $ieValues += $value }
+        }
+        # 두 위치의 값이 다르면 어느 값이 적용되는지 정할 수 없다.
+        $ieConflict = @($ieValues | Select-Object -Unique).Count -gt 1
+        if ($ieValues.Count) { $ie = $ieValues[0] }
         $ieSource = 'IE 현재 사용자'
     }
     if ($null -eq $ie) {
@@ -85,7 +94,7 @@ try {
     $settings = @()
     if ($null -ne $ie) {
         $settings += ($ie -eq 0)
-        $regOutput += "- $ieSource Persistent: $ie`n"
+        if (!$ieConflict) { $regOutput += "- $ieSource Persistent: $ie`n" }
     }
     if ($null -ne $edge) {
         $regOutput += "- Edge 정책 ClearBrowsingDataOnExit: $edge`n"
@@ -100,7 +109,9 @@ try {
     }
     if ($null -eq $edgeEffective) { $regOutput += "- Edge 종료 시 삭제 정책: 설정 없음`n" }
     if ($null -ne $edgeEffective) { $settings += ($edgeEffective -eq 1) }
-    if ($null -ne $ie -and $settings.Count -gt 0 -and $settings -notcontains $false) {
+    if ($ieConflict) {
+        $summary = 'IE 현재 사용자의 두 설정 위치에 서로 다른 값이 있습니다. 인터넷 옵션에서 브라우저를 닫을 때 임시 인터넷 파일 폴더 비우기 설정을 확인하세요.'
+    } elseif ($null -ne $ie -and $settings.Count -gt 0 -and $settings -notcontains $false) {
         $finalResult = 'GOOD'
         $status = '양호'
         $summary = '조회된 브라우저 종료 시 삭제 설정이 활성화됐습니다.'
@@ -126,6 +137,13 @@ $summary += ' 운영 안내(PC-09 판단기준·조치 사례): 사용 중인 �
 try {
     . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
     $regOutput += Get-CiipRegistryNote 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\CACHE' Persistent 'HKCU Internet Settings\CACHE'
+    $regOutput += Get-CiipRegistryNote 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\5.0\Cache' Persistent 'HKCU Internet Settings\5.0\Cache'
+    try {
+        $ciipPolicy = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $gpPath -ErrorAction Stop } -Display "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $gpPath) -ErrorAction Stop"
+        $ciipValues = @($ciipPolicy.PSObject.Properties | Where-Object { $_.Name -notlike 'PS*' } | ForEach-Object { "$($_.Name)=$($_.Value -join ' ')" })
+        $regOutput += "`n- 참고 IE 컴퓨터 정책 값: $(if ($ciipValues.Count) { $ciipValues -join ', ' } else { '없음' })"
+    } catch [System.Management.Automation.ItemNotFoundException] { $regOutput += "`n- 참고 IE 컴퓨터 정책 값: 키 없음" }
+    catch { $regOutput += "`n- 참고 IE 컴퓨터 정책 값: 확인 불가" }
 } catch { $regOutput += "`n- 참고 HKCU CACHE Persistent: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `

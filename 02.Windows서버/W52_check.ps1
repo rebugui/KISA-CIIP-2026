@@ -74,9 +74,14 @@ $criteria_bad = "AutoAdminLogon 값이 1로 설정된 경우"
 $remediation = "해당 레지스트리 값이 존재하는 경우 0으로 설정"
 
 try {
-    $ciipStored = Invoke-CiipCommand { $key.GetValueNames() -contains 'DefaultPassword' }
-    $commandOutput += "`n- 참고 DefaultPassword 값 이름: $(if ($ciipStored) { '있음' } else { '없음' })"
-} catch { $commandOutput += "`n- 참고 DefaultPassword 값 이름: 확인 불가" }
+    $ciipStored = Invoke-CiipCommand { $key.GetValue('DefaultPassword', $null) }
+    $commandOutput += "`n- 참고 DefaultPassword: $(if ($null -eq $ciipStored) { '없음' } else { Format-CiipValue $ciipStored })"
+} catch { $commandOutput += "`n- 참고 DefaultPassword: 확인 불가" }
+
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

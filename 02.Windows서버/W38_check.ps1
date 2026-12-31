@@ -39,7 +39,7 @@ $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "패치 절차 문서와 주기별 벤더 권고 검토·설치 기록을 대조하세요."
 try {
-    $hotFixes = @(Invoke-CiipCommand { Get-HotFix -ErrorAction Stop } -Fields HotFixID,InstalledOn | Sort-Object InstalledOn -Descending)
+    $hotFixes = @(Invoke-CiipCommand { Get-HotFix -ErrorAction Stop } -Fields HotFixID,Description,InstalledOn | Sort-Object InstalledOn -Descending)
     $out = "- 조회한 핫픽스: $($hotFixes.Count)건"
     foreach ($hotfix in ($hotFixes | Select-Object -First 5)) {
         $installedOn = if ($hotfix.InstalledOn) { Format-CiipValue $hotfix.InstalledOn } else { '확인 불가' }

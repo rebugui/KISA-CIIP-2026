@@ -93,6 +93,7 @@ audit_unix_ftp_transport() {
     if [[ "$platform" == AIX && ( -e "$etc/ftpd.cnf" || -L "$etc/ftpd.cnf" ) ]]; then
         command_result+=$'\n'"- TLS 설정 파일: $etc/ftpd.cnf"
         configs=$((configs + 1))
+        command_read_files "$etc/ftpd.cnf"
         if [[ -f "$etc/ftpd.cnf" ]] && result=$(command_exec LC_ALL=C awk '
             $1 ~ /^(SSLv3|TLSv1([.][123])?|CIPHER_LIST)$/ {
                 count++

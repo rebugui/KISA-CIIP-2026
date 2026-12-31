@@ -35,13 +35,6 @@ if (-not (Test-RunallMode)) {
     Write-Host ""
 }
 
-function Get-W33HeaderLines($HeaderLines, [switch]$NoHeading) {
-    if (!$NoHeading) { '(표시 속성: Server, X-Powered-By)' }
-    foreach ($header in 'Server','X-Powered-By') {
-        $values = @($HeaderLines | Where-Object { $_ -match "^$header`:" })
-        if ($values.Count) { $values } else { "$($header): 없음" }
-    }
-}
 # One local response can establish exposure. It cannot establish coverage of other bindings.
 function Get-W33BannerObservation([string]$Protocol, [string]$Path, $ListenerPorts) {
     $script:bannerStop = '로컬 증적 파일 확인 실패'
@@ -51,7 +44,7 @@ function Get-W33BannerObservation([string]$Protocol, [string]$Path, $ListenerPor
     if ($file -isnot [IO.FileInfo] -or ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
         $file.Length -gt 128KB) { throw '증적 파일 형식 확인 필요' }
     $readCommand = "[IO.File]::ReadAllText($(ConvertTo-CiipArgument $file.FullName), [Text.UTF8Encoding]::new(`$false,`$true))"
-    $visible = $null
+    $text = $null
     try {
         $script:bannerStop = '파일 읽기 실패'
         $text = [IO.File]::ReadAllText($file.FullName, [Text.UTF8Encoding]::new($false,$true))
@@ -89,21 +82,14 @@ function Get-W33BannerObservation([string]$Protocol, [string]$Path, $ListenerPor
                        else { '\b(Microsoft (?:ESMTP|SMTP)|OpenSMTPD|Postfix|Exim|Sendmail)\b' }
             if ($greeting -match $product) { $exposed += '220' }
         }
-        if ($Protocol -eq 'HTTP') {
-            $visible = @('(표시 속성: computer_name, protocol, port, 응답 첫 줄, Server, X-Powered-By)') + $metadata + $lines[0]
-            $visible += @(Get-W33HeaderLines $lines -NoHeading)
-        } else {
-            $visible = @('(표시 속성: computer_name, protocol, port, 220 인사)') + $metadata + $lines[0]
-        }
     } finally {
-        if (!$visible) { $visible = "(원문 생략: $script:bannerStop)" }
-        Add-CiipCommandResult -Display $readCommand -Value $visible
+        Add-CiipCommandResult -Display $readCommand -Value $(if ($text) { $text } else { "(출력 없음: $script:bannerStop)" })
     }
     if ($exposed.Count) { return "포트 $($capture.port) 응답에서 제품 배너 확인 ($($exposed -join ', '))" }
 }
 
 $roles = [ordered]@{HTTP='Web-Server'; FTP='Web-Ftp-Server'; SMTP='SMTP-Server'}
-$details = @('- 표시 범위: 쿠키, 본문, 다른 헤더는 표시하지 않음')
+$details = @()
 $absent = 0
 $exposed = $false
 $submitted = $false
@@ -135,8 +121,8 @@ foreach ($protocol in $roles.Keys) {
                     try {
                         $headers = Get-WebConfigurationProperty -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/httpProtocol' -Name 'customHeaders' -ErrorAction Stop
                         if ($null -eq $headers.Collection) { throw '헤더 조회 불완전' }
-                        $selected = @($headers.Collection | Where-Object { $_.Name -in 'Server','X-Powered-By' } | ForEach-Object { "$($_.Name): $($_.Value)" })
-                        Add-CiipCommandResult -Display $queryText -Value (Get-W33HeaderLines $selected)
+                        $selected = @($headers.Collection | ForEach-Object { "$($_.Name): $($_.Value)" })
+                        Add-CiipCommandResult -Display $queryText -Value $selected
                     } catch {
                         Add-CiipCommandResult -Display $queryText -Errors $_
                         throw

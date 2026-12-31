@@ -201,7 +201,8 @@ nginx_select() {
         done <<< "$masters"
         if (( multiple )); then nginx_note "- 인스턴스 범위: 단일 대상 확인 불가"; return 1; fi
     fi
-    options="$(nginx_paths 2>/dev/null)" || options=""
+    ng_build_ok=0
+    if options="$(nginx_paths 2>/dev/null)"; then ng_build_ok=1; else options=""; fi
     while IFS= read -r line; do
         case "$line" in
             --prefix=*) ng_prefix=${line#*=} ;;
@@ -236,6 +237,7 @@ nginx_select() {
 nginx_collect() {
     local scope="$1" dump kind value rest
     local -a web_source=(nginx -T) ng_options=()
+    ng_build_ok=0
     ng_details="" ng_sep="" ng_records="" ng_result=MANUAL ng_complete=0 ng_bad="" ng_count=""
     ng_workers=pending
     ng_main="" ng_access="" ng_error="" ng_prefix=""
@@ -337,7 +339,15 @@ diagnose_nginx_feature() {
     if [[ "$directive" == http_tls ]]; then
         local ref_tls
         if ciip_reference_begin; then
-            if ref_tls=$(nginx_collect tls_notes && awk '/^- 참고 /' <<< "$ng_details"); then
+            if ref_tls=$(nginx_collect tls_notes && awk '
+                /^- 참고 .* 참조: / {
+                    label=$0; sub(/ 참조: .*/, "", label)
+                    if (++count[label] == 21) order[++labels]=label
+                    if (count[label] > 20) next
+                }
+                /^- 참고 /
+                END { for (i=1; i<=labels; i++) print order[i] " 참조: 총 " count[order[i]] "건 (앞 20건만 표시, 나머지 생략)" }
+            ' <<< "$ng_details"); then
                 if [[ -n "$ref_tls" ]]; then evidence+=$'\n'"$ref_tls"; fi
             else
                 evidence+=$'\n- 참고 TLS 설정: 확인 불가'
@@ -347,6 +357,10 @@ diagnose_nginx_feature() {
             evidence+=$'\n- 참고 TLS 설정: 확인 불가 (임시 저장 실패)'
         fi
     fi
+    case "$ITEM_ID" in
+        WEB-04|WEB-05|WEB-06|WEB-10|WEB-12|WEB-17|WEB-18)
+            if source "$SCRIPT_DIR/lib/web_notes.sh"; then web_notes wn_config Nginx; fi ;;
+    esac
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

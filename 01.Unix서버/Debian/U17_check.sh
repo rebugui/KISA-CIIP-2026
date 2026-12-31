@@ -68,6 +68,7 @@ audit_linux_startup_permissions() {
     fi
 
     if (( ${#paths[@]} )); then
+        reference_startup_paths=("${paths[@]}")
         local row display owner mode bad_files="" review_files="" invalid_files="" parent_files="" broken_files=""
         # NUL로 경로 경계를 보존한다. 집계에 사용한 동일 레코드에서 표시할 파일만 내보낸다.
         while IFS= read -r -d '' row; do
@@ -181,6 +182,7 @@ GUIDELINE_REMEDIATION="시스템 시작 스크립트 파일 소유자 및 권한
 
 diagnose() {
     local status inspection_summary command_result
+    local -a reference_startup_paths=()
     audit_linux_startup_permissions
 
     save_dual_result \

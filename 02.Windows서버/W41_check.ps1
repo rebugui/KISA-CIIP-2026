@@ -82,7 +82,7 @@ try {
     $ciipClock = @(Invoke-CiipCommand {
         $sourceLines = @(w32tm /query /source 2>&1)
         if ($sourceLines.Count) { Format-CiipNoteText ($sourceLines -join ' ') }
-    } -Native -Display 'w32tm /query /source 2>&1 (민감 정보 생략)')
+    } -Native -Display 'w32tm /query /source 2>&1')
     if ($LASTEXITCODE -ne 0 -or !$ciipClock.Count) { throw '원본 확인 불가' }
     $commandOutput += "`n- 참고 현재 시간 원본: $($ciipClock -join ' ')"
 } catch { $commandOutput += "`n- 참고 현재 시간 원본: 확인 불가" }

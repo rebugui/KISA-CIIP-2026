@@ -27,6 +27,7 @@ audit_duplicate_local_uids() {
     local counts
     command_result="- 로컬 UID 집계: 확인 불가 (/etc/passwd 조회 실패 또는 형식 오류)"
 
+    command_read_files /etc/passwd
     if counts="$(command_exec awk -F: '
         # NIS 계정을 끌어오는 + - 행은 로컬 계정이 아니다.
         $1 ~ /^[+-]/ { external++; next }

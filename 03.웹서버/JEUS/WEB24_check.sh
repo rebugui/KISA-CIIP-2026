@@ -64,6 +64,9 @@ diagnose_web_upload_directory() {
         if [[ -n "$2" ]]; then evidence+=$'\n'"- 지정한 문서 루트: $shown_root"; fi
     fi
 
+    if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+        web_notes wn_upload JEUS "$upload"
+    fi
     if ciip_reference_begin; then
         evidence+="$( (source "$SCRIPT_DIR/lib/jeus.sh" && jeus_domain_notes upload '업로드 매개변수') 2>/dev/null || printf '\n- 참고 업로드 매개변수: 확인 불가')"
         ciip_reference_end

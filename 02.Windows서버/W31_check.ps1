@@ -121,6 +121,11 @@ $criteria_bad = "모든 호스트로부터 SNMP 패킷 받아들이기가 설정
 $remediation = "불필요시 서비스 중지/사용 안 함, 사용 시 SNMP 패킷 수령 호스트 지정"
 
 # Save results using lib
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput = (@(Get-CiipServerSupplement $ITEM_ID) -join "`n") + "`n" + $commandOutput
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

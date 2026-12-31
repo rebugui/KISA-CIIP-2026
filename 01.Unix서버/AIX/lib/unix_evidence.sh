@@ -228,6 +228,7 @@ audit_unix_inet_services() {
     local metadata_pattern='^([0-9]+):([0-9]+)$'
     command_executed=""
 
+    [[ "$platform" == Solaris ]] && command -v inetadm >/dev/null 2>&1 || command_read_files "$config"
     if [[ "$platform" == Solaris ]] && command -v inetadm >/dev/null 2>&1; then
         if result=$(command_exec LC_ALL=C inetadm 2>/dev/null | awk -v names="$smf_names" -v profile="$profile" '
             $1 == "ENABLED" && $2 == "STATE" && $3 == "FMRI" { header=1; next }
@@ -367,6 +368,7 @@ audit_unix_inet_services() {
             done
             for file in ${xinetd_files[@]+"${xinetd_files[@]}"}; do
                 [[ -e "$file" || -L "$file" ]] || continue
+                command_read_files "$file"
                 if [[ -f "$file" ]] && result=$(command_exec awk -v names="$names_list" -v base="${file##*/}" '
                     BEGIN { n=split(names, list, " "); for (i=1; i<=n; i++) wanted[list[i]]=1 }
                     function close_block() {

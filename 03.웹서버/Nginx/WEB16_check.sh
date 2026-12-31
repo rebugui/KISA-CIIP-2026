@@ -54,6 +54,9 @@ case "$result" in
     VULNERABLE) summary="적용 설정 또는 제출 응답에서 버전 정보 노출을 확인했습니다." ;;
     *) summary="서버별 설정과 정상·오류 응답의 버전 노출 여부를 대조하세요." ;;
 esac
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_config Nginx
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

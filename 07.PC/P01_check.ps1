@@ -79,6 +79,11 @@ $criteria_good = '최대 암호 사용 기간이''90일''이하로 설정된 경
 $criteria_bad = '최대 암호 사용 기간이''제한 없음''이거나''90일을''을 초과하여 설정된 경우'
 $remediation = '※ 최대 암호 사용 기간''90일''설정 ※ 최소 암호 사용 기간''1일''설정 ※ 최근 암호 기억 설정(권장:24개의 비밀번호 기억) ※ 사용자가 새 비밀번호를 변경하기 전에 이를 유지해야 하는 일수를 결정. 비밀번호 변경 후 편의성 때문에 기존 비밀번호로 다시 설정하는 경우가 많으므로 최소 사용 기간을 설정 ※ 이전 비밀번호를 다시 사용한다면 변경 주기가 의미가 없으므로 기존에 사용하던 비밀번호를 기억해서 사용하지 못하게 함'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipPcSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

@@ -66,9 +66,9 @@ function Get-IisSsiMappingState($Handlers, $Modules, $SsiModules, $Scope, $Detai
         catch { Add-CiipCommandResult -Display '$handler.GetAttributeValue(''scriptProcessor'')' -Errors $_; throw }
         $parts = $processor -split '\|', 2
         $program = if ($parts[0]) { $parts[0] } else { '없음' }
-        $arguments = if ($parts.Count -gt 1 -and $parts[1]) { '있음 (생략)' } else { '없음' }
+        $arguments = if ($parts.Count -gt 1 -and $parts[1]) { $parts[1] } else { '없음' }
         Add-CiipCommandResult -Display '$handler.GetAttributeValue(''scriptProcessor'')' `
-            -Value @('(표시 속성: 실행 파일 경로 및 인자 유무. 인자 내용 생략)', "처리 프로그램: $program", "인자: $arguments")
+            -Value @('(표시 속성: 실행 파일 경로와 인자)', "처리 프로그램: $program", "인자: $arguments")
         $isapiSsi = $processor -match '(?i)(^|[\\/])(ssinc|iis_ssi)\.dll(?:$|\|)' -and 'IsapiModule' -in $names
         $ssi = @($names | Where-Object { $SsiModules.ContainsKey($_) })
         $standardPath = $path -match '(?i)\.(stm|shtm|shtml)$'
@@ -256,6 +256,10 @@ $criteria_good = '웹 서비스 SSI 사용 설정이 비활성화되어 있는 �
 $criteria_bad = '웹 서비스 SSI 사용 설정이 활성화되어 있는 경우'
 $remediation = '웹 서비스 내 불필요한 SSI 사용 제한 설정'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $sites $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

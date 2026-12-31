@@ -113,7 +113,7 @@ function Get-IisConfiguredLogScope([string]$SiteName) {
     if (-not $SiteName -and $env:SystemRoot) {
         try {
             $scope.Commands += 'Get-ItemProperty -LiteralPath ''HKLM:\SYSTEM\CurrentControlSet\Services\HTTP\Parameters'' (ErrorLoggingDir)'
-            $parameters = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\HTTP\Parameters' -ErrorAction Stop } -Fields ErrorLoggingDir
+            $parameters = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Services\HTTP\Parameters' -ErrorAction Stop }
             $base = [string]$parameters.ErrorLoggingDir
             if (-not $base) { $base = Join-Path $env:SystemRoot 'System32\LogFiles' }
             $httpErr = Join-Path ([Environment]::ExpandEnvironmentVariables($base)) 'HTTPERR'

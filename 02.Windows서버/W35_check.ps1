@@ -69,7 +69,7 @@ try {
 }
 
 if ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -in 'ALL_IN_USE','UNUSED_FOUND') {
-    $commandOutput += "`n- 시스템 DSN 사용 여부(담당자 진술): $(if ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -eq 'ALL_IN_USE') { '모두 사용' } else { '미사용 항목 있음' })"
+    $commandOutput += "`n- 시스템 DSN 사용 여부(담당자 진술): $(if ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -eq 'ALL_IN_USE') { '모두 사용' } else { '미사용 항목 있음' }) ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW)"
 }
 
 # Define guideline variables
@@ -80,6 +80,11 @@ $criteria_bad = "시스템 DSN 부분의 데이터 소스를 현재 사용하고
 $remediation = "사용하지 않는 불필요한 ODBC 데이터 소스 제거"
 
 # Save results using lib
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

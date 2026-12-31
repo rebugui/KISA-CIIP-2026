@@ -51,6 +51,7 @@ diagnose() {
     for file in /etc/ftpusers /etc/vsftpd/ftpusers /etc/pure-ftpd/ftpusers /etc/proftpd/ftpusers; do
         [[ -e "$file" || -L "$file" ]] || continue
         observed=$((observed + 1))
+        command_read_files "$file"
         if [[ -f "$file" ]] && count="$(command_exec awk '
             { sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, "") }
             $0 == "root" { n++ }

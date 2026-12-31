@@ -46,6 +46,11 @@ pg_item_query() {
             THEN 'L:' || current_setting('log_directory') ELSE 'L:' END;"
 }
 
+# Kept apart from the query above, so results submitted earlier still match it.
+pg_log_directory_query() {
+    printf '%s\n' "SELECT current_setting('log_directory')"
+}
+
 pg_auth_paths_query() {
     printf '%s\n' "SELECT DISTINCT kind || file_name FROM (VALUES ('F:'), ('H:')) AS kinds(kind), (
                             SELECT file_name FROM pg_catalog.pg_hba_file_rules
@@ -295,6 +300,85 @@ add_included_files() {
     done
 }
 
+# logging_collector가 꺼져 있어도 log_directory 폴더가 남아 있으면 권한을 본다.
+# 데이터 디렉터리 밖의 폴더는 PostgreSQL이 쓰는 것인지 알 수 없어 수동진단으로 둔다.
+inspect_idle_log_directory() {
+    local folder parent mode display physical base unsafe_before=$unsafe owners_before=$owners
+    if ! folder="$(PGPASSWORD="$DB_ADMIN_PASS" pg_catalog_read postgres -XAt -w -v ON_ERROR_STOP=1 \
+            -h "$DB_HOST" -p "$DB_PORT" -U "$DB_ADMIN_USER" -d postgres \
+            -c "$(pg_log_directory_query)" </dev/null 2>/dev/null)" || [[ -z "$folder" || "$folder" =~ [[:cntrl:]] ]]; then
+        details+=$'\n- 로그 디렉터리: 확인 불가 (logging_collector 꺼짐, log_directory 값 조회 실패)'
+        incomplete=1
+        return 0
+    fi
+    [[ "$folder" == /* ]] || folder="$data_directory/$folder"
+    ciip_display_name display "$folder"
+    if [[ ! -e "$folder" && ! -L "$folder" ]]; then
+        parent=${folder%/*}
+        while [[ ! -d "${parent:-/}" ]]; do parent=${parent%/*}; done
+        if [[ -x "${parent:-/}" ]]; then
+            details+=$'\n'"- 로그 디렉터리: 해당 없음 (logging_collector 꺼짐, $display 없음)"
+        else
+            details+=$'\n'"- 로그 디렉터리 $display: 확인 불가 (상위 디렉터리 접근 불가)"
+            incomplete=1
+        fi
+        return 0
+    fi
+    if [[ -L "$folder" || ! -d "$folder" ]] || ! mode="$(read_mode "$folder")"; then
+        details+=$'\n'"- 로그 디렉터리 $display: 확인 불가 (심볼릭 링크, 디렉터리 아님 또는 stat 실패)"
+        incomplete=1
+        return 0
+    fi
+    details+=$'\n'"- 로그 디렉터리 $display: $mode (logging_collector 꺼짐)"
+    if (( (8#$mode & 0022) != 0 )); then unsafe=$((unsafe + 1)); fi
+    inspect_owner "$folder"
+    inspect_log_files "$folder"
+    # 상대 경로의 .. 또는 중간 링크가 실제 위치를 바꿀 수 있다.
+    if ! base=$(cd -P -- "$data_directory" 2>/dev/null && ciip_exec_with_display "cd -P -- $(command_quote "$data_directory") && " "" pwd -P) ||
+       ! physical=$(cd -P -- "$folder" 2>/dev/null && ciip_exec_with_display "cd -P -- $(command_quote "$folder") && " "" pwd -P) ||
+       [[ "$base" != /* || "$physical" != /* || "$physical" =~ [[:cntrl:]] || "$base" =~ [[:cntrl:]] ]]; then
+        incomplete=1
+        details+=$'\n- 로그 디렉터리 실제 위치: 확인 불가'
+        unsafe=$unsafe_before owners=$owners_before
+    elif [[ "$physical" != "$base" && "$physical" != "$base"/* ]]; then
+        ciip_display_name display "$physical"
+        details+=$'\n'"- 로그 디렉터리 실제 위치: $display (데이터 디렉터리 밖)"
+        if (( unsafe > unsafe_before || owners > owners_before )); then outside=1; fi
+        unsafe=$unsafe_before owners=$owners_before
+    elif [[ "$physical" != "$folder" ]]; then
+        ciip_display_name display "$physical"
+        details+=$'\n'"- 로그 디렉터리 실제 위치: $display (데이터 디렉터리 안)"
+    fi
+}
+
+# 점검을 실행한 계정이 서버 계정과 다르면 그 계정의 psql 히스토리도 본다.
+inspect_own_history() {
+    local file="${HOME:-}/.psql_history" mode display uid
+    [[ "$EUID" != "$server_uid" ]] || return 0
+    if [[ "${HOME:-}" != /* ]]; then
+        details+=$'\n- 점검 계정 psql 히스토리: 확인 불가 (홈 경로 미확인)'
+        incomplete=1
+        return 0
+    fi
+    ciip_display_name display "$file"
+    if [[ -c "$file" && "$file" -ef /dev/null ]]; then
+        details+=$'\n'"- 점검 계정 psql 히스토리 $display: 기록하지 않음 (/dev/null에 연결)"
+    elif [[ ! -e "$file" && ! -L "$file" ]] &&
+         { [[ -d "$HOME" && -x "$HOME" ]] || [[ ! -e "$HOME" && ! -L "$HOME" && -x "${HOME%/*}/" ]]; }; then
+        details+=$'\n'"- 점검 계정 psql 히스토리 $display: 파일 없음"
+    elif [[ -f "$file" ]] && mode=$(read_mode "$file") &&
+         uid=$(command_exec stat -Lc '%u' "$file" 2>/dev/null || command_exec stat -Lf '%u' "$file" 2>/dev/null) &&
+         [[ "$uid" =~ ^[0-9]+$ ]]; then
+        details+=$'\n'"- 점검 계정 psql 히스토리 $display: $mode"
+        if [[ "$uid" != "$EUID" ]]; then own_history=1; details+=" (다른 사용자 소유, UID $uid)"
+        elif (( (8#$mode & 0022) != 0 )); then own_history=1; details+=" (다른 사용자가 수정 가능)"
+        elif (( (8#$mode & 0177) != 0 )); then details+=" (권고 600보다 넓음)"; fi
+    else
+        details+=$'\n'"- 점검 계정 psql 히스토리 $display: 확인 불가 (경로·권한·소유자)"
+        incomplete=1
+    fi
+}
+
 # The guide also lists the log files and the .psql_history of the server account.
 inspect_log_files() {
     local name row display
@@ -308,6 +392,24 @@ inspect_log_files() {
             ciip_display_name display "$name"
             inspect_owner "$name"
         done <<< "$row"
+    fi
+    if ! row=$(command_exec find -L "$1" -type f -perm -004 ! -perm -020 ! -perm -002 -print 2>/dev/null); then
+        details+=$'\n- 로그 파일 읽기 권한: 확인 불가'
+        incomplete=1
+    elif [[ -n "$row" ]]; then
+        local readable permissions shown=0
+        while IFS= read -r readable; do
+            shown=$((shown + 1))
+            if (( shown > 20 )); then continue; fi
+            ciip_display_name name "$readable"
+            if permissions=$(read_mode "$readable"); then
+                details+=$'\n'"- 로그 파일 $name: $permissions (권고 640보다 넓음)"
+            else
+                details+=$'\n'"- 로그 파일 $name: 권한 확인 불가"
+                incomplete=1
+            fi
+        done <<< "$row"
+        if (( shown > 20 )); then details+=$'\n'"- 640보다 넓은 로그 파일: 총 ${shown}개, 앞 20개 표시"; fi
     fi
     if ! row=$(command_exec find -L "$1" -type f \( -perm -020 -o -perm -002 \) -print 2>/dev/null); then
         details+=$'\n- 로그 파일: 확인 불가 (목록 조회 실패)'
@@ -341,6 +443,7 @@ inspect_history() {
         details+=$'\n'"- psql 히스토리 $display: 기록하지 않음 (/dev/null에 연결)"
     elif mode=$(read_mode "$home"); then
         details+=$'\n'"- psql 히스토리 $display: $mode"
+        if (( (8#$mode & 0177) != 0 && (8#$mode & 0022) == 0 )); then details+=" (권고 600보다 넓음)"; fi
         if (( (8#$mode & 0022) != 0 )); then unsafe=$((unsafe + 1)); fi
         inspect_owner "$home"
     elif [[ -x "${home%/*}" || ! -e "${home%/*}" ]]; then
@@ -357,7 +460,8 @@ diagnose() {
     local command_result="- 대상 서버와 동일한 파일시스템 사용 여부: 미확인" command_executed=""
     local rows version auth_rows path mode kind parent display details=""
     local -a checked_parents=() counted=()
-    local scope="설정 파일" files=0 directories=0 parents=0 unsafe=0 incomplete=0 logs=0 owners=0 server_uid="" data_directory="" same="${CIIP_POSTGRES_LOCAL_FILESYSTEM:-}"
+    local idle_log=0
+    local scope="설정 파일" files=0 directories=0 parents=0 unsafe=0 incomplete=0 logs=0 owners=0 outside=0 own_history=0 server_uid="" data_directory="" same="${CIIP_POSTGRES_LOCAL_FILESYSTEM:-}"
     local inventory="$(pg_item_query)"
 
     if [[ -z "$same" ]] && ! pg_has_submission && check_postgresql_tools && prompt_postgresql_connection && same_filesystem; then
@@ -407,7 +511,7 @@ diagnose() {
                 if [[ "$kind" == L ]]; then
                     if [[ -z "$path" ]]; then
                         logs=1
-                        details+=$'\n- 로그 디렉터리: 해당 없음 (logging_collector 꺼짐)'
+                        idle_log=1
                         continue
                     fi
                     if [[ "$path" != /* ]]; then path="$data_directory/$path"; fi
@@ -439,6 +543,7 @@ diagnose() {
                     F)
                         details+=$'\n'"- 설정 파일 $display: $mode"
                         [[ -f "$path" ]] || { details+=" (일반 파일 유형 미확인)"; incomplete=1; continue; }
+                        if (( (8#$mode & 0137) != 0 && (8#$mode & 0022) == 0 )); then details+=" (권고 640보다 넓음)"; fi
                         files=$((files + 1))
                         if (( (8#$mode & 0022) != 0 )); then unsafe=$((unsafe + 1)); fi
                         ;;
@@ -448,7 +553,9 @@ diagnose() {
                 parent=${path%/*}
                 inspect_ancestor_modes "${parent:-/}"
             done <<< "$rows"
+            if (( idle_log )); then inspect_idle_log_directory; fi
             if (( directories )); then inspect_history "$data_directory"; fi
+            inspect_own_history
             command_result="- 설정 파일: ${files}개"$'\n'"- 데이터 디렉터리: ${directories}개"
             command_result+=$'\n'"- 상위 디렉터리: ${parents}개"$'\n'"- 권한 초과: ${unsafe}개"
             if (( ! logs )); then
@@ -465,6 +572,10 @@ diagnose() {
                 inspection_summary="$scope, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로의 권한 일부를 확인할 수 없습니다."
             elif (( owners )); then
                 inspection_summary="$scope, 데이터 디렉터리, 로그, psql 히스토리 또는 상위 경로의 소유자가 root나 서버 실행 계정이 아닙니다. 파일을 고칠 수 있는 일반 사용자 계정인지 확인하세요."
+            elif (( outside )); then
+                inspection_summary="logging_collector가 꺼져 있지만 데이터 디렉터리 밖의 로그 디렉터리나 파일을 다른 사용자가 고칠 수 있습니다. PostgreSQL이 사용하는 경로인지 확인하세요."
+            elif (( own_history )); then
+                inspection_summary="점검을 실행한 계정의 .psql_history를 다른 사용자가 고칠 수 있습니다. DB 관리에 쓰는 계정인지 확인하세요."
             else
                 diagnosis_result="GOOD"
                 status="양호"

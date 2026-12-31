@@ -27,20 +27,6 @@ inspect_evidence() (
         webtob_input_note "$policy" "승인 목록 읽기 또는 형식 확인 불가"
         printf 'MANUAL 0 0 0 1%s\n' "$details"; return
     fi
-    if [[ -n "$policy" ]]; then
-        if command_exec awk '/[@?]/ {exit 1}' "$tmp/policy"; then
-            command_read "$tmp/policy"
-        else
-            command_exec awk -F '[|]' '
-                function safe(value,    query,user) {
-                    query=sub(/\?.*/, "", value)
-                    user=sub(/^.*@/, "", value)
-                    return value (user ? " (사용자 정보 있음)" : "") (query ? " (쿼리 있음)" : "")
-                }
-                { print safe($1) "|" safe($2) "|" safe($3) }
-            ' "$tmp/policy" >/dev/null || :
-        fi
-    fi
     for file in "$@"; do
         if ! records=$(webtob_route_facts routes "$file" "$tmp"); then
             partial=$((partial+1)); webtob_input_note "$file" ""; continue
@@ -50,7 +36,6 @@ inspect_evidence() (
         while IFS= read -r record; do
             declared=$((declared+1))
             shown="${record//[[:cntrl:]]/?}"
-            if [[ "$shown" == *[@?]* ]]; then shown="사용자 정보 또는 쿼리 생략"; fi
             if [[ -n "$policy" ]] && ! grep -Fxq -- "$record" "$tmp/policy"; then
                 excess=$((excess+1)); webtob_input_note "$file" "미승인 프록시 경로 $shown"
             elif [[ -z "$policy" ]]; then webtob_input_note "$file" "프록시 후보 $shown"; fi
@@ -96,6 +81,9 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     summary+=" 적용된 설정 사본과 점검 범위를 대조하세요."
 fi
 webtob_append_details "$scan"
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_wtb "$@"
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -42,6 +42,7 @@ function Save-CiipMssqlTrace($Key, $Offset, $SourceOffset) {
     if (!$CiipMssqlReviewState -or $null -eq $script:CiipCommands) { return }
     if (!$CiipMssqlReviewState.Commands) { $CiipMssqlReviewState.Commands = @{} }
     $CiipMssqlReviewState.Commands[$Key] = @{
+        ReferenceConnected = $script:CiipReferenceConnected
         ReferenceBlocked = $script:CiipReferenceBlocked
         ReferenceFailure = $script:CiipReferenceFailure
         Commands = @($script:CiipCommands | Select-Object -Skip $Offset)
@@ -54,6 +55,7 @@ function Restore-CiipMssqlTrace($Key) {
     if (!$CiipMssqlReviewState.Commands -or $null -eq $script:CiipCommands) { return }
     $trace = $CiipMssqlReviewState.Commands[$Key]
     if (!$trace) { return }
+    if ($trace.ReferenceConnected) { $script:CiipReferenceConnected = $true }
     if ($trace.ReferenceBlocked) {
         $script:CiipReferenceBlocked = $true
         $script:CiipReferenceFailure = $trace.ReferenceFailure
@@ -126,7 +128,11 @@ function Read-CiipMssqlFile([string]$Path) {
     if ($file -isnot [IO.FileInfo] -or $file.Length -gt 8388608 -or
         ($file.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '일반 증적 파일이 필요합니다.' }
     $script:CiipMssqlSources.Add($file.FullName)
-    return [IO.File]::ReadAllLines($file.FullName, [Text.UTF8Encoding]::new($false, $true))
+    $display = "[IO.File]::ReadAllLines($(ConvertTo-CiipArgument $file.FullName), [Text.UTF8Encoding]::new(`$false, `$true))"
+    try { $text = [IO.File]::ReadAllLines($file.FullName, [Text.UTF8Encoding]::new($false, $true)) }
+    catch { Add-CiipCommandResult -Display $display -Errors $_; throw }
+    Add-CiipCommandResult -Display $display -Value ($text -join "`n")
+    return $text
 }
 
 function Show-CiipMssqlPreview([string]$ItemId) {
@@ -197,6 +203,7 @@ function Request-CiipMssqlInput([string]$ItemId, [string]$Field, [string]$Databa
     }
     if ($null -ne $line -and $size -le 8388608) {
         $script:CiipMssqlSources.Add('DBA 조회 결과 붙여넣기')
+        Add-CiipCommandResult -Display 'DBA 조회 결과 붙여넣기 입력 읽기' -Value ($buffer -join "`n")
         return $buffer.ToArray()
     }
 }
@@ -516,7 +523,68 @@ function Save-CiipMssqlResult {
     Save-DualResult @PSBoundParameters
 }
 
+function Write-CiipMssqlNotes($Label, [object[]]$Rows) {
+    if (!$Rows.Count) { "- 참고 ${Label}: 없음"; return }
+    foreach ($entry in ($Rows | Select-Object -First 20)) {
+        "- 참고 ${Label}: " + ([string]$entry -replace '[\p{Cc}\p{Zl}\p{Zp}]',' ')
+    }
+    if ($Rows.Count -gt 20) { "- 참고 ${Label}: 총 $($Rows.Count)건 (앞 20건 표시, 나머지 생략)" }
+}
+
+function Get-CiipMssqlHostNotes([string]$Code) {
+    if ($Code -eq 'D-01') {
+        foreach ($program in 'systeminfo.exe','ipconfig.exe','Get-Date') {
+            try {
+                if ($program -eq 'Get-Date') {
+                    $data = @(Invoke-CiipCommand { Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz' } -Display "Get-Date -Format 'yyyy-MM-dd HH:mm:ss zzz'")
+                } else {
+                    if ($program -eq 'ipconfig.exe') { $data = @(Invoke-CiipCommand { & ipconfig.exe /all } -Native -Display 'ipconfig.exe /all') }
+                    else { $data = @(Invoke-CiipCommand { & systeminfo.exe } -Native -Display 'systeminfo.exe') }
+                    if ($LASTEXITCODE -ne 0) { throw '실행 실패' }
+                }
+                Write-CiipMssqlNotes "점검 호스트 $program" $data
+            } catch { "- 참고 점검 호스트 ${program}: 확인 불가" }
+        }
+    }
+    if ($Code -notin @('D-13','D-26')) { return }
+    if (!(Test-CiipMssqlLocalEvidenceTarget)) { '- 참고 Windows 레지스트리: 확인 불가 (원격 서버)'; return }
+    $views = if ([Environment]::Is64BitOperatingSystem) { 64,32 } else { 32 }
+    foreach ($bits in $views) {
+        $view = "Registry$bits"
+        $keyPath = if ($Code -eq 'D-13') { 'SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources' }
+                   else { 'SOFTWARE\Microsoft\Microsoft SQL Server\Instance Names\SQL' }
+        $title = if ($Code -eq 'D-13') { "$bits 비트 시스템 DSN / 드라이버" } else { "$bits 비트 인스턴스 / AuditLevel" }
+        try {
+            $read = {
+                $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine',$view)
+                try {
+                    $key = $base.OpenSubKey($keyPath)
+                    if (!$key) { return }
+                    try {
+                        foreach ($name in $key.GetValueNames()) {
+                            $v = $key.GetValue($name)
+                            if ($Code -eq 'D-26') {
+                                if ($v -notmatch '^[a-zA-Z0-9_.@$#-]+$') { "$name / 확인 불가"; continue }
+                                $sub = $base.OpenSubKey("SOFTWARE\Microsoft\Microsoft SQL Server\$v\MSSQLServer")
+                                if (!$sub) { "$name / 확인 불가"; continue }
+                                try { $v = $sub.GetValue('AuditLevel','없음') } finally { $sub.Dispose() }
+                            }
+                            "$name / $v"
+                        }
+                    } finally { $key.Dispose() }
+                } finally { $base.Dispose() }
+            }
+            $data = @(Invoke-CiipMssqlProbe $read "RegistryKey.OpenBaseKey(LocalMachine,$view).OpenSubKey('$keyPath').GetValueNames() / GetValue ($title)")
+            Write-CiipMssqlNotes $title $data
+        } catch { "- 참고 ${title}: 확인 불가" }
+    }
+}
+
 function Get-CiipMssqlReference([string]$Code) {
+    try { Get-CiipMssqlHostNotes $Code } catch { '- 참고 Windows 정보: 확인 불가' }
+    if ($Code -in @('D-01','D-02','D-03','D-05','D-06','D-08','D-09','D-11','D-16','D-18','D-23','D-24')) {
+        try { Get-CiipMssqlExtraSql $Code } catch { '- 참고 SQL 상세: 확인 불가' }
+    }
     if ($Code -eq 'D-26' -and $script:CiipMssqlSubmitted) {
         '- 참고 로그인 감사 수준: 확인 불가 (대상 SQL Server 속성의 보안 탭에서 로그인 감사 확인)'
         return
@@ -549,7 +617,10 @@ function Get-CiipMssqlReference([string]$Code) {
             }
             $lines = @(Invoke-CiipMssqlSql $instanceName $script:CiipMssqlDatabase $queryPart.Groups[1].Value)
             if (!$lines.Count) { "- 참고 ${label}: 없음" }
+            $grants = @($lines | Where-Object { $_.Line -clike 'CIIP:REF:GRANTS / *' } | ForEach-Object { $_.Line.Substring(9) })
+            if ($grants.Count) { Write-CiipMssqlNotes 'DB별 권한' $grants }
             foreach ($entry in $lines) {
+                if ($entry.Line -clike 'CIIP:REF:GRANTS / *') { continue }
                 if ($entry.Line -cnotmatch '(?s)^CIIP:REF:(.+)$') { throw '응답 형식' }
                 "- 참고 ${label}: " + ($Matches[1] -replace '[\p{Cc}\p{Zl}\p{Zp}]',' ')
             }
@@ -564,21 +635,7 @@ function Get-CiipMssqlReference([string]$Code) {
     if ($Code -eq 'D-13') {
         $nativeBits = if ([Environment]::Is64BitProcess) { 64 } else { 32 }
         "- 참고 기존 시스템 DSN 보기: $nativeBits 비트"
-        if (![Environment]::Is64BitOperatingSystem) { return }
-        $bits = 96 - $nativeBits
-        try {
-            $view = "Registry$bits"
-            $subPath = 'SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources'
-            $names = @(Invoke-CiipMssqlProbe {
-                $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine',$view)
-                try {
-                    $dsnKey = $baseKey.OpenSubKey($subPath)
-                    if ($dsnKey) { try { $dsnKey.GetValueNames() } finally { $dsnKey.Dispose() } }
-                } finally { $baseKey.Dispose() }
-            } "[Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','$view').OpenSubKey('$subPath').GetValueNames()")
-            if (!$names.Count) { "- 참고 $bits 비트 시스템 DSN: 없음" }
-            foreach ($dsnName in $names) { "- 참고 $bits 비트 시스템 DSN: " + ($dsnName -replace '\p{Cc}',' ') }
-        } catch { "- 참고 $bits 비트 시스템 DSN: 확인 불가" }
+        # Get-CiipMssqlHostNotes already recorded each available view.
         return
     }
 
@@ -606,16 +663,56 @@ function Get-CiipMssqlReference([string]$Code) {
         $machine = Invoke-CiipCommand { Get-CimInstance Win32_ComputerSystem -ErrorAction Stop } -Fields PartOfDomain
         if ($null -eq $machine.PartOfDomain) { throw '정책 범위 미확인' }
         if ($machine.PartOfDomain) { $merge = @('/mergedpolicy') }
-        Invoke-CiipCommand { secedit.exe /export @merge /cfg $cfg /areas SECURITYPOLICY /log "$cfg.log" /quiet } -Native `
-            -Display "secedit.exe /export $merge /cfg $(ConvertTo-CiipArgument $cfg) /areas SECURITYPOLICY /log $(ConvertTo-CiipArgument "$cfg.log") /quiet" | Out-Null
+        Invoke-CiipCommand { secedit.exe /export @merge /cfg $cfg /areas SECURITYPOLICY USER_RIGHTS /log "$cfg.log" /quiet } -Native `
+            -Display "secedit.exe /export $merge /cfg $(ConvertTo-CiipArgument $cfg) /areas SECURITYPOLICY USER_RIGHTS /log $(ConvertTo-CiipArgument "$cfg.log") /quiet" | Out-Null
         if ($LASTEXITCODE -ne 0) { throw '내보내기 실패' }
-        $filter = '^\s*(' + ($keys -join '|') + ')\s*='
+        $more = '^\s*(?:Audit\w+|Se\w+(?:Privilege|Right)|MACHINE\\[^=]+)\s*='
+        $filter = '(?i)^\s*(?:' + ($keys -join '|') + '|Audit\w+|Se\w+(?:Privilege|Right)|MACHINE\\[^=]+)\s*='
         $cfgRows = @(Invoke-CiipCommand { Get-Content -LiteralPath $cfg -ErrorAction Stop | Where-Object { $_ -match $filter } } `
             -Display "Get-Content -LiteralPath $(ConvertTo-CiipArgument $cfg) -ErrorAction Stop | Where-Object { `$_ -match '$filter' }")
+        Write-CiipMssqlNotes 'secedit 감사·사용자 권한·레지스트리 정책' @($cfgRows -match $more)
         foreach ($keyName in $keys) {
             $values = @($cfgRows -match "^\s*$keyName\s*=")
             $value = if (!$values.Count) { '없음' } elseif ($values.Count -eq 1 -and $values[0] -match '=\s*(-?\d+)\s*$') { $Matches[1] } else { '확인 불가' }
             "- 참고 secedit ${keyName}: $value"
         }
     } catch { '- 참고 secedit: 확인 불가' }
+}
+
+function Get-CiipMssqlExtraSql([string]$Code) {
+    $tag = $Code.Replace('-','')
+    $label = switch ($Code) {
+        { $_ -in @('D-01','D-16') } { $tag='SA'; 'sa 정책·만료·비활성'; break }
+        { $_ -in @('D-03','D-05','D-09') } { $tag='LOGINS'; '로그인별 정책·만료·비활성'; break }
+        'D-02' { $tag='HASHES'; '로그인별 비활성·비밀번호 해시' }
+        'D-06' { '비활성 SQL 로그인' }
+        'D-08' { '제품 버전·수준·에디션' }
+        'D-11' { 'public 개체 권한' }
+        'D-18' { 'public·guest 스키마 개체 / 소유자' }
+        'D-23' { 'sysadmin 구성원·유형 및 xp_cmdshell public 권한' }
+        'D-24' { '레지스트리 프로시저별 실행 권한' }
+    }
+    if ($script:CiipMssqlSubmitted -or $script:CiipReferenceBlocked -or !$script:CiipReferenceConnected) {
+        $cause = if ($script:CiipMssqlSubmitted) { '제출 자료에 없음' } else { $script:CiipReferenceFailure }
+        "- 참고 ${label}: 확인 불가 ($cause)"
+        return
+    }
+    try {
+        $sql = [IO.File]::ReadAllText((Join-Path $CiipMssqlLibrary 'mssql_catalog.sql')).Replace("`r`n","`n")
+        $part = [regex]::Match($sql, "(?ms)^-- BEGIN $tag REFERENCE\n(.+?)\n-- END $tag REFERENCE$")
+        if (!$part.Success) { throw '조회문 없음' }
+        if ($env:DB_HOST -or $env:DB_PORT) {
+            $endpoint = Get-CiipMssqlTarget
+            $server = "tcp:$($endpoint.Name),$($endpoint.Port)"
+        } else {
+            $server = Get-CiipMssqlLocalInstance
+            if ($script:CiipReportTarget -and $script:CiipReportTarget -cne "local:$($server.ToLowerInvariant())/$script:CiipMssqlDatabase") { throw '대상 변경' }
+        }
+        $rows = @(Invoke-CiipMssqlSql $server $script:CiipMssqlDatabase $part.Groups[1].Value)
+        $values = @(foreach ($row in $rows) {
+            if ($row.Line -cnotmatch '(?s)^CIIP:REF:(.+)$') { throw '응답 형식' }
+            $Matches[1]
+        })
+        Write-CiipMssqlNotes $label $values
+    } catch { "- 참고 ${label}: 확인 불가" }
 }

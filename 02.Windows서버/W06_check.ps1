@@ -68,6 +68,11 @@ if ($null -eq $members) {
     } catch { $commandOutput += "`n- 참고 관리자 그룹 대체 조회: 확인 불가" }
 }
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

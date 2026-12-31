@@ -17,6 +17,89 @@ web_instance_scope || exit 1
 source "$SCRIPT_DIR/lib/jeus.sh" || exit 1
 source "$SCRIPT_DIR/lib/web_service_state.sh" || exit 1
 
+# 판정에는 NUL로 구분한 이름을 전달하고, 원본 출력에는 한 경로를 한 행으로 적는다.
+record_deployed_paths() {
+    local path shown
+    find -H "$1" \( -type l -o \( -type d -o -type f \) -perm -0002 \) \
+        -exec printf '%s\000' '{}' + |
+        while IFS= read -r -d '' path; do
+            printf '%s\000' "$path" >&3 || return 1
+            ciip_display_name shown "$path"
+            printf '%s\n' "$shown" || return 1
+        done
+}
+
+# 배포한 앱의 폴더는 읽기 권한이 필요하므로 기타 사용자의 쓰기 권한만 판정한다.
+# deploy_open, deploy_unknown, deploy_notes에 결과를 남긴다.
+inspect_deployed_apps() {
+    local servers="$1/servers" server deployed shown list line total links paths label long=-ld
+    # -b가 없는 ls에서는 이름을 그대로 적는다.
+    if ls -ldb / >/dev/null 2>&1; then long=-ldb; fi
+    deploy_open=0 deploy_unknown=0 deploy_notes=""
+    if ciip_web_absent "$servers"; then deploy_notes=$'\n- 배포 폴더: 서버 폴더 없음'; return 0; fi
+    if [[ ! -d "$servers" || ! -r "$servers" || ! -x "$servers" ]]; then
+        deploy_unknown=1 deploy_notes=$'\n- 배포 폴더: 서버 폴더 확인 불가'
+        return 0
+    fi
+    for server in "$servers"/*/; do
+        server=${server%/}
+        [[ -d "$server" ]] || continue
+        deployed="$server/.workspace/deployed" list=""
+        ciip_display_name shown "$deployed"
+        if [[ ! -x "$server" || ( -d "$server/.workspace" && ! -x "$server/.workspace" ) ]]; then
+            deploy_unknown=$((deploy_unknown + 1)) deploy_notes+=$'\n'"- 배포 폴더 확인 불가: $shown"
+            continue
+        elif ciip_web_absent "$deployed"; then
+            deploy_notes+=$'\n'"- 배포 폴더 없음: $shown"
+            continue
+        elif [[ ! -d "$deployed" ]] || ! ciip_web_temp paths; then
+            deploy_unknown=$((deploy_unknown + 1))
+            deploy_notes+=$'\n'"- 배포 폴더 확인 불가: $shown"
+            continue
+        fi
+        if ! command_pipeline "find -H $(command_quote "$deployed") \\( -type l -o \\( -type d -o -type f \\) -perm -0002 \\) -exec printf '%s\\000' '{}' +" \
+                record_deployed_paths "$deployed" 3>"$paths" >/dev/null 2>/dev/null; then
+            deploy_unknown=$((deploy_unknown + 1))
+            deploy_notes+=$'\n'"- 배포 폴더 일부 확인 불가: $shown"
+        fi
+        total=0 links=0
+        while IFS= read -r -d '' line; do
+            if [[ -L "$line" && "$line" != "$deployed" ]]; then
+                links=$((links+1))
+                ciip_display_name label "$line"
+                if ciip_web_absent "$line"; then
+                    (( links > 20 )) || deploy_notes+=$'\n'"- 대상 없는 링크: $label"
+                else
+                    deploy_unknown=$((deploy_unknown+1))
+                    (( links > 20 )) || deploy_notes+=$'\n'"- 배포 링크 대상 확인 필요: $label"
+                fi
+                continue
+            fi
+            total=$((total + 1))
+            (( total <= 20 )) || continue
+            ciip_display_name line "$line"
+            deploy_notes+=$'\n'"- 기타 사용자 쓰기 가능: $line"
+        done < "$paths"
+        rm -f -- "$paths"
+        if (( links > 20 )); then deploy_notes+=$'\n'"- 배포 폴더 $shown: 링크 ${links}개 (앞 20개만 표시, 전체는 원본 출력)"; fi
+        deploy_open=$((deploy_open + total))
+        deploy_notes+=$'\n'"- 배포 폴더 $shown: 기타 사용자가 고칠 수 있는 폴더·파일 ${total}개"
+        if (( total > 20 )); then deploy_notes+=" (앞 20개만 표시, 전체는 원본 출력)"; fi
+        if ! list="$(command_exec find -H "$deployed" \( -type d -o -type f \) -exec ls "$long" {} + 2>/dev/null)"; then
+            deploy_unknown=$((deploy_unknown+1))
+            deploy_notes+=$'\n'"- 배포 폴더 권한 일부 확인 불가: $shown"
+        fi
+        if [[ -n "$list" ]]; then
+            total=0
+            while IFS= read -r line; do
+                total=$((total + 1))
+                if (( total <= 20 )); then deploy_notes+=$'\n'"- 참고 $line"; fi
+            done <<< "$list"
+            if (( total > 20 )); then deploy_notes+=$'\n'"- 참고 배포 폴더 목록: ${total}개 중 앞 20개만 표시, 전체는 원본 출력"; fi
+        fi
+    done
+}
+
 diagnose_web_config_permissions() {
     local approved_uid="$1" approved_gid="$2"
     shift 2
@@ -80,6 +163,23 @@ diagnose_web_config_permissions() {
     details+="$web_above_notes"
     if (( $# && ! exposed )) && web_main_config_missing "$@"; then unresolved=$((unresolved + 1)); fi
 
+    local deploy_open=0 deploy_unknown=0 deploy_notes=""
+    if (( auto )); then
+        inspect_deployed_apps "$jeus_domain_dir"
+        unresolved=$((unresolved + deploy_unknown))
+        details+="$deploy_notes"
+        for path in "$jeus_domain_dir/config/nodes.xml" "${CIIP_JEUS_SECURITY_DIR%/}/policies.xml" \
+            "$jeus_domain_dir/config/servlet/web.xml" "$jeus_domain_dir/config/servlet/webcommon.xml"; do
+            ciip_display_name shown "$path"
+            if [[ ! -e "$path" && ! -L "$path" ]]; then details+=$'\n'"- 참고 $shown: 파일 없음"
+            elif listing="$(command_value LC_ALL=C ls -ld "$path" 2>/dev/null)"; then details+=$'\n'"- 참고 $listing"
+            else details+=$'\n'"- 참고 $shown: 확인 불가"; fi
+        done
+    fi
+    for path in "$@"; do
+        if listing="$(command_value LC_ALL=C ls -ld "$path" 2>/dev/null)"; then details+=$'\n'"- 참고 $listing"; fi
+    done
+
     printf -v evidence -- '- 점검 경로: %s개\n- 기타 사용자 권한 부여: %s개%s\n- 추가 확인: %s개' "$checked" "$exposed" "$web_above_count" "$unresolved"
     evidence+="$details${web_missing_config:-}"
     if (( ! $# )); then evidence+=$'\n- 확인 범위: 보호 대상 경로 미지정'"$jeus_hidden_note"; fi
@@ -87,6 +187,10 @@ diagnose_web_config_permissions() {
         result="VULNERABLE"
         status="취약"
         summary="보호 대상 설정 파일 또는 디렉터리에 기타 사용자 권한이 부여되어 있습니다."
+    elif (( deploy_open )); then
+        result="VULNERABLE"
+        status="취약"
+        summary="기타 사용자가 JEUS에 배포된 앱의 폴더나 파일을 고칠 수 있습니다. 표시된 경로의 쓰기 권한을 제거하세요."
     elif (( web_above_open )); then
         result="VULNERABLE"
         status="취약"

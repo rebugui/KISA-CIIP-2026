@@ -300,7 +300,11 @@ apache_reference_details() {
         return 0
     fi
     if ref_lines=$(apache_collect "reference_$ref_scope" &&
-            awk '/^- 참고 / {print}' <<< "$ap_details" 2>/dev/null); then
+            awk '/^- 참고 / {
+                # The raw output keeps the rows after the first 20 of each host.
+                if (match($0, / #[0-9]+: /) && substr($0, RSTART+2, RLENGTH-4)+0 > 20) next
+                print
+            }' <<< "$ap_details" 2>/dev/null); then
         if [[ -n "$ref_lines" ]]; then evidence+=$'\n'"$ref_lines"; fi
     else
         evidence+=$'\n- 참고 Apache 설정: 확인 불가'
@@ -316,6 +320,10 @@ apache_save() {
         WEB-17) apache_reference_details aliases ;;
         WEB-20) apache_reference_details tls ;;
         WEB-21) apache_reference_details redirect ;;
+    esac
+    case "$ITEM_ID" in
+        WEB-04|WEB-05|WEB-06|WEB-08|WEB-10|WEB-11|WEB-12|WEB-16|WEB-18|WEB-19|WEB-20|WEB-21|WEB-22)
+            if source "$SCRIPT_DIR/lib/web_notes.sh"; then web_notes wn_config Apache; fi ;;
     esac
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \

@@ -76,7 +76,7 @@ function Get-IisBindingEvidence($Binding, $Label) {
             if ([int]$response.StatusCode -in 301,302,303,307,308) {
                 $destination = $null
                 $https = [Uri]::TryCreate([string]$response.Headers['Location'],[UriKind]::Absolute,[ref]$destination) -and $destination.Scheme -eq 'https'
-                Add-CiipCommandResult -Display '$response.Headers[''Location'']' -Value $(if ($https) { "https://$($destination.Authority) (경로 생략)" } else { 'HTTPS 절대 주소가 아님' })
+                Add-CiipCommandResult -Display '$response.Headers[''Location'']' -Value $(if ($response.Headers['Location']) { [string]$response.Headers['Location'] } else { '없음' })
                 if ($https) { return 'REDIRECT' }
             }
         } catch {
@@ -333,6 +333,10 @@ $criteria_good = 'SSL/TLS 설정이 활성화되어 있는 경우'
 $criteria_bad = 'SSL/TLS 설정이 비활성화되어 있는 경우'
 $remediation = '웹 서비스 내 SSL/TLS 활성화 설정'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $null $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

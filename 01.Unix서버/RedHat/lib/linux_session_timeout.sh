@@ -571,6 +571,7 @@ linux_tmout_homes() {
             ' "$file" 2>/dev/null); then
                 why="조회 실패"
             elif [[ -n "$line" ]]; then
+                command_read_files "$file"
                 why="${line}행 TMOUT 설정 확인 필요"
             fi
             if [[ -n "$why" ]]; then
@@ -627,6 +628,7 @@ linux_path_dot_files() {
         ciip_display_name display "$file"
         [[ ", $path_dot_unread, " == *", $display, "* ]] || path_dot_unread+="${path_dot_unread:+, }$display"
     done < <(linux_sourced_files PATH "${readable[@]}")
+    command_read_files "${readable[@]}"
     if ! found=$(command_exec awk '
             BEGIN { for (i=1; i<ARGC; i++) position[ARGV[i]]=i-1 }
             function current(name) { return name == "" || name ~ /^[.](\/+[.]?)*$/ }

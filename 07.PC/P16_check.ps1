@@ -43,7 +43,7 @@ try {
     foreach ($path in 'HKCU:\Control Panel\Desktop','HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop') {
         try {
             $query = "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
-            $settings = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $path -ErrorAction Stop } -Display $query -Fields $fields
+            $settings = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $path -ErrorAction Stop } -Display $query
         } catch [System.Management.Automation.ItemNotFoundException] {
             continue
         }

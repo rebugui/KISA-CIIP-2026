@@ -26,7 +26,6 @@ inspect_evidence() (
         webtob_input_note "$policy" "승인 목록 읽기 또는 형식 확인 불가"
         printf 'MANUAL 0 0 0 1%s\n' "$details"; return
     fi
-    if [[ -n "$policy" ]]; then command_read "$tmp/policy"; fi
     for file in "$@"; do
         if ! records=$(webtob_alias_facts aliases "$file" "$tmp"); then
             partial=$((partial+1)); webtob_input_note "$file" ""; continue
@@ -80,6 +79,9 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     summary+=" 적용된 설정 사본과 점검 범위를 대조하세요."
 fi
 webtob_append_details "$scan"
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_wtb "$@"
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

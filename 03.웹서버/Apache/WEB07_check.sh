@@ -48,17 +48,55 @@ index_text() {
     ciip_web_output "tr -d ' \\t\\r\\n' < $(command_quote "$1")" index_filter "$1"
 }
 
+# 0: 배포 매뉴얼, 1: 식별 불가, 2: 다른 문서. 폴더 이름은 탐색에만 사용한다.
+is_apache_manual() {
+    local dir page seen custom=0 unknown=0
+    # 본문의 링크 문구는 다른 문서에도 있으므로 제목 태그만 본다.
+    local marker='<(title|h[1-6])[^>]*>[[:space:]]*(Apache HTTP Server( Version)? [0-9.]+ Documentation|Documentation - Apache HTTP Server( Version)? [0-9.]+)|<title[^>]*>[^<]+ - Apache HTTP Server Version [0-9.]+[[:space:]]*</title>'
+    for dir in "$1" "$1/mod" "$1/howto"; do
+        [[ -e "$dir" || -L "$dir" ]] || continue
+        if [[ ! -d "$dir" || ! -r "$dir" || ! -x "$dir" ]]; then unknown=1; continue; fi
+        seen=0
+        for page in "$dir"/index.html "$dir"/index.html.*; do
+            [[ -e "$page" || -L "$page" ]] || continue
+            seen=1
+            if [[ ! -f "$page" || ! -r "$page" ]]; then unknown=1; continue; fi
+            if command_exec grep -Eiq "$marker" "$page"; then
+                evidence+=$'\n'"- Apache 매뉴얼 표식: $page"
+                return 0
+            elif [[ $? != 1 ]]; then unknown=1
+            elif command_exec grep -Eiq '<title[^>]*>[[:space:]]*[^<[:space:]][^<]*</title>' "$page"; then
+                if command_exec grep -Fiq 'Apache HTTP Server' "$page" || [[ $? != 1 ]]; then
+                    unknown=1
+                else
+                    custom=1
+                fi
+            else unknown=1; fi
+        done
+        if [[ "$dir" != "$1" && "$seen" == 0 ]]; then unknown=1; fi
+    done
+    (( custom && ! unknown )) && return 2
+    return 1
+}
+
 apache_collect roots
 result=MANUAL evidence="$ap_details"
-checked=0 default_pages=0 found=0 failed=0 manuals=$'\n'
+checked=0 default_pages=0 default_manuals=0 found=0 failed=0 manuals=$'\n'
 aliases=$'\n'"$(apache_paths alias)"$'\n'
 manual_urls=$'\n'"$(apache_paths manual)"$'\n'
 
 add_manual() {
     [[ "$manuals" != *$'\n'"$1"$'\n'* ]] || return 0
     manuals+="$1"$'\n'
-    found=$((found+1))
-    evidence+=$'\n'"- 매뉴얼 디렉터리: $1${2:-}"
+    if is_apache_manual "$1"; then
+        default_manuals=$((default_manuals+1))
+        evidence+=$'\n'"- 매뉴얼 디렉터리: $1${2:-}"
+    elif [[ $? == 2 ]]; then
+        evidence+=$'\n'"- 별도 문서 디렉터리: $1${2:-}"
+    else
+        found=$((found+1))
+        evidence+=$'\n'"- 매뉴얼 이름의 디렉터리 (Apache 매뉴얼인지 확인 필요): $1${2:-}"
+    fi
 }
 
 while IFS= read -r root; do
@@ -95,18 +133,40 @@ done <<< "$(apache_paths root; apache_paths alias)"
 while IFS= read -r root; do
     [[ "$root" == /* && "$root" != / ]] || continue
     if [[ -d "$root/manual" ]]; then add_manual "$root/manual" " (설치 폴더)"
-    elif [[ -d "$root" && ! -x "$root" ]]; then
+    elif ! ciip_web_absent "$root/manual"; then
         failed=$((failed+1))
         evidence+=$'\n'"- 조회하지 못한 경로: $root/manual"
+    else
+        evidence+=$'\n'"- 매뉴얼 없음: $root/manual"
     fi
 done <<< "${ap_root:-}"$'\n'"$(apache_paths install)"
+# 배포판 패키지로 설치한 매뉴얼도 별칭과 관계없이 확인한다.
+# 패키지 변경 기록만 있는 디렉터리는 매뉴얼이 아니다.
+root=/usr/share/doc/apache2-doc
+for page in "$root"/index.html "$root"/index.html.* "$root"/mod "$root"/howto; do
+    if [[ -e "$page" || -L "$page" ]]; then
+        add_manual "$root" " (패키지)"
+        break
+    fi
+done
+for root in /usr/share/httpd/manual /usr/share/doc/apache2-doc/manual; do
+    if [[ -d "$root" ]]; then add_manual "$root" " (패키지)"
+    elif ! ciip_web_absent "$root"; then
+        failed=$((failed+1))
+        evidence+=$'\n'"- 조회하지 못한 경로: $root"
+    else evidence+=$'\n'"- 매뉴얼 없음: $root"; fi
+done
 evidence+="
 - 조회한 경로: ${checked}개
 - 기본 시작 페이지: ${default_pages}개
+- Apache 매뉴얼: ${default_manuals}개
 - 확인할 파일과 디렉터리: ${found}개"
 if (( default_pages )); then
     result=VULNERABLE
     summary="서비스 중인 문서 루트에 Apache 기본 시작 페이지가 있습니다."
+elif (( default_manuals )); then
+    result=VULNERABLE
+    summary="설치할 때 생긴 Apache 매뉴얼이 남아 있습니다. 웹 주소로 열리지 않아도 제거하세요."
 elif (( checked && ! found && ! failed && ap_complete )); then
     result=GOOD
     summary="서비스 중인 모든 경로에서 기본 시작 페이지, 매뉴얼, 백업·예제 파일 이름을 찾지 못했습니다."

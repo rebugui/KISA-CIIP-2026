@@ -100,6 +100,7 @@ diagnose() {
     for file in /etc/exports /etc/exports.d/*.exports; do
         [[ -e "$file" || -L "$file" ]] || continue
         ciip_display_name display "$file"
+        command_read_files "$file"
         if [[ -f "$file" ]] &&
             count="$(command_exec awk '{ sub(/#.*/, "") } /[^[:space:]]/ { n++ } END { print n+0 }' "$file" 2>/dev/null)"; then
             configured=$((configured + count))

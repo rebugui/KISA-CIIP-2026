@@ -110,6 +110,9 @@ diagnose() {
     if ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'
     elif (( ! checked )); then evidence+=$'\n- 운영 경로: 확인 불가'; fi
     if (( ! valid_policy || ! ${#approved[@]} )); then evidence+=$'\n- 승인 경로 목록: 확인 불가 (미지정 또는 유효한 목록 없음)'; fi
+    if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+        web_notes wn_config Nginx
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" \
         "$evidence" "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

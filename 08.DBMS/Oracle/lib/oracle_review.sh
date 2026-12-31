@@ -490,7 +490,7 @@ oracle_require_local_host() {
 }
 
 diagnose_dbms_account_inventory() {
-    local evidence_file="$1" policy_file="$2" counts observed excess public_grants legacy others
+    local evidence_file="$1" policy_file="$2" counts observed excess public_grants legacy others locked
     local evidence_id="${5:-${ITEM_ID//-/}}"
     local policy_input="$policy_file" policy_available=1
     local field="ACCOUNT" anchor="SYS" label="계정" allow_empty=0
@@ -584,33 +584,62 @@ diagnose_dbms_account_inventory() {
                     (prefix == "CIIP:D17:" && $0 == "AUDSYS"))) {
                     excluded[observed]=1; administrators++
                     next
+                } else if (prefix == "CIIP:D02:") {
+                    next
                 } else if ((policy_available && !(key in approved)) || (anchor == "" && $0 == "PUBLIC")) {
                     excess++
                 }
                 next
             }
+            # 관리자가 잠근 계정. 이 행이 없는 이전 제출 자료에서는 잠긴 것으로 보지 않는다.
+            /^LOCKED:.+:END$/ && prefix == "CIIP:D02:" {
+                sub(/^LOCKED:/, "")
+                sub(/:END$/, "")
+                if (("account:" $0) in locked) invalid=1
+                locked["account:" $0]=1
+                next
+            }
             /^LEGACY:END$/ { legacy=1; next }
             { invalid=1 }
             END {
+                for (key in locked) if (!(key in seen)) invalid=1
                 if (invalid || count_seen != 1 || inventory_size != observed) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
+                # D-02는 잠긴 계정 행까지 모두 읽은 뒤에 센다.
+                if (prefix == "CIIP:D02:" && policy_available) for (i=1; i<=observed; i++) {
+                    if (("account:" names[i]) in approved) continue
+                    if (("account:" names[i]) in locked) closed++
+                    else excess++
+                }
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0, legacy+0, observed-administrators
+                print observed+0, excess+0, public_grants+0, legacy+0, observed-administrators, closed+0
                 for (i=1; i<=observed; i++) {
                     state=(("account:" names[i]) in approved ? "승인" : "미승인")
                     if (excluded[i]) state="대조 제외"
                     if (!policy_available) state="승인 미확인"
-                    if (prefix=="CIIP:D02:" && state=="미승인") print "- 승인 목록에 없는 계정: " names[i]
+                    if (("account:" names[i]) in locked) {
+                        if (state=="미승인") print "- 승인 목록에 없지만 잠긴 계정: " names[i]
+                        else print "- " state ": " names[i] " (잠김)"
+                    } else if (prefix=="CIIP:D02:" && state=="미승인") print "- 승인 목록에 없는 계정: " names[i]
                     else print "- " state ": " names[i]
                 }
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
-            read -r observed excess public_grants legacy others <<< "$counts"
+            read -r observed excess public_grants legacy others locked <<< "$counts"
             evidence="- 확인한 ${label}: ${observed}건"
-            if (( policy_available )); then evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"; fi
+            if [[ "$ITEM_ID" == D-02 ]]; then
+                if (( policy_available )); then
+                    evidence+=$'\n'"- 로그인 가능한 미승인 계정: ${excess}건"
+                    evidence+=$'\n'"- 미승인이지만 로그인할 수 없는 계정: ${locked}건"
+                else
+                    evidence+=$'\n'"- 승인 목록: 확인 불가"
+                fi
+            else
+                if (( policy_available )); then evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"; fi
+            fi
             # D-21: 직접 부여는 승인 목록에 있어도 취약 (ROLE 경유는 조회에서 제외).
             if (( display_only && observed && others == 0 )); then
                 # SYS and SYSTEM are the administrators the guide names, and AUDSYS only holds the audit tables.
@@ -649,7 +678,9 @@ diagnose_dbms_account_inventory() {
             else
                 result="GOOD"
                 status="양호"
-                if (( observed )); then
+                if (( locked )); then
+                    summary="승인 목록에 없는 계정은 모두 잠겨 있어 로그인할 수 없습니다."
+                elif (( observed )); then
                     summary="조회한 ${label} 기록이 모두 승인 목록에 포함됩니다."
                 else
                     summary="전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다."
@@ -874,4 +905,87 @@ dbms_report_reference() {
                 printf -- '- 참고 sqlnet.ora 접속 버전: %s\n' "$ref_version"
             done <<< "${ref_versions:-설정 없음}" ;;
     esac
+}
+
+oracle_note_network() {
+    local dir="${TNS_ADMIN:-${ORACLE_HOME:+$ORACLE_HOME/network/admin}}" file
+    if [[ "$dir" != /* ]] || ! oracle_is_local_host; then
+        printf -- '- 참고 %s: 확인 불가 (서버 경로 미확인)\n' "$2"
+        return 0
+    fi
+    file="$dir/$2"
+    if [[ "$1" == D-15 ]]; then
+        dbms_note_metadata "$file" 'listener.ora 권한·소유·크기·수정 시각'
+        return 0
+    fi
+    if [[ "$1" == D-12 ]]; then
+        dbms_note_config "$file" "$2" listener
+    else
+        dbms_note_config "$file" "$2" oracle
+    fi
+}
+
+# 전체 설정과 동일한 스냅샷에서 키별 위치만 안내한다.
+oracle_listener_keys() {
+    local key rows
+    for key in PASSWORDS ADMIN_RESTRICTIONS; do
+        if rows=$(LC_ALL=C awk -v key="$key" '
+            {
+                number=$1
+                sub(/:$/, "", number)
+                sub(/^[0-9]+: /, "")
+                if (toupper($0) ~ ("^[[:space:]]*" key "_[[:alnum:]_.-]+[[:space:]]*=")) {
+                    sub(/[[:space:]]*=.*/, "")
+                    print $0 " (listener.ora " number "행)"
+                }
+            }' <<< "$1"); then
+            dbms_note_lines "리스너 $key 설정" "$rows"
+        else
+            printf -- '- 참고 리스너 %s 설정: 확인 불가\n' "$key"
+        fi
+    done
+}
+
+dbms_extra_notes() {
+    local home
+    case "$1" in
+        D-01)
+            dbms_reference_rows '기본·예제 계정 / 인증 / PASSWORD_VERSIONS' "SELECT 'CIIP:REF:'||username||' / '||authentication_type||' / '||NVL(password_versions,'NULL') FROM sys.dba_users WHERE username IN ('SYS','SYSTEM','DBSNMP','SYSMAN','OUTLN','SCOTT','HR','OE','PM','SH','IX','BI','EXFSYS','XDB','MDSYS','ORDSYS','WMSYS','CTXSYS','APPQOSSYS','ANONYMOUS') OR username IN (SELECT username FROM sys.dba_users_with_defpwd) ORDER BY username"
+            dbms_reference_rows '기본 계정 / 프로파일 / PASSWORD 제한' "SELECT 'CIIP:REF:'||u.username||' / '||p.profile||' / '||p.resource_name||'='||p.limit FROM sys.dba_users u JOIN sys.dba_profiles p ON p.profile=u.profile WHERE p.resource_type='PASSWORD' AND u.username IN ('SYS','SYSTEM','DBSNMP','SYSMAN','OUTLN') ORDER BY u.username,p.resource_name" ;;
+        D-02) dbms_reference_rows '내장 계정 (ORACLE_MAINTAINED=Y)' "SELECT 'CIIP:REF:'||username FROM sys.dba_users WHERE oracle_maintained='Y' ORDER BY username" ;;
+        D-03) dbms_reference_rows '전체 계정 / 상태 / 프로파일 / 비밀번호 제한' "SELECT 'CIIP:REF:'||u.username||' / '||u.account_status||' / '||u.profile||' / '||LISTAGG(p.resource_name||'='||CASE WHEN p.limit='DEFAULT' THEN d.limit||'(DEFAULT)' ELSE p.limit END,', ') WITHIN GROUP (ORDER BY p.resource_name)
+                FROM sys.dba_users u JOIN sys.dba_profiles p ON p.profile=u.profile AND p.resource_type='PASSWORD'
+                LEFT JOIN sys.dba_profiles d ON d.profile='DEFAULT' AND d.resource_name=p.resource_name
+                GROUP BY u.username,u.account_status,u.profile ORDER BY u.username" ;;
+        D-04) dbms_reference_rows '수여 대상 / 역할 / ADMIN_OPTION' "SELECT 'CIIP:REF:'||grantee||' / '||granted_role||' / '||admin_option FROM sys.dba_role_privs ORDER BY grantee,granted_role" ;;
+        D-05) dbms_reference_rows '프로파일 / 자원 종류 / 제한' "SELECT 'CIIP:REF:'||profile||' / '||resource_type||' / '||resource_name||'='||limit FROM sys.dba_profiles ORDER BY profile,resource_type,resource_name" ;;
+        D-06) dbms_reference_rows '계정 / 상태 / 잠금 / 만료 / 생성 / 프로파일' "SELECT 'CIIP:REF:'||username||' / '||account_status||' / '||NVL(TO_CHAR(lock_date,'YYYY-MM-DD'),'NULL')||' / '||NVL(TO_CHAR(expiry_date,'YYYY-MM-DD'),'NULL')||' / '||TO_CHAR(created,'YYYY-MM-DD')||' / '||profile FROM sys.dba_users ORDER BY username" ;;
+        D-07)
+            ciip_display_name home "${ORACLE_HOME:-미지정}"
+            printf -- '- 참고 점검 호스트 ORACLE_HOME: %s\n' "$home"
+            dbms_note_processes ora
+            dbms_note_os_accounts
+            dbms_note_environment ora
+            dbms_note_host network ;;
+        D-08) dbms_reference_rows '전체 계정 / 상태 / PASSWORD_VERSIONS' "SELECT 'CIIP:REF:'||username||' / '||account_status||' / '||NVL(password_versions,'NULL') FROM sys.dba_users ORDER BY username" ;;
+        D-10) oracle_note_network "$1" sqlnet.ora ;;
+        D-14)
+            if [[ "${ORACLE_HOME:-}" == /* ]] && oracle_is_local_host; then
+                home="${ORACLE_HOME%/}/bin"
+                dbms_note_paths "$2" "$home/sqlplus" "$home/sqlldr" "$home/sqlload" "$home/proc" "$home/oraenv" "$home/oerr" \
+                    "$home/exp" "$home/imp" "$home/tkprof" "$home/tnsping" "$home/wrap"
+            fi ;;
+        D-12|D-15)
+            oracle_note_network "$1" listener.ora
+            if [[ "$1" == D-12 ]]; then printf '%s\n' '- 참고 구성 제품 버전: D-25의 PRODUCT_COMPONENT_VERSION 참조 (리스너 점검에서 DB 접속 생략)'; fi ;;
+        D-17) dbms_reference_rows '감사 테이블 / 소유자' "SELECT 'CIIP:REF:'||table_name||' / '||owner FROM sys.dba_tables WHERE table_name='AUD\$' ORDER BY owner" ;;
+        D-19) dbms_reference_rows '인스턴스 / OS 인증 설정' "SELECT 'CIIP:REF:'||inst_id||' / '||name||'='||value FROM sys.gv_\$system_parameter WHERE name IN ('os_roles','remote_os_roles','remote_os_authent') ORDER BY inst_id,name" ;;
+        D-21) dbms_reference_rows '재부여 가능 GRANTEE / OWNER / TABLE_NAME / PRIVILEGE' "SELECT 'CIIP:REF:'||grantee||' / '||owner||' / '||table_name||' / '||privilege FROM sys.dba_tab_privs WHERE grantable='YES' ORDER BY grantee,owner,table_name" ;;
+        D-25) dbms_reference_rows 'PRODUCT_COMPONENT_VERSION 제품 / 버전 / 상태' "SELECT 'CIIP:REF:'||product||' / '||version||' / '||status FROM product_component_version ORDER BY product" ;;
+        D-26)
+            if [[ "$2" != *"- audit_trail:"* ]]; then
+                dbms_reference_rows 'audit_trail' "SELECT 'CIIP:REF:'||value FROM sys.v_\$parameter WHERE name='audit_trail'"
+            fi ;;
+    esac
+    return 0
 }

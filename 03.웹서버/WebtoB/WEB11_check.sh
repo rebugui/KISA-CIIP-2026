@@ -48,6 +48,9 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     summary+=" http.m은 내장 판독기를 사용합니다. JSON·YAML의 구조나 판독 도구를 확인할 수 없으면 적용된 설정 사본을 직접 대조하세요."
 fi
 webtob_append_details "$scan"
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_wtb "$@"
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

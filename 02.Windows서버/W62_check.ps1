@@ -39,7 +39,7 @@ $status = '수동진단'
 $summary = '시작 목록의 정기 점검 기록과 부팅 시 불필요한 프로그램·서비스 실행 여부를 확인하십시오.'
 $commandExecuted = '실행 없음: 시작 프로그램 조회 전 중단'
 try {
-    $entries = @(Invoke-CiipCommand { Get-CimInstance Win32_StartupCommand -ErrorAction Stop } -Fields Name,Location)
+    $entries = @(Invoke-CiipCommand { Get-CimInstance Win32_StartupCommand -ErrorAction Stop } -Fields Name,Location,Command)
     $details = @("- 시작 프로그램 수: $($entries.Count)")
     $details += $entries | ForEach-Object { "- 시작 프로그램: $($_.Name) (위치: $($_.Location))" }
     $commandOutput = $details -join [Environment]::NewLine
@@ -62,20 +62,7 @@ $remediation = "시작 프로그램 목록의 정기적인 검사 실시 및 불
 try {
     foreach ($ciipStartup in $entries) {
         if ($ciipStartup.Location -notmatch '^(?:HK(?:CU|LM)\\(?:SOFTWARE\\)?(?:Wow6432Node\\)?Microsoft\\Windows\\CurrentVersion\\)?Run$') { continue }
-        $ciipProgram = '확인 불가'
-        if ([string]$ciipStartup.Command -match '^\s*(?:"([^"@?\r\n]+\.exe)"|([^\s"@?]+\.exe))(?=\s|$)(.*)$') {
-            $ciipTarget = $Matches[1] + $Matches[2]
-            $ciipArgs = $Matches[3].Trim()
-            if ($ciipTarget -match '^(?:[A-Za-z]:\\|%[A-Za-z0-9_]+%\\|[\w.-]+\.exe$)' -and $ciipTarget -notmatch '://|[=;]') {
-                $ciipProgram = $ciipTarget
-                if ($ciipArgs) {
-                    if ($ciipArgs -match '^(?:(?:/|--?)(?:silent|minimized|background|autostart|tray|startup|quiet)(?:\s+|$))+$') {
-                        $ciipProgram += " $ciipArgs"
-                    } else { $ciipProgram += ' (인수 생략)' }
-                }
-            }
-        }
-        $commandOutput += "`n- 참고 Run [$($ciipStartup.Name)]: $ciipProgram"
+        $commandOutput += "`n- 참고 Run [$($ciipStartup.Name)]: $(if ($ciipStartup.Command) { $ciipStartup.Command } else { '확인 불가' })"
     }
 } catch { $commandOutput += "`n- 참고 Run 실행 경로: 확인 불가" }
 

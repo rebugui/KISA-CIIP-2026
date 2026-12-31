@@ -68,6 +68,11 @@ $criteria_good = "불필요한 계정이 존재하지 않는 경우"
 $criteria_bad = "불필요한 계정이 존재하는 경우"
 $remediation = "현재 계정 현황 확인 후 불필요한 계정 삭제"
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

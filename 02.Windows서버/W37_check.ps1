@@ -68,11 +68,14 @@ try {
                 try {
                     $pendingQuery = '$task.Definition.Actions'
                     $actions = $task.Definition.Actions
-                    Add-CiipCommandResult -Display $pendingQuery -Value $actions -Fields Type,Path
+                    Add-CiipCommandResult -Display $pendingQuery -Value $actions -Fields Type,Path,Arguments,WorkingDirectory
                     $pendingQuery = $null
                     foreach ($action in $actions) {
                         $details.Add("- 작업 $count 동작 유형: $($action.Type)")
-                        if ($action.Type -eq 0 -and $action.Path) { $details.Add("- 작업 $count 실행 파일: $($action.Path)") }
+                        if ($action.Type -eq 0 -and $action.Path) {
+                            $details.Add("- 작업 $count 실행 파일: $($action.Path)")
+                            if ($action.Arguments) { $details.Add("- 작업 $count 명령 인수: $($action.Arguments)") }
+                        }
                     }
                 } catch {
                     if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_; $pendingQuery = $null }
@@ -102,7 +105,7 @@ try {
     $details.Add('- 작업 스케줄러: 확인 불가')
 }
 $total = if ($complete) { "$($count)개" } elseif ($count) { "확인 불가 (일부 $($count)개 확인)" } else { '확인 불가' }
-$details.Insert(0, "- 조회한 예약 작업: $total (숨김 작업 포함, 명령 인수 생략)")
+$details.Insert(0, "- 조회한 예약 작업: $total (숨김 작업 포함)")
 $out = $details -join "`n"
 
 # Define guideline variables
@@ -113,6 +116,11 @@ $criteria_bad = "불필요한 명령어나 파일 등 주기적인 예약 작업
 $remediation = "예약 작업에 대한 주기적인 확인"
 
 # Save results using lib
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $out += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $out += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

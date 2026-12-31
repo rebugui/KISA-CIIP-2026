@@ -50,6 +50,9 @@ try {
     $displayArgs = @($exportArgs | ForEach-Object { ConvertTo-CiipArgument $_ })
     $null = Invoke-CiipCommand { & secedit @exportArgs } -Display "& secedit $($displayArgs -join ' ')" -Native
     if ($LASTEXITCODE -ne 0) { throw "정책 내보내기 실패 ($LASTEXITCODE)" }
+    # The whole exported policy stays in the raw output.
+    $null = Invoke-CiipCommand { Get-Content -LiteralPath $tempFile -ErrorAction SilentlyContinue } `
+        -Display "Get-Content -LiteralPath $(ConvertTo-CiipArgument $tempFile) -ErrorAction SilentlyContinue"
     $pattern = '^\s*SeRemoteShutdownPrivilege\s*=\s*(.*?)\s*$'
     $rows = @(Invoke-CiipCommand { Select-String -LiteralPath $tempFile -Pattern $pattern } `
         -Display "Select-String -LiteralPath $(ConvertTo-CiipArgument $tempFile) -Pattern $(ConvertTo-CiipArgument $pattern)" `

@@ -105,7 +105,7 @@ PostgreSQL `D-10`은 외부 수신이면 적용 중인 `pg_hba` 규칙을 읽습
 
 최초 점검의 자료 요청에 파일 경로를 입력하거나 전체 출력을 붙여 넣고 마침표 하나로 마칩니다. 자산대장 또는 대상 서버의 `pg_controldata`에서 독립 확인한 `system_identifier`를 입력하세요. DNS 이름을 쓸 때는 `CIIP_POSTGRESQL_SERVER_ADDRESS`에 대조할 서버 IP를 지정합니다. 조회 범위·건수·커밋 완료 표지가 부족하면 수동진단으로 남습니다.
 
-PostgreSQL의 `D-02`에는 `CIIP_POSTGRES_APPROVED_ROLES`, `D-04`에는 `CIIP_POSTGRES_APPROVED_SUPERUSERS`로 대상 서버의 승인 역할 목록 파일을 지정합니다. 역할 이름은 카탈로그 표기와 동일하게 한 줄에 하나씩 기록합니다. `D-04` 목록에는 슈퍼유저뿐 아니라 `CREATEROLE`, `CREATEDB`, `REPLICATION`, `BYPASSRLS` 속성이 있는 역할과 슈퍼유저 역할의 구성원도 적습니다. 이 역할이 목록에 없으면 수동진단입니다. 목록을 제공하지 않으면 해당 항목은 수동 확인으로 보고됩니다.
+PostgreSQL의 `D-02`에는 `CIIP_POSTGRES_APPROVED_ROLES`, `D-04`에는 `CIIP_POSTGRES_APPROVED_SUPERUSERS`로 대상 서버의 승인 역할 목록 파일을 지정합니다. 역할 이름은 카탈로그 표기와 동일하게 한 줄에 하나씩 기록합니다. `D-04` 목록에는 슈퍼유저뿐 아니라 `CREATEROLE`, `CREATEDB`, `REPLICATION`, `BYPASSRLS` 속성이 있는 역할과 슈퍼유저 역할의 구성원도 적습니다. 이 역할이 목록에 없으면 수동진단입니다. 목록을 제공하지 않으면 해당 항목은 수동 확인으로 보고됩니다. `D-02`에서 로그인할 수 없는 역할(`NOLOGIN`)은 목록에 없어도 취약으로 세지 않고 상태를 표시합니다. DBA 제출 자료만으로 판정할 때는 이 상태를 알 수 없어 목록과 그대로 대조합니다.
 
 `D-20`은 `CIIP_POSTGRES_DATABASE`에 지정한 데이터베이스의 사용자 관계 객체 및 루틴 소유자를 확인합니다. 기본값은 `postgres`입니다. 데이터베이스마다 실행하고 해당 데이터베이스에 적용되는 승인 소유자 목록을 `CIIP_POSTGRES_APPROVED_OBJECT_OWNERS`로 지정합니다. 이 목록에는 DB 관리자와 응용 프로그램 관리자 역할만 적습니다. 일반 사용자 역할을 적으면 잘못된 양호가 나옵니다. 슈퍼유저가 아닌 소유자가 없으면 목록 없이도 양호입니다.
 
@@ -127,7 +127,9 @@ Tibero에서는 `bash D25_check.sh --print-sql`로 출력한 SQL이 `V$VERSION`�
 
 Altibase 8.1 이미지의 시작 모드는 `MODE=foreground`입니다. 라이선스 검사에는 MAC 주소가 있는 인터페이스가 필요하므로, 외부 접속을 차단한 Docker 내부 네트워크에서 기동합니다.
 
-Altibase와 Tibero의 `D-02`는 승인된 읽기 전용 세션에서 해당 제품의 `bash D02_check.sh --print-sql`로 출력한 SQL을 실행해 전체 카탈로그 결과를 수집합니다. 행이 잘리거나 줄바꿈되지 않도록 클라이언트 출력 폭을 설정합니다. 결과 파일은 `CIIP_ALTIBASE_ACCOUNT_EVIDENCE` 또는 `CIIP_TIBERO_ACCOUNT_EVIDENCE`로, 같은 DB의 승인 목록은 `CIIP_ALTIBASE_APPROVED_ACCOUNTS` 또는 `CIIP_TIBERO_APPROVED_ACCOUNTS`로 지정합니다. 승인 목록에는 카탈로그와 동일한 계정명을 한 줄에 하나씩 기록합니다.
+Altibase와 Tibero의 `D-02`는 승인된 읽기 전용 세션에서 해당 제품의 `bash D02_check.sh --print-sql`로 출력한 SQL을 실행해 전체 카탈로그 결과를 수집합니다. 행이 잘리거나 줄바꿈되지 않도록 클라이언트 출력 폭을 설정합니다. 결과 파일은 `CIIP_ALTIBASE_ACCOUNT_EVIDENCE` 또는 `CIIP_TIBERO_ACCOUNT_EVIDENCE`로, 같은 DB의 승인 목록은 `CIIP_ALTIBASE_APPROVED_ACCOUNTS` 또는 `CIIP_TIBERO_APPROVED_ACCOUNTS`로 지정합니다. 승인 목록에는 카탈로그와 동일한 계정명을 한 줄에 하나씩 기록합니다. Oracle, Tibero, MySQL의 `D-02`는 잠긴 계정이 목록에 없어도 취약으로 세지 않습니다. 이전에 모은 결과에는 잠김 상태가 없으므로 현재 SQL로 다시 모으세요.
+
+Oracle과 Tibero의 `D-03`은 비밀번호 만료 유예 기간도 확인합니다. 이전에 모은 결과에는 이 값이 없어 다른 위반이 없으면 수동진단으로 보고하므로, 현재 SQL로 다시 모으세요.
 
 Altibase의 `bash D02_check.sh --print-sql`로 출력한 SQL은 사용자 정의 역할을 D-02·D-06의 계정 검토에서 제외합니다. 기존 수집본에 역할이 섞여 있으면 현재 SQL로 다시 수집하고 승인 목록과 사용 구분 증적을 다시 대조하세요. 내장 `PUBLIC`은 수집 결과에 남으므로 사용 구분 증적에서는 `NON_INTERACTIVE`로 기록합니다. Altibase D-02·D-06 계정 증적에는 내장 계정 `SYS`와 `SYSTEM_`가 모두 있어야 합니다.
 

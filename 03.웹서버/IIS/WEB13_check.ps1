@@ -278,6 +278,10 @@ $criteria_bad = '일반 사용자의 DB 연결 파일에 대한 접근을 제한
 $remediation = 'DB 연결 파일에 대한 접근 권한 제한 또는 불필요한 스크립트 매핑 제거 등을 통한 웹 서비스 내 DB 연결 취약점 제거 설정'
 
 # 결과 저장
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $sites $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId "${ITEM_ID}" `
     -ItemName $ITEM_NAME `
     -Status $status `

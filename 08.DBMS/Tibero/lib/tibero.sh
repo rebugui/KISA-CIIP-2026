@@ -51,6 +51,8 @@ tibero_reference_sql() {
 }
 
 dbms_input_guide() {
+    local tb_detail
+    if tb_detail=$(tibero_extra_sql "$1") && [[ -n "$tb_detail" ]]; then printf "%s\n" "-- 참고 조회(제출 자료와 별도): $tb_detail"; fi
     if dbms_requires_document "$2"; then
         printf '%s\n' "같은 인스턴스의 원본 증적 파일에 CIIP:TARGET:$DBMS_TARGET:END 행을 포함하세요."
     fi
@@ -80,7 +82,12 @@ dbms_extract() {
     ' "$2"
 }
 
+# Remember a refused file as well, so the report still shows what was submitted.
 tibero_reject_field() {
+    if [[ -n "${2:-}" ]]; then
+        printf -v "CIIP_REJECTED_$1" '%s' "$2"
+        export "CIIP_REJECTED_$1"
+    fi
     local name="tibero_rejected_$1"
     printf -v "$name" '%s' 1
     export "$name"
@@ -97,7 +104,7 @@ dbms_validate_target_inputs() {
             if [[ ! -f "$path" || -L "$path" || ! -r "$path" ]] ||
                ! dbms_extract "$field" "$path" >/dev/null; then
                 unset "$var"
-                tibero_reject_field "$field"
+                tibero_reject_field "$field" "$path"
             fi
         done
     done
@@ -120,7 +127,7 @@ dbms_auto_catalog() {
                dbms_extract "$field" "$workspace/source" > "$workspace/parsed"; then
                 mv "$workspace/parsed" "$workspace/$field"
             else
-                tibero_reject_field "$field"
+                tibero_reject_field "$field" "$input"
             fi
             rm -f -- "$workspace/source" "$workspace/parsed"
         done
@@ -219,6 +226,7 @@ tibero_inventory_counts() {
                 seen[key]=1
                 observed++
                 if (prefix=="CIIP:D21:") direct[observed]=$0
+                if (prefix=="CIIP:D02:") { names[observed]=$0; next }
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
                     if (policy_available && !(key in approved)) excess++
@@ -230,15 +238,29 @@ tibero_inventory_counts() {
                 }
                 next
             }
+            # 관리자가 잠근 계정. 이 행이 없는 이전 제출 자료에서는 잠긴 것으로 보지 않는다.
+            /^LOCKED:.+:END$/ && prefix == "CIIP:D02:" {
+                sub(/^LOCKED:/, "")
+                sub(/:END$/, "")
+                if (("account:" $0) in locked) invalid=1
+                locked["account:" $0]=1
+                next
+            }
             { invalid=1 }
             END {
-                if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants && prefix != "CIIP:D21:")) exit 1
+                for (key in locked) if (!(key in seen)) invalid=1
+                if (prefix=="CIIP:D02:" && policy_available) for (i=1; i<=observed; i++) {
+                    if (("account:" names[i]) in approved) continue
+                    if (("account:" names[i]) in locked) closed++
+                    else missing[++excess]=names[i]
+                }
+                if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants && prefix != "CIIP:D21:" && prefix != "CIIP:D02:")) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0
+                print observed+0, excess+0, public_grants+0 (prefix=="CIIP:D02:" ? " " closed+0 : "")
                 if (prefix=="CIIP:D21:") {
                     for (i=1; i<=observed; i++)
                         print "- 직접 부여 대상: " direct[i] (policy_available ? "" : " (승인 미확인)")
@@ -250,6 +272,12 @@ tibero_inventory_counts() {
                 if (prefix=="CIIP:D20:") label="객체 소유자"
                 for (i=1; i<=excess; i++) if (i in missing)
                     print "- 승인 목록에 없는 " label ": " missing[i]
+                if (prefix=="CIIP:D02:") for (i=1; i<=observed; i++) {
+                    key="account:" names[i]
+                    if (!policy_available) print "- 승인 미확인: " names[i] (key in locked ? " (잠김)" : "")
+                    else if (key in approved) print "- 승인된 계정: " names[i] (key in locked ? " (잠김)" : "")
+                    else if (key in locked) print "- 승인 목록에 없지만 잠긴 계정: " names[i]
+                }
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file"
 }
@@ -270,7 +298,7 @@ tibero_run() (
             if [[ -z "$DBMS_TARGET" ]]; then dbms_ask_target() { :; }; fi
         fi
         if [[ -z "$DBMS_TARGET" || ! -f "$path" || -L "$path" || ! -r "$path" ]]; then
-            tibero_reject_field "$field"
+            tibero_reject_field "$field" "$path"
             continue
         fi
         if [[ -z "$scratch" ]]; then
@@ -283,15 +311,61 @@ tibero_run() (
             if [[ "$field" == PASSWORD_POLICY_MAX_DAYS ]]; then
                 if [[ "$(awk 'END {print NR}' "$scratch/$field")" != 1 ]] ||
                    ! IFS= read -r "$var" < "$scratch/$field"; then
-                    tibero_reject_field "$field"
+                    tibero_reject_field "$field" "$path"
                     unset "$var"
                 fi
             else
                 printf -v "$var" '%s' "$scratch/$field"
             fi
         else
-            tibero_reject_field "$field"
+            tibero_reject_field "$field" "$path"
         fi
     done
     dbms_run "$@"
 )
+
+# 제출 대상 SQL과 별개로, 해당 DB에서 직접 대조할 열을 안내한다.
+tibero_extra_sql() {
+    case "$1" in
+        D-03) echo 'SELECT USERNAME, PROFILE, ACCOUNT_STATUS FROM DBA_USERS ORDER BY USERNAME; SELECT PROFILE, RESOURCE_NAME, "LIMIT" FROM DBA_PROFILES ORDER BY PROFILE, RESOURCE_NAME;' ;;
+        D-04) echo "SELECT GRANTEE, PRIVILEGE FROM DBA_SYS_PRIVS WHERE ADMIN_OPTION='YES'; SELECT GRANTEE, GRANTED_ROLE, ADMIN_OPTION, DEFAULT_ROLE FROM DBA_ROLE_PRIVS;" ;;
+        D-05) echo 'SELECT PROFILE, RESOURCE_TYPE, RESOURCE_NAME, "LIMIT" FROM DBA_PROFILES ORDER BY PROFILE, RESOURCE_TYPE, RESOURCE_NAME;' ;;
+        D-06) echo "SELECT USERNAME, ACCOUNT_STATUS FROM DBA_USERS WHERE ACCOUNT_STATUS='OPEN';" ;;
+        D-08) echo 'SELECT "TS#", ENCRYPTIONALG, ENCRYPTEDTS FROM V$ENCRYPTED_TABLESPACES;' ;;
+        D-17) echo "SELECT TABLE_NAME, OWNER FROM DBA_TABLES WHERE TABLE_NAME IN ('AUD$', '_DD_AUD');" ;;
+        D-20) echo "SELECT OWNER, OBJECT_NAME, OBJECT_TYPE FROM DBA_OBJECTS WHERE OWNER NOT IN ('SYS','SYSTEM','PUBLIC') ORDER BY OWNER, OBJECT_NAME;" ;;
+        D-21) echo "SELECT GRANTEE, OWNER, TABLE_NAME, PRIVILEGE FROM DBA_TAB_PRIVS WHERE GRANTABLE='YES';" ;;
+        D-25) echo 'SELECT NAME FROM V$CONTROLFILE; SELECT NAME FROM V$DATAFILE; SELECT MEMBER FROM V$LOGFILE; 대상 서버에서 각 경로를 ls -ld로 확인 (조회 성공 후 0건이면 없음)' ;;
+    esac
+}
+
+tibero_report_notes() {
+    local guide owners="${CIIP_TIBERO_OBJECT_OWNER_EVIDENCE:-}" allowed="${CIIP_TIBERO_APPROVED_OBJECT_OWNERS:-}"
+    guide=$(tibero_extra_sql "$1")
+    if [[ -n "$guide" ]]; then printf -- '- 참고 조회(제출 자료와 별도): %s\n' "$guide"; fi
+    case "$1" in
+        D-06)
+            if [[ "$2" == *"사용 확인:"* ]]; then dbms_note_usage "${CIIP_TIBERO_ACCOUNT_USAGE_EVIDENCE:-}"; fi ;;
+        D-20)
+            if [[ -f "$owners" && -r "$owners" && -f "$allowed" && -r "$allowed" && "$2" == *"확인한 객체 소유자:"* ]]; then
+                dbms_note_command '승인 목록과 일치하는 소유자' awk '
+                    {sub(/^\357\273\277/,""); sub(/\r$/,"")}
+                    FILENAME==ARGV[1] {ok["x"$0]=1; next}
+                    /^[ \t]*CIIP:D20:ACCOUNT:.+:END[ \t]*$/ {
+                        sub(/^[ \t]*CIIP:D20:ACCOUNT:/,""); sub(/:END[ \t]*$/,"")
+                        if (("x"$0) in ok) print
+                    }' "$allowed" "$owners"
+            else printf '%s\n' '- 참고 승인 목록과 일치하는 소유자: 확인 불가 (제출 자료 미확인)'; fi ;;
+        D-25)
+            dbms_note_command '점검 호스트 tbsql 버전' tbsql -v
+            dbms_note_host network
+            dbms_note_os_accounts
+            dbms_note_environment tb
+            dbms_note_processes tb ;;
+        D-26)
+            if [[ "${TB_HOME:-}" == /* && "${TB_SID:-}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then
+                dbms_note_audit_file "${TB_HOME%/}/config/$TB_SID.tip"
+            else echo '- 참고 TIP 감사 설정: 확인 불가 (TB_HOME 또는 TB_SID 미확인)'; fi ;;
+    esac
+    return 0
+}

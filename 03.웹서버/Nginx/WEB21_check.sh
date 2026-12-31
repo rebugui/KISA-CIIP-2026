@@ -70,6 +70,9 @@ diagnose_http_redirect() {
         *) summary="HTTP 리스너와 호스트별 조건부 전환, 실제 응답을 확인하세요." ;;
     esac
     if [[ -n "$host" ]]; then evidence+=$'\n- 확인 범위: 지정한 호스트의 한 경로 (다른 경로 및 가상 호스트 미확인)'; fi
+    if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+        web_notes wn_config Nginx
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

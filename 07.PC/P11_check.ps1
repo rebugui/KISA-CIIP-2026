@@ -61,7 +61,7 @@ try {
         Add-CiipCommandResult -Display $query -Errors $_
         throw
     }
-    Add-CiipCommandResult -Display $query -Value $currentVersion -Errors $versionErrors -Fields DisplayVersion,ReleaseId,CurrentBuild,UBR
+    Add-CiipCommandResult -Display $query -Value $currentVersion -Errors $versionErrors
     $displayVersion = $currentVersion.DisplayVersion
     $releaseId = $currentVersion.ReleaseId
     $ubr = $currentVersion.UBR
@@ -105,6 +105,11 @@ $criteria_bad = '최신빌드가 적용되어 있지 않거나 내부적으로 �
 $remediation = 'WindowsUpdate 사이트에 접속하여 최신 서비스 팩 여부 확인 및 적용'
 
 # 3. Save results using Save-DualResult
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandResult += "`n" + (@(Get-CiipPcSupplement $ITEM_ID) -join "`n")
+} catch { $commandResult += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

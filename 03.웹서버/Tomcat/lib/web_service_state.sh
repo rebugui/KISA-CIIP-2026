@@ -424,3 +424,26 @@ ciip_web_above_check() {
     fi
     if [[ -n "$uid" ]]; then ciip_web_above_owner "$uid" "$folder" "상위 폴더"; fi
 }
+
+# 누락과 링크 순환·상위 폴더 접근 실패를 구분한다.
+ciip_web_absent() {
+    local path="$1" target hops=0
+    [[ "$path" == /* && ! -e "$path" ]] || return 1
+    while [[ "$path" != / ]]; do
+        if [[ -e "$path" ]]; then
+            [[ -d "$path" && -x "$path" ]]
+            return
+        elif [[ -L "$path" ]]; then
+            (( hops < 40 )) || return 1
+            hops=$((hops+1))
+            target="$(ciip_web_read_link "$path")" && [[ -n "$target" && ! "$target" =~ [[:cntrl:]] ]] || return 1
+            [[ "$target" == /* ]] || target="${path%/*}/$target"
+            [[ "$target" != "$path" && ! -e "$target" ]] || return 1
+            path="$target"
+        else
+            path="${path%/*}"
+            path="${path:-/}"
+        fi
+    done
+    [[ -x / ]]
+}

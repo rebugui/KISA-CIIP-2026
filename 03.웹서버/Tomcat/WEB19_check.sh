@@ -37,6 +37,9 @@ scope=partial
 if (( $# == 0 )) || tomcat_scope_matches web "$@" 2>/dev/null; then
     source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
     tc_mapping_result ssi SSI
+    if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+        web_notes wn_tomcat "$@"
+    fi
     tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"
@@ -56,6 +59,9 @@ if scan="$(inspect_tomcat_web_descriptors ssi "$scope" "$@" 2>/dev/null)"; then
         VULNERABLE) status="취약"; summary="점검한 배포 서술자에 SSI 서블릿 또는 필터 매핑이 있습니다." ;;
         GOOD) status="양호"; summary="제공한 전체 배포 서술자에 SSI 매핑이 없습니다." ;;
     esac
+fi
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_tomcat "$@"
 fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

@@ -1,13 +1,27 @@
 # 판정이 끝난 뒤에만 호출한다. 새 조회 결과를 기존 근거와 구분한다.
 unix_ref_lines() {
-    local ref_title="$1" ref_text="${2:-없음}" ref_line ref_shown=0
+    local ref_title="$1" ref_text="${2:-없음}" ref_line ref_shown=0 ref_total=0 ref_existing=""
+    if [[ "$ref_title" == *"연속 규칙·옵션" ]]; then
+        # 본문에서 이 파일의 물리 행 번호만 떼고, 같은 내용의 행을 대조한다.
+        ref_existing=$(awk -v prefix="- ${ref_title% 연속 규칙·옵션}:" '
+            index($0,prefix)==1 {
+                line=substr($0,length(prefix)+1)
+                if (sub(/^[0-9]+: /,"",line)) print line
+            }' <<< "$command_result") || ref_existing=""
+        ref_existing=$'\n'"$ref_existing"$'\n'
+        ref_total=$(awk 'NF {n++} END {print n+0}' <<< "$ref_text") || ref_total="확인 불가"
+    fi
     while IFS= read -r ref_line; do
         [[ -n "$ref_line" ]] || continue
         # 긴 규칙 목록은 원본 출력에 전부 남긴다. 경로와 제목의 반복으로
         # 저장할 JSON이 커지지 않도록 현황에는 앞부분만 싣는다.
         if [[ "$ref_title" == *"연속 규칙·옵션" && -n "${CIIP_COMMAND_LOG:-}" ]]; then
+            # 옵션이 없어 본문에 이미 원문이 남은 규칙은 다시 표시하지 않는다.
+            if [[ "$ref_existing" == *$'\n'"$ref_line"$'\n'* ]]; then
+                continue
+            fi
             if (( ref_shown == 20 )); then
-                command_result+=$'\n'"- 참고 $ref_title: 이후 생략 (전체 규칙은 원본 출력 참조)"
+                command_result+=$'\n'"- 참고 $ref_title: 총 ${ref_total}건, 앞 20건 이후 생략 (전체 규칙은 원본 출력 참조)"
                 break
             fi
             ref_shown=$((ref_shown + 1))
@@ -31,7 +45,7 @@ unix_ref_file() {
     unix_ref_record unix_ref_read_file "$@"
 }
 
-# 파일 원문을 로그에 남기지 않고 필요한 필드만 먼저 선택한다.
+# 필요한 줄을 골라 원문 그대로 남긴다.
 unix_ref_read_file() {
     local ref_key="$1" ref_path="$2" ref_title="$3" ref_arg="${4:-}" ref_rows ref_dir
     ref_dir="${ref_path%/*}"
@@ -43,17 +57,17 @@ unix_ref_read_file() {
             -f "$SCRIPT_DIR/lib/commercial_reference.awk" "$ref_path" 2>/dev/null); then
         ref_rows="확인 불가"
     fi
-    local ref_display ref_summary
+    local ref_display ref_count
     ciip_display_name ref_display "$ref_path"
-    # 공유 경로는 원본 출력에 한 번만 남긴다. 현황에는 설정과 원문 위치를 연결한다.
+    # 공유 경로도 원문 그대로 두며, 긴 목록의 나머지는 원본 출력에 남는다.
     case "$ref_key" in
         exports|dfstab|anon)
-            if [[ -n "$ref_rows" && -n "${CIIP_COMMAND_LOG:-}" && "$ref_rows" != "파일 없음" && "$ref_rows" != "확인 불가" ]]; then
-                ref_summary=$(awk '{
-                    for (i=1;i<=NF;i++) if ($i ~ /^(\/|["\047]\/)/) $i="(공유 경로 생략)"
-                    print $0
-                }' <<< "$ref_rows") || ref_summary="확인 불가"
-                ref_rows="경로 포함 원문은 원본 출력 참조"$'\n'"$ref_summary"
+            if [[ -n "$ref_rows" && -n "${CIIP_COMMAND_LOG:-}" ]]; then
+                ref_count=$(awk 'END {print NR}' <<< "$ref_rows") || ref_count=0
+                if (( ref_count > 20 )); then
+                    ref_rows=$(awk 'NR<=20' <<< "$ref_rows") || ref_rows="확인 불가"
+                    ref_rows+=$'\n'"총 ${ref_count}건, 앞 20건 이후 생략 (원본 출력 참조)"
+                fi
             fi ;;
     esac
     unix_ref_lines "$ref_display $ref_title" "${ref_rows:-설정 없음}"
@@ -231,7 +245,7 @@ unix_ref_relay() {
     for ref_path in "$1/mail/sendmail.cf" "$1/sendmail.cf"; do
         [[ -e "$ref_path" || -L "$ref_path" ]] || continue
         unix_ref_file relay "$ref_path" "릴레이 규칙"
-        if [[ "$command_result" == *"Kaccess /mail/access"* ]]; then ref_map=1; fi
+        if [[ "$command_result" == *"릴레이 규칙: Kaccess"* ]]; then ref_map=1; fi
     done
     if (( ref_map )); then unix_ref_file access "$1/mail/access" "RELAY 허용 원본"; fi
     for ref_path in "$1/exim.conf" "$1/exim/exim.conf" "$1/exim/configure" "$1/exim4/exim4.conf" "$1/exim4/exim4.conf.template" "$1/exim4/configure"; do
@@ -270,7 +284,7 @@ unix_ref_read_ftp_lists() {
         ref_uid=""
         # 판정 단계에서 기록한 숫자 UID만 재사용한다. 이름은 로컬 passwd에서 찾는다.
         command_quote "$ref_path" ref_quoted
-        if [[ -n "${CIIP_REFERENCE_MAIN:-}" && -r "$CIIP_REFERENCE_MAIN.text" ]]; then
+        if [[ -n "${CIIP_REFERENCE_MAIN:-}" && -f "$CIIP_REFERENCE_MAIN.text" && -r "$CIIP_REFERENCE_MAIN.text" ]]; then
             while IFS= read -r ref_entry; do
                 [[ "$ref_entry" == "$ LC_ALL=C ls -ldnL $ref_quoted" ]] || continue
                 IFS= read -r ref_listing || break
@@ -279,7 +293,7 @@ unix_ref_read_ftp_lists() {
                 break
             done < "$CIIP_REFERENCE_MAIN.text" || ref_uid=""
         fi
-        if [[ ! -f "$ref_path" || ! -r "$ref_path" || ! -f "$1" ]] ||
+        if [[ ! -f "$ref_path" || ! -r "$ref_path" || ! -f "$1" || ! -r "$1" ]] ||
             ! ref_rows=$(command_exec awk -v pick=ftp_list -v owner="$ref_uid" -f "$SCRIPT_DIR/lib/commercial_reference.awk" "$1" "$ref_path" 2>/dev/null); then
             ref_rows="확인 불가"
         fi
@@ -288,12 +302,10 @@ unix_ref_read_ftp_lists() {
 }
 
 unix_ref_snmp() {
-    local ref_path ref_kind
+    local ref_path
     for ref_path in "$@"; do
         [[ -e "$ref_path" || -L "$ref_path" ]] || continue
-        ref_kind=net
-        if [[ "$ref_path" == */snmpdv3.conf ]]; then ref_kind=aixv3; fi
-        unix_ref_file snmp "$ref_path" "출발지·권한 범위" "$ref_kind"
+        unix_ref_file snmp "$ref_path" "접근 설정"
     done
 }
 
@@ -315,19 +327,14 @@ unix_ref_telnet() {
         ref_path="${ref_line#*(}"
         ref_path="${ref_path%): *}"
         [[ "$ref_path" != "$1/issue" ]] || continue
-        case "$ref_path" in
-            */passwd|*/shadow|*/gshadow|*/security/*|*/auth/*|*/../*|*\\*)
-                unix_ref_lines "Telnet 배너" "내용 생략" ;;
-            *)
-                if [[ -L "$ref_path" ]]; then unix_ref_lines "Telnet 배너" "확인 불가 (링크)"
-                else unix_ref_file text "$ref_path" "Telnet 배너 본문"; fi ;;
-        esac
+        if [[ -L "$ref_path" ]]; then unix_ref_lines "Telnet 배너" "확인 불가 (링크)"
+        else unix_ref_file text "$ref_path" "Telnet 배너 본문"; fi
     done <<< "$command_result"
 }
 
 unix_ref_log_rules() {
     local ref_path
-    for ref_path in "$1/syslog.conf" "$1/rsyslog.conf" "$1"/rsyslog.d/*.conf; do
+    for ref_path in "$1/syslog.conf" "$1/rsyslog.conf" "$1"/rsyslog.d/*.conf "$1/syslog-ng/syslog-ng.conf"; do
         [[ -e "$ref_path" || -L "$ref_path" ]] || continue
         unix_ref_file syslog "$ref_path" "로그 설정"
     done

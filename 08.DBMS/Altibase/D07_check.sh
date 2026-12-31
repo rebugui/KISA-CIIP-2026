@@ -121,6 +121,7 @@ altibase_server_executable() {
     interpreter=$(command_exec readlink "$dir/exe") || return 1
     case "$interpreter" in /usr/bin/qemu-x86_64|/usr/bin/qemu-x86_64-static) ;; *) return 1 ;; esac
     : > "$scratch/qemu-paths"
+    command_exec LC_ALL=C tr '\000' '\n' < "$dir/cmdline" >/dev/null 2>&1 || :
     local read_rc=0
     interpreter=""
     { IFS= read -r -d '' interpreter && IFS= read -r -d '' guest; } < "$dir/cmdline" || read_rc=$?
@@ -184,7 +185,7 @@ altibase_scoped_account() {
     fi
     [[ -n "$evidence" ]] || evidence="- 대상 DB 리스너 소유 계정: 확인 불가$(altibase_visible_processes)"
     if [[ -f "$scratch/qemu-paths" ]]; then
-        evidence+=$'\n- 표시 범위: 앞 두 실행 경로만 표시. 나머지 실행 인자는 비밀번호가 있을 수 있어 표시하지 않음'
+        evidence+=$'\n- 실행 인자: 원본 출력에 전체 표시'
     fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$verdict" "$description" "$evidence" \
         "" \

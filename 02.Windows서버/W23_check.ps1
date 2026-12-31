@@ -194,6 +194,11 @@ $criteria_good = "공유 서비스를 사용하지 않거나, 익명 인증 사�
 $criteria_bad = "공유 서비스를 사용하거나, 익명 인증 사용함으로 설정된 경우"
 $remediation = "공유 서비스를 사용하지 않는 경우 서비스 중지, 사용할 경우 익명 인증 사용 안 함 설정 적용"
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

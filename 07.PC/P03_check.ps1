@@ -87,6 +87,11 @@ $criteria_good = '복구 콘솔 자동 로그온 허용이''사용 안 함''으�
 $criteria_bad = '복구 콘솔 자동 로그온 허용이''사용''으로 설정된 경우'
 $remediation = '복구 콘솔 자동 로그온 허용''사용 안 함''으로 설정'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipPcSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

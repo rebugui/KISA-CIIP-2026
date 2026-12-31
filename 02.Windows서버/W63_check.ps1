@@ -82,6 +82,11 @@ $criteria_good = "컴퓨터 시계 동기화 최대 허용 오차 값이 5분 �
 $criteria_bad = "컴퓨터 시계 동기화 최대 허용 오차 값이 5분 초과인 경우"
 $remediation = "Kerberos 사용 시 컴퓨터 시계 동기화 최대 허용 오차 값 5분 이하로 설정"
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

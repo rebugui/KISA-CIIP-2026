@@ -59,6 +59,12 @@ diagnose_dbms_account_sharing() {
                     accounts[key]=1
                     total++
                     names[total]=$0
+                } else if ($0 ~ /^CIIP:D02:LOCKED:.+:END$/) {
+                    sub(/^CIIP:D02:LOCKED:/, "")
+                    sub(/:END$/, "")
+                    key="account:" $0
+                    if ($0 ~ /[[:cntrl:]]/ || key in locked) invalid=1
+                    locked[key]=1
                 } else {
                     invalid=1
                 }
@@ -76,6 +82,7 @@ diagnose_dbms_account_sharing() {
                 if ($2 == "SHARED") shared++
             }
             END {
+                for (key in locked) if (!(key in accounts)) invalid=1
                 if (invalid || count_seen != 1 || expected != total) exit 1
                 required_count=split(ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"], required, "\n")
                 for (i=1; i<=required_count; i++) {

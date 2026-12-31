@@ -30,7 +30,8 @@ unix_path_blocked() {
 
 audit_unix_snmp_community() {
     local platform="$1" etc="$2" file dialect counts checked weak unresolved
-    local total=0 own=0 violations=0 scoped_weak=0 pending=0 details="" display
+    local total=0 own=0 violations=0 scoped_weak=0 unsure_weak=0 pending=0 details="" display
+    local unsure
     local files=("$etc/snmp/snmpd.conf" "$etc/snmp/snmpd.local.conf" "$etc/snmp/snmp.conf" "$etc/snmp/snmp.local.conf") scoped
     diagnosis_result="MANUAL"
     status="수동진단"
@@ -39,7 +40,11 @@ audit_unix_snmp_community() {
 
     case "$platform" in
         AIX) files+=("$etc/snmpd.conf" "$etc/snmpdv3.conf") ;;
-        HP-UX) files+=("$etc/SnmpAgent.d/snmpd.conf") ;;
+        HP-UX)
+            files+=("$etc/SnmpAgent.d/snmpd.conf")
+            [[ "$etc/snmpd.conf" -ef "$etc/SnmpAgent.d/snmpd.conf" ]] || files+=("$etc/snmpd.conf")
+            files+=("$etc/snmp/conf/snmpd.conf")
+            ;;
         Solaris) files+=("$etc/sma/snmp/snmpd.local.conf" "$etc/net-snmp/snmp/snmpd.local.conf" "$etc/sma/snmp/snmpd.conf" "$etc/net-snmp/snmp/snmpd.conf") ;;
     esac
     for file in "${files[@]}"; do
@@ -49,13 +54,16 @@ audit_unix_snmp_community() {
         fi
         [[ -e "$file" || -L "$file" ]] || continue
         case "$file" in
-            "$etc/snmpd.conf"|"$etc/snmpdv3.conf") dialect=aix ;;
+            "$etc/snmpd.conf") dialect=any ;;
             "$etc/SnmpAgent.d/snmpd.conf") dialect=hpux ;;
+            "$etc/snmp/conf/snmpd.conf") dialect=any ;;
             *) dialect=net ;;
         esac
-        scoped=0
+        scoped=0 unsure=0
+        # 이 경로는 가이드의 HP-UX 절차에 없어 실행 중인 snmpd가 읽는지 확인할 수 없다.
+        [[ "$file" != "$etc/snmp/conf/snmpd.conf" ]] || unsure=1
         [[ "$file" != */snmp.conf && "$file" != */snmp.local.conf ]] || scoped=1
-        if [[ -f "$file" ]] && counts=$(command_exec LC_ALL=C awk -v scoped="$scoped" -v dialect="$dialect" '# Count policy results without emitting community values or credentials.
+        if [[ -f "$file" ]] && counts=$(command_exec LC_ALL=C awk -v unsure="$unsure" -v scoped="$scoped" -v dialect="$dialect" '# Count policy results without emitting community values or credentials.
 /^[[:space:]]*#/ { next }
 # snmpd는 snmp.conf에서 [snmpd] 구역만 읽는다. 구역 이름 뒤에 지시자가 있으면 그 줄에만 적용된다.
 scoped {
@@ -79,15 +87,18 @@ scoped {
         unresolved++
         next
     }
-    if (dialect == "net" && directive ~ /^(ro|rw)community6?$/) value=$2
-    else if (dialect == "net" && directive ~ /^com2sec(6|unix)?$/)
+    if (dialect ~ /^(net|any)$/ && directive ~ /^(ro|rw)community6?$/) value=$2
+    else if (dialect ~ /^(net|any)$/ && directive ~ /^com2sec(6|unix)?$/)
         value=($2 == "-Cn" ? $6 : $4)
-    else if (dialect == "aix" && directive == "community") value=$2
-    else if (dialect == "hpux" && tolower($0) ~ /^[[:space:]]*(get|set)-community-name[[:space:]]*:/) {
+    else if (unsure && directive ~ /^(read|write)-community$/) value=$2
+    else if (dialect ~ /^(hpux|any)$/ && tolower($0) ~ /^[[:space:]]*(get|set)-community-name[[:space:]]*:/) {
         value=$0
         sub(/^[^:]*:[[:space:]]*/, "", value)
         sub(/[[:space:]].*$/, "", value)
-    } else next
+    } else {
+        if (dialect ~ /^(hpux|any)$/ && directive ~ /^(get|set)-community-name($|=)/) unresolved++
+        next
+    }
 
     if (value == "" || value ~ /["\\]/ || value ~ /^#/ || value ~ /[^!-~]/) {
         unresolved++
@@ -100,7 +111,7 @@ scoped {
         weak++
         name=$1
         sub(/:.*/, "", name)
-        print "  -", NR "행", name
+        print "  -", NR "행", name, value
     }
 }
 END { printf "%d:%d:%d", checked, weak, unresolved }' "$file" 2>/dev/null) &&
@@ -111,13 +122,16 @@ END { printf "%d:%d:%d", checked, weak, unresolved }' "$file" 2>/dev/null) &&
                 if (( scoped )); then
                     scoped_weak=$((scoped_weak + weak))
                     details+=$'\n'"- 적용 여부 확인 필요 $display의 [snmpd] 구역(기준 미충족 ${weak}건):"$'\n'"${counts%$'\n'*}"
+                elif (( unsure )); then
+                    unsure_weak=$((unsure_weak + weak))
+                    details+=$'\n'"- 적용 여부 확인 필요 $display(기준 미충족 ${weak}건):"$'\n'"${counts%$'\n'*}"
                 else
                     details+=$'\n'"- 미충족 $display:"$'\n'"${counts%$'\n'*}"
                 fi
             fi
             total=$((total + checked))
             # snmp.conf의 값은 실행 중인 snmpd에 적용되는지 확인할 수 없어 양호나 취약의 근거로 쓰지 않는다.
-            if (( scoped )); then
+            if (( scoped || unsure )); then
                 pending=$((pending + weak + unresolved))
             else
                 own=$((own + checked))
@@ -139,6 +153,8 @@ END { printf "%d:%d:%d", checked, weak, unresolved }' "$file" 2>/dev/null) &&
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="확인한 기본 경로의 community가 복잡성 기준을 충족합니다."
+    elif (( unsure_weak > 0 )); then
+        inspection_summary="/etc/snmp/conf/snmpd.conf에 복잡성 기준을 충족하지 않는 community가 있습니다. 실행 중인 snmpd가 이 파일을 읽는지 확인하세요."
     elif (( scoped_weak > 0 )); then
         inspection_summary="snmp.conf의 [snmpd] 구역에 복잡성 기준을 충족하지 않는 community가 있습니다. 실행 중인 snmpd에 적용되는지 확인하세요."
     fi
@@ -170,6 +186,32 @@ diagnose() {
     local service_state="" service_evidence="" service_query=""
     read_unix_service_state HP-UX snmp /etc
     apply_unix_service_state SNMP
+    if ciip_reference_begin; then
+        local ref_file ref_name ref_lines
+        for ref_file in /etc/SnmpAgent.d/snmpd.conf /etc/snmpd.conf /etc/snmp/snmpd.conf /etc/snmp/conf/snmpd.conf \
+            /etc/snmp/snmpd.local.conf /etc/snmp/snmp.conf /etc/snmp/snmp.local.conf; do
+            ciip_display_name ref_name "$ref_file"
+            # 판정에서 읽는 나머지 파일은 있을 때만 적는다.
+            if [[ "$ref_file" == */snmpd.local.conf || "$ref_file" == */snmp.conf || "$ref_file" == */snmp.local.conf ]] &&
+               [[ ! -e "$ref_file" && ! -L "$ref_file" ]] && ! unix_path_blocked "$ref_file"; then continue; fi
+            if [[ ! -e "$ref_file" && ! -L "$ref_file" ]]; then
+                if unix_path_blocked "$ref_file"; then command_result+=$'\n'"- 참고 $ref_name: 확인 불가"
+                else command_result+=$'\n'"- 참고 $ref_name: 파일 없음"; fi
+            elif [[ -f "$ref_file" && -r "$ref_file" ]] && ref_lines=$(command_exec LC_ALL=C awk '
+                !/^[[:space:]]*(#|$)/ { print "  - " NR "행 " $0 }
+            ' "$ref_file" 2>/dev/null); then
+                command_result+=$'\n'"- 참고 $ref_name 설정 줄:"
+                if [[ -n "$ref_lines" ]]; then command_result+=$'\n'"$ref_lines"; else command_result+=" 없음"; fi
+            else
+                command_result+=$'\n'"- 참고 $ref_name: 확인 불가"
+            fi
+        done
+        if ref_lines=$(command_exec uname -a 2>/dev/null); then command_result+=$'\n'"- 참고 운영체제: $ref_lines"
+        else command_result+=$'\n- 참고 운영체제: 확인 불가'; fi
+        ciip_reference_end
+    else
+        command_result+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+    fi
 
     save_dual_result \
         "${ITEM_ID}" \

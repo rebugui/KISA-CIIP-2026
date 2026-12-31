@@ -86,6 +86,23 @@ try {
         $commandOutput += "`n- 인증 방식: 확인 불가"
     }
 }
+# TlntSvr가 아닌 Telnet 서비스는 인증 방식을 알 수 없으므로 담당자가 확인한다.
+try {
+    $others = @(Invoke-CiipCommand { Get-CimInstance -ClassName Win32_Service -Filter "State='Running'" -ErrorAction Stop } -Fields Name,DisplayName,State,PathName |
+        Where-Object { $_.Name -ne 'TlntSvr' -and ($_.Name -match 'telnet' -or $_.DisplayName -match 'telnet') })
+    $commandOutput += "`n- 실행 중인 다른 Telnet 서비스: $(if ($others.Count) { "$($others.Count)개" } else { '없음' })"
+    foreach ($other in $others) { $commandOutput += "`n- 다른 Telnet 서비스: $($other.Name), 표시 이름 $($other.DisplayName), 실행 파일 $($other.PathName)" }
+    if ($others.Count -and $finalResult -ne 'VULNERABLE') {
+        $finalResult = 'MANUAL'
+        $summary = "Telnet 이름을 가진 다른 서비스가 실행 중입니다($(($others | ForEach-Object { $_.Name }) -join ', ')). Telnet 서버인지, 비밀번호가 평문으로 전송되는지 확인하세요."
+    }
+} catch {
+    $commandOutput += "`n- 실행 중인 다른 Telnet 서비스: 확인 불가"
+    if ($finalResult -ne 'VULNERABLE') {
+        $finalResult = 'MANUAL'
+        $summary = '실행 중인 서비스 목록을 읽지 못했습니다. Microsoft Telnet 서버와 다른 Telnet 서비스가 실행 중인지 확인하세요.'
+    }
+}
 $status = switch ($finalResult) {
     'GOOD' { '양호' }; 'VULNERABLE' { '취약' }; 'N/A' { 'N/A' }; default { '수동진단' }
 }
@@ -96,6 +113,17 @@ $threat = "Telnet 서비스는 평문으로 데이터를 송수신하기 때문�
 $criteria_good = "Telnet 서비스가 구동되어 있지 않거나 인증 방법이 NTLM인 경우"
 $criteria_bad = "Telnet 서비스가 구동되어 있으며 인증 방법이 NTLM이 아닌 경우"
 $remediation = "불필요시 서비스 중지/사용 안 함 설정, 사용 시 인증 방법으로 NTLM만 사용"
+
+try {
+    $ciipListeners = @(Invoke-CiipCommand {
+        [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() | Where-Object { $_.Port -eq 23 } | ForEach-Object { [string]$_ }
+    } -Display '[Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners() (23번 포트)')
+    $commandOutput += "`n- 참고 TCP 23번 포트 수신: $(if ($ciipListeners.Count) { $ciipListeners -join ', ' } else { '없음' })"
+} catch { $commandOutput += "`n- 참고 TCP 23번 포트 수신: 확인 불가" }
+try {
+    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+    $commandOutput += Get-CiipRegistryNote 'HKLM:\SOFTWARE\Microsoft\TelnetServer\1.0' SecurityMechanism 'Telnet 서버 인증 저장값'
+} catch { $commandOutput += "`n- 참고 Telnet 서버 인증 저장값: 확인 불가" }
 
 # Save results using lib
 Save-DualResult -ItemId $ITEM_ID `

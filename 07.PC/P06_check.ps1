@@ -68,7 +68,7 @@ try {
         else { '- Messenger 서비스: 확인 불가' }
 }
 try {
-    $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Messenger\Client' -ErrorAction Stop } -Fields Disabled
+    $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Messenger\Client' -ErrorAction Stop }
     $policyText = if ($null -ne $policy.Disabled) { $policy.Disabled }
         elseif ($null -ne $policy -and !$policy.PSObject.Properties['Disabled']) { '미설정' }
         else { '확인 불가' }
@@ -91,7 +91,7 @@ foreach ($root in $roots) {
     try {
         $appPath = "$root\Microsoft\Windows\CurrentVersion\Uninstall\*"
         $query = "Get-ItemProperty -Path $(ConvertTo-CiipArgument $appPath) -ErrorAction Stop"
-        $apps = Invoke-CiipCommand { Get-ItemProperty -Path "$root\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction Stop } -Display $query -Fields DisplayName
+        $apps = Invoke-CiipCommand { Get-ItemProperty -Path "$root\Microsoft\Windows\CurrentVersion\Uninstall\*" -ErrorAction Stop } -Display $query
         foreach ($app in $apps) {
             if ($app.DisplayName -match "(?<![a-z])(?:$knownNames)(?![a-z])") {
                 $installedCandidate = $true
@@ -145,6 +145,11 @@ try {
     else { $ciipPrevent = '확인 불가' }
     $commandOutput += "`n- 참고 Messenger 정책 PreventRun: $ciipPrevent"
 } catch { $commandOutput += "`n- 참고 Messenger 정책 PreventRun: 확인 불가" }
+
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipPcSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

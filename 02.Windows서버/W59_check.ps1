@@ -39,7 +39,7 @@ $status = '수동진단'
 $summary = '적용 중인 보안 정책에서 LAN Manager 인증 수준과 이 서버 역할에 적용되는 기본값을 대조하세요.'
 $commandExecuted = '실행 없음: LAN Manager 인증 수준 조회 전 중단'
 try {
-    $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -ErrorAction Stop } -Fields LmCompatibilityLevel
+    $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Lsa' -ErrorAction Stop }
     $level = $policy.LmCompatibilityLevel
     if ($null -ne $policy -and !$policy.PSObject.Properties['LmCompatibilityLevel']) {
         $commandOutput = '- LmCompatibilityLevel: 미설정'

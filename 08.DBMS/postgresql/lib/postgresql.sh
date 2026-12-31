@@ -47,6 +47,7 @@ dbms_unchecked_targets() {
                 WHERE $pg_admin_role_filter
                 UNION ALL SELECT 'CIIP:ADMIN_DONE';") || return 1
             [[ $'\n'"$rows"$'\n' == *$'\nCIIP:ADMIN_DONE\n'* ]] || return 1
+            dbms_used_material APPROVED_SUPERUSERS "${CIIP_POSTGRES_APPROVED_SUPERUSERS:-}"
             while IFS= read -r line; do
                 [[ "$line" == CIIP:ADMIN:* || "$line" == CIIP:ADMIN_REVIEW:* ]] || continue
                 # A name with control characters cannot be listed, so it is never compared.
@@ -381,6 +382,7 @@ diagnose_postgresql_role_policy() {
     local database="${5:-postgres}"
     if [[ "${catalog_arguments[0]:-}" == --print-evidence-sql ]]; then
         pg_print_sql "$(pg_roles_query "$inventory")"
+        if [[ "$ITEM_ID" == D-02 ]]; then pg_print_sql "$(pg_nologin_roles_query)"; fi
         return
     fi
     local allow_empty=0
@@ -421,7 +423,7 @@ diagnose_postgresql_role_policy() {
         return 0
     fi
 
-    local roles counts total excess role display role_rows=""
+    local roles counts total excess role display role_rows="" nologin="" closed=0
     local roles_query="$(pg_roles_query "$inventory")"
     command_result="- ${role_label} 목록: 확인 불가"
     inspection_summary="${role_label} 목록을 조회할 수 없습니다."
@@ -444,7 +446,14 @@ diagnose_postgresql_role_policy() {
             inspection_summary="사용자 객체의 소유자가 모두 슈퍼유저 역할입니다."
         elif [[ -f "$policy_file" && -r "$policy_file" ]]; then
             dbms_submission "$policy_file"
-            if counts="$(LC_ALL=C awk -v allow_empty="$allow_empty" -v bom=$'\xef\xbb\xbf' '
+            # 로그인할 수 없는 역할. 이 조회가 없는 이전 제출 자료에서는 모두 로그인할 수 있는 것으로 본다.
+            if [[ "$ITEM_ID" == D-02 ]]; then
+                nologin=$(PGDATABASE="$database" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$database" -XAt -w -v ON_ERROR_STOP=1 \
+                    -h "${DB_HOST}" -p "${DB_PORT}" -U "${DB_ADMIN_USER}" \
+                    -c "$(pg_nologin_roles_query)" </dev/null 2>/dev/null) || nologin=""
+            fi
+            if counts="$(PG_NOLOGIN="$nologin" LC_ALL=C awk -v allow_empty="$allow_empty" -v bom=$'\xef\xbb\xbf' '
+                BEGIN { n=split(ENVIRON["PG_NOLOGIN"], rows, "\n"); for (i=1; i<=n; i++) if (sub(/^NOLOGIN:/, "1:", rows[i])) nologin[rows[i]]=1 }
                 FILENAME == ARGV[1] {
                     if (FNR == 1 && index($0, bom) == 1) $0=substr($0, length(bom)+1)
                     sub(/\r$/, "")
@@ -459,16 +468,22 @@ diagnose_postgresql_role_policy() {
                     seen[$0]=1
                     total++
                     names[total]=substr($0,3)
-                    if (!($0 in approved)) excess++
+                    if (!($0 in approved)) { if ($0 in nologin) closed++; else excess++ }
                 }
                 END {
                     if (invalid || !policy_rows || (!total && !allow_empty)) exit 1
-                    print total+0, excess+0
-                    for (i=1; i<=total; i++) print "1:" (("1:" names[i]) in approved ? "승인" : "미승인") ": " names[i]
+                    print total+0, excess+0, closed+0
+                    for (i=1; i<=total; i++) print "1:" (("1:" names[i]) in approved ? "승인" : "미승인") (("1:" names[i]) in nologin ? "(로그인 불가)" : "") ": " names[i]
                 }
             ' /dev/fd/3 - 3< "$policy_file" <<< "$roles")"; then
-                read -r total excess <<< "$counts"
-                command_result="- ${role_label}: ${total}개"$'\n'"- 승인 목록에 없는 역할: ${excess}개"
+                read -r total excess closed <<< "$counts"
+                if [[ "$ITEM_ID" == D-02 ]]; then
+                    command_result="- ${role_label}: ${total}개"
+                    command_result+=$'\n'"- 로그인 가능한 미승인 역할: ${excess}개"
+                    command_result+=$'\n'"- 미승인이지만 로그인할 수 없는 역할: ${closed}개"
+                else
+                    command_result="- ${role_label}: ${total}개"$'\n'"- 승인 목록에 없는 역할: ${excess}개"
+                fi
                 if (( total )); then role_rows=${counts#*$'\n'}; fi
                 if (( excess )); then
                     diagnosis_result="VULNERABLE"
@@ -478,6 +493,7 @@ diagnose_postgresql_role_policy() {
                     diagnosis_result="GOOD"
                     status="양호"
                     inspection_summary="확인한 ${role_label}이 모두 승인 목록에 포함됩니다."
+                    if (( closed )); then inspection_summary="승인 목록에 없는 ${role_label}은 모두 로그인할 수 없습니다."; fi
                     if [[ "$ITEM_ID" == D-20 ]]; then inspection_summary="확인한 ${role_label}이 모두 승인된 관리자 목록에 포함됩니다."; fi
                 fi
             else
@@ -538,6 +554,11 @@ pg_database_inventory() {
         FROM pg_catalog.pg_database WHERE datallowconn ORDER BY datname;"
 }
 
+# 역할 목록과 섞이지 않게 앞에 다른 표시를 붙인다.
+pg_nologin_roles_query() {
+    printf '%s' "SELECT 'NOLOGIN:' || rolname FROM pg_catalog.pg_roles WHERE NOT rolcanlogin AND rolname !~ '[[:cntrl:]]' ORDER BY rolname"
+}
+
 pg_roles_query() {
     local inventory="$1"
     printf '%s\n' "SELECT CASE WHEN rolname IS NULL OR rolname ~ '[[:cntrl:]]' THEN '0:'
@@ -548,7 +569,8 @@ dbms_reference_fetch() {
     local ref_db
     local -a ref_args=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
     if pg_has_submission; then return 2; fi
-    if [[ "$ITEM_ID" != D-20 ]]; then pg_scope_read "$1"; return; fi
+    if [[ "$ITEM_ID" == D-11 ]]; then pg_note_public "$1"; return; fi
+    if [[ "$ITEM_ID" != D-20 && "$ITEM_ID" != D-26 ]]; then pg_scope_read "$1"; return; fi
     ref_db=$(pg_scope_db "$ITEM_ID")
     if [[ -n "${DB_HOST:-}" ]]; then ref_args+=(-h "$DB_HOST"); fi
     PGDATABASE="$ref_db" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$ref_db" -XAt -w \
@@ -563,7 +585,10 @@ dbms_report_reference() {
                 dbms_reference_rows 'postgres 로그인 허용' "SELECT 'CIIP:REF:'||rolcanlogin::text FROM pg_catalog.pg_roles WHERE rolname='postgres'"
             fi ;;
         D-02)
-            dbms_reference_rows '역할별 로그인 허용' "SELECT 'CIIP:REF:'||regexp_replace(rolname,'[[:cntrl:]]','?','g')||': '||rolcanlogin::text FROM pg_catalog.pg_roles ORDER BY rolname" ;;
+            dbms_reference_rows '역할별 로그인 허용' "SELECT 'CIIP:REF:'||regexp_replace(rolname,'[[:cntrl:]]','?','g')||': '||rolcanlogin::text FROM pg_catalog.pg_roles ORDER BY rolname"
+            dbms_reference_rows '로그인할 수 없는 역할의 구성원' "SELECT 'CIIP:REF:'||regexp_replace(r.rolname||': '||m.rolname,'[[:cntrl:]]','?','g')
+                FROM pg_catalog.pg_auth_members a JOIN pg_catalog.pg_roles r ON r.oid=a.roleid JOIN pg_catalog.pg_roles m ON m.oid=a.member
+                WHERE NOT r.rolcanlogin ORDER BY r.rolname, m.rolname" ;;
         D-08)
             if [[ "$2" != *"신규 비밀번호의 기본 암호 방식: "* || "$2" == *"직접 조회하지 못해"* ]]; then
                 dbms_reference_rows 'password_encryption' "SELECT 'CIIP:REF:'||current_setting('password_encryption')"
@@ -597,4 +622,65 @@ dbms_report_reference() {
                     WHERE left(n.nspname,3)<>'pg_' AND n.nspname<>'information_schema' AND encode(convert_to(r.rolname,'UTF8'),'hex') IN ($ref_keys)"
             fi ;;
     esac
+}
+
+pg_note_public() {
+    local databases db rows seen=0
+    local -a opts=(-XAt -w -v ON_ERROR_STOP=1 -U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
+    if [[ -n "${DB_HOST:-}" ]]; then opts+=(-h "$DB_HOST"); fi
+    databases=$(pg_scope_read "$(pg_database_inventory)") || return 1
+    while IFS= read -r db; do
+        [[ "$db" == CIIP:DB:?* ]] || continue
+        db=${db#CIIP:DB:}
+        [[ "$db" != *=* && "$db" != *://* && "$db" != *[[:cntrl:]]* ]] || return 1
+        rows=$(PGDATABASE="$db" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$db" "${opts[@]}" -c "$1") || return 1
+        printf '%s\n' "$rows"
+        seen=1
+    done <<< "$databases"
+    [[ "$seen" == 1 ]]
+}
+
+pg_note_file() {
+    if [[ "${PGDATA:-}" == /* && -z "${PGHOSTADDR:-}${PGSERVICE:-}" &&
+          "${DB_HOST:-${PGHOST:-localhost}}" == localhost ]]; then
+        dbms_note_config "$PGDATA/$1" "점검 호스트 PGDATA/$1 (줄 번호)" pg
+    else printf -- '- 참고 PGDATA/%s: 확인 불가 (로컬 경로 미확인)\n' "$1"; fi
+}
+
+dbms_extra_notes() {
+    local location
+    case "$1" in
+        D-01)
+            dbms_note_host
+            ciip_display_name location "${PGDATA:-미지정}"
+            printf -- '- 참고 입력 PGDATA: %s\n' "$location"
+            if (( ! ref_count )); then
+                dbms_reference_rows 'postgres 역할 / rolcanlogin' "SELECT 'CIIP:REF:postgres / '||rolcanlogin::text FROM pg_catalog.pg_roles WHERE rolname='postgres'"
+            fi ;;
+        D-04)
+            dbms_reference_rows '슈퍼유저 이름 / usesysid / usecreatedb / userepl / usebypassrls / valuntil / useconfig' "SELECT 'CIIP:REF:'||regexp_replace(concat_ws(' / ',usename,usesysid,usecreatedb,userepl,coalesce(row_to_json(u)->>'usebypassrls','확인 불가'),coalesce(valuntil::text,'NULL'),
+                coalesce((SELECT string_agg(c,', ') FROM unnest(useconfig) c),'NULL')),'[[:cntrl:]]','?','g') FROM pg_catalog.pg_user u WHERE usesuper ORDER BY usename" ;;
+        D-14)
+            dbms_note_paths "$2"
+            while IFS= read -r location; do
+                [[ "$location" =~ ^-\ 로그\ 디렉터리\ (/.*):\ [0-7]{3,4}(\ .*)?$ && -d "${BASH_REMATCH[1]}" ]] || continue
+                dbms_note_directory '로그 폴더의 파일' "${BASH_REMATCH[1]}"
+                break
+            done <<< "$2" ;;
+        D-02|D-06)
+            dbms_reference_rows '역할 / rolcanlogin / rolsuper' "SELECT 'CIIP:REF:'||regexp_replace(rolname,'[[:cntrl:]]','?','g')||' / '||rolcanlogin::text||' / '||rolsuper::text FROM pg_catalog.pg_roles ORDER BY rolname" ;;
+        D-10)
+            if command -v ip >/dev/null; then dbms_note_command '점검 호스트 IPv4' ip -4 addr show
+            else dbms_note_command '점검 호스트 인터페이스' ifconfig -a; fi
+            pg_note_file pg_hba.conf
+            dbms_reference_rows 'port / inet_server_addr / inet_server_port / inet_client_addr' "SELECT 'CIIP:REF:'||concat_ws(' / ',current_setting('port'),coalesce(inet_server_addr()::text,'NULL'),coalesce(inet_server_port()::text,'NULL'),coalesce(inet_client_addr()::text,'NULL'))"
+            dbms_reference_rows 'HBA 행 / 인증 옵션' "SELECT 'CIIP:REF:'||line_number||' / '||CASE WHEN error IS NOT NULL THEN '형식 확인 필요' ELSE regexp_replace(array_to_string(options,', '),'[[:cntrl:]]','?','g') END FROM pg_catalog.pg_hba_file_rules WHERE error IS NOT NULL OR array_length(options,1)>0 ORDER BY line_number" ;;
+        D-11)
+            dbms_reference_rows 'PUBLIC 권한 DB / 부여자 / 스키마 / 테이블 / 권한 / 재부여 / 계층' "SELECT 'CIIP:REF:'||regexp_replace(concat_ws(' / ',current_database(),grantor,table_schema,table_name,privilege_type,is_grantable,with_hierarchy),'[[:cntrl:]]','?','g') FROM information_schema.table_privileges WHERE grantee='PUBLIC' ORDER BY table_schema,table_name,privilege_type" ;;
+        D-25) dbms_reference_rows '빌드 정보' "SELECT 'CIIP:REF:'||version()" ;;
+        D-26)
+            pg_note_file postgresql.conf
+            dbms_reference_rows '로그 설정' "SELECT 'CIIP:REF:'||name||'='||setting FROM pg_catalog.pg_settings WHERE name LIKE 'log\_%' OR name IN ('logging_collector','pgaudit.log') ORDER BY name" ;;
+    esac
+    return 0
 }

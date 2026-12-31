@@ -40,6 +40,9 @@ fi
 if [[ "${checked:-0}" != 0 ]]; then
     evidence+=$'\n- 확인 범위: 지정한 헤더 증적만 점검했습니다. 증적이 없는 리스너·가상 호스트의 응답은 점검하지 않았습니다.'
 fi
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_jeus_headers
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

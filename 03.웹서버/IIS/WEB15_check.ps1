@@ -48,7 +48,7 @@ try {
                 throw
             }
             $rows = [Collections.Generic.List[object]]::new()
-            $rows.Add('(표시 속성: name, path, verb, modules, scriptProcessor 실행 파일 경로 및 인자 유무. 인자 내용 생략)')
+            $rows.Add('(표시 속성: name, path, verb, modules, scriptProcessor 실행 파일 경로와 인자)')
             if ($null -eq $config) {
                 $rows.Add('(출력 없음)')
                 Add-CiipCommandResult -Display $display -Value $rows
@@ -69,7 +69,7 @@ try {
                 }
                 $processor = [string]$handler.scriptProcessor -split '\|', 2
                 $exe = if ($processor[0]) { $processor[0] } else { '없음' }
-                $arguments = if ($processor.Count -gt 1 -and $processor[1]) { '있음 (생략)' } else { '없음' }
+                $arguments = if ($processor.Count -gt 1 -and $processor[1]) { $processor[1] } else { '없음' }
                 $rows.Add("처리 프로그램: $exe")
                 $rows.Add("인자: $arguments")
             }

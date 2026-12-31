@@ -78,6 +78,7 @@ audit_linux_world_writable() {
         fi
     done
 
+    reference_scan_roots=(${roots[@]+"${roots[@]}"})
     for root in ${roots[@]+"${roots[@]}"}; do
         if ! device="$(command_exec stat -Lc '%d' -- "$root" 2>/dev/null)"; then
             complete=false
@@ -147,6 +148,7 @@ GUIDELINE_REMEDIATION="worldwritable 파일 존재 여부를 확인하고 불필
 # 진단 수행
 diagnose() {
     local -a reference_paths=()
+    local -a reference_scan_roots=()
     local status inspection_summary command_result
     audit_linux_world_writable "$@"
     if (( $# )); then

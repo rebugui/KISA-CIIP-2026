@@ -21,6 +21,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
 source "${SCRIPT_DIR}/lib/unix_evidence.sh"
+source "${SCRIPT_DIR}/lib/aix_startup.sh"
 
 audit_unix_snmp_service() {
     local platform="$1" etc="$2" result file variable
@@ -86,6 +87,12 @@ audit_unix_snmp_service() {
             else
                 unknown=$((unknown + 1))
             fi
+            # 지금 꺼져 있어도 부팅 때 시작되면 사용하지 않는 것으로 보지 않는다.
+            local startup_count=0 startup_unknown=0 startup_details=""
+            aix_startup_snmp "$etc/inittab" "$etc/rc.tcpip" "$etc/rc.d" "$names"
+            startup=$((startup + startup_count))
+            unknown=$((unknown + startup_unknown))
+            details+="$startup_details"
             # aixmibd는 SNMP 요청을 직접 받지 않으므로 실행 근거로 세지 않는다.
             if result=$(count_unix_daemons aixmibd) && (( result > 0 )); then
                 details+=$'\n- 참고: aixmibd 실행 중(SNMP 실행 근거로 세지 않음)'

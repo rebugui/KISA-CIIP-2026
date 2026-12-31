@@ -238,6 +238,7 @@ mssql_read_export() {
     [[ -r "$path" && -f "$path" && ! -L "$path" ]] || return 1
     [[ $(wc -c < "$path") -le 8388608 ]] || return 1
     dbms_submission "$path"
+    dbms_used_material "CATALOG_$code" "$path"
     machine="$host"; ip="$host"
     case "$host" in
         localhost|127.0.0.1|::1) machine=$(get_hostname) || return 1; ip="" ;;
@@ -312,4 +313,27 @@ dbms_report_reference() {
         D-03|D-05|D-09)
             printf '%s\n' '- 참고 Windows 정책: 확인 불가 (대상 Windows에서 net accounts 및 D-03의 secedit 확인)' ;;
     esac
+}
+
+dbms_extra_notes() {
+    local tag="${1//-/}" label statement
+    case "$1" in
+        D-02) tag=HASHES; label='로그인별 비활성·비밀번호 해시' ;;
+        D-01|D-16) tag=SA; label='sa 정책·만료·비활성' ;;
+        D-03|D-05|D-09) tag=LOGINS; label='로그인별 정책·만료·비활성' ;;
+        D-06) label='비활성 SQL 로그인' ;;
+        D-08) label='제품 버전·수준·에디션' ;;
+        D-11) label='public 개체 권한' ;;
+        D-13)
+            [[ "$2" != *"호스트 OS: Linux"* ]] || return 0
+            label='서버 기본 레지스트리 보기의 시스템 DSN / 드라이버' ;;
+        D-18) label='public·guest 스키마 개체 / 소유자' ;;
+        D-23) label='sysadmin 구성원·유형 및 xp_cmdshell public 권한' ;;
+        D-24) label='레지스트리 프로시저별 실행 권한' ;;
+        *) return 0 ;;
+    esac
+    if statement=$(LC_ALL=C awk '{ sub(/\r$/,"") } $0=="-- END " c {on=0} on {print} $0=="-- BEGIN " c {on=1}' \
+        c="$tag REFERENCE" "$SCRIPT_DIR/lib/mssql_catalog.sql") && [[ -n "$statement" ]]; then
+        dbms_reference_rows "$label" "$statement"
+    else printf -- '- 참고 %s: 확인 불가 (조회문 없음)\n' "$label"; fi
 }

@@ -89,6 +89,17 @@ GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 �
 
 oracle_require_local_host
 
+# 권한 때문에 보이지 않는 대상과 실제로 없는 대상을 구분한다.
+missing_link_target() {
+    local target parent
+    target="$(readlink "$1")" && [[ -n "$target" ]] || return 1
+    [[ "$target" == /* ]] || target="${1%/*}/$target"
+    [[ ! -L "$target" ]] || return 1
+    parent="${target%/*}"
+    while [[ -n "$parent" && ! -e "$parent" && ! -L "$parent" ]]; do parent="${parent%/*}"; done
+    [[ -d "${parent:-/}" && -x "${parent:-/}" ]]
+}
+
 diagnose() {
     local -a checked_paths=() path_state=()
     local catalog_checked=0
@@ -107,9 +118,18 @@ diagnose() {
             check_path "$path"
         done
         [[ ! -e "$home/bin/lsnrctl" ]] || check_path "$home/bin/lsnrctl"
-        # Other programs are listed only when everyone can write to them.
-        if output="$(command_exec find "$home/bin/." ! -name . -prune -type f -perm -0002 -print 2>/dev/null)"; then
+        # Other programs follow the same rule as bin/oracle, so list those that someone else could change.
+        local -a others=(-perm -0002 -o -perm -0020)
+        if [[ -n "$oracle_owner" ]]; then others+=(-o ! -user "$oracle_owner" ! -user 0); fi
+        # 링크 자체의 모드 대신 check_path에서 실제 파일과 양쪽 상위 경로를 확인한다.
+        if output="$(command_exec find "$home/bin/." ! -name . -prune \( -type l -o -type f \( "${others[@]}" \) \) -print 2>/dev/null)"; then
             while IFS= read -r path; do
+                if [[ -L "$path" && -d "$path" ]]; then continue; fi
+                # 기본 설치에도 대상이 없는 링크가 있다. 실행할 파일이 없으므로 표시만 한다.
+                if [[ -L "$path" && ! -e "$path" ]] && missing_link_target "$path"; then
+                    path_details+=$'\n'"- ${home%/}/bin/${path#"$home/bin/./"}: 링크 대상 없음 ($(readlink "$path"))"
+                    continue
+                fi
                 if [[ -n "$path" ]]; then check_path "$home/bin/${path#"$home/bin/./"}"; fi
             done <<< "$output"
         else

@@ -24,6 +24,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 
 read_unix_warning_file() {
     local file="$1" pattern="$2" result
+    command_read_files "$file"
     if [[ ! -e "$file" && ! -L "$file" ]]; then
         printf '%s' '없음'
     elif [[ ! -f "$file" || ! -r "$file" ]]; then
@@ -58,10 +59,11 @@ record_unix_auxiliary_banners() {
         [[ "$file" != "$etc/security/login.cfg" ]] || label="로그인 herald"
         if result=$(command_exec LC_ALL=C awk '
             tolower($0) ~ /^[[:space:]]*(banner|herald)[[:space:]]*=/ {
-                print NR "행 " ($0 ~ /=[[:space:]]*$/ ? "빈 값" : "값 있음"); count++
+                print NR "행 " $0 ($0 ~ /=[[:space:]]*$/ ? " (빈 값)" : ""); count++
             }
             END { if (!count) print "선언 없음" }
         ' "$file" 2>/dev/null); then
+            result=$(ciip_first_rows "$result")
             command_result+=$'\n'"- $label ($file): ${result//$'\n'/, }"
         else
             command_result+=$'\n'"- $label ($file): 조회 불가"
@@ -70,10 +72,11 @@ record_unix_auxiliary_banners() {
     for file in "$etc/mail/sendmail.cf" "$etc/sendmail.cf"; do
         [[ -f "$file" ]] || continue
         if result=$(command_exec LC_ALL=C awk '
-            /^O[[:space:]]+SmtpGreetingMessage[[:space:]]*=/ { count++ }
-            END { print count+0 }
+            /^O[[:space:]]+SmtpGreetingMessage[[:space:]]*=/ { row[++count]=NR "행 " $0 }
+            END { printf "%d건", count+0; for (i=1; i<=count; i++) printf "\n%s", row[i] }
         ' "$file" 2>/dev/null); then
-            command_result+=$'\n'"- Sendmail SmtpGreetingMessage ($file): ${result}건"
+            result=$(ciip_first_rows "$result" 1)
+            command_result+=$'\n'"- Sendmail SmtpGreetingMessage ($file): ${result//$'\n'/, }"
         else
             command_result+=$'\n'"- Sendmail SmtpGreetingMessage ($file): 조회 불가"
         fi
@@ -97,11 +100,12 @@ record_unix_auxiliary_banners() {
     for file in "$etc/named.conf" "$etc/bind/named.conf"; do
         [[ -f "$file" ]] || continue
         if result=$(command_exec LC_ALL=C awk '
-            $1 == "version" { count++ }
-            $1 == "include" { includes++ }
-            END { printf "%d건, 포함 지시자 %d건", count, includes }
+            $1 == "version" { count++; row[++rows]=NR "행 " $0 }
+            $1 == "include" { includes++; row[++rows]=NR "행 " $0 }
+            END { printf "%d건, 포함 지시자 %d건", count, includes; for (i=1; i<=rows; i++) printf "\n%s", row[i] }
         ' "$file" 2>/dev/null); then
-            command_result+=$'\n'"- BIND version ($file): ${result}"
+            result=$(ciip_first_rows "$result" 1)
+            command_result+=$'\n'"- BIND version ($file): ${result//$'\n'/, }"
         else
             command_result+=$'\n'"- BIND version ($file): 조회 불가"
         fi
@@ -144,6 +148,7 @@ audit_unix_login_banner() {
     fi
     printf -v command_result -- '- 콘솔 issue: %s\n- motd: %s\n- SSH 배너: %s\n- Telnet 후보 issue.net: %s' "$issue" "$motd" "$ssh" "$remote"
     [[ -n "$checker" ]] || command_result+=$'\n- sshd: 명령 없음'
+    command_read_files "$file"
     if [[ -f "$file" ]]; then
         if result=$(command_exec LC_ALL=C awk '
             tolower($0) ~ /^[[:space:]]*(include|match)([[:space:]=]|$)/ { count++ }
@@ -174,6 +179,7 @@ audit_unix_login_banner() {
         unknown=$((unknown + 1))
     fi
     file="$etc/inetd.conf"
+    command_read_files "$file"
     if [[ -e "$file" || -L "$file" ]]; then
         if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk '
             $1 ~ /^(telnet|ftp|smtp|submission|smtps|domain)(\/(tcp|udp)6?)?$/ { count++ }

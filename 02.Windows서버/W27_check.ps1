@@ -43,8 +43,7 @@ $summary = "해당 제품·서비스 채널의 최신 빌드와 기관 업데이
 $procedure = $env:CIIP_WINDOWS_UPDATE_PROCEDURE
 $commandExecuted = '실행 없음: 설치 빌드 조회 전 중단'
 try {
-    $info = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop } `
-        -Fields CurrentBuildNumber,UBR
+    $info = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop }
     $installed = "$($info.CurrentBuildNumber).$($info.UBR)"
     $commandOutput = "- 설치 빌드: $(if ($installed -match '^\d+\.\d+$') { $installed } else { '확인 불가' })"
     $baseline = $env:CIIP_WINDOWS_LATEST_BUILD
@@ -65,7 +64,7 @@ try {
     $commandOutput = '- 설치 빌드 또는 비교 기준: 확인 불가'
 }
 if ($procedure -in 'ABSENT','ESTABLISHED') {
-    $commandOutput += "`n- 업데이트 절차(담당자 진술): $(if ($procedure -eq 'ABSENT') { '미수립' } else { '수립' })"
+    $commandOutput += "`n- 업데이트 절차(담당자 진술): $(if ($procedure -eq 'ABSENT') { '미수립' } else { '수립' }) ($procedure)"
 }
 if ($stale) {
     $finalResult = "VULNERABLE"

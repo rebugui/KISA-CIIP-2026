@@ -27,6 +27,7 @@ audit_system_account_shells() {
     local counts uid_min
     command_result="- 시스템 계정 셸: 확인 불가 (/etc/passwd 조회 실패 또는 형식 오류)"
 
+    command_read_files /etc/passwd /etc/login.defs
     uid_min="$(command_exec awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     local uid_note="${uid_min:-1000 (설정값 미확인으로 기본값 적용)}"
     uid_min="${uid_min:-1000}"

@@ -46,6 +46,7 @@ ciip_r_service_probe() {
 
     # 설정 항목은 상위 데몬이 실행 중일 때만 사용 중으로 본다. SMF 시스템의 inetd.conf는 적용되지 않는다.
 
+    command_read_files "$inetd_conf" "$xinetd_conf"
     if (( ! smf )) && [[ -f "$inetd_conf" && -r "$inetd_conf" ]] &&
         command_exec "$awk_bin" -v re="^($names)(/(tcp|udp)6?)?\$" '
             /^[ \t]*#/ { next }
@@ -65,6 +66,7 @@ ciip_r_service_probe() {
     for file in "$xinetd_dir"/*; do
         [[ -f "$file" && -r "$file" ]] || continue
         case "${file##*/}" in *.*|*~) continue ;; esac
+        command_read_files "$file"
         # 출력: 서비스 이름과 disable 값(없으면 ?)
         result="$(command_exec "$awk_bin" -v re="^($names)\$" '
             function close_block() { if (current ~ re) print current, (state == "" ? "?" : state); current=""; state="" }

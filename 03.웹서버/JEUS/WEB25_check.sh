@@ -61,6 +61,9 @@ diagnose_web_patch_evidence() {
     elif [[ ! -x "${home%/}/bin/$command" ]]; then
         evidence+=$'\n'"- $command: 명령 없음 또는 실행 불가"
     fi
+    if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+        web_notes wn_version JEUS "$home"
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

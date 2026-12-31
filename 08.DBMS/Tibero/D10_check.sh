@@ -45,7 +45,6 @@ diagnose_dbms_access_policy() {
                 summary="적용된 리스너의 주소 체계, 프로파일과 외부 허용 목록을 확인한 뒤 기관 승인 주소와 대조하세요."
                 ;;
         esac
-        evidence+=$'\n- 확인 범위: 접근 정책 키만 원문으로 표시. 나머지 설정 줄은 비밀번호가 있을 수 있어 표시하지 않음'
     fi
     # Shown for review only. A file found on disk does not prove what the running instance uses.
     local access_keys='LSNR_(INVITED|DENIED)_IP(_FILE)?'
@@ -59,6 +58,8 @@ diagnose_dbms_access_policy() {
     elif (( $# > 0 )) && [[ "$result" != GOOD && ! -L "$1" && -f "$1" && -r "$1" && "$evidence" != *"- LSNR_INVITED_IP"* ]]; then
         listener_rules_display "$1" "$access_keys"
     fi
+    if (( $# > 0 )); then listener_config_raw "$1"
+    elif [[ "${TB_HOME:-}" == /* && "${TB_SID:-}" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; then listener_config_raw "${TB_HOME%/}/config/$TB_SID.tip"; fi
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

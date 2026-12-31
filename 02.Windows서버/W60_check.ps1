@@ -43,7 +43,7 @@ $status = "수동진단"
 $summary = "세 보안 채널 정책의 적용 상태를 확인할 수 없습니다."
 $commandOutput = ""
 try {
-    $netlogon = Invoke-CiipCommand { Get-ItemProperty -Path $policyPath -ErrorAction Stop } -Display $commandExecuted -Fields $policyNames
+    $netlogon = Invoke-CiipCommand { Get-ItemProperty -Path $policyPath -ErrorAction Stop } -Display $commandExecuted
     $disabled = @()
     $verified = @()
     $evidence = foreach ($name in $policyNames) {

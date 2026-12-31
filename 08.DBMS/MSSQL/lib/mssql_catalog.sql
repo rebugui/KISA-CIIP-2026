@@ -383,9 +383,98 @@ BEGIN
     CLOSE ref_databases;
     DEALLOCATE ref_databases;
 END;
+IF IS_SRVROLEMEMBER('sysadmin')=1
+BEGIN
+    DECLARE all_grants CURSOR LOCAL FAST_FORWARD FOR SELECT name FROM sys.databases ORDER BY database_id;
+    OPEN all_grants;
+    FETCH NEXT FROM all_grants INTO @db;
+    WHILE @@FETCH_STATUS=0
+    BEGIN
+        BEGIN TRY
+            SET @statement=N'USE '+QUOTENAME(@db)+N';
+                SELECT CONCAT(''CIIP:REF:GRANTS / '',DB_NAME(),'' / '',p.class_desc,'' / '',
+                    CASE p.class WHEN 1 THEN CONCAT(OBJECT_SCHEMA_NAME(p.major_id),''.'',OBJECT_NAME(p.major_id),
+                        CASE WHEN p.minor_id>0 THEN CONCAT(''.'',COL_NAME(p.major_id,p.minor_id)) END)
+                    WHEN 3 THEN SCHEMA_NAME(p.major_id) ELSE CONVERT(nvarchar(20),p.major_id) END,
+                    '' / '',u.name,'' ('',u.type_desc,'') / Granted by '',USER_NAME(p.grantor_principal_id),
+                    '' / '',p.state_desc,'' / '',p.permission_name) AS Line
+                FROM sys.database_permissions p JOIN sys.database_principals u ON u.principal_id=p.grantee_principal_id;
+                IF @@ROWCOUNT=0 SELECT CONCAT(''CIIP:REF:GRANTS / '',DB_NAME(),N'': 없음'') AS Line;';
+            EXEC sys.sp_executesql @statement;
+        END TRY
+        BEGIN CATCH
+            SELECT CONCAT('CIIP:REF:GRANTS / ',@db,N': 확인 불가') AS Line;
+        END CATCH;
+        FETCH NEXT FROM all_grants INTO @db;
+    END
+    CLOSE all_grants;
+    DEALLOCATE all_grants;
+END;
 -- END D21 REFERENCE
 
 -- BEGIN D25 REFERENCE
 SELECT CONCAT('CIIP:REF:CU=',COALESCE(CONVERT(nvarchar(128),SERVERPROPERTY('ProductUpdateLevel')),N'확인 불가'),
               ', KB=',COALESCE(CONVERT(nvarchar(128),SERVERPROPERTY('ProductUpdateReference')),N'확인 불가')) AS Line;
 -- END D25 REFERENCE
+
+-- BEGIN SA REFERENCE
+SELECT CONCAT('CIIP:REF:',name,' is_disabled=',is_disabled,' is_policy_checked=',is_policy_checked,
+    ' is_expiration_checked=',is_expiration_checked) AS Line FROM sys.sql_logins WHERE principal_id=1;
+-- END SA REFERENCE
+
+-- BEGIN LOGINS REFERENCE
+SELECT CONCAT('CIIP:REF:',name,' is_disabled=',is_disabled,' is_policy_checked=',is_policy_checked,
+    ' is_expiration_checked=',is_expiration_checked) AS Line FROM sys.sql_logins ORDER BY name;
+-- END LOGINS REFERENCE
+
+-- BEGIN HASHES REFERENCE
+SELECT CONCAT('CIIP:REF:',name,' / is_disabled=',is_disabled,' / ',COALESCE(CONVERT(varchar(520),CONVERT(varbinary(256),password_hash),1),N'값 없음 또는 조회 권한 없음')) AS Line
+FROM sys.sql_logins ORDER BY name;
+-- END HASHES REFERENCE
+
+-- BEGIN D06 REFERENCE
+SELECT CONCAT('CIIP:REF:',name,' is_disabled=',is_disabled,' PasswordLastSetTime=',
+    COALESCE(CONVERT(nvarchar(30),CONVERT(datetime,LOGINPROPERTY(name,'PasswordLastSetTime')),126),N'확인 불가')) AS Line
+FROM sys.sql_logins WHERE is_disabled=1;
+-- END D06 REFERENCE
+
+-- BEGIN D08 REFERENCE
+SELECT CONCAT('CIIP:REF:ProductVersion=',SERVERPROPERTY('ProductVersion'),', ProductLevel=',SERVERPROPERTY('ProductLevel'),
+    ', Edition=',SERVERPROPERTY('Edition')) AS Line;
+-- END D08 REFERENCE
+
+-- BEGIN D11 REFERENCE
+SELECT CONCAT('CIIP:REF:',DB_NAME(),' / ',USER_NAME(grantee_principal_id),' / ',class_desc,' / ',
+    CASE class WHEN 1 THEN CONCAT(OBJECT_SCHEMA_NAME(major_id),'.',OBJECT_NAME(major_id))
+    WHEN 3 THEN SCHEMA_NAME(major_id) ELSE CONVERT(nvarchar(20),major_id) END,' / ',permission_name,' / ',state_desc) AS Line
+FROM sys.database_permissions WHERE grantee_principal_id=DATABASE_PRINCIPAL_ID(N'public');
+-- END D11 REFERENCE
+
+-- BEGIN D13 REFERENCE
+SET NOCOUNT ON;
+DECLARE @dsn TABLE (dsn nvarchar(512), driver nvarchar(4000));
+INSERT INTO @dsn EXEC master.dbo.xp_regenumvalues N'HKEY_LOCAL_MACHINE',N'SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources';
+SELECT CONCAT('CIIP:REF:',dsn,' / ',driver) AS Line FROM @dsn;
+-- END D13 REFERENCE
+
+-- BEGIN D18 REFERENCE
+SELECT CONCAT('CIIP:REF:',DB_NAME(),' / ',s.name,'.',o.name,' / ',USER_NAME(COALESCE(o.principal_id,s.principal_id))) AS Line
+FROM sys.objects o JOIN sys.schemas s ON s.schema_id=o.schema_id WHERE s.name IN ('public','guest');
+-- END D18 REFERENCE
+
+-- BEGIN D23 REFERENCE
+SELECT CONCAT('CIIP:REF:sysadmin / ',m.name,' / ',m.type_desc) AS Line FROM sys.server_role_members rm
+JOIN sys.server_principals m ON m.principal_id=rm.member_principal_id
+JOIN sys.server_principals r ON r.principal_id=rm.role_principal_id WHERE r.name='sysadmin'
+UNION ALL
+SELECT CONCAT('CIIP:REF:xp_cmdshell public / ',permission_name,' / ',state_desc) FROM sys.database_permissions
+WHERE class=1 AND major_id=OBJECT_ID(N'sys.xp_cmdshell') AND grantee_principal_id=DATABASE_PRINCIPAL_ID(N'public');
+-- END D23 REFERENCE
+
+-- BEGIN D24 REFERENCE
+SELECT CONCAT('CIIP:REF:',o.name,' / ',g.name,' / EXECUTE / ',COALESCE(p.state_desc,N'없음')) AS Line
+FROM sys.system_objects o CROSS JOIN sys.database_principals g
+LEFT JOIN sys.database_permissions p ON p.class=1 AND p.major_id=o.object_id
+    AND p.grantee_principal_id=g.principal_id AND p.permission_name='EXECUTE'
+WHERE g.name IN ('public','guest') AND o.type='X' AND (o.name LIKE 'xp[_]reg%' OR o.name LIKE 'xp[_]instance[_]reg%');
+-- END D24 REFERENCE

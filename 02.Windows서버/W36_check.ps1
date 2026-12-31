@@ -159,6 +159,11 @@ $criteria_bad = "원격 제어 시 Timeout 제어 설정을 적용하지 않거�
 $remediation = "Timeout 제어 설정 적용"
 
 # Save results using lib
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $out += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $out += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

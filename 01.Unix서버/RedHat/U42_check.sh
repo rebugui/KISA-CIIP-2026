@@ -89,6 +89,7 @@ diagnose() {
     local count file value rpc_output registrations="조회 불가"
     local legacy=0 unknown=0 rpc_rc=0
     local activated="" pending="" programs="" display entry
+    command_read_files /etc/inetd.conf
     if [[ -e /etc/inetd.conf ]]; then
         if count="$(command_exec awk '
             /^[[:space:]]*#/ { next }

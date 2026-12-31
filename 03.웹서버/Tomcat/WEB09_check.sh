@@ -196,6 +196,9 @@ diagnose_vendor_web_worker_account() {
         fi
     fi
 
+    if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+        web_notes wn_processes Tomcat
+    fi
     if ciip_reference_begin; then
         local login_line login_uid login_shell login_seen=" "
         while IFS= read -r login_line; do

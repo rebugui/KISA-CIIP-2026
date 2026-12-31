@@ -74,6 +74,28 @@ $length = 0
 $hasLength = [int]::TryParse($values.MinimumPasswordLength, [ref]$length) -and $length -ge 0
 $commandOutput += "`n- 최소 암호 길이: $(if ($hasLength) { "${length}자" } else { '확인 불가' })"
 $commandOutput += "`n- 암호 복잡성: $(if ($values.PasswordComplexity -eq '1') { '활성' } elseif ($values.PasswordComplexity -eq '0') { '비활성' } else { '확인 불가' })"
+# 정책을 지켜도 빈 암호가 허용된 계정은 예외가 되므로 계정별 설정을 함께 본다.
+$accounts = @()
+$openAccounts = @()
+$accountsKnown = $false
+try {
+    try {
+        $accounts = @(Invoke-CiipCommand { Get-LocalUser -ErrorAction Stop } -Fields Name,Enabled,PasswordRequired,PasswordLastSet,PrincipalSource)
+    } catch {
+        $accounts = @(Invoke-CiipCommand { Get-CimInstance Win32_UserAccount -Filter 'LocalAccount=True' -ErrorAction Stop } -Fields Name,Disabled,PasswordRequired |
+            ForEach-Object { [pscustomobject]@{ Name = $_.Name; Enabled = $(if ($_.Disabled -is [bool]) { !$_.Disabled }); PasswordRequired = $_.PasswordRequired; PasswordLastSet = '확인 불가'; PrincipalSource = '확인 불가' } })
+    }
+    $accountsKnown = $accounts.Count -gt 0
+    if (!$accounts.Count) { $commandOutput += "`n- 로컬 계정: 확인 불가 (조회 결과 없음)" }
+    foreach ($account in $accounts) {
+        if ($account.Enabled -isnot [bool] -or ($account.Enabled -and $account.PasswordRequired -isnot [bool])) { $accountsKnown = $false }
+        if ($account.Enabled -eq $true -and $account.PasswordRequired -eq $false) { $openAccounts += $account.Name }
+        $required = if ($account.PasswordRequired -isnot [bool]) { '확인 불가' } elseif ($account.PasswordRequired) { '예' } else { '아니요' }
+        $lastSet = if ($null -eq $account.PasswordLastSet) { '없음 (빈 암호일 수 있음)' } elseif ($account.PasswordLastSet -is [datetime]) { $account.PasswordLastSet.ToString('yyyy-MM-dd HH:mm:ss') } else { $account.PasswordLastSet }
+        $kind = switch ([string]$account.PrincipalSource) { 'Local' { '로컬 계정' }; 'MicrosoftAccount' { 'Microsoft 계정' }; '' { '확인 불가' }; default { $_ } }
+        $commandOutput += "`n- 계정 $($account.Name): $(if ($account.Enabled -isnot [bool]) { '상태 확인 불가' } elseif ($account.Enabled) { '사용' } else { '사용 안 함' }), 암호 필요: $required, 마지막 암호 설정: $lastSet, 종류: $kind"
+    }
+} catch { $commandOutput += "`n- 로컬 계정: 확인 불가 (조회 실패)" }
 $issues = @()
 if ($hasLength -and $length -lt 8) { $issues += "최소 암호 길이 ${length}자 (8자 미만)" }
 if ($values.PasswordComplexity -eq '0') { $issues += '암호 복잡성 정책 비활성화' }
@@ -81,6 +103,14 @@ if ($issues.Count) {
     $finalResult = 'VULNERABLE'
     $summary = '확인된 암호 정책 미준수: ' + ($issues -join ', ')
     $status = '취약'
+} elseif ($hasLength -and $values.PasswordComplexity -eq '1' -and $openAccounts.Count) {
+    $finalResult = 'MANUAL'
+    $summary = "암호 정책은 기준을 충족하지만 암호가 필요 없도록 설정된 사용 중인 계정이 있습니다: $($openAccounts -join ', '). 이 계정에 실제로 암호가 설정되어 있는지 확인하세요."
+    $status = '수동진단'
+} elseif ($hasLength -and $values.PasswordComplexity -eq '1' -and !$accountsKnown) {
+    $finalResult = 'MANUAL'
+    $summary = '암호 정책은 기준을 충족하지만 계정별 암호 필요 여부를 확인하지 못했습니다. 암호 없이 사용하는 계정이 있는지 확인하세요.'
+    $status = '수동진단'
 } elseif ($hasLength -and $values.PasswordComplexity -eq '1') {
     $finalResult = 'GOOD'
     $summary = '최소 암호 길이 8자 이상 및 암호 복잡성 정책 활성화됨'

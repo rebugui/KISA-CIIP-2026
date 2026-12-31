@@ -156,6 +156,8 @@ catalog_save_result() {
 dbms_reference_track() {
     [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return
     case "${DBMS_PRODUCT:-}/${ITEM_ID:-}" in
+        MYSQL/D-0[26]|POSTGRES/D-0[46]|POSTGRES/D-11|POSTGRES/D-2[56]|ORACLE/D-0[468]|ORACLE/D-1[279]|ORACLE/D-2[156]) return 0 ;;
+        MSSQL/D-0[1235689]|MSSQL/D-1[1368]|MSSQL/D-2[34]) return 0 ;;
         MYSQL/D-0[1348]|MYSQL/D-1[01]|MYSQL/D-2[16]|POSTGRES/D-0[128]|POSTGRES/D-10|POSTGRES/D-20|MSSQL/D-2[15]|ORACLE/D-0[12359]) return 0 ;;
         *) false ;;
     esac
@@ -205,7 +207,8 @@ dbms_reference_submitted() {
         POSTGRES) pg_has_submission ;;
         MSSQL) [[ -s "$ref_main.submissions" ]] ;;
         ORACLE) oracle_reference_submitted ;;
-        MYSQL) [[ -n "${!ref_catalog:-}" && -s "$ref_main.submissions" ]] &&
+        MYSQL) if [[ "$ITEM_ID" == D-0[26] ]]; then ref_catalog=CIIP_MYSQL_CATALOG_ACCOUNTS; fi
+            [[ -n "${!ref_catalog:-}" && -s "$ref_main.submissions" ]] &&
             grep -Fqx "제출 자료: ${!ref_catalog}" "$ref_main.submissions" ;;
         *) false ;;
     esac
@@ -229,7 +232,7 @@ dbms_reference_help() {
         MYSQL:D-03) ref_help="validate_password 설정과 mysql.user의 변경일·만료·무제한 예외만 확인" ;;
         MYSQL:D-11) ref_help="mysql.user, mysql.db, mysql.tables_priv에서 시스템 테이블 직접 부여 확인" ;;
         MYSQL:D-26) ref_help="information_schema.PLUGINS에서 감사 플러그인 상태 및 서버 로그 파일 경로 확인" ;;
-        MYSQL:*) ref_help="mysql.user에서 ${ref_labels[0]} 확인 (암호·해시 제외)" ;;
+        MYSQL:*) ref_help="mysql.user에서 ${ref_labels[0]} 확인" ;;
         ORACLE:*) ref_help="DBA_USERS와 DBA_PROFILES에서 ${ref_labels[*]} 확인" ;;
         MSSQL:D-21) ref_help="sys.databases와 각 DB의 sys.database_permissions에서 state='W' 부여 확인" ;;
         MSSQL:D-25) ref_help="SERVERPROPERTY의 ProductUpdateLevel·ProductUpdateReference 확인" ;;
@@ -245,6 +248,9 @@ dbms_collect_references() {
     local ref_reason="" ref_used_alt=0 ref_missing=0 ref_seen=0
     local -a ref_labels=() ref_queries=() ref_alternates=() ref_values=()
     dbms_report_reference "$@" || return
+    local extra_first="$ref_count" extra_grants=0
+    local -a extra_total=()
+    if declare -F dbms_extra_notes >/dev/null; then dbms_extra_notes "$@"; fi
     if (( ! ref_count )); then
         # 접속 단계에서 끝나 대상 행을 만들지 못한 D-20·D-03도 안내한다.
         dbms_reference_track && [[ -s "$ref_main.connection" ]] || return 0
@@ -309,7 +315,12 @@ dbms_collect_references() {
         *) ref_reason="접속 또는 조회 결과 미확인" ;;
     esac
     if [[ -n "$ref_reason" ]]; then
-        printf -- '- 참고 %s: 확인 불가 (%s)\n' "${ref_labels[*]}" "$ref_reason"
+        if (( extra_first )); then
+            printf -- '- 참고 %s: 확인 불가 (%s)\n' "${ref_labels[*]:0:extra_first}" "$ref_reason"
+        fi
+        for ((ref_i=extra_first; ref_i<ref_count; ref_i++)); do
+            printf -- '- 참고 %s: 확인 불가 (%s)\n' "${ref_labels[ref_i]}" "$ref_reason"
+        done
         dbms_reference_help
         return
     fi
@@ -317,22 +328,38 @@ dbms_collect_references() {
         [[ "$ref_line" == CIIP:REF:?* ]] || continue
         ref_line=${ref_line#CIIP:REF:}
         ref_i=0
-        if (( ref_count > 1 )); then
-            [[ "$ref_line" == [0-9]:?* ]] || continue
+        if (( ref_count > 1 )) && [[ "$ref_line" == [0-9]:?* ]]; then
             ref_i=${ref_line%%:*}
             (( ref_i < ref_count )) || continue
             ref_line=${ref_line#*:}
+        elif (( ref_count > 1 && extra_first != 1 )); then
+            continue
         fi
         ciip_display_name ref_safe "$ref_line"
+        if [[ "$DBMS_PRODUCT:$1" == MSSQL:D-21 && "$ref_line" == "GRANTS / "* ]]; then
+            extra_grants=$((extra_grants + 1))
+            if (( extra_grants <= 20 )); then printf -- '- 참고 DB별 권한: %s\n' "$ref_safe"; fi
+            ref_seen=1
+            continue
+        fi
+        if (( ref_i >= extra_first )); then
+            extra_total[ref_i]=$((${extra_total[ref_i]:-0} + 1))
+            if declare -F dbms_extra_row >/dev/null; then dbms_extra_row "${ref_labels[ref_i]}" "$ref_line"; fi
+            if (( extra_total[ref_i] > 20 )); then continue; fi
+        fi
         ref_values[ref_i]+="- 참고 ${ref_labels[ref_i]}: $ref_safe"$'\n'
         ref_seen=1
     done <<< "$ref_data"
+    if (( extra_grants > 20 )); then printf -- '- 참고 DB별 권한: 총 %s건 (앞 20건 표시, 나머지 생략)\n' "$extra_grants"; fi
     for ((ref_i=0; ref_i<ref_count; ref_i++)); do
         if (( ref_used_alt )) && [[ -z "${ref_alternates[ref_i]}" ]]; then
             printf -- '- 참고 %s: 확인 불가 (구버전)\n' "${ref_labels[ref_i]}"
             ref_missing=1
         elif [[ -n "${ref_values[ref_i]:-}" ]]; then
             printf '%s' "${ref_values[ref_i]}"
+            if (( ${extra_total[ref_i]:-0} > 20 )); then
+                printf -- '- 참고 %s: 총 %s건 (앞 20건 표시, 나머지 생략)\n' "${ref_labels[ref_i]}" "${extra_total[ref_i]}"
+            fi
         elif [[ -n "$ref_data" && "$ref_seen" == 0 ]]; then
             printf -- '- 참고 %s: 확인 불가 (응답 형식)\n' "${ref_labels[ref_i]}"
         else

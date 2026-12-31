@@ -131,7 +131,20 @@ SELECT CONCAT('CIIP:D02:ACCOUNT:', User, '@', Host, ':END')
 FROM mysql.user WHERE NOT (User IN ('mysql.sys','mysql.session','mysql.infoschema') AND Host = 'localhost')
   AND User NOT REGEXP '[[:cntrl:]]' AND Host NOT REGEXP '[[:cntrl:]]'
   AND INSTR(User, '@') = 0 AND INSTR(Host, '@') = 0
-  AND INSTR(User, CHAR(92)) = 0 AND INSTR(Host, CHAR(92)) = 0;
+  AND INSTR(User, CHAR(92)) = 0 AND INSTR(Host, CHAR(92)) = 0
+/*!50706 UNION ALL
+SELECT CONCAT('CIIP:D02:LOCKED:', User, '@', Host, ':END')
+FROM mysql.user WHERE (account_locked = 'Y' OR plugin = 'mysql_no_login')
+  AND NOT (User IN ('mysql.sys','mysql.session','mysql.infoschema') AND Host = 'localhost')
+  AND User NOT REGEXP '[[:cntrl:]]' AND Host NOT REGEXP '[[:cntrl:]]'
+  AND INSTR(User, '@') = 0 AND INSTR(Host, '@') = 0
+  AND INSTR(User, CHAR(92)) = 0 AND INSTR(Host, CHAR(92)) = 0 */
+/*M!100402 UNION ALL
+SELECT CONCAT('CIIP:D02:LOCKED:', User, '@', Host, ':END')
+FROM mysql.global_priv WHERE JSON_VALUE(Priv, '$.account_locked') IN ('1', 'true')
+  AND User NOT REGEXP '[[:cntrl:]]' AND Host NOT REGEXP '[[:cntrl:]]'
+  AND INSTR(User, '@') = 0 AND INSTR(Host, '@') = 0
+  AND INSTR(User, CHAR(92)) = 0 AND INSTR(Host, CHAR(92)) = 0 */;
 SQL
 }
 
@@ -162,7 +175,8 @@ mysql_read_account_export() {
 }
 
 mysql_parse_account_rows() {
-    LC_ALL=C awk -v target="${2:-}" -v uuid="${3:-}" '
+    # 잠긴 계정 행은 D-02에서만 쓴다. 이 행이 없는 이전 제출 자료도 그대로 받는다.
+    LC_ALL=C awk -v target="${2:-}" -v uuid="${3:-}" -v item="${ITEM_ID:-}" '
         { sub(/\r$/, "") }
         target != "" && NR == 1 { if ($0 != "CIIP:MYSQL:D02:" target ":BEGIN") bad=1; next }
         target != "" && NR == 2 { if (tolower($0) != "ciip:mysql:server_uuid:" tolower(uuid) ":end") bad=1; next }
@@ -176,8 +190,14 @@ mysql_parse_account_rows() {
             if (seen[$0]++) bad=1
             rows++; print; next
         }
+        /^CIIP:D02:LOCKED:[^@]*@[^@]+:END$/ && $0 !~ /[[:cntrl:]]/ {
+            if (locked[$0]++) bad=1
+            if (item == "D-02") print
+            next
+        }
         { bad=1 }
-        END { if (bad || (target != "" && !done) || count!=1 || !rows || rows!=expected) exit 1 }
+        END { for (row in locked) { sub(/^CIIP:D02:LOCKED:/, "CIIP:D02:ACCOUNT:", row); if (!(row in seen)) bad=1 }
+              if (bad || (target != "" && !done) || count!=1 || !rows || rows!=expected) exit 1 }
     ' < "$1"
 }
 
@@ -228,12 +248,13 @@ mysql_collect_accounts() {
 }
 
 with_mysql_login_inventory() (
-    local policy="$1" diagnosis="$2" snapshot mysql_query_note=""
+    local policy="$1" diagnosis="$2" snapshot mysql_query_note="" rows
     shift 2
     snapshot=$(mktemp) || return 1
     trap "$(printf 'rm -f -- %q' "$snapshot")" EXIT
     if mysql_account_rows_sql | run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" > "$snapshot" 2>/dev/null; then
-        if mysql_parse_account_rows "$snapshot" >/dev/null; then
+        if rows=$(mysql_parse_account_rows "$snapshot"); then
+            printf '%s\n' "$rows" > "$snapshot"
             local mysql_account_catalog_available=1
             "$diagnosis" "$snapshot" "$policy" "$@"
             return
@@ -262,7 +283,7 @@ SQL
 }
 
 diagnose_dbms_account_inventory() {
-    local evidence_file="$1" policy_file="$2" counts observed excess public_grants review
+    local evidence_file="$1" policy_file="$2" counts observed excess public_grants review locked
     local evidence_id="${5:-${ITEM_ID//-/}}"
     local policy_input="$policy_file" policy_available=1
     local field="ACCOUNT" anchor="SYS" label="계정" allow_empty=0
@@ -312,7 +333,7 @@ diagnose_dbms_account_inventory() {
             function record_name(name,kind,    approval) {
                 if (prefix !~ /^CIIP:(D02|D04|D11|D21):/) return
                 approval=(!policy_available ? "승인 미확인" : (("account:" name) in approved ? "승인" : "미승인"))
-                details[++n]=name " (" kind approval ")"
+                details[++n]=name " (" kind approval (("account:" name) in locked ? ", 잠김" : "") ")"
             }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
@@ -329,6 +350,13 @@ diagnose_dbms_account_inventory() {
                 if ($0 == substr(prefix, 1, length(prefix)-1)) invalid=1
                 if (index($0, prefix) != 1) next
                 $0=substr($0, length(prefix)+1)
+            }
+            /^LOCKED:.+:END$/ && prefix == "CIIP:D02:" {
+                sub(/^LOCKED:/, "")
+                sub(/:END$/, "")
+                if (("account:" $0) in locked) invalid=1
+                locked["account:" $0]=1
+                next
             }
             /^REVIEW:/ && (prefix == "CIIP:D04:" || prefix == "CIIP:D11:" || prefix == "CIIP:D21:") {
                 if ($0 !~ /^REVIEW:.+:END$/ || $0 ~ /[[:cntrl:]]/) { invalid=1; next }
@@ -359,8 +387,10 @@ diagnose_dbms_account_inventory() {
                 if (invalid_value($0) || key in seen) invalid=1
                 seen[key]=1
                 if (prefix == "CIIP:D21:" && $0 ~ /^root@(localhost|127\.0\.0\.1|::1)$/) { exempted++; next }
-                record_name($0,"")
                 observed++
+                # D-02는 잠긴 계정 행까지 모두 읽은 뒤 마지막에 센다.
+                if (prefix == "CIIP:D02:") { accounts[observed]=$0; next }
+                record_name($0,"")
                 if (prefix == "CIIP:D21:" && $0 == "PUBLIC") {
                     public_grants++
                     if (policy_available && !(key in approved)) excess++
@@ -371,18 +401,31 @@ diagnose_dbms_account_inventory() {
             }
             { invalid=1 }
             END {
+                for (key in locked) if (!(key in seen)) invalid=1
+                if (prefix == "CIIP:D02:") for (i=1; i<=observed; i++) {
+                    record_name(accounts[i],"")
+                    if (!policy_available || ("account:" accounts[i]) in approved) continue
+                    if (("account:" accounts[i]) in locked) closed++
+                    else excess++
+                }
                 if (invalid || count_seen != 1 || inventory_size != observed+exempted || (prefix == "CIIP:D04:" && !observed && !review)) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0, review+0
+                print observed+0, excess+0, public_grants+0, review+0, closed+0
                 for (i=1; i<=n; i++) print details[i]
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
-            read -r observed excess public_grants review <<< "$counts"
-            evidence="- 확인한 ${label}: ${observed}건${newline}- 승인 목록에 없는 항목: ${excess}건"
+            read -r observed excess public_grants review locked <<< "$counts"
+            if [[ "$ITEM_ID" == D-02 ]]; then
+                evidence="- 확인한 ${label}: ${observed}건"
+                evidence+=$'\n'"- 로그인 가능한 미승인 계정: ${excess}건"
+                evidence+=$'\n'"- 미승인이지만 로그인할 수 없는 계정: ${locked}건"
+            else
+                evidence="- 확인한 ${label}: ${observed}건${newline}- 승인 목록에 없는 항목: ${excess}건"
+            fi
             # D-21: 직접 부여는 승인 목록에 있어도 취약 (ROLE 경유는 조회에서 제외).
             if [[ "$ITEM_ID" == D-21 ]] && (( observed )); then
                 result="VULNERABLE"
@@ -420,7 +463,9 @@ diagnose_dbms_account_inventory() {
             else
                 result="GOOD"
                 status="양호"
-                if (( observed )); then
+                if (( locked )); then
+                    summary="승인 목록에 없는 계정은 모두 잠겨 있어 로그인할 수 없습니다."
+                elif (( observed )); then
                     summary="조회한 ${label} 기록이 모두 승인 목록에 포함됩니다."
                 else
                     summary="전체 조회에서 점검 대상 ${label} 기록이 확인되지 않았습니다."
@@ -679,4 +724,70 @@ dbms_report_reference() {
                 UNION ALL SELECT 'slow_query_log_file',@@global.slow_query_log_file WHERE @@global.slow_query_log AND FIND_IN_SET('FILE',@@global.log_output)
                 UNION ALL SELECT 'log_error',@@global.log_error) paths WHERE path<>'' AND LOWER(path)<>'stderr'" ;;
     esac
+}
+
+# 설치 경로는 서버가 반환하는 basedir와 점검 호스트의 MYSQL_HOME을 구분한다.
+dbms_extra_notes() {
+    local extra_login="미지정" extra_home extra_vars mysql_ref_legacy=""
+    case "$1" in
+        D-01)
+            ciip_display_name extra_home "${MYSQL_HOME:-미지정}"
+            if [[ -n "${DB_ADMIN_PASS:-${DB_PASSWORD:-${MYSQL_PWD:-}}}" ]]; then extra_login=지정; fi
+            printf -- '- 참고 MYSQL_HOME: %s\n- 참고 비밀번호 입력: %s\n' "$extra_home" "$extra_login"
+            dbms_note_host
+            dbms_reference_rows '서버 설치 디렉터리 basedir' "SELECT CONCAT('CIIP:REF:',@@global.basedir)" ;;
+        D-02)
+            mysql_ref_legacy="SELECT CONCAT('CIIP:REF:',User,'@',Host) FROM mysql.user WHERE Host='localhost' AND User IN ('mysql.sys','mysql.session','mysql.infoschema')"
+            dbms_reference_rows '내장 계정 (판정 제외)' "SELECT CONCAT('CIIP:REF:',User,'@',Host,': account_locked=',account_locked) FROM mysql.user WHERE Host='localhost' AND User IN ('mysql.sys','mysql.session','mysql.infoschema')"
+            mysql_ref_legacy="SELECT CONCAT('CIIP:REF:이름 ',QUOTE(User),' (0x',HEX(User),'), 호스트 ',QUOTE(Host),' (0x',HEX(Host),')') FROM mysql.user WHERE Host='' OR CONCAT(User,Host) LIKE '%@%' OR LOCATE(CHAR(92),CONCAT(User,Host))>0 OR HEX(CONCAT(User,Host)) REGEXP '^(..)*([01][0-9A-F]|7F)'"
+            dbms_reference_rows '특수 문자가 있거나 호스트가 빈 계정' "$mysql_ref_legacy" ;;
+        D-03)
+            mysql_ref_legacy="SELECT CONCAT('CIIP:REF:',User,'@',Host,': password_expired=',password_expired,', password_lifetime 및 account_locked 확인 불가') FROM mysql.user"
+            dbms_reference_rows '계정별 암호 만료·원래 사용 기간·잠금' "SELECT CONCAT('CIIP:REF:',User,'@',Host,': password_expired=',password_expired,', password_lifetime=',IFNULL(CAST(password_lifetime AS CHAR),'NULL'),', account_locked=',account_locked) FROM mysql.user ORDER BY User,Host"
+            extra_vars="CONCAT('CIIP:REF:',VARIABLE_NAME,'=',COALESCE(VARIABLE_VALUE,'NULL'))"
+            mysql_ref_legacy="SELECT $extra_vars FROM information_schema.GLOBAL_VARIABLES WHERE LOWER(VARIABLE_NAME) LIKE '%vali%' OR LOWER(VARIABLE_NAME) LIKE '%plu%'"
+            dbms_reference_rows '전역 변수 (vali·plu)' "SELECT $extra_vars FROM performance_schema.global_variables WHERE LOWER(VARIABLE_NAME) LIKE '%vali%' OR LOWER(VARIABLE_NAME) LIKE '%plu%' ORDER BY VARIABLE_NAME"
+            mysql_ref_legacy="SELECT CONCAT('CIIP:REF:',@@global.plugin_dir)"
+            dbms_reference_rows 'plugin_dir' "$mysql_ref_legacy" ;;
+        D-06)
+            if [[ "$2" == *"사용 확인:"* ]]; then dbms_note_usage "${usage:-${CIIP_MYSQL_ACCOUNT_USAGE_EVIDENCE:-}}"; fi
+            dbms_reference_rows '내장 계정' "SELECT CONCAT('CIIP:REF:',User,'@',Host) FROM mysql.user WHERE Host='localhost' AND User IN ('mysql.sys','mysql.session','mysql.infoschema')" ;;
+        D-07) dbms_note_processes mysqld ;;
+        D-08) dbms_reference_rows '잠긴 계정과 인증 플러그인' "SELECT CONCAT('CIIP:REF:',User,'@',Host,': plugin=',IFNULL(plugin,'NULL')) FROM mysql.user WHERE account_locked='Y'" ;;
+        D-10)
+            mysql_ref_legacy="SELECT CONCAT('CIIP:REF:',User,'@',Host) FROM mysql.db ORDER BY User,Host"
+            dbms_reference_rows 'mysql.db 사용자와 호스트' "$mysql_ref_legacy"
+            mysql_ref_legacy=""
+            dbms_reference_rows '잠긴 사용자와 호스트' "SELECT CONCAT('CIIP:REF:',User,'@',Host) FROM mysql.user WHERE account_locked='Y'" ;;
+        D-14) dbms_note_metadata /etc/my.cnf '점검 호스트 /etc/my.cnf 권한·소유·크기·수정 시각' ;;
+        D-26)
+            dbms_note_config /etc/my.cnf '점검 호스트 /etc/my.cnf' mysql
+            extra_vars="CONCAT('CIIP:REF:',VARIABLE_NAME,'=',COALESCE(VARIABLE_VALUE,'NULL'))"
+            mysql_ref_legacy="SELECT $extra_vars FROM information_schema.GLOBAL_VARIABLES WHERE LOWER(VARIABLE_NAME) LIKE '%log%' OR LOWER(VARIABLE_NAME) LIKE '%version%'"
+            dbms_reference_rows '버전 및 로그 전역 변수' "SELECT $extra_vars FROM performance_schema.global_variables WHERE LOWER(VARIABLE_NAME) LIKE '%log%' OR LOWER(VARIABLE_NAME) LIKE '%version%' ORDER BY VARIABLE_NAME"
+            mysql_ref_legacy="SELECT CONCAT('CIIP:REF:',PLUGIN_NAME,' / ',PLUGIN_STATUS,' / ',PLUGIN_TYPE,' / ',IFNULL(PLUGIN_LIBRARY,'NULL'),' / ',PLUGIN_LICENSE) FROM information_schema.PLUGINS ORDER BY PLUGIN_NAME"
+            dbms_reference_rows '플러그인 이름·상태·유형·라이브러리·라이선스' "$mysql_ref_legacy"
+            mysql_ref_legacy="SELECT CONCAT('CIIP:REF:',@@global.datadir)"
+            dbms_reference_rows 'datadir' "$mysql_ref_legacy" ;;
+    esac
+    if [[ "$1" == D-03 || "$1" == D-08 || ( "$1" == D-01 && "$extra_first" == 0 ) ]]; then
+        local account_filter=""
+        if [[ "$1" == D-01 ]]; then account_filter=" WHERE User='root'"; fi
+        # caching_sha2_password의 salt에는 제어 문자가 섞일 수 있어 그때만 16진수로 적는다.
+        local account_hash="CASE WHEN COALESCE(HASHCOL,'')='' THEN '(빈 값)' WHEN HEX(HASHCOL) REGEXP '^([2-7][0-9A-F])*\$' AND HEX(HASHCOL) NOT REGEXP '^(..)*7F' THEN HASHCOL ELSE CONCAT('0x',HEX(HASHCOL)) END"
+        mysql_ref_legacy="SELECT CONCAT('CIIP:REF:',User,'@',Host,': ',${account_hash//HASHCOL/Password}) FROM mysql.user$account_filter ORDER BY User,Host"
+        dbms_reference_rows '계정별 인증 플러그인과 비밀번호 해시' "SELECT CONCAT('CIIP:REF:',User,'@',Host,': ',IFNULL(plugin,'NULL'),' / ',${account_hash//HASHCOL/authentication_string}) FROM mysql.user$account_filter ORDER BY User,Host"
+    fi
+    return 0
+}
+
+dbms_extra_row() {
+    case "$1" in
+        plugin_dir|datadir)
+            if [[ "${DB_HOST:-localhost}" == localhost && -z "${DB_PORT:-}" &&
+                  "$2" == /* && "$2" != / && "$2" != *[[:cntrl:]]* && "$2" != */../* && -d "$2" ]]; then
+                dbms_note_directory "점검 호스트 $1 파일 목록" "$2"
+            else printf -- '- 참고 %s 파일 목록: 확인 불가 (로컬 경로 미확인)\n' "$1"; fi ;;
+    esac
+    return 0
 }

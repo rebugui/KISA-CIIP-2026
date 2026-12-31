@@ -104,9 +104,6 @@ function source_of(b,key) {
 function effective(b,key) { return field[source_of(b,key),key] }
 function clean(v) {
     gsub(/[[:cntrl:]]/," ",v)
-    sub(/[?#].*$/,"",v)
-    sub(/\/\/[^\/]*@/,"//",v)
-    if (tolower(v) ~ /(token|secret|password|api_key)=/) return "(생략)"
     return v
 }
 function describe(b,    s,v) {
@@ -192,7 +189,7 @@ function tls_references(b,    i,k,j,owner,key,keys) {
         } else {
             for (j=1;j<=size[owner];j++) {
                 k=entry[owner,j]
-                if (name[k]==key) print "- 참고 " describe(b) " " key " 참조: " at[k]
+                if (name[k]==key) print "- 참고 " describe(b) " " key " 참조: " clean(val[k]) " (" at[k] ")"
             }
         }
     }

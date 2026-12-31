@@ -39,7 +39,7 @@ if (-not (Test-RunallMode)) {
 try {
     $tcpipParams = $null
     try {
-        $tcpipParams = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -ErrorAction Stop } -Fields SynAttackProtect,EnableDeadGWDetect,KeepAliveTime,NoNameReleaseOnDemand
+        $tcpipParams = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' -ErrorAction Stop }
     } catch [System.Management.Automation.ItemNotFoundException] { }
 
     $synAttackProtect = if ($tcpipParams) { $tcpipParams.SynAttackProtect } else { 0 }

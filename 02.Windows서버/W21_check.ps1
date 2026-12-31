@@ -222,6 +222,11 @@ $criteria_good = "FTP 서비스를 사용하지 않는 경우 또는 SecureFTP �
 $criteria_bad = "암호화되지 않는 FTP 서비스를 사용하는 경우"
 $remediation = "FTP 서비스가 필요하지 않다면 서비스 중지 또는 SecureFTP 응용 프로그램 사용"
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

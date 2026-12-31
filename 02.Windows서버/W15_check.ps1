@@ -79,6 +79,11 @@ $criteria_good = "사용자 개인 키를 사용할 때마다 암호 입력을 �
 $criteria_bad = "사용자 개인 키를 사용할 때마다 암호 입력을 받지 않는 경우"
 $remediation = '''시스템 암호화: 컴퓨터에 저장된 사용자 키에 대해 강력한 키 보호 사용'' 정책을 ''키를 사용할 때마다 암호를 매번 입력해야 함''으로 적용'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

@@ -118,6 +118,10 @@ $criteria_good = '파일 업로드 및 다운로드 용량을 제한한 경우'
 $criteria_bad = '파일 업로드 및 다운로드 용량을 제한하지 않은 경우'
 $remediation = '파일 업로드 및 다운로드 용량을 허용 가능한 최소 범위로 제한하여 설정'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $sites $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

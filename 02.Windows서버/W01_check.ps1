@@ -75,6 +75,11 @@ $criteria_good = "Administrator 기본 계정 이름을 변경하거나 강화�
 $criteria_bad = "Administrator 기본 계정 이름을 변경하지 않거나 단순 비밀번호를 적용한 경우"
 $remediation = "Administrator 기본 계정 이름 변경 및 보안성이 있는 비밀번호 설정"
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

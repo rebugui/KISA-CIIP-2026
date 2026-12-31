@@ -42,7 +42,7 @@ WebtoB 5는 `CIIP_WEBTOB_CONFIG`와 인수를 모두 생략하면 `WEBTOBDIR/con
 
 JEUS의 `WEB-13`과 `WEB-14`는 인수를 생략하면 이 도메인의 `config/domain.xml`을 읽고, `WEB-14`는 `accounts.xml`과 두 파일이 있는 폴더도 함께 확인합니다. WebtoB 5의 `WEB-12`는 `WEBTOBDIR/config/http.m`에 적힌 모든 문서 루트에서 링크를 찾고, `WEB-14`는 이 `http.m`과 `config` 폴더의 권한을 확인합니다. `WEB-12`는 `USERDIR`, `SCRIPTLOC`, `ICONDIR`, `*DIRECTORY`처럼 문서 루트 밖의 폴더를 연결할 수 있는 설정이 있으면 그 줄을 표시하고 양호로 판정하지 않습니다. `CIIP_WEBTOB_CONFIG`로 다른 위치의 사본을 지정하면 사본의 권한이나 경로로 판정하지 않습니다.
 
-Apache·Nginx·Tomcat·JEUS·WebtoB의 `WEB-14`에 설정 파일만 인수로 지정했을 때 그 파일이 있는 폴더에 그룹이나 기타 사용자의 쓰기 권한이 있으면 수동진단입니다. 폴더도 인수로 지정하면 폴더의 권한을 직접 판정합니다. 스크립트가 직접 찾은 설정 경로는 그 위의 폴더도 `/`까지 확인해, 기타 사용자의 쓰기 권한이 있으면 취약입니다. 인수로 지정한 경로는 다른 곳에 둔 사본일 수 있어 같은 경우에도 수동진단입니다. 상위 폴더에 다른 계정의 쓰기 권한을 줄 수 있는 ACL이 있으면 수동진단입니다. 상위 폴더의 소유자가 root나 승인된 계정(`CIIP_*_SERVICE_UID`)이 아니면, 그 계정이 안의 설정 폴더를 바꿀 수 있으므로 수동진단입니다. sticky bit가 있는 공용 폴더에 놓인 링크의 소유자도 같은 기준으로 확인합니다. `/tmp`처럼 sticky bit가 있는 폴더의 기타 사용자 쓰기 권한과 상위 폴더의 그룹 쓰기 권한은 이 판정에 쓰지 않습니다.
+Apache·Nginx·Tomcat·JEUS·WebtoB의 `WEB-14`에 설정 파일만 인수로 지정했을 때 그 파일이 있는 폴더에 그룹이나 기타 사용자의 쓰기 권한이 있으면 수동진단입니다. 폴더도 인수로 지정하면 폴더의 권한을 직접 판정합니다. Tomcat은 사용 중인 `conf` 폴더 바로 아래의 모든 `*.xml`을, JEUS는 서버별 `.workspace/deployed` 폴더와 그 안의 앱 폴더도 확인합니다. 스크립트가 직접 찾은 설정 경로는 그 위의 폴더도 `/`까지 확인해, 기타 사용자의 쓰기 권한이 있으면 취약입니다. 인수로 지정한 경로는 다른 곳에 둔 사본일 수 있어 같은 경우에도 수동진단입니다. 상위 폴더에 다른 계정의 쓰기 권한을 줄 수 있는 ACL이 있으면 수동진단입니다. 상위 폴더의 소유자가 root나 승인된 계정(`CIIP_*_SERVICE_UID`)이 아니면, 그 계정이 안의 설정 폴더를 바꿀 수 있으므로 수동진단입니다. sticky bit가 있는 공용 폴더에 놓인 링크의 소유자도 같은 기준으로 확인합니다. `/tmp`처럼 sticky bit가 있는 폴더의 기타 사용자 쓰기 권한과 상위 폴더의 그룹 쓰기 권한은 이 판정에 쓰지 않습니다.
 
 WebtoB 5의 `WEB-16`, `WEB-20`, `WEB-21`, `WEB-22`는 `http.m`의 모든 `*NODE`와 `*VHOST`를 확인합니다. 설정을 모두 확인했으면 응답 자료 없이도 양호 또는 취약으로 판정합니다. 응답 자료를 함께 제출했을 때 응답에 노출이 있으면 취약이고, 응답과 설정이 다르면 수동진단입니다. `WEB-08`은 `LimitRequestBody=0`처럼 제한 없음을 명시한 설정을 취약으로 판정합니다.
 
@@ -102,7 +102,7 @@ Apache의 `WEB-20`은 curl로 지정한 로컬 HTTPS 가상 호스트의 TLS 핸
 
 Apache·Nginx·WebtoB의 `WEB-21`은 curl을 사용해 루프백에서 지정한 가상 호스트의 HTTP 응답을 확인합니다. `CIIP_HTTP_HOST`, `CIIP_HTTP_PORT`와 상태를 변경하지 않는 `CIIP_HTTP_PATH`를 지정합니다. HTTPS 목적지가 다르면 `CIIP_HTTPS_HOST` 및 `CIIP_HTTPS_PORT`를 지정합니다. 결과는 선택한 경로에 한하며 HTTPS 목적지까지 연결하지 않습니다.
 
-Tomcat의 `WEB-03`은 `CATALINA_BASE` 아래의 `conf/tomcat-users.xml` 권한을 확인합니다. `WEB-07`은 실행 중인 Tomcat의 `webapps`를 먼저 찾아 기본 매뉴얼과 예제를 점검하고, 찾지 못하면 `CATALINA_BASE/webapps`를 사용합니다. 활성 Host가 다른 `appBase`를 사용하면 `CIIP_TOMCAT_WEBAPPS_DIR`로 그 경로를 지정합니다.
+Tomcat의 `WEB-03`은 `CATALINA_BASE` 아래의 `conf/tomcat-users.xml` 권한을 확인합니다. `WEB-07`은 실행 중인 Tomcat의 `webapps`를 먼저 찾아 기본 매뉴얼과 예제를 점검하고, 찾지 못하면 `CATALINA_BASE/webapps`를 사용합니다. 설치 폴더의 `docs`와 `examples`가 남아 있으면 배포되지 않았어도 취약으로 보고합니다. 활성 Host가 다른 `appBase`를 사용하면 `CIIP_TOMCAT_WEBAPPS_DIR`로 그 경로를 지정합니다.
 
 JEUS와 WebtoB의 실환경 검증에는 대상 버전의 설치본과 유효한 라이선스가 필요합니다. JEUS 9.1 설치본에는 체험 라이선스가 포함되며, WebtoB 5.4 체험판과 데모 라이선스는 공급사 TechNet에서 제공합니다. 설정이나 응답 증적 없이 실행하면 수동진단 결과가 생성됩니다. [JEUS 설치 안내](https://docs.tmaxsoft.com/en/jeus/9.1/getting-started-guide/chapter-installation-outline.html) [WebtoB 설치 안내](https://docs.tmaxsoft.com/en/webtob/5.4/installation-guide/chapter-installation-overview.html)
 
@@ -110,7 +110,7 @@ WebtoB 설정 파일을 전달하기 전에 설치 버전과 파일 형식을 �
 
 ### 웹서버 진단
 
-Apache와 Nginx의 `WEB-07`은 활성 사이트의 기본 시작 페이지를 점검합니다. Apache는 설치 폴더의 `manual`과 별칭 주소 `/manual`이 가리키는 폴더도 확인하며, 폴더가 있으면 수동진단으로 보고합니다. 수동진단이면 Apache는 `apachectl -S`, Nginx는 `nginx -T`로 활성 가상 호스트를 찾고, 해당 설정의 문서 루트와 실제 HTTP 응답을 대조하세요. Nginx에서 시작 페이지나 상위 경로가 심볼릭 링크라면 서비스 계정의 접근 권한과 `disable_symlinks`의 적용 범위도 확인하세요.
+Apache와 Nginx의 `WEB-07`은 활성 사이트의 기본 시작 페이지를 점검합니다. 설치할 때 생긴 기본 페이지와 매뉴얼이 남아 있으면 웹 주소로 열리지 않아도 취약으로 보고합니다. Nginx는 설치 폴더의 `html/index.html`, Apache는 설치 폴더의 `manual`과 패키지 매뉴얼 폴더를 확인합니다. 업무용으로 바꾼 파일은 제외하고, 기본 파일인지 확인할 수 없으면 수동진단으로 보고합니다. 수동진단이면 Apache는 `apachectl -S`, Nginx는 `nginx -T`로 활성 가상 호스트를 찾고, 해당 설정의 문서 루트와 실제 HTTP 응답을 대조하세요. Nginx에서 시작 페이지나 상위 경로가 심볼릭 링크라면 서비스 계정의 접근 권한과 `disable_symlinks`의 적용 범위도 확인하세요.
 
 ```bash
 # Apache

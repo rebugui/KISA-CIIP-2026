@@ -25,6 +25,7 @@ source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 count_unix_share_settings() {
     local file="$1" label="$2" pattern="$3" result
     [[ -e "$file" || -L "$file" ]] || return 0
+    command_read_files "$file"
     if [[ -f "$file" ]] && result=$(command_exec LC_ALL=C awk -v pattern="$pattern" '
         {
             sub(/^[[:space:]]+/, "")

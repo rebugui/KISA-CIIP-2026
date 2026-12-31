@@ -73,6 +73,7 @@ function Get-IisHttpBindingResponse([string]$Information) {
             $destination = $null
             $https = [Uri]::TryCreate($request.RequestUri, [string]$response.Headers['Location'], [ref]$destination) -and $destination.Scheme -eq 'https'
             $answer.Text += if (!$response.Headers['Location']) { ', 이동할 주소 없음' } elseif ($https) { ", '/' 요청을 https://$($destination.Authority)로 전환 (다른 경로 확인 필요)" } else { ', HTTPS가 아닌 주소로 이동' }
+            if ($response.Headers['Location']) { $answer.Text += " (Location: $($response.Headers['Location']))" }
         }
         Add-CiipCommandResult -Display $display -Value $answer.Text
     } catch { $answer.Text = '응답 확인 불가 (요청 실패)' }
@@ -178,8 +179,7 @@ try {
         $authority = [UriBuilder]::new('http', $name, $port).Uri.Authority
         $request.Host = $authority
         $commandExecuted = ''
-        $query = if ($request.RequestUri.Query) { '있음 (생략)' } else { '없음' }
-        $display = "GET $($request.RequestUri.GetLeftPart([UriPartial]::Path)) (Host: $authority, 요청 쿼리: $query, 리디렉션 미추적)"
+        $display = "GET $($request.RequestUri.AbsoluteUri) (Host: $authority, 리디렉션 미추적)"
         try {
             $pendingResponse = $request.GetResponseAsync()
             while (!$pendingResponse.IsCompleted) { Start-Sleep -Milliseconds 100 }
@@ -204,7 +204,7 @@ try {
         }
         $commandOutput += "`n- $locationCount"
         $destination = $null
-        $locationInfo = @($locationCount)
+        $locationInfo = @($locationCount) + $locations
         try {
         if ($code -ge 200 -and $code -lt 300) {
             $finalResult = 'VULNERABLE'
@@ -233,8 +233,8 @@ try {
                 if ($destination) {
                     $locationInfo += if ($locations[0] -match '^[A-Za-z][A-Za-z0-9+.-]*:') { '절대 주소' } else { '상대 주소' }
                     $locationInfo += "Scheme: $($destination.Scheme)", "IdnHost: $($destination.IdnHost)", "Port: $($destination.Port)"
-                    $locationInfo += if ($destination.UserInfo) { 'UserInfo: 있음 (생략)' } else { 'UserInfo: 없음' }
-                    $locationInfo += if ($destination.Query) { '목적지 쿼리: 있음 (생략)' } else { '목적지 쿼리: 없음' }
+                    $locationInfo += if ($destination.UserInfo) { "UserInfo: $($destination.UserInfo)" } else { 'UserInfo: 없음' }
+                    $locationInfo += if ($destination.Query) { "목적지 쿼리: $($destination.Query)" } else { '목적지 쿼리: 없음' }
                 } elseif ($code -in @(301,302,303,307,308)) {
                     $locationInfo += '해석 실패'
                 } else { $locationInfo += '리디렉션 응답이 아니므로 해석하지 않음' }
@@ -287,9 +287,6 @@ try {
     Stop-CiipWorkspace
 }
 
-if (!$commandExecuted) {
-    $commandOutput += "`n- 표시 범위: 민감정보 보호를 위해 쿼리 값·목적지 경로·인증정보·기타 헤더·본문 생략"
-}
 # 2. lib를 통한 결과 저장
 $purpose = 'HTTP 차단 및 HTTPS로 Redirection 활성화를 통해 평문으로 전송되는 데이터를 암호화하여 공격자의 데이터 스니핑에 대비하기 위함'
 $threat = 'HTTP 통신은 암호화 전송이 아닌 평문 전송을 하므로 공격자가 스니핑을 시도할 경우 관리자의 ID, 비밀번호가 노출되어 악의적 사용자가 관리자 계정을 탈취할 수 있는 위험이 존재함'
@@ -297,6 +294,10 @@ $criteria_good = 'HTTP 접근 시 HTTPSRedirection이 활성화된 경우'
 $criteria_bad = 'HTTP 접근 시 HTTPSRedirection이 비활성화된 경우'
 $remediation = 'HTTP Redirection 활성화 설정'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $sites $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

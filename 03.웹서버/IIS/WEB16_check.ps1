@@ -71,7 +71,6 @@ foreach ($path in $HeaderPath) {
             $file.Length -gt 8MB) { throw '지원하지 않는 증적 파일' }
         $encoding = [System.Text.UTF8Encoding]::new($false, $true)
         $readCommand = "[System.IO.File]::ReadAllBytes($(ConvertTo-CiipArgument $file.FullName))"
-        $visible.Add('(표시 속성: HTTP 응답 첫 줄, Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Version, X-Runtime-Version)')
         $text = $encoding.GetString([System.IO.File]::ReadAllBytes($file.FullName)).TrimStart([char]0xfeff)
         $text = $text.Replace("`r`n", "`n")
         if ($text.EndsWith("`n`n")) { $text = $text.TrimEnd([char]10) + "`n`n" }
@@ -84,7 +83,8 @@ foreach ($path in $HeaderPath) {
             $lines = $blocks[$index].Split([char]10)
             if ($blocks[$index].Contains("`r") -or $lines[0] -cnotmatch '^HTTP/(?:1\.[01]|[23](?:\.0)?) ([1-5])[0-9]{2}(?: .*)?$') {
                 $complete = $false
-                $visible.Add("(응답 $($index + 1) 생략: HTTP 형식 오류)")
+                $visible.Add("(응답 $($index + 1): HTTP 형식 오류)")
+                foreach ($line in $lines) { $visible.Add($line) }
                 continue
             }
             $class = $Matches[1]
@@ -104,14 +104,14 @@ foreach ($path in $HeaderPath) {
             }
             if (-not $valid) {
                 $complete = $false
-                $visible.Add("(응답 $($index + 1) 생략: 헤더 형식 오류)")
+                $visible.Add("(응답 $($index + 1): 헤더 형식 오류)")
+                foreach ($line in $lines) { $visible.Add($line) }
                 continue
             }
-            $visible.Add($lines[0])
+            foreach ($line in $lines) { $visible.Add($line) }
             foreach ($header in 'Server','X-Powered-By','X-AspNet-Version','X-AspNetMvc-Version','X-Runtime-Version') {
                 $matching = @($lines | Where-Object { $_ -match "^${header}:" })
                 if (!$matching.Count) { $visible.Add("${header}: 없음") }
-                foreach ($matchLine in $matching) { $visible.Add($matchLine) }
             }
             if ($lines[0] -match '^HTTP/1\.[01] 200 Connection established[ \t]*$') { continue }
             $fileFacts.Add("- $path 응답 $($index + 1) 서버 정보 노출: ${count}건")
@@ -119,6 +119,10 @@ foreach ($path in $HeaderPath) {
             if ($unknown) { $complete = $false }
             if ($class -eq '2') { $normal = $true }
             if ($class -in @('4','5')) { $errorResponse = $true }
+        }
+        if ($blocks[-1] -ne '') {
+            $visible.Add('(마지막 응답: 헤더 종료 구분 없음)')
+            foreach ($line in $blocks[-1].Split([char]10)) { $visible.Add($line) }
         }
         $checked++
         if (-not ($complete -and $normal -and $errorResponse)) { $incomplete++ }
@@ -128,7 +132,7 @@ foreach ($path in $HeaderPath) {
         $fileFacts.Add("- $path 증적 조회: 확인 불가 ($($_.Exception.GetType().Name))")
     } finally {
         if ($readCommand) {
-            if ($visible.Count -eq 1) { $visible.Add('(응답 생략: 파일 읽기 또는 헤더 형식 확인 불가)') }
+            if (!$visible.Count) { $visible.Add('(파일 읽기 또는 헤더 형식 확인 불가)') }
             Add-CiipCommandResult -Display $readCommand -Value $visible -Errors $readError
         }
     }
@@ -141,7 +145,6 @@ $commandOutput = @(
         "- 서버 정보 노출: ${exposed}건"
         "- 확인 필요: ${incomplete}개"
     }
-    if ($HeaderPath) { '- 표시 범위: HTTP 응답 첫 줄, Server, X-Powered-By, X-AspNet-Version, X-AspNetMvc-Version, X-Runtime-Version만 표시. 쿠키, 본문, 다른 헤더는 표시하지 않음' }
     $fileFacts
 ) -join "`n"
 $sites = $null
@@ -214,6 +217,10 @@ $criteria_bad = 'HTTP 응답 헤더에서 웹 서버 정보가 노출되는 경�
 $remediation = '응답 헤더에 표시되는 정보를 최소한으로 제한하여 설정'
 
 # 결과 저장
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $sites $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId "${ITEM_ID}" `
     -ItemName $ITEM_NAME `
     -Status $status `

@@ -74,29 +74,34 @@ webtob_text_notes() (
         elif [[ "$(webtob_format "$file" "$file")" != text ]]; then
             rows="텍스트 설정 확인 불가"
         elif ! rows=$(ciip_web_filter awk -F '\t' '
-            function clean(s) {return s ~ /[@?]|:\/\// ? "생략" : s}
             {
                 id=$1 SUBSEP $2
                 if ($1=="NODE") node=1
                 if ($3=="@" && $1~/^(NODE|VHOST)$/) {service[++n]=id; label[id]=$1 " " $2 " " $6 "행"}
-                if ($1=="SSL" && $4!="") present[$2,$3]=1
+                if ($1=="SSL" && $3~/^CERTIFICATE(KEY)?FILE$/) print $1, $2, $6 "행", $3 "=" $4
                 if ($3=="SSLNAME" || $3=="SSLFLAG") prop[id,$3]=$4
                 if ($3=="@") next
                 if (kind=="Options" && $1~/^(NODE|VHOST|URI|URL|DIRECTORY)$/)
-                    print $1, $2, $6 "행", ($3=="OPTIONS"?"Options":"DirIndex"), clean($4)
-                if (kind=="Docroot" && $1~/^(NODE|VHOST)$/) print $1, $2, $6 "행 Docroot", clean($4)
+                    print $1, $2, $6 "행", ($3=="OPTIONS"?"Options":"DirIndex"), $4
+                if (kind=="Docroot" && $1~/^(NODE|VHOST)$/) print $1, $2, $6 "행 Docroot", $4
                 if (kind=="Upload")
-                    print $1, $2, $6 "행", $3, ($4~/^([.]*\/|[0-9]+$)/ ? clean($4) : "값 생략")
+                    print $1, $2, $6 "행", $3, $4
             }
             END {
                 if (!node) exit 2
                 if (kind=="SSLFLAG") for (i=1;i<=n;i++) {
                     id=service[i]; flag=prop[id,"SSLFLAG"]; ref=prop[id,"SSLNAME"]
-                    if (toupper(flag)=="Y" && present[ref,"CERTIFICATEFILE"] && present[ref,"CERTIFICATEKEYFILE"]) continue
-                    print label[id], "SSLFLAG=" (flag==""?"미지정":clean(flag)), "SSLNAME=" (ref==""?"미지정":clean(ref))
+                    print label[id], "SSLFLAG=" (flag==""?"미지정":flag), "SSLNAME=" (ref==""?"미지정":ref)
                 }
             }' "kind=$kind" -); then
             rows="확인 불가"
+        fi
+        if [[ "$rows" == *$'\n'* ]]; then
+            line=$(awk 'END {print NR}' <<< "$rows")
+            if (( line > 20 )); then
+                printf '\n- 참고 %s [%s]: 총 %d행 (앞 20행만 표시, 나머지 생략)' "$kind" "$display" "$line"
+                rows=$(awk 'NR<=20' <<< "$rows")
+            fi
         fi
         while IFS= read -r line; do
             printf '\n- 참고 %s [%s]: %s' "$kind" "$display" "${line:-해당 설정 없음}"

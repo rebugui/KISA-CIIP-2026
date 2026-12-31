@@ -242,6 +242,11 @@ $criteria_good = "FTP 홈 디렉터리에 Everyone 권한이 없는 경우"
 $criteria_bad = "FTP 홈 디렉터리에 Everyone 권한이 있는 경우"
 $remediation = "FTP 홈 디렉터리에서 Everyone 권한 삭제, 각 사용자에게 적절한 권한 부여"
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

@@ -50,6 +50,7 @@ diagnose() {
     command_none "기본 경로에 FTP·Samba·NFS 설정 파일이 없음"
     for file in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd.conf /etc/proftpd/proftpd.conf /etc/samba/smb.conf /etc/exports; do
         [[ -f "$file" ]] || continue
+        command_read_files "$file"
         if count="$(command_exec awk -v file="$file" '
             { sub(/^[[:space:]]*/, ""); line=tolower($0) }
             line ~ /^[#;]/ || line == "" { next }

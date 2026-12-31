@@ -73,6 +73,9 @@ if (( $# > 1 )); then
         evidence+=$'\n- CredentialHandler 서술자: 확인 불가 (XML 판독 실패)'
     fi
 fi
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_tomcat "$account_file" "${@:2}"
+fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

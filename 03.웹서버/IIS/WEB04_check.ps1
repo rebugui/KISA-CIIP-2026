@@ -145,6 +145,10 @@ $criteria_good = '디렉터리 리스팅이 설정되지 않은 경우'
 $criteria_bad = '디렉터리 리스팅이 설정된 경우'
 $remediation = '디렉터리 리스팅 기능 차단 설정'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $sites $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

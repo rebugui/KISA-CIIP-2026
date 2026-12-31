@@ -43,8 +43,7 @@ try {
     foreach ($path in 'HKCU:\Control Panel\Desktop','HKCU:\Software\Policies\Microsoft\Windows\Control Panel\Desktop') {
         try {
             $settings = Invoke-CiipCommand { Get-ItemProperty -LiteralPath $path -ErrorAction Stop } `
-                -Display "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop" `
-                -Fields 'SCRNSAVE.EXE',ScreenSaveActive,ScreenSaveTimeOut,ScreenSaverIsSecure
+                -Display "Get-ItemProperty -LiteralPath $(ConvertTo-CiipArgument $path) -ErrorAction Stop"
         } catch [System.Management.Automation.ItemNotFoundException] {
             continue
         }

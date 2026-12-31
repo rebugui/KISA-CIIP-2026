@@ -92,6 +92,11 @@ $remediation = "최대 로그 크기 '10,204KB', '90일 이후 이벤트 덮어�
 # Save results using lib
 $summary += " KISA 원문 239쪽 조치방법의 10,204KB와 같은 쪽 판단기준·사례의 10,240KB가 달라, 이 점검은 판단기준의 10,240KB를 적용합니다."
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

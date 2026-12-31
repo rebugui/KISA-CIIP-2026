@@ -34,35 +34,62 @@ if (-not (Test-RunallMode)) {
     Write-Host "카테고리: $CATEGORY"
 }
 
-# Inspect mounted fixed volumes, including volumes mounted in an NTFS directory.
-$commandExecuted = '실행 없음: 고정 볼륨 조회 전 중단'
+# Inspect mounted fixed and removable volumes, including volumes mounted in an NTFS directory.
+$commandExecuted = '실행 없음: 볼륨 조회 전 중단'
 $finalResult = "MANUAL"
 $status = "수동진단"
-$summary = "고정 볼륨의 파일 시스템을 확인하십시오."
+$summary = "고정 볼륨과 이동식 볼륨의 파일 시스템을 확인하십시오."
+$fatNames = 'FAT','FAT16','FAT32','exFAT'
+$checked = @()
 try {
-    $volumes = @(Invoke-CiipCommand { Get-CimInstance Win32_Volume -Filter 'DriveType=3' -ErrorAction Stop } -Fields DeviceID,DriveLetter,Name,FileSystem,SystemVolume)
-    $mountedIds = @(Invoke-CiipCommand { Get-CimInstance Win32_MountPoint -ErrorAction Stop } -Fields Volume -Nested @{ Volume = 'DeviceID' } | ForEach-Object { $_.Volume.DeviceID })
-    $checked = @($volumes | Where-Object { $_.DriveLetter -or $_.DeviceID -in $mountedIds })
-    $commandOutput = "- 검사 대상 고정 볼륨: $($checked.Count)개"
+    $volumes = @(Invoke-CiipCommand { Get-CimInstance Win32_Volume -Filter 'DriveType=2 OR DriveType=3' -ErrorAction Stop } -Fields DeviceID,DriveLetter,Name,Label,DriveType,FileSystem,Capacity,SystemVolume,BootVolume)
+    $mountsKnown = $true
+    try { $mountedIds = @(Invoke-CiipCommand { Get-CimInstance Win32_MountPoint -ErrorAction Stop } -Fields Volume -Nested @{ Volume = 'DeviceID' } | ForEach-Object { $_.Volume.DeviceID }) }
+    catch { $mountedIds = @(); $mountsKnown = $false }
+    # 카드나 디스크가 들어 있지 않은 이동식 드라이브는 파일 시스템도 용량도 없다.
+    $empty = @($volumes | Where-Object { $_.DriveType -eq 2 -and !$_.FileSystem -and !$_.Capacity })
+    $present = @($volumes | Where-Object { $_ -notin $empty })
+    # 현재 부팅에 쓰지 않는 디스크와 문자가 없는 볼륨도 GPT 종류와 볼륨 ID로 대조한다.
+    $efiPaths = @()
+    if ($present | Where-Object { $_.FileSystem -in $fatNames }) {
+        try {
+            $efiPaths = @(Invoke-CiipCommand { Get-CimInstance -Namespace 'root/Microsoft/Windows/Storage' -ClassName MSFT_Partition -ErrorAction Stop } -Fields GptType,AccessPaths |
+                Where-Object { $_.GptType -eq '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}' } | ForEach-Object { $_.AccessPaths })
+        } catch { }
+    }
+    $efi = @($present | Where-Object { $_.DeviceID -and $_.DeviceID -in $efiPaths })
+    $targets = @($present | Where-Object { $_ -notin $efi })
+    $checked = @($targets | Where-Object { $_.DriveLetter -or $_.DeviceID -in $mountedIds })
+    function Get-VolumeKind($volume) { if ($volume.DriveType -eq 2) { '이동식' } else { '고정' } }
+    $commandOutput = "- 검사 대상 볼륨: $($checked.Count)개"
+    if (!$mountsKnown) { $commandOutput += "`n- 연결 지점 조회 실패" }
     foreach ($volume in $checked) {
-        $commandOutput += "`n- $($volume.Name) 파일 시스템: $(if ($volume.FileSystem) { $volume.FileSystem } else { '확인 불가' })"
+        $commandOutput += "`n- $($volume.Name) 종류: $(Get-VolumeKind $volume), 파일 시스템: $(if ($volume.FileSystem) { $volume.FileSystem } else { '확인 불가' })"
     }
-    $excluded = @($volumes | Where-Object { -not ($_.DriveLetter -or $_.DeviceID -in $mountedIds) })
+    foreach ($volume in $efi) { $commandOutput += "`n- 제외 볼륨 (EFI 시스템 파티션): $($volume.Name) $($volume.FileSystem)" }
+    foreach ($volume in $empty) { $commandOutput += "`n- 제외 볼륨 (매체 없는 이동식 드라이브): $($volume.Name)" }
+    $excluded = @($targets | Where-Object { $_ -notin $checked })
     foreach ($volume in $excluded) {
-        $commandOutput += "`n- 제외 볼륨 (드라이브 문자·연결 지점 없음): $($volume.Name) $(if ($volume.FileSystem) { $volume.FileSystem } else { '확인 불가' })"
+        $commandOutput += "`n- 미연결 또는 연결 미확인 볼륨: $($volume.Name) 종류: $(Get-VolumeKind $volume), $(if ($volume.FileSystem) { $volume.FileSystem } else { '확인 불가' })"
     }
-    $excludedFat = @($excluded | Where-Object { $_.FileSystem -in 'FAT','FAT16','FAT32' -and $_.SystemVolume -ne $true })
-    if ($checked | Where-Object { $_.FileSystem -in 'FAT','FAT16','FAT32' }) {
+    $excludedFat = @($excluded | Where-Object { $_.FileSystem -in $fatNames })
+    $fat = @($checked | Where-Object { $_.FileSystem -in $fatNames })
+    if ($fat.Count) {
         $finalResult = "VULNERABLE"
-        $summary = "고정 볼륨에 FAT 파일 시스템이 있습니다."
+        $summary = "FAT 계열 파일 시스템을 사용하는 볼륨이 있습니다: $(($fat | ForEach-Object { "$($_.Name) ($(Get-VolumeKind $_), $($_.FileSystem))" }) -join ', ')"
         $status = "취약"
-    } elseif ($checked.Count -gt 0 -and -not ($checked | Where-Object { $_.FileSystem -ne 'NTFS' }) -and -not $excludedFat.Count) {
+    } elseif ($excludedFat.Count) {
+        $summary = "드라이브 문자나 연결 지점을 확인하지 못한 FAT 계열 볼륨이 있습니다. 제조사 복구 파티션인지 확인하십시오."
+    } elseif ($mountsKnown -and $checked.Count -gt 0 -and -not ($checked | Where-Object { $_.FileSystem -ne 'NTFS' })) {
         $finalResult = "GOOD"
-        $summary = "확인한 고정 볼륨이 모두 NTFS를 사용합니다."
+        $summary = "확인한 고정 볼륨과 이동식 볼륨이 모두 NTFS를 사용합니다."
         $status = "양호"
     }
+    if (($fat + $excludedFat) | Where-Object { $_.DriveType -eq 2 }) {
+        $summary += " 점검용으로 꽂은 USB라면 제거한 뒤 다시 점검하십시오."
+    }
 } catch {
-    $commandOutput = '- 고정 볼륨: 확인 불가 (조회 실패)'
+    $commandOutput = '- 볼륨: 확인 불가 (조회 실패)'
 }
 
 # 2. lib를 통한 결과 저장
@@ -71,6 +98,27 @@ $threat = "FAT 파일 시스템 사용 시 사용자별 접근 통제를 적용�
 $criteria_good = "NTFS 파일 시스템을 사용하는 경우"
 $criteria_bad = "FAT 파일 시스템을 사용하는 경우"
 $remediation = "FAT 파일 시스템을 사용 시 가능한 NTFS 파일 시스템 변환 설정"
+
+try {
+    $ciipDrives = @(Invoke-CiipCommand { Get-CimInstance Win32_LogicalDisk -ErrorAction Stop } -Fields DeviceID,DriveType,FileSystem,VolumeName,ProviderName)
+    foreach ($ciipDrive in $ciipDrives) {
+        $ciipType = switch ([int]$ciipDrive.DriveType) { 2 { '이동식' }; 3 { '고정' }; 4 { '네트워크' }; 5 { 'CD-ROM' }; 6 { 'RAM 디스크' }; default { '알 수 없음' } }
+        $commandOutput += "`n- 참고 드라이브 $($ciipDrive.DeviceID): 종류 $ciipType, 파일 시스템 $(if ($ciipDrive.FileSystem) { $ciipDrive.FileSystem } else { '없음' }), 이름 $(if ($ciipDrive.VolumeName) { $ciipDrive.VolumeName } else { '없음' })$(if ($ciipDrive.ProviderName) { ", 연결 대상 $($ciipDrive.ProviderName)" })"
+    }
+    if (!$ciipDrives.Count) { $commandOutput += "`n- 참고 드라이브 목록: 없음" }
+} catch { $commandOutput += "`n- 참고 드라이브 목록: 확인 불가" }
+foreach ($ciipLetter in @($checked | Where-Object { $_.DriveLetter } | ForEach-Object { $_.DriveLetter })) {
+    try {
+        $ciipInfo = @(Invoke-CiipCommand { & fsutil.exe fsinfo volumeinfo "$ciipLetter\" 2>$null } -Native -Display "fsutil.exe fsinfo volumeinfo $ciipLetter\")
+        if ($LASTEXITCODE -ne 0) { throw '볼륨 정보 조회 실패' }
+        $commandOutput += "`n- 참고 볼륨 정보 ${ciipLetter} $(@($ciipInfo | ForEach-Object { "$_".Trim() } | Where-Object { $_ }) -join '; ')"
+    } catch { $commandOutput += "`n- 참고 볼륨 정보 ${ciipLetter} 확인 불가" }
+}
+try {
+    $ciipAccess = @(Invoke-CiipCommand { (Get-Acl -LiteralPath 'C:\' -ErrorAction Stop).Access } -Display "(Get-Acl -LiteralPath 'C:\' -ErrorAction Stop).Access" -Fields IdentityReference,AccessControlType,FileSystemRights)
+    if (!$ciipAccess.Count) { $commandOutput += "`n- 참고 C:\ 권한: 표시된 항목 없음" }
+    foreach ($ciipAce in $ciipAccess) { $commandOutput += "`n- 참고 C:\ 권한: $($ciipAce.IdentityReference) $($ciipAce.AccessControlType) $($ciipAce.FileSystemRights)" }
+} catch { $commandOutput += "`n- 참고 C:\ 권한: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

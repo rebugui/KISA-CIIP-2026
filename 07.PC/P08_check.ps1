@@ -122,9 +122,11 @@ $criteria_bad = 'PC 내에 2개 이상의 OS가 설치된 경우'
 $remediation = '하나의 OS만 설치하여 운영함'
 
 try {
-    $ciipMenu = @(Invoke-CiipCommand {
-        $listing = @(bcdedit 2>&1)
+    $listing = @(Invoke-CiipCommand {
+        bcdedit 2>&1
         if ($LASTEXITCODE -ne 0) { throw 'BCD 메뉴 조회 실패' }
+    } -Display 'bcdedit')
+    $ciipMenu = @(
         foreach ($part in (($listing -join "`n") -split '\r?\n\s*\r?\n')) {
             $heading = ($part.Trim() -split '\r?\n')[0]
             $kind = switch -Regex ($heading) {
@@ -143,7 +145,7 @@ try {
                 } else { $order = $false }
             }
         }
-    } -Display 'bcdedit (부팅 관리자 및 구형·실제 모드 항목의 식별자와 메뉴 설정만)')
+    )
     if (!$ciipMenu.Count) { throw '메뉴 구역 미확인' }
     foreach ($ciipLine in $ciipMenu) { $commandOutput += "`n- 참고 BCD: $ciipLine" }
     if (!($ciipMenu -match '^(Legacy|Real-mode)')) { $commandOutput += "`n- 참고 구형·실제 모드 부팅 항목: 인식된 항목 없음" }

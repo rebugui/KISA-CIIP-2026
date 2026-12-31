@@ -1,5 +1,5 @@
 #!/bin/bash
-# 판정 완료 뒤 별도 셸에서만 호출한다. 명령 로그에도 선별한 필드만 남긴다.
+# 판정 완료 뒤 별도 셸에서만 호출한다. 읽은 값은 가리지 않고 원문으로 남긴다.
 linux_note() {
     local label="$1" value="$2" part shown
     ciip_display_name label "$label"
@@ -29,22 +29,8 @@ linux_rows() {
     local path="$1" label="$1 $2" program="$3" rows
     shift 3
     linux_readable "$path" "$label" || return 0
-    if [[ "$path" -ef /etc/shadow || "$path" -ef /etc/gshadow ]]; then
-        linux_note "$label" '확인 불가 (보호 파일)'
-        return 0
-    fi
     rows=$(command_exec LC_ALL=C awk "$@" '
-        /-----BEGIN .*PRIVATE KEY-----/ {private_block=1}
-        private_block {
-            if (/-----END .*PRIVATE KEY-----/) private_block=0
-            filtered=1; next
-        }
         {sub(/\r$/, "")}
-        # U-61은 커뮤니티 이름을 먼저 버리고 검증된 범위 필드만 재구성한다.
-        !(snmp_acl && tolower($1) ~ /^(ro|rw)community6?$/) &&
-            ($0 ~ /:\/\// || ($1 !~ /^-?password$/ && tolower($0) ~ /(password|passwd|secret|token)[[:space:]]*=/)) {
-            filtered=1; next
-        }
     '"$program" "$path" 2>/dev/null) || rows="확인 불가"
     linux_note "$label" "$rows"
 }
@@ -97,6 +83,7 @@ linux_optional_metadata() {
 
 # PAM의 물리 행을 합친 뒤 유형을 비교하고 첫 행 번호를 보존한다.
 linux_pam_rows() {
+    command_read_files "$1"
     linux_rows "$1" "$2" '
         {
             first=NR
@@ -143,9 +130,7 @@ linux_reference() {
     case "$ref_id" in
         U-01)
             linux_rows /etc/pam.d/login pam_securetty.so '
-                /(^|[[:space:]\/])pam_securetty[.]so([[:space:]]|$)/ {
-                    sub(/pam_securetty[.]so.*/, "pam_securetty.so"); print NR, $0
-                }'
+                /(^|[[:space:]\/])pam_securetty[.]so([[:space:]]|$)/ {print NR, $0}'
             linux_rows /etc/ssh/sshd_config PermitRootLogin '
                 tolower($0) ~ /^[[:space:]]*match([[:space:]=]|$)/ {scope=$0}
                 tolower($0) ~ /^[[:space:]#]*permitrootlogin([[:space:]=]|$)/ {
@@ -170,9 +155,7 @@ linux_reference() {
             linux_pam_rows /etc/pam.d/sshd '잠금 모듈·include' '
                 kind=="@include" {print $1,$2; next}
                 kind ~ /^-?(auth|account)$/ && tolower($2) ~ /^(include|substack)$/ {print $1,$2,$3; next}
-                kind ~ /^-?(auth|account)$/ && /pam_(faillock|tally2)[.]so/ {
-                    sub(/[.]so.*/, ".so"); print
-                }'
+                kind ~ /^-?(auth|account)$/ && /pam_(faillock|tally2)[.]so/'
             ;;
         U-06)
             local ref_owner="${su_owner_group:-}"
@@ -223,7 +206,7 @@ linux_reference() {
                         if ($i !~ /\]$/) {print first,$1,"[제어값 확인 불가]"; next}
                     }
                     i++; line=line " " $i
-                    for(i++;i<=NF;i++) if ($i ~ /^(yescrypt|gost_yescrypt|sha256|sha512|md5|bigcrypt|blowfish|des|use_authtok|try_first_pass|use_first_pass|rounds=[0-9]+|remember=[0-9]+)$/) line=line " " $i
+                    for(i++;i<=NF;i++) line=line " " $i
                     print first,line
                 }'
             ;;
@@ -313,7 +296,7 @@ linux_reference() {
                 linux_metadata "$ref_path"
             done
             if [[ "$ref_seen" == false ]]; then
-                if [[ -r /etc/passwd ]]; then linux_note '서비스 계정 홈' 없음
+                if [[ -f /etc/passwd && -r /etc/passwd ]]; then linux_note '서비스 계정 홈' 없음
                 else linux_note '서비스 계정 홈' '확인 불가'; fi
             fi
             ;;
@@ -342,7 +325,7 @@ linux_reference() {
             for ref_rows in ${reference_paths[@]+"${reference_paths[@]}"}; do
                 linux_log_sample "$ref_rows"
             done
-            if [[ -z "${ref_sample[0]:-}" && -r "${CIIP_REFERENCE_MAIN:-}.text" ]]; then
+            if [[ -z "${ref_sample[0]:-}" && -f "${CIIP_REFERENCE_MAIN:-}.text" && -r "${CIIP_REFERENCE_MAIN:-}.text" ]]; then
                 while IFS= read -r ref_rows; do
                     [[ "$ref_rows" == "file "* ]] || continue
                     linux_log_sample "${ref_rows#file }"
@@ -417,7 +400,7 @@ linux_reference() {
                     [[ "$ref_file" == /* && "$ref_file" != */../* ]] || continue
                     case "$ref_file" in /proc/*|/sys/*|/dev/*) continue ;; esac
                     linux_rows "$ref_file" '접근 제어 계정' '
-                        {sub(/#.*/, "")} NF==1 && $1 ~ /^[[:alnum:]_.@-]+[$]?$/ {print $1}'
+                        {sub(/#.*/, "")} NF {print}'
                 done
             fi
             ;;
@@ -427,30 +410,18 @@ linux_reference() {
                 else ref_label='뷰·그룹·접근 범위'; fi
                 linux_note "SNMP $ref_label" '확인 불가 (설정 파일 목록 미확인)'
             fi
-            for ref_file in ${reference_snmpd_files[@]+"${reference_snmpd_files[@]}"}; do
-                if [[ "$ref_id" == U-59 ]]; then
+            # 접근 범위는 linux_system_notes에서 행 번호와 함께 한 번만 기록한다.
+            if [[ "$ref_id" == U-59 ]]; then
+                for ref_file in ${reference_snmpd_files[@]+"${reference_snmpd_files[@]}"}; do
                     linux_rows "$ref_file" 'v3 보안 수준·범위' '
                         {sub(/#.*/, "")}
                         tolower($1) ~ /^(ro|rw)user$/ {print}'
-                else
-                    linux_snmp_access_notes "$ref_file"
-                fi
-            done
+                done
+            fi
             ;;
         U-62)
             for ref_file in /etc/motd /etc/issue /etc/issue.net; do
-                linux_rows "$ref_file" '경고 문구 발췌' '
-                    !NF {next}
-                    tolower($0) ~ /password|passwd|pwd|secret|token|비밀번호|암호/ {omitted=1; next}
-                    ++n>4 {omitted=1; next}
-                    length($0)>160 {
-                        last=160
-                        while (last && substr($0,last+1,1) ~ /[\200-\277]/) last--
-                        print substr($0,1,last) " (생략)"
-                        next
-                    }
-                    {print}
-                    END {if (omitted || filtered) print "생략"}'
+                linux_rows "$ref_file" '경고 문구' 'NF {print}'
             done
             ;;
     esac
@@ -474,43 +445,8 @@ linux_reference() {
         U-59|U-60|U-61)
             if [[ "$ref_running" == running ]]; then linux_listener udp 161; fi ;;
     esac
+    linux_extra "$ref_id" || linux_note "추가 자료" "확인 불가"
     return 0
-}
-
-# 커뮤니티 필드는 awk 안에서 버린다. 경계가 불명확하면 뒷부분도 출력하지 않는다.
-linux_snmp_access_notes() {
-    linux_rows "$1" '뷰·그룹·접근 범위' '
-        function scope(line,    q,n,a,src,detail) {
-            sub(/^[[:space:]]*[^[:space:]]+[[:space:]]*/, "", line)
-            q=substr(line,1,1)
-            if (q=="\"" || q==sprintf("%c",39)) {
-                line=substr(line,2)
-                n=index(line,q)
-                if (n<2 || index(substr(line,1,n-1),"\\") ||
-                    substr(line,n+1,1) !~ /^([[:space:]]|$)/) return "확인 불가"
-                line=substr(line,n+1)
-            } else {
-                if (line ~ /^[-#]/ || !match(line,/^[^[:space:]]+/)) return "확인 불가"
-                if (substr(line,1,RLENGTH) ~ /["\\]/ ||
-                    index(substr(line,1,RLENGTH),sprintf("%c",39))) return "확인 불가"
-                line=substr(line,RLENGTH+1)
-            }
-            sub(/#.*/, "", line)
-            n=split(line,a," ")
-            if (!n) return "출발지 미지정"
-            src=a[1]
-            if (src !~ /^([a-zA-Z0-9_:.-]+|\[[a-fA-F0-9:.]+\])(\/[0-9.]+)?$/ || src ~ /^-/) return "확인 불가"
-            if (n==2 && a[2] ~ /^\.?[0-9]+(\.[0-9]+)*$/) detail=", OID " a[2]
-            else if (n==3 && a[2]=="-V" && a[3] ~ /^[a-zA-Z0-9_.-]+$/) detail=", 뷰 " a[3]
-            else if (n>1) return "확인 불가"
-            return "출발지 " src detail
-        }
-        tolower($1) ~ /^(ro|rw)community6?$/ {
-            print NR "행 " $1 ", " scope($0)
-            next
-        }
-        {sub(/#.*/, "")}
-        tolower($1) ~ /^(view|group|access)$/ {print}' -v snmp_acl=1
 }
 
 linux_directory() {
@@ -533,7 +469,6 @@ linux_query() {
     linux_note "$label" "$rows"
 }
 
-# 원본 출력에도 무관한 소켓이나 프로세스 인수를 담지 않는다.
 linux_filtered_command() (
     set -o pipefail
     local program="$1"
@@ -579,7 +514,7 @@ linux_version() {
 linux_ftp_mapping() {
     local row pro=false pure=false file include_count=0
     local -a include_stack=()
-    [[ -r "${CIIP_REFERENCE_MAIN:-}.text" ]] || return 0
+    [[ -f "${CIIP_REFERENCE_MAIN:-}.text" && -r "${CIIP_REFERENCE_MAIN:-}.text" ]] || return 0
     while IFS= read -r row; do
         case "$row" in
             /proc/[0-9]*/comm:\ proftpd|/proc/[0-9]*/comm:\ in.proftpd) pro=true ;;
@@ -591,7 +526,7 @@ linux_ftp_mapping() {
             if [[ -f "$file" ]]; then linux_proftpd "$file" U-35; fi
         done
     fi
-    if [[ "$pure" == true && -f /etc/pure-ftpd/conf/NoAnonymous ]]; then
+    if [[ "$pure" == true && -f /etc/pure-ftpd/conf/NoAnonymous && -r /etc/pure-ftpd/conf/NoAnonymous ]]; then
         if row=$(command_exec awk 'NR==1 && NF==1 && $1=="0" {print "enabled"}' /etc/pure-ftpd/conf/NoAnonymous 2>/dev/null) &&
            [[ "$row" == enabled ]]; then
             linux_ftp_account ftp
@@ -618,10 +553,6 @@ linux_proftpd() {
     esac
     label="$conf $label"
     linux_readable "$conf" "$label" || return 0
-    if [[ "$conf" -ef /etc/shadow || "$conf" -ef /etc/gshadow ]]; then
-        linux_note "$label" '확인 불가 (보호 파일)'
-        return 0
-    fi
     for parent in ${include_stack[@]+"${include_stack[@]}"}; do
         if [[ "$parent" -ef "$conf" ]]; then
             linux_note "$conf Include" '확인 불가 (순환)'
@@ -632,7 +563,6 @@ linux_proftpd() {
     if ! rows=$(command_exec LC_ALL=C awk -v item="$item" -v inherited="$inherited" '
         {
             sub(/#.*/, ""); sub(/\r$/, ""); gsub(/\t/, " ")
-            if ($0 ~ /:\/\// || tolower($0) ~ /(password|passwd|pwd|secret|token)[[:space:]]*=/) next
             key=tolower($1)
             if (key ~ /^<(virtualhost|ifmodule|global|anonymous|limit)(>|$)/) {
                 ctx[++d]=$0; next
@@ -731,4 +661,524 @@ linux_sendmail_version() {
     else
         linux_note 'Sendmail 실행 파일 버전 표식' '확인 불가'
     fi
+}
+
+# 전체 행은 참고용 명령 기록에만 남기고 현황은 조회별로 20행까지 표시한다.
+linux_preview() {
+    local title="$1" data="$2" row first="" count=0
+    if [[ -z "$data" ]]; then linux_note "$title" 없음; return 0; fi
+    while IFS= read -r row; do
+        count=$((count+1))
+        if (( count <= 20 )); then first+="${first:+$'\n'}$row"; fi
+    done <<< "$data"
+    if (( count > 20 )); then title+=" (총 $count건, 앞 20건 표시, 나머지 생략)"; fi
+    linux_note "$title" "$first"
+}
+
+linux_sample() {
+    local title="$1" data
+    shift
+    data=$(command_exec "$@" 2>/dev/null) || data='확인 불가'
+    linux_preview "$title" "$data"
+}
+
+linux_config_lines() {
+    local file="$1" title="$1 $2" pattern="$3" after="${4:-0}"
+    linux_readable "$file" "$title" || return 0
+    linux_sample "$title" LC_ALL=C awk -v re="$pattern" -v more="$after" '
+        { sub(/\r$/, ""); line=tolower($0) }
+        line ~ re {last=NR+more}
+        NR<=last && NF {print NR, $0}
+    ' "$file"
+}
+
+linux_extra() {
+    local id="$1" f row data name home shell uid mode
+    local lead='^[[:space:]#]*' end='([[:space:]=]|$)'
+    case "$id" in
+        U-02|U-03)
+            for f in /etc/pam.d/system-auth /etc/pam.d/password-auth /etc/pam.d/{system,password}-auth-ac /etc/pam.d/common-{auth,account,password} /etc/pam.d/passwd; do
+                linux_config_lines "$f" 'PAM 설정·주석' "${lead}-?(auth|account|password)[[:space:]]"
+            done
+            if [[ "$id" == U-02 ]]; then
+                linux_config_lines /etc/login.defs '암호 기간·길이' "${lead}pass_(min_len|min_days|max_days|warn_age)$end"
+                linux_config_lines /etc/security/pwquality.conf '품질 설정·주석' "${lead}(minlen|[ludo]credit|minclass|difok|enforce_for_root|maxrepeat|maxclassrepeat|maxsequence|dictcheck|usercheck|retry)$end"
+                linux_config_lines /etc/security/pwhistory.conf '이력 설정·주석' "${lead}(remember|enforce_for_root|retry|file|debug|local_users_only)$end"
+            else
+                linux_config_lines /etc/security/faillock.conf '잠금 설정·주석' "${lead}(deny|fail_interval|unlock_time|root_unlock_time|even_deny_root|silent|audit|local_users_only|dir)$end"
+                if command -v authselect >/dev/null; then
+                    if data=$(command_exec authselect current 2>/dev/null); then
+                        if [[ "$data" =~ (^|[[:space:]])with-faillock([[:space:]]|$) ]]; then row=사용
+                        else row=미사용; fi
+                    else row='확인 불가'; fi
+                else row='명령 없음'; fi
+                linux_note 'authselect with-faillock' "$row"
+            fi ;;
+        U-04|U-13)
+            if linux_readable /etc/passwd 'passwd x 계정 수'; then
+                linux_sample 'passwd x 계정 수' awk -F: '$2=="x"{n++} END{print n+0}' /etc/passwd
+            fi
+            if [[ "$id" == U-13 ]]; then linux_config_lines /etc/login.defs ENCRYPT_METHOD "${lead}encrypt_method$end"; fi ;;
+        U-06)
+            linux_config_lines /etc/pam.d/su pam_wheel 'pam_wheel[.]so'
+            if linux_readable /etc/pam.d/su 'pam_wheel 허용 그룹·구성원' &&
+               linux_readable /etc/group 'pam_wheel 허용 그룹·구성원'; then
+                linux_sample 'pam_wheel 허용 그룹·구성원' awk '
+                    FILENAME==ARGV[1] {
+                        sub(/#.*/,"")
+                        if (/pam_wheel[.]so/) {
+                            g="wheel"
+                            for(i=1;i<=NF;i++) if ($i~/^group=/) g=substr($i,7)
+                            want[g]=1
+                        }
+                        next
+                    }
+                    {split($0,a,":"); if(a[1] in want) print a[1] ":" a[4]}
+                ' /etc/pam.d/su /etc/group
+            fi ;;
+        U-12)
+            linux_note '실행 셸 TMOUT·autologout' "TMOUT=${TMOUT-미설정}, autologout=${autologout-미설정}"
+            for f in /etc/csh.login /etc/csh.cshrc; do linux_config_lines "$f" autologout 'autologout'; done
+            linux_config_lines /etc/profile 'export TMOUT' 'export[[:space:]].*tmout' ;;
+        U-14)
+            linux_note '실행 계정 PATH' "${U14_SESSION_PATH-${PATH-미설정}}"
+            # 점검기가 만든 CIIP_ 변수는 서버 값이 아니어서 뺀다.
+            linux_subset '점검을 실행한 셸의 환경 변수' '!/^CIIP_/' env ;;
+    esac
+    case "$id" in
+        U-15|U-25|U-33) linux_mount_notes "$id" ;;
+    esac
+    linux_extra_files "$id"
+    linux_service_files "$id"
+    linux_daemon_files "$id"
+    linux_system_notes "$id"
+    linux_service_table "$id"
+}
+
+linux_service_table() {
+    local service="" ports="" protocol=tcp
+    case "$1" in
+        U-34) service=finger; ports=79 ;;
+        U-35|U-53|U-54|U-55|U-56|U-57) service=ftp ;;
+        U-36) service='login|shell|exec'; ports='512|513|514' ;;
+        U-38) service='echo|discard|daytime|chargen'; ports='7|9|13|19'; protocol='tcp|udp' ;;
+        U-44) service='tftp|talk|ntalk'; ports='69|517|518'; protocol='tcp|udp' ;;
+        U-45|U-46|U-47|U-48) service=smtp ;;
+        U-27) service='login|shell|exec' ;;
+        U-01|U-52|U-62) service=telnet; ports=23 ;;
+    esac
+    if [[ -n "$service" ]]; then
+        linux_config_lines /etc/services "$service 포트" "^[[:space:]]*($service)[[:space:]]+[0-9]+/($protocol)([[:space:]]|$)"
+    fi
+    if [[ -n "$ports" ]]; then
+        if command -v netstat >/dev/null; then
+            linux_subset "$service 연결" '$1~/^(tcp|udp)6?$/ && ($4~/:('"$ports"')$/ || $5~/:('"$ports"')$/)' netstat -antu
+        else
+            linux_subset "$service 연결" '$1~/^(tcp|udp)6?$/ && ($5~/:('"$ports"')$/ || $6~/:('"$ports"')$/)' ss -H -antu
+        fi
+    fi
+}
+
+# ls -b는 경로의 줄바꿈을 이스케이프한다. 사라진 항목이 있어도 다른 경로와 섞지 않는다.
+linux_details() {
+    local title="$1" f data="" block parent
+    local -a paths_extra=()
+    shift
+    for f in "$@"; do
+        if [[ -e "$f" || -L "$f" ]]; then
+            paths_extra+=("$f")
+        elif [[ "$f" != *'*'* ]]; then
+            parent=${f%/*}
+            while [[ "$parent" == /* && ! -e "$parent" && ! -L "$parent" ]]; do parent=${parent%/*}; done
+            if [[ -x "${parent:-/}" && -d "${parent:-/}" ]]; then data+="${data:+$'\n'}$f 없음"
+            else data+="${data:+$'\n'}$f 확인 불가"; fi
+        fi
+    done
+    while (( ${#paths_extra[@]} )); do
+        if ! block=$(command_exec ls -ldb "${paths_extra[@]:0:100}" 2>/dev/null); then
+            block+="${block:+$'\n'}일부 확인 불가"
+        fi
+        data+="${data:+$'\n'}$block"
+        paths_extra=("${paths_extra[@]:100}")
+    done
+    linux_preview "$title" "$data"
+}
+
+linux_extra_files() {
+    local f g row home uid shell data="" title='소유자·그룹·권한·크기·수정 시각'
+    local -a selected=()
+    case "$1" in
+        U-15) linux_local_owners ;;
+        U-16) linux_details "$title" /etc/passwd ;;
+        U-17)
+            for f in ${reference_startup_paths[@]+"${reference_startup_paths[@]}"}; do
+                [[ -d "$f" ]] || continue
+                selected+=("$f")
+            done
+            if (( ${#selected[@]} )); then
+                linux_sample "시작 파일 $title" find -H "${selected[@]}" -xdev -exec ls -ldb '{}' +
+            else linux_note '시작 파일 속성' '대상 디렉터리 없음'; fi ;;
+        U-18) linux_details "$title" /etc/shadow ;;
+        U-19) linux_details "$title" /etc/hosts ;;
+        U-20)
+            linux_details "$title" /etc/inetd.conf /etc/xinetd.conf /etc/systemd/system.conf
+            for f in /etc/systemd/* /etc/systemd/.[!.]*; do
+                selected+=("$f")
+                if [[ -d "$f" && ! -L "$f" ]]; then selected+=("$f"/* "$f"/.[!.]*); fi
+            done
+            linux_details "systemd 하위 $title" "${selected[@]}" ;;
+        U-21) linux_details "$title" /etc/syslog.conf /etc/rsyslog.conf ;;
+        U-22) linux_details "$title" /etc/services ;;
+        U-23)
+            for f in ${reference_paths[@]+"${reference_paths[@]}"}; do
+                case "${f##*/}" in
+                    dump|restore|unix_chkpwd|at|lpq|lpr|lprm|newgrp|lpc|traceroute*)
+                        ciip_display_name row "$f"
+                        data+="${data:+$'\n'}$row" ;;
+                esac
+            done
+            linux_preview '부록 해당 특수 권한 파일' "$data" ;;
+        U-24)
+            selected=(/etc/profile /etc/environment /etc/bashrc /etc/bash.bashrc /etc/csh.login /etc/csh.cshrc /etc/profile.d/*.sh)
+            if [[ -f /etc/passwd && -r /etc/passwd ]] && data=$(command_exec awk -F: 'NF==7 && $6~/^\// && !seen[$6]++ {print $6}' /etc/passwd 2>/dev/null); then
+                while IFS= read -r home; do
+                    [[ "$home" == /* && "$home" != / && -d "$home" && ! -L "$home" ]] || continue
+                    for g in .history .sh_history .bash_history .dtprofile ${env_files[@]+"${env_files[@]}"}; do
+                        if [[ -e "$home/$g" || -L "$home/$g" ]]; then selected+=("$home/$g"); fi
+                    done
+                done <<< "$data"
+            else linux_note '홈 목록' '확인 불가'; fi
+            linux_details "환경·이력 파일 $title" "${selected[@]}"
+            linux_details "루트 바로 아래 $title" /{.profile,.bashrc,.bash_profile,.bash_login,.bash_logout,.zshrc,.zprofile,.zshenv,.zlogin,.zlogout,.cshrc,.login,.logout,.tcshrc,.kshrc,.env,.exrc,.netrc} ;;
+        U-26)
+            for f in /dev/shm /dev/mqueue; do
+                if [[ -d "$f" ]]; then
+                    linux_sample "$f 일반 파일" find "$f" -xdev -type f -exec ls -ldb '{}' +
+                else linux_readable "$f" "$f" || :; fi
+            done ;;
+        U-27)
+            for f in ${files[@]+"${files[@]}"}; do
+                if [[ -L "$f" ]]; then
+                    linux_rows "$f" '링크 대상 신뢰 호스트·계정' '
+                        NF && NF<=2 && $1~/^[-+@[:alnum:]_.:]+$/ && $2~/^[-+@[:alnum:]_.]*$/ {print $1,$2}'
+                fi
+                if [[ -e "$f" || -L "$f" ]]; then selected+=("$f"); fi
+            done
+            linux_details "신뢰 파일·링크 $title" ${selected[@]+"${selected[@]}"} ;;
+        U-29) linux_details "$title" /etc/hosts.lpd ;;
+    esac
+}
+
+linux_service_files() {
+    local code="$1" f row data home user uid shell procs="" pattern
+    local -a homes_extra=()
+    case "$code" in
+        U-30)
+            local -a umask_seen=()
+            local candidate_file
+            for f in /etc/profile /etc/csh.login /etc/csh.cshrc /etc/login.defs /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd.conf /etc/proftpd/proftpd.conf /etc/*/{vsftpd,proftpd}.conf /etc/*/*/{vsftpd,proftpd}.conf ${reference_umask_files[@]+"${reference_umask_files[@]}"}; do
+                case "$f" in *'*'*) continue ;; esac
+                for candidate_file in ${umask_seen[@]+"${umask_seen[@]}"}; do
+                    [[ "$f" != "$candidate_file" ]] || continue 2
+                done
+                umask_seen+=("$f")
+                case "$f" in
+                    /etc/profile|/etc/csh.login|/etc/csh.cshrc|/etc/login.defs) ;;
+                    */.profile) linux_config_lines "$f" 'TMOUT·UMASK' 'tmout|umask'; continue ;;
+                esac
+                linux_readable "$f" "$f umask" || continue
+                linux_sample "$f umask 전후" awk '
+                    tolower($0)~/umask/ {
+                        if (prev!="" && NR-1>shown) print NR-1,prev
+                        last=NR+1
+                    }
+                    NR<=last {print NR,$0;shown=NR}
+                    {prev=$0}
+                ' "$f"
+            done ;;
+        U-31)
+            for row in ${reference_homes[@]+"${reference_homes[@]}"}; do
+                IFS=: read -r user uid home shell <<< "$row"
+                if [[ "$home" == /?* && -d "$home" ]]; then homes_extra+=("$home"); fi
+            done
+            linux_details '계정 홈 소유자·그룹·수정 시각' ${homes_extra[@]+"${homes_extra[@]}"} ;;
+        U-32)
+            if [[ -f /etc/passwd && -r /etc/passwd ]] && data=$(command_exec awk -F: 'NF==7 && $7~/\/(false|nologin)$/ {print $1 ":" $6}' /etc/passwd 2>/dev/null); then
+                while IFS=: read -r user home; do
+                    [[ -n "$user" ]] || continue
+                    if [[ -z "$home" || ! -d "$home" ]]; then
+                        linux_note 'nologin·false 홈 없음 또는 접근 불가' "$user: $home"
+                    fi
+                done <<< "$data"
+            else linux_note 'nologin·false 홈' '확인 불가'; fi ;;
+        U-35)
+            linux_config_lines /etc/samba/smb.conf 'guest ok' 'guest[[:space:]]+ok'
+            procs='nfsd|smbd' ;;
+        U-36) linux_details 'xinetd 등록 파일' /etc/xinetd.d/{rlogin,rsh,rexec} ;;
+        U-37)
+            linux_details 'cron·at 파일 속성' /usr/bin/{crontab,at,atq,atrm,batch} /etc/{cron,at}.{allow,deny} /etc/{anacrontab,crontab}
+            linux_details 'cron·at 작업 폴더' /etc/cron.{d,hourly,daily,weekly,monthly,yearly}{,/*,/.[!.]*} /var/spool/{cron,cron/crontabs,cron/atjobs,at}{,/*} ;;
+        U-39) procs='nfsd|statd|rpc[.]statd|lockd|rpc[.]lockd' ;;
+        U-40) procs=nfsd; linux_details 'exports 속성' /etc/exports ;;
+        U-41) procs=automount ;;
+        U-42)
+            procs='rpc.*'
+            linux_sample 'RPC 서비스 적재·활성 상태' systemctl list-units --all --plain --no-legend --type=service,socket 'rpc*' 'portmap*' 'nfs-server*' 'nfs-kernel-server*' 'nfs-mountd*' 'rstat*' 'rusers*' 'rquota*' 'rwall*' 'spray*' 'rexd*' 'cmsd*' 'ttdbserver*' 'ypupdated*' 'pcnfs*' ;;
+        U-43) procs='yp.*|nis.*|rpc[.]nisd' ;;
+        U-45|U-46|U-47|U-62) procs='sendmail.*|postfix.*|master|exim[0-9]*' ;;
+        U-50|U-51) procs=named ;;
+        U-66) procs='rsyslogd|syslogd|syslog-ng' ;;
+    esac
+    if [[ -n "$procs" ]]; then
+        linux_subset '서비스 프로세스 (사용자 PID PPID 시작 시각 이름 전체 인수)' '$9~/^('"$procs"')$/' ps -ww -eo user=,pid=,ppid=,lstart=,comm=,args=
+    fi
+}
+
+linux_subset() {
+    local title="$1" program="$2" display="" arg data
+    shift 2
+    for arg in "$@"; do display+="$(command_quote "$arg") "; done
+    display+="| awk $(command_quote "$program")"
+    data=$(command_pipeline "$display" linux_filtered_command "$program" "$@") || data='확인 불가'
+    linux_preview "$title" "$data"
+}
+
+linux_daemon_files() {
+    local code="$1" f name path expr
+    case "$code" in
+        U-46)
+            for name in postsuper exiqgrep; do
+                if path=$(type -P "$name"); then linux_details "$name 소유자·그룹" "$path"
+                else linux_note "$name 소유자·그룹" '명령 없음'; fi
+            done ;;
+        U-47)
+            linux_config_lines /etc/postfix/main.cf mynetworks '^[[:space:]#]*mynetworks[[:space:]]*='
+            for f in /etc/sendmail.cf /etc/mail/sendmail.cf; do linux_config_lines "$f" '릴레이 거부' 'relaying[[:space:]]+denied'; done ;;
+        U-48)
+            for f in /etc/sendmail.cf /etc/mail/sendmail.cf; do linux_config_lines "$f" PrivacyOptions 'privacyoptions|^[# ]*op'; done
+            for f in /etc/exim.conf /etc/exim/exim.conf /etc/exim4/exim4.conf{,.template} /var/lib/exim4/config.autogenerated; do linux_config_lines "$f" 'EXPN·VRFY' 'expn|vrfy'; done ;;
+        U-50|U-51)
+            linux_details 'named 시작 링크' /etc/rc*.d/S*named* /etc/rc.d/rc*.d/S*named*
+            if [[ "$code" == U-50 ]]; then
+                for f in /etc/named.boot /etc/bind/named.boot; do linux_config_lines "$f" xfrnets 'xfrnets'; done
+                expr=allow-transfer
+            else
+                expr=allow-update
+                linux_config_lines /etc/bind/named.conf.options 'options 원문' '.'
+            fi
+            for f in /etc/named.conf /etc/bind/named.conf /etc/named.conf.options /etc/bind/named.conf.options; do
+                linux_config_lines "$f" "$expr" "$expr"
+            done ;;
+        U-58) linux_sample 'snmpd 적재·활성 상태' systemctl list-units --all --plain --no-legend --type=service snmpd.service ;;
+    esac
+    case "$code" in
+        U-35|U-53|U-54|U-55|U-56|U-57|U-62)
+            for f in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
+                if [[ "$code" != U-62 ]]; then linux_config_lines "$f" listen_port '^[#[:space:]]*listen_port[[:space:]]*='; fi
+                case "$code" in
+                    U-35) linux_config_lines "$f" anonymous_enable 'anonymous_enable' ;;
+                    U-53|U-62) linux_config_lines "$f" '배너와 다음 10행' 'ftpd_banner' 10 ;;
+                    U-54) linux_config_lines "$f" 'TLS 버전' 'ssl_tlsv|ssl_sslv' ;;
+                    U-56|U-57) linux_config_lines "$f" userlist 'userlist_(enable|deny|file)' ;;
+                esac
+            done
+            for f in /etc/proftpd.conf /etc/proftpd/proftpd.conf; do
+                if [[ "$code" != U-62 ]]; then linux_config_lines "$f" Port '^[#[:space:]]*port[[:space:]]'; fi
+                case "$code" in
+                    U-35) linux_config_lines "$f" Anonymous 'anonymous|useralias' ;;
+                    U-53) linux_config_lines "$f" 'ServerIdent와 다음 10행' 'serverident' 10 ;;
+                    U-56) linux_config_lines "$f" UseFtpUsers 'useftpusers' ;;
+                    U-62) linux_config_lines "$f" 'DisplayLogin과 다음 10행' 'displaylogin' 10 ;;
+                esac
+            done ;;
+    esac
+    case "$code" in
+        U-55)
+            if linux_readable /etc/passwd 'FTP 계정'; then
+                linux_sample 'FTP 계정' awk -F: '$1=="ftp"' /etc/passwd
+            fi ;;
+        U-56) linux_details 'FTP 접근 목록 속성' /etc/{ftpusers,ftpd/ftpusers,vsftpd.ftpusers,vsftpd/ftpusers,vsftpd.user_list,vsftpd/user_list} ${lists[@]+"${lists[@]}"} ;;
+        U-57)
+            for f in /etc/{ftpusers,ftpd/ftpusers,vsftpd.ftpusers,vsftpd/ftpusers,vsftpd.user_list,vsftpd/user_list}; do
+                linux_config_lines "$f" 'root 등록·주석' '(^|[[:space:]#])root([[:space:]#]|$)'
+            done ;;
+        U-62)
+            linux_config_lines /etc/default/ftpd 'BANNER와 다음 10행' 'banner' 10
+            for f in /etc/mail/sendmail.cf /etc/sendmail.cf; do linux_config_lines "$f" SmtpGreetingMessage 'smtpgreetingmessage|^[# ]*de'; done
+            for f in /etc/named.conf /etc/bind/named.conf /etc/bind/named.conf.options; do
+                linux_config_lines "$f" 'version과 다음 10행' 'version[[:space:]]' 10
+            done ;;
+    esac
+}
+
+linux_system_notes() {
+    local f data row
+    case "$1" in
+        U-04|U-09)
+            f=/etc/passwd
+            [[ "$1" != U-09 ]] || f=/etc/group
+            if linux_readable "$f" "$f 계정 목록"; then
+                linux_sample "$f 계정 목록" cat "$f"
+            fi
+            if [[ "$1" =~ ^U-(04|13)$ ]] && linux_readable /etc/shadow '/etc/shadow 전체'; then
+                linux_sample '/etc/shadow 전체' cat /etc/shadow
+            fi ;;
+        U-28)
+            if command -v ip >/dev/null; then
+                linux_sample '인터페이스 IP·MAC' ip address show
+                linux_sample '라우팅 테이블' ip route show
+            else
+                linux_sample '인터페이스 IP·MAC' ifconfig -a
+                linux_sample '라우팅 테이블' netstat -rn
+            fi
+            if command -v ss >/dev/null; then linux_sample 'TCP·UDP 소켓' ss -H -antu
+            else linux_sample 'TCP·UDP 소켓' netstat -antu; fi ;;
+        U-58) linux_sample '프로세스 사용자 PID PPID 시작 시각 전체 인수' ps -ww -eo user=,pid=,ppid=,lstart=,args= ;;
+        U-59|U-60|U-61)
+            local seen_snmp=$'\n'
+            for f in /etc/snmp/snmpd.conf /etc/snmp/snmpd.local.conf /etc/snmpd.conf /etc/snmp/conf/snmpd.conf /SI/CM/config/snmp/snmpd.conf ${reference_snmpd_files[@]+"${reference_snmpd_files[@]}"}; do
+                [[ "$seen_snmp" != *$'\n'"$f"$'\n'* ]] || continue
+                seen_snmp+="$f"$'\n'
+                if [[ ! -e "$f" && ! -L "$f" && -x "${f%/*}" ]]; then linux_note "$f SNMP 설정" '파일 없음'; continue; fi
+                linux_readable "$f" "$f SNMP 설정" || continue
+                linux_sample "$f SNMP 설정" awk '!/^[[:space:]]*(#|$)/ {print NR,$0}' "$f"
+            done ;;
+        U-53)
+            for f in /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd.conf /etc/proftpd/proftpd.conf; do
+                linux_config_lines "$f" 'FTP 설정·주석' '.'
+            done ;;
+        U-62)
+            linux_config_lines /etc/ssh/sshd_config 'SSH 설정·주석' '.' ;;
+        U-63) linux_details 'sudoers 소유자·그룹' /etc/sudoers ;;
+        U-64)
+            linux_sample '커널·호스트' uname -a
+            linux_sample '배포판·코드명' lsb_release -a
+            for f in /etc/*release*; do
+                if [[ -f "$f" || -L "$f" ]]; then linux_config_lines "$f" '배포판 원문' '.'; fi
+            done
+            if [[ ! -e /etc/redhat-release ]]; then linux_readable /etc/redhat-release 'redhat-release' || :; fi
+            linux_sample '호스트·하드웨어' hostnamectl status
+            if command -v rpm >/dev/null; then linux_sample '설치 RPM' rpm -qa
+            else linux_note '설치 RPM' 'rpm 명령 없음'; fi ;;
+        U-65)
+            for f in /etc/ntp.conf /etc/ntp/ntp.conf /etc/ntpsec/ntp.conf /etc/chrony/chrony.conf /etc/chrony.conf; do
+                linux_config_lines "$f" '시간 서버·옵션·주석' '(^|[[:space:]#])(server|pool)[[:space:]]'
+            done
+            if command -v ss >/dev/null; then
+                linux_subset 'UDP 123 사용 소켓' '$4~/:123$/ || $5~/:123$/' ss -H -aun
+            else linux_subset 'UDP 123 사용 소켓' '$1~/^udp/ && ($4~/:123$/ || $5~/:123$/)' netstat -anu; fi
+            data=$(command_exec systemctl is-active chronyd.service 2>/dev/null) || :
+            case "$data" in active|inactive|failed|activating|deactivating|reloading) ;; *) data='확인 불가' ;; esac
+            linux_note 'chronyd 활성 상태' "$data" ;;
+        U-66)
+            for f in /etc/syslog.conf /etc/rsyslog.conf /etc/rsyslog.d/{default,50-default}.conf; do
+                linux_readable "$f" "$f 설정" || continue
+                linux_sample "$f 설정" awk '!/^[[:space:]]*(#|$)/ {print NR,$0}' "$f"
+            done ;;
+        U-67)
+            linux_details '로그 폴더 소유자·권한' /var/log
+            if [[ -d /var/log && ! -L /var/log ]]; then
+                linux_sample '로그 파일·폴더 속성' find /var/log -xdev \( -type d -o -type f \) -exec ls -ldb '{}' +
+            fi ;;
+    esac
+}
+
+# 이름 첫 글자가 알파벳이 아닌 로컬 계정은 소유자가 없는 UID와 구분한다.
+linux_local_owners() {
+    local owners uid f mounts row fs title='비영문자로 시작하는 계정의 파일'
+    local -a match_uid=() local_dirs=()
+    if [[ ! -f /etc/passwd || ! -r /etc/passwd ]] || ! owners=$(command_exec LC_ALL=C awk -F: 'NF==7 && $1~/^[^A-Za-z]/ && $3~/^[0-9]+$/ && !seen[$3]++ {print $3}' /etc/passwd 2>/dev/null); then
+        linux_note "$title" '확인 불가'; return 0
+    fi
+    if [[ -z "$owners" ]]; then linux_note "$title" '대상 계정 없음'; return 0; fi
+    while IFS= read -r uid; do
+        [[ "$uid" =~ ^[0-9]+$ ]] || continue
+        if (( ${#match_uid[@]} )); then match_uid+=(-o); fi
+        match_uid+=(-uid "$uid")
+    done <<< "$owners"
+    if ! mounts=$(command_exec findmnt --kernel --raw --noheadings --output TARGET,FSTYPE 2>/dev/null); then
+        linux_note "$title" '확인 불가 (마운트 목록)'; return 0
+    fi
+    for f in /etc /var /tmp /home /export; do
+        fs=""
+        while read -r row uid; do
+            if [[ "$row" == / && -z "$fs" || "$row" == "$f" ]]; then fs="$uid"; fi
+        done <<< "$mounts"
+        case "$fs" in
+            ext[234]|xfs|btrfs|zfs|f2fs|overlay|tmpfs)
+                if [[ ! -L "$f" && -d "$f" ]]; then local_dirs+=("$f"); fi ;;
+            *) linux_note "$f $title" '확인 불가 (로컬 여부 미확인)' ;;
+        esac
+    done
+    if (( ${#match_uid[@]} && ${#local_dirs[@]} )); then
+        linux_sample "$title" find "${local_dirs[@]}" -xdev -type f \( "${match_uid[@]}" \) -exec ls -ldb '{}' +
+    fi
+}
+
+# 판정에서 선택한 검색 범위를 유지하고 하위 마운트는 같은 장치여도 따로 처리한다.
+linux_mount_notes() {
+    local code="$1" table="${mount_list:-}" remote="" target source fs point kind
+    local root other pat eligible label='검색하지 않은 네트워크 마운트'
+    local -a points=() blocked=() scan=() expr=() filters=()
+    if [[ "$code" == U-33 ]]; then
+        table=$(command_exec findmnt --kernel --uniq --raw --noheadings --output TARGET,SOURCE,FSTYPE 2>/dev/null) || table=""
+    fi
+    if [[ -z "$table" ]]; then
+        linux_note "$label" '확인 불가 (마운트 목록)'
+        if [[ "$code" != U-15 ]]; then linux_note '특수 파일' '확인 불가 (검색 범위 미확인)'; fi
+        return 0
+    fi
+    while read -r target source fs; do
+        [[ "$target" == /* && -n "$fs" ]] || { linux_note "$label" '확인 불가 (목록 형식)'; return 0; }
+        printf -v point '%b' "$target"
+        # 가상 파일시스템 자체가 이미 제외되므로 하위 가상 마운트를 반복하지 않는다.
+        case "$point:$fs" in /proc/*:tmpfs|/sys/*:tmpfs|/sys/*:sysfs|/proc/*:proc) continue ;; esac
+        points+=("$point")
+        case "$fs" in
+            nfs*|cifs|smb*|ncpfs|afs|glusterfs|ceph|sshfs|lustre|gpfs|9p|davfs|virtiofs|vboxsf|fuse.*)
+                case "$fs" in fuse.lxcfs|fuse.gvfsd-fuse|fuse.portal) ;;
+                    *) remote+="${remote:+$'\n'}$target ($fs) $source" ;;
+                esac
+                blocked+=("$point"); continue ;;
+        esac
+        if [[ "$code" == U-33 ]] && declare -F hidden_mount_class >/dev/null; then
+            kind=$(hidden_mount_class "$fs")
+            if [[ "$point" == /dev && "$fs" == tmpfs ]]; then kind=virtual; fi
+        else
+            case "$fs" in
+                ext[234]|xfs|btrfs|zfs|f2fs|jfs|reiserfs|bcachefs|nilfs2|overlay|tmpfs) kind=local ;;
+                *) kind=unknown ;;
+            esac
+        fi
+        if [[ "$kind" != local ]]; then blocked+=("$point")
+        elif [[ "$code" == U-33 ]]; then scan+=("$point"); fi
+    done <<< "$table"
+    linux_preview "$label" "$remote"
+    case "$code" in
+        U-15) return 0 ;;
+        U-25)
+            scan=(${reference_scan_roots[@]+"${reference_scan_roots[@]}"})
+            filters=(-perm -0002)
+            label='전체 사용자 쓰기 가능 특수 파일' ;;
+        U-33)
+            filters=(-name '.*')
+            label='숨김 특수 파일' ;;
+    esac
+    if [[ -z "${scan[0]:-}" ]]; then linux_note "$label" '확인 불가 (검색 경로 없음)'; fi
+    for root in ${scan[@]+"${scan[@]}"}; do
+        eligible=true
+        for other in ${blocked[@]+"${blocked[@]}"}; do
+            if [[ "$code" == U-33 && "$other" == /dev && "$root/" == /dev/shm/* ]]; then continue; fi
+            if [[ "$root/" == "${other%/}/"* ]]; then eligible=false; break; fi
+        done
+        [[ "$eligible" == true && -d "$root" && ! -L "$root" ]] || continue
+        expr=("$root" -xdev)
+        for other in "${points[@]}" "${CIIP_TMP_ROOT:-}"; do
+            [[ "$other" == "${root%/}/"* && "$other" != "$root" ]] || continue
+            pat="${other//\\/\\\\}"; pat="${pat//\*/\\*}"; pat="${pat//\?/\\?}"; pat="${pat//\[/\\[}"
+            expr+=(-path "$pat" -prune -o)
+        done
+        linux_sample "$label ($root)" find "${expr[@]}" "${filters[@]}" \
+            \( -type s -o -type p -o -type c -o -type b \) -exec ls -ldbn '{}' +
+    done
 }

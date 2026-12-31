@@ -69,3 +69,22 @@ listener_rules_display() {
     fi
     evidence+="${evidence:+$'\n'}- 설정 파일: $display"$'\n'"$rows"
 }
+
+# 설정 파일 전체를 원본 출력에 남긴다.
+listener_config_raw() {
+    if [[ -f "$1" && ! -L "$1" && -r "$1" ]]; then
+        local recorded=0 shown
+        if [[ -n "${CIIP_COMMAND_LOG:-}" ]] && ciip_reference_begin; then
+            # The interview repeats the check, so show the file only once.
+            command_quote "$1" shown
+            if grep -Fxq -- "cat -- $shown" "$CIIP_COMMAND_LOG" ||
+               command_exec cat -- "$1" >/dev/null 2>&1; then recorded=1; fi
+            ciip_reference_end
+        fi
+        if (( recorded && ! CIIP_REFERENCE_LOST )); then
+            evidence+=$'\n- 설정 파일 전체: 원본 출력에 표시'
+        else
+            evidence+=$'\n- 설정 파일 전체: 확인 불가 (참고 기록 실패)'
+        fi
+    fi
+}

@@ -41,7 +41,6 @@
     <xsl:param name="path"/>
     <xsl:choose>
       <xsl:when test="not($path)">미지정</xsl:when>
-      <xsl:when test="contains($path,'@') or contains($path,'?') or contains($path,'://')">생략</xsl:when>
       <xsl:otherwise><xsl:value-of select="$path"/></xsl:otherwise>
     </xsl:choose>
   </xsl:template>

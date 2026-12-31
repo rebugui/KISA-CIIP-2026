@@ -40,14 +40,13 @@ web_record_request() (
     local copy shown="" arg target="$url" program rc=0
     copy=$(ciip_web_temp) || return 125
     trap "$(printf 'rm -f -- %q' "$copy")" EXIT
-    if [[ "$url" == *'?'* ]]; then target="${url%%\?*}?(쿼리 생략)"; fi
     program='
         BEGIN { method=ENVIRON["CIIP_HTTP_METHOD"] }
         { sub(/\r$/, "") }
         /^HTTP\/[0-9.]+ [0-9][0-9][0-9]( |$)/ {print; next}
         method=="OPTIONS" && tolower($0) ~ /^dav:/ {print; next}
         method=="GET" && tolower($0) ~ /^location:/ {
-            count++
+            count++; print
             sub(/^[^:]*:[ \t]*/, ""); sub(/[ \t]+$/, "")
             query=index($0,"?") ? "yes" : "no"
             if ($0 ~ /[^!-~]|\\/ || length($0)==0) { kind="invalid"; next }
@@ -248,19 +247,18 @@ web_snapshot() {
     fi
     (( codes[0] == 0 )) || return 1
     size=$(wc -c < "$2") && (( size <= 8388608 )) || return 1
-    # Approved templates and vendor configuration snapshots are not HTTP.
-    if [[ -n "${CIIP_COMMAND_LOG:-}" && ( "${3:-}" == headers || "${2##*/}" == raw || "${2##*/}" == response ) ]]; then
-        command_exec LC_ALL=C CIIP_HTTP_MODE="${3:-response}" awk '
-            BEGIN { mode=ENVIRON["CIIP_HTTP_MODE"] }
-            NR==1 { sub(/^\357\273\277/, "") }
-            { sub(/\r$/, "") }
-            !block {
-                if ($0 !~ /^HTTP\/(1\.[01]|[23](\.0)?) [1-5][0-9][0-9]( |$)/) exit
-                print; block=1; next
-            }
-            length($0)==0 { if (mode!="headers") exit; block=0; next }
-            tolower($0) ~ /^(server|via|x-powered-by|x-aspnet-version|x-aspnetmvc-version|x-runtime-version):/ { print }
-        ' "$2" >/dev/null || return 1
+    # Vendor configuration snapshots are recorded by their own readers.
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && ( "${3:-}" == headers || "${2##*/}" == raw || "${2##*/}" == response ||
+            "${2##*/}" == approved || "${2##*/}" == template || "${2##*/}" == policy ) ]]; then
+        if [[ "${3:-}" == headers ]] && declare -F ciip_reference_begin >/dev/null; then
+            # 판정용 사본은 이미 확인했다. 별도 기록 실패는 판독 실패가 아니다.
+            if ciip_reference_begin; then
+                command_raw "cat -- $(command_quote "$2")" "$2" 0
+                ciip_reference_end
+            fi
+        else
+            command_exec cat -- "$2" >/dev/null || return 1
+        fi
     fi
     return 0
 }
@@ -365,6 +363,10 @@ web_headers() (
     done
     if (( exposed )); then verdict=VULNERABLE
     elif (( checked && !incomplete )); then verdict=GOOD; fi
+    # web_headers는 서브셸에서 실행하므로 기록 오류도 결과에 전달한다.
+    if [[ "${CIIP_REFERENCE_LOST:-0}" == 1 ]]; then
+        details+=$'\n- 참고 응답 헤더 원본: 확인 불가 (임시 저장 실패)'
+    fi
     [[ -n "${web_evidence_details:-}" ]] || details=""
     printf '%s %d %d %d%s\n' "$verdict" "$checked" "$exposed" "$incomplete" "$details"
 )

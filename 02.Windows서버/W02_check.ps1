@@ -69,6 +69,11 @@ $criteria_good = "Guest 계정이 비활성화되어 있는 경우"
 $criteria_bad = "Guest 계정이 활성화되어 있는 경우"
 $remediation = "Guest 계정 비활성화"
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

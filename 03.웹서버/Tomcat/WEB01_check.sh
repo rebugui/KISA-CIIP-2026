@@ -150,6 +150,9 @@ if (( ! tc_partial && ! tc_manager && ! manager_unread && ! ${#manager_apps[@]} 
     evidence+=$'\n- manager 및 host-manager 배포: 없음 (이름과 web.xml 확인)'
 fi
 evidence+=$'\n'"$tc_details"
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_tomcat "$account_file"
+fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

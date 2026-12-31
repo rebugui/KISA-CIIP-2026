@@ -43,6 +43,7 @@ diagnose() {
     local command_result="- 로컬 그룹: 확인 불가 (/etc/passwd 또는 /etc/group 조회 실패)" counts
 
     local group display
+    command_read_files /etc/passwd /etc/group
     if counts="$(command_exec awk -F: '
         FILENAME == ARGV[1] {
             if (NF != 7 || $1 == "" || $4 !~ /^[0-9]+$/) { invalid++; next }

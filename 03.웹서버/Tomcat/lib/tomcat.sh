@@ -329,7 +329,14 @@ tomcat_context_path() {
     [[ "$value" == /* ]] || value="$deployment/$value"
     [[ -e "$value" ]] || { echo UNRESOLVED; return; }
     for name in docs examples ROOT; do
-        if [[ "$value" -ef "$reference/$name" ]]; then echo DEFAULT_CONTEXT; return; fi
+        if [[ "$value" -ef "$reference/$name" ]]; then
+            if [[ "${external:-}" == content && "$name" != ROOT ]]; then
+                echo "DEFAULT_CONTEXT/$name"
+            else
+                echo DEFAULT_CONTEXT
+            fi
+            return
+        fi
     done
     if [[ -d "$value" ]]; then dest=$(tomcat_physical_directory "$value") || { echo UNRESOLVED; return; }
     else dest=$(tomcat_physical_directory "$(dirname "$value")")/${value##*/}; fi
@@ -390,7 +397,7 @@ tomcat_save_xml_result() {
             done
             evidence+="${evidence:+$'\n'}- 읽을 수 있는 기본 XML 파일: 4개 중 ${readable}개"
         fi
-        summary+=" XML 판독 도구가 없어 자동 확인을 생략했습니다. 대상 인스턴스의 설정을 확인하고 비밀번호를 제외한 항목별 근거를 기록하세요."
+        summary+=" XML 판독 도구가 없어 자동 확인을 생략했습니다. 대상 인스턴스의 설정을 확인하고 항목별 근거를 기록하세요."
     fi
     tomcat_append_xml_errors
     if [[ "$id" == WEB-02 ]]; then
@@ -566,6 +573,13 @@ tc_file_note() {
         rows=${rows#*$'\n'}
     else
         rows="없음"
+    fi
+    if [[ "$rows" == *$'\n'* ]]; then
+        line=$(awk 'END {print NR}' <<< "$rows")
+        if (( line > 20 )); then
+            printf '\n- 참고 %s [%s]: 총 %d행 (앞 20행만 표시, 나머지 생략)' "$label" "${display:-경로 미확인}" "$line"
+            rows=$(awk 'NR<=20' <<< "$rows")
+        fi
     fi
     while IFS= read -r line; do
         printf '\n- 참고 %s [%s]: %s' "$label" "${display:-경로 미확인}" "$line"

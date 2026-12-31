@@ -65,6 +65,9 @@ case "$result" in
     VULNERABLE) summary="오류 페이지 지정이 없거나 제출 응답에서 기본 페이지 또는 정보 노출이 확인됐습니다." ;;
     *) summary="오류 코드별 페이지 설정과 실제 응답을 대조하세요." ;;
 esac
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_config Nginx
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

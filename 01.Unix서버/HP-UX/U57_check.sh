@@ -26,6 +26,7 @@ read_unix_ftp_root_count() {
     local file="$1" format="$2" list_type="$3" rows display
     ciip_display_name display "$file"
     command_result+="- $list_type ($display)"$'\n'
+    command_read_files "$file"
     [[ -f "$file" ]] && rows=$(command_exec LC_ALL=C awk -v format="$format" '
         format == "ftpusers" {
             sub(/#.*/, "")

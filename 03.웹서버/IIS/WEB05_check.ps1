@@ -29,9 +29,9 @@ $SEVERITY = "상"
 Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
 function Test-IisProcessorUnset($handler) {
-    $configured = [bool][string]$handler.scriptProcessor
-    Add-CiipCommandResult -Display '[bool][string]$handler.scriptProcessor' -Value $configured
-    return !$configured
+    $processor = [string]$handler.scriptProcessor
+    Add-CiipCommandResult -Display '[string]$handler.scriptProcessor' -Value $processor
+    return !$processor
 }
 
 function Test-IisRootMapping($handlers, $modules, $openNames) {
@@ -227,6 +227,10 @@ $criteria_good = 'CGI 스크립트를 사용하지 않거나 CGI 스크립트가
 $criteria_bad = 'CGI 스크립트를 사용하고 CGI 스크립트가 실행 가능한 디렉터리를 제한하지 않은 경우'
 $remediation = 'CGI 스크립트를 정해진 디렉터리 내에서만 실행할 수 있도록 설정'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $null $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

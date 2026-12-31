@@ -63,6 +63,7 @@ diagnose() {
                 oracle_unverified_path "리스너 로그 파일" "$log"
                 uncertain=$((uncertain + 1))
             fi
+            command_exec cat -- "$config" >/dev/null 2>&1 || :
             setting="$(ciip_exec_with_display "" " < $(command_quote "$config")" LC_ALL=C CIIP_LISTENER="$listener" awk '
                 BEGIN { key="ADMIN_RESTRICTIONS_" toupper(ENVIRON["CIIP_LISTENER"]) }
                 {

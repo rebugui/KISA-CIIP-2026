@@ -27,7 +27,7 @@ diagnose_web_config_permissions() {
     local approved_uid="$1" approved_gid="$2"
     shift 2
     local path metadata mode uid gid listing permissions ls_flags="-ld"
-    local checked=0 exposed=0 unresolved=0
+    local checked=0 exposed=0 unresolved=0 notes=""
     local auto=0 mask folders supplied=$#
     tc_details=""
     if (( $# == 0 )); then
@@ -36,6 +36,11 @@ diagnose_web_config_permissions() {
         if [[ -n "$tc_base" ]]; then
             local conf=$tc_base/conf
             set -- "$conf" "$conf/server.xml" "$conf/web.xml" "$conf/context.xml" "$conf/tomcat-users.xml"
+            for path in "$conf"/*.xml "$conf"/.*.xml "$conf"/.xml; do
+                case "${path##*/}" in server.xml|web.xml|context.xml|tomcat-users.xml) continue ;; esac
+                [[ -e "$path" || -L "$path" ]] || continue
+                set -- "$@" "$path"
+            done
             for path in "$conf"/*.properties "$conf"/*.policy "$conf"/*/ "$conf"/*/*/ "$conf"/*/*/*.xml "$conf"/*/*/*.xml.default; do
                 [[ -e "$path" || -L "$path" ]] || continue
                 set -- "$@" "${path%/}"
@@ -63,6 +68,8 @@ diagnose_web_config_permissions() {
         fi
         checked=$((checked + 1))
         tc_note "$path 권한 $mode, UID $uid, GID $gid"
+        if listing="$(command_value LC_ALL=C ls -ld "$path" 2>/dev/null)"; then notes+=$'\n'"- 참고 $listing"
+        else notes+=$'\n'"- 참고 $path 소유자 이름: 확인 불가"; fi
         mask=0007
         if (( auto )) && [[ -d "$path" ]]; then mask=0002; fi
         if (( (8#$mode & mask) != 0 )); then
@@ -116,6 +123,7 @@ diagnose_web_config_permissions() {
     fi
 
     if [[ -n "$tc_details" ]]; then evidence+=$'\n'"$tc_details"; fi
+    evidence+="$notes"
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -75,6 +75,11 @@ if (@($services | Where-Object { $_.Status -eq 'Running' }).Count) {
     } catch { $commandOutput += "`n- 참고 IIS 사이트: 확인 불가" }
 }
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

@@ -220,7 +220,7 @@ function Start-CiipCommandLog {
 }
 
 function Protect-CiipText([string]$Text) {
-    # Do not retain a password even if a provider returns the connection string.
+    # 점검 도구가 만든 명령 문장에만 쓴다. 읽은 값은 원문으로 남긴다.
     return ($Text -replace '(?i)(\b(?:password|pwd)\s*=\s*)(?:"(?:[^"]|"")*"|''(?:[^'']|'''')*''|\{(?:[^}]|}})*\}|[^;\r\n]*)', '$1(비밀번호 생략)')
 }
 
@@ -229,13 +229,17 @@ function Format-CiipValue($Value) {
     if ($Value -is [securestring] -or $Value -is [pscredential]) { return '(비밀번호 생략)' }
     if ($Value -is [string]) {
         if (!$Value.Length) { return '(빈 값)' }
-        return Protect-CiipText $Value
+        return $Value
     }
     if ($Value -is [datetime] -or $Value -is [datetimeoffset]) {
         return $Value.ToString('yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
     }
     if ($Value -is [ValueType] -or $Value -is [version] -or $Value -is [uri] -or
         $Value.GetType().FullName -like 'System.Security.Principal.*') { return [string]$Value }
+    if ($Value -is [byte[]]) { return [BitConverter]::ToString($Value) }
+    if ($Value -is [array] -and !@($Value | Where-Object { $_ -isnot [string] -and $_ -isnot [ValueType] }).Count) {
+        return $Value -join "`n"
+    }
     return "(개체: $($Value.GetType().Name))"
 }
 
@@ -260,11 +264,11 @@ function Format-CiipProperties($Record, [string[]]$Fields, [hashtable]$Nested, [
         if ($key -in 'PSPath','PSParentPath','PSChildName','PSDrive','PSProvider','CimClass','CimInstanceProperties','CimSystemProperties') { continue }
         $label = $Prefix + $key
         try {
-            if ($key -in 'Password','DefaultPassword','Pwd','Credential','SecureString') { "${label}: (비밀번호 생략)"; continue }
             if ($Explicit) { $value = $property.get_Value() } else { $value = $property.Value }
             if ($key -eq 'SID' -and $null -ne $value -and $value.PSObject.Properties['Value']) { $value = $value.Value }
             $many = $value -is [Collections.IEnumerable] -and $value -isnot [string]
             if ($many -and $value.Count -eq 0) { "${label}: (개체 0개)"; continue }
+            if ($value -is [byte[]]) { "${label}: $([BitConverter]::ToString($value))"; continue }
             $i = 0
             foreach ($part in @($value)) {
                 $name = if ($many) { "$label[$i]" } else { $label }
@@ -340,7 +344,7 @@ function Add-CiipCommandResult {
                 if ($ciipEntry -is [System.Management.Automation.ErrorRecord]) {
                     $lines.Add("(오류: $($ciipEntry.Exception.GetType().Name))")
                 }
-                elseif ($ciipEntry -is [string]) { $lines.Add((Protect-CiipText $ciipEntry)) }
+                elseif ($ciipEntry -is [string]) { $lines.Add($ciipEntry) }
                 elseif ($null -eq $ciipEntry -or $ciipEntry -is [ValueType] -or $ciipEntry -is [securestring] -or $ciipEntry -is [pscredential]) {
                     $lines.Add((Format-CiipValue $ciipEntry))
                 } else {

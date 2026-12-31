@@ -56,7 +56,7 @@ fi
 if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
     evidence=$'- xsltproc: 명령 없음\n'"- 읽을 수 있는 입력 파일: $(web_readable_input_count "$descriptor" "$admins")개"$'\n'"$evidence"
     command_none "xsltproc 명령 없음"
-    summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
+    summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 설정 근거를 대조하세요."
 fi
 if [[ -z "$descriptor" ]]; then evidence+="$jeus_hidden_note"; fi
 jeus_policy_note() {
@@ -74,7 +74,8 @@ jeus_policy_note() {
     elif ! ref_links=$(jeus_facts policy-links "$ref_file" 2>/dev/null); then
         printf '%s\n' '- 참고 policies.xml: 확인 불가 (읽기 또는 XML 판독 실패)'
     else
-        printf '%s\n' "${ref_links:-- 참고 policies.xml: role-permission 요소 없음}"
+        awk 'NR<=20 {print} END {if (NR>20) printf "- 참고 policies.xml role-permission: 총 %d건 (앞 20건만 표시, 나머지 생략)\n", NR}' \
+            <<< "${ref_links:-- 참고 policies.xml: role-permission 요소 없음}"
     fi
 }
 if ciip_reference_begin; then
@@ -84,6 +85,14 @@ else
     evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
 fi
 evidence+=$'\n- 참고 해석: 정책에 기재된 연결만 표시하며 실제 유효한 관리자 계정을 확정하지 않음'
+if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+    web_notes wn_text JEUS all "$descriptor" "accounts.xml 사용자"
+    case "$descriptor" in
+        '') ;;
+        */*) web_notes wn_text JEUS all "${descriptor%/*}/policies.xml" "policies.xml 원문" ;;
+        *) web_notes wn_text JEUS all policies.xml "policies.xml 원문" ;;
+    esac
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \

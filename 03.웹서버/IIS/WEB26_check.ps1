@@ -65,6 +65,10 @@ $criteria_good = '로그 디렉터리 및 파일에 일반 사용자의 접근 �
 $criteria_bad = '로그 디렉터리 및 파일에 일반 사용자의 접근 권한이 있는 경우'
 $remediation = '로그 디렉터리 및 파일에 일반 사용자 접근 권한 제거 설정'
 
+try {
+    . (Join-Path $PSScriptRoot 'lib/iis-notes.ps1')
+    $commandOutput += Get-IisReferenceNotes $ITEM_ID $null $null
+} catch { $commandOutput += "`n- 참고 IIS 정보: 확인 불가" }
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

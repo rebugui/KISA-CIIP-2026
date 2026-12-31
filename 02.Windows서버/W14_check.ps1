@@ -78,12 +78,10 @@ if ($env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW -in 'APPROVED','UNNECESSARY') {
 
 # 가이드에는 원격 접속을 쓰지 않는 서버의 예외가 없으므로 연결 허용 여부는 판정하지 않고 표시한다. 정책 값이 로컬 값보다 우선한다.
 try {
-    $deny = (Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop } `
-        -Fields fDenyTSConnections).fDenyTSConnections
+    $deny = (Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop }).fDenyTSConnections
     $denyPolicy = $null
     try {
-        $denyPolicy = (Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction Stop } `
-            -Fields fDenyTSConnections).fDenyTSConnections
+        $denyPolicy = (Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction Stop }).fDenyTSConnections
     } catch [System.Management.Automation.ItemNotFoundException] { }
     $denySource = '시스템 설정'
     if ($null -ne $denyPolicy) { $deny = $denyPolicy; $denySource = '그룹 정책' }
@@ -129,6 +127,11 @@ if ($null -eq $members) {
         $commandOutput += Get-CiipGroupNote 'S-1-5-32-555' $groupName
     } catch { $commandOutput += "`n- 참고 원격 그룹 대체 조회: 확인 불가" }
 }
+
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `

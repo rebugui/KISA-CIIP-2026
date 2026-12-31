@@ -120,7 +120,6 @@ jeus_accounts() (
     # Invalid input already produced the original manual-review result.
     if (( rc == 3 )); then return 0; fi
     if (( rc != 0 )); then return "$rc"; fi
-    if declare -F command_read >/dev/null; then command_read "$tmp/approved"; fi
 )
 
 jeus_path_note() {
@@ -159,7 +158,7 @@ jeus_mappings() (
         approved=0; partial=1; : > "$tmp/policy"
         if [[ -n "$policy" ]]; then jeus_path_note "승인 매핑 목록 확인 불가" "$policy"
         else details=$'\n- 승인 매핑 목록: 미지정'; fi
-    elif declare -F command_read >/dev/null; then command_read "$tmp/policy"; fi
+    fi
     for file in "$@"; do
         if jeus_facts mappings "$file" > "$tmp/records"; then
             metrics=$(CIIP_APPROVED="$approved" awk 'BEGIN {approved=ENVIRON["CIIP_APPROVED"]+0}
@@ -279,9 +278,6 @@ jeus_datasources() (
         approved=0; incomplete=1; : > "$tmp/policy"
         if [[ -n "$policy" ]]; then jeus_path_note "승인 목록 확인 불가" "$policy"
         else details+=$'\n- 승인 목록: 미지정'; fi
-    elif declare -F command_read >/dev/null &&
-         command_exec awk '/[=@?#]|:\/\// {exit 1}' "$tmp/policy"; then
-        command_read "$tmp/policy"
     fi
     for file in "$@"; do
         perms=$(${runner[@]+"${runner[@]}"} stat -c %a -- "$file" 2>/dev/null ||
@@ -468,6 +464,13 @@ jeus_domain_notes() (
         found=1
         ciip_display_name shown "$file"
         if ! rows=$(jeus_facts "note-$mode" "$file"); then rows="확인 불가"; fi
+        if [[ "$rows" == *$'\n'* ]]; then
+            line=$(awk 'END {print NR}' <<< "$rows")
+            if (( line > 20 )); then
+                printf '\n- 참고 %s [%s]: 총 %d행 (앞 20행만 표시, 나머지 생략)' "$label" "$shown" "$line"
+                rows=$(awk 'NR<=20' <<< "$rows")
+            fi
+        fi
         while IFS= read -r line; do
             printf '\n- 참고 %s [%s]: %s' "$label" "$shown" "${line:-명시 설정 없음}"
         done <<< "$rows"

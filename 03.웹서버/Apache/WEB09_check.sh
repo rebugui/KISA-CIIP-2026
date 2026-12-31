@@ -141,6 +141,9 @@ diagnose_web_worker_account() {
         if (( queried )); then evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정 (doas·polkit·capabilities 등 미확인)'; fi
     fi
 
+    if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
+        web_notes wn_processes Apache
+    fi
     if (( workers && (unapproved || root_workers || unknown) )); then
         local worker_file="${CIIP_APACHE_CONFIG:-}" worker_note
         if [[ -z "$worker_file" ]]; then

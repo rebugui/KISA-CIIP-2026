@@ -28,6 +28,7 @@ audit_system_account_shells() {
     local counts uid_min
     command_result="- 시스템 계정 셸: 확인 불가 (/etc/passwd 조회 또는 분류 실패)"
 
+    command_read_files /etc/passwd /etc/login.defs
     uid_min="$(command_exec awk '$1 == "UID_MIN" && $2 ~ /^[0-9]+$/ { value=$2 } END { print value }' /etc/login.defs 2>/dev/null || true)"
     uid_min="${uid_min:-1000}"
 

@@ -118,8 +118,51 @@ dbms_submission() {
     printf '제출 자료: %s\n' "$1" >> "$CIIP_COMMAND_LOG.submissions" || true
 }
 
+# Keep the material used for the result as it was read, once per field.
+dbms_used_material() {
+    local header="제출·입력 자료 원문 [$1]"
+    [[ -n "${CIIP_COMMAND_LOG:-}" && -n "$2" ]] || return 0
+    if grep -Fqx -- "$header" "$CIIP_COMMAND_LOG.material" 2>/dev/null; then return 0; fi
+    # A file is shown once, under the first name it was recorded with.
+    if [[ -f "$2" ]]; then
+        if grep -Fqx -- "$2" "$CIIP_COMMAND_LOG.material.files" 2>/dev/null; then return 0; fi
+        printf '%s\n' "$2" 2>/dev/null >> "$CIIP_COMMAND_LOG.material.files" || true
+    fi
+    {
+        printf '%s\n' "$header"
+        if [[ -f "$2" ]]; then
+            if [[ -r "$2" ]] && (( $(wc -c < "$2") <= 8388608 )); then
+                LC_ALL=C tr -d '\000' < "$2"
+                [[ -z "$(tail -c 1 "$2" | tr '\000' '\n')" ]] || printf '\n'
+            else
+                printf '%s\n' '(파일을 읽을 수 없거나 8MB를 넘음)'
+            fi
+        else
+            printf '%s\n' "$2"
+        fi
+        printf '\n'
+    } 2>/dev/null >> "$CIIP_COMMAND_LOG.material" || true
+}
+
+# The submitted file a parsed copy came from. The copy may lack the target line.
+dbms_material_source() {
+    local line sum
+    if [[ -f "$1" && -s "$CIIP_COMMAND_LOG.submissions" ]]; then
+        sum=$(LC_ALL=C sed '/CIIP:TARGET:/d' "$1" 2>/dev/null | cksum) || sum=""
+        while IFS= read -r line; do
+            line="${line#제출 자료: }"
+            [[ -n "$sum" && -f "$line" && -r "$line" ]] || continue
+            if [[ "$(LC_ALL=C sed '/CIIP:TARGET:/d' "$line" 2>/dev/null | cksum)" == "$sum" ]]; then
+                printf '%s' "$line"
+                return 0
+            fi
+        done < "$CIIP_COMMAND_LOG.submissions"
+    fi
+    printf '%s' "$1"
+}
+
 altibase_finish_log() {
-    local line reason="DB 조회나 수집 명령을 실행하지 않음"
+    local field var line reason="DB 조회나 수집 명령을 실행하지 않음"
     [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
     while IFS= read -r line; do
         case "$line" in
@@ -132,13 +175,28 @@ altibase_finish_log() {
     else
         command_none "$reason"
     fi
-    [[ -s "$CIIP_COMMAND_LOG.submissions" ]] || return 0
+    for field in $(altibase_fields "${ITEM_ID:-}"); do
+        var="CIIP_ALTIBASE_$field"
+        dbms_used_material "$field" "$(dbms_material_source "${!var:-}")"
+    done
+    # Also show a submitted file that was refused or belongs to no input field.
+    # D-10 shows the submitted files itself.
+    if [[ -s "$CIIP_COMMAND_LOG.submissions" && "${ITEM_ID:-}" != D-10 ]]; then
+        while IFS= read -r line; do
+            line="${line#제출 자료: }"
+            [[ ! -f "$line" ]] || dbms_used_material "$line" "$line"
+        done < "$CIIP_COMMAND_LOG.submissions"
+    fi
+    [[ -s "$CIIP_COMMAND_LOG.submissions" || -s "$CIIP_COMMAND_LOG.material" ]] || return 0
     if [[ ! -s "$CIIP_COMMAND_LOG" ]]; then
         printf '실행 없음: %s\n' "$reason" >> "$CIIP_COMMAND_LOG"
         printf '(실행한 명령 없음: %s)\n\n' "$reason" >> "$CIIP_COMMAND_LOG.text"
     fi
     : >> "$CIIP_COMMAND_LOG.raw"
-    awk '!seen[$0]++' "$CIIP_COMMAND_LOG.submissions" >> "$CIIP_COMMAND_LOG.text"
+    if [[ -s "$CIIP_COMMAND_LOG.submissions" ]]; then
+        awk '!seen[$0]++' "$CIIP_COMMAND_LOG.submissions" >> "$CIIP_COMMAND_LOG.text"
+    fi
+    if [[ -s "$CIIP_COMMAND_LOG.material" ]]; then cat -- "$CIIP_COMMAND_LOG.material" 2>/dev/null >> "$CIIP_COMMAND_LOG.text" || true; fi
 }
 
 altibase_apply_input() {

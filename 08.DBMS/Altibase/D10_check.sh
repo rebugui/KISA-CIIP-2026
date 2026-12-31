@@ -256,7 +256,6 @@ diagnose_dbms_access_policy() {
                 summary="적용된 리스너의 주소 체계, 규칙 순서와 외부 허용 목록을 확인한 뒤 기관 승인 주소와 대조하세요. 자동 판정하려면 CIIP_ALTIBASE_D10_MIN_PREFIX_IPV4(1~32), CIIP_ALTIBASE_D10_MIN_PREFIX_IPV6(1~128) 중 점검 주소 체계에 필요한 값을 지정하세요."
                 ;;
         esac
-        evidence+=$'\n- 확인 범위: 접근 정책 키만 원문으로 표시. 나머지 설정 줄은 비밀번호가 있을 수 있어 표시하지 않음'
         if [[ -n "${permit4:-}" ]]; then
             summary+=" 유효 허용 규칙의 프리픽스 길이: IPv4 ${permit4}, IPv6 ${permit6}. 적용 기준(최소 프리픽스): IPv4 ${CIIP_ALTIBASE_D10_MIN_PREFIX_IPV4:-미지정}, IPv6 ${CIIP_ALTIBASE_D10_MIN_PREFIX_IPV6:-미지정}."
         fi
@@ -269,6 +268,8 @@ diagnose_dbms_access_policy() {
     elif (( $# > 0 )) && [[ "$result" == MANUAL && ! -L "$1" && -f "$1" && -r "$1" && "$evidence" != *"- ACCESS_LIST="* ]]; then
         listener_rules_display "$1" "$access_keys"
     fi
+    if (( $# > 0 )); then listener_config_raw "$1"
+    elif [[ "${ALTIBASE_HOME:-}" == /* ]]; then listener_config_raw "${ALTIBASE_HOME%/}/conf/altibase.properties"; fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -42,14 +42,14 @@ try {
     $policyPath = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
     # First check if RDP is actually in use
     $rdpEnabled = $false
-    $tsEnabled = (Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop } `
-        -Fields fDenyTSConnections).fDenyTSConnections
+    $tsEnabled = (Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -ErrorAction Stop }).fDenyTSConnections
     # 그룹 정책 값이 있으면 로컬 값보다 우선한다. 읽기 거부는 수동진단
+    $ciipPolicyRead = $false
     $policy = $null
     try {
-        $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction Stop } `
-            -Fields fDenyTSConnections,MinEncryptionLevel
+        $policy = Invoke-CiipCommand { Get-ItemProperty -Path 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction Stop }
     } catch [System.Management.Automation.ItemNotFoundException] { }
+    $ciipPolicyRead = $true
     if ($null -ne $policy.fDenyTSConnections) {
         $tsEnabled = $policy.fDenyTSConnections
         $connectionPath = $policyPath
@@ -73,7 +73,7 @@ try {
         $encryptionLevel = $null
         try {
             $encryptionLevel = (Invoke-CiipCommand { Get-ItemProperty -Path $regPath -ErrorAction Stop } `
-                -Display "Get-ItemProperty -Path $(ConvertTo-CiipArgument $regPath) -ErrorAction Stop" -Fields MinEncryptionLevel).MinEncryptionLevel
+                -Display "Get-ItemProperty -Path $(ConvertTo-CiipArgument $regPath) -ErrorAction Stop").MinEncryptionLevel
         } catch [System.Management.Automation.ItemNotFoundException] { }
         if ($null -ne $policy.MinEncryptionLevel) {
             $encryptionLevel = $policy.MinEncryptionLevel
@@ -146,6 +146,11 @@ $threat = "서버 접속 시에 낮은 암호화 수준을 적용할 경우 악�
 $criteria_good = "원격 데스크톱 서비스를 사용하지 않거나 사용 시 암호화 수준을'클라이언트와 호환 가능(중간)' 이상으로 설정한 경우"
 $criteria_bad = "원격 데스크톱 서비스를 사용하고 암호화 수준이'낮음'으로 설정한 경우"
 $remediation = "원격 데스크톱 서비스의 가동을 '중지' 및 '사용 안 함' 설정을 하거나, 부득이하게 사용할 경우 암호화 수준 설정 적용"
+
+try {
+    . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
+} catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
