@@ -169,7 +169,7 @@ linux_reference() {
                 {sub(/#.*/, "")} /^[[:space:]]*(unlock_time|silent)([[:space:]=]|$)/'
             linux_pam_rows /etc/pam.d/sshd '잠금 모듈·include' '
                 kind=="@include" {print $1,$2; next}
-                kind ~ /^-?(auth|account)$/ && tolower($2)=="include" {print $1,$2,$3; next}
+                kind ~ /^-?(auth|account)$/ && tolower($2) ~ /^(include|substack)$/ {print $1,$2,$3; next}
                 kind ~ /^-?(auth|account)$/ && /pam_(faillock|tally2)[.]so/ {
                     sub(/[.]so.*/, ".so"); print
                 }'
