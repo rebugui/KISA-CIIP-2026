@@ -8,6 +8,28 @@ declare -F command_exec >/dev/null || command_exec() (
     "$@"
 )
 
+# 같은 내용 전체가 원본 출력에 이미 있으면 다시 적지 않는다. 앞의 읽기가 실패했거나 파일이 바뀌었으면 적는다.
+# 판정에 쓰는 읽기는 호출자가 따로 한다.
+ciip_account_record() {
+    if [[ -n "${CIIP_COMMAND_LOG:-}" && -r "$CIIP_COMMAND_LOG.text" ]] && declare -F command_quote >/dev/null && (
+        LC_ALL=C
+        command_quote "$1" name
+        content=$(cat -- "$1" && printf .) && recorded=$(cat -- "$CIIP_COMMAND_LOG.text" && printf .) || exit 1
+        content=${content%.}
+        recorded=${recorded%.}
+        [[ "$content" == *$'\n' ]] || content+=$'\n'
+        for tool in 'cat --' "awk '{ print }'" "/usr/xpg4/bin/awk '{ print }'"; do
+            # 기록은 빈 줄로 끝나고 다음 명령이나 로그의 끝이 이어진다.
+            block=$'\n'"\$ $tool $name"$'\n'"$content"$'\n'
+            case $'\n'"$recorded" in *"$block"|*"$block\$ "*) exit 0 ;; esac
+        done
+        exit 1
+    ) 2>/dev/null; then
+        return 0
+    fi
+    command_read "$1"
+}
+
 # 0: 외부 저장소를 사용하거나 사용 여부를 확인할 수 없음. 1: 로컬 파일만 사용
 # 구형 Solaris의 awk·grep 차이를 피하려고 감지는 bash 내장 기능만 쓴다.
 ciip_external_account_source() {
@@ -15,7 +37,7 @@ ciip_external_account_source() {
     file="/etc/$db"
     # NIS의 +/- 항목
     if [[ -f "$file" && -r "$file" ]]; then
-        command_read "$file"
+        ciip_account_record "$file"
         while IFS= read -r line || [[ -n "$line" ]]; do
             case "$line" in [+-]*) return 0 ;; esac
         done < "$file"
@@ -35,7 +57,7 @@ ciip_external_account_source() {
                 [[ "$line" =~ $ldap_re ]] && return 0
             done < "$ldap_conf"
         fi
-        command_read "$user_conf"
+        ciip_account_record "$user_conf"
         while IFS= read -r line || [[ -n "$line" ]]; do
             [[ "$line" =~ $attr_re ]] || continue
             line="${BASH_REMATCH[2]//[^A-Za-z0-9_]/ }"
@@ -57,7 +79,7 @@ ciip_external_account_source() {
     fi
     [[ -f "$conf" && -r "$conf" ]] || return 0
     local entry_re="^[[:space:]]*${db}[[:space:]]*:(.*)$" action_re='^(.*)\[[^]]*\](.*)$'
-    command_read "$conf"
+    ciip_account_record "$conf"
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%%#*}"
         [[ "$line" =~ $entry_re ]] || continue

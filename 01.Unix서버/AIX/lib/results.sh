@@ -501,7 +501,7 @@ save_json_result() {
 
     # Run-all 모드: stdout으로 JSON만 출력, 파일 생성 안함
     if is_runall_mode; then
-        printf '%s\n' "$json_content"
+        printf '%s\n' "$json_content" || return 1
         return 0
     fi
 
