@@ -1,5 +1,9 @@
 ﻿# SQL Server catalog evidence shared by the PowerShell item checks.
 $CiipMssqlLibrary = $PSScriptRoot
+$script:CiipReferenceConnected = $false
+$script:CiipReferenceTrace = $null
+$script:CiipReferenceBlocked = $false
+$script:CiipReferenceFailure = '접속 또는 조회 결과 미확인'
 $script:CiipMssqlSubmitted = $false
 $script:CiipMssqlFailure = $null
 $script:CiipMssqlEvidenceRejected = $false
@@ -16,9 +20,20 @@ function Invoke-CiipMssqlSql([string]$Instance, [string]$DbName, [string]$Statem
     if ($null -ne $script:CiipCommands) {
         $display = "Invoke-Sqlcmd -ServerInstance $(ConvertTo-CiipArgument $Instance) -Database $(ConvertTo-CiipArgument $DbName) -Query $(ConvertTo-CiipArgument $Statement) -ConnectionTimeout 0 -ErrorAction Stop"
     }
+    try {
     Invoke-CiipMssqlProbe {
         Invoke-Sqlcmd -ServerInstance $Instance -Database $DbName -Query $Statement -ConnectionTimeout 0 -ErrorAction Stop
     } $display
+        $script:CiipReferenceConnected = $true
+    } catch {
+        $script:CiipReferenceBlocked = $true
+        if ($_.Exception.PSObject.Properties['Number'] -and $_.Exception.Number -in @(207,208,229,297)) {
+            $script:CiipReferenceFailure = '조회 실패'
+        } elseif ($_.Exception.Message -match 'Login failed|connection failure|timeout|certificate chain|로그인 실패|연결 실패|인증서 체인') {
+            $script:CiipReferenceFailure = '접속 실패'
+        }
+        throw
+    }
 }
 
 # Preserve the original command/output pairs across the automatic and interview
@@ -27,6 +42,8 @@ function Save-CiipMssqlTrace($Key, $Offset, $SourceOffset) {
     if (!$CiipMssqlReviewState -or $null -eq $script:CiipCommands) { return }
     if (!$CiipMssqlReviewState.Commands) { $CiipMssqlReviewState.Commands = @{} }
     $CiipMssqlReviewState.Commands[$Key] = @{
+        ReferenceBlocked = $script:CiipReferenceBlocked
+        ReferenceFailure = $script:CiipReferenceFailure
         Commands = @($script:CiipCommands | Select-Object -Skip $Offset)
         Outputs = @($script:CiipOutputs | Select-Object -Skip $Offset)
         Sources = @($script:CiipMssqlSources | Select-Object -Skip $SourceOffset)
@@ -37,6 +54,10 @@ function Restore-CiipMssqlTrace($Key) {
     if (!$CiipMssqlReviewState.Commands -or $null -eq $script:CiipCommands) { return }
     $trace = $CiipMssqlReviewState.Commands[$Key]
     if (!$trace) { return }
+    if ($trace.ReferenceBlocked) {
+        $script:CiipReferenceBlocked = $true
+        $script:CiipReferenceFailure = $trace.ReferenceFailure
+    }
     foreach ($line in $trace.Commands) { $script:CiipCommands.Add($line) }
     foreach ($line in $trace.Outputs) { $script:CiipOutputs.Add($line) }
     foreach ($source in $trace.Sources) { $script:CiipMssqlSources.Add($source) }
@@ -259,6 +280,9 @@ function Get-CiipMssqlRows([string]$ItemId, [string]$Database, [string]$Query) {
     $target = Get-CiipMssqlTarget
     $code = $ItemId.Replace('-',''); if ($code -eq 'D06') { $code='D02' }
     $key = "catalog/$($target.Name):$($target.Port)/$Database/$code"
+    if ($CiipMssqlReviewState -and $ItemId -in @('D-21','D-25') -and $null -ne $script:CiipCommands) {
+        $script:CiipReferenceTrace = $key
+    }
     if ($CiipMssqlReviewState -and $CiipMssqlReviewState.Cache.ContainsKey($key)) {
         $script:CiipMssqlSubmitted = $CiipMssqlReviewState.Submitted.ContainsKey($key)
         Restore-CiipMssqlTrace $key
@@ -432,8 +456,19 @@ function Save-CiipMssqlResult {
     if ([string]::IsNullOrWhiteSpace($PSBoundParameters['CommandResult'])) {
         $PSBoundParameters['CommandResult'] = '- 점검 자료: 확인 불가'
     }
+    # Replay only this catalog entry's reference output on a policy recheck.
+    $trace = $null
+    if ($script:CiipReferenceTrace -and !$script:CiipMssqlSubmitted -and
+        $CiipMssqlReviewState.Cache.ContainsKey($script:CiipReferenceTrace)) {
+        $trace = $CiipMssqlReviewState.Commands[$script:CiipReferenceTrace]
+    }
+    # The catalog key alone cannot distinguish automatically selected local instances.
+    $referenceTarget = "$ItemId/$script:CiipReportTarget"
+    $targetChanged = $trace -and $trace.ContainsKey('ReferenceLines') -and (
+        $trace.ReferenceTarget -cne $referenceTarget -or $script:CiipReportTarget -like 'local:unresolved/*')
     if (!$script:CiipMssqlSubmitted -and $PSBoundParameters['FinalResult'] -ne 'GOOD' -and
         $PSBoundParameters['CommandResult'] -notmatch '확인 불가' -and
+        !$targetChanged -and
         $ItemId -in @('D-03','D-05','D-08','D-09','D-10','D-11','D-17','D-18','D-21','D-24')) {
         try { $names = @(Get-CiipMssqlNames $ItemId) } catch { $names = @('- 상세 이름: 조회하지 못함') }
         if ($names.Count) { $PSBoundParameters['CommandResult'] += "`n" + ($names -join "`n") }
@@ -459,5 +494,128 @@ function Save-CiipMssqlResult {
         $PSBoundParameters['CommandResult'] += "`n- 제출 자료: $source"
     }
     if (!$CommandExecuted) { $PSBoundParameters['CommandExecuted'] = '실행 없음: DB 조회 명령을 실행하지 않음' }
+    try {
+        if ($targetChanged) {
+            $refLines = @('- 참고 자료: 확인 불가 (대상이 바뀜)')
+        } elseif ($trace -and $trace.ContainsKey('ReferenceLines')) {
+            $refLines = $trace.ReferenceLines
+            foreach ($line in $trace.ReferenceCommands) { $script:CiipCommands.Add($line) }
+            foreach ($line in $trace.ReferenceOutputs) { $script:CiipOutputs.Add($line) }
+        } else {
+            if ($trace) { $offset = $script:CiipCommands.Count }
+            $refLines = @(Get-CiipMssqlReference $ItemId)
+            if ($trace) {
+                $trace.ReferenceTarget = $referenceTarget
+                $trace.ReferenceLines = $refLines
+                $trace.ReferenceCommands = @($script:CiipCommands | Select-Object -Skip $offset)
+                $trace.ReferenceOutputs = @($script:CiipOutputs | Select-Object -Skip $offset)
+            }
+        }
+        if ($refLines.Count) { $PSBoundParameters['CommandResult'] += "`n" + ($refLines -join "`n") }
+    } catch { $PSBoundParameters['CommandResult'] += "`n- 참고 자료: 확인 불가" }
     Save-DualResult @PSBoundParameters
+}
+
+function Get-CiipMssqlReference([string]$Code) {
+    if ($Code -eq 'D-26' -and $script:CiipMssqlSubmitted) {
+        '- 참고 로그인 감사 수준: 확인 불가 (대상 SQL Server 속성의 보안 탭에서 로그인 감사 확인)'
+        return
+    }
+    if ($Code -in @('D-21','D-25')) {
+        $label = if ($Code -eq 'D-21') { 'DB 목록·다른 DB의 WITH GRANT OPTION' } else { '제품 업데이트' }
+        $guide = if ($Code -eq 'D-21') { 'sys.databases와 각 DB의 sys.database_permissions에서 state=W 확인' }
+                 else { 'SERVERPROPERTY의 ProductUpdateLevel·ProductUpdateReference 확인' }
+        if ($script:CiipMssqlSubmitted -or $script:CiipReferenceBlocked -or !$script:CiipReferenceConnected) {
+            $cause = if ($script:CiipMssqlSubmitted) { '제출 자료에 없음' }
+                     elseif (!$script:CiipReferenceBlocked) { '접속 성공 미확인' }
+                     else { $script:CiipReferenceFailure }
+            "- 참고 ${label}: 확인 불가 ($cause)"
+            "- 참고 DBA 확인: $guide"
+            return
+        }
+        try {
+            $sqlText = [IO.File]::ReadAllText((Join-Path $CiipMssqlLibrary 'mssql_catalog.sql')).Replace("`r`n","`n")
+            $tag = $Code.Replace('-','')
+            $queryPart = [regex]::Match($sqlText, "(?ms)^-- BEGIN $tag REFERENCE\n(.+?)\n-- END $tag REFERENCE$")
+            if (!$queryPart.Success) { throw '조회문 없음' }
+            if ($env:DB_HOST -or $env:DB_PORT) {
+                $endpoint = Get-CiipMssqlTarget
+                $instanceName = "tcp:$($endpoint.Name),$($endpoint.Port)"
+            } else { $instanceName = Get-CiipMssqlLocalInstance }
+            if ($script:CiipReferenceTrace -and !$env:DB_HOST -and !$env:DB_PORT -and
+                $script:CiipReportTarget -cne "local:$($instanceName.ToLowerInvariant())/$script:CiipMssqlDatabase") {
+                "- 참고 ${label}: 확인 불가 (대상이 바뀜)"
+                return
+            }
+            $lines = @(Invoke-CiipMssqlSql $instanceName $script:CiipMssqlDatabase $queryPart.Groups[1].Value)
+            if (!$lines.Count) { "- 참고 ${label}: 없음" }
+            foreach ($entry in $lines) {
+                if ($entry.Line -cnotmatch '(?s)^CIIP:REF:(.+)$') { throw '응답 형식' }
+                "- 참고 ${label}: " + ($Matches[1] -replace '[\p{Cc}\p{Zl}\p{Zp}]',' ')
+            }
+        } catch { "- 참고 ${label}: 확인 불가"; "- 참고 DBA 확인: $guide" }
+        return
+    }
+    if ($Code -notin @('D-03','D-05','D-09','D-13')) { return }
+    if (!(Test-CiipMssqlLocalEvidenceTarget)) {
+        '- 참고 대상 Windows 정책·시스템 DSN: 확인 불가 (원격 서버)'
+        return
+    }
+    if ($Code -eq 'D-13') {
+        $nativeBits = if ([Environment]::Is64BitProcess) { 64 } else { 32 }
+        "- 참고 기존 시스템 DSN 보기: $nativeBits 비트"
+        if (![Environment]::Is64BitOperatingSystem) { return }
+        $bits = 96 - $nativeBits
+        try {
+            $view = "Registry$bits"
+            $subPath = 'SOFTWARE\ODBC\ODBC.INI\ODBC Data Sources'
+            $names = @(Invoke-CiipMssqlProbe {
+                $baseKey = [Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine',$view)
+                try {
+                    $dsnKey = $baseKey.OpenSubKey($subPath)
+                    if ($dsnKey) { try { $dsnKey.GetValueNames() } finally { $dsnKey.Dispose() } }
+                } finally { $baseKey.Dispose() }
+            } "[Microsoft.Win32.RegistryKey]::OpenBaseKey('LocalMachine','$view').OpenSubKey('$subPath').GetValueNames()")
+            if (!$names.Count) { "- 참고 $bits 비트 시스템 DSN: 없음" }
+            foreach ($dsnName in $names) { "- 참고 $bits 비트 시스템 DSN: " + ($dsnName -replace '\p{Cc}',' ') }
+        } catch { "- 참고 $bits 비트 시스템 DSN: 확인 불가" }
+        return
+    }
+
+    $patterns = switch ($Code) {
+        'D-03' { [ordered]@{'최소 암호 사용 기간(일)'='Minimum password age|최소 암호 사용 기간'; '최대 암호 사용 기간(일)'='Maximum password age|최대 암호 사용 기간'; '최소 암호 길이'='Minimum password length|최소 암호 길이'} }
+        'D-05' { [ordered]@{'암호 이력 개수'='Length of password history maintained|유지되는 암호 기록(?:의)? 길이|유지할 암호 기록 수|암호 기록 길이'} }
+        'D-09' { [ordered]@{'잠금 임계값'='Lockout threshold|잠금 임계값'; '잠금 기간(분)'='Lockout duration|잠금 기간'; '잠금 관찰 시간(분)'='Lockout observation window|잠금 관찰 시간|잠금 카운터 재설정(?: 시간)?'} }
+    }
+    try {
+        $netRows = @(Invoke-CiipCommand { net.exe accounts } -Native -Display 'net.exe accounts')
+        if ($LASTEXITCODE -ne 0) { $netRows = @() }
+    } catch { $netRows = @() }
+    foreach ($fieldName in $patterns.Keys) {
+        $pattern = '^\s*(?:' + $patterns[$fieldName] + ')\s*(?:\([^:]*\))?\s*:\s*(.+?)\s*$'
+        $found = @($netRows | Where-Object { $_ -match $pattern })
+        $value = if ($found.Count -eq 1) { $found[0] -replace $pattern,'$1' } else { '확인 불가' }
+        "- 참고 net accounts ${fieldName}: $value"
+    }
+    if ($Code -ne 'D-03') { return }
+    $keys = 'PasswordComplexity','MinimumPasswordLength','MaximumPasswordAge','PasswordHistorySize','LockoutBadCount'
+    try {
+        if (!$script:CiipWorkspace.Path) { throw '임시 폴더 없음' }
+        $cfg = Join-Path $script:CiipWorkspace.Path (([guid]::NewGuid().ToString('N')) + '.inf')
+        $merge = @()
+        $machine = Invoke-CiipCommand { Get-CimInstance Win32_ComputerSystem -ErrorAction Stop } -Fields PartOfDomain
+        if ($null -eq $machine.PartOfDomain) { throw '정책 범위 미확인' }
+        if ($machine.PartOfDomain) { $merge = @('/mergedpolicy') }
+        Invoke-CiipCommand { secedit.exe /export @merge /cfg $cfg /areas SECURITYPOLICY /log "$cfg.log" /quiet } -Native `
+            -Display "secedit.exe /export $merge /cfg $(ConvertTo-CiipArgument $cfg) /areas SECURITYPOLICY /log $(ConvertTo-CiipArgument "$cfg.log") /quiet" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw '내보내기 실패' }
+        $filter = '^\s*(' + ($keys -join '|') + ')\s*='
+        $cfgRows = @(Invoke-CiipCommand { Get-Content -LiteralPath $cfg -ErrorAction Stop | Where-Object { $_ -match $filter } } `
+            -Display "Get-Content -LiteralPath $(ConvertTo-CiipArgument $cfg) -ErrorAction Stop | Where-Object { `$_ -match '$filter' }")
+        foreach ($keyName in $keys) {
+            $values = @($cfgRows -match "^\s*$keyName\s*=")
+            $value = if (!$values.Count) { '없음' } elseif ($values.Count -eq 1 -and $values[0] -match '=\s*(-?\d+)\s*$') { $Matches[1] } else { '확인 불가' }
+            "- 참고 secedit ${keyName}: $value"
+        }
+    } catch { '- 참고 secedit: 확인 불가' }
 }

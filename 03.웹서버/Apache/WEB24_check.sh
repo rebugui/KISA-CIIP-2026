@@ -68,6 +68,21 @@ diagnose_web_upload_directory() {
     if [[ -z "$1$2" ]]; then
         summary="업로드 경로를 자동 수집할 수 없습니다. 표시된 문서 루트를 참고해 적용 중인 업로드 경로와 문서 루트의 절대 경로를 지정하고 분리 여부를 확인하세요."
     fi
+    apache_reference_details roots
+    if ciip_reference_begin; then
+        if [[ "$upload" == /* ]]; then
+            local upload_owner
+            if [[ -d "$upload" ]] && upload_owner=$(command_exec stat -Lc '%U:%G' "$upload" 2>/dev/null ||
+                command_exec stat -Lf '%Su:%Sg' "$upload" 2>/dev/null); then
+                evidence+=$'\n'"- 참고 업로드 소유자·그룹: $upload_owner"
+            else
+                evidence+=$'\n- 참고 업로드 소유자·그룹: 확인 불가'
+            fi
+        fi
+        ciip_reference_end
+    else
+        evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

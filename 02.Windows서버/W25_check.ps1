@@ -155,6 +155,13 @@ $criteria_good = "아래 기준에 해당하는 경우 1.DNS 서비스가 비활
 $criteria_bad = "위 3개 기준 중 하나라도 해당하지 않는 경우"
 $remediation = "불필요시 서비스 중지/사용 안 함 설정, 사용하는 경우 영역 전송을 특정 서버로 제한하거나'영역 전송 허용'에 체크 해제"
 
+if ($service.Status -eq 'Running' -and $null -eq $zones) {
+    try {
+        . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+        $commandOutput += (Get-CiipZoneNote SecureSecondaries) -join ''
+    } catch { $commandOutput += "`n- 참고 DNS 레지스트리 SecureSecondaries: 확인 불가" }
+}
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

@@ -141,6 +141,20 @@ diagnose_web_worker_account() {
         if (( queried )); then evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정 (doas·polkit·capabilities 등 미확인)'; fi
     fi
 
+    if (( workers && (unapproved || root_workers || unknown) )); then
+        local worker_file="${CIIP_APACHE_CONFIG:-}" worker_note
+        if [[ -z "$worker_file" ]]; then
+            worker_file=/etc/apache2/apache2.conf
+            [[ -f "$worker_file" ]] || worker_file=/etc/httpd/conf/httpd.conf
+        fi
+        if ciip_reference_begin; then
+            worker_note=$(web_worker_config_note Apache "$worker_file") || worker_note="확인 불가"
+            evidence+=$'\n'"- 참고 User/Group: ${worker_note:-확인 불가}"
+            ciip_reference_end
+        else
+            evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+        fi
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

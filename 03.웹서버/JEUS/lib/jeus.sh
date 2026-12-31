@@ -400,3 +400,80 @@ web_log_other_targets() {
     done
     return "$missing"
 }
+
+# Additional files in the selected domain are inventory only. Never expand the verdict scope.
+jeus_link_note() {
+    local tree="$1" shown links arg previous=""
+    shift
+    [[ "$tree" == /* && -d "$tree" && ! -L "$tree" && ! "$tree" -ef / ]] || return 0
+    for arg in "$@"; do
+        if [[ "$previous" == --document-root && ( "$arg" -ef "$tree" || "$tree" == "${arg%/}/"* ) ]]; then return 0; fi
+        previous=$arg
+    done
+    ciip_display_name shown "$tree"
+    local -a web_source=(find "$tree" -type l -exec awk '
+        BEGIN {
+            for (i=1;i<ARGC;i++) {
+                s=ARGV[i]; gsub(/\\/, "\\\\\\\\", s)
+                gsub(/\n/, "\\n", s); gsub(/\r/, "\\r", s); gsub(/\t/, "\\t", s)
+                print s
+            }
+            exit
+        }' '{}' +)
+    if ! links=$(ciip_web_filter awk 'NR<=10 {sample=sample (NR>1?", ":"") $0}
+        END {print NR "건" (NR?" (최대 10건: " sample ")":"") }'); then links="확인 불가"; fi
+    printf '\n- 참고 링크 [%s]: %s' "$shown" "$links"
+}
+
+jeus_domain_notes() (
+    local mode="$1" label="$2" file arg rows shown line server tree name=web.xml found=0 skipped=0
+    local jeus_domain_dir
+    local -a files=()
+    shift 2
+    if ! jeus_find_domain || [[ ! -r "$jeus_domain_dir" || ! -x "$jeus_domain_dir" ]]; then
+        printf '\n- 참고 %s: 확인 불가 (도메인 미확인)' "$label"
+        return 0
+    fi
+    shopt -s nullglob
+    case "$mode" in index|alias) name=jeus-web-dd.xml ;; esac
+    if [[ "$mode" == alias ]]; then
+        source "$SCRIPT_DIR/lib/web_service_state.sh" || exit
+        jeus_link_note "${CIIP_JEUS_DOCUMENT_ROOT:-}" "$@"
+    fi
+    if [[ "$mode" == upload ]]; then
+        files+=("$jeus_domain_dir/config/webcommon.xml" "$jeus_domain_dir/config/web.xml")
+    fi
+    for server in "$jeus_domain_dir"/servers/*; do
+        [[ -d "$server" && ! -L "$server" ]] || continue
+        tree="$server/webapps"
+        if [[ "$mode" == upload ]]; then files+=("$server/config/webcommon.xml"); fi
+        [[ -d "$tree" && ! -L "$tree" ]] || continue
+        if [[ ! -r "$tree" || ! -x "$tree" ]]; then
+            printf '\n- 참고 %s: 확인 불가 (webapps 접근 불가)' "$label"
+            found=1
+            continue
+        fi
+        if [[ "$mode" == alias ]]; then jeus_link_note "$tree" "$@"; fi
+        for arg in "$tree"/*; do
+            [[ -d "$arg" && ! -L "$arg" && ! -L "$arg/WEB-INF" ]] || continue
+            files+=("$arg/WEB-INF/$name")
+            if [[ "$mode" == upload ]]; then files+=("$arg/WEB-INF/webcommon.xml"); fi
+        done
+    done
+    for file in ${files[@]+"${files[@]}"}; do
+        [[ -e "$file" || -L "$file" ]] || continue
+        for arg in "$@"; do
+            if [[ "$arg" -ef "$file" ]]; then skipped=1; continue 2; fi
+        done
+        found=1
+        ciip_display_name shown "$file"
+        if ! rows=$(jeus_facts "note-$mode" "$file"); then rows="확인 불가"; fi
+        while IFS= read -r line; do
+            printf '\n- 참고 %s [%s]: %s' "$label" "$shown" "${line:-명시 설정 없음}"
+        done <<< "$rows"
+    done
+    if (( ! found )); then
+        if (( skipped )); then printf '\n- 참고 %s: 추가 서술자 없음' "$label"
+        else printf '\n- 참고 %s: 확인 불가 (배포 서술자 미확인)' "$label"; fi
+    fi
+)

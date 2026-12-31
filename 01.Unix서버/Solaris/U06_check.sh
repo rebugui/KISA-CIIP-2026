@@ -162,6 +162,9 @@ diagnose() {
         esac
     fi
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        if [[ -n "${su_group:-}" && "$su_group" != wheel ]]; then unix_ref_file group /etc/group "$su_group 구성원" "$su_group"; fi
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

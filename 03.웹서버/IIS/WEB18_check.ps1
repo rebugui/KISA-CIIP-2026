@@ -100,6 +100,27 @@ $criteria_good = 'WebDAV 서비스를 비활성화하고 있는 경우'
 $criteria_bad = 'WebDAV 서비스를 활성화하고 있는 경우'
 $remediation = 'WebDAV 서비스 비활성화 설정'
 
+try {
+    $davNotes = @(Invoke-CiipCommand {
+        $limits = Get-WebConfiguration -PSPath 'MACHINE/WEBROOT/APPHOST' -Filter 'system.webServer/security/isapiCgiRestriction' -ErrorAction Stop
+        if ($null -eq $limits.Collection) { throw '제한 목록 확인 불가' }
+        foreach ($entry in $limits.Collection) {
+            if ($entry.path -match '(webdav|[\\/]httpext\.dll$)' -or $entry.description -match 'WebDAV' -or $entry.groupId -match 'WebDAV') {
+                [pscustomobject]@{
+                    Path = if (!$entry.path -or $entry.path -match '[@?]|://') { '확인 불가' } else { $entry.path }
+                    Allowed = if ($entry.allowed -is [bool]) { $entry.allowed } else { '확인 불가' }
+                }
+            }
+        }
+    } -Fields Path,Allowed)
+    if (!$davNotes.Count) { $commandOutput += "`n- 참고 WebDAV ISAPI/CGI: 없음" }
+    foreach ($davNote in $davNotes) {
+        $commandOutput += "`n- 참고 WebDAV ISAPI/CGI: $($davNote.Path) allowed=$($davNote.Allowed)"
+    }
+} catch {
+    $commandOutput += "`n- 참고 WebDAV ISAPI/CGI: 확인 불가"
+}
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

@@ -61,6 +61,20 @@ diagnose_web_upload_directory() {
             evidence+=$'\n'"- 업로드 디렉터리 권한: $mode"
         fi
     fi
+    if ciip_reference_begin; then
+        local upload_notes
+        if upload_notes=$(
+            source "$SCRIPT_DIR/lib/nginx.sh" && nginx_collect upload_notes &&
+            awk '/^- 참고 /' <<< "$ng_details"
+        ) && [[ -n "$upload_notes" ]]; then
+            evidence+=$'\n'"$upload_notes"
+        else
+            evidence+=$'\n- 참고 업로드 location: 확인 불가'
+        fi
+        ciip_reference_end
+    else
+        evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

@@ -82,6 +82,19 @@ $criteria_bad = '백신이 설치되어 있지 않거나, 최신 업데이트가
 $remediation = '바이러스 백신 설치 및 최신 업데이트 적용'
 
 # 3. Save results using Save-DualResult
+try {
+    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+    $ciipV3Scope = Get-CiipV3NoteScope $products '9.0'
+    if ($ciipV3Scope) {
+        $commandOutput += "`n- 참고 V3IS90: $ciipV3Scope"
+        $commandOutput += Get-CiipRegistryNote 'HKLM:\SOFTWARE\AhnLab\V3IS90\Option\UPDATE' `
+            @('autoupdateuse','autoupdateperiod') 'V3IS90 자동 업데이트 저장값 (최신 여부 미확인)'
+    }
+    if ($products.displayName -match 'ALYac|알약') {
+        $commandOutput += (Get-CiipAlyacNote dbUpdateDate) -join ''
+    }
+} catch { $commandOutput += "`n- 참고 백신 업데이트 저장값: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

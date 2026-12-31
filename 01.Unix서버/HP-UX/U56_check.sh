@@ -161,6 +161,9 @@ diagnose() {
     read_unix_service_state HP-UX ftp /etc
     apply_unix_service_state FTP
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_ftp_lists /etc/passwd
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

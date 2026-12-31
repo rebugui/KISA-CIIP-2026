@@ -105,6 +105,10 @@ diagnose() {
     local status="" inspection_summary="" command_result=""
     audit_unix_access_control_evidence AIX /etc/hosts.allow /etc/hosts.deny
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_wrappers /etc
+        if [[ -e /etc/ipf/ipf.conf ]]; then unix_ref_file ipf /etc/ipf/ipf.conf 규칙; fi
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

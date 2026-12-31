@@ -76,6 +76,12 @@ diagnose() {
         append_unix_patch_evidence pkg history -n 20
     fi
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        if [[ "$release" != 5.10 ]]; then
+            unix_ref_pkg publisher publisher -H
+            unix_ref_pkg latest list --no-refresh -afHv entire@latest
+        fi
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

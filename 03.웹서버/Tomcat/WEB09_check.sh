@@ -196,6 +196,24 @@ diagnose_vendor_web_worker_account() {
         fi
     fi
 
+    if ciip_reference_begin; then
+        local login_line login_uid login_shell login_seen=" "
+        while IFS= read -r login_line; do
+            [[ "$login_line" =~ ^-\ (JVM|jsvc)\ UID=([0-9]+), ]] || continue
+            login_uid=${BASH_REMATCH[2]}
+            [[ "$login_seen" != *" $login_uid "* ]] || continue
+            login_seen+="$login_uid "
+            if ! login_shell=$(command_exec awk -F: -v id="$login_uid" '
+                NF==7 && $3==id {print ($7=="" ? "미지정" : $7); found=1}
+                END {if (!found) print "로컬 계정 없음"}' /etc/passwd 2>/dev/null); then
+                login_shell="확인 불가"
+            fi
+            evidence+=$'\n'"- 참고 UID $login_uid 로그인 셸: ${login_shell:-확인 불가}"
+        done <<< "${details:-}"
+        ciip_reference_end
+    else
+        evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
         "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

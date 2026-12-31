@@ -53,6 +53,16 @@ if scan="$(web_evidence_details=1 inspect_web_transfer_limits Tomcat UNKNOWN "$@
         summary="제공된 서술자에 업로드 제한이 없는 multipart 설정이 있습니다. 실제 배포·프록시 제한 및 다운로드 정책과 대조하세요."
     fi
 fi
+if ciip_reference_begin; then
+    if (( $# == 0 )); then
+        evidence+="$(tc_config_notes defaults 2>/dev/null || printf '\n- 참고 기본 설정: 확인 불가')"
+    else
+        evidence+="$(tc_config_notes connector 2>/dev/null || printf '\n- 참고 maxPostSize: 확인 불가')"
+    fi
+    ciip_reference_end
+else
+    evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

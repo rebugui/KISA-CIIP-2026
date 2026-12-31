@@ -198,6 +198,9 @@ diagnose() {
         inspection_summary="FTP·Samba·NFS 서비스가 모두 실행 중이 아니고 동작하는 온디맨드 기동 설정도 없어 해당 없음입니다(남은 설정은 참고)."
     fi
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_anonymous /etc
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

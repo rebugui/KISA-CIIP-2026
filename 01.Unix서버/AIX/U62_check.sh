@@ -243,6 +243,10 @@ diagnose() {
     local status inspection_summary command_result command_executed
     audit_unix_login_banner AIX /etc
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_banners /etc
+        unix_ref_file herald /etc/security/login.cfg herald
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

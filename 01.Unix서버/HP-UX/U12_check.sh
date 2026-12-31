@@ -262,6 +262,9 @@ diagnose() {
     audit_unix_timeout_includes /etc/profile /etc/bash.bashrc
     if [[ "$diagnosis_result" == GOOD ]]; then audit_unix_personal_timeouts /etc/passwd; fi
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        if [[ "$read_failed" == true && "$candidate" == /etc/profile ]]; then unix_ref_file timeout "$candidate" TMOUT; fi
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

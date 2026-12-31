@@ -217,6 +217,7 @@ GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 �
 # 진단 수행
 
 diagnose() {
+    local -a reference_snmpd_files=()
     local status inspection_summary command_result
     audit_unix_snmp_acl Debian /etc
 

@@ -76,6 +76,12 @@ $criteria_good = "로그인 경고 메시지 제목 및 내용이 설정된 경�
 $criteria_bad = "로그인 경고 메시지 제목 및 내용이 설정되어 있지 않은 경우"
 $remediation = "로그인 메시지 제목 및 메시지 내용에 경고 문구 삽입"
 
+try {
+    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+    $commandOutput += Get-CiipRegistryNote 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon' `
+        @('LegalNoticeCaption','LegalNoticeText') '구형 Winlogon 저장값 (정책과 대조)'
+} catch { $commandOutput += "`n- 참고 구형 Winlogon: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

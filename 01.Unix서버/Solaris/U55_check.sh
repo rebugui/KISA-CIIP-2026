@@ -103,6 +103,7 @@ audit_unix_ftp_accounts() {
         fi
     done
 
+    if [[ -n "${ref_ftp_accounts+x}" ]]; then ref_ftp_accounts="$configured"; fi
     if [[ -f "$etc/passwd" ]] && result=$(command_exec LC_ALL=C awk -F: -v configured="$configured" '
         BEGIN {
             candidates["ftp"]=0
@@ -177,12 +178,16 @@ diagnose() {
 
 
     local status inspection_summary command_result command_executed
+    local ref_ftp_accounts=""
     audit_unix_ftp_accounts /etc
     local service_state="" service_evidence="" service_query=""
     read_unix_service_state Solaris ftp /etc
     apply_unix_service_state FTP
     ciip_account_gate passwd
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_file ftp_account /etc/passwd "FTP 대상 계정" "$ref_ftp_accounts"
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

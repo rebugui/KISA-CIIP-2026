@@ -168,6 +168,9 @@ diagnose() {
     read_unix_service_state Solaris snmp /etc
     apply_unix_service_state SNMP
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_snmp /etc/snmp/snmpd.conf /etc/snmp/snmpd.local.conf /etc/sma/snmp/snmpd.conf /etc/net-snmp/snmp/snmpd.conf /etc/snmp/conf/snmpd.conf /etc/sma/snmp/snmpd.local.conf /etc/net-snmp/snmp/snmpd.local.conf
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

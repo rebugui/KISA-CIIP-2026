@@ -342,3 +342,50 @@ DECLARE @level int;
 EXEC master.dbo.xp_instance_regread N'HKEY_LOCAL_MACHINE', N'Software\Microsoft\MSSQLServer\MSSQLServer', N'AuditLevel', @level OUTPUT;
 SELECT CONCAT('CIIP:NAME:', COALESCE(CONVERT(varchar(11), @level), 'NULL'), ':END') AS Line;
 -- END D26 NAMES
+
+-- BEGIN D21 REFERENCE
+SET NOCOUNT ON;
+SELECT CONCAT('CIIP:REF:DB ',name,' (',state_desc,CASE WHEN database_id=DB_ID() THEN ', selected' ELSE '' END,')') AS Line
+FROM sys.databases ORDER BY database_id;
+IF ISNULL(IS_SRVROLEMEMBER('sysadmin'),0) <> 1
+    SELECT N'CIIP:REF:다른 DB 권한 확인 불가 (전체 가시성 미확인)' AS Line;
+ELSE
+BEGIN
+    DECLARE @db sysname, @statement nvarchar(max);
+    DECLARE ref_databases CURSOR LOCAL FAST_FORWARD FOR
+        SELECT name FROM sys.databases WHERE database_id > 4 AND database_id <> DB_ID();
+    OPEN ref_databases;
+    FETCH NEXT FROM ref_databases INTO @db;
+    WHILE @@FETCH_STATUS = 0
+    BEGIN
+        BEGIN TRY
+            IF ISNULL(HAS_DBACCESS(@db),0) = 0
+                SELECT CONCAT('CIIP:REF:',@db,N': 확인 불가') AS Line;
+            ELSE
+            BEGIN
+                SET @statement = N'USE ' + QUOTENAME(@db) + N';
+                    SELECT CONCAT(''CIIP:REF:'',DB_NAME(),'': '',u.name,'' '',p.permission_name,'' '',
+                        CASE p.class WHEN 1 THEN CONCAT(OBJECT_SCHEMA_NAME(p.major_id),''.'',OBJECT_NAME(p.major_id),
+                            CASE WHEN p.minor_id>0 THEN CONCAT(''.'',COL_NAME(p.major_id,p.minor_id)) END)
+                        WHEN 3 THEN CONCAT(''SCHEMA '',SCHEMA_NAME(p.major_id))
+                        ELSE CONCAT(p.class_desc,'' #'',p.major_id) END) AS Line
+                    FROM sys.database_permissions p JOIN sys.database_principals u ON u.principal_id=p.grantee_principal_id
+                    WHERE p.state=''W'';
+                    IF @@ROWCOUNT=0 SELECT CONCAT(''CIIP:REF:'',DB_NAME(),N'': 없음'') AS Line;';
+                EXEC sys.sp_executesql @statement;
+            END
+        END TRY
+        BEGIN CATCH
+            SELECT CONCAT('CIIP:REF:',@db,N': 확인 불가') AS Line;
+        END CATCH;
+        FETCH NEXT FROM ref_databases INTO @db;
+    END
+    CLOSE ref_databases;
+    DEALLOCATE ref_databases;
+END;
+-- END D21 REFERENCE
+
+-- BEGIN D25 REFERENCE
+SELECT CONCAT('CIIP:REF:CU=',COALESCE(CONVERT(nvarchar(128),SERVERPROPERTY('ProductUpdateLevel')),N'확인 불가'),
+              ', KB=',COALESCE(CONVERT(nvarchar(128),SERVERPROPERTY('ProductUpdateReference')),N'확인 불가')) AS Line;
+-- END D25 REFERENCE

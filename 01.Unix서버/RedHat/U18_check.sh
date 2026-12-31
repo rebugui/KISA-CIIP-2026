@@ -43,6 +43,7 @@ audit_linux_root_file() {
             diagnosis_result="GOOD"
             status="양호"
             inspection_summary="${file} 소유자가 허용되며 권한이 ${allowed}의 허용 비트 범위에 있습니다."
+            reference_shadow_listing="$listing"
         else
             diagnosis_result="VULNERABLE"
             status="취약"
@@ -65,6 +66,7 @@ GUIDELINE_REMEDIATION="플랫폼별 패스워드 저장소를 확인하고 소�
 
 
 diagnose() {
+    local reference_shadow_listing=""
     local status inspection_summary command_result
     audit_linux_root_file /etc/shadow 0400
 

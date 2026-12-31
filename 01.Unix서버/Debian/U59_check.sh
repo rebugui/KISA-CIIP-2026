@@ -93,6 +93,7 @@ GUIDELINE_REMEDIATION="SNMP 서비스를 사용하지 않는 경우 서비스 �
 # 진단 수행
 
 diagnose() {
+    local -a reference_snmpd_files=()
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="실행 중인 SNMP의 허용 프로토콜 버전과 SNMPv3 적용 범위를 확인하세요."

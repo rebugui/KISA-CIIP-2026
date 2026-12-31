@@ -81,6 +81,20 @@ $criteria_good = "TCP/IP와 NetBIOS 간의 바인딩이 제거되어 있는 경�
 $criteria_bad = "TCP/IP와 NetBIOS 간의 바인딩이 제거되어 있지 않은 경우"
 $remediation = "네트워크 제어판을 이용하여 TCP/IP와 NetBIOS 간의 바인딩(binding)제거"
 
+try {
+    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+    foreach ($ciipAdapter in $interfaces) {
+        if ($null -eq $ciipAdapter.TcpipNetbiosOptions -or $ciipAdapter.TcpipNetbiosOptions -ne 0 -or
+            $ciipAdapter.DHCPEnabled -isnot [bool] -or !$ciipAdapter.DHCPEnabled) { continue }
+        $ciipGuid = [guid]::Empty
+        $ciipLabel = "어댑터 $($ciipAdapter.InterfaceIndex) NetBT DHCP 저장값 (현재 적용 여부 미확인)"
+        if ([guid]::TryParse([string]$ciipAdapter.SettingID, [ref]$ciipGuid) -and $ciipGuid -ne [guid]::Empty) {
+            $ciipAdapterKey = "HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces\Tcpip_$($ciipGuid.ToString('B'))"
+            $commandOutput += Get-CiipRegistryNote $ciipAdapterKey DhcpNetbiosOptions $ciipLabel
+        } else { $commandOutput += "`n- 참고 $($ciipLabel): 확인 불가 (SettingID 미확인)" }
+    }
+} catch { $commandOutput += "`n- 참고 DhcpNetbiosOptions: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

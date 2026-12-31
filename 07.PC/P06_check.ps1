@@ -137,6 +137,15 @@ $criteria_good = 'WindowsMessenger가 실행 중지된 상태이거나 상용 �
 $criteria_bad = 'WindowsMessenger가 실행 중이거나 상용 메신저가 설치된 경우'
 $remediation = '''WindowsMessenger를 실행하지 않음''설정 및 상용 메신저 삭제'
 
+try {
+    if ($null -ne $policy) {
+        $ciipPrevent = if ($null -eq $policy.PreventRun) { '없음' } elseif ($policy.PreventRun -is [int]) { $policy.PreventRun } else { '확인 불가' }
+        Add-CiipCommandResult -Display '$policy.PreventRun' -Value $ciipPrevent
+    } elseif ($lines -contains '- Disabled 정책: 미설정') { $ciipPrevent = '키 없음' }
+    else { $ciipPrevent = '확인 불가' }
+    $commandOutput += "`n- 참고 Messenger 정책 PreventRun: $ciipPrevent"
+} catch { $commandOutput += "`n- 참고 Messenger 정책 PreventRun: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

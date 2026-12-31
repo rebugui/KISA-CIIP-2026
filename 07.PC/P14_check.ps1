@@ -110,6 +110,28 @@ $criteria_bad = '백신이 설치되어 있지 않거나 실시간 감시 기능
 $remediation = '바이러스 백신 실시간 감시 기능 설정'
 
 # 3. Save results using Save-DualResult
+try {
+    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+    $ciipV3Scope = Get-CiipV3NoteScope $others '8.0'
+    if ($ciipV3Scope) {
+        $commandOutput += "`n- 참고 V3IS80: $ciipV3Scope"
+        $ciipV3 = 'HKLM:\SOFTWARE\AhnLab\V3IS80\sysmon'
+        $ciipMonitor = Get-CiipRegistryNote $ciipV3 sysmonuse 'V3IS80 실시간 감시 저장값'
+        $commandOutput += $ciipMonitor
+        if ($ciipMonitor -match 'sysmonuse=0$') {
+            $commandOutput += Get-CiipRegistryNote $ciipV3 restart 'V3IS80 재시작 저장값'
+        }
+    }
+    if ($others.displayName -match 'ALYac|알약') {
+        $commandOutput += (Get-CiipAlyacNote realtimeMonitorUse) -join ''
+        $ciipAvServices = @(Invoke-CiipCommand {
+            Get-CimInstance -ClassName Win32_Service -Filter "DisplayName LIKE '%ALYac%' OR DisplayName LIKE '%알약%'" -ErrorAction Stop
+        } -Fields DisplayName,State)
+        $ciipAvStates = @($ciipAvServices | ForEach-Object { "$($_.DisplayName) $($_.State)" })
+        $commandOutput += "`n- 참고 알약 서비스 (실시간 감시 여부 미확인): $(if ($ciipAvStates) { $ciipAvStates -join ', ' } else { '일치하는 서비스 없음' })"
+    }
+} catch { $commandOutput += "`n- 참고 백신 감시 설정·서비스: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

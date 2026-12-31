@@ -878,12 +878,48 @@ save_dual_result() {
     ciip_prepare_result save "$@"
 }
 
+# Report-only lookups keep their own log. Whatever happens to that log, the verdict and
+# the record of the commands behind it stay as they are.
+#   if ciip_reference_begin; then <lookups>; ciip_reference_end; else <note 확인 불가>; fi
+CIIP_REFERENCE_MAIN=""
+CIIP_REFERENCE_LOST=0
+ciip_reference_begin() {
+    local ref="${CIIP_COMMAND_LOG:-}.ref"
+    [[ -z "$CIIP_REFERENCE_MAIN" ]] || return 0
+    (( !CIIP_TMP_FAILED )) || return 1
+    # Without a command log nothing is recorded, so there is nothing to keep apart.
+    [[ -n "${CIIP_COMMAND_LOG:-}" ]] || return 0
+    if [[ ! -f "$ref" ]] && ! (umask 077; set -C; : > "$ref" && : > "$ref.ok" && : > "$ref.text" &&
+            : > "$ref.reason" && cat -- "$CIIP_COMMAND_LOG.submissions" > "$ref.submissions") 2>/dev/null; then
+        ciip_system rm -f -- "$ref" "$ref".* || :
+        CIIP_REFERENCE_LOST=1
+        return 1
+    fi
+    CIIP_REFERENCE_MAIN="$CIIP_COMMAND_LOG"
+    CIIP_COMMAND_LOG="$ref"
+}
+
+ciip_reference_end() {
+    [[ -n "$CIIP_REFERENCE_MAIN" ]] || return 0
+    local ref="$CIIP_COMMAND_LOG"
+    CIIP_COMMAND_LOG="$CIIP_REFERENCE_MAIN"
+    CIIP_REFERENCE_MAIN=""
+    if [[ -f "$ref.failed" || ! -f "$ref.ok" ]]; then
+        # Give the space back before the report itself is written.
+        ciip_system rm -f -- "$ref" "$ref".* || :
+        CIIP_REFERENCE_LOST=1
+    fi
+    return 0
+}
+
 ciip_prepare_result() {
     local result_mode="$1"
     shift
+    ciip_reference_end
     local statement_status="" statement_status_json=""
     local CIIP_STATEMENT="${13:-}" inspection_id inspection_sequence=1 previous_id="" previous_json=null previous
     [[ "$result_mode" == preview ]] || LAST_SAVED_ITEM_ID=""
+    local linux_runtime_state="${service_state:-}"
     # Collect the web service query before consuming and clearing the command log.
     local service_state="" service_state_json=""
     if [[ -f "${SCRIPT_DIR:-.}/lib/web_service_state.sh" ]] && source "${SCRIPT_DIR:-.}/lib/web_service_state.sh"; then
@@ -902,11 +938,31 @@ ciip_prepare_result() {
                 "임시 저장 공간 부족 또는 출력 전달 실패로 조회 결과를 확인하지 못했습니다." \
                 "- 조회 결과: 확인 불가 (임시 저장 또는 출력 전달 실패)" "${@:7}"
         fi
-        if [[ -f "$CIIP_COMMAND_LOG.raw" ]]; then
+        # Linux 참고 조회는 판정과 기존 명령 기록의 성공 여부를 확정한 뒤에만 실행한다.
+        if [[ "$result_mode" == save && "$1" == U-* ]]; then
+            if [[ -f "${SCRIPT_DIR:-.}/lib/linux_reference.sh" ]] && source "${SCRIPT_DIR:-.}/lib/linux_reference.sh"; then
+                local linux_notes
+                if ciip_reference_begin; then
+                    linux_notes=$(linux_reference "$1" "$6" </dev/null 2>/dev/null) || linux_notes="- 참고 자료: 확인 불가"
+                    ciip_reference_end
+                else
+                    linux_notes="- 참고 자료: 확인 불가 (임시 저장 실패)"
+                fi
+                if [[ -n "$linux_notes" ]]; then
+                    set -- "${@:1:5}" "$6"$'\n'"$linux_notes" "${@:7}"
+                fi
+            fi
+        fi
+        local reference_log=""
+        if [[ -f "$CIIP_COMMAND_LOG.ref.raw" ]]; then reference_log="$CIIP_COMMAND_LOG.ref"; fi
+        if (( CIIP_REFERENCE_LOST )) && [[ -f "$CIIP_COMMAND_LOG.ok" ]]; then
+            set -- "${@:1:5}" "$6"$'\n'"- 참고 조회 기록: 확인 불가 (임시 저장 실패)" "${@:7}"
+        fi
+        if [[ -f "$CIIP_COMMAND_LOG.raw" || -n "$reference_log" ]]; then
             local raw_output newline=$'\n'
-            raw_output=$(cat -- "$CIIP_COMMAND_LOG.text")
+            raw_output=$(cat -- "$CIIP_COMMAND_LOG.text" ${reference_log:+"$reference_log.text"})
             if [[ -f "$CIIP_COMMAND_LOG" ]]; then
-                set -- "${@:1:6}" "$(cat -- "$CIIP_COMMAND_LOG")" "${@:8}"
+                set -- "${@:1:6}" "$(cat -- "$CIIP_COMMAND_LOG" ${reference_log:+"$reference_log"})" "${@:8}"
             fi
             set -- "${@:1:5}" "$6${newline}${newline}[원본 출력]${newline}${raw_output}" "${@:7}"
         elif [[ -f "$CIIP_COMMAND_LOG" ]]; then
@@ -1327,6 +1383,8 @@ command_log_clear() {
     CIIP_COMMAND_LOG=""
     CIIP_COMMAND_DIR=""
     CIIP_COMMAND_OWNER=""
+    CIIP_REFERENCE_MAIN=""
+    CIIP_REFERENCE_LOST=0
 }
 
 # Losing the preallocated marker also signals failure on a full filesystem.

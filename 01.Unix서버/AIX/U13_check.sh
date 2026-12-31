@@ -219,6 +219,9 @@ diagnose() {
         command_result+=$'\n'"- 알고리즘 확인이 필요한 계정: ${unknown_accounts% }"
     fi
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        if [[ -n "$weak_accounts" ]]; then unix_ref_file algorithm /etc/security/login.cfg "신규 암호 정책"; fi
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

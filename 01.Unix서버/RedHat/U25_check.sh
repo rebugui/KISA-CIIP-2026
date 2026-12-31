@@ -89,6 +89,7 @@ audit_linux_world_writable() {
             IFS= read -r -d '' path || break
             IFS=: read -r dev kind mode <<< "$record"
             [[ "$dev" == "$device" ]] || continue
+            reference_paths+=("$path")
             ciip_display_name display "$path"
             entry=$'\n'"  - $display ($mode)"
             if [[ "$kind" == f ]]; then
@@ -145,6 +146,7 @@ GUIDELINE_REMEDIATION="worldwritable 파일 존재 여부를 확인하고 불필
 
 # 진단 수행
 diagnose() {
+    local -a reference_paths=()
     local status inspection_summary command_result
     audit_linux_world_writable "$@"
     if (( $# )); then

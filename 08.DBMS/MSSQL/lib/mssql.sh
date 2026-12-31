@@ -288,3 +288,28 @@ query_mssql_catalog() {
         return 1
     fi
 }
+
+dbms_reference_fetch() {
+    [[ ! -s "${CIIP_COMMAND_LOG:-}.submissions" ]] && mssql_live_query "$1" "$mssql_database"
+}
+
+dbms_report_reference() {
+    local ref_query ref_label
+    case "$1" in
+        D-21|D-25)
+            if [[ "$1" == D-21 ]]; then ref_label='DB 목록·다른 DB의 WITH GRANT OPTION'
+            else ref_label='제품 업데이트'; fi
+            if ref_query=$(LC_ALL=C awk '{ sub(/\r$/,"") } $0=="-- END " c {on=0} on {print} $0=="-- BEGIN " c {on=1}' \
+                    c="${1//-/} REFERENCE" "$SCRIPT_DIR/lib/mssql_catalog.sql") && [[ -n "$ref_query" ]]; then
+                dbms_reference_rows "$ref_label" "$ref_query"
+            else
+                printf -- '- 참고 %s: 확인 불가 (조회문 없음)\n' "$ref_label"
+            fi ;;
+        D-26)
+            if [[ "$2" == *"로그인 감사 수준: 제출 자료에 없음"* ]]; then
+                printf '%s\n' '- 참고 로그인 감사 수준: 확인 불가 (대상 SQL Server 속성의 보안 탭에서 로그인 감사 확인)'
+            fi ;;
+        D-03|D-05|D-09)
+            printf '%s\n' '- 참고 Windows 정책: 확인 불가 (대상 Windows에서 net accounts 및 D-03의 secedit 확인)' ;;
+    esac
+}

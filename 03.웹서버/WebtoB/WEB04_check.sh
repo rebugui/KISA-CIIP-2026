@@ -72,6 +72,12 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     summary+=" http.m은 내장 판독기를 사용합니다. JSON·YAML의 구조나 판독 도구를 확인할 수 없으면 적용된 설정 사본을 직접 대조하세요."
 fi
 webtob_append_details "${scan:-}"
+if ciip_reference_begin; then
+    evidence+="$(webtob_text_notes Options "$@" 2>/dev/null || printf '\n- 참고 Options: 확인 불가')"
+    ciip_reference_end
+else
+    evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

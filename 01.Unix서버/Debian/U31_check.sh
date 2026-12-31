@@ -39,6 +39,7 @@ GUIDELINE_REMEDIATION="사용자별 홈 디렉토리 소유주를 해당 계정�
 
 # 진단 수행
 diagnose() {
+    local -a reference_homes=()
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="로컬 로그인 계정의 홈 디렉터리 권한을 모두 확인할 수 없습니다."
@@ -54,6 +55,7 @@ diagnose() {
     fi
     if [[ -r /etc/passwd ]]; then
         while IFS=: read -r account _ uid _ _ home shell || [[ -n "$uid$home$shell" ]]; do
+            reference_homes+=("$account:$uid:$home:$shell")
             case "${shell##*/}" in false|nologin|null) continue ;; esac
             ciip_display_name display "$account ($home)"
             if [[ ! "$uid" =~ ^[0-9]+$ ]]; then

@@ -3,6 +3,7 @@ DBMS_PRODUCT=ORACLE
 source "$SCRIPT_DIR/lib/catalog_review.sh" || return 1
 source "$SCRIPT_DIR/lib/oracle_client.sh" || return 1
 oracle_batch_note=""
+oracle_batch_code=""
 if [[ "${1:-}" != --print-evidence-sql && "${1:-}" != --print-sql ]]; then
     command_log_start
     if [[ "${DBMS_RUNALL_MODE:-}" == 1 && "${BASH_SOURCE[1]:-}" =~ /(D[0-9][0-9])_check\.sh$ ]]; then
@@ -337,6 +338,7 @@ oracle_item_names() {
 }
 
 oracle_save_result() {
+    local oracle_verified_probe=""
     if [[ "$4" == MANUAL && -z "${DBMS_SID:-${ORACLE_SERVICE_NAME:-}}" ]] &&
        oracle_catalog_item "$1" && ! is_runall_mode; then
         dbms_ask_target
@@ -353,6 +355,9 @@ oracle_save_result() {
         if [[ -z "${!var:-}" ]] && transcript=$(run_oracle_live_sql oracle_probe_sql) &&
            oracle_read_evidence "$field" /dev/stdin validate <<< "$transcript"; then
             # The product client can obtain these rows on its own for the policy recheck.
+            if dbms_reference_track && oracle_read_evidence "$field" /dev/stdin rows <<< "$transcript" >/dev/null; then
+                oracle_verified_probe="$var"
+            fi
             export "$var=native-query-available"
         fi
     fi
@@ -773,4 +778,100 @@ dbms_auto_catalog() {
         fi
     done
     export CIIP_ORACLE_NATIVE_DIRECTORY="$directory"
+}
+
+# 공동 조회는 개별 명령 기록보다 먼저 끝난다. 성공한 같은 항목의 원본만 인정한다.
+oracle_reference_batch_ready() {
+    local dir="${CIIP_ORACLE_NATIVE_DIRECTORY:-}" code="${ITEM_ID//-/}" var="CIIP_ORACLE_CATALOG_${ITEM_ID//-/}"
+    [[ -n "$dir" && "$CIIP_ORACLE_REPORT_DIR" == "$dir/oracle-report" &&
+       "$oracle_batch_code" == "$code" && "${!var:-}" == "$dir/native-CATALOG_$code" &&
+       -f "${!var}" && ! -L "${!var}" ]] || return 1
+    # SQLERROR CONTINUE이면 오류가 있어도 SQL*Plus가 0으로 끝날 수 있다.
+    LC_ALL=C awk '/^[[:space:]]*(ORA-|SP2-|TNS-)/ {exit 1}' "$dir/native-export" || return 1
+    oracle_read_evidence "CATALOG_$code" "${!var}" rows >/dev/null
+}
+
+oracle_reference_sql() {
+    printf '%s\n' 'SET HEADING OFF FEEDBACK OFF PAGESIZE 0 LINESIZE 32767 TRIMSPOOL ON' "$ref_sql;"
+}
+
+oracle_reference_submitted() {
+    local var="CIIP_ORACLE_CATALOG_${ITEM_ID//-/}"
+    [[ -z "${CIIP_ORACLE_SUBMITTED_CATALOG:-}" ]] || return 0
+    # 단독 실행에서 방금 검증한 정책 재확인 표식은 DBA 제출 파일이 아니다.
+    [[ "${oracle_verified_probe:-}" == "$var" && "${!var:-}" == native-query-available ]] && return 1
+    [[ -n "${!var:-}" && "${!var}" != "${CIIP_ORACLE_NATIVE_DIRECTORY:-}/native-CATALOG_${ITEM_ID//-/}" ]]
+}
+
+dbms_reference_fetch() {
+    local ref_sql="$1"
+    ! oracle_reference_submitted && run_oracle_live_sql oracle_reference_sql
+}
+
+oracle_reference_limits() {
+    dbms_reference_rows "프로파일별 $1 / $2 / 계정 수" "WITH limits AS (
+        SELECT profile, MAX(CASE WHEN resource_name='$1' THEN limit END) a,
+               MAX(CASE WHEN resource_name='$2' THEN limit END) b
+        FROM sys.dba_profiles WHERE resource_type='PASSWORD' GROUP BY profile
+    ), effective AS (
+        SELECT u.profile, CASE WHEN p.a='DEFAULT' THEN d.a ELSE p.a END a,
+               CASE WHEN p.b='DEFAULT' THEN d.b ELSE p.b END b
+        FROM sys.dba_users u LEFT JOIN limits p ON u.profile=p.profile
+        LEFT JOIN limits d ON d.profile='DEFAULT'
+        WHERE u.authentication_type <> 'NONE' AND (u.account_status NOT LIKE '%LOCKED%' OR u.account_status LIKE '%LOCKED(TIMED)%')
+    ) SELECT 'CIIP:REF:'||profile||' / '||NVL(a,'확인 불가')||' / '||NVL(b,'확인 불가')||' / '||COUNT(*)
+      FROM effective GROUP BY profile,a,b ORDER BY profile"
+}
+
+dbms_report_reference() {
+    local ref_dir ref_network ref_versions ref_approved ref_days="${CIIP_ORACLE_INACTIVE_DAYS:-}"
+    case "$1" in
+        D-01)
+            dbms_reference_rows "기본 계정 / 상태 / 잠금일" "SELECT 'CIIP:REF:'||username||' / '||account_status||' / '||NVL(TO_CHAR(lock_date,'YYYY-MM-DD'),'없음')
+                FROM sys.dba_users WHERE username IN ('SYS','SYSTEM','SCOTT','HR','OE','PM','SH','IX','OUTLN','DBSNMP','XDB','MDSYS','ORDSYS','WMSYS','CTXSYS','EXFSYS','APPQOSSYS','SYSMAN','ANONYMOUS') OR username IN (SELECT username FROM sys.dba_users_with_defpwd) ORDER BY username" ;;
+        D-02)
+            dbms_reference_rows "계정 / 프로파일 / 상태 / 만료일" "SELECT 'CIIP:REF:'||username||' / '||profile||' / '||account_status||' / '||NVL(TO_CHAR(expiry_date,'YYYY-MM-DD'),'없음') FROM sys.dba_users ORDER BY username"
+            dbms_reference_rows "OPEN 로그인 기록 없음 / 생성일" "SELECT 'CIIP:REF:'||username||' / '||TO_CHAR(created,'YYYY-MM-DD') FROM sys.dba_users WHERE account_status='OPEN' AND last_login IS NULL ORDER BY username"
+            if [[ "$ref_days" =~ ^[1-9][0-9]{0,5}$ ]]; then
+                dbms_reference_rows "기관 기준 ${ref_days}일 초과 / 마지막 로그인 / 경과일" "SELECT 'CIIP:REF:'||username||' / '||TO_CHAR(last_login,'YYYY-MM-DD HH24:MI:SS TZH:TZM')||' / '||TRUNC(SYSDATE-CAST(last_login AS DATE)) FROM sys.dba_users WHERE last_login < SYSTIMESTAMP - NUMTODSINTERVAL($ref_days,'DAY') ORDER BY last_login"
+            fi ;;
+        D-03)
+            if [[ "${CIIP_ORACLE_PASSWORD_GRACE_DAYS:-}" =~ ^[0-9]{1,6}$ ]]; then
+                dbms_reference_rows "프로파일 / 계정 / PASSWORD_GRACE_TIME" "SELECT 'CIIP:REF:'||u.profile||' / '||u.username||' / '||CASE WHEN p.limit='DEFAULT' THEN d.limit ELSE p.limit END FROM sys.dba_users u JOIN sys.dba_profiles p ON p.profile=u.profile AND p.resource_name='PASSWORD_GRACE_TIME' LEFT JOIN sys.dba_profiles d ON d.profile='DEFAULT' AND d.resource_name=p.resource_name ORDER BY u.profile,u.username"
+            fi
+            if [[ "${policy_ready:-}" == 1 && "${max_days:-}" =~ ^[1-9][0-9]{0,5}$ ]] &&
+                ref_approved=$(LC_ALL=C awk '{sub(/\r$/,""); if ($0 !~ /^[a-zA-Z0-9_$#.]+$/) bad=1; printf "%s%c%s%c",NR==1?"":",",39,$0,39} END {exit (bad || !NR || NR>1000)}' "$functions"); then
+                dbms_reference_rows "기간·함수 예외 프로파일 / 계정 / 상태 / 잠금일 / 만료일 / 생성일 / 인증 / 검증 형식" "WITH limits AS (
+                  SELECT profile, MAX(CASE WHEN resource_name='PASSWORD_LIFE_TIME' THEN limit END) days_limit,
+                    MAX(CASE WHEN resource_name='PASSWORD_VERIFY_FUNCTION' THEN limit END) vf
+                  FROM sys.dba_profiles WHERE resource_type='PASSWORD' GROUP BY profile
+                ), settings AS (
+                  SELECT u.username,u.profile,u.account_status,u.lock_date,u.expiry_date,u.created,u.authentication_type,u.password_versions,
+                   CASE WHEN p.days_limit='DEFAULT' THEN d.days_limit ELSE p.days_limit END days_limit,
+                   CASE WHEN p.vf='DEFAULT' THEN d.vf ELSE p.vf END vf
+                  FROM sys.dba_users u JOIN limits p ON u.profile=p.profile LEFT JOIN limits d ON d.profile='DEFAULT'
+                  WHERE u.authentication_type='PASSWORD' AND (u.account_status NOT LIKE '%LOCKED%' OR u.account_status LIKE '%LOCKED(TIMED)%')
+                ) SELECT 'CIIP:REF:'||profile||' / '||username||' / '||account_status||' / '||NVL(TO_CHAR(lock_date,'YYYY-MM-DD'),'없음')||' / '||NVL(TO_CHAR(expiry_date,'YYYY-MM-DD'),'없음')||' / '||TO_CHAR(created,'YYYY-MM-DD')||' / '||authentication_type||' / '||password_versions
+                FROM settings WHERE days_limit='UNLIMITED' OR CASE WHEN REGEXP_LIKE(days_limit,'^[0-9]+([.,][0-9]+)?$') THEN TO_NUMBER(days_limit) END > $max_days OR NVL(vf,'NULL') NOT IN ($ref_approved) ORDER BY profile,username"
+            else
+                printf '%s\n' '- 참고 기간·함수 예외: 확인 불가 (기관 기준 또는 승인 자료 미확인)'
+            fi ;;
+        D-05) oracle_reference_limits PASSWORD_REUSE_MAX PASSWORD_REUSE_TIME ;;
+        D-09) oracle_reference_limits FAILED_LOGIN_ATTEMPTS PASSWORD_LOCK_TIME ;;
+        D-08)
+            ref_dir="${TNS_ADMIN:-${ORACLE_HOME:+$ORACLE_HOME/network/admin}}"
+            ref_network="$ref_dir/sqlnet.ora"
+            if [[ "$ref_dir" != /* ]] || ! oracle_is_local_host; then ref_versions="확인 불가 (서버 경로 미확인)"
+            elif [[ ! -e "$ref_network" && -x "$ref_dir" ]]; then ref_versions="파일 없음"
+            elif [[ ! -f "$ref_network" || ! -r "$ref_network" ]] ||
+                ! ref_versions=$(command_exec LC_ALL=C awk -F= '
+                toupper($1) ~ /^[[:space:]]*SQLNET[.]ALLOWED_LOGON_VERSION_(SERVER|CLIENT)[[:space:]]*$/ {
+                    sub(/#.*/,"",$2); gsub(/^[[:space:]]+|[[:space:]]+$/,"",$1); gsub(/^[[:space:]]+|[[:space:]]+$/,"",$2)
+                    print toupper($1) "=" (NF==2 && $2 ~ /^[0-9]+[aA]?$/ ? $2 : "확인 불가")
+                }' "$ref_network"); then ref_versions="확인 불가 (파일 조회 실패)"; fi
+            local ref_version
+            while IFS= read -r ref_version; do
+                printf -- '- 참고 sqlnet.ora 접속 버전: %s\n' "$ref_version"
+            done <<< "${ref_versions:-설정 없음}" ;;
+    esac
 }

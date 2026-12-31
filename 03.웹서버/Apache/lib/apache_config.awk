@@ -1167,8 +1167,86 @@ FNR == 1 {
     if (level > 1) { up=at[level-1]; child_of[up, ++child_count[up]]=nodes }
     else if (nodes > 1) { child_of[1, ++child_count[1]]=nodes }
 }
+# Only use the maps and rows already read for the host. These are candidate
+# directives, not a second implementation of Apache's merge rules.
+function reference_target(v,    scheme,host,path,slash) {
+    if (tolower(v) !~ /^https?:\/\//) return reference_text(v)
+    sub(/[?#].*$/, "", v)
+    scheme=substr(v,1,index(v,"//")+1)
+    host=substr(v,length(scheme)+1)
+    slash=index(host,"/")
+    if (slash) { path=substr(host,slash); host=substr(host,1,slash-1) }
+    sub(/^.*@/,"",host)
+    if (host !~ /^([a-zA-Z0-9_.-]+|\[[0-9A-Fa-f:]+\])(:[0-9]+)?$/ || path ~ /@|\\/ ||
+        tolower(path) ~ /password|passwd|pwd|token|secret|authorization|cookie|api.key/) return "(값 생략)"
+    return printable(scheme host path)
+}
+function reference_text(v) {
+    if (v ~ /@|[?]|:\/\// || tolower(v) ~ /password|token|secret|authorization|cookie|api.key/) return "(값 생략)"
+    return printable(v)
+}
+function access_notes(    m,i,s,h,path,url,upload,hits,found,v) {
+    upload=no_slash(ENVIRON["CIIP_APACHE_UPLOAD_DIR"])
+    for (m=1;m<=maps;m++) {
+        h=map_host[m]; path=map_dir[m]; url=map_url[m]
+        if (scope=="aliases") {
+            if (!map_row[m] || rd[map_row[m]]=="documentroot") continue
+        } else {
+            if (upload !~ /^\// || !under(upload,path)) continue
+            url=(url=="/" ? "" : no_slash(url)) rest_of(upload,path); path=upload
+        }
+        found++; hits=0
+        for (i=1;i<=rows;i++) {
+            if ((rh[i] && rh[i]!=h) || rd[i]!~/^(options|allowoverride|require)$/) continue
+            s=rs[i]
+            if (!((stype[s]=="directory" && under(path,sarg[s])) ||
+                  (stype[s]=="location" && under(url,sarg[s])))) continue
+            v=show(i)
+            if (rd[i]=="require" && tolower(ra[i,1]) !~ /^(all|local|ip|host|user|group|valid-user)$/)
+                v=rf[i] ":" rl[i] " Require (조건 생략)"
+            note("- 참고 접근 설정 " reference_text(path) ": " reference_text(v)); hits++
+        }
+        if (!hits) note("- 참고 접근 설정 " reference_text(path) ": " (incomplete?"확인 불가":"일치하는 일반 블록 없음"))
+    }
+    if (!found && scope=="aliases") for (i=1;i<=rows;i++) if (rd[i] ~ /alias|^userdir$/) {
+        note("- 참고 별칭 대상 접근 설정: 확인 불가"); break
+    }
+}
+function host_notes(    h,i,n,j,v,line,cert,key) {
+    for (h=0;h<=hosts;h++) if (served[h]) {
+        n=cert=key=0
+        for (i=1;i<=rows;i++) {
+            if (rh[i] && rh[i]!=h) continue
+            if (scope=="tls") {
+                if (rd[i]=="sslcertificatefile") cert++
+                else if (rd[i]=="sslcertificatekeyfile") key++
+                else continue
+                line=ro[i]
+            } else {
+                if (rd[i]!~/^(rewriteengine|rewritecond|rewriterule|redirect(match|permanent|temp)?)$/) continue
+                line=ro[i]
+                for (j=1;j<=rn[i];j++) {
+                    v=ra[i,j]
+                    if (rd[i]=="rewritecond" && j==1 && v !~ /^%[{](HTTPS|HTTP_HOST|SERVER_PORT|REQUEST_URI|REQUEST_FILENAME|REQUEST_METHOD)[}]$/) {
+                        line=line " (조건 생략)"; break
+                    }
+                    if (rd[i]=="rewriterule" && j>2) v="(플래그 생략)"
+                    if ((rd[i]=="rewriterule" && j==2) || (rd[i]~/^redirect/ && j==rn[i]))
+                        line=line " " reference_target(v)
+                    else line=line " " reference_text(v)
+                }
+            }
+            if (++n<=12) note("- 참고 " reference_text(host_label[h]) " #" n ": " reference_text(rf[i]) ":" rl[i] " " line)
+        }
+        if (scope=="tls" && (n || host_tls(h)=="on"))
+            note("- 참고 " reference_text(host_label[h]) " 인증서 참조: SSLCertificateFile " cert "건, SSLCertificateKeyFile " key "건")
+        if (n>12) note("- 참고 " reference_text(host_label[h]) " 설정: 총 " n "건 중 처음 12건 표시")
+    }
+}
+
 END {
     if (failed || !nodes) exit 1
+    reference_only=sub(/^reference_/,"",scope)
     walk(1)
     for (h=1; h<=hosts; h++) host_of_section[host_section[h]]=h
     build_hosts(); build_maps(); order_directories(); build_points()
@@ -1176,6 +1254,13 @@ END {
     if (access_count) {
         find_nearest(); filter_access_files()
         directories=0; split("", directory_order); order_directories(); build_points()
+    }
+    if (reference_only) {
+        first_note=note_count+1
+        if (scope=="aliases" || scope=="roots") access_notes()
+        if (scope=="tls" || scope=="redirect") host_notes()
+        for (i=first_note;i<=note_count;i++) print notes[i]
+        exit
     }
     report()
     if (incomplete) note("- 설정 전체 확인: 확인 불가 (위의 확인하지 못한 범위 참고)")

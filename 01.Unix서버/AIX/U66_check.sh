@@ -162,6 +162,9 @@ diagnose() {
     local status="" inspection_summary="" command_result=""
     audit_unix_logging_evidence AIX /etc /var/log /var/adm
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_log_rules /etc
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

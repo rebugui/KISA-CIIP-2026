@@ -138,6 +138,18 @@ diagnose() {
         fi
     fi
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        if [[ -d "$trusted" && ! -L "$trusted" && -f "$shadow" ]]; then
+            local ref_entries
+            if ciip_reference_begin; then
+                if [[ ! -r "$trusted" || ! -x "$trusted" ]] || ! ref_entries=$(unix_ref_trusted "$trusted"); then ref_entries="확인 불가"; fi
+                ciip_reference_end
+            else
+                ref_entries="확인 불가 (임시 저장 실패)"
+            fi
+            unix_ref_lines "계정 파일 속성" "${ref_entries:-없음}"
+        fi
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

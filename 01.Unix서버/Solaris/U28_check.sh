@@ -97,6 +97,10 @@ diagnose() {
     local status="" inspection_summary="" command_result="" command_executed=""
     audit_unix_access_control_evidence Solaris /etc/hosts.allow /etc/hosts.deny
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_wrappers /etc
+        unix_ref_pf /etc/firewall/pf.conf
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

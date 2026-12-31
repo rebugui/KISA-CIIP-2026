@@ -2,10 +2,47 @@
 <xsl:stylesheet xmlns:xsl="http://www.w3.org/1999/XSL/Transform" xmlns:saxon="http://icl.com/saxon" version="1.0">
   <xsl:output method="text" encoding="UTF-8" />
   <xsl:param name="mode" />
+  <!-- 저장값과 계정별 분류는 변환 내부에서만 사용한다. -->
+  <xsl:template name="storage-counts" xmlns:str="http://exslt.org/strings">
+    <xsl:variable name="roles" select="',manager,manager-gui,manager-script,manager-jmx,manager-status,admin,admin-gui,admin-script,'"/>
+    <xsl:variable name="groups" select="/*/*[local-name()='group' and namespace-uri()=namespace-uri(/*)]
+        [str:tokenize(@roles,',')[contains($roles,concat(',',normalize-space(.),','))]]"/>
+    <xsl:variable name="flags">
+      <xsl:for-each select="/*/*[local-name()='user' and namespace-uri()=namespace-uri(/*) and string(@password)]">
+        <xsl:variable name="memberships" select="str:tokenize(@groups,',')"/>
+        <xsl:variable name="inherited">
+          <xsl:for-each select="$memberships">
+            <xsl:variable name="member" select="normalize-space(.)"/>
+            <xsl:if test="$groups[normalize-space((@groupname[string(.)] | @name[not(string(../@groupname))])[1])=$member]">Y</xsl:if>
+          </xsl:for-each>
+        </xsl:variable>
+        <xsl:if test="string($inherited) or str:tokenize(@roles,',')[contains($roles,concat(',',normalize-space(.),','))]">
+          <xsl:variable name="n" select="string-length(@password)"/>
+          <xsl:variable name="rest" select="substring-after(@password,'$')"/>
+          <xsl:variable name="rounds" select="substring-before($rest,'$')"/>
+          <xsl:variable name="digest" select="substring-after($rest,'$')"/>
+          <xsl:choose>
+            <xsl:when test="(($n=32 or $n=40 or $n=64 or $n=96 or $n=128) and not(translate(@password,'0123456789abcdefABCDEF','')))
+                or (substring-before(@password,'$') and $rounds and not(translate($rounds,'0123456789','')) and $digest and not(contains($digest,'$')))">H</xsl:when>
+            <xsl:otherwise>O<xsl:if test="$n &lt; 8">S</xsl:if></xsl:otherwise>
+          </xsl:choose>
+        </xsl:if>
+      </xsl:for-each>
+    </xsl:variable>
+    <xsl:value-of select="concat('STORAGE','&#9;',string-length(translate($flags,'OS','')),'&#9;',string-length(translate($flags,'HS','')),'&#9;',string-length(translate($flags,'HO','')),'&#10;')"/>
+  </xsl:template>
   <xsl:template name="line">
     <xsl:choose>
       <xsl:when test="function-available('saxon:line-number')"><xsl:value-of select="saxon:line-number()"/></xsl:when>
       <xsl:otherwise>?</xsl:otherwise>
+    </xsl:choose>
+  </xsl:template>
+  <xsl:template name="note-path">
+    <xsl:param name="path"/>
+    <xsl:choose>
+      <xsl:when test="not($path)">미지정</xsl:when>
+      <xsl:when test="contains($path,'@') or contains($path,'?') or contains($path,'://')">생략</xsl:when>
+      <xsl:otherwise><xsl:value-of select="$path"/></xsl:otherwise>
     </xsl:choose>
   </xsl:template>
   <xsl:template match="/">
@@ -19,6 +56,39 @@
     <xsl:value-of select="namespace-uri(/*)" />
     <xsl:text>&#10;</xsl:text>
     <xsl:choose>
+      <xsl:when test="$mode='post-note' and /Server">
+        <xsl:for-each select="/Server/Service/Connector">
+          <xsl:text>Connector </xsl:text><xsl:call-template name="line"/><xsl:text>행 maxPostSize </xsl:text>
+          <xsl:choose>
+            <xsl:when test="not(@maxPostSize)">명시 설정 없음</xsl:when>
+            <xsl:when test="string(number(@maxPostSize))!='NaN'"><xsl:value-of select="@maxPostSize"/></xsl:when>
+            <xsl:otherwise>확인 불가</xsl:otherwise>
+          </xsl:choose><xsl:text>&#10;</xsl:text>
+        </xsl:for-each>
+      </xsl:when>
+      <xsl:when test="$mode='multipart-note' and local-name(/*)='web-app'">
+        <xsl:for-each select="/*/*[local-name()='servlet']/*[local-name()='multipart-config']">
+          <xsl:text>multipart-config </xsl:text><xsl:call-template name="line"/><xsl:text>행&#10;</xsl:text>
+        </xsl:for-each>
+      </xsl:when>
+      <xsl:when test="$mode='base-note' and (/Server or /Context)">
+        <xsl:for-each select="//Context[@path]">
+          <xsl:text>Context </xsl:text><xsl:call-template name="line"/><xsl:text>행 path=</xsl:text>
+          <xsl:call-template name="note-path"><xsl:with-param name="path" select="@path"/></xsl:call-template>
+          <xsl:text> docBase=</xsl:text>
+          <xsl:call-template name="note-path"><xsl:with-param name="path" select="@docBase"/></xsl:call-template>
+          <xsl:text>&#10;</xsl:text>
+        </xsl:for-each>
+      </xsl:when>
+      <xsl:when test="$mode='upload-note' and /Context">
+        <xsl:for-each select="/Context/@* | /Context/Parameter/@value | /Context/Environment/@value">
+          <xsl:variable name="key" select="translate(../@name,'ABCDEFGHIJKLMNOPQRSTUVWXYZ_-','abcdefghijklmnopqrstuvwxyz')"/>
+          <xsl:variable name="attr" select="translate(local-name(),'ABCDEFGHIJKLMNOPQRSTUVWXYZ_-','abcdefghijklmnopqrstuvwxyz')"/>
+          <xsl:if test="$attr='uploaddir' or $attr='uploadpath' or $attr='uploadlocation' or ($attr='value' and ($key='uploaddir' or $key='uploadpath' or $key='uploadlocation'))">
+            <xsl:text>업로드 경로 </xsl:text><xsl:call-template name="note-path"><xsl:with-param name="path" select="."/></xsl:call-template><xsl:text>&#10;</xsl:text>
+          </xsl:if>
+        </xsl:for-each>
+      </xsl:when>
       <xsl:when test="$mode='inventory'">
         <xsl:for-each select="//Valve[contains(@className,'AccessLogValve')]">
           <xsl:text>ACCESS&#9;</xsl:text><xsl:call-template name="line"/>
@@ -154,6 +224,9 @@
             <xsl:value-of select="concat('&#9;',normalize-space(.),'&#9;',$transport,'&#9;',boolean(../*[starts-with(local-name(),'http-method')]),'&#10;')"/>
           </xsl:for-each>
         </xsl:for-each>
+      </xsl:when>
+      <xsl:when xmlns:str="http://exslt.org/strings" test="$mode='storage' and function-available('str:tokenize')">
+        <xsl:call-template name="storage-counts"/>
       </xsl:when>
       <xsl:when test="$mode='users' or $mode='passwords' or $mode='user-candidates'">
         <xsl:for-each select="/*/*[local-name()='group' and namespace-uri()=namespace-uri(/*)]">

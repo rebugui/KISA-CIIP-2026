@@ -170,6 +170,9 @@ diagnose() {
     read_unix_service_state AIX snmp /etc
     apply_unix_service_state SNMP
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_snmp /etc/snmp/snmpd.conf /etc/snmp/snmpd.local.conf /etc/snmpd.conf /etc/snmpdv3.conf
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

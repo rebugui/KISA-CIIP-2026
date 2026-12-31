@@ -104,6 +104,11 @@ $criteria_good = "일반 공유 디렉터리가 없거나 공유 디렉터리 �
 $criteria_bad = "일반 공유 디렉터리의 접근 권한에 Everyone 권한이 있는 경우"
 $remediation = "공유 디렉터리 접근 권한에서 Everyone 권한 제거 후 필요한 계정 추가"
 
+try {
+    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+    foreach ($ciipShare in $shares) { $commandOutput += Get-CiipFolderNote $ciipShare.Path }
+} catch { $commandOutput += "`n- 참고 공유 NTFS: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

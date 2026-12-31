@@ -191,6 +191,9 @@ diagnose() {
     local status inspection_summary command_result
     audit_unix_nis_evidence AIX /etc
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_nis /etc/rc.d /etc/inittab
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

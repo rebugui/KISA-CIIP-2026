@@ -146,6 +146,9 @@ diagnose() {
     read_unix_service_state Solaris nfs /etc
     apply_unix_service_state NFS
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_file dfstab /etc/dfs/dfstab "공유 선언"
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

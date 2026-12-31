@@ -129,6 +129,15 @@ $criteria_good = '불필요한 공유 폴더가 존재하지 않거나 공유 �
 $criteria_bad = '불필요한 공유 폴더가 존재하거나 접근 권한 및 비밀번호 설정 없이 공유 폴더가 사용된 경우'
 $remediation = '공유 폴더 불필요시 삭제 공유 폴더 필요하면 적절한 접근 권한 부여 및 비밀번호 설정 조치 후''AutoShareWks''값 변경으로 자동 공유 방지'
 
+try {
+    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+    foreach ($ciipShare in $shares) {
+        if ($ciipShare.ShareType -eq 'FileSystemDirectory' -and $ciipShare.Name -notin $defaultShares) {
+            $commandOutput += Get-CiipFolderNote $ciipShare.Path
+        }
+    }
+} catch { $commandOutput += "`n- 참고 공유 NTFS: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

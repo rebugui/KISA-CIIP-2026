@@ -91,6 +91,55 @@ $criteria_bad = '불필요한 Proxy 설정을 제한하지 않은 경우'
 $remediation = '불필요한 Proxy 설정 존재 여부 점검 및 제한 설정'
 
 # 결과 저장
+try {
+    $proxySites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,PhysicalPath)
+    if (!$proxySites.Count) { $commandOutput += "`n- 참고 사이트 web.config: 없음" }
+    foreach ($proxySite in $proxySites) {
+        $proxyFile = '경로 미확인'
+        try {
+            $proxyRoot = [Environment]::ExpandEnvironmentVariables([string]$proxySite.PhysicalPath)
+            if ($proxyRoot -notmatch '^(?:[A-Za-z]:[\\/]|/(?!/))' -or $proxyRoot -match '[@?]|://') { throw '로컬 경로 확인 불가' }
+            $proxyFile = [IO.Path]::Combine($proxyRoot, 'web.config')
+            $proxyNotes = @(Invoke-CiipCommand {
+                $options = New-Object System.Xml.XmlReaderSettings
+                $options.XmlResolver = $null
+                $options.DtdProcessing = 'Prohibit'
+                $options.MaxCharactersInDocument = 8388608
+                $stream = [IO.File]::OpenRead($proxyFile)
+                try {
+                    $reader = [Xml.XmlReader]::Create($stream, $options)
+                    try {
+                        $parents = @{}
+                        while ($reader.Read()) {
+                            if ($reader.NodeType -ne 'Element') { continue }
+                            $prefix = if ($reader.Depth) { $parents[($reader.Depth - 1)] + '/' } else { '' }
+                            $parents[$reader.Depth] = $prefix + $reader.Name
+                            if ($prefix -notin 'configuration/system.webServer/','configuration/location/system.webServer/') {
+                                if ($reader.Name -ne 'rule' -or $prefix -notmatch '^configuration/(location/)?system[.]webServer/rewrite/(rules|outboundRules|globalRules)/$') { continue }
+                            } elseif ($reader.Name -notin 'proxy','rewrite','reverseproxy','arr') { continue }
+                            $switchValue = $reader.GetAttribute('enabled')
+                            [pscustomobject]@{
+                                Element = $reader.LocalName
+                                Enabled = if ($null -eq $switchValue) { '미지정' } elseif ($switchValue -in 'true','false','0','1') { $switchValue } else { '확인 불가' }
+                            }
+                        }
+                    } finally { $reader.Dispose() }
+                } finally { $stream.Dispose() }
+            } -Fields Element,Enabled)
+            if (!$proxyNotes.Count) { $commandOutput += "`n- 참고 [$proxyFile] 프록시·재작성: 없음" }
+            foreach ($proxyNote in $proxyNotes) {
+                $commandOutput += "`n- 참고 [$proxyFile] $($proxyNote.Element): enabled=$($proxyNote.Enabled)"
+            }
+        } catch [System.IO.FileNotFoundException] {
+            $commandOutput += "`n- 참고 [$proxyFile] 프록시·재작성: 파일 없음"
+        } catch {
+            $commandOutput += "`n- 참고 [$proxyFile] 프록시·재작성: 확인 불가"
+        }
+    }
+} catch {
+    $commandOutput += "`n- 참고 사이트 web.config: 확인 불가"
+}
+
 Save-DualResult -ItemId "${ITEM_ID}" `
     -ItemName $ITEM_NAME `
     -Status $status `

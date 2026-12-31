@@ -199,6 +199,10 @@ diagnose() {
     fi
     command_result="${command_result%$'\n'}"
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_anonymous /etc
+        unix_ref_file anon /etc/dfs/dfstab "anon 매핑"
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

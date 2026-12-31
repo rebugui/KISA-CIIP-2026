@@ -116,6 +116,13 @@ $criteria_bad = "서비스를 사용하며 동적 업데이트가 설정된 경�
 $remediation = "DNS 서비스의 동적 업데이트 비활성화 설정"
 
 # Save results using lib
+if ($version -ge [version]'6.2' -and $details -contains '- 인스턴스 . 영역: 확인 불가') {
+    try {
+        . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+        $commandOutput += (Get-CiipZoneNote AllowUpdate) -join ''
+    } catch { $commandOutput += "`n- 참고 DNS 레지스트리 AllowUpdate: 확인 불가" }
+}
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

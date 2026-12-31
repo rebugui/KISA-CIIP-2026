@@ -134,6 +134,9 @@ diagnose() {
         fi
     fi
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_inventory "- 일반 파일: "
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

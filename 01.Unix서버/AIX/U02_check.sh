@@ -228,6 +228,9 @@ diagnose() {
 
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)
     # Run-all 모드 확인
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_file complexity "$security_user_file" "문자 종류 제한"
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

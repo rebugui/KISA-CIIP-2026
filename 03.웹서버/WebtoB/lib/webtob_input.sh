@@ -44,3 +44,62 @@ webtob_format() {
             LC_ALL=C ${runner[@]+"${runner[@]}"} awk 'NR==1 {sub(/^\357\273\277/,"")} NF { print ($0 ~ /^[[:space:]]*\{/ ? "json" : "text"); exit }' "$2" ;;
     esac
 }
+
+# Keep only displayable fields in the command log, including for incomplete TLS references.
+webtob_text_notes() (
+    local kind="$1" keys file display rows line
+    local -a web_source
+    shift
+    source "$SCRIPT_DIR/lib/web_service_state.sh" || exit
+    case "$kind" in
+        Options) keys=OPTIONS,DIRINDEX ;;
+        SSLFLAG) keys=SSLFLAG,SSLNAME,CERTIFICATEFILE,CERTIFICATEKEYFILE ;;
+        Upload) keys=UPLOAD,UPLOADDIR,UPLOADPATH,UPLOAD_DIR,UPLOAD_PATH,UPLOADTEMP,UPLOADTEMPDIR,UPLOADSIZE,MAXUPLOADSIZE ;;
+        Docroot) keys=DOCROOT ;;
+    esac
+    if (( ! $# )); then printf '\n- 참고 %s: 확인 불가' "$kind"; fi
+    while (( $# )); do
+        case "$1" in
+            --endpoint) shift 3 || break; continue ;;
+            --ca-file|--loopback) shift 2 || break; continue ;;
+            --*) break ;;
+        esac
+        file=$1
+        shift
+        ciip_display_name display "$file"
+        [[ "$file" == /* ]] || file="./$file"
+        web_source=(env "CIIP_WEBTOB_KEYS=$keys" CIIP_WEBTOB_SECTION= awk -f "$SCRIPT_DIR/lib/webtob_text.awk" "$file")
+        if [[ ! -f "$file" || -L "$file" || ! -r "$file" ]] || ! (( $(wc -c < "$file") <= 8388608 )); then
+            rows="확인 불가"
+        elif [[ "$(webtob_format "$file" "$file")" != text ]]; then
+            rows="텍스트 설정 확인 불가"
+        elif ! rows=$(ciip_web_filter awk -F '\t' '
+            function clean(s) {return s ~ /[@?]|:\/\// ? "생략" : s}
+            {
+                id=$1 SUBSEP $2
+                if ($1=="NODE") node=1
+                if ($3=="@" && $1~/^(NODE|VHOST)$/) {service[++n]=id; label[id]=$1 " " $2 " " $6 "행"}
+                if ($1=="SSL" && $4!="") present[$2,$3]=1
+                if ($3=="SSLNAME" || $3=="SSLFLAG") prop[id,$3]=$4
+                if ($3=="@") next
+                if (kind=="Options" && $1~/^(NODE|VHOST|URI|URL|DIRECTORY)$/)
+                    print $1, $2, $6 "행", ($3=="OPTIONS"?"Options":"DirIndex"), clean($4)
+                if (kind=="Docroot" && $1~/^(NODE|VHOST)$/) print $1, $2, $6 "행 Docroot", clean($4)
+                if (kind=="Upload")
+                    print $1, $2, $6 "행", $3, ($4~/^([.]*\/|[0-9]+$)/ ? clean($4) : "값 생략")
+            }
+            END {
+                if (!node) exit 2
+                if (kind=="SSLFLAG") for (i=1;i<=n;i++) {
+                    id=service[i]; flag=prop[id,"SSLFLAG"]; ref=prop[id,"SSLNAME"]
+                    if (toupper(flag)=="Y" && present[ref,"CERTIFICATEFILE"] && present[ref,"CERTIFICATEKEYFILE"]) continue
+                    print label[id], "SSLFLAG=" (flag==""?"미지정":clean(flag)), "SSLNAME=" (ref==""?"미지정":clean(ref))
+                }
+            }' "kind=$kind" -); then
+            rows="확인 불가"
+        fi
+        while IFS= read -r line; do
+            printf '\n- 참고 %s [%s]: %s' "$kind" "$display" "${line:-해당 설정 없음}"
+        done <<< "$rows"
+    done
+)

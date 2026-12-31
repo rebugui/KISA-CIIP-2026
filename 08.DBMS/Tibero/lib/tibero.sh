@@ -32,6 +32,24 @@ dbms_requires_document() {
     esac
 }
 
+# 제출 행에는 넣지 않고 담당자가 같은 세션에서 별도로 대조할 SQL이다.
+tibero_reference_sql() {
+    case "$1" in
+        D-01) echo "지원 버전에서 SELECT USERNAME, PASSWORD_CHANGE_DATE FROM DBA_USERS WHERE USERNAME IN ('SYS','SYSCAT','OUTLN','TIBERO');" ;;
+        D-02) echo "SELECT USERNAME, PROFILE, ACCOUNT_STATUS FROM DBA_USERS ORDER BY PROFILE, USERNAME;" ;;
+        D-03) echo "기관이 만료 유예를 제한할 때 SELECT PROFILE, \"LIMIT\" FROM DBA_PROFILES WHERE RESOURCE_NAME='PASSWORD_GRACE_TIME';" ;;
+        D-05) echo "SELECT u.PROFILE, p.RESOURCE_NAME, p.\"LIMIT\", COUNT(*) FROM DBA_USERS u JOIN DBA_PROFILES p ON u.PROFILE=p.PROFILE WHERE p.RESOURCE_NAME IN ('PASSWORD_REUSE_TIME','PASSWORD_REUSE_MAX') GROUP BY u.PROFILE,p.RESOURCE_NAME,p.\"LIMIT\"; DEFAULT 상속 및 예외 계정은 SELECT USERNAME, PROFILE FROM DBA_USERS WHERE PROFILE <> 'DEFAULT' ORDER BY PROFILE;" ;;
+        D-09) echo "SELECT u.USERNAME, u.PROFILE, p.RESOURCE_NAME, p.\"LIMIT\" FROM DBA_USERS u JOIN DBA_PROFILES p ON p.PROFILE=u.PROFILE WHERE p.RESOURCE_NAME IN ('FAILED_LOGIN_ATTEMPTS','PASSWORD_LOCK_TIME') ORDER BY u.PROFILE,u.USERNAME;" ;;
+        D-10) echo "SELECT NAME, VALUE FROM V\$PARAMETERS WHERE NAME IN ('LSNR_INVITED_IP','LSNR_INVITED_IP_FILE','LSNR_DENIED_IP','LSNR_DENIED_IP_FILE');" ;;
+        D-11) echo "승인 목록과 대조: SELECT GRANTEE, PRIVILEGE, OWNER, TABLE_NAME FROM DBA_TAB_PRIVS p WHERE EXISTS (SELECT 1 FROM DBA_OBJECTS o WHERE o.OWNER=p.OWNER AND o.OBJECT_NAME=p.TABLE_NAME AND o.OBJECT_TYPE IN ('TABLE','VIEW')) AND (OWNER='SYS' OR TABLE_NAME LIKE 'DBA!_%' ESCAPE '!') AND GRANTEE NOT IN ('SYS','SYSTEM','DBA') AND PRIVILEGE <> 'EXECUTE' ORDER BY GRANTEE;" ;;
+        D-18)
+            if [[ "${2:-}" != *"전체 점검 대상 권한: 0건"* ]]; then
+                echo "SELECT GRANTED_ROLE FROM DBA_ROLE_PRIVS WHERE GRANTEE='PUBLIC' AND GRANTED_ROLE <> 'DBA';"
+            fi ;;
+        D-26) echo "SELECT NAME, VALUE FROM VT_PARAMETER WHERE NAME IN ('AUDIT_TRAIL','AUDIT_SYS_OPERATIONS');" ;;
+    esac
+}
+
 dbms_input_guide() {
     if dbms_requires_document "$2"; then
         printf '%s\n' "같은 인스턴스의 원본 증적 파일에 CIIP:TARGET:$DBMS_TARGET:END 행을 포함하세요."
@@ -40,6 +58,10 @@ dbms_input_guide() {
         printf '%s\n' "같은 승인 세션에서 대상 인스턴스 확인과 아래 읽기 전용 조회를 실행하세요."
         printf '%s\n' "SELECT 'CIIP:TARGET:' || TRIM(INSTANCE_NAME) || ':END' FROM V\$INSTANCE;"
         bash "$SCRIPT_DIR/${1//-/}_check.sh" --print-sql
+        local tb_guide
+        if tb_guide=$(tibero_reference_sql "$1") && [[ -n "$tb_guide" ]]; then
+            printf '%s\n' "-- 참고 조회(제출 자료와 별도): $tb_guide"
+        fi
     fi
 }
 

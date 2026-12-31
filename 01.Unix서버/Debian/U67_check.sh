@@ -33,6 +33,9 @@ audit_unix_log_permissions() {
     if (( ${#roots[@]} )); then
         # 경로의 공백과 줄바꿈은 그대로 읽고 현황을 만들 때만 변환한다.
         while IFS= read -r -d '' record; do
+            if (( files < 20 )) && [[ "$record" == "file "* ]]; then
+                reference_paths+=("${record#file }")
+            fi
             case "$record" in
                 complete) traversal_ok=true ;;
                 file\ *) files=$((files+1)) ;;
@@ -156,6 +159,7 @@ GUIDELINE_REMEDIATION="디렉터리 내 로그 파일 소유자 및 권한 변�
 # 진단 수행
 
 diagnose() {
+    local -a reference_paths=()
     local status inspection_summary command_result
     audit_unix_log_permissions "/var/log"
 

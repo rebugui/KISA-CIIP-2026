@@ -57,6 +57,7 @@ oracle_batch_evidence() {
                 body=0
             }
         ' "$dir/sql")
+        oracle_batch_code="$code"
         oracle_batch_note="- 조회 방식: 한 접속에서 ${ids}을 함께 조회. 이 항목의 SQL과 출력만 표시"
     else
         sql=$(cat -- "$dir/sql")
@@ -111,6 +112,14 @@ run_oracle_live_sql() {
     if (( statuses[2] != 0 || statuses[3] != 0 || (statuses[4] != 0 && statuses[4] != 141) )); then
         command_log_failed
         rc=125
+    fi
+    if declare -F dbms_reference_track >/dev/null && dbms_reference_track; then
+        local ref_ora=""
+        if [[ "$log" != /dev/null && -f "$log" ]]; then
+            ref_ora=$(LC_ALL=C awk '/^ORA-[0-9]+:/ {print substr($0,1,10)}' "$log" 2>/dev/null) || ref_ora=""
+        fi
+        if [[ -n "$ref_ora" ]]; then dbms_reference_connection 1 "$ref_ora" || :
+        else dbms_reference_connection "$rc" "" || :; fi
     fi
     if [[ -n "${oracle_batch_dir:-}" && "$query" == oracle_probe_sql ]]; then
         printf '%s\n' "$rc" > "$oracle_batch_dir/status"

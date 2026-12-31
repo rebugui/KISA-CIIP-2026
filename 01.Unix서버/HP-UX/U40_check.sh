@@ -187,6 +187,11 @@ diagnose() {
     read_unix_service_state HP-UX nfs /etc
     apply_unix_service_state NFS
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_file exports /etc/exports "공유 설정"
+        unix_ref_file dfstab /etc/dfs/dfstab "공유 선언"
+        unix_ref_file sharetab /etc/dfs/sharetab "현재 NFS 공유"
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

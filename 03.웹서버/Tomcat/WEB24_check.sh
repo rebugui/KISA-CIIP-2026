@@ -69,6 +69,12 @@ diagnose_web_upload_directory() {
 - 입력한 문서 루트: $root_name"
     fi
 
+    if ciip_reference_begin; then
+        evidence+="$( (source "$SCRIPT_DIR/lib/tomcat.sh" && tc_config_notes upload) 2>/dev/null || printf '\n- 참고 업로드 경로: 확인 불가')"
+        ciip_reference_end
+    else
+        evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

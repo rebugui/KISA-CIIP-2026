@@ -45,6 +45,9 @@ diagnose() {
     local status inspection_summary command_result
     audit_local_hidden_files names
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_inventory "  - "
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

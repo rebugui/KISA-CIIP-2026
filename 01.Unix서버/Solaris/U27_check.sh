@@ -127,6 +127,9 @@ audit_unix_r_command_trust() {
             inspection_summary="서비스 미사용으로 지정했지만 r 서비스가 사용 중이거나 사용 흔적이 있습니다. 서비스 상태와 신뢰 파일을 확인하세요."
         fi
     fi
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_trust "${files[@]}"
+    fi
 }
 
 

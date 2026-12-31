@@ -48,6 +48,12 @@ if scan="$(webtob_tls_inspect "$@" 2>/dev/null)"; then
     esac
 fi
 webtob_append_details "$scan"
+if ciip_reference_begin; then
+    evidence+="$(webtob_text_notes SSLFLAG "$@" 2>/dev/null || printf '\n- 참고 SSLFLAG: 확인 불가')"
+    ciip_reference_end
+else
+    evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

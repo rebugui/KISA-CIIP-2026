@@ -44,6 +44,12 @@ fi
 if [[ -n "$scan" && ( " $* " == *" --case "* || " $* " == *" --default "* ) ]]; then
     evidence+=$'\n- 확인 범위: --case·--default로 지정한 응답만 점검했습니다. 다른 애플리케이션·가상 호스트와 지정하지 않은 오류 코드는 점검하지 않았습니다.'
 fi
+if ciip_reference_begin; then
+    evidence+="$( (source "$SCRIPT_DIR/lib/jeus.sh" && jeus_domain_notes error error-page) 2>/dev/null || printf '\n- 참고 error-page: 확인 불가')"
+    ciip_reference_end
+else
+    evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

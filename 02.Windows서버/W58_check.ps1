@@ -132,6 +132,22 @@ $criteria_good = "홈 디렉터리에 Everyone 권한이 없는 경우(All Users
 $criteria_bad = "홈 디렉터리에 Everyone 권한이 있는 경우"
 $remediation = "Everyone 권한 제거"
 
+try {
+    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+    $ciipFolders = @(Invoke-CiipCommand {
+        $baseFolder = Get-Item -LiteralPath 'C:\Users' -Force -ErrorAction Stop
+        if (!$baseFolder.PSIsContainer -or ($baseFolder.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw '기본 경로 미확인' }
+        Get-ChildItem -LiteralPath 'C:\Users' -Directory -Force -ErrorAction Stop |
+            Where-Object { $_.FullName -notin $paths -and !($_.Attributes -band [IO.FileAttributes]::ReparsePoint) }
+    } -Fields FullName,Name)
+    if (!$ciipFolders.Count) { $commandOutput += "`n- 참고 목록 외 사용자 폴더: 없음" }
+    foreach ($ciipFolder in $ciipFolders) {
+        $ciipKind = if ($ciipFolder.Name -in 'Public','Default','Default User','All Users') { '공용·기본' } else { '수집한 홈 목록 외' }
+        $commandOutput += "`n- 참고 폴더 구분 [$($ciipFolder.FullName)]: $ciipKind"
+        $commandOutput += Get-CiipFolderNote $ciipFolder.FullName -EveryoneOnly
+    }
+} catch { $commandOutput += "`n- 참고 목록 외 사용자 폴더: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

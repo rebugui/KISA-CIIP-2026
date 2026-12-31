@@ -42,11 +42,15 @@ diagnose() {
 
 
     local status inspection_summary command_result command_executed
+    local ref_bind_path=""
     audit_unix_bind_policy transfer
     local service_state="" service_evidence="" service_query=""
     read_unix_service_state AIX dns /etc
     apply_unix_dns_state "영역 전송이"
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_dns transfer /etc "$ref_bind_path"
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

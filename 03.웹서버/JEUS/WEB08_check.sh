@@ -55,6 +55,12 @@ if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
     summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
 fi
 jeus_append_details "$scan"
+if ciip_reference_begin; then
+    evidence+="$(jeus_domain_notes limit max-file-size "$@" 2>/dev/null || printf '\n- 참고 max-file-size: 확인 불가')"
+    ciip_reference_end
+else
+    evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

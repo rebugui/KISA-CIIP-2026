@@ -334,6 +334,19 @@ diagnose_nginx_feature() {
         else evidence+=$'\n- HTTP OPTIONS 응답: DAV 헤더 미확인'; fi
     fi
     nginx_status
+    if [[ "$directive" == http_tls ]]; then
+        local ref_tls
+        if ciip_reference_begin; then
+            if ref_tls=$(nginx_collect tls_notes && awk '/^- 참고 /' <<< "$ng_details"); then
+                if [[ -n "$ref_tls" ]]; then evidence+=$'\n'"$ref_tls"; fi
+            else
+                evidence+=$'\n- 참고 TLS 설정: 확인 불가'
+            fi
+            ciip_reference_end
+        else
+            evidence+=$'\n- 참고 TLS 설정: 확인 불가 (임시 저장 실패)'
+        fi
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

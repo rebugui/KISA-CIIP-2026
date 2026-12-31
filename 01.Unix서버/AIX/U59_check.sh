@@ -133,6 +133,9 @@ diagnose() {
     read_unix_service_state AIX snmp /etc
     apply_unix_service_state SNMP
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_file snmp_start /etc/rc.tcpip "snmpd 버전·설정 지정"
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

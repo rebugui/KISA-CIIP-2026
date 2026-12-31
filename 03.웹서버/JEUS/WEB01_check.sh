@@ -59,6 +59,31 @@ if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
     summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 비밀번호를 제외한 설정 근거를 대조하세요."
 fi
 if [[ -z "$descriptor" ]]; then evidence+="$jeus_hidden_note"; fi
+jeus_policy_note() {
+    local ref_dir ref_file ref_links
+    case "$1" in
+        '') ref_dir="" ;;
+        */*) ref_dir="${1%/*}/" ;;
+        *) ref_dir="./" ;;
+    esac
+    ref_file="${ref_dir}policies.xml"
+    if [[ -z "$ref_dir" ]]; then
+        printf '%s\n' '- 참고 policies.xml: 확인 불가 (도메인 미지정)'
+    elif [[ ! -e "$ref_file" && ! -L "$ref_file" && -x "$ref_dir" ]]; then
+        printf '%s\n' '- 참고 policies.xml: 파일 없음'
+    elif ! ref_links=$(jeus_facts policy-links "$ref_file" 2>/dev/null); then
+        printf '%s\n' '- 참고 policies.xml: 확인 불가 (읽기 또는 XML 판독 실패)'
+    else
+        printf '%s\n' "${ref_links:-- 참고 policies.xml: role-permission 요소 없음}"
+    fi
+}
+if ciip_reference_begin; then
+    evidence+=$'\n'"$(jeus_policy_note "$descriptor")"
+    ciip_reference_end
+else
+    evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+fi
+evidence+=$'\n- 참고 해석: 정책에 기재된 연결만 표시하며 실제 유효한 관리자 계정을 확정하지 않음'
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" \
     "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \

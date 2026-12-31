@@ -180,6 +180,34 @@ function errors(b,    t,i,k,j,p,a,m,found) {
     if (found) for (p in required) if (!codes[b,required[p]]) unknown++
     if (gateway[b] && val[effective(b,"proxy_intercept_errors")]!="on") unknown++
 }
+function tls_references(b,    i,k,j,owner,key,keys) {
+    split("ssl_protocols ssl_prefer_server_ciphers ssl_ciphers ssl_certificate ssl_certificate_key",keys," ")
+    for (i=1;i<=5;i++) {
+        key=keys[i]; owner=source_of(b,key)
+        if (!owner) {
+            print "- 참고 " describe(b) " " key ": 명시 설정 없음"
+        } else if (i<=3) {
+            k=field[owner,key]
+            print "- 참고 " describe(b) " " key ": " clean(val[k]) " (" at[k] ")"
+        } else {
+            for (j=1;j<=size[owner];j++) {
+                k=entry[owner,j]
+                if (name[k]==key) print "- 참고 " describe(b) " " key " 참조: " at[k]
+            }
+        }
+    }
+}
+function upload_references(    b,k,total) {
+    for (b=1;b<=nodes;b++) if (!shadow[b] && server[b] && block[b]=="location" &&
+            val[origin[b]] ~ /^(= |\^~ )?\/uploads?\/?$/) {
+        total++
+        k=field[b,"alias"]
+        print "- 참고 WEB-17 " describe(b) " alias: " (k ? clean(val[k]) " (" at[k] ")" : "없음")
+        k=effective(b,"autoindex")
+        print "- 참고 WEB-04 " describe(b) " autoindex: " (k ? clean(val[k]) " (" at[k] ")" : "명시 설정 없음")
+    }
+    if (!total) print "- 참고 업로드 location: " (servers ? "없음" : "확인 불가")
+}
 function transport(b,    i,k,j,a,v,full,has_http,has_tls) {
     has_tls=tls[b] || val[effective(b,"ssl")]=="on"
     has_http=plain[b] || (!tls[b] && !has_tls)
@@ -204,6 +232,7 @@ function transport(b,    i,k,j,a,v,full,has_http,has_tls) {
 }
 function inspect(b,    k,v,t,i,key,skip,x,s,j,cond) {
     s=server[b]; if (!s) return
+    if (scope=="upload_notes") return
     cond=uncertain[b]
     if (scope=="plain_hosts" || scope=="hosts") {
         if (s==b && (scope=="hosts" || plain[s] || !tls[s])) candidates++
@@ -381,7 +410,12 @@ END {
         }
         exit
     }
+    if (scope=="tls_notes") { tls_notes_only=1; scope="http_tls" }
     expand(list[1])
     for (i=1;i<=files;i++) if (!seen[list[i]]) fail()
     report()
+    if (tls_notes_only) {
+        for (i=1;i<=nodes;i++) if (server[i]==i && (tls[i] || val[effective(i,"ssl")]=="on")) tls_references(i)
+    }
+    if (scope=="upload_notes") upload_references()
 }

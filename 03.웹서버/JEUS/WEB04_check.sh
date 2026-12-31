@@ -57,6 +57,12 @@ if [[ -n "${checked:-}" && "${checked:-0}" != 0 ]]; then
     evidence+=$'\n- 확인 범위: 지정한 배포 서술자만 점검했습니다. 지정하지 않은 애플리케이션의 설정은 점검하지 않았습니다.'
 fi
 jeus_append_details "${scan:-}"
+if ciip_reference_begin; then
+    evidence+="$(jeus_domain_notes index allow-indexing "$@" 2>/dev/null || printf '\n- 참고 allow-indexing: 확인 불가')"
+    ciip_reference_end
+else
+    evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

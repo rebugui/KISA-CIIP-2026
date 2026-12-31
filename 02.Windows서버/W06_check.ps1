@@ -61,6 +61,13 @@ $criteria_good = "Administrators 그룹의 구성원을 1명 이하로 유지하
 $criteria_bad = "Administrators 그룹에 불필요한 관리자 계정이 존재하는 경우"
 $remediation = "Administrators 그룹에 포함된 불필요한 계정 제거"
 
+if ($null -eq $members) {
+    try {
+        . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+        $commandOutput += Get-CiipGroupNote 'S-1-5-32-544'
+    } catch { $commandOutput += "`n- 참고 관리자 그룹 대체 조회: 확인 불가" }
+}
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

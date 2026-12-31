@@ -685,6 +685,8 @@ linux_snmpd_facts() {
     local output file
     snmpd_known=false
     linux_snmpd_files || return 0
+    # 중간에 실패한 탐색의 일부 경로는 저장 단계로 넘기지 않는다.
+    reference_snmpd_files=("${snmpd_files[@]}")
     output=$(linux_snmpd_access) || return 0
     [[ "${output%%$'\n'*}" =~ ^([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([0-9]+)\ ([01])$ ]] || return 0
     snmpd_legacy=${BASH_REMATCH[1]} snmpd_broad=${BASH_REMATCH[2]} snmpd_v3=${BASH_REMATCH[3]}

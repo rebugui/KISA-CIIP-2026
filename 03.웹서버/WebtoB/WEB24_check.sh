@@ -67,6 +67,13 @@ diagnose_web_upload_directory() {
         if [[ -n "$2" ]]; then evidence+=$'\n'"- 지정한 문서 루트: $shown_root"; fi
     fi
 
+    if ciip_reference_begin; then
+        evidence+="$( (source "$SCRIPT_DIR/lib/webtob_input.sh" &&
+            webtob_text_notes Upload "${CIIP_WEBTOB_CONFIG:-}") 2>/dev/null || printf '\n- 참고 Upload: 확인 불가')"
+        ciip_reference_end
+    else
+        evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" \
         "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

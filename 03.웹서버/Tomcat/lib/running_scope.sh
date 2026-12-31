@@ -67,6 +67,7 @@ tc_select_base() {
             tc_home=${home#v}
             base=$row
             tc_running_bases+=("$row")
+            if [[ -n "${CIIP_REFERENCE_MAIN:-}" ]]; then tc_note_uids+=("$uid"); fi
         done <<< "$rows"
         tc_uid=$process_uid
         if (( count == 1 )) && [[ "$base" == /* && "$base" != / && "$base" != *[[:cntrl:]]* ]]; then

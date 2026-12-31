@@ -102,6 +102,26 @@ $criteria_good = "SNMP 서비스를 사용하지 않는 경우 또는 Community 
 $criteria_bad = "불필요하게 SNMP 서비스를 사용하는 경우"
 $remediation = "불필요시 서비스 중지/사용 안 함"
 
+foreach ($ciipTrapRoot in 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\TrapConfiguration',
+                          'HKLM:\SYSTEM\CurrentControlSet\Services\SNMP\Parameters\TrapConfiguration') {
+    $ciipTrapLabel = if ($ciipTrapRoot -like '*\Policies\*') { '정책' } else { '로컬' }
+    try {
+        $ciipReceivers = @(Invoke-CiipCommand {
+            foreach ($branch in (Get-ChildItem -LiteralPath $ciipTrapRoot -ErrorAction Stop)) {
+                foreach ($slot in $branch.GetValueNames()) {
+                    if ($slot -notmatch '^\d+$') { continue }
+                    $address = $branch.GetValue($slot, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+                    if ($address -is [string] -and $address -match '^[a-zA-Z0-9_.:%-]+$') { $address }
+                    else { '확인 불가' }
+                }
+            }
+        } -Display "Get-ChildItem -LiteralPath '$ciipTrapRoot' -ErrorAction Stop | ForEach-Object { GetValueNames() 및 번호별 GetValue() (수신 대상만) }")
+        $ciipTrapText = if ($ciipReceivers.Count) { $ciipReceivers -join ', ' } else { '없음' }
+    } catch [System.Management.Automation.ItemNotFoundException] { $ciipTrapText = '없음' }
+    catch { $ciipTrapText = '확인 불가' }
+    $commandOutput = "- 참고 SNMP 트랩 수신 대상 ($ciipTrapLabel): $ciipTrapText`n" + $commandOutput
+}
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

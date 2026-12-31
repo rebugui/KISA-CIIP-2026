@@ -75,6 +75,7 @@ collect_linux_local_scan_roots() {
 }
 
 diagnose() {
+    local -a reference_paths=()
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="지정한 범위의 특수 권한 비트를 모두 확인할 수 없습니다."
@@ -101,6 +102,7 @@ diagnose() {
             IFS= read -r -d '' path || break
             if [[ ! "$mode" =~ ^[0-7]{4}$ ]]; then invalid=$((invalid+1)); continue; fi
             ciip_display_name display "$path"
+            if (( 8#$mode & 06000 )); then reference_paths+=("$path"); fi
             entry=$'\n'"  - $display ($mode)"
             if (( 8#$mode & 04000 )); then suid=$((suid+1)); suid_list+="$entry"; fi
             if (( 8#$mode & 02000 )); then sgid=$((sgid+1)); sgid_list+="$entry"; fi

@@ -73,6 +73,11 @@ $criteria_good = "AutoAdminLogon 값이 없거나 0으로 설정된 경우"
 $criteria_bad = "AutoAdminLogon 값이 1로 설정된 경우"
 $remediation = "해당 레지스트리 값이 존재하는 경우 0으로 설정"
 
+try {
+    $ciipStored = Invoke-CiipCommand { $key.GetValueNames() -contains 'DefaultPassword' }
+    $commandOutput += "`n- 참고 DefaultPassword 값 이름: $(if ($ciipStored) { '있음' } else { '없음' })"
+} catch { $commandOutput += "`n- 참고 DefaultPassword 값 이름: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

@@ -77,6 +77,22 @@ $criteria_bad = "NTP 및 시각 동기화를 설정하지 않은 경우"
 $remediation = "NTP 및 시각 동기화 설정"
 
 # Save results using lib
+try {
+    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+    $ciipClock = @(Invoke-CiipCommand {
+        $sourceLines = @(w32tm /query /source 2>&1)
+        if ($sourceLines.Count) { Format-CiipNoteText ($sourceLines -join ' ') }
+    } -Native -Display 'w32tm /query /source 2>&1 (민감 정보 생략)')
+    if ($LASTEXITCODE -ne 0 -or !$ciipClock.Count) { throw '원본 확인 불가' }
+    $commandOutput += "`n- 참고 현재 시간 원본: $($ciipClock -join ' ')"
+} catch { $commandOutput += "`n- 참고 현재 시간 원본: 확인 불가" }
+if (!$mode -or !$enabled -or ($mode -eq 'NTP' -and !$peer) -or $settings -match '\((Policy|정책)\)') {
+    try {
+        . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+        $commandOutput += Get-CiipRegistryNote 'HKLM:\SYSTEM\CurrentControlSet\Services\W32Time\Parameters' @('Type','NtpServer') 'W32Time Parameters 로컬 저장값'
+    } catch { $commandOutput += "`n- 참고 W32Time Parameters: 확인 불가" }
+}
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

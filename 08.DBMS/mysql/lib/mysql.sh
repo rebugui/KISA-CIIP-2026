@@ -623,3 +623,60 @@ with_mysql_item_inventory() (
         diagnose_dbms_account_inventory "" "$policy" "$anchor"
     fi
 )
+
+# 판정 SQL과 분리한 표시 전용 조회. 구버전에서 없는 열은 값을 추정하지 않는다.
+dbms_reference_fetch() {
+    local ref_user="${DB_USER:-root}" ref_pass="${DB_PASSWORD:-}"
+    if [[ "$ITEM_ID" == D-01 ]]; then
+        ref_user="${DB_ADMIN_USER:-$ref_user}"
+        ref_pass="${DB_ADMIN_PASS:-$ref_pass}"
+    fi
+    run_mysql_catalog "$ref_user" "$ref_pass" -e "$1"
+}
+
+dbms_report_reference() {
+    local mysql_ref_legacy="" ref_columns ref_access ref_settings ref_privileges
+    case "$1" in
+        D-01)
+            if [[ "$2" != *"- 기본 계정: "* || "$2" == *"직접 조회하지 못해"* ]]; then
+                mysql_ref_legacy="SELECT CONCAT('CIIP:REF:root@',Host,', 잠금 확인 불가, Password 열 ',IF(COALESCE(Password,'')='','미설정','설정')) FROM mysql.user WHERE User='root'"
+                dbms_reference_rows 'root 상태' "SELECT CONCAT('CIIP:REF:root@',Host,', 잠금 ',account_locked,', 암호 ',IF(plugin IN ('mysql_native_password','sha256_password','caching_sha2_password'),IF(COALESCE(authentication_string,'')='','미설정','설정'),'인증 방식 확인 필요')) FROM mysql.user WHERE User='root'"
+            fi ;;
+        D-03)
+            dbms_reference_rows '비밀번호 변경·만료 확인용 최종 변경일' "SELECT CONCAT('CIIP:REF:',User,'@',Host,': ',COALESCE(CAST(password_last_changed AS CHAR),'확인 불가')) FROM mysql.user WHERE account_locked='N' AND plugin IN ('mysql_native_password','sha256_password','caching_sha2_password')"
+            if [[ "$2" != *"- 계정: "* || "$2" == *"직접 조회하지 못해"* ]]; then
+                ref_settings="SELECT CONCAT('CIIP:REF:',VARIABLE_NAME,'=',VARIABLE_VALUE) FROM performance_schema.global_variables WHERE REPLACE(LOWER(VARIABLE_NAME),'.','_') IN ('validate_password_policy','validate_password_length','validate_password_mixed_case_count','validate_password_number_count','validate_password_special_char_count')"
+                mysql_ref_legacy="${ref_settings/performance_schema/information_schema}"
+                dbms_reference_rows '복잡도' "$ref_settings"
+                mysql_ref_legacy="SELECT CONCAT('CIIP:REF:',User,'@',Host,': 만료') FROM mysql.user WHERE password_expired='Y'"
+                dbms_reference_rows '만료·무제한 예외' "SELECT CONCAT('CIIP:REF:',User,'@',Host,': ',IF(password_expired='Y','만료','무제한')) FROM mysql.user WHERE account_locked='N' AND (password_expired='Y' OR COALESCE(password_lifetime,@@global.default_password_lifetime)=0)"
+            fi ;;
+        D-04)
+            dbms_reference_rows '직접 SUPER (역할 제외)' "SELECT CONCAT('CIIP:REF:',User,'@',Host,': SUPER=',Super_priv) FROM mysql.user ORDER BY User,Host" ;;
+        D-08|D-10)
+            if [[ "$2" == *"- 활성 계정: 0개"* ]]; then
+                printf '%s\n' '- 참고 계정 상세 제외: 활성 계정 없음'
+            elif [[ ("$1" == D-08 && "$2" != *"- 계정: "*) || ("$1" == D-10 && "$2" != *"- 계정과 허용 호스트: "*) || "$2" == *"직접 조회하지 못해"* ]]; then
+                ref_columns="User,'@',IF(Host='','(모든 호스트)',Host)"
+                if [[ "$1" == D-08 ]]; then ref_columns+=",': plugin=',IF(plugin='','기본값',plugin)"; fi
+                mysql_ref_legacy="SELECT CONCAT('CIIP:REF:잠금 확인 불가 ',${ref_columns}) FROM mysql.user"
+                dbms_reference_rows '계정별 접속 정보' "SELECT CONCAT('CIIP:REF:',${ref_columns}) FROM mysql.user WHERE account_locked='N'"
+            fi ;;
+        D-11)
+            ref_access="Select_priv='Y' OR Insert_priv='Y' OR Update_priv='Y' OR Delete_priv='Y' OR Create_priv='Y' OR Drop_priv='Y' OR Alter_priv='Y' OR Index_priv='Y'"
+            ref_privileges="CONCAT_WS(',',IF(Select_priv='Y','SELECT',NULL),IF(Insert_priv='Y','INSERT',NULL),
+                IF(Update_priv='Y','UPDATE',NULL),IF(Delete_priv='Y','DELETE',NULL),IF(Create_priv='Y','CREATE',NULL),
+                IF(Drop_priv='Y','DROP',NULL),IF(Alter_priv='Y','ALTER',NULL),IF(Index_priv='Y','INDEX',NULL))"
+            dbms_reference_rows '시스템 접근 직접 부여 (역할·부분 취소 적용 전)' "SELECT CONCAT('CIIP:REF:',User,'@',Host,': 전역 SELECT=',Select_priv,', 부여=',$ref_privileges) FROM mysql.user WHERE $ref_access
+                UNION ALL SELECT CONCAT('CIIP:REF:',User,'@',Host,': DB=',Db,', SELECT=',Select_priv,', 부여=',$ref_privileges) FROM mysql.db WHERE 'mysql' LIKE Db AND ($ref_access)
+                UNION ALL SELECT CONCAT('CIIP:REF:',User,'@',Host,': ',Db,'.',Table_name,': ',Table_priv,', 열=',Column_priv) FROM mysql.tables_priv WHERE Db='mysql'" ;;
+        D-21)
+            dbms_reference_rows '전역 위임' "SELECT CONCAT('CIIP:REF:',User,'@',Host,': Grant_priv=',Grant_priv) FROM mysql.user" ;;
+        D-26)
+            dbms_reference_rows '감사 플러그인' "SELECT CONCAT('CIIP:REF:',PLUGIN_NAME,': ',PLUGIN_STATUS) FROM information_schema.PLUGINS WHERE LEFT(LOWER(PLUGIN_NAME),9)='audit_log' OR LOWER(PLUGIN_NAME)='server_audit'"
+            dbms_reference_rows '로그 파일' "SELECT CONCAT('CIIP:REF:',kind,'=',IF(LOCATE('://',path)>0 OR LOCATE('?',path)>0,'확인 불가',path)) FROM (
+                SELECT 'general_log_file' kind,@@global.general_log_file path WHERE @@global.general_log AND FIND_IN_SET('FILE',@@global.log_output)
+                UNION ALL SELECT 'slow_query_log_file',@@global.slow_query_log_file WHERE @@global.slow_query_log AND FIND_IN_SET('FILE',@@global.log_output)
+                UNION ALL SELECT 'log_error',@@global.log_error) paths WHERE path<>'' AND LOWER(path)<>'stderr'" ;;
+    esac
+}

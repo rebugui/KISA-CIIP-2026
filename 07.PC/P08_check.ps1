@@ -121,6 +121,34 @@ $criteria_good = 'PC 내에 하나의 OS만 설치된 경우'
 $criteria_bad = 'PC 내에 2개 이상의 OS가 설치된 경우'
 $remediation = '하나의 OS만 설치하여 운영함'
 
+try {
+    $ciipMenu = @(Invoke-CiipCommand {
+        $listing = @(bcdedit 2>&1)
+        if ($LASTEXITCODE -ne 0) { throw 'BCD 메뉴 조회 실패' }
+        foreach ($part in (($listing -join "`n") -split '\r?\n\s*\r?\n')) {
+            $heading = ($part.Trim() -split '\r?\n')[0]
+            $kind = switch -Regex ($heading) {
+                '^Windows (Boot Manager|부팅 관리자)$' { 'Boot Manager' }
+                '^(Earlier Version of Windows|Windows Legacy OS Loader|이전 Windows OS 로더|Windows 레거시 OS 로더|이전 버전의 Windows)$' { 'Legacy OS Loader' }
+                '^(Real.mode Boot Sector|실제 모드 부팅 섹터|실모드 부팅 섹터)$' { 'Real-mode Boot Sector' }
+            }
+            if (!$kind) { continue }
+            $order = $false
+            foreach ($row in ($part -split '\r?\n')) {
+                if ($row -match '^\s*(identifier|식별자|default|displayorder|timeout)\s+(\{[a-z0-9-]+\}|\d+)\s*$') {
+                    $order = $Matches[1] -eq 'displayorder'
+                    "$kind $($Matches[1]) $($Matches[2])"
+                } elseif ($order -and $row -match '^\s+(\{[a-z0-9-]+\})\s*$') {
+                    "$kind displayorder $($Matches[1])"
+                } else { $order = $false }
+            }
+        }
+    } -Display 'bcdedit (부팅 관리자 및 구형·실제 모드 항목의 식별자와 메뉴 설정만)')
+    if (!$ciipMenu.Count) { throw '메뉴 구역 미확인' }
+    foreach ($ciipLine in $ciipMenu) { $commandOutput += "`n- 참고 BCD: $ciipLine" }
+    if (!($ciipMenu -match '^(Legacy|Real-mode)')) { $commandOutput += "`n- 참고 구형·실제 모드 부팅 항목: 인식된 항목 없음" }
+} catch { $commandOutput += "`n- 참고 BCD 메뉴: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

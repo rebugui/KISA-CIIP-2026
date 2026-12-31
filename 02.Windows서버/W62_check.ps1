@@ -59,6 +59,26 @@ $criteria_good = "시작 프로그램 목록을 정기적으로 검사하고 불
 $criteria_bad = "시작 프로그램 목록을 정기적으로 검사하지 않고, 부팅 시 불필요한 서비스도 실행되고 있는 경우"
 $remediation = "시작 프로그램 목록의 정기적인 검사 실시 및 불필요한 서비스 비활성화 설정"
 
+try {
+    foreach ($ciipStartup in $entries) {
+        if ($ciipStartup.Location -notmatch '^(?:HK(?:CU|LM)\\(?:SOFTWARE\\)?(?:Wow6432Node\\)?Microsoft\\Windows\\CurrentVersion\\)?Run$') { continue }
+        $ciipProgram = '확인 불가'
+        if ([string]$ciipStartup.Command -match '^\s*(?:"([^"@?\r\n]+\.exe)"|([^\s"@?]+\.exe))(?=\s|$)(.*)$') {
+            $ciipTarget = $Matches[1] + $Matches[2]
+            $ciipArgs = $Matches[3].Trim()
+            if ($ciipTarget -match '^(?:[A-Za-z]:\\|%[A-Za-z0-9_]+%\\|[\w.-]+\.exe$)' -and $ciipTarget -notmatch '://|[=;]') {
+                $ciipProgram = $ciipTarget
+                if ($ciipArgs) {
+                    if ($ciipArgs -match '^(?:(?:/|--?)(?:silent|minimized|background|autostart|tray|startup|quiet)(?:\s+|$))+$') {
+                        $ciipProgram += " $ciipArgs"
+                    } else { $ciipProgram += ' (인수 생략)' }
+                }
+            }
+        }
+        $commandOutput += "`n- 참고 Run [$($ciipStartup.Name)]: $ciipProgram"
+    }
+} catch { $commandOutput += "`n- 참고 Run 실행 경로: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

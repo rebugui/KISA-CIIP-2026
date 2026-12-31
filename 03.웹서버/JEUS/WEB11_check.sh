@@ -58,6 +58,27 @@ if [[ -n "$root_list" && -s "$root_list" ]]; then
     evidence+=$'\n- 확인 범위: 지정한 설정의 문서 루트·별칭 경로만 승인 목록과 비교했으며 하위 폴더의 필요 여부는 점검하지 않았습니다.'
 fi
 [[ -z "$root_list" ]] || rm -f -- "$root_list"
+jeus_engine_notes() {
+    local install="${JEUS_WSDIR:-${JEUS_HOME:+$JEUS_HOME/webserver}}" file found=0
+    while (( $# )); do
+        if [[ "$1" == --install-root ]]; then install=${2:-}; break; fi
+        shift
+    done
+    if [[ "$install" == /* && -d "$install" && ! "$install" -ef / ]]; then
+        for file in "${install%/}"/config/ws_engine.m "${install%/}"/ws_engine.m; do
+            [[ -f "$file" ]] || continue
+            found=1
+            webtob_text_notes Docroot "$file"
+        done
+    fi
+    if (( ! found )); then printf '\n- 참고 ws_engine.m: 확인 불가 (설치 설정 미확인)'; fi
+}
+if ciip_reference_begin; then
+    evidence+="$(jeus_engine_notes "$@" 2>/dev/null || printf '\n- 참고 Docroot: 확인 불가')"
+    ciip_reference_end
+else
+    evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

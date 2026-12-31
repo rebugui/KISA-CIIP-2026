@@ -543,3 +543,58 @@ pg_roles_query() {
     printf '%s\n' "SELECT CASE WHEN rolname IS NULL OR rolname ~ '[[:cntrl:]]' THEN '0:'
         ELSE '1:' || rolname END FROM (${inventory}) AS inventory ORDER BY rolname;"
 }
+
+dbms_reference_fetch() {
+    local ref_db
+    local -a ref_args=(-U "${DB_ADMIN_USER:-postgres}" -p "${DB_PORT:-5432}")
+    if pg_has_submission; then return 2; fi
+    if [[ "$ITEM_ID" != D-20 ]]; then pg_scope_read "$1"; return; fi
+    ref_db=$(pg_scope_db "$ITEM_ID")
+    if [[ -n "${DB_HOST:-}" ]]; then ref_args+=(-h "$DB_HOST"); fi
+    PGDATABASE="$ref_db" PGPASSWORD="${DB_ADMIN_PASS:-${PGPASSWORD:-}}" pg_catalog_read "$ref_db" -XAt -w \
+        -v ON_ERROR_STOP=1 "${ref_args[@]}" -c "$1"
+}
+
+dbms_report_reference() {
+    local ref_role ref_key ref_keys=""
+    case "$1" in
+        D-01)
+            if [[ "$2" == *"기본 관리자 계정: 확인 불가"* ]]; then
+                dbms_reference_rows 'postgres 로그인 허용' "SELECT 'CIIP:REF:'||rolcanlogin::text FROM pg_catalog.pg_roles WHERE rolname='postgres'"
+            fi ;;
+        D-02)
+            dbms_reference_rows '역할별 로그인 허용' "SELECT 'CIIP:REF:'||regexp_replace(rolname,'[[:cntrl:]]','?','g')||': '||rolcanlogin::text FROM pg_catalog.pg_roles ORDER BY rolname" ;;
+        D-08)
+            if [[ "$2" != *"신규 비밀번호의 기본 암호 방식: "* || "$2" == *"직접 조회하지 못해"* ]]; then
+                dbms_reference_rows 'password_encryption' "SELECT 'CIIP:REF:'||current_setting('password_encryption')"
+            fi ;;
+        D-10)
+            if [[ "$2" != *"수신 설정: listen_addresses:"* ]]; then
+                dbms_reference_rows 'listen_addresses' "SELECT 'CIIP:REF:'||COALESCE(NULLIF(current_setting('listen_addresses'),''),'TCP 비활성')"
+                dbms_reference_rows '원격 HBA 규칙 (순서, DB, 역할, 주소, 마스크, 인증)' "SELECT 'CIIP:REF:'||concat_ws(' ',COALESCE(row_to_json(r)->>'rule_number',line_number::text),database,user_name,address,netmask,auth_method)
+                    FROM pg_catalog.pg_hba_file_rules r WHERE type LIKE 'host%' AND error IS NULL
+                    AND current_setting('listen_addresses') !~ '^[ ,]*(localhost|127[.]0[.]0[.]1|::1)?([ ,]+(localhost|127[.]0[.]0[.]1|::1))*[ ,]*$'
+                    ORDER BY COALESCE((row_to_json(r)->>'rule_number')::int,line_number)"
+            fi ;;
+        D-14)
+            if pg_has_submission || [[ "$2" == *"미확인"* || "$2" == *"확인 불가"* ]]; then
+                printf '%s\n' '- 참고 서버 경로·권한: 확인 불가 (대상 서버에서 SHOW config_file; SHOW hba_file; SHOW ident_file; SHOW data_directory; SHOW log_directory; 각 경로의 ls -ld 및 ACL 확인)'
+            fi ;;
+        D-20)
+            while IFS= read -r ref_role; do
+                [[ "$ref_role" == "1:미승인: "?* ]] || continue
+                ref_key=$(pg_hex "${ref_role#1:미승인: }") || continue
+                [[ "$ref_key" =~ ^[0-9a-fA-F]+$ ]] || continue
+                ref_keys+="${ref_keys:+,}'$ref_key'"
+            done <<< "${role_rows:-}"
+            if [[ -n "$ref_keys" ]]; then
+                dbms_reference_rows '미승인 소유자·스키마·객체·유형' "SELECT 'CIIP:REF:'||regexp_replace(concat_ws(' / ',r.rolname,n.nspname,o.obj,o.kind),'[[:cntrl:]]','?','g')
+                    FROM (SELECT relnamespace ns,relname obj,relkind::text kind,relowner owner_id FROM pg_catalog.pg_class
+                        UNION ALL SELECT pronamespace,proname,'routine',proowner FROM pg_catalog.pg_proc
+                        UNION ALL SELECT oid,nspname,'schema',CASE WHEN pg_get_userbyid(nspowner)='pg_database_owner'
+                            THEN (SELECT datdba FROM pg_catalog.pg_database WHERE datname=current_database()) ELSE nspowner END FROM pg_catalog.pg_namespace) o
+                    JOIN pg_catalog.pg_namespace n ON n.oid=o.ns JOIN pg_catalog.pg_roles r ON r.oid=o.owner_id
+                    WHERE left(n.nspname,3)<>'pg_' AND n.nspname<>'information_schema' AND encode(convert_to(r.rolname,'UTF8'),'hex') IN ($ref_keys)"
+            fi ;;
+    esac
+}

@@ -704,6 +704,8 @@ audit_unix_bind_policy() {
         return 0
     fi
 
+    # 호출자가 저장 전에 사용할 수 있도록 이미 결정된 설정 경로만 보존한다.
+    if [[ -n "${ref_bind_path+x}" ]]; then ref_bind_path="$config"; fi
     if ! checker=$(command -v named-checkconf); then
         for candidate in /usr/sbin/named-checkconf /usr/local/sbin/named-checkconf /opt/freeware/sbin/named-checkconf; do
             if [[ -f "$candidate" && -x "$candidate" ]]; then

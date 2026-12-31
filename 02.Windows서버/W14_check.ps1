@@ -123,6 +123,13 @@ $criteria_good = "(관리자 계정을 제외한)원격 접속이 가능한 계�
 $criteria_bad = "(관리자 계정을 제외한)원격 접속이 가능한 별도의 계정이 존재하지 않는 경우"
 $remediation = "관리자 계정과 이외의 계정을 생성, 권한을 제한 사용 설정"
 
+if ($null -eq $members) {
+    try {
+        . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+        $commandOutput += Get-CiipGroupNote 'S-1-5-32-555' $groupName
+    } catch { $commandOutput += "`n- 참고 원격 그룹 대체 조회: 확인 불가" }
+}
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

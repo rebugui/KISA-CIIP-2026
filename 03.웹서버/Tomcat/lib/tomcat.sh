@@ -393,6 +393,26 @@ tomcat_save_xml_result() {
         summary+=" XML 판독 도구가 없어 자동 확인을 생략했습니다. 대상 인스턴스의 설정을 확인하고 비밀번호를 제외한 항목별 근거를 기록하세요."
     fi
     tomcat_append_xml_errors
+    if [[ "$id" == WEB-02 ]]; then
+        local ref_inventory ref_shape ref_other ref_short ref_tag
+        if ciip_reference_begin; then
+            if [[ -n "${account_file:-}" && -z "${TC_ROLES:-}" && "${accounts:-}" =~ ^[0-9]+$ && "${missing:-}" =~ ^[0-9]+$ ]] &&
+                ref_inventory=$(tomcat_facts storage "$account_file" 2>/dev/null) &&
+                [[ "$ref_inventory" == ROOT$'\t'tomcat-users$'\t'*$'\n'STORAGE$'\t'* ]] &&
+                IFS=$'\t' read -r ref_tag ref_shape ref_other ref_short <<< "${ref_inventory#*$'\n'}" &&
+                [[ "$ref_shape" =~ ^[0-9]+$ && "$ref_other" =~ ^[0-9]+$ && "$ref_short" =~ ^[0-9]+$ ]] &&
+                (( ref_shape + ref_other == accounts - missing && ref_short <= ref_other )); then
+                evidence+=$'\n'"- 참고 관리 계정 저장값 (빈 값 제외): 해시 모양 ${ref_shape}건, 그 외 ${ref_other}건"
+                evidence+=$'\n'"- 참고 8자 미만 저장값 (빈 값 제외): ${ref_short}건 (그 외에서만 집계)"
+            else
+                evidence+=$'\n- 참고 관리 계정 저장값 (빈 값 제외): 해시 모양·그 외 확인 불가\n- 참고 8자 미만 저장값 (빈 값 제외): 확인 불가'
+            fi
+            ciip_reference_end
+        else
+            evidence+=$'\n- 참고 관리 계정 저장값: 확인 불가 (임시 저장 실패)'
+        fi
+        evidence+=$'\n- 참고 해석: 형식의 모양만 집계하며 평문 또는 해시로 단정하지 않음'
+    fi
     save_dual_result "$id" "$title" "$status" "$verdict" "$summary" "$evidence" "$@"
 }
 
@@ -535,4 +555,59 @@ web_log_other_targets() {
         (( known )) || return 0
     done <<< "$facts"
     return 1
+}
+
+tc_file_note() {
+    local label="$1" mode="$2" file="$3" rows display line
+    ciip_display_name display "$file"
+    if [[ -z "$file" ]] || ! rows=$(tomcat_facts "$mode" "$file"); then
+        rows="확인 불가"
+    elif [[ "$rows" == *$'\n'* ]]; then
+        rows=${rows#*$'\n'}
+    else
+        rows="없음"
+    fi
+    while IFS= read -r line; do
+        printf '\n- 참고 %s [%s]: %s' "$label" "${display:-경로 미확인}" "$line"
+    done <<< "$rows"
+}
+
+tc_config_notes() (
+    source "$SCRIPT_DIR/lib/running_scope.sh" || exit
+    local -a tc_note_uids=()
+    tc_select_base
+    if [[ -z "$tc_base" && -n "${tc_running_bases[1]:-}" ]]; then
+        local ref_base ref_uid ref_i owner
+        for ((ref_i=0; ref_i<${#tc_running_bases[@]}; ref_i++)); do
+            ref_base=${tc_running_bases[ref_i]%/}
+            ref_uid=${tc_note_uids[ref_i]:-}
+            [[ "$ref_uid" =~ ^[0-9]+$ && "$ref_base" == /* && "$ref_base" != *[[:cntrl:]]* &&
+               -d "$ref_base" && ! "$ref_base" -ef / ]] || continue
+            tc_owned_path "$ref_uid" "$ref_base" || continue
+            if [[ "$1" == upload ]]; then
+                tc_file_note "UID $ref_uid 업로드 경로" upload-note "$ref_base/conf/context.xml"
+            else
+                if [[ "$1" == defaults ]]; then
+                    tc_file_note "UID $ref_uid multipart-config" multipart-note "$ref_base/conf/web.xml"
+                fi
+                tc_file_note "UID $ref_uid maxPostSize" post-note "$ref_base/conf/server.xml"
+            fi
+        done
+    fi
+    if [[ "$1" == upload ]]; then
+        tc_file_note '업로드 경로' upload-note "${tc_base:+$tc_base/conf/context.xml}"
+    else
+        if [[ "$1" == defaults ]]; then
+            tc_file_note multipart-config multipart-note "${tc_base:+$tc_base/conf/web.xml}"
+        fi
+        tc_file_note maxPostSize post-note "${tc_base:+$tc_base/conf/server.xml}"
+    fi
+)
+
+tc_context_notes() {
+    local descriptor
+    for descriptor in "$@"; do
+        [[ "${descriptor##*/}" == server.xml ]] || continue
+        tc_file_note Context base-note "$descriptor"
+    done
 }

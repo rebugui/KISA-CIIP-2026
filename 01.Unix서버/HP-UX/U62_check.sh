@@ -256,6 +256,14 @@ diagnose() {
     local status inspection_summary command_result command_executed
     audit_unix_login_banner HP-UX /etc
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_banners /etc
+        unix_ref_telnet /etc
+        if ! command -v sshd >/dev/null 2>&1 || [[ ! -f /etc/ssh/sshd_config ]]; then
+            unix_ref_file ssh /etc/ssh/sshd_config Banner
+            unix_ref_file ssh /opt/ssh/etc/sshd_config Banner
+        fi
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

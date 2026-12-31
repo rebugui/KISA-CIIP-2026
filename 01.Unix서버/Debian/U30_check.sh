@@ -223,6 +223,7 @@ diagnose() {
     # 사용자 파일만으로는 다른 계정의 적용값을 알 수 없으므로 전역 설정이 있어야 양호다.
     # 일반 사용자가 읽지 못하는 파일의 값은 일반 사용자의 세션에 적용되지 않는다.
     local startup_mode hidden_list=""
+    local -a reference_umask_files=(${files[@]+"${files[@]}"})
     local -a global_files=()
     if [[ "$diagnosis_result" == GOOD ]]; then
         while IFS= read -r -d '' file; do

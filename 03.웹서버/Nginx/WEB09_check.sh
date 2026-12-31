@@ -150,6 +150,16 @@ diagnose_web_worker_account() {
         if (( queried )); then evidence+=$'\n- 확인 범위: 로컬 계정·그룹·sudo 설정 (doas·polkit·capabilities 등 미확인)'; fi
     fi
 
+    if (( ! ${workers:-0} || ${unapproved:-0} || ${root_workers:-0} || ${unknown:-0} )); then
+        local worker_note
+        if ciip_reference_begin; then
+            worker_note=$(web_worker_config_note Nginx "${CIIP_NGINX_CONFIG:-/etc/nginx/nginx.conf}") || worker_note="확인 불가"
+            evidence+=$'\n'"- 참고 nginx user: ${worker_note:-확인 불가}"
+            ciip_reference_end
+        else
+            evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+        fi
+    fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -63,6 +63,18 @@ $criteria_good = "IIS 서비스를 사용하지 않는 경우 또는 필요에 �
 $criteria_bad = "IIS 서비스를 불필요하게 사용하는 경우"
 $remediation = "IIS 서비스가 불필요한 경우 IIS 서비스 중지"
 
+if (@($services | Where-Object { $_.Status -eq 'Running' }).Count) {
+    try {
+        $ciipSites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Fields Name,Id,State,Bindings `
+            -Nested @{ Bindings = @{ Collection = 'Protocol','BindingInformation' } })
+        if (!$ciipSites.Count) { $commandOutput += "`n- 참고 IIS 사이트: 없음" }
+        foreach ($ciipSite in $ciipSites) {
+            $ciipBindings = @($ciipSite.Bindings.Collection | ForEach-Object { "$($_.Protocol) $($_.BindingInformation)" })
+            $commandOutput += "`n- 참고 IIS 사이트 $($ciipSite.Name): ID=$($ciipSite.Id), 상태=$($ciipSite.State), 바인딩=$($ciipBindings -join ', ')"
+        }
+    } catch { $commandOutput += "`n- 참고 IIS 사이트: 확인 불가" }
+}
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

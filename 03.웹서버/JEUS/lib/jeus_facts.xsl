@@ -16,6 +16,40 @@
     </xsl:choose>
   </xsl:template>
   <xsl:template name="invalid"><xsl:message terminate="yes">Unsupported descriptor</xsl:message></xsl:template>
+  <xsl:template name="note-line">
+    <xsl:choose xmlns:saxon="http://icl.com/saxon">
+      <xsl:when test="function-available('saxon:line-number')"><xsl:value-of select="saxon:line-number()"/></xsl:when>
+      <xsl:otherwise>?</xsl:otherwise>
+    </xsl:choose>
+    <xsl:text>행 </xsl:text>
+  </xsl:template>
+  <xsl:template match="*" mode="note">
+    <xsl:call-template name="note-line"/>
+    <xsl:value-of select="local-name()"/><xsl:text>=</xsl:text>
+    <xsl:choose>
+      <xsl:when test="* or not(normalize-space(.))">확인 불가</xsl:when>
+      <xsl:when test="contains(.,'@') or contains(.,'?') or contains(.,'://')">생략</xsl:when>
+      <xsl:otherwise><xsl:call-template name="display-field"><xsl:with-param name="value" select="."/></xsl:call-template></xsl:otherwise>
+    </xsl:choose>
+    <xsl:text> </xsl:text>
+  </xsl:template>
+  <xsl:template name="policy-fields">
+    <xsl:param name="nodes"/>
+    <xsl:if test="not($nodes)">미기재</xsl:if>
+    <xsl:for-each select="$nodes">
+      <xsl:if test="position()!=1">, </xsl:if>
+      <xsl:variable name="kind" select="(@type | *[local-name()='type' and not(*)])[1]"/>
+      <xsl:variable name="field" select="(@name | *[not(*) and (local-name()='name' or local-name()='principal-name' or local-name()='role-name')] | self::node()[not(*) and normalize-space(.) and not(@name)])[1]"/>
+      <xsl:if test="$kind">
+        <xsl:call-template name="display-field"><xsl:with-param name="value" select="$kind"/></xsl:call-template><xsl:text> </xsl:text>
+      </xsl:if>
+      <xsl:choose>
+        <xsl:when test="not(normalize-space($field))">확인 불가</xsl:when>
+        <xsl:when test="contains($field,'://') or contains($field,'?')">생략</xsl:when>
+        <xsl:otherwise><xsl:call-template name="display-field"><xsl:with-param name="value" select="$field"/></xsl:call-template></xsl:otherwise>
+      </xsl:choose>
+    </xsl:for-each>
+  </xsl:template>
   <xsl:template match="/">
     <xsl:variable name="r" select="local-name(/*)"/>
     <xsl:variable name="ns" select="namespace-uri(/*)"/>
@@ -24,6 +58,81 @@
       <xsl:call-template name="invalid"/>
     </xsl:if>
     <xsl:choose>
+      <xsl:when test="$mode='policy-links'">
+        <xsl:for-each select="//*[local-name()='role-permission' and namespace-uri()=$ns]">
+          <xsl:variable name="roles" select="@role | @role-name | @name | *[local-name()='role-name' or local-name()='role' or local-name()='name']"/>
+          <xsl:variable name="principals" select=".//*[local-name()='principal' and namespace-uri()=$ns and generate-id(ancestor::*[local-name()='role-permission'][1])=generate-id(current())]"/>
+          <xsl:text>- 참고 policies.xml role-permission </xsl:text><xsl:value-of select="position()"/><xsl:text>: 역할 </xsl:text>
+          <xsl:call-template name="policy-fields"><xsl:with-param name="nodes" select="$roles"/></xsl:call-template>
+          <xsl:text>, principal </xsl:text>
+          <xsl:call-template name="policy-fields"><xsl:with-param name="nodes" select="$principals"/></xsl:call-template>
+          <xsl:variable name="perms" select=".//*[namespace-uri()=$ns and (local-name()='permission' or local-name()='permission-name' or local-name()='action' or local-name()='actions') and generate-id(ancestor::*[local-name()='role-permission'][1])=generate-id(current())]"/>
+          <xsl:variable name="fields" select="@permission | @action | $perms/@name | $perms/@action | $perms/@actions | $perms[not(*) and normalize-space(.)] | $perms/*[local-name()='name' and not(*)]"/>
+          <xsl:if test="$fields">
+            <xsl:text>, 권한·동작 </xsl:text>
+            <xsl:call-template name="policy-fields"><xsl:with-param name="nodes" select="$fields"/></xsl:call-template>
+          </xsl:if>
+          <xsl:text>&#10;</xsl:text>
+        </xsl:for-each>
+      </xsl:when>
+      <xsl:when test="starts-with($mode,'note-')">
+        <xsl:if test="//*[namespace-uri()!=$ns]"><xsl:call-template name="invalid"/></xsl:if>
+        <xsl:choose>
+          <xsl:when test="$mode='note-index' and $r='jeus-web-dd'">
+            <xsl:for-each select="/*/*[local-name()='allow-indexing']">
+              <xsl:choose>
+                <xsl:when test="*"><xsl:call-template name="note-line"/>allow-indexing <xsl:apply-templates select="*[local-name()='directory']" mode="note"/></xsl:when>
+                <xsl:otherwise><xsl:apply-templates select="." mode="note"/></xsl:otherwise>
+              </xsl:choose><xsl:text>&#10;</xsl:text>
+            </xsl:for-each>
+          </xsl:when>
+          <xsl:when test="$mode='note-alias' and $r='jeus-web-dd'">
+            <xsl:for-each select="/*/*[local-name()='aliasing']/*[local-name()='alias']">
+              <xsl:apply-templates select="*[local-name()='alias-name' or local-name()='real-path']" mode="note"/><xsl:text>&#10;</xsl:text>
+            </xsl:for-each>
+          </xsl:when>
+          <xsl:when test="not($r='web-app' or $r='webcommon')"><xsl:call-template name="invalid"/></xsl:when>
+          <xsl:when test="$mode='note-limit'">
+            <xsl:for-each select="/*/*[local-name()='servlet']/*[local-name()='multipart-config']">
+              <xsl:apply-templates select="../*[local-name()='servlet-name']" mode="note"/>
+              <xsl:choose>
+                <xsl:when test="*[local-name()='max-file-size']"><xsl:apply-templates select="*[local-name()='max-file-size']" mode="note"/></xsl:when>
+                <xsl:otherwise>max-file-size 미지정</xsl:otherwise>
+              </xsl:choose><xsl:text>&#10;</xsl:text>
+            </xsl:for-each>
+          </xsl:when>
+          <xsl:when test="$mode='note-proxy'">
+            <xsl:for-each select="/*/*[local-name()='servlet' or local-name()='filter']">
+              <xsl:variable name="impl" select="*[local-name()='servlet-class' or local-name()='filter-class']"/>
+              <xsl:variable name="key" select="*[local-name()='servlet-name' or local-name()='filter-name']"/>
+              <xsl:variable name="mapping" select="concat(local-name(),'-mapping')"/>
+              <xsl:if test="contains(translate($impl,'PROXY','proxy'),'proxy')">
+                <xsl:apply-templates select="$key|$impl" mode="note"/>
+                <xsl:apply-templates select="../*[local-name()=$mapping][*[local-name()=local-name($key)]=$key]/*[local-name()='url-pattern' or local-name()='servlet-name']" mode="note"/>
+                <xsl:text>&#10;</xsl:text>
+              </xsl:if>
+            </xsl:for-each>
+          </xsl:when>
+          <xsl:when test="$mode='note-mapping'">
+            <xsl:for-each select="/*/*[local-name()='servlet-mapping']">
+              <xsl:apply-templates select="*[local-name()='servlet-name' or local-name()='url-pattern']" mode="note"/><xsl:text>&#10;</xsl:text>
+            </xsl:for-each>
+          </xsl:when>
+          <xsl:when test="$mode='note-error'">
+            <xsl:for-each select="/*/*[local-name()='error-page']">
+              <xsl:apply-templates select="*[local-name()='error-code' or local-name()='exception-type' or local-name()='location']" mode="note"/><xsl:text>&#10;</xsl:text>
+            </xsl:for-each>
+          </xsl:when>
+          <xsl:when test="$mode='note-upload'">
+            <xsl:for-each select="/*/*[local-name()='context-param'] | /*/*[local-name()='servlet' or local-name()='filter']/*[local-name()='init-param']">
+              <xsl:variable name="key" select="normalize-space(*[local-name()='param-name'])"/>
+              <xsl:if test="$key='uploadDir' or $key='upload_dir' or $key='uploadPath' or $key='upload_path'">
+                <xsl:apply-templates select="*[local-name()='param-name' or local-name()='param-value']" mode="note"/><xsl:text>&#10;</xsl:text>
+              </xsl:if>
+            </xsl:for-each>
+          </xsl:when>
+        </xsl:choose>
+      </xsl:when>
       <xsl:when test="$mode='accounts'">
         <xsl:if test="$r!='accounts' or count(/*/*[local-name()='users'])!=1 or
             //*[local-name()='users' or local-name()='user' or local-name()='name'][namespace-uri()!=$ns]">

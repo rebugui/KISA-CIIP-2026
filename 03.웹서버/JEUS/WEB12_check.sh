@@ -58,6 +58,12 @@ if [[ "${checked:-0}" != 0 || "${roots:-0}" != 0 ]]; then
     evidence+=$'\n- 확인 범위: 지정한 설정 파일과 --document-root 경로만 점검했습니다. 지정하지 않은 애플리케이션과 경로는 점검하지 않았습니다.'
 fi
 jeus_append_details "${scan:-}"
+if ciip_reference_begin; then
+    evidence+="$(jeus_domain_notes alias '별칭' "$@" 2>/dev/null || printf '\n- 참고 별칭: 확인 불가')"
+    ciip_reference_end
+else
+    evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+fi
 save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \
     "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

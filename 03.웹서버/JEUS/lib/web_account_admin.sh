@@ -105,3 +105,44 @@ web_account_admin_state() {
     done
     return "$found"
 }
+
+# 설정을 실행하지 않고 지정한 주 파일의 실행 계정 지시자만 읽는다.
+web_worker_config_note() {
+    local product="$1" file="$2" rows defaults
+    if [[ "$file" != /* || ! -f "$file" || ! -r "$file" ]] ||
+       ! rows=$(command_exec LC_ALL=C awk -v product="$product" '
+          product=="Apache" && tolower($1)~/^(user|group)$/ {
+              v=$2; q=substr(v,1,1)
+              if ((q=="\"" || q==sprintf("%c",39)) && length(v)>1 && substr(v,length(v))==q)
+                  v=substr(v,2,length(v)-2)
+              if (v !~ /^[a-zA-Z0-9_.$#{}-]+$/ || (NF>2 && $3 !~ /^#/)) v="확인 불가"
+              print NR "행 " $1 " " v
+          }
+          product=="Nginx" && $1=="user" {
+              ok=($0 ~ /^[[:space:]]*user[[:space:]]+[a-zA-Z0-9_.-]+([[:space:]]+[a-zA-Z0-9_.-]+)?[[:space:]]*;/)
+              sub(/;.*/, ""); $1=$1
+              print NR "행 " (ok ? $0 : "user 확인 불가")
+          }' "$file" 2>/dev/null); then
+        printf '확인 불가'
+    else
+        rows=${rows//$'\n'/, }
+        printf '%s (%s)' "${rows:-없음}" "$file"
+        if [[ "$product" == Apache && "$rows" == *'APACHE_RUN_'* ]]; then
+            if defaults=$(command_exec LC_ALL=C awk '
+                { sub(/^[[:space:]]*(export[[:space:]]+)?/, "") }
+                /^APACHE_RUN_(USER|GROUP)=/ {
+                    key=substr($0,1,index($0,"=")); v=substr($1,length(key)+1); q=substr(v,1,1)
+                    if ((q=="\"" || q==sprintf("%c",39)) && length(v)>1 && substr(v,length(v))==q)
+                        v=substr(v,2,length(v)-2)
+                    if (v !~ /^[a-zA-Z0-9_.-]+$/ || (NF>1 && $2 !~ /^#/)) v="확인 불가"
+                    print key v
+                }
+            ' /etc/apache2/envvars 2>/dev/null); then
+                defaults=${defaults//$'\n'/, }
+                printf '\n- 참고 envvars: %s' "${defaults:-없음}"
+            else
+                printf '\n- 참고 envvars: 확인 불가'
+            fi
+        fi
+    fi
+}

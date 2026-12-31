@@ -73,6 +73,7 @@ function Get-CiipEventLogAclEvidence {
     $unknown = $false
     $violation = $false
     $checked = 0
+    $ciipSystemVerified = $false
     $configurationCount = 0
     $commands = [Collections.Generic.List[string]]::new()
     try {
@@ -131,6 +132,7 @@ function Get-CiipEventLogAclEvidence {
                         (([int]$info.Attributes -band [int][IO.FileAttributes]::ReparsePoint) -ne 0)) {
                         throw '디렉터리 실경로 또는 재분석 지점 확인 필요'
                     }
+                    if ($component -eq $system) { $ciipSystemVerified = $true }
                 }
                 if ($missing) {
                     $evidence.Add("- ${path}: 디렉터리 없음.")
@@ -164,6 +166,38 @@ function Get-CiipEventLogAclEvidence {
         'VULNERABLE' { '확인한 로그 디렉터리에 Everyone의 접근 허용 또는 NULL DACL이 있습니다.' }
         'MANUAL' { '로그 경로 수집 범위와 SID, 허용·거부 및 자식 로그 파일의 상속 권한을 확인하세요.' }
         'GOOD' { '조회한 로그 디렉터리의 접근 권한에 Everyone 허용이 없습니다.' }
+    }
+    # Only inspect the extra directory when a local event log is actually present.
+    if ($ciipSystemVerified -and !$paths.ContainsKey("$system\config")) {
+        try {
+            $configDir = "$system\config"
+            $ciipLogLabel = if ($unknown) { '로그 (등록 여부 미확인)' } else { '미등록 로그' }
+            $logFiles = @(Invoke-CiipCommand {
+                $configItem = Get-Item -LiteralPath $configDir -Force -ErrorAction Stop
+                if (!$configItem.PSIsContainer -or ($configItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+                    throw '실경로 미확인'
+                }
+                foreach ($candidate in (Get-ChildItem -LiteralPath $configDir -File -Filter '*.evt*' -Force -ErrorAction Stop)) {
+                    if ($candidate.Extension -notin '.evt','.evtx' -or ($candidate.Attributes -band [IO.FileAttributes]::ReparsePoint)) { continue }
+                    $stream = $candidate.OpenRead()
+                    try {
+                        $header = [byte[]]::new(8)
+                        if ($stream.Read($header,0,8) -ne 8) { throw '헤더 미확인' }
+                        $signature = [Text.Encoding]::ASCII.GetString($header)
+                        if ($signature.StartsWith('ElfFile') -or $signature.Substring(4) -eq 'LfLe') { $candidate.Name }
+                    } finally { $stream.Dispose() }
+                }
+            } -Display "Get-ChildItem -LiteralPath $(ConvertTo-CiipArgument $configDir) -File -Filter '*.evt*' -Force -ErrorAction Stop (로그 헤더 확인)")
+            if ($logFiles.Count) {
+                $extraAcl = Get-CiipEventLogSecurityDescriptor $configDir
+                if ($null -eq $extraAcl.NullDacl) { throw 'ACL 미확인' }
+                $evidence.Add("- 참고 $configDir $($ciipLogLabel): $($logFiles.Count)개, NULL DACL $($extraAcl.NullDacl)")
+                foreach ($rule in $extraAcl.Rules) {
+                    $evidence.Add("- 참고 config ACE: SID $($rule.Sid), 종류 $($rule.Kind), 마스크 $($rule.Mask)")
+                }
+            } elseif ($unknown) { $evidence.Add('- 참고 config 이벤트 로그: 없음') }
+            else { $evidence.Add('- 참고 config 미등록 이벤트 로그: 없음') }
+        } catch { $evidence.Add('- 참고 config 미등록 이벤트 로그·권한: 확인 불가') }
     }
     [pscustomobject]@{ Result = $result; Summary = $summary; Output = ($evidence -join "`n")
         Command = $(if ($commands.Count) { @($commands | Select-Object -Unique) -join '; ' } else { '실행 없음: 로그 경로 수집 전 중단' }) }

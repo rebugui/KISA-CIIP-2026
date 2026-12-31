@@ -138,6 +138,9 @@ diagnose() {
     read_unix_service_state AIX nfs /etc
     apply_unix_service_state NFS
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_file exports /etc/exports "공유 설정"
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

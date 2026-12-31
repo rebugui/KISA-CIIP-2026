@@ -38,6 +38,7 @@ GUIDELINE_REMEDIATION="major, minor number를 가지지 않는 device 파일 제
 
 # 진단 수행
 diagnose() {
+    local -a reference_paths=()
     diagnosis_result="MANUAL"
     local status="수동진단"
     local inspection_summary="/dev 파일 시스템을 모두 확인할 수 없습니다."
@@ -79,6 +80,7 @@ diagnose() {
                 b|c) devices=$((devices+1)); continue ;;
             esac
             IFS= read -r -d '' path || break
+            if [[ "$kind" == f ]]; then reference_paths+=("$path"); fi
             # find의 -xtype은 버전에 따라 순환 링크에서 오류를 내므로 링크 대상은 셸에서 확인한다.
             # /dev/stderr처럼 점검 과정의 출력을 가리키는 링크가 섞이지 않게 입출력을 비우고 확인한다.
             if [[ "$kind" == l ]] && { [[ -e "$path" ]]; } </dev/null >/dev/null 2>&1; then

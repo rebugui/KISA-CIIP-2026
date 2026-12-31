@@ -107,6 +107,11 @@ $criteria_bad = 'HOTFIX 설치되어 있지 않거나 내부적으로 관리 절
 $remediation = 'WindowsUpdate 사이트에 접속하여 최신 패치 존재 여부 확인 및 패치 적용'
 
 # 3. Save results using Save-DualResult
+try {
+    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+    $commandResult += Get-CiipRegistryNote 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU' @('AUOptions','NoAutoUpdate') 'WindowsUpdate AU 그룹 정책'
+} catch { $commandResult += "`n- 참고 WindowsUpdate AU 그룹 정책: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

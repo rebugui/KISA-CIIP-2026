@@ -145,6 +145,9 @@ diagnose() {
     audit_unix_mail_queue /etc /usr
     apply_unix_service_state SMTP
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_privacy /etc
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \

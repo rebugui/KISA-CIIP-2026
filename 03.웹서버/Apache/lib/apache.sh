@@ -166,6 +166,10 @@ apache_read_instance() {
             [[ -z "$target" ]] || ap_paths+="config"$'\t'"$target"$'\n'
             return 1
         fi
+        if [[ "$scope" == reference_* ]]; then
+            if [[ -n "$output" ]]; then apache_note "$output"; fi
+            return 0
+        fi
         [[ -z "$files" && "$output" == *override$'\t'* ]] || break
         case "$scope" in aliases|dav|files|roots|logs|tls) break ;; esac
         # AllowOverride permits access files somewhere, so find and read them too.
@@ -288,10 +292,31 @@ apache_paths() {
     done <<< "$ap_paths"
 }
 
+# 판정용 설정 출력은 그대로 두고 참고 행만 별도 기록으로 수집한다.
+apache_reference_details() {
+    local ref_scope="$1" ref_lines
+    if ! ciip_reference_begin; then
+        evidence+=$'\n- 참고 Apache 설정: 확인 불가 (임시 저장 실패)'
+        return 0
+    fi
+    if ref_lines=$(apache_collect "reference_$ref_scope" &&
+            awk '/^- 참고 / {print}' <<< "$ap_details" 2>/dev/null); then
+        if [[ -n "$ref_lines" ]]; then evidence+=$'\n'"$ref_lines"; fi
+    else
+        evidence+=$'\n- 참고 Apache 설정: 확인 불가'
+    fi
+    ciip_reference_end
+}
+
 # Save the result held in result, summary and evidence.
 apache_save() {
     local status="수동진단"
     case "$result" in GOOD) status="양호" ;; VULNERABLE) status="취약" ;; *) result=MANUAL ;; esac
+    case "$ITEM_ID" in
+        WEB-17) apache_reference_details aliases ;;
+        WEB-20) apache_reference_details tls ;;
+        WEB-21) apache_reference_details redirect ;;
+    esac
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

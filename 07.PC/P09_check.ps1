@@ -123,6 +123,11 @@ $criteria_bad = '"브라우저를 닫을 때 임시 인터넷 파일 폴더 비�
 $remediation = '하나의 OS만 설치하여 운영함'
 $summary += ' 운영 안내(PC-09 판단기준·조치 사례): 사용 중인 브라우저에서 종료 시 캐시 삭제를 설정하고, 종료 후 다시 열어 실제 삭제 여부를 확인하세요. 가이드 조치방법란에는 PC-08과 같은 OS 설치 문구가 기재돼 있습니다.'
 
+try {
+    . (Join-Path $PSScriptRoot "lib/report-notes.ps1")
+    $regOutput += Get-CiipRegistryNote 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Internet Settings\CACHE' Persistent 'HKCU Internet Settings\CACHE'
+} catch { $regOutput += "`n- 참고 HKCU CACHE Persistent: 확인 불가" }
+
 Save-DualResult -ItemId $ITEM_ID `
     -ItemName $ITEM_NAME `
     -Status $status `

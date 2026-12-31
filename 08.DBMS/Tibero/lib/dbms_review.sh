@@ -58,6 +58,16 @@ dbms_client_exec() {
         done
         suffix=" <<'$delimiter'"$'\n'"$sql"$'\n'"$delimiter"
     fi
+    # 참고 조회가 있는 항목에서만 원래 종료 코드와 표준 출력을 그대로 넘긴다.
+    # 오류 원문은 기록하지 않고 서버가 SQL을 처리했는지만 구분한다.
+    if declare -F dbms_reference_track >/dev/null && dbms_reference_track && [[ "$1" != pg_isready ]]; then
+        local ref_err ref_exit=0
+        {
+            ref_err=$(ciip_exec_with_display "$prefix" "$suffix" "$@" 2>&1 >&3 3>&-) || ref_exit=$?
+        } 3>&1
+        dbms_reference_connection "$ref_exit" "$ref_err" || :
+        return "$ref_exit"
+    fi
     ciip_exec_with_display "$prefix" "$suffix" "$@"
 }
 
@@ -217,6 +227,13 @@ dbms_prepare_record() {
             dbms_record[5]+="${dbms_record[5]:+$'\n'}- 대조 상태: ${dbms_record[6]}"
         fi
         dbms_record[6]=""
+    fi
+    # 조회를 실행하지 않는 안내문은 미리보기와 저장본에 똑같이 표시한다.
+    if declare -F tibero_reference_sql >/dev/null; then
+        local tb_note
+        if tb_note=$(tibero_reference_sql "$ITEM_ID" "${dbms_record[5]}") && [[ -n "$tb_note" ]]; then
+            dbms_record[5]+=$'\n'"- 참고 조회(제출 자료와 별도): $tb_note"
+        fi
     fi
 }
 

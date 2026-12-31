@@ -60,6 +60,12 @@ if scan="$(web_evidence_details=1 inspect_tomcat_web_descriptors contexts "$scop
     fi
 fi
 if [[ -n "$tc_details" ]]; then evidence+=$'\n'"$tc_details"; fi
+if ciip_reference_begin; then
+    evidence+="$(tc_context_notes "$@" 2>/dev/null || printf '\n- 참고 Context: 확인 불가')"
+    ciip_reference_end
+else
+    evidence+=$'\n- 참고 자료: 확인 불가 (임시 저장 실패)'
+fi
 tomcat_save_xml_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
     "" "$GUIDELINE_PURPOSE" \
     "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" "$GUIDELINE_CRITERIA_BAD" \

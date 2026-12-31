@@ -183,6 +183,9 @@ diagnose() {
     read_unix_service_state HP-UX snmp /etc
     apply_unix_service_state SNMP
 
+    if [[ -n "${SCRIPT_DIR:-}" ]] && source "$SCRIPT_DIR/lib/commercial_reference.sh"; then
+        unix_ref_snmp /etc/snmp/snmpd.conf /etc/snmp/snmpd.local.conf /etc/SnmpAgent.d/snmpd.conf /etc/snmpd.conf
+    fi
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \
