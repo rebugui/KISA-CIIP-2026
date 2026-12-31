@@ -174,16 +174,6 @@ unix_ref_trust() {
     done
 }
 
-unix_ref_ftp_mask() {
-    local ref_path
-    for ref_path in "$1/vsftpd.conf" "$1/vsftpd/vsftpd.conf"; do
-        [[ ! -e "$ref_path" && ! -L "$ref_path" ]] || unix_ref_file vs_mask "$ref_path" local_umask
-    done
-    for ref_path in "$1/proftpd.conf" "$1/proftpd/proftpd.conf"; do
-        [[ ! -e "$ref_path" && ! -L "$ref_path" ]] || unix_ref_file pro_mask "$ref_path" Umask
-    done
-}
-
 unix_ref_wrappers() {
     unix_ref_file wrappers "$1/hosts.allow" "연속 규칙·옵션"
     unix_ref_file wrappers "$1/hosts.deny" "연속 규칙·옵션"

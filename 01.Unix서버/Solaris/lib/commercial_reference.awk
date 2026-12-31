@@ -101,8 +101,6 @@ END {
         }
     }
 }
-pick == "vs_mask" && /^[[:space:]]*local_umask[[:space:]]*=/ { show($0) }
-pick == "pro_mask" && tolower($1)=="umask" { show($0) }
 pick == "anonymous" && tolower($0) ~ /^[[:space:]#;]*anonymous_enable[[:space:]]*=/ { show($0) }
 pick ~ /^(anon|dfstab|exim)$/ {
     $0=continued $0
