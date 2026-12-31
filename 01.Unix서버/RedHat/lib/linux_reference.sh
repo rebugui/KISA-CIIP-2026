@@ -283,10 +283,10 @@ linux_reference() {
                 ref_label=${BASH_REMATCH[2]}
                 ref_path=${BASH_REMATCH[3]}
                 case "$ref_file" in
-                    /etc/profile|/etc/csh.login|/etc/csh.cshrc|/etc/login.defs|/etc/vsftpd.conf|/etc/vsftpd/vsftpd.conf)
+                    /etc/profile|/etc/csh.login|/etc/csh.cshrc|/etc/login.defs)
                         if [[ "$ref_path" == unknown ]]; then
                             linux_rows "$ref_file" "복합 umask $ref_label" '
-                                FNR==n && match($0,/(local_)?[Uu][Mm][Aa][Ss][Kk][[:space:]=]+[^;#&|]+/) {
+                                FNR==n && match($0,/[Uu][Mm][Aa][Ss][Kk][[:space:]=]+[^;#&|]+/) {
                                     print substr($0,RSTART,RLENGTH)
                                 }' -v n="$ref_label"
                         elif [[ "$ref_path" =~ ^[0-7]{1,4}$ ]] && (( (8#$ref_path & 0022) == 0022 )); then

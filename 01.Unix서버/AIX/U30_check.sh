@@ -216,23 +216,9 @@ diagnose() {
         status="수동진단"
         inspection_summary="전역 UMASK 설정이 확인되지 않아 계정별 로그인 세션의 적용값을 확인해야 합니다."
     fi
-    # 가이드의 FTP UMASK 설정(vsFTP, ProFTP)은 로그인 셸과 별개로 FTP로 올린 파일에 적용된다.
-    local ftp_weak=0 ftp_unknown=0 ftp_details=""
-    audit_unix_ftp_umask /etc
-    command_result+="$ftp_details"
-    if (( ftp_weak > 0 )); then
-        if [[ "$diagnosis_result" == VULNERABLE ]]; then
-            inspection_summary+=" FTP 서버의 UMASK도 쓰기 권한을 차단하지 않습니다."
-        else
-            inspection_summary="FTP 서버 설정의 UMASK가 그룹 또는 기타 사용자의 쓰기 권한을 차단하지 않습니다."
-        fi
-        diagnosis_result="VULNERABLE"
-        status="취약"
-    elif (( ftp_unknown > 0 )) && [[ "$diagnosis_result" == GOOD ]]; then
-        diagnosis_result="MANUAL"
-        status="수동진단"
-        inspection_summary="FTP 서버 설정의 UMASK를 확인할 수 없습니다. vsFTP의 local_umask와 ProFTP의 Umask 값을 확인하세요."
-    fi
+    # 가이드의 FTP UMASK 설정(vsFTP, ProFTP)도 판정에 넣는다.
+    source "$SCRIPT_DIR/lib/ftp_umask.sh"
+    apply_unix_ftp_umask /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd.conf /etc/proftpd/proftpd.conf
     ciip_account_gate --homes /etc/passwd passwd
 
     # 결과 생성 (PC 패턴: 스크립트에서 모드 확인 후 처리)

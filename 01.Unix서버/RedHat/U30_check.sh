@@ -47,17 +47,17 @@ diagnose() {
     local inspection_summary="전역 UMASK와 대상 로그인 세션의 적용값을 확인하세요."
     local command_result="- UMASK: 확인 불가 (시작 파일이 없거나 조회 실패)" command_executed=""
     local files=() file output value context uid_min uid home shell invalid=0 safe=0 weak=0
-    local reviewed_homes=$'\n' proftpd_seen=$'\n'
+    local reviewed_homes=$'\n'
     local account display location index row weak_list="" invalid_list=""
     local -a weak_at=()
-    local proftpd_start include profile_line="" profile_weak=false ftp_invalid=0 ftp_weak=0
+    local profile_line="" profile_weak=false
     local -a home_files=()
     if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
           ( ! -d /etc/profile.d || ! -r /etc/profile.d || ! -x /etc/profile.d ) ]]; then
         invalid=$((invalid + 1))
         invalid_list+=$'\n  - /etc/profile.d (목록 확인 불가)'
     fi
-    for file in /etc/profile /etc/bash.bashrc /etc/bashrc /etc/profile.d/*.sh /etc/profile.d/sh.local /etc/csh.cshrc /etc/csh.login /etc/login.defs /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf; do
+    for file in /etc/profile /etc/bash.bashrc /etc/bashrc /etc/profile.d/*.sh /etc/profile.d/sh.local /etc/csh.cshrc /etc/csh.login /etc/login.defs; do
         [[ -f "$file" ]] && files+=("$file")
     done
 
@@ -95,57 +95,12 @@ diagnose() {
         invalid_list+=$'\n  - /etc/passwd (읽기 불가)'
     fi
 
-    # ProFTPD는 Include로 읽는 파일의 Umask도 적용한다. 목록 끝에 붙여 다른 설정과 구분한다.
-    # 확인하지 못한 ProFTPD 설정은 따로 세어 양호만 막고, 다른 설정으로 확인한 취약은 바꾸지 않는다.
-    proftpd_start=${#files[@]}
-    for file in /etc/proftpd.conf /etc/proftpd/proftpd.conf; do
-        [[ -f "$file" ]] && files+=("$file")
-    done
-    for ((index=proftpd_start; index<${#files[@]}; index++)); do
-        if [[ ! -r "${files[index]}" ]]; then
-            ftp_invalid=$((ftp_invalid + 1))
-            ciip_display_name display "${files[index]}"
-            invalid_list+=$'\n'"  - $display (읽기 불가)"
-            unset 'files[index]'
-            files=(${files[@]+"${files[@]}"})
-            index=$((index - 1))
-            continue
-        fi
-        proftpd_seen+="${files[index]}"$'\n'
-        while IFS= read -r include; do
-            [[ "$include" != */ ]] || include+='*'
-            [[ ! -d "$include" ]] || include+='/*'
-            row=${include%/*}
-            if [[ "$include" != /* || "$row" == *[*?[]* || ! -r "$row" || ! -x "$row" ||
-                  ( "$include" != *[*?[]* && ! -f "$include" ) ]]; then
-                ftp_invalid=$((ftp_invalid + 1))
-                ciip_display_name display "${files[index]}"
-                invalid_list+=$'\n'"  - $display (Include 대상 확인 불가)"
-                continue
-            fi
-            while IFS= read -r -d '' file; do
-                [[ ! -f "$file" || "$proftpd_seen" == *$'\n'"$file"$'\n'* ]] || files+=("$file")
-                proftpd_seen+="$file"$'\n'
-            done < <(shopt -s nullglob; IFS=; for file in $include; do printf '%s\0' "$file"; done)
-        done < <(command_exec awk '{ sub(/#.*/, "") } tolower($1) == "include" { sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+/, ""); sub(/[[:space:]]+$/, ""); gsub(/"/, ""); print }' "${files[index]}" 2>/dev/null)
-    done
-
     # 파일명에 개행이 있어도 한 설정이 한 행이 되도록 인자 번호로 위치를 전달한다.
     if (( ${#files[@]} )) &&
-       output="$(command_exec awk -v proftpd="$proftpd_start" '
+       output="$(command_exec awk '
             BEGIN { for (i=1; i<ARGC; i++) pos[ARGV[i]]=i-1 }
             function emit(v) { print pos[FILENAME] ":" FNR ":" v }
             { sub(/#.*/, "") }
-            # ProFTPD의 Umask는 파일용과 폴더용 값 두 개를 받는다. 안전한 값은 세지 않고, 조건 블록 안의 값은 적용 여부를 알 수 없다.
-            pos[FILENAME] >= proftpd {
-                if (FNR == 1) optional=0
-                if (tolower($1) ~ /^<if/) optional++
-                else if (tolower($1) ~ /^<\/if/) optional--
-                if (tolower($1) != "umask") next
-                for (i=2; i<=NF || i==2; i++)
-                    if ($i !~ /^[0-7]?[0-7]?[2367][2367]$/) { emit(optional || NF > 3 ? "unknown" : ($i == "" ? "unknown" : $i)); break }
-                next
-            }
             # 기본 셸의 0 보정은 독립적인 UMASK 설정 근거로 세지 않는다.
             FILENAME == "/etc/bashrc" && /^[[:space:]]*\[ `umask` -eq 0 \] && umask 022[[:space:]]*$/ { next }
             !guard && FILENAME == "/etc/csh.cshrc" && /^[[:space:]]*if \( `umask` == 0 \) then[[:space:]]*$/ {
@@ -161,12 +116,6 @@ diagnose() {
             END { if (guard) print pos["/etc/csh.cshrc"] ":" guard ":unknown" }
             FILENAME == "/etc/login.defs" && $1 == "UMASK" {
                 emit(NF == 2 ? $2 : "unknown")
-                next
-            }
-            FILENAME ~ /vsftpd[.]conf$/ {
-                line=$0
-                gsub(/[[:space:]]/, "", line)
-                if (line ~ /^local_umask=/) { sub(/^[^=]*=/, "", line); emit(line == "" ? "unknown" : line) }
                 next
             }
             FILENAME != "/etc/login.defs" && $1 == "export" && NF == 2 && $2 == "umask" { next }
@@ -187,13 +136,12 @@ diagnose() {
                 [[ ! "$value" =~ ^[0-7]{1,4}$ ]] || (( (8#$value & 0022) == 0022 )) || profile_weak=true
             fi
             if [[ ! "$value" =~ ^[0-7]{1,4}$ ]] || (( 8#$value > 0777 )); then
-                if (( index < proftpd_start )); then invalid=$((invalid + 1)); else ftp_invalid=$((ftp_invalid + 1)); fi
+                invalid=$((invalid + 1))
                 invalid_list+=$'\n'"  - $location (UMASK 해석 불가)"
             elif (( (8#$value & 0022) == 0022 )); then
                 safe=$((safe + 1))
             else
                 weak=$((weak + 1))
-                (( index < proftpd_start )) || ftp_weak=$((ftp_weak + 1))
                 weak_at+=("$index ${row%%:*}")
                 weak_list+=$'\n'"  - $location (UMASK $value)"
             fi
@@ -201,8 +149,8 @@ diagnose() {
         context="$(command_exec umask)"
         command_result="- 진단 프로세스 UMASK: $context"$'\n'"- 그룹·기타 쓰기 차단: ${safe}건"
         command_result+=$'\n'"- 그룹·기타 쓰기 미차단: ${weak}건$weak_list"
-        command_result+=$'\n'"- 해석 또는 접근 불가: $((invalid + ftp_invalid))건$invalid_list"
-        if (( invalid == 0 && safe == 0 && (weak > ftp_weak || (weak > 0 && ftp_invalid == 0)) )); then
+        command_result+=$'\n'"- 해석 또는 접근 불가: ${invalid}건$invalid_list"
+        if (( invalid == 0 && safe == 0 && weak > 0 )); then
             # 조건문이나 함수 안에만 있는 값은 적용 여부를 알 수 없다. 셸 파일이 아닌 설정의 값은 그대로 적용된다.
             for row in "${weak_at[@]}"; do
                 file=${files[${row%% *}]}
@@ -224,7 +172,7 @@ diagnose() {
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="로그인할 때 마지막에 적용되는 /etc/profile의 UMASK가 그룹 또는 기타 사용자의 쓰기 권한을 차단하지 않습니다."
-        elif (( invalid == 0 && ftp_invalid == 0 && safe > 0 && weak == 0 )); then
+        elif (( invalid == 0 && safe > 0 && weak == 0 )); then
             diagnosis_result="GOOD"
             status="양호"
             inspection_summary="확인한 UMASK 설정이 그룹과 기타 사용자의 쓰기 권한을 차단합니다."
@@ -305,6 +253,9 @@ diagnose() {
             inspection_summary="PAM의 pam_umask 설정 때문에 로그인할 때 그룹이나 기타 사용자의 쓰기를 막지 않는 UMASK가 적용될 수 있습니다. 적용값을 확인하고 필요하면 /etc/profile에 umask 022를 설정하세요."
         fi
     fi
+    # 가이드의 FTP UMASK 설정(vsFTP, ProFTP)도 판정에 넣는다.
+    source "$SCRIPT_DIR/lib/ftp_umask.sh"
+    apply_unix_ftp_umask /etc/vsftpd.conf /etc/vsftpd/vsftpd.conf /etc/proftpd.conf /etc/proftpd/proftpd.conf
     ciip_account_gate --homes /etc/passwd passwd
     save_dual_result \
         "${ITEM_ID}" \
