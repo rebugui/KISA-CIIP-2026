@@ -127,7 +127,7 @@ diagnose() {
         command_processes
         for process_file in /proc/[0-9]*/comm; do
             { read -r process_name <"$process_file"; } 2>/dev/null || continue
-            case "$process_name" in blkmapd|rpc.idmapd|rpc.statd) helpers+="$process_name " ;; esac
+            case "$process_name" in blkmapd|rpc.idmapd|rpc.statd|lockd|rpc.lockd) helpers+="$process_name " ;; esac
         done
         if [[ -n "$helpers" ]]; then
             diagnosis_result="MANUAL"
