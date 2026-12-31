@@ -252,10 +252,61 @@ diagnose() {
             telnet_manual=true
             command_result+="- /etc/pam.d/login: 확인 불가 (읽기 권한 없음)${newline}"
         elif [ -f "$pam_login_file" ]; then
-            pam_login_output=$(command_exec grep -E "^[[:space:]]*auth[[:space:]]+(required|requisite)[[:space:]].*pam_securetty.so" "$pam_login_file" 2>/dev/null || echo "")
-            if [ -n "$pam_login_output" ]; then
-                # pam_securetty.so가 설정되어 있으면 /etc/securetty가 있어야 함
-                command_result+="- /etc/pam.d/login: ${pam_login_output//$newline/, }${newline}"
+            # 제어 필드 뒤의 모듈만 본다. 주석이나 다른 모듈의 인자는 제외한다.
+            local pam_row pam_rules="" pam_review=false pam_incomplete=false
+            if ! pam_login_output=$(command_exec awk '
+                {
+                    # 이어진 행의 경계만 공백 하나로 바꾸고 보고용 대소문자는 유지한다.
+                    if (held == "") {
+                        # 양호 근거는 첫 줄에 제어값과 모듈이 모두 있는 경우로 제한한다.
+                        direct=($0 ~ /^[[:space:]]*auth[[:space:]]+(required|requisite)[[:space:]]+([^[:space:]]*\/)?pam_securetty[.]so/)
+                    } else {
+                        sub(/^[[:space:]]+/, "")
+                        $0=held $0
+                        held=""
+                    }
+                    if ($0 !~ /#/ && sub(/[[:space:]]*\\[[:space:]]*$/, " ")) {
+                        held=$0
+                        next
+                    }
+                    if (tolower($1) !~ /^-?auth$/) next
+                    line=$0
+                    sub(/#.*/, "", line)
+                    sub(/^[[:space:]]*[^[:space:]]+[[:space:]]+/, "", line)
+                    if (line ~ /^\[/) {
+                        if (!sub(/^\[[^]]*\][[:space:]]+/, "", line)) next
+                    } else if (!sub(/^[^[:space:]]+[[:space:]]+/, "", line)) next
+                    if (line ~ /^([^[:space:]]*\/)?pam_securetty[.]so([[:space:]]|$)/) {
+                        print
+                        if (!direct) review=1
+                    }
+                }
+                END {
+                    if (review) print "REVIEW"
+                    if (tolower(held) ~ /^[[:space:]]*-?auth[[:space:]]/) print "INCOMPLETE"
+                }
+            ' "$pam_login_file" 2>/dev/null); then
+                telnet_manual=true
+                command_result+="- /etc/pam.d/login: 확인 불가 (조회 실패)${newline}"
+            elif [ -n "$pam_login_output" ]; then
+                while IFS= read -r pam_row; do
+                    case "$pam_row" in
+                        REVIEW) pam_review=true ;;
+                        INCOMPLETE) pam_incomplete=true ;;
+                        *) pam_rules+="${pam_rules:+, }$pam_row" ;;
+                    esac
+                done <<< "$pam_login_output"
+                if [[ -n "$pam_rules" ]]; then
+                    command_result+="- /etc/pam.d/login: $pam_rules${newline}"
+                fi
+                if [[ "$pam_review" == true ]]; then
+                    telnet_manual=true
+                    command_result+="- pam_securetty.so 제어값과 실제 로그인 차단 여부 확인 필요${newline}"
+                fi
+                if [[ "$pam_incomplete" == true ]]; then
+                    telnet_manual=true
+                    command_result+="- /etc/pam.d/login: 확인 불가 (미완성 auth 행)${newline}"
+                fi
             else
                 # securetty 파일이 있지만 모듈이 없으면 securetty가 무시됨
                 telnet_secure=false

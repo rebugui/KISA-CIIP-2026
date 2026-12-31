@@ -74,6 +74,7 @@ inspect_app_bases() {
             tc_note "환경변수로 지정한 경로: $given (실행 중인 Tomcat과 달라 점검하지 않음)"
         fi
     fi
+    local install_apps="${home%/}/webapps" deployed_install=0
     local marker="$home/bin/catalina.sh"
     local shipped_root="$home/webapps.dist/ROOT/index.jsp"
     app_bases="$(inspect_tomcat_app_bases "$catalina_base" "$home" 2>/dev/null)" ||
@@ -94,6 +95,7 @@ inspect_app_bases() {
                 details+=$'\n'"- 배포 경로: 확인 불가 (${display:-미지정})"
                 continue
             fi
+            if [[ -n "$home" && "$app_base" -ef "$install_apps" ]]; then deployed_install=1; fi
             ciip_display_name display "$app_base"
             details+=$'\n'"- 배포 경로: $display"
             for path in docs examples docs.war examples.war; do
@@ -121,6 +123,26 @@ inspect_app_bases() {
                 details+=$'\n'"- 시작 페이지 확인 불가: $display/ROOT"
             fi
         done <<< "$app_bases"
+        # Installation files outside every Host need review, not a deployment verdict.
+        if [[ -n "$home" && "$deployed_install" == 0 ]]; then
+            ciip_display_name display "$install_apps"
+            if [[ ! -x "$home" || ( ( -e "$install_apps" || -L "$install_apps" ) &&
+                  ( ! -d "$install_apps" || ! -r "$install_apps" || ! -x "$install_apps" ) ) ]]; then
+                incomplete=$((incomplete + 1))
+                details+=$'\n'"- 설치 경로 확인 불가: $display"
+            elif [[ -d "$install_apps" ]]; then
+                for path in docs examples docs.war examples.war; do
+                    if default_content_exists "$install_apps" "$path"; then
+                        details+=$'\n'"- 설치 폴더 기본 콘텐츠 (사용 여부 확인): $display/$path"
+                    elif [[ $? == 2 ]]; then
+                        details+=$'\n'"- 설치 폴더 기본 콘텐츠 확인 불가: $display/$path"
+                    else
+                        continue
+                    fi
+                    incomplete=$((incomplete + 1))
+                done
+            fi
+        fi
         evidence="- 기본 콘텐츠: ${found}건
 - 추가 확인: ${incomplete}건$details"
         if (( incomplete && ! found )); then

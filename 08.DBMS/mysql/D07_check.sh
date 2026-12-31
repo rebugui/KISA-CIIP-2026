@@ -25,7 +25,7 @@ collect_dbms_processes() {
     for status_file in /proc/[0-9]*/status; do
         [[ -r "$status_file" ]] || continue
         command_value awk -v names=" $* " -v platform="$platform" '
-            $1 == "Name:" { name = (platform == "Oracle" ? tolower($2) : $2) }
+            $1 == "Name:" && NF == 2 { name = (platform == "Oracle" ? tolower($2) : $2) }
             $1 == "State:" { state = $2 }
             $1 == "Uid:" { uid = $3 }
             END {
@@ -102,7 +102,7 @@ diagnose_dbms_service_account() {
         if (( unresolved )); then
             evidence="- 대상 데몬: 확인 불가 (유효 UID 또는 프로세스 상태 조회 실패)"
         else
-            evidence="- mysqld·mariadbd 유효 UID: 확인 불가 (조회 범위에서 실행 계정 미확인)"
+            evidence="- mysqld·mariadbd·mysqld-debug·mysqld.bin 유효 UID: 확인 불가 (조회 범위에서 실행 계정 미확인)"
         fi
     fi
 
@@ -156,9 +156,9 @@ mysql_instance_owner() {
     ' "$data_dir/auto.cnf" 2>/dev/null) || return 1
     [[ "$uuid" == "$local_uuid" ]] || return 1
     owner=$(command_exec LC_ALL=C awk -v pid="$pid" '
-        $1=="Tgid:" { tgid=$2 } $1=="Name:" { name=$2 }
+        $1=="Tgid:" { tgid=$2 } $1=="Name:" && NF==2 { name=$2 }
         $1=="State:" { state=$2 } $1=="Uid:" { uid=$3 }
-        END { if (tgid!=pid || name!~/^(mysqld|mariadbd)$/ || state!~/^[A-WY]$/ || uid!~/^[0-9]+$/) exit 1; print uid }
+        END { if (tgid!=pid || name!~/^(mysqld|mariadbd|mysqld-debug|mysqld[.]bin)$/ || state!~/^[A-WY]$/ || uid!~/^[0-9]+$/) exit 1; print uid }
     ' "/proc/$pid/status" 2>/dev/null) || return 1
     printf 'server_uuid=%s, mysqld PID=%s, effective UID=%s\n' "$uuid" "$pid" "$owner"
 }
@@ -202,5 +202,6 @@ catalog_require_server_host "${DB_HOST:-localhost}" "DB 서비스 프로세스�
 if [[ -n "${DB_HOST:-}${DB_PORT:-}${MYSQL_UNIX_PORT:-}${MYSQL_TCP_PORT:-}${MYSQL_HOST:-}${CIIP_MYSQL_SERVER_UUID:-}" ]]; then
     diagnose_mysql_instance_owner
 else
-    diagnose_dbms_service_account MySQL mysqld mariadbd
+    # All four names fit the Linux comm limit (15 bytes). Never match prefixes.
+    diagnose_dbms_service_account MySQL mysqld mariadbd mysqld-debug mysqld.bin
 fi

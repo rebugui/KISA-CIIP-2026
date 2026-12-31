@@ -65,13 +65,17 @@ unset DB_PASSWORD
 
 `DB_PORT`를 지정하면 `DB_HOST=localhost`에서도 해당 포트에 TCP로 연결합니다. Unix 기본 소켓으로 진단하려면 `DB_HOST=localhost`로 설정하고 `DB_PORT`를 지정하지 않습니다.
 
-MySQL D-07은 실행 중인 인스턴스와 같은 Linux PID 공간에서 점검합니다. TCP는 `DB_HOST`와 `DB_PORT`를, Unix 소켓은 `DB_HOST=localhost`와 `MYSQL_UNIX_PORT`를 지정합니다. 연결한 DB의 `performance_schema.threads`에서 메인 스레드의 OS ID를 조회하고, 서버 UUID와 로컬 데이터 디렉터리의 `auto.cnf`, PID 파일과 실제 유효 UID를 대조합니다. 해당 자료를 읽을 수 없거나 별도 DBA 제출본만 있으면 수동진단입니다. 대상을 지정하지 않으면 호스트에 보이는 데몬을 점검합니다. [MySQL 스레드 테이블](https://dev.mysql.com/doc/refman/8.4/en/performance-schema-threads-table.html)
+MySQL D-07은 실행 중인 인스턴스와 같은 Linux PID 공간에서 점검합니다. TCP는 `DB_HOST`와 `DB_PORT`를, Unix 소켓은 `DB_HOST=localhost`와 `MYSQL_UNIX_PORT`를 지정합니다. 연결한 DB의 `performance_schema.threads`에서 메인 스레드의 OS ID를 조회하고, 서버 UUID와 로컬 데이터 디렉터리의 `auto.cnf`, PID 파일과 실제 유효 UID를 대조합니다. 해당 자료를 읽을 수 없거나 별도 DBA 제출본만 있으면 수동진단입니다. 대상을 지정하지 않으면 호스트에서 프로세스 이름이 `mysqld`, `mariadbd`, `mysqld-debug`, `mysqld.bin` 중 하나와 일치하는 데몬을 모두 확인합니다. `mysqld_safe`는 제외합니다. [MySQL 스레드 테이블](https://dev.mysql.com/doc/refman/8.4/en/performance-schema-threads-table.html)
 
 MySQL 계정 및 권한 점검에는 대상 인스턴스의 전체 카탈로그를 조회할 수 있는 승인된 계정을 사용합니다. 승인 목록은 `D-02`의 `CIIP_MYSQL_APPROVED_ACCOUNTS`, `D-11`의 `CIIP_MYSQL_SYSTEM_TABLE_APPROVED_ADMINS`, `D-21`의 `CIIP_MYSQL_GRANT_OPTION_APPROVED_ADMINS`에 지정합니다. 각 파일에는 `사용자@호스트`를 한 줄에 하나씩 기록합니다. `D-04`의 `CIIP_MYSQL_APPROVED_ADMIN_GRANTS`에는 `사용자@호스트|SYSTEM:ADMIN`을 사용합니다.
 
 `D-03`의 기관 정책 기준은 `CIIP_MYSQL_PASSWORD_MAX_DAYS`, `CIIP_MYSQL_PASSWORD_MIN_LENGTH`, `CIIP_MYSQL_PASSWORD_MIN_NUMBER_COUNT`(숫자), `CIIP_MYSQL_PASSWORD_MIN_MIXED_CASE_COUNT`(영문 대·소문자 각각), `CIIP_MYSQL_PASSWORD_MIN_SPECIAL_CHAR_COUNT`(특수문자)로 지정합니다. 요구하지 않는 문자 종류는 `0`을 입력합니다. 문자 종류 기준이 없거나 형식이 틀리면 양호를 내지 않습니다. 사용 기간이 무제한인 계정은 `CIIP_MYSQL_PASSWORD_MAX_DAYS`를 지정하면 취약, 지정하지 않으면 수동진단입니다. `LOW` 정책은 문자 종류를 검사하지 않으므로 0개로 비교합니다. `D-06`의 `CIIP_MYSQL_ACCOUNT_USAGE_EVIDENCE`에는 실제 로그인 증적에서 확인한 `사용자@호스트<TAB>사용유형`을 기록합니다. 사용 유형은 `INDIVIDUAL`, `SHARED`, `NON_INTERACTIVE`, `UNKNOWN`입니다. 증적이 필요한 항목은 해당 자료를 제공해야 양호 또는 취약을 확정할 수 있습니다.
 
-`D-14`는 `CIIP_MYSQL_CONFIG`를 지정하지 않으면 표준 위치와 실행 중인 서버의 인자에서 옵션 파일을 찾아 포함 파일까지 권한을 확인합니다. 실행 중인 서버를 찾지 못하면 양호를 내지 않습니다. `D-17`은 감사 로그 테이블에 접근할 수 있는 계정을 `CIIP_MYSQL_SYSTEM_TABLE_APPROVED_ADMINS` 목록과 비교합니다. 관리 권한이 있지만 목록에 없는 계정은 수동진단, 일반 계정은 취약입니다.
+`D-14`는 `CIIP_MYSQL_CONFIG`를 지정하지 않으면 표준 위치와 실행 중인 서버의 인자에서 옵션 파일을 찾아 포함 파일까지 권한을 확인합니다. Linux에서는 서버 PID의 `/proc/<PID>/cmdline`에서 공백을 포함한 실행 인수를 읽고, 읽을 수 없으면 `ps`를 사용합니다. 실행 인수 `--datadir`, 서버 옵션의 `datadir`와 작업 디렉터리(`/proc/<PID>/cwd`)를 대조합니다. 설정값이 없으면 작업 디렉터리를 사용합니다. 작업 디렉터리를 읽지 못해도 서버가 하나이고 확인된 절대 경로 설정이 서로 일치하면 그 경로를 점검하고 근거를 표시합니다. 이때 실행 인수 없이 옵션 파일에만 경로가 있으면 서버를 시작한 뒤 파일이 바뀌었을 수 있으므로 양호를 내지 않습니다. 경로가 어긋나거나 확인할 수 없으면 수동진단입니다.
+
+데이터 폴더와 `ib_logfile*`, `#innodb_redo` 폴더 및 그 안의 파일은 기타 사용자가 경로를 통과해 수정할 수 있으면 취약입니다. 데이터 폴더가 링크이면 실제 경로를 확인하고 링크 교체가 가능한 위치는 수동진단합니다. 그룹 쓰기는 서버 계정의 기본 그룹에 그 계정만 속한 경우 허용하며, 다른 구성원이 있거나 확인할 수 없으면 수동진단입니다. 옵션 파일의 그룹 쓰기는 기존대로 취약입니다. 읽기 권한만으로는 취약으로 보지 않습니다.
+
+`D-17`은 감사 로그 테이블에 접근할 수 있는 계정을 `CIIP_MYSQL_SYSTEM_TABLE_APPROVED_ADMINS` 목록과 비교합니다. 관리 권한이 있지만 목록에 없는 계정은 수동진단, 일반 계정은 취약입니다.
 
 MySQL 8.0.46·8.4.13에서 `D-08`은 `mysql.user`의 `User`, `plugin`, `account_locked` 열 조회로 검증했습니다. `D-05`와 `D-09`를 함께 점검할 때는 `Password_reuse_history`, `Password_reuse_time`, `User_attributes`도 사용합니다. 이 세 점검은 인증 문자열 열을 읽지 않고 판정합니다. 전체 일괄 진단에서 다른 항목은 추가 조회 권한이나 별도 증적이 필요할 수 있습니다.
 
@@ -92,6 +96,8 @@ PostgreSQL Bash 스크립트의 SQL 연결에는 `DB_ADMIN_USER`, `DB_ADMIN_PASS
 **PostgreSQL DBA 조회 결과 제출**
 
 카탈로그를 조회하는 17개 항목은 `--print-evidence-sql`로 DBA용 읽기 전용 SQL을 출력합니다. 예를 들어 `bash D04_check.sh --print-evidence-sql > d04.sql`을 실행한 뒤 DBA가 같은 서버의 `postgres` DB에서 `psql -XqAt -f d04.sql > d04.rows`로 수집합니다. D-11·18·21은 접속 가능한 모든 DB에서 수집하고, D-26은 원래 점검과 동일한 로그인 역할을 사용하세요. D-14의 파일 권한은 대상 OS에서 확인합니다.
+
+PostgreSQL `D-11`은 각 DB에서 `information_schema`의 실제 테이블과 열에 설치 후 추가된 쓰기 권한도 확인합니다. `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE`, `TRIGGER`, `REFERENCES`가 대상이며 기본 조회 권한은 제외합니다. `PUBLIC`에 부여했거나 비관리자 로그인 역할이 직접 부여, 상속 또는 `SET ROLE`로 사용할 수 있으면 취약입니다. 역할 전환 가능 여부는 PostgreSQL 16 이상에서 `SET`, 이전 버전에서 `MEMBER`로 확인합니다. 추가 권한을 집계할 때는 `pg_catalog`와 합쳐 DB별로 같은 로그인 역할을 한 번만 셉니다. 비관리자 로그인 역할이 사용할 수 없는 부여는 판정에서 제외하고, 직접 접속 시 권한을 받은 역할 이름만 현황에 참고로 표시합니다. 이전 제출 자료에서 위반이 확인되면 취약으로 유지합니다. 위반이 없으면 새 검사 범위가 빠져 수동진단이므로 새 SQL로 자료를 다시 수집하세요.
 
 PostgreSQL `D-14`는 데이터 디렉터리의 `postmaster.pid`와 서버 시작 시각을 비교해 같은 서버에서 실행 중인지 확인합니다. 같은 서버이면 설정 파일, 데이터 디렉터리, 로그와 서버 계정의 `.psql_history` 권한을 확인합니다. `include`, `include_if_exists`, `include_dir`로 지정한 파일은 비어 있어도 확인합니다. 이 파일이 있는 폴더와 `include_dir` 폴더에 그룹이나 기타 사용자의 쓰기 권한이 있으면 서버가 읽을 설정 파일을 넣거나 바꿀 수 있으므로 취약입니다. 이 폴더들의 상위 폴더는 기타 사용자의 쓰기 권한만 판정합니다. `pg_hba.conf`와 `pg_ident.conf`에서 `@파일`로 지정한 파일과 그 폴더도 같은 기준으로 확인합니다. 설정 파일, 데이터 디렉터리, 상위 디렉터리, 로그와 `.psql_history`의 소유자가 root나 서버 계정이 아니면 소유자를 표시하고 수동진단으로 기록합니다. 데이터 디렉터리를 읽을 수 있는 root나 서버 계정으로 실행하세요. `CIIP_POSTGRES_LOCAL_FILESYSTEM`에 1을 지정하면 비교를 생략하고, 0을 지정하면 파일을 확인하지 않습니다.
 

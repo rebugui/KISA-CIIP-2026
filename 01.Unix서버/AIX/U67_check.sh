@@ -19,12 +19,14 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "${SCRIPT_DIR}/lib/unix_evidence.sh"
 command_log_start
 
 audit_unix_log_permissions() {
     local path totals files=0 violations=0 links=0 pending=0 traversal_ok=false
     local ls_flags=-ldL owner_flag=-user platform
     local inspect_file details=""
+    local extra_files=0 unavailable="" skipped_links=0 skipped_pending=0
     local roots=() find_options=(-H)
     platform=$(command_exec uname -s)
     case "$platform" in
@@ -38,6 +40,20 @@ audit_unix_log_permissions() {
     esac
 
     for path in "$@"; do
+        case "$path" in
+            /var/adm/wtmp|/var/adm/cron/log)
+                if [[ -f "$path" ]]; then
+                    extra_files=$((extra_files + 1))
+                elif [[ -e "$path" || -L "$path" ]] || unix_path_blocked "$path"; then
+                    if [[ -L "$path" ]]; then
+                        skipped_links=$((skipped_links + 1))
+                    else
+                        skipped_pending=$((skipped_pending + 1))
+                    fi
+                    unavailable+=$'\n'"- $path: 일반 로그 파일 확인 불가"
+                    continue
+                fi ;;
+        esac
         [[ -e "$path" || -L "$path" ]] || continue
         # Resolve a directory operand without following symlinks within it.
         if [[ -z "${find_options[0]:-}" && -L "$path" && -d "$path" ]]; then
@@ -68,6 +84,7 @@ audit_unix_log_permissions() {
                     fi
                     if [[ "$0" == violation ]]; then
                         printf "violation\n"
+                        case "$entry" in /var/adm/wtmp|/var/adm/cron/log) printf "aix_notice\n" ;; esac
                         reason="위반"
                     fi
                     if [[ "$reason" != ok ]]; then
@@ -103,7 +120,11 @@ audit_unix_log_permissions() {
                     done
                 ' ciip-log-link "$platform" {} + 2>/dev/null |
             awk '$1=="detail" { print substr($0,8); next }
-                 { n[$1]++ } END { print n["file"]+0, n["violation"]+0, n["link"]+0, n["pending"]+0 }'
+                 { n[$1]++ }
+                 END {
+                     if (n["aix_notice"]) print "- AIX 기본 상태에서는 소유자가 adm 등일 수 있으므로, 변경 전에 로그인 기록·cron 동작에 미치는 영향을 확인하세요."
+                     print n["file"]+0, n["violation"]+0, n["link"]+0, n["pending"]+0
+                 }'
         ); then
             traversal_ok=true
         fi
@@ -115,8 +136,8 @@ audit_unix_log_permissions() {
     fi
 
     printf -v command_result -- '- 일반 로그 파일: %s개\n- 소유자 또는 권한 위반: %s개\n- 별도 확인할 심볼릭 링크: %s개\n- 별도 확인할 확장 권한 또는 조회 실패: %s개' \
-        "$files" "$violations" "$links" "$pending"
-    command_result+="$details"
+        "$files" "$violations" "$((links + skipped_links))" "$((pending + skipped_pending))"
+    command_result+="$details$unavailable"
     if [[ "$traversal_ok" == false ]]; then
         command_result+=$'\n'"- 로그 경로: 조회 실패 또는 일부 경로 미확인"
     fi
@@ -125,7 +146,7 @@ audit_unix_log_permissions() {
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="root 소유가 아니거나 0644 허용 범위를 벗어난 로그 파일이 있습니다."
-    elif [[ "$traversal_ok" == false ]] || (( files == 0 || links > 0 || pending > 0 )); then
+    elif [[ "$traversal_ok" == false || -n "$unavailable" ]] || (( files <= extra_files || links > 0 || pending > 0 )); then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="미확인 로그 경로, 별도 로그 저장 위치 또는 확장 권한을 검토하세요."
@@ -157,7 +178,8 @@ GUIDELINE_REMEDIATION="디렉터리 내 로그 파일 소유자 및 권한 변�
 
 diagnose() {
     local status inspection_summary command_result
-    audit_unix_log_permissions "/var/log" "/var/adm/messages" /var/adm/*.log /var/adm/syslog /var/adm/sulog
+    audit_unix_log_permissions "/var/log" "/var/adm/messages" /var/adm/*.log /var/adm/syslog /var/adm/sulog \
+        /var/adm/wtmp /var/adm/cron/log
 
     save_dual_result \
         "${ITEM_ID}" \

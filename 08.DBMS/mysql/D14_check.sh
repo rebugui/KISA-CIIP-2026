@@ -10,7 +10,7 @@
 # @Platform    : MySQL
 # @Severity    : 중
 # @Title       : 데이터베이스의 주요 설정 파일, 비밀번호 파일 등과 같은 주요 파일들의 접근 권한이 적절하게 설정
-# @Description : MySQL 옵션 파일과 포함 경로의 접근 권한 확인
+# @Description : MySQL 옵션 파일, 데이터 디렉터리와 redo 로그 권한 확인
 # @Reference   : 2026 KISA 주요정보통신기반시설 기술적 취약점 분석·평가 상세 가이드
 # ============================================================================
 
@@ -129,7 +129,8 @@ inspect_config_directory() {
 }
 
 inspect_config() {
-    local path="$1" depth="$2" line directive target mode child visited
+    local path="$1" depth="$2" line directive target mode child visited section="" value
+    local group_re='^[[:blank:]]*\[([^]]+)\]' data_re='^[[:blank:]]*datadir[[:blank:]]*=[[:blank:]]*(.*)$'
     if [[ "$path" != /* || -L "$path" || ! -f "$path" || ! -r "$path" ]] ||
         (( depth > 16 || checked >= 1024 )) || ! mode="$(read_mode "$path")"; then
         include_unknown=1
@@ -161,6 +162,20 @@ inspect_config() {
     fi
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
+        if [[ "$line" =~ $group_re ]]; then
+            section="${BASH_REMATCH[1]}"
+        elif [[ "$section" =~ ^(mysqld|server|mysqld-debug|mariadb|mariadbd)$ && "$line" =~ $data_re ]]; then
+            value="${BASH_REMATCH[1]%%#*}"
+            value="${value%"${value##*[![:blank:]]}"}"
+            case "$value" in
+                \"*\"|\'*\') value="${value:1:${#value}-2}" ;;
+            esac
+            value="${value%/}"
+            if [[ "$value" != /* || ( -n "$config_data" && "$value" != "$config_data" ) ]]; then
+                data_conflict=1
+            fi
+            config_data="$value"
+        fi
         [[ "$line" =~ ^[[:blank:]]*!include ]] || continue
         if [[ ! "$line" =~ ^[[:blank:]]*!(include|includedir)[[:blank:]]+(/[^[:space:]#]+)[[:blank:]]*$ ]]; then
             incomplete=$((incomplete + 1))
@@ -228,16 +243,239 @@ has_uninspected_option_file() {
     return 1
 }
 
+# getent group에는 주 그룹으로만 소속된 계정이 나오지 않는다.
+private_server_gid() {
+    local uid="${server_uids% }" account user owner gid group members
+    account=$(command_exec getent passwd "$uid" 2>/dev/null) || return 1
+    IFS=: read -r user _ owner gid _ <<< "$account"
+    [[ "$owner" == "$uid" && "$gid" =~ ^[0-9]+$ && -n "$user" && "$account" != *$'\n'* ]] || return 1
+    group=$(command_exec getent group "$gid" 2>/dev/null) || return 1
+    [[ "$group" != *$'\n'* && "$group" =~ ^[^:]+:[^:]*:([0-9]+):([^:]*)$ ]] || return 1
+    members="${BASH_REMATCH[2]}"
+    [[ "${BASH_REMATCH[1]}" == "$gid" && ( -z "$members" || "$members" == "$user" ) ]] || return 1
+    # 전체 계정 목록은 보고서에 남기지 않는다.
+    getent passwd 2>/dev/null | LC_ALL=C awk -F: -v gid="$gid" -v uid="$uid" -v user="$user" '
+        NF != 7 || $4 !~ /^[0-9]+$/ { bad=1 }
+        $4 == gid { count++; if ($3 != uid || $1 != user) bad=1 }
+        END { exit (bad || count != 1) }
+    ' || return 1
+    printf '%s' "$gid"
+}
+
+data_group_is_private() {
+    local gid
+    if [[ -z "$private_gid" ]]; then
+        private_gid=$(private_server_gid) || private_gid=unknown
+    fi
+    [[ "$private_gid" != unknown ]] || return 1
+    gid=$(command_exec stat -c '%g' "$1" 2>/dev/null || command_exec stat -f '%g' "$1" 2>/dev/null) || return 1
+    [[ "$gid" == "$private_gid" ]]
+}
+
+# 접근 경로가 막혀 있으면 하위의 쓰기 비트만으로 실제 수정 가능성을 단정하지 않는다.
+inspect_data_entry() {
+    local path="$1" kind="$2" reachable="$3" mode entry reason
+    if [[ -L "$path" ]] || ! mode="$(read_mode "$path")" ||
+        { [[ "$kind" == file ]] && [[ ! -f "$path" ]]; } ||
+        { [[ "$kind" != file ]] && [[ ! -d "$path" || ! -r "$path" || ! -x "$path" ]]; }; then
+        incomplete=$((incomplete + 1))
+        note_path "$path" "" "데이터 경로 조회 실패 또는 심볼릭 링크"
+        return 0
+    fi
+    if [[ "$kind" != file ]] && (( !(8#$mode & 0001) )); then reachable=0; fi
+    if (( reachable && (8#$mode & 0002) )); then
+        exposed=$((exposed + 1))
+        reason="기타 사용자 수정 가능"
+    elif (( 8#$mode & 0002 )) || ! has_trusted_owner "$path" || has_uncertain_acl "$path" ||
+        { (( 8#$mode & 0020 )) && ! data_group_is_private "$path"; }; then
+        incomplete=$((incomplete + 1))
+        reason="경로 접근, 그룹 쓰기 권한, 소유자 또는 ACL 확인 필요"
+        if (( ! reachable && (8#$mode & 0022) )); then reason="쓰기 권한 있음, 일반 사용자의 경로 통과 여부 확인 필요"; fi
+    else
+        reason="적절"
+        if (( 8#$mode & 0020 )); then reason="서버 계정 전용 기본 그룹(GID $private_gid) 쓰기"; fi
+    fi
+    note_path "$path" "$mode" "$reason"
+    case "$kind" in
+        data)
+            for entry in "$path"/ib_logfile*; do
+                [[ -e "$entry" || -L "$entry" ]] || continue
+                inspect_data_entry "$entry" file "$reachable"
+            done
+            entry="$path/#innodb_redo"
+            if [[ -e "$entry" || -L "$entry" ]]; then inspect_data_entry "$entry" redo "$reachable"; fi ;;
+        redo)
+            for entry in "$path"/*; do
+                [[ -e "$entry" || -L "$entry" ]] || continue
+                inspect_data_entry "$entry" file "$reachable"
+            done ;;
+    esac
+}
+
+# 링크를 따라가되 링크 자체를 바꿀 수 있는 위치도 따로 표시한다.
+check_data_links() {
+    local rest="${1#/}" dir=/ name target mode hops=0
+    while [[ -n "$rest" ]]; do
+        name="${rest%%/*}"
+        if [[ "$rest" == */* ]]; then rest="${rest#*/}"; else rest=""; fi
+        [[ -n "$name" ]] || continue
+        if [[ -L "$dir$name" ]]; then
+            hops=$((hops + 1))
+            (( hops <= 40 )) || return 1
+            if ! mode=$(read_mode "$dir") || (( 8#$mode & 0002 )) || has_uncertain_acl "$dir"; then
+                incomplete=$((incomplete + 1))
+                note_path "$dir" "${mode:-}" "데이터 경로 링크 교체 가능 여부 확인 필요"
+            fi
+            target=$(command_exec readlink "$dir$name" 2>/dev/null) || return 1
+            [[ "$target" != /* ]] || dir=/
+            rest="$target/$rest"
+        else
+            dir+="$name/"
+        fi
+    done
+}
+
+inspect_server_data() {
+    local data="${process_data:-$config_data}" parent mode reachable=1 physical cwd="" candidate shown cwd_unavailable=0
+    if [[ "$OSTYPE" == linux* && "$server_pid" =~ ^[1-9][0-9]*$ ]]; then
+        if cwd=$(command_exec readlink "/proc/$server_pid/cwd" 2>/dev/null) && [[ "$cwd" == /* ]]; then
+            ciip_display_name shown "$cwd"
+            paths+=$'\n'"- 서버 작업 디렉터리(PID $server_pid): $shown"
+            data="${data:-$cwd}"
+        else
+            cwd=""
+            cwd_unavailable=1
+            paths+=$'\n'"- 서버 작업 디렉터리(PID $server_pid): 조회 불가"
+        fi
+    fi
+    for candidate in "$config_data" "$cwd"; do
+        if [[ -n "$candidate" && ! "$candidate" -ef "$data" ]]; then data_conflict=1; fi
+    done
+    if [[ -z "$server_uids" || "$data" != /* || "$data" == *[[:cntrl:]]* ]] ||
+        (( process_unknown || data_conflict )) ||
+        ! physical=$(cd -P -- "$data" 2>/dev/null && pwd -P) || [[ "$physical" == / ]] ||
+        ! check_data_links "$data"; then
+        incomplete=$((incomplete + 1))
+        paths+=$'\n- 데이터 디렉터리: 실행 중인 서버의 실제 경로 확인 불가'
+        if (( data_conflict )); then paths+=$'\n- datadir와 서버 작업 경로의 일치 여부 확인 필요'; fi
+        if [[ "$data" == /* ]]; then note_path "$data" "" "데이터 경로 확인 필요"; fi
+        return 0
+    fi
+    if (( cwd_unavailable )); then
+        paths+=$'\n- 서버 작업 디렉터리를 조회하지 못해 datadir 설정값으로 확인'
+    fi
+    # 옵션 파일은 서버를 시작한 뒤 바뀌었을 수 있으므로 그것만으로 양호를 내지 않는다.
+    if [[ -z "$cwd" && -z "$process_data" ]]; then
+        incomplete=$((incomplete + 1))
+        paths+=$'\n- 옵션 파일의 datadir를 실행 중인 서버가 쓰는지 확인 필요'
+    fi
+    if [[ "$physical" != "$data" ]]; then
+        ciip_display_name shown "$data"
+        paths+=$'\n'"- 지정 데이터 경로: $shown"
+    fi
+    data="$physical"
+    parent="$data"
+    while [[ "$parent" != / ]]; do
+        parent="${parent%/*}"
+        parent="${parent:-/}"
+        if ! mode="$(read_mode "$parent")" || has_uncertain_acl "$parent"; then
+            reachable=0
+            incomplete=$((incomplete + 1))
+            note_path "$parent" "" "상위 경로 접근 권한 확인 필요"
+        elif (( !(8#$mode & 0001) )); then
+            reachable=0
+        fi
+    done
+    paths+=$'\n- 데이터 디렉터리 및 redo 로그'
+    inspect_data_entry "$data" data "$reachable"
+}
+
+# 일부 MySQL 이미지에는 ps가 없다. Linux status의 유효 UID와 PID를 함께 읽는다.
+server_processes() {
+    local rows file pid
+    if rows=$(command_exec LC_ALL=C UNIX95=1 ps -e -o pid= -o uid= -o comm= 2>/dev/null); then
+        # comm 전체가 서버 이름이어야 한다. ps가 이름을 줄인 경우 원문도 대조한다.
+        local uid name comm
+        while read -r pid uid name; do
+            if [[ "$OSTYPE" != linux* && "$name" == /* ]]; then name="${name##*/}"; fi
+            [[ "$pid" =~ ^[1-9][0-9]*$ && "$uid" =~ ^[0-9]+$ && "$name" =~ $daemon_re ]] || continue
+            if [[ "$OSTYPE" == linux* && -r "/proc/$pid/comm" ]]; then
+                IFS= read -r comm < "/proc/$pid/comm" && [[ "$comm" == "$name" ]] || continue
+            fi
+            printf '%s %s\n' "$pid" "$uid"
+        done <<< "$rows"
+        return 0
+    fi
+    [[ "$OSTYPE" == linux* ]] || return 1
+    for file in /proc/[0-9]*/status; do
+        [[ -r "$file" ]] || continue
+        pid="${file%/status}"
+        command_value awk -v daemon="$daemon_re" -v pid="${pid##*/}" '
+            # 이름 앞뒤의 공백도 이름의 일부이므로 고정 구분자(탭)만 뺀다.
+            /^Name:\t/ { name=substr($0, 7) }
+            $1=="State:" { state=$2 }
+            $1=="Uid:" { uid=$3 }
+            END { if (name ~ daemon && state ~ /^[A-WY]$/ && uid ~ /^[0-9]+$/) print pid, uid }
+        ' "$file" 2>/dev/null || continue
+    done
+}
+
+server_arguments() {
+    if [[ "$OSTYPE" == linux* && "$server_pid" =~ ^[1-9][0-9]*$ && -r "/proc/$server_pid/cmdline" ]]; then
+        # NUL로 나뉜 인수 중 경로를 정하는 옵션만 사용한다.
+        local arg next=0 read_arg=0
+        while IFS= read -r -d '' arg; do
+            read_arg=1
+            [[ "$arg" != *$'\n'* ]] || return 1
+            if (( next )); then printf 'D%s\n' "$arg"; next=0; continue; fi
+            case "$arg" in
+                --defaults-file=/*|--defaults-extra-file=/*) printf 'F%s\n' "${arg#*=}" ;;
+                --datadir=*) printf 'D%s\n' "${arg#*=}" ;;
+                --datadir) next=1 ;;
+                --no-defaults) printf 'N\n' ;;
+            esac
+        done 2>/dev/null < "/proc/$server_pid/cmdline" || read_arg=0
+        if (( read_arg )); then
+            (( ! next ))
+            return
+        fi
+    fi
+    command_exec LC_ALL=C UNIX95=1 ps -e -o args= 2>/dev/null |
+        awk -v daemon="$daemon_re" '{ name=$1; sub(/.*\//, "", name) } name ~ daemon {
+            for (i=2; i<=NF; i++) {
+                if ($i ~ /^--defaults-(extra-)?file=\//) { sub(/^[^=]*=/, "", $i); print "F" $i }
+                else if ($i ~ /^--datadir=/) { sub(/^--datadir=/, "", $i); print "D" $i }
+                else if ($i == "--datadir") { i++; print "D" $i }
+                else if ($i == "--no-defaults") print "N"
+            }
+        }'
+}
+
 diagnose() {
     local path checked=0 exposed=0 incomplete=0 server_uids=""
-    local include_found=0 include_unknown=0
-    server_uids=$(command_exec LC_ALL=C UNIX95=1 ps -e -o uid= -o comm= 2>/dev/null |
-        awk '{ sub(/.*\//, "", $2) } $2 == "mysqld" || $2 == "mariadbd" { printf "%s ", $1 }') || server_uids=""
+    local include_found=0 include_unknown=0 config_data="" data_conflict=0
+    local process_data="" private_gid="" process_unknown=0 args entry
+    local daemon_re='^(mysqld|mariadbd|mysqld-debug|mysqld[.]bin)$'
+    local rows server_pid="" uid no_defaults=0
+    rows=$(server_processes) || process_unknown=1
+    while read -r server_pid uid; do
+        [[ -n "$uid" ]] || continue
+        server_uids+="$uid "
+    done <<< "$rows"
+    read -r server_pid uid <<< "$rows"
     local -a seen=() seen_directories=() candidates=() targets=()
     local process_files="" automatic=0 paths="" resolved=""
-    process_files=$(command_exec LC_ALL=C UNIX95=1 ps -e -o args= 2>/dev/null |
-        awk '{ name=$1; sub(/.*\//, "", name) } name == "mysqld" || name == "mariadbd" {
-            for (i=2; i<=NF; i++) if ($i ~ /^--defaults-(extra-)?file=\//) { sub(/^[^=]*=/, "", $i); print $i } }') || process_files=""
+    args=$(server_arguments) || process_unknown=1
+    if [[ "${server_uids% }" == *" "* ]]; then process_unknown=1; fi
+    while IFS= read -r entry; do
+        case "$entry" in
+            F*) process_files+=" ${entry#F}" ;;
+            D*) if [[ -n "$process_data" && ! "$process_data" -ef "${entry#D}" ]]; then process_unknown=1; fi
+                process_data="${entry#D}"; process_data="${process_data%/}"
+                [[ "$process_data" == /* ]] || process_unknown=1 ;;
+            N) no_defaults=1 ;;
+        esac
+    done <<< "$args"
     find_option_files
     local result="MANUAL" status="수동진단"
     local summary="실행 중인 MySQL이 읽는 최상위 옵션 파일의 절대 경로를 지정하세요."
@@ -258,11 +496,13 @@ diagnose() {
     for path in "$@"; do
         inspect_config "$path" 0
     done
+    if (( no_defaults )); then config_data=""; data_conflict=0; fi
+    inspect_server_data
     if (( exposed )); then
         result="VULNERABLE"
         status="취약"
-        summary="옵션 파일에 그룹·기타 사용자의 수정 권한이 있거나 설정 경로에서 기타 사용자가 항목을 변경할 수 있습니다."
-    elif (( automatic && checked && ! incomplete )) && [[ -z "$server_uids" ]]; then
+        summary="옵션 파일, 데이터 경로 또는 redo 로그에서 허용되지 않은 수정 권한을 확인했습니다."
+    elif (( automatic && checked )) && [[ -z "$server_uids" ]]; then
         summary="실행 중인 MySQL을 찾지 못해 표준 위치의 옵션 파일만 확인했습니다. 서버가 읽는 옵션 파일을 확인하세요."
     elif (( checked && ! incomplete )) && dbms_process_view_restricted; then
         summary="다른 계정의 프로세스를 볼 수 없어 서버 계정의 옵션 파일 존재 여부를 확인하지 못했습니다."
@@ -271,9 +511,9 @@ diagnose() {
     elif (( checked && ! incomplete )); then
         result="GOOD"
         status="양호"
-        summary="확인된 옵션 파일과 포함 경로의 소유자 및 권한이 가이드 기준에 부합합니다."
+        summary="옵션 파일, 포함 경로, 데이터 디렉터리와 redo 로그의 소유자 및 권한이 가이드 기준에 부합합니다."
     elif (( $# )); then
-        summary="옵션 파일과 포함 경로 및 그 상위 디렉터리의 권한, 확장 ACL 및 소유자를 확인하세요."
+        summary="옵션 파일, 데이터 디렉터리와 redo 로그의 경로, 권한 및 소유자를 확인하세요."
     fi
     local facts="- 확인한 파일: ${checked}개"$'\n'"- 허용 권한 초과: ${exposed}건"$'\n'"- 확인 필요: ${incomplete}건"
     if ! command -v ps >/dev/null 2>&1; then facts+=$'\n- ps: 명령 없음'; fi

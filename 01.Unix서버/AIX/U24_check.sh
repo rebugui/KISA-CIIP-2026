@@ -35,6 +35,7 @@ inspect_unix_environment_file() {
     fi
     mode="${BASH_REMATCH[1]}" owner="${BASH_REMATCH[2]}"
     checked=$((checked + 1))
+    [[ "$file" != */.dtprofile ]] || desktop_checked=$((desktop_checked + 1))
     if (( (10#$owner != 0 && 10#$owner != 10#$expected_owner) || (8#$mode & 0022) != 0 )); then
         violations=$((violations + 1))
         evidence+="- $file: 권한 $mode, UID $owner (허용 UID 0 또는 $expected_owner)"$'\n'
@@ -50,9 +51,9 @@ audit_unix_environment_permissions() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="로컬 계정의 홈 환경 설정을 모두 확인할 수 없습니다."
-    local env_files=(.bashrc .profile .bash_profile .bash_login .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
+    local env_files=(.bashrc .profile .dtprofile .bash_profile .bash_login .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc)
     local account uid home name file evidence="" ls_flags
-    local checked=0 violations=0 unknown=0
+    local checked=0 desktop_checked=0 violations=0 unknown=0
     ls_flags="$(unix_access_ls_flags)"
     # An unexpanded glob cannot distinguish an empty directory from denied listing.
     if [[ ( -e /etc/profile.d || -L /etc/profile.d ) &&
@@ -94,7 +95,7 @@ audit_unix_environment_permissions() {
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="환경 파일에 허용되지 않은 소유자 또는 그룹·기타 사용자 쓰기 권한이 있습니다."
-    elif (( checked > 0 && unknown == 0 )); then
+    elif (( checked > desktop_checked && unknown == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="확인한 시스템 및 로컬 홈의 환경 파일 소유자와 쓰기 권한이 기준을 충족합니다."

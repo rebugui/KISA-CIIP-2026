@@ -172,6 +172,53 @@ diagnose() {
         esac
     fi
 
+    # 실행 비트만으로는 전환 대상별 그룹 제한을 확인할 수 없다.
+    if [[ ( "$diagnosis_result" == VULNERABLE || "${root_only:-}" == 3 ) && "${others_perm:-}" == *[xt] ]]; then
+        local user_file=/etc/security/user policy section groups review=""
+        if [[ ! -f "$user_file" || ! -r "$user_file" ]] ||
+           ! policy=$(command_exec awk '
+                /^[[:space:]]*[*#]/ { next }
+                /^[[:space:]]*[^[:space:]:=]+:/ {
+                    section=$1
+                    sub(/:.*/, "", section)
+                    next
+                }
+                (section == "root" || section == "default") && /^[[:space:]]*sugroups[[:space:]]*=/ {
+                    sub(/^[^=]*=[[:space:]]*/, "")
+                    sub(/[[:space:]]*#.*/, "")
+                    sub(/[[:space:]]+$/, "")
+                    values[section]=$0
+                }
+                END {
+                    if ("root" in values) print "root:" values["root"]
+                    else if ("default" in values) print "default:" values["default"]
+                }
+            ' "$user_file" 2>/dev/null); then
+            review="root에 적용되는 sugroups와 그룹 구성원을 확인하세요."
+            command_result+="${newline}- $user_file: sugroups 확인 불가 (파일 없음 또는 읽기 실패)"
+        elif [[ -n "$policy" ]]; then
+            section=${policy%%:*}
+            groups=${policy#*:}
+            command_result+="${newline}- $user_file $section 구획: sugroups=${groups:-빈 값}"
+            # ALL 또는 제외 목록만으로는 특정 그룹에 한정되지 않는다.
+            if [[ ! "$groups" =~ (^|,)[[:space:]]*ALL[[:space:]]*(,|$) &&
+                  "$groups" =~ (^|,)[[:space:]]*[^![:space:],] ]]; then
+                review="root 전환에 그룹 제한이 있습니다. 다른 대상 계정의 개별 설정과 그룹 구성원을 확인하세요."
+            fi
+        elif [[ "$root_only" == 3 ]]; then
+            command_result+="$newline- $user_file root·default 구획: sugroups 설정 없음"
+        fi
+        if [[ -n "$review" ]]; then
+            if [[ "$diagnosis_result" == MANUAL ]]; then
+                command_result+="$newline- $review"
+            else
+                diagnosis_result="MANUAL"
+                status="수동진단"
+                inspection_summary="$review"
+            fi
+        fi
+    fi
+
     save_dual_result \
         "${ITEM_ID}" \
         "${ITEM_NAME}" \
