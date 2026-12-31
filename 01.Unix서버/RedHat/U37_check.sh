@@ -74,12 +74,7 @@ diagnose() {
     local status="" inspection_summary="" command_result=""
     command_none "cron·at 기본 경로에서 권한을 조회할 일반 파일을 확인하지 못함"
     local file mode checked=0 violations=0 unknown=0 evidence=""
-    if [[ ( -e /etc/cron.d || -L /etc/cron.d ) &&
-          ( ! -d /etc/cron.d || ! -r /etc/cron.d || ! -x /etc/cron.d ) ]]; then
-        unknown=$((unknown + 1))
-        evidence+="- /etc/cron.d: 확인 불가 (디렉터리 목록 또는 검색 권한 확인 필요)"$'\n'
-    fi
-    for file in /usr/bin/crontab /usr/bin/at /usr/bin/atq /usr/bin/atrm /usr/bin/batch /etc/crontab /etc/cron.allow /etc/cron.deny /etc/at.allow /etc/at.deny /etc/cron.d/*; do
+    for file in /usr/bin/crontab /usr/bin/at /usr/bin/atq /usr/bin/atrm /usr/bin/batch /etc/crontab /etc/anacrontab /etc/cron.allow /etc/cron.deny /etc/at.allow /etc/at.deny /etc/cron.d/*; do
         [[ -e "$file" || -L "$file" ]] || continue
         mode=0640
         case "$file" in
@@ -94,9 +89,9 @@ diagnose() {
         esac
         evidence+="${command_result:-- $file: 확인 불가 (일반 파일 또는 메타데이터 미확인)}"$'\n'
     done
-    # 주기별 실행 폴더는 소유자와 쓰기 권한을, 안의 스크립트는 가이드의 cron 관련 파일 기준(640 이하)을 적용한다.
+    # cron.d와 주기별 실행 폴더는 소유자와 쓰기 권한을, 주기별 폴더의 스크립트는 가이드의 cron 관련 파일 기준(640 이하)을 적용한다.
     local folder name owner note display metadata listing scripts=0
-    for folder in /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly; do
+    for folder in /etc/cron.d /etc/cron.hourly /etc/cron.daily /etc/cron.weekly /etc/cron.monthly /etc/cron.yearly; do
         if [[ -x /etc && ! -e "$folder" && ! -L "$folder" ]]; then
             evidence+="- ${folder}: 없음"$'\n'
             continue
@@ -104,11 +99,13 @@ diagnose() {
         if [[ ! -d "$folder" || ! -r "$folder" || ! -x "$folder" ]]; then
             unknown=$((unknown + 1))
             evidence+="- ${folder}: 확인 불가 (디렉터리 목록 또는 검색 권한 확인 필요)"$'\n'
-            continue
+            # 목록을 볼 수 없어도 폴더 자체의 소유자와 권한은 확인한다.
+            [[ -d "$folder" ]] || continue
         fi
         for file in "$folder" "$folder"/*; do
             [[ -e "$file" || -L "$file" ]] || continue
-            [[ "$file" == "$folder" || ! -d "$file" ]] || continue
+            # cron.d 안의 파일은 위에서 이미 확인했다.
+            [[ "$file" == "$folder" || ( "$folder" != /etc/cron.d && ! -d "$file" ) ]] || continue
             ciip_display_name display "$file"
             if ! metadata="$(command_exec stat -Lc '%u:%a:%U' -- "$file" 2>/dev/null)" ||
                [[ ! "$metadata" =~ ^([0-9]+):([0-7]{1,4}):([^:]+)$ ]]; then
@@ -139,7 +136,7 @@ diagnose() {
     done
     # run-parts는 이름이 .으로 시작하는 파일을 실행하지 않으므로 판정에서 빼고 참고로만 표시한다.
     local hidden="" hidden_count=0
-    for file in /etc/cron.hourly/.[!.]* /etc/cron.daily/.[!.]* /etc/cron.weekly/.[!.]* /etc/cron.monthly/.[!.]*; do
+    for file in /etc/cron.hourly/.[!.]* /etc/cron.daily/.[!.]* /etc/cron.weekly/.[!.]* /etc/cron.monthly/.[!.]* /etc/cron.yearly/.[!.]*; do
         [[ -f "$file" ]] || continue
         hidden_count=$((hidden_count + 1))
         ciip_display_name display "$file"
