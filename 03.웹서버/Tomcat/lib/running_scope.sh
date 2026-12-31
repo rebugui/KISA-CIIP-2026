@@ -319,7 +319,8 @@ tc_effective_web() {
         }
         $1=="LISTING" {
             key=app SUBSEP $3 SUBSEP $4 SUBSEP layer
-            if ((key in place) && mode=="listings") doubt()
+            # Tomcat keeps the first of repeated parameters.
+            if (key in place) { if (mode=="listings") doubt(); next }
             setting[key]=tolower($5); place[key]=file ":" $2
         }
         $1=="USE" {

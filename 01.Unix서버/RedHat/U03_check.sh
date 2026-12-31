@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "$SCRIPT_DIR/lib/linux_pam_policy.sh"
 command_log_start
 
 ITEM_ID="U-03"
@@ -273,6 +274,10 @@ diagnose() {
         inspection_summary="deny를 적지 않은 pam_faillock 설정에는 모듈 기본값 3회가 적용됩니다."
     fi
     command_result="$evidence"
+    review_pam_policy auth "$pam_file"
+    if [[ -e /etc/pam.d/password-auth || -L /etc/pam.d/password-auth ]]; then
+        review_pam_policy auth /etc/pam.d/password-auth
+    fi
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

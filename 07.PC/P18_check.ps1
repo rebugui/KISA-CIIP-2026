@@ -46,6 +46,7 @@ try {
     $missingSettings = @()
     $unexpectedSettings = @()
     $failedSettings = @()
+    $unclearOffer = $false
 
     foreach ($regName in $regNames) {
         $effectiveValue = $null
@@ -87,6 +88,9 @@ try {
                 $unexpectedSettings += "$regName='$effectiveValue'($($effectiveValue.GetType().Name))"
             } elseif ($effectiveValue -eq 0) {
                 $disabledSettings += $regName
+            } elseif ($effectiveValue -eq 1 -and $regName -eq 'fAllowUnsolicited' -and $effectiveSource -ne '그룹 정책') {
+                # 원격 지원 제공은 정책 키의 값으로만 켜진다고 문서에 나온다.
+                $unclearOffer = $true
             } elseif ($effectiveValue -eq 1) {
                 $enabledSettings += $regName
             } else {
@@ -110,6 +114,10 @@ try {
     } elseif ($unexpectedSettings.Count -gt 0) {
         $finalResult = "MANUAL"
         $summary = "원격 지원 설정값이 예상 범위를 벗어남 ($($unexpectedSettings -join ', ')): 수동 확인 필요"
+        $status = "수동진단"
+    } elseif ($unclearOffer) {
+        $finalResult = "MANUAL"
+        $summary = "원격 지원 제공 정책이 설정되지 않아 시스템 설정의 fAllowUnsolicited=1이 실제로 적용되는지 확인이 필요합니다."
         $status = "수동진단"
     } elseif ($missingSettings.Count -gt 0) {
         $finalResult = "MANUAL"

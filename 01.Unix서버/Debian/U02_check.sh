@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "$SCRIPT_DIR/lib/linux_pam_policy.sh"
 command_log_start
 
 ITEM_ID="U-02"
@@ -428,6 +429,10 @@ diagnose() {
         break
     done
     apply_password_remember /etc/pam.d/common-password
+    review_pam_policy password /etc/pam.d/common-password
+    if [[ -n "$active_pam_file" && "$active_pam_file" != /etc/pam.d/common-password ]]; then
+        review_pam_policy password "$active_pam_file"
+    fi
 
     #echo ""
     #echo "진단 결과: ${status}"

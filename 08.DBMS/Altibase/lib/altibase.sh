@@ -564,8 +564,16 @@ altibase_run() (
     fi
     scratch=$(mktemp -d) || return 1
     trap "$(printf 'command_log_clear; rm -rf -- %q' "$scratch")" EXIT
-    # 상위 일괄 실행이 넘긴 직접 조회 표시는 유지한다.
-    local inherited_live="${CIIP_ALTIBASE_LIVE:-}" inherited_names="${CIIP_ALTIBASE_NAMES:-}"
+    # 상위 일괄 실행이 넘긴 직접 조회 표시는 그 실행이 만든 조회 결과가 함께 있을 때만 유지한다.
+    local inherited_live="${CIIP_ALTIBASE_LIVE:-}" inherited_names="${CIIP_ALTIBASE_NAMES:-}" field path
+    if [[ "$inherited_live" == 1 ]]; then
+        inherited_live=""
+        for field in GRANT_EVIDENCE OBJECT_OWNER_EVIDENCE GRANT_OPTION_EVIDENCE; do
+            path="CIIP_ALTIBASE_$field"; path="${!path:-}"
+            [[ " $(altibase_fields "$ITEM_ID") " == *" $field "* && "$path" == */forward-"$field" ]] || continue
+            if [[ -f "${path%/*}/live-$field" ]]; then inherited_live=1; fi
+        done
+    fi
     adopted_target="${CIIP_ALTIBASE_TARGET:-}"
     altibase_import "$scratch" "$ITEM_ID"
     altibase_apply_input "$ITEM_ID" "$scratch"

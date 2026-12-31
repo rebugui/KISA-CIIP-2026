@@ -48,6 +48,8 @@ nginx_trusted() {
     mode="$(read_web_log_mode "$path" 2>/dev/null)" || return 1
     # Debian used to ship /usr/local with a group that has no members. Such a group changes nothing.
     if [[ -n "$above" ]] && (( (8#$mode & 01022) == 0020 )) && nginx_root_group "$path"; then mode=0; fi
+    if [[ "$uid" == 0 && ( "${ITEM_ID:-}" == WEB-04 || "${ITEM_ID:-}" == WEB-16 ) ]] &&
+       (( (8#$mode & 01022) == 0020 )) && nginx_readonly_acl "$path" "$mode"; then mode=0; fi
     [[ "$uid" =~ ^[0-9]+$ ]] && (( !(8#$mode & 0022) || (${above:-0} && 8#$mode & 01000) )) || return 1
     if [[ "$uid" != 0 && "$uid" != "$EUID" ]]; then
         if [[ "$ng_workers" == pending ]]; then
@@ -63,6 +65,28 @@ nginx_trusted() {
         fi
     fi
     if [[ -n "$above" ]]; then ng_above+="$path"$'\n'; fi
+}
+
+# A writable Linux ACL mask need not grant write access to any group or named user.
+nginx_readonly_acl() {
+    local listing permissions
+    [[ "$OSTYPE" == linux* && ( -f "$1" || -d "$1" ) ]] || return 1
+    listing="$(command_value LC_ALL=C ls -ld "$1" 2>/dev/null)" || return 1
+    read -r permissions _ <<< "$listing"
+    [[ "$permissions" == *+ ]] || return 1
+    listing="$(command_value LC_ALL=C getfacl -cnp "$1" 2>/dev/null)" || return 1
+    LC_ALL=C awk -F: -v mode="$2" '
+        function bits(p) { return 4*(p ~ /^r/) + 2*(p ~ /^.w/) + (p ~ /x$/) }
+        NF != 3 || $3 !~ /^[r-][w-][x-]$/ || seen[$1,$2]++ { bad=1; next }
+        $1 == "user" && $2 == "" { owner=bits($3); next }
+        $1 == "mask" && $2 == "" { mask=bits($3); next }
+        $3 ~ /w/ { bad=1; next }
+        $1 == "other" && $2 == "" { other=bits($3); next }
+        $1 == "group" && $2 == "" { group=1; next }
+        $1 ~ /^(user|group)$/ && $2 ~ /^[0-9]+$/ { named=1; next }
+        { bad=1 }
+        END { exit !(!bad && named && group && length(owner mask other)==3 && (owner mask other)==substr(mode,length(mode)-2)) }
+    ' <<< "$listing"
 }
 
 # Succeeds when root is the only account in the group of a directory and no ACL

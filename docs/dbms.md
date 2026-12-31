@@ -1,6 +1,6 @@
 # DBMS 연결과 증적
 
-접속이나 쿼리가 오래 걸릴 수 있습니다. 중단하려면 `Ctrl+C`를 누르세요. PostgreSQL은 사용자가 지정한 `PGCONNECT_TIMEOUT`을 따릅니다. 점검이 끝나면 `results/tmp/`에서 이번 실행의 파일을 지우고 빈 폴더도 지웁니다. `results/by-database/` 등 보고서 폴더는 유지합니다.
+접속이나 쿼리가 오래 걸릴 수 있습니다. 중단하려면 `Ctrl+C`를 누르세요. PostgreSQL은 사용자가 지정한 `PGCONNECT_TIMEOUT`을 따릅니다. 점검이 끝나면 `results/tmp/`에서 이번 실행의 폴더를 지웁니다. MSSQL PowerShell 점검은 다른 실행과 공유하는 `results/tmp/`를 남깁니다. `results/by-database/` 등 보고서 폴더는 유지합니다.
 
 ## 승인 문서와 담당자 진술 입력
 

@@ -54,15 +54,21 @@ linux_startup_hidden() {
 
 # 전역 파일이 읽어 들이는 목록 밖의 파일에서 $1(TMOUT 또는 umask)을 찾아 "인자 번호 행 번호 종류 파일"을 출력한다.
 # 종류는 found, fixed(읽기 전용 TMOUT, 나중에 실행될 수 있는 umask), unread(조회 실패), blind(대상을 정할 수 없음)다. 읽어 들인 파일이 다시 읽는 파일도 다섯 단계까지 본다.
-# 변수·와일드카드·상대 경로로 적은 이름과 eval은 따라가지 않으며 TMOUT을 찾을 때만 blind로 알린다. 배포판 기본 구문과
+# 변수·와일드카드·상대 경로로 적은 이름과 eval은 따라가지 않는다. 배포판 기본 구문과
 # /usr의 패키지 파일, 홈의 개인 파일은 알리지 않는다. 그룹·기타 쓰기를 막는 umask는 출력하지 않는다.
 linux_sourced_files() {
+    local rules
+    rules=$(<"${BASH_SOURCE[0]%/*}/startup_assignments.awk") || rules=""
+    if [[ -z "$rules" ]]; then
+        printf '1 0 error startup_assignments.awk\n'
+        return 0
+    fi
     local word="$1" rows index line name where kind round known=$'\n' other
     shift
     local -a scan=("$@") origins=() next next_origins
     for name in "$@"; do known+="$name"$'\n'; done
     for round in 1 2 3 4 5; do
-        rows=$(command_exec awk -v word="$word" '
+        rows=$(command_exec awk -v word="$word" -v profile=/etc/profile "$rules"'
             BEGIN { for (i=1; i<ARGC; i++) file[ARGV[i]]=i }
             function blind(name) { if (word == "TMOUT" && FILENAME !~ /^\/usr\//) print file[FILENAME], start, "?" name }
             # for로 도는 변수는 목록의 이름을 하나씩 본다. profile.d의 시작 파일은 따로 검사한다.
@@ -76,15 +82,21 @@ linux_sourced_files() {
                     for (k=1; k<=count; k++) if (item[k] != "") target(item[k], 1)
                 }
                 else if (name ~ /^\// && name !~ /[$`*?[]/) print file[FILENAME], start, name
+                else if (!depth && word != "TMOUT" && startup_profile(FILENAME,profile) && variable_source(name)) {
+                    if (!(literal[k] in file)) print file[FILENAME], start, "?" name, literal[k]
+                }
                 else if (name !~ /^\/usr\//) blind(name)
             }
-            FNR == 1 { held=""; split("", list) }
+            FNR == 1 { held=""; split("", list); split("", literal); split("", assignments) }
             {
                 if (held == "") start=FNR
                 line=held $0; held=""
                 if (line ~ /^[[:space:]]*#/) next
                 # 주석은 다음 줄로 이어지지 않는다.
                 if (!sub(/[[:space:]]#.*/, "", line) && sub(/\\$/, "", line)) { held=line; next }
+                if (word=="TMOUT" && dynamic_setting(line, word)) print file[FILENAME], start, "?export"
+                if (word=="PATH" && dynamic_setting(line, word)) print file[FILENAME], start, "?PATH"
+                if (word!="TMOUT" && startup_profile(FILENAME,profile)) remember_literal(line, literal, assignments)
                 if (match(line, /(^|[;&|[:space:]])for[[:space:]]+[A-Za-z_][A-Za-z0-9_]*[[:space:]]+in[[:space:]]/)) {
                     name=substr(line, RSTART, RLENGTH); sub(/[[:space:]]+in[[:space:]]$/, "", name); sub(/.*[[:space:]]/, "", name)
                     text=substr(line, RSTART+RLENGTH); sub(/;.*/, "", text); gsub(/["\047]/, "", text)
@@ -100,11 +112,21 @@ linux_sourced_files() {
                     else if (text ~ /^\047[^\047]*\047/) { sub(/^\047/, "", text); sub(/\047.*/, "", text) }
                     else sub(/[[:space:]<>].*/, "", text)
                     target(text, 0)
+                    split("", literal)
                 }
             }
-        ' "${scan[@]}" 2>/dev/null) || return 0
+        ' "${scan[@]}" 2>/dev/null) || { printf '1 0 error awk\n'; return 0; }
         next=() next_origins=()
         while IFS=' ' read -r index line name; do
+            # 앞서 읽기에 성공한 경로만 다시 따라가 이번 줄도 출처로 남긴다.
+            if [[ "$word" != TMOUT && "$name" == \?*' '/* ]]; then
+                for other in ${next[@]+"${next[@]}"}; do
+                    [[ "$other" == "${name#* }" ]] || continue
+                    name="$other"
+                    break
+                done
+                name=${name%% *}
+            fi
             if [[ "$name" == \?* ]]; then
                 where="$index $line"
                 (( round == 1 )) || where="${origins[index-1]}"
@@ -153,25 +175,63 @@ linux_sourced_files() {
 linux_tmout_counts() {
     local rows kind index line display number value previous="" bad=false startup_mode locked=false elsewhere
     local -a paths=("$@") last_at=()
-    rows=$(command_exec awk "$linux_source_name_awk"'
+    rows=$(command_exec awk -v profile=/etc/profile "$linux_source_name_awk"'
         BEGIN { for (i=1; i<ARGC; i++) file[ARGV[i]]=i }
+        # 표준 profile.d 순회 전체가 맞아야 변수 이름을 파일 목록과 연결한다.
+        function listed_loop(text,    ref, readtest, include) {
+            gsub(/[ \t]*;[ \t]*/, ";", text)
+            gsub(/[ \t]+/, " ", text)
+            sub(/;$/, "", text)
+            if (index(text, "for " var " in " profile ".d/*.sh;do ") != 1) return 0
+            sub(/^[^;]*;do /, "", text)
+            ref="$" var
+            gsub("[$][{]" var "[}]", ref, text)
+            gsub("\"[$]" var "\"", ref, text)
+            sub(/^source /, ". ", text)
+            sub(/ source /, " . ", text)
+            readtest="[ -r " ref " ]"
+            include=". " ref
+            return text==include ";done" || text==readtest " && " include ";done" ||
+                   text=="if " readtest ";then " include ";fi;done"
+        }
         function finish_file(    i) {
+            if (pending && !unread) unread=pending
             for (i=1; i<=n; i++) print (other ? "review" : type[i]), entry[i]
             if (n) print "last", idx, nr, last
             if (n && locked) print "locked", idx, nr
             if (n && type[n] == "ok" && unread) print "source", idx, unread
             if (n && type[n] == "ok" && broken) print "joined", idx, nr
-            n=other=locked=stop=joined=loop=unread=broken=0
+            n=other=locked=stop=joined=loop=unread=broken=pending=unsafe=0
+            block=var=""
         }
         FNR == 1 { finish_file() }
         /^[[:space:]]*(#|$)/ { joined=0; next }
         { continued=joined; joined=/\\$/ }
+        FILENAME==profile {
+            if (/GLOBIGNORE|shopt|(^|[ \t;])set[ \t]+-[^ \t]*f|(^|[ \t;])(declare|typeset|readonly)[ \t]/) unsafe=1
+            text=$0; sub(/[ \t]+#.*/, "", text); sub(/^[ \t]+/, "", text); sub(/[ \t]+$/, "", text)
+            if (!unsafe && !continued && text ~ /^for[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+in[ \t]/) {
+                if (pending && !unread) unread=pending
+                pending=0; block=""; var=$2
+            }
+            if (var!="") {
+                block=block (block=="" || block ~ /;$/ ? "" : (block ~ /;[ \t]*(do|then)$/ ? " " : ";")) text
+                if (length(block)>1024 || unsafe || var=="TMOUT") var=""
+            }
+        }
         /(^|[;&|[:space:]])for[[:space:]]/ { loop=/profile[.]d/ }
         # 값을 정한 뒤 여기서 확인하지 않는 파일을 읽으면 값이 바뀔 수 있다.
         n && !locked && !unread {
             name=source_name($0)
             if ($0 ~ /(^|[;&|()[:space:]])eval([[:space:]]|$)/) unread=FNR
-            else if (name != "" && !(name in file) && name !~ /[/]etc[/](bash[.])?bashrc$/ && !(name == "$i" && loop)) unread=FNR
+            else if (name != "" && !(name in file) && name !~ /[/]etc[/](bash[.])?bashrc$/ && !(name == "$i" && loop)) {
+                if (var!="" && (name=="$" var || name=="$" "{" var "}")) pending=FNR
+                else unread=FNR
+            }
+        }
+        var!="" && /(^|[; \t])done([; \t]|$)/ {
+            if (pending && listed_loop(block)) { print "listed", file[FILENAME], pending; pending=0 }
+            var=""
         }
         { detail=file[FILENAME] " " FNR ": " $0 }
         /(^|[;&|()[:space:]])(exit|return)([;&|()[:space:]]|$)/ { stop=1 }
@@ -206,6 +266,22 @@ linux_tmout_counts() {
         case "$kind" in
             "") continue ;;
             uncertain) bad=true; continue ;;
+            listed)
+                local member matched=false
+                for member in "${paths[@]}"; do
+                    [[ "$member" == /etc/profile.d/*.sh ]] || continue
+                    if linux_startup_hidden "$member"; then
+                        matched=false
+                        break
+                    fi
+                    matched=true
+                done
+                if [[ "$matched" == false ]]; then
+                    bad=true
+                    ciip_display_name display "${paths[index-1]}:$line"
+                    unsure_list+=$'\n'"  - $display (profile.d 파일 목록 또는 읽기 권한 확인 필요)"
+                fi
+                continue ;;
             locked)
                 # 일반 사용자가 읽지 못하는 파일의 읽기 전용 값은 그 사용자에게 적용되지 않는다.
                 linux_startup_hidden "${paths[index-1]}" || locked=true
@@ -245,6 +321,7 @@ linux_tmout_counts() {
     # 다른 파일의 값이 먼저 또는 나중에 적용될 수 있다.
     if [[ -n "$elsewhere" ]]; then
         while IFS=' ' read -r index line kind value; do
+            [[ "$kind" != error ]] || return 1
             # 읽기 전용 값과 같은 파일에서 나중에 다시 지정한 값은 바뀌지 않는다. 다른 파일의 읽기 전용 값이 먼저이면 다르다.
             [[ "$kind" == fixed ]] || { [[ "$locked" == false ]] && (( line > ${last_at[index]:-0} )); } || continue
             # 대상을 모르는 파일은 양호만 막고, 이미 확인한 취약은 바꾸지 않는다.
@@ -256,7 +333,8 @@ linux_tmout_counts() {
             ciip_display_name value "$value"
             case "$kind" in
                 unread) value="조회하지 못한 $value 파일을 읽음" ;;
-                blind) value="확인할 수 없는 대상을 읽거나 실행함: $value" ;;
+                blind) if [[ "$value" == export ]]; then value="명령 치환으로 지정하는 TMOUT 확인 필요"
+                       else value="확인할 수 없는 대상을 읽거나 실행함: $value"; fi ;;
                 *) value="TMOUT이 있는 $value 파일을 읽음" ;;
             esac
             unsure_list+=$'\n'"  - $display ($value)"
@@ -442,7 +520,8 @@ linux_autologout() {
 
 # 홈 파일은 실행하지 않고 TMOUT 언급 여부만 읽는다. 다른 설정이나 값은 수집하지 않는다.
 linux_tmout_homes() {
-    local accounts local_rows name home shell file display why="" checked=0
+    local accounts local_rows name home shell file display why="" checked=0 rules line
+    rules=$(<"${BASH_SOURCE[0]%/*}/startup_assignments.awk") || return 1
     local -a startup
     command_result+=$'\n- 확인 범위: 로컬 로그인 계정의 사용자 시작 파일. 외부 계정은 제외하며 사용자 시작 파일이 불러오는 다른 파일은 확인하지 않음'
     if (( EUID != 0 )); then
@@ -485,10 +564,14 @@ linux_tmout_homes() {
             [[ -e "$file" || -L "$file" ]] || continue
             if [[ -L "$file" || ! -f "$file" || ! -r "$file" ]]; then
                 why="일반 파일 여부 또는 읽기 권한 확인 필요"
-            elif command_exec LC_ALL=C grep -F -c TMOUT -- "$file" >/dev/null 2>&1; then
-                why="TMOUT 설정 확인 필요"
-            elif [[ $? != 1 ]]; then
+            elif ! line=$(command_exec LC_ALL=C awk "$rules"'
+                /TMOUT/ { print NR; exit }
+                { sub(/(^|[ \t])#.*/, "") }
+                dynamic_setting($0, "TMOUT") { print NR; exit }
+            ' "$file" 2>/dev/null); then
                 why="조회 실패"
+            elif [[ -n "$line" ]]; then
+                why="${line}행 TMOUT 설정 확인 필요"
             fi
             if [[ -n "$why" ]]; then
                 ciip_display_name display "$name ($file)"
@@ -513,7 +596,7 @@ linux_tmout_verdict() {
 # 변수로 적은 파일 이름은 따라가지 않는다. 앞이나 중간의 변수가 이 파일들에서 비어 있거나 정해지지 않으면 현재 디렉터리로 본다.
 linux_path_dot_files() {
     local row home shell file found display index line kind
-    path_dot_rows="" path_dot_unread=""
+    path_dot_rows="" path_dot_unread="" path_uncertain=""
     row=$(command_exec awk -F: '$1 == "root" { print $6 ":" $7; exit }' /etc/passwd 2>/dev/null) || row=""
     home=${row%%:*} shell=${row#*:}
     home=${home:-/root}
@@ -531,6 +614,14 @@ linux_path_dot_files() {
     (( ${#readable[@]} )) || return 0
     while IFS=' ' read -r index line kind file; do
         [[ -n "$file" ]] || continue
+        if [[ "$kind" == error ]]; then path_dot_unread+=" 판독 규칙 확인 불가"; continue; fi
+        if [[ "$kind" == blind ]]; then
+            ciip_display_name display "${readable[index-1]}:$line"
+            if [[ "$file" == PATH ]]; then display+=" (PATH 대입값 확인 필요)"
+            else display+=" (읽는 파일 확인 필요)"; fi
+            path_uncertain+=$'\n'"  - $display"
+            continue
+        fi
         for row in "${readable[@]}"; do [[ "$row" != "$file" ]] || continue 2; done
         if [[ "$kind" != unread ]]; then readable+=("$file"); continue; fi
         ciip_display_name display "$file"
@@ -580,6 +671,7 @@ linux_path_dot_files() {
                 text=substr(text, i)
                 while (sub(/^[[:space:]]*([0-9]*[<>]+&?[[:space:]]*[^[:space:];&|()]+|(builtin|command)[[:space:]])/, "", text)) ;
                 sub(/^[[:space:]]+/, "", text)
+                if (text ~ /^("export"|\047export\047)[[:space:]]+PATH([[:space:];&|]|$)/) return 0
                 name=text; sub(/[^A-Za-z0-9_].*/, "", name)
                 return text ~ /^[A-Za-z0-9_.\/"\047]/ && text !~ /^["\047][$]/ && !(name in exports) && text !~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/ && text !~ /^(export|readonly|declare|typeset|eval|exec|source|[.]|setenv)([[:space:]]|$)/
             }

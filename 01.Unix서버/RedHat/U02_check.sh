@@ -18,6 +18,7 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "$SCRIPT_DIR/lib/linux_pam_policy.sh"
 command_log_start
 
 ITEM_ID="U-02"
@@ -322,6 +323,7 @@ diagnose() {
         fi
     done
     apply_password_remember "${stacks[@]}"
+    review_pam_policy password "${stacks[@]}"
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \

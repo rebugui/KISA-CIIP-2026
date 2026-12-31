@@ -127,7 +127,7 @@
             or count(*[local-name()='param-name'])&gt;1 or count(*[local-name()='param-value'])&gt;1]">
           <xsl:text>UNSURE&#9;param&#10;</xsl:text>
         </xsl:if>
-        <xsl:for-each select="/*/*[namespace-uri()=namespace-uri(/*) and (local-name()='servlet' or local-name()='filter' or local-name()='servlet-mapping' or local-name()='filter-mapping')]">
+        <xsl:for-each select="/*/*[namespace-uri()=namespace-uri(/*) and not(contains(name(),':')) and (local-name()='servlet' or local-name()='filter' or local-name()='servlet-mapping' or local-name()='filter-mapping')]">
           <xsl:variable name="kind" select="substring-before(concat(local-name(),'-'),'-')"/>
           <xsl:variable name="name" select="normalize-space(*[local-name()=concat($kind,'-name') and namespace-uri()=namespace-uri(/*)])"/>
           <xsl:choose>
@@ -140,9 +140,9 @@
             <xsl:otherwise>
               <xsl:text>DEF&#9;</xsl:text><xsl:call-template name="line"/>
               <xsl:value-of select="concat('&#9;',$kind,'&#9;',$name,'&#9;',normalize-space(*[local-name()=concat($kind,'-class') and namespace-uri()=namespace-uri(/*)]),'&#10;')"/>
-              <xsl:for-each select="*[local-name()='init-param' and namespace-uri()=namespace-uri(/*)][normalize-space(*[local-name()='param-name'])='listings']">
+              <xsl:for-each select="*[local-name()='init-param' and namespace-uri()=namespace-uri(/*) and not(contains(name(),':'))][normalize-space(*[local-name()='param-name' and not(contains(name(),':'))][last()])='listings']">
                 <xsl:text>LISTING&#9;</xsl:text><xsl:call-template name="line"/>
-                <xsl:value-of select="concat('&#9;',$kind,'&#9;',$name,'&#9;',normalize-space(*[local-name()='param-value']),'&#10;')"/>
+                <xsl:value-of select="concat('&#9;',$kind,'&#9;',$name,'&#9;',normalize-space(*[local-name()='param-value' and not(contains(name(),':'))][last()]),'&#10;')"/>
               </xsl:for-each>
             </xsl:otherwise>
           </xsl:choose>

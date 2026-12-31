@@ -123,7 +123,7 @@ diagnose() {
         done < <(ciip_account_list passwd /etc/passwd homes | awk -F: '!/^[#+-]/ && $6 ~ /^\// && $7 !~ /(nologin|false)$/ && $7 !~ /\/(sync|shutdown|halt)$/ && !seen[$6]++ { print $6 }' 2>/dev/null)
     fi
     local blocked=0
-    local safe=0 weak=0 invalid=0 candidates value actual_file login_defaults
+    local safe=0 weak=0 invalid=0 candidates value actual_file login_defaults unresolved=0
 
     for umask_file in "${umask_files[@]}"; do
         is_global=0
@@ -148,7 +148,11 @@ diagnose() {
             if (( is_global && ! login_defaults )); then
                 while IFS= read -r value; do
                     [[ -n "$value" ]] || continue
-                    # 대상을 정할 수 없는 줄은 현황에만 적는다(Debian·RedHat과 같다).
+                    if [[ "$value" == !* ]]; then
+                        unresolved=1
+                        umask_details+=$'\n'"- ${value#!}"
+                        continue
+                    fi
                     if [[ "$value" == \?* ]]; then
                         umask_details+=$'\n'"- 따라가지 않은 다른 파일(판정 제외): ${value#\?}"
                         continue
@@ -183,7 +187,7 @@ diagnose() {
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="확인한 UMASK 설정에서 그룹 또는 기타 사용자의 쓰기 권한을 차단하지 않습니다."
-    elif (( invalid == 0 && blocked == 0 && safe > 0 && weak == 0 )); then
+    elif (( ! unresolved && invalid == 0 && blocked == 0 && safe > 0 && weak == 0 )); then
         diagnosis_result="GOOD"
         status="양호"
         inspection_summary="확인한 UMASK 설정이 그룹과 기타 사용자의 쓰기 권한을 차단합니다."

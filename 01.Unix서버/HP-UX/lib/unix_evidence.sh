@@ -1472,12 +1472,26 @@ unix_network_mount_gate() {
 # 시작 파일 $1이 읽어 들이는 파일 가운데 $2(정규식)가 있거나 내용을 확인할 수 없는 것을 한 줄씩 출력한다. 실행하지 않는다.
 # $3(정규식)이 있는 줄보다 앞에서 읽는 파일은 뒤의 값이 우선하므로 뺀다. $4(패턴)는 따로 점검하는 파일이다.
 # $5는 홈이며, 비워 두면 계정마다 따로 점검하는 시작 파일은 뺀다. 대상을 정할 수 없는 줄은 '?'로 시작하며, 양호만 막거나 현황에만 적는다.
+# $7은 $4에 해당하는 파일 중 호출부가 이미 읽은 경로 목록이다.
 unix_startup_includes() {
     local file="$1" word="$2" depth="${6:-1}" row name path found display
+    local rules setting="" inspected=${7:-$'\n'}
+    rules=$(<"${BASH_SOURCE[0]%/*}/startup_assignments.awk") || rules=""
+    [[ -n "$rules" ]] || { printf '%s: 판독 규칙 확인 불가\n' "$file"; return; }
+    case "$word" in *TMOUT*) setting=TMOUT ;; *PATH*) setting=PATH ;; *umask*) setting=umask ;; esac
     while IFS= read -r row; do
         [[ -n "$row" ]] || continue
         name="${row#*:}"
         ciip_display_name display "$file ${row%%:*}행"
+        case "$name" in
+            !export) printf '?%s: 명령 치환으로 지정하는 TMOUT 확인 필요\n' "$display"; continue ;;
+            !PATH) printf '%s: PATH 대입값 확인 필요\n' "$display"; continue ;;
+            !source:*)
+                if [[ "$name" == !source: || "$inspected" != *$'\n'"${name#!source:}"$'\n'* ]]; then
+                    printf '!%s: 읽는 파일 확인 필요\n' "$display"
+                fi
+                continue ;;
+        esac
         [[ "$name" != "?" ]] || { printf '?%s: 읽는 파일이나 명령을 정할 수 없음\n' "$display"; continue; }
         for path in $name; do
             [[ -z "${4-}" || "$path" != ${4-} ]] || continue
@@ -1497,10 +1511,11 @@ unix_startup_includes() {
             elif (( found > 0 )); then
                 printf '%s: 설정 확인 필요\n' "$display"
             else
+                inspected+="$path"$'\n'
                 unix_startup_includes "$path" "$word" "" "${4-}" "${5-}" "$((depth + 1))"
             fi
         done
-    done < <(command_exec LC_ALL=C awk -v assign="${3-}" -v home="${5-}" '
+    done < <(command_exec LC_ALL=C awk -v assign="${3-}" -v home="${5-}" -v setting="$setting" -v profile=/etc/profile "$rules"'
         BEGIN {
             simple="[ \t]*((export|readonly|typeset[ \t]+-[A-Za-z]+)[ \t]+[A-Za-z0-9_=\" \t]+|[A-Za-z_][A-Za-z0-9_]*=[A-Za-z0-9_.:/\"-]*)[ \t]*"
             simple="^" simple "(;" simple ")*;?[ \t]*$"
@@ -1514,6 +1529,9 @@ unix_startup_includes() {
         # 읽기 전용으로 정한 TMOUT은 뒤에서 읽는 파일이 바꾸지 못한다.
         locked { next }
         {
+            if (setting=="TMOUT" && dynamic_setting($0, setting)) list[++n]=NR ":!export"
+            if (setting=="PATH" && dynamic_setting($0, setting)) list[++n]=NR ":!PATH"
+            if (startup_profile(FILENAME,profile) && (setting=="PATH" || setting=="umask")) remember_literal($0, literal, assignments)
             # for로 도는 변수는 목록의 이름을 하나씩 본다. 한 줄에서 여러 번 정하면 모두 본다.
             rest=$0
             while (match(rest, /(^|[;&|{ \t])for[ \t]+[A-Za-z_][A-Za-z0-9_]*[ \t]+in[ \t]/)) {
@@ -1544,7 +1562,10 @@ unix_startup_includes() {
                 if (name ~ /^[$]/ && (key in loop)) {
                     count=split(loop[key], item, /[ \t]+/)
                     for (i=1; i<=count; i++) if (item[i] != "") add(item[i])
-                } else add(name)
+                } else if (startup_profile(FILENAME,profile) && (setting=="PATH" || setting=="umask") && variable_source(name))
+                    list[++n]=NR ":!source:" literal[key]
+                else add(name)
+                split("", literal)
             }
         }
         # readonly만 따로 적은 줄은, 값을 정한 줄부터 단순한 대입과 export만 이어질 때 함께 실행된다고 본다.
@@ -1581,6 +1602,8 @@ audit_unix_timeout_includes() {
 
 # U-12: 전역 값이 기준에 맞을 때 개인 시작 파일의 재지정을 찾는다. 파일은 실행하지 않는다.
 audit_unix_personal_timeouts() {
+    local rules
+    rules=$(<"${BASH_SOURCE[0]%/*}/startup_assignments.awk") || rules=""
     local accounts name home shell file files word rows row display seen=$'\n' found="" unread=""
     if ! accounts=$(command_exec awk -F: '
         NF == 7 && $1 !~ /^[+#-]/ && $6 ~ /^\// && $7 !~ /\/(false|nologin|sync|shutdown|halt)$/ { print $1 ":" $6 ":" $7 }
@@ -1603,8 +1626,9 @@ audit_unix_personal_timeouts() {
                 break
             fi
             [[ -e "$file" || -L "$file" ]] || continue
-            if [[ ! -f "$file" ]] || ! rows=$(command_exec LC_ALL=C awk -v word="$word" '
+            if [[ ! -f "$file" ]] || ! rows=$(command_exec LC_ALL=C awk -v word="$word" "$rules"'
                 { sub(/^[ \t]*#.*/, ""); sub(/[ \t]#.*/, "") }
+                word=="TMOUT" && dynamic_setting($0, word) { print NR "행: 명령 치환으로 지정하는 TMOUT 확인 필요"; next }
                 # 값을 바꾸는 구문만 적고 같은 줄의 다른 구문은 적지 않는다.
                 {
                     count=split($0, part, /[;&|]+/)

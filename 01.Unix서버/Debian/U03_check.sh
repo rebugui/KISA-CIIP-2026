@@ -19,6 +19,7 @@ set -euo pipefail
 # 스크립트 디렉토리 설정
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
+source "$SCRIPT_DIR/lib/linux_pam_policy.sh"
 command_log_start
 
 ITEM_ID="U-03"
@@ -394,6 +395,7 @@ diagnose() {
         inspection_summary="계정 잠금 임계값 미설치 또는 부적절 (${config_details:-모듈 설정 없음})"
     fi
 
+    review_pam_policy auth "$matched_pam_file"
     echo "" >&2
   #  echo "진단 결과: ${status}" >&2
   # echo "판정: ${diagnosis_result}" >&2

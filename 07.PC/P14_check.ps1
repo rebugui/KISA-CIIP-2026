@@ -76,14 +76,20 @@ if ($enabled) {
             ([string]$_.instanceGuid).Trim('{', '}') -ne 'd68ddc3a-831f-4fae-9e44-da132c1acf46' -and
             $_.displayName -notmatch '^(Windows|Microsoft) Defender( Antivirus)?$'
         })
-        $details += "- 다른 등록 백신: $(if ($others.Count) { "$($others.Count)개" } else { '없음' })"
         # 보안 센터 서비스가 꺼져 있으면 다른 백신이 있어도 목록에 나오지 않는다.
         $center = '확인 불가'
         if ($disabled -and !$others.Count) {
             try { $center = [string](Invoke-CiipCommand { Get-Service -Name wscsvc -ErrorAction Stop }).Status } catch { }
             $details += "- Windows 보안 센터 서비스(wscsvc): $(if ($center) { $center } else { '확인 불가' })"
-            if ($center -ne 'Running') { $summary = "Windows Defender 실시간 감시가 꺼져 있습니다. Windows 보안 센터 서비스가 실행 중인지 확인하지 못해 등록 목록에 없는 다른 백신이 있을 수 있습니다. 설치된 백신과 실시간 보호 상태를 확인하세요." }
+            if ($center -eq 'StartPending') {
+                $summary = 'Windows Defender 실시간 감시가 꺼져 있고 보안 센터 서비스가 시작 중입니다. 시작이 끝나면 다시 점검하세요.'
+            } elseif ($center -eq 'Stopped') {
+                $summary = 'Windows Defender 실시간 감시가 꺼져 있고 보안 센터 서비스가 중지되어 있습니다. 서비스 상태를 확인한 뒤 다시 점검하세요.'
+            } elseif ($center -ne 'Running') {
+                $summary = 'Windows Defender 실시간 감시가 꺼져 있습니다. 보안 센터 서비스 상태와 조회 권한을 확인한 뒤 다시 점검하세요.'
+            }
         }
+        $details += "- 다른 등록 백신: $(if ($others.Count) { "$($others.Count)개" } elseif ($disabled -and $center -ne 'Running') { '확인 불가' } else { '없음' })"
         if ($disabled -and !$others.Count -and $center -eq 'Running') {
             $finalResult = "VULNERABLE"
             $status = "취약"
@@ -91,6 +97,7 @@ if ($enabled) {
         }
     } catch {
         $details += '- SecurityCenter2 등록 목록: 확인 불가 (조회 실패)'
+        $summary += ' 보안 센터의 백신 등록 목록을 조회할 수 있을 때 다시 점검하세요.'
     }
 }
 $commandOutput = $details -join "`n"

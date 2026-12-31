@@ -243,6 +243,7 @@ diagnose() {
         done
         while IFS=' ' read -r index line kind value; do
             [[ -n "$value" ]] || continue
+            if [[ "$kind" == error ]]; then sourced_list+=" 판독 규칙 확인 불가"; break; fi
             # 읽어 들인 뒤 같은 파일에서 조건 없이 다시 정한 안전한 값은 바뀌지 않는다.
             row=$(command_exec awk -v at="$line" '
                 FNR >= at && /(^|[;&|()[:space:]])(exit|return|exec)([;&|()[:space:]]|$)/ { exit }
@@ -252,7 +253,9 @@ diagnose() {
             [[ "$kind" == fixed || -z "$row" ]] || ! linux_tmout_standalone "${files[index-1]}" "$row" || continue
             ciip_display_name location "${files[index-1]}:$line"
             ciip_display_name value "$value"
-            [[ "$kind" == unread ]] && value+=" 조회 실패" || value+="의 umask 확인 필요"
+            if [[ "$kind" == blind ]]; then value="읽는 파일 확인 필요: $value"
+            elif [[ "$kind" == unread ]]; then value+=" 조회 실패"
+            else value+="의 umask 확인 필요"; fi
             sourced_list+=$'\n'"  - $location ($value)"
         done < <((( ! ${#files[@]} )) || linux_sourced_files umask "${files[@]}")
         if [[ -n "$sourced_list" ]]; then

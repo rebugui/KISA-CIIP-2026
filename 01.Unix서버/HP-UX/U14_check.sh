@@ -131,6 +131,7 @@ diagnose() {
                 while IFS= read -r found; do
                     case "$found" in
                         "") ;;
+                        !*) includes+=$'\n'"  - ${found#!}" ;;
                         # 대상을 정할 수 없는 줄은 현황에만 적는다. 실제 PATH는 세션에서 확인했다.
                         \?*) blind+=$'\n'"  - ${found#\?}" ;;
                         *) includes+=$'\n'"  - $found" ;;

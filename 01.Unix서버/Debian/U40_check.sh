@@ -132,10 +132,20 @@ diagnose() {
                     if (item[k] !~ /^(r[ow]|(in)?secure(_locks)?|a?sync|(no)?hide|(no)?crossmnt|(no_)?(wdelay|root_squash|all_squash|subtree_check|auth_nlm|acl|pnfs)|security_label|mp|mountpoint|(mp|mountpoint|fsid|refer|replicas)=.+|anon[ug]id=-?[0-9]+|squash_[ug]ids=[0-9-]+|sec=(sys|unix|none|null|krb5[ip]?)(:(sys|unix|none|null|krb5[ip]?))*)$/) return 1
                 return 0
             }
+            # 경로 안의 공백을 필드 구분자로 세지 않는다.
+            { quoted="" }
+            !carry && match($0, /^"\/[^"\\]*"/) {
+                quoted=substr($0, 2, RLENGTH-2)
+                rest=substr($0, RLENGTH+1)
+                sub(/[ \t]#.*/, "", rest)
+                if (quoted !~ /[ \t]$/ && rest ~ /^([ \t]|$)/ && rest !~ /["\\]/) $0="/" rest
+                else quoted=""
+            }
             { sub(/(^|[[:space:]])#.*/, ""); continued=carry; carry=($0 ~ /\\[[:space:]]*$/) }
             NF == 0 { next }
             { rows++ }
             !continued { defaults=""; follows=0; path=($1 ~ /["\\]/ ? "" : $1) }
+            quoted != "" { path=quoted }
             /["\\]/ {
                 # 이어지는 행에는 앞 행의 기본 옵션과 오류가 그대로 적용된다.
                 for (i=(continued ? 1 : 2); i<=NF; i++) {

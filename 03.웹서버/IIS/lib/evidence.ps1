@@ -181,9 +181,8 @@ function Stop-CiipWorkspace($work = $script:CiipWorkspace) {
     try {
         if (([IO.File]::GetAttributes($work.Base) -band [IO.FileAttributes]::ReparsePoint) -or
             ([IO.File]::GetAttributes($work.Path) -band [IO.FileAttributes]::ReparsePoint)) { return }
+        # 다른 점검이 공유 부모를 확인하는 중일 수 있으므로 이번 실행 폴더만 지운다.
         [IO.Directory]::Delete($work.Path, $true)
-        # Delete(path) removes an empty directory only.
-        [IO.Directory]::Delete($work.Base)
     } catch {
         # 임시 폴더 정리 실패가 보고서 저장을 막지 않도록 한다.
     }

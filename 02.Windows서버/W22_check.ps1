@@ -50,7 +50,9 @@ function Get-OtherFtpEvidence {
         $found = @($running | Where-Object {
             # SFTP, TFTP, FTP 클라이언트라는 말을 빼고도 FTP 서버로 보이는 이름만 센다. 이름에 FTP가 없는 제품은 따로 적는다.
             $_.Name -notmatch '^(FTPSVC|MSFTPSVC)$' -and
-            ("$($_.Name)|$($_.DisplayName)" -replace '[ts]ftp|softp|ftps? client(?!.*server)', '') -match 'ftp|filezilla|serv-u|globalscape'
+            ($_.Name -match '^(Cerberus|Xlight)FTP( *Server)?$' -or
+             $_.DisplayName -match '^(Cerberus|Xlight)FTP( *Server)?$' -or
+             ("$($_.Name)|$($_.DisplayName)" -replace '[ts]ftp|softp|ftps? client(?!.*server)', '') -match 'ftp|filezilla|serv-u|globalscape')
         } | ForEach-Object { "서비스 $($_.Name)" })
         if (-not @($running | Where-Object { $_.Name -match '^(FTPSVC|MSFTPSVC)$' }).Count) {
             try {

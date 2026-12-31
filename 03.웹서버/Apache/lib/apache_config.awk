@@ -786,15 +786,28 @@ function type_runs_cgi(i, p,    j, k, m, ext) {
             if (stype[rs[j]] ~ /^files/ && reaches(j, p) && files_state(rs[j], sample(m) "." ext)) return 0
         }
         if (rc[j] || stype[rs[j]] ~ /^(directory|location)(match|glob)$/) { if (reaches(j, p)) return 0 }
-        else if (rd[j] ~ /^(require|deny)$/ && reaches(j, p) == 1 && !opened_again(j, p)) return 0
+        else if (rd[j] ~ /^(require|deny)$/ && reaches(j, p) == 1 && opened_again(j, p) != 1) return 0
     }
     return 1
 }
-# 1 when a later section opens the location p that the line j closes. "allow" does not undo "require".
-function opened_again(j, p,    k) {
+# 1 for a later grant, -1 if merging keeps the denial or is unclear, 0 if no grant matches.
+function opened_again(j, p,    k, n, r, merged_and, unclear) {
     for (k=1; k<=rows; k++) if (rd[k] == (rd[j] == "deny" ? "allow" : "require") && !rc[k] && reaches(k, p) == 1 && replaces(rs[k], rs[j]) &&
-        tolower(ra[k, 1] " " ra[k, 2]) == (rd[k] == "allow" ? "from all" : "all granted")) return 1
-    return 0
+        tolower(ra[k, 1] " " ra[k, 2]) == (rd[k] == "allow" ? "from all" : "all granted")) {
+        if (rd[k] == "allow") return 1
+        merged_and=0
+        for (n=1; n<=row_count[rs[k]]; n++) {
+            r=row_of[rs[k], n]
+            # The last directive of a section wins. A conditional one stays unclear.
+            if (rd[r] == "authmerging" && merged_and >= 0) {
+                merged_and=(rc[r] ? -1 : rn[r] != 1 || tolower(ra[r,1]) !~ /^(off|or)$/ ? r : 0)
+                if (rc[r]) unclear=r
+            }
+        }
+        if (!merged_and) return 1
+        note("- 접근 권한 병합 확인: " show(merged_and < 0 ? unclear : merged_and))
+    }
+    return merged_and ? -1 : 0
 }
 # 1 when row i makes files at the location p CGI programs and no line takes that back.
 function runs_cgi(i, p,    s, found) {
@@ -811,6 +824,8 @@ function runs_cgi(i, p,    s, found) {
     return found
 }
 function keeps_cgi(i, p,    j, k, value, reach) {
+    for (j=1; j<=rows; j++) if (rd[j] == "require" && !rc[j] && stype[rs[j]] == "directory" &&
+        takes_back(j, i) && reaches(j, p) == 1 && opened_again(j, p) < 0) return 0
     for (j=1; j<=rows; j++) if (rd[j] == "sethandler" && !needs_cgi(j)) {
         value=tolower(ra[j, 1]); reach=reaches(j, p)
         # files_override decides these by the order in which they merge.
