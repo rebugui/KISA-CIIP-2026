@@ -429,6 +429,11 @@ diagnose() {
         break
     done
     apply_password_remember /etc/pam.d/common-password
+    if [[ -n "$active_pam_file" && "$active_pam_file" != /etc/pam.d/common-password ]]; then
+        apply_root_password_policy /etc/security/pwquality.conf /etc/security/pwhistory.conf /etc/pam.d/common-password "$active_pam_file"
+    else
+        apply_root_password_policy /etc/security/pwquality.conf /etc/security/pwhistory.conf /etc/pam.d/common-password
+    fi
     review_pam_policy password /etc/pam.d/common-password
     if [[ -n "$active_pam_file" && "$active_pam_file" != /etc/pam.d/common-password ]]; then
         review_pam_policy password "$active_pam_file"

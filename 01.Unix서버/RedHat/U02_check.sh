@@ -323,6 +323,7 @@ diagnose() {
         fi
     done
     apply_password_remember "${stacks[@]}"
+    apply_root_password_policy /etc/security/pwquality.conf /etc/security/pwhistory.conf "${stacks[@]}"
     review_pam_policy password "${stacks[@]}"
 
     save_dual_result \
