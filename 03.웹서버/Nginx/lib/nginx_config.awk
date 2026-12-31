@@ -31,7 +31,7 @@ function pattern(path,    i,c,re) {
 }
 function expand(f,    i,k,path,j,re,d,match_key) {
     if (busy[f] || !(f in known)) fail()
-    busy[f]=seen[f]=1; d=depth
+    busy[f]=seen[f]=1; d=depth+0
     for (i=1;i<=count[f];i++) {
         k=f SUBSEP i
         if (name[k]=="include") {
@@ -105,7 +105,7 @@ function effective(b,key) { return field[source_of(b,key),key] }
 function clean(v) {
     gsub(/[[:cntrl:]]/," ",v)
     sub(/[?#].*$/,"",v)
-    sub(/\/\/[^/]*@/,"//",v)
+    sub(/\/\/[^\/]*@/,"//",v)
     if (tolower(v) ~ /(token|secret|password|api_key)=/) return "(생략)"
     return v
 }
@@ -224,7 +224,7 @@ function transport(b,    i,k,j,a,v,full,has_http,has_tls) {
     http_count++
     k=field[b,"return"]
     if (!k && children[b]==1 && covered[b]) k=field[child[b],"return"]
-    if (k && first[k] ~ /^30[1278]$/ && args[k] ~ /^https:\/\/[^/ ]+/ && !conditional[b] && redirects[b]==1) full=1
+    if (k && first[k] ~ /^30[1278]$/ && args[k] ~ /^https:\/\/[^\/ ]+/ && !conditional[b] && redirects[b]==1) full=1
     if (full) moved++
     else if (conditional[b] || redirects[b] || forwarded[b]) mixed++
     else unredirected++
@@ -375,7 +375,7 @@ scope!="includes" && !quote && !in_word && /^# configuration file .*:$/ {
     file=substr($0,22,length($0)-22)
     if (file=="" || known[file] || file ~ /[[:cntrl:]]/) fail()
     known[file]=1; list[++files]=file; lineno=0
-    if (files==1) { base=file; sub(/[^/]+$/,"",base) }
+    if (files==1) { base=file; sub(/[^\/]+$/,"",base) }
     next
 }
 {
