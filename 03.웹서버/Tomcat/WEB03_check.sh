@@ -83,7 +83,11 @@ diagnose() {
         elif [[ ! "$candidate" -ef "$file" ]]; then others=1
         fi
     done
-    if [[ -z "$file" ]]; then evidence="- 계정 파일: tomcat-users.xml을 찾지 못함"
+    if (( tc_ambiguous )); then
+        evidence="- 계정 파일: 적용 계정 파일 식별 불가 (대상 인스턴스 확인 필요)"
+    elif (( uncertain )) || [[ "$chosen" == *'$'* ]]; then
+        evidence="- 계정 파일: 적용 계정 파일 식별 불가 (Realm 연결 확인 필요)"
+    elif [[ -z "$file" ]]; then evidence="- 계정 파일: tomcat-users.xml을 찾지 못함"
     else evidence="- 계정 파일: $file
 - tomcat-users.xml 권한: 확인 불가 (권한 조회 실패)"; fi
     if [[ -n "$file" ]] &&

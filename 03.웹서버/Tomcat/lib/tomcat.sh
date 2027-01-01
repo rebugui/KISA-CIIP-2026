@@ -104,11 +104,14 @@ tomcat_append_details() {
     if [[ "$1" == *$'\n'* ]]; then evidence+=$'\n'"${1#*$'\n'}"; fi
 }
 
+# May run twice: once before the reference lines, so that the reasons behind the verdict
+# come first, and once at the end for the reasons met only while reading the references.
 tomcat_append_xml_errors() {
-    local reason
+    local reason line
     if [[ -n "${CIIP_COMMAND_LOG:-}" && -s "$CIIP_COMMAND_LOG.xml-error" ]]; then
         while IFS= read -r reason; do
-            evidence+=$'\n'"- XML 사전 검사: 확인 불가 ($reason)"
+            line="- XML 사전 검사: 확인 불가 ($reason)"
+            [[ $'\n'"$evidence"$'\n' == *$'\n'"$line"$'\n'* ]] || evidence+=$'\n'"$line"
         done < "$CIIP_COMMAND_LOG.xml-error"
     fi
 }

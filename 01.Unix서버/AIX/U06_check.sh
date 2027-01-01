@@ -80,7 +80,8 @@ diagnose() {
     # Check if others permission is 0 (e.g., -rwsr-x---)
     
     if [ -f "$su_bin" ]; then
-        local su_ls=$(command_exec ls -ld "$su_bin")
+        local su_ls="" su_unread=""
+        su_ls=$(command_exec ls -ld "$su_bin" 2>/dev/null) || su_unread=1
 
         # Parse permissions from ls -ld output (e.g. -rwsr-x---)
         local perms=$(echo "$su_ls" | awk '{print $1}')
@@ -88,8 +89,14 @@ diagnose() {
         local others_perm="${perms:7:3}"
 
         local su_group=$(echo "$su_ls" | awk '{print $4}')
+        local mode_format='^.[-rwxsStTlL]{9}'
+        # 일부만 출력하고 실패한 조회는 권한 근거로 쓰지 않는다.
+        [[ -z "$su_unread" && "$perms" =~ $mode_format && -n "$su_group" ]] || { su_unread=1; su_group=""; others_perm=""; }
         su_perm_output="- $su_bin 권한: ${perms:-확인 불가}${newline}- 소유 그룹: ${su_group:-확인 불가}"
-        if [[ "$others_perm" != *[xt] && "$su_group" != wheel ]]; then
+        [[ -z "$su_unread" ]] || su_perm_output="- $su_bin 권한: 확인 불가 (권한 조회 실패)${su_ls:+: $su_ls}"
+        if [[ -n "$su_unread" ]]; then
+             details="${details}, su 권한 확인 불가"
+        elif [[ "$others_perm" != *[xt] && "$su_group" != wheel ]]; then
              review_group="$su_group"
              details="${details}, su 소유 그룹 ${su_group}의 구성원 확인 필요"
         elif [[ "$others_perm" != *[xt] ]]; then
@@ -116,6 +123,10 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="su 실행이 ${review_group} 그룹에 제한되어 있음. 그룹 구성원이 su 사용 대상자인지 확인 필요"
+    elif [ -n "${su_unread:-}" ]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="su 실행 파일의 권한을 확인하지 못했습니다. 일반 사용자가 실행할 수 있는지 확인하세요."
     else
         diagnosis_result="VULNERABLE"
         status="취약"

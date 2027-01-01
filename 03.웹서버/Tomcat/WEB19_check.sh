@@ -37,6 +37,7 @@ scope=partial
 if (( $# == 0 )) || tomcat_scope_matches web "$@" 2>/dev/null; then
     source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
     tc_mapping_result ssi SSI
+    tomcat_append_xml_errors
     if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
         web_notes wn_tomcat "$@"
     fi
@@ -60,6 +61,7 @@ if scan="$(inspect_tomcat_web_descriptors ssi "$scope" "$@" 2>/dev/null)"; then
         GOOD) status="양호"; summary="제공한 전체 배포 서술자에 SSI 매핑이 없습니다." ;;
     esac
 fi
+tomcat_append_xml_errors
 if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
     web_notes wn_tomcat "$@"
 fi

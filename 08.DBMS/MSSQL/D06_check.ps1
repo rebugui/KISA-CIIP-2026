@@ -84,10 +84,18 @@ try {
     if ($null -ne $policy) {
         if (!$accounts) { $accounts = Get-MssqlActiveLoginNames }
         $seen = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+        $duplicates = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
         $details = [System.Collections.Generic.List[string]]::new()
         $reviewed = $shared = 0
         foreach ($line in $policy.Lines) {
             $fields = $line.Split([char]9)
+            if ($fields.Count -eq 2 -and $seen.Contains($fields[0])) {
+                if ($duplicates.Add($fields[0])) {
+                    if (!$command_result) { $command_result = '- 사용 유형 자료: 계정 중복' }
+                    $command_result += "`n- 사용 유형 중복 계정: $($fields[0])"
+                }
+                continue
+            }
             if ($fields.Count -ne 2 -or -not $accounts.Contains($fields[0]) -or
                 -not $seen.Add($fields[0]) -or
                 $fields[1] -cnotmatch '\A(?:INDIVIDUAL|SHARED|NON_INTERACTIVE|UNKNOWN)\z') {
@@ -100,6 +108,7 @@ try {
             }
             elseif ($fields[1] -ceq 'UNKNOWN') { $details.Add("- 사용 구분 확인 필요: $($fields[0])") }
         }
+        if ($duplicates.Count) { throw "Invalid SQL Server account usage evidence." }
         $command_result = "- 활성 계정: $($accounts.Count)개`n- 사용 확인: ${reviewed}개`n- 공유 계정: ${shared}개"
         foreach ($name in $accounts) {
             if (!$seen.Contains($name)) { $details.Add("- 사용 구분 미제출: $name") }

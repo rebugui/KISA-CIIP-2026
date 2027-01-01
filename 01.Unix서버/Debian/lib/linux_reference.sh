@@ -118,6 +118,24 @@ linux_log_sample() {
     fi
 }
 
+# 승인 대조의 성공 여부와 관계없이 읽은 목록을 참고 기록에 한 번만 남긴다.
+linux_approval_record() {
+    local field="$1" file="${approved:-}"
+    [[ -n "$file" && -f "$file" && -r "$file" ]] || return 0
+    command_pipeline "제출·입력 자료 원문 [$field]" cat -- "$file" >/dev/null ||
+        linux_note "$field 승인 목록" "확인 불가"
+}
+
+# 판정에 센 계정 행의 원문을 남긴다.
+linux_account_record() {
+    local file
+    for file in "$@"; do
+        linux_readable "$file" "$file 전체" || continue
+        if declare -F ciip_account_record >/dev/null; then ciip_account_record "$file"
+        else command_exec cat -- "$file" >/dev/null || linux_note "$file 전체" "확인 불가"; fi
+    done
+}
+
 linux_reference() {
     local ref_id="$1" facts="$2" ref_file ref_rows ref_path ref_label
     local -a ref_batch=()
@@ -127,6 +145,16 @@ linux_reference() {
     local ref_running="${linux_runtime_state:-}" ref_ftp="${kinds[0]:-}"
     if [[ "$facts" == *'서비스 상태: 실행 중'* ]]; then ref_running=running; fi
     if [[ "$facts" == *$'- ftp\n- 서비스 상태: 실행 중'* ]]; then ref_ftp=running; fi
+    case "$ref_id" in
+        U-07) linux_approval_record CIIP_UNIX_APPROVED_LOCAL_ACCOUNTS ;;
+        U-09) linux_approval_record CIIP_UNIX_APPROVED_LOCAL_GROUPS ;;
+        U-45)
+            if [[ -f "${SCRIPT_DIR:-.}/lib/redhat_limited.sh" ]]; then
+                linux_approval_record CIIP_REDHAT_APPROVED_MTA_VERSIONS
+            else
+                linux_approval_record CIIP_DEBIAN_APPROVED_MTA_VERSIONS
+            fi ;;
+    esac
     case "$ref_id" in
         U-01)
             linux_rows /etc/pam.d/login pam_securetty.so '
@@ -141,6 +169,7 @@ linux_reference() {
             fi
             ;;
         U-02)
+            linux_account_record /etc/passwd /etc/shadow
             linux_rows /etc/security/pwquality.conf 'enforce_for_root·minclass' '
                 {sub(/#.*/, "")} /^[[:space:]]*(enforce_for_root|minclass)([[:space:]=]|$)/'
             linux_rows /etc/security/pwhistory.conf 'enforce_for_root·file·remember' '
@@ -196,6 +225,7 @@ linux_reference() {
                 }' -F:
             ;;
         U-13)
+            linux_account_record /etc/shadow
             ref_file=/etc/pam.d/common-password
             if [[ -f "${SCRIPT_DIR:-.}/lib/redhat_limited.sh" ]]; then ref_file=/etc/pam.d/system-auth; fi
             linux_pam_rows "$ref_file" 'password 모듈·제어·해시' '
@@ -279,7 +309,7 @@ linux_reference() {
             done <<< "${output:-}"
             ;;
         U-31)
-            local ref_uid ref_shell ref_seen=false
+            local ref_uid ref_shell ref_seen=false ref_homes=$'\n'
             ref_follow=-L
             for ref_rows in ${reference_homes[@]+"${reference_homes[@]}"}; do
                 IFS=: read -r ref_label ref_uid ref_path ref_shell <<< "$ref_rows"
@@ -293,6 +323,9 @@ linux_reference() {
                 [[ -d "$ref_path" ]] || continue
                 ref_seen=true
                 linux_note "서비스 계정 $ref_label" "$ref_path"
+                # Accounts can share a home; its attributes are shown once.
+                [[ "$ref_homes" != *$'\n'"$ref_path"$'\n'* ]] || continue
+                ref_homes+="$ref_path"$'\n'
                 linux_metadata "$ref_path"
             done
             if [[ "$ref_seen" == false ]]; then
@@ -897,9 +930,12 @@ linux_service_files() {
                 ' "$f"
             done ;;
         U-31)
+            local homes_seen=$'\n'
             for row in ${reference_homes[@]+"${reference_homes[@]}"}; do
                 IFS=: read -r user uid home shell <<< "$row"
-                if [[ "$home" == /?* && -d "$home" ]]; then homes_extra+=("$home"); fi
+                if [[ "$home" == /?* && -d "$home" && "$homes_seen" != *$'\n'"$home"$'\n'* ]]; then
+                    homes_extra+=("$home"); homes_seen+="$home"$'\n'
+                fi
             done
             linux_details '계정 홈 소유자·그룹·수정 시각' ${homes_extra[@]+"${homes_extra[@]}"} ;;
         U-32)
@@ -997,7 +1033,15 @@ linux_daemon_files() {
             if linux_readable /etc/passwd 'FTP 계정'; then
                 linux_sample 'FTP 계정' awk -F: '$1=="ftp"' /etc/passwd
             fi ;;
-        U-56) linux_details 'FTP 접근 목록 속성' /etc/{ftpusers,ftpd/ftpusers,vsftpd.ftpusers,vsftpd/ftpusers,vsftpd.user_list,vsftpd/user_list} ${lists[@]+"${lists[@]}"} ;;
+        U-56)
+            local -a ftp_paths=(/etc/{ftpusers,ftpd/ftpusers,vsftpd.ftpusers,vsftpd/ftpusers,vsftpd.user_list,vsftpd/user_list})
+            for f in ${lists[@]+"${lists[@]}"}; do
+                for path in "${ftp_paths[@]}"; do
+                    if [[ "$path" == "$f" ]]; then continue 2; fi
+                done
+                ftp_paths+=("$f")
+            done
+            linux_details 'FTP 접근 목록 속성' "${ftp_paths[@]}" ;;
         U-57)
             for f in /etc/{ftpusers,ftpd/ftpusers,vsftpd.ftpusers,vsftpd/ftpusers,vsftpd.user_list,vsftpd/user_list}; do
                 linux_config_lines "$f" 'root 등록·주석' '(^|[[:space:]#])root([[:space:]#]|$)'
@@ -1020,7 +1064,7 @@ linux_system_notes() {
             if linux_readable "$f" "$f 계정 목록"; then
                 linux_sample "$f 계정 목록" cat "$f"
             fi
-            if [[ "$1" =~ ^U-(04|13)$ ]] && linux_readable /etc/shadow '/etc/shadow 전체'; then
+            if [[ "$1" == U-04 ]] && linux_readable /etc/shadow '/etc/shadow 전체'; then
                 linux_sample '/etc/shadow 전체' cat /etc/shadow
             fi ;;
         U-28)

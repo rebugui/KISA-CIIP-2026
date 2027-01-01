@@ -94,6 +94,14 @@ diagnose() {
             elif [[ "$configured" == 3 && "$review" != PRIVILEGED ]]; then
                 review=UNRESOLVED
             fi
+            if [[ -n "${CIIP_MYSQL_MANDATORY_ROLE_REVIEW:-}" ]]; then
+                local shown
+                ciip_display_name shown "$CIIP_MYSQL_MANDATORY_ROLE_REVIEW"
+                evidence+=$'\n'"- 담당자 검토 (필수 역할 권한): $shown"
+                if [[ "$configured" == 2 || ( "$review" != RESTRICTED && "$review" != PRIVILEGED ) ]]; then
+                    evidence+=" (판정에 미반영)"
+                fi
+            fi
             case "$review" in
                 RESTRICTED) result="GOOD"; status="양호"; summary="필수 역할에 관리자 또는 보호 대상 접근 권한이 없음을 확인했습니다." ;;
                 PRIVILEGED) result="VULNERABLE"; status="취약"; summary="모든 계정에 부여되는 역할에 관리자 또는 보호 대상 접근 권한이 있습니다." ;;

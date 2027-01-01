@@ -32,7 +32,10 @@ audit_duplicate_local_uids() {
     if counts="$(command_exec awk -F: '
         # NIS 계정을 끌어오는 + - 행은 로컬 계정이 아니다.
         $1 ~ /^[+-]/ { external++; next }
-        NF != 7 || $1 == "" || $3 !~ /^-?[0-9]+$/ { invalid++; next }
+        NF != 7 || $1 == "" || $3 !~ /^-?[0-9]+$/ {
+            errors[++invalid]="형식 오류 " NR "행: " ($1 == "" ? "(이름 없음)" : $1)
+            next
+        }
         {
             uid=$3
             # nobody의 -2와 4294967294는 같은 32비트 UID이다.
@@ -47,18 +50,21 @@ audit_duplicate_local_uids() {
         END {
             printf "%d:%d:%d:%d", total, duplicates, invalid, external
             for (i=1; i<=total; i++)
-                if (seen[ids[i]] > 1) printf "\n%s:%s", shown[i], names[i]
+                if (seen[ids[i]] > 1) printf "\nUID %s: %s", shown[i], names[i]
+            for (i=1; i<=invalid; i++) printf "\n%s", errors[i]
         }
     ' /etc/passwd 2>/dev/null)" &&
        [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local total="${BASH_REMATCH[1]}" duplicates="${BASH_REMATCH[2]}" invalid="${BASH_REMATCH[3]}" external="${BASH_REMATCH[4]}"
         printf -v command_result -- '- 로컬 계정 레코드: %s개\n- 중복 UID: %s개\n- 형식 오류: %s건' "$total" "$duplicates" "$invalid"
-        if (( duplicates > 0 )); then
+        if (( duplicates > 0 || invalid > 0 )); then
             local detail shown
             while IFS= read -r detail; do
-                ciip_display_name shown "${detail#*:}"
-                command_result+=$'\n'"  - UID ${detail%%:*}: $shown"
+                ciip_display_name shown "$detail"
+                command_result+=$'\n'"  - $shown"
             done <<< "${counts#*$'\n'}"
+        fi
+        if (( duplicates > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="동일한 숫자 UID를 사용하는 로컬 계정 레코드가 있습니다."

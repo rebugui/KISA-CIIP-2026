@@ -105,13 +105,14 @@ audit_unix_startup_permissions() {
     fi
     if [[ "$counts" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
         local files="${BASH_REMATCH[1]}" violations="${BASH_REMATCH[2]}" unknown="${BASH_REMATCH[3]}"
-        printf -v command_result -- '- 시작 파일: %s개\n- 기준 미충족: %s개\n- 확인 필요: %s개\n- 참고 디렉터리 (판정 제외): %s개' "$files" "$violations" "$unknown" "${BASH_REMATCH[4]}"
+        printf -v command_result -- '- 시작 파일: %s개\n- 기준 미충족: %s개\n- 확인 필요: %s개' "$files" "$violations" "$unknown"
         if [[ "$complete" == true ]]; then
             command_result+=$'\n- 검색 상태: 완료'
         else
             command_result+=$'\n- 검색 상태: 미완료 (발견한 항목만 집계)'
         fi
         command_result+="$details"
+        command_result+=$'\n'"- 참고 디렉터리 (판정 제외): ${BASH_REMATCH[4]}개"
         if (( violations > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"

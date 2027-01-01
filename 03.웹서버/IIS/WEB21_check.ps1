@@ -131,10 +131,11 @@ try {
         $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Display 'Get-Website -ErrorAction Stop' -Fields Name,State,Bindings -Nested @{Bindings=@{Collection=@{protocol=$null;bindingInformation=$null}}})
         $plain = 0
         $httpCount = 0
+        $unread = 0
         $lines = @(foreach ($site in $sites) {
             $label = if ($site.Name) { $site.Name } else { '이름 확인 불가' }
             "- [$label] 사이트 상태: $(if ($site.State) { $site.State } else { '확인 불가' })"
-            if ($null -eq $site.Bindings.Collection) { "- [$label] 바인딩: 확인 불가"; continue }
+            if ($null -eq $site.Bindings.Collection) { "- [$label] 바인딩: 확인 불가"; $unread++; continue }
             foreach ($binding in $site.Bindings.Collection) {
                 $detail = '요청하지 않음 (HTTP 바인딩이 아님)'
                 if ($binding.protocol -eq 'http') {
@@ -155,7 +156,7 @@ try {
                 "- [$label] $($binding.protocol) $($binding.bindingInformation): $detail"
             }
         })
-        $commandOutput = (@("- 사이트: $($sites.Count)개", "- HTTP 바인딩: ${httpCount}개", "- HTTPS 전환 없이 정상 응답: ${plain}개") + $lines) -join "`n"
+        $commandOutput = (@("- 사이트: $($sites.Count)개", "- HTTP 바인딩: ${httpCount}개$(if ($unread) { " (바인딩을 확인하지 못한 사이트 ${unread}개 제외)" })", "- HTTPS 전환 없이 정상 응답: ${plain}개") + $lines) -join "`n"
         if ($plain) { $finalResult = 'VULNERABLE' }
     } else {
         $name = $env:CIIP_HTTP_HOST

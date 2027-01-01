@@ -69,7 +69,8 @@ diagnose() {
     local stats skip bind admin x_active x_bind wildcard broad exposure=0 admin_exposure=0 unresolved=0
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 MySQL의 일반·관리·X 프로토콜 리스너와 접근 정책을 확인하세요."
-    if stats="$(mysql_item_rows)" &&
+    local mysql_display_submitted=0
+    if mysql_item_rows stats &&
         [[ "$stats" =~ ^([01])\|([^\|[:cntrl:]]+)\|([^\|[:cntrl:]]*)\|([01])\|([^\|[:cntrl:]]*)\|([0-9]{1,9})(\|([0-9]{1,9}))?$ ]]; then
         mysql_rows_ready=1
         skip="${BASH_REMATCH[1]}"

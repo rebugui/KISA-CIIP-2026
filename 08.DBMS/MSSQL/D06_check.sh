@@ -32,7 +32,11 @@ diagnose_dbms_account_sharing() {
         if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" CIIP_BOM=$'\xef\xbb\xbf' awk -F '\t' '
             BEGIN { bom=ENVIRON["CIIP_BOM"] }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
-            index($0, bom) { invalid=1; next }
+            index($0, bom) {
+                if (FILENAME == ARGV[1]) invalid=1
+                else invalid_usage=1
+                next
+            }
             { sub(/\r$/, "") }
             FILENAME == ARGV[1] {
                 sub(/^[[:blank:]]+/, "")
@@ -61,7 +65,8 @@ diagnose_dbms_account_sharing() {
                 key="account:" $1
                 if (NF != 2 || !(key in accounts) || key in classified ||
                     $2 !~ /^(INDIVIDUAL|SHARED|NON_INTERACTIVE|UNKNOWN)$/) {
-                    invalid=1
+                    if (key in classified) { duplicate=1; repeated[key]=1 }
+                    invalid_usage=1
                     next
                 }
                 classified[key]=$2
@@ -73,6 +78,12 @@ diagnose_dbms_account_sharing() {
                 required_count=split(ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"], required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in accounts)) exit 1
+                }
+                if (invalid_usage) {
+                    print "- SQL 조회 결과: " total "건 수신\n- 사용 유형 자료: " (duplicate ? "계정 중복" : "형식 오류 또는 계정 불일치")
+                    for (i=1; i<=total; i++)
+                        if (("account:" names[i]) in repeated) print "- 사용 유형 중복 계정: " names[i]
+                    exit 1
                 }
                 print total, reviewed+0, shared+0
                 for (i=1; i<=total; i++) {
@@ -98,6 +109,7 @@ diagnose_dbms_account_sharing() {
                 summary="사용 유형을 확인하지 못한 계정의 실제 접근 기록을 검토하세요."
             fi
         else
+            if [[ "$counts" == "- SQL 조회 결과: "* ]]; then evidence="$counts"; fi
             summary="계정 조회 오류, 증적의 범위와 행 수, 사용 유형 파일의 중복 또는 불일치를 확인하세요."
         fi
     fi

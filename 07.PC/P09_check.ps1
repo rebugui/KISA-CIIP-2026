@@ -100,6 +100,7 @@ try {
         $regOutput += "- Edge 정책 ClearBrowsingDataOnExit: $edge`n"
     }
     $edgeEffective = $edge
+    $cache = $null
     if ($edge -ne 1) {
         $cache = Get-BrowserFlag $edgePath 'ClearCachedImagesAndFilesOnExit'
         if ($null -ne $cache) {
@@ -119,6 +120,10 @@ try {
         $finalResult = 'VULNERABLE'
         $status = '취약'
         $summary = 'IE에서 종료 시 임시 인터넷 파일을 보존하도록 명시적으로 설정했습니다.'
+    } elseif ($null -ne $ie -and $ie -eq 1 -and $null -ne $edge -and $edge -eq 0 -and $null -ne $cache -and $cache -eq 0) {
+        $finalResult = 'VULNERABLE'
+        $status = '취약'
+        $summary = 'IE에서 종료 시 임시 인터넷 파일을 보존하도록 설정했고, Edge의 종료 시 삭제 정책 두 개도 모두 꺼져 있습니다.'
     } elseif ($null -ne $ie -and !$settings.Count) {
         $regOutput = '- 종료 시 삭제 설정: 없음'
     }

@@ -66,12 +66,12 @@ diagnose() {
     elif (( ! ${#files[@]} )); then
         command_none "전역 Bash 시작 파일을 찾을 수 없음"
     elif linux_tmout_counts "${files[@]}"; then
-        command_result="- 전역 Bash TMOUT 1~600초 지정: ${compliant}건$ok_list"
-        command_result+=$'\n'"- 전역 Bash TMOUT 범위 밖 지정: ${out_of_range}건$out_list"
-        command_result+=$'\n'"- 다른 명령과 함께 있거나 해석이 필요한 TMOUT: ${complex}건$review_list"
+        command_result="- 초기 분류: 전역 Bash TMOUT 1~600초 지정: ${compliant}건$ok_list"
+        command_result+=$'\n'"- 초기 분류: 전역 Bash TMOUT 범위 밖 지정: ${out_of_range}건$out_list"
+        command_result+=$'\n'"- 초기 분류: 다른 명령과 함께 있거나 해석이 필요한 TMOUT: ${complex}건$review_list"
         [[ -z "$unsure_list" ]] || command_result+=$'\n'"- 적용을 확인하지 못한 TMOUT$unsure_list"
         if [[ -n "$tmout_final" ]]; then
-            command_result+=$'\n'"- 전역 파일 최종 TMOUT: ${tmout_final}초 (독립 대입 확인)"
+            command_result="- 전역 파일 최종 TMOUT: ${tmout_final}초 (독립 대입 확인, 기준 1~600초)"$'\n'"$command_result"
             inspection_summary="세션 종료 설정의 사용자별 적용 범위를 확인하세요."
         elif [[ -n "$unsure_list" ]] || (( complex > 0 || (compliant > 0 && out_of_range > 0) )); then
             inspection_summary="세션별 시작 파일의 실행 순서와 실제 TMOUT 적용값을 확인하세요."

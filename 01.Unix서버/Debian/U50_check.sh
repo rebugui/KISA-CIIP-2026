@@ -289,7 +289,7 @@ END {
         fi
     fi
 
-    if [[ ( "$diagnosis_result" == MANUAL || ( "$diagnosis_result" == VULNERABLE && -n "$named_transfer_default" ) ) && "${counts:-}" == *$'\n'* ]]; then
+    if [[ ( "$diagnosis_result" == MANUAL || "$diagnosis_result" == VULNERABLE ) && "${counts:-}" == *$'\n'* ]]; then
         local row display
         command_result+=$'\n- 영역별 전송 설정'
         while IFS= read -r row; do

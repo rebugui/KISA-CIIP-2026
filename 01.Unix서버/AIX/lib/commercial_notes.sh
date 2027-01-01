@@ -81,7 +81,8 @@ commercial_notes() {
             if [[ "$os" == Solaris && "${status:-}" != 양호 ]]; then
                 cn_file "${account_file:-/etc/passwd}" '계정 목록' all accounts
             fi ;;
-        U-11) cn_file /etc/passwd '로그인 차단 시스템 계정' blocked accounts ;;
+        # 점검 스크립트가 파일 전체를 원본 출력에 적으므로 고른 행을 다시 적지 않는다.
+        U-11) CIIP_COMMAND_LOG='' cn_file /etc/passwd '로그인 차단 시스템 계정' blocked accounts ;;
         U-12)
             cn_show '세션 TMOUT' "${TMOUT:-미설정}"
             cn_show '세션 autologout' "${autologout:-미설정}"
@@ -459,6 +460,7 @@ cn_scan_paths() {
 
 cn_homes() {
     local who uid home shell file path missed="" rows="" attr="" sub n=0
+    local accounts="" grouped=""
     local -a selected=()
     if [[ ! -r /etc/passwd || ! -f /etc/passwd ]]; then cn_show '계정별 홈' '확인 불가'; return; fi
     while IFS=: read -r who _ uid _ _ home shell || [[ -n "$who" ]]; do
@@ -474,6 +476,8 @@ cn_homes() {
             continue
         fi
         [[ "$home" == /* ]] || continue
+        if [[ "$item" == U-31 ]]; then accounts+="$home:$who"$'\n'
+        else accounts+="${home%/}/:$who"$'\n'; fi
         case "$item" in
             U-24) set -- .bashrc .profile .dtprofile .history .sh_history .bash_history .bash_profile .bash_login .bash_logout .zshrc .zprofile .zshenv .zlogin .zlogout .cshrc .login .logout .tcshrc .kshrc .env .exrc .netrc ;;
             U-27|U-36) set -- .rhosts ;;
@@ -500,6 +504,28 @@ cn_homes() {
         if [[ -n "$attr" ]]; then rows+="$attr"$'\n'; fi
     fi
     rows+="$missed"
+    # passwd의 홈과 계정은 콜론으로 구분된다. 속성·프로필 원문은 건드리지 않는다.
+    if [[ -n "$accounts" && -n "$rows" ]] && grouped=$(LC_ALL=C awk -F: -v item="$item" '
+        !data && length($0) == 0 { data=1; next }
+        !data {
+            # awk마다 대입과 존재 확인의 순서가 다르므로 먼저 나누어 확인한다.
+            if ($1 in names) names[$1]=names[$1] ", " $2
+            else names[$1]=$2
+            next
+        }
+        NF == 1 && /^\// && / (없음|확인 불가)$/ {
+            home=$0
+            sub(/ (없음|확인 불가)$/, "", home)
+            if (item != "U-31") sub(/[^/]*$/, "", home)
+            if (home in names) {
+                if (!seen[$0]++) print $0 " (계정: " names[home] ")"
+                next
+            }
+        }
+        { print }
+    ' <<< "$accounts"$'\n'"${rows%$'\n'}"); then
+        rows="$grouped"
+    fi
     cn_show '계정별 홈' "${rows%$'\n'}"
 }
 

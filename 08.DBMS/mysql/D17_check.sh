@@ -170,7 +170,8 @@ diagnose() {
     local stats result="MANUAL" status="수동진단" evidence=""
     local summary="감사 기록의 실제 저장 위치와 유효 접근 권한을 확인하세요."
 
-    if stats="$(mysql_item_rows)" &&
+    local mysql_display_submitted=0
+    if mysql_item_rows stats &&
         [[ "$stats" =~ ^([01])$'\t'([01])$'\t'([01])$'\t'([A-Z,]+)$'\t'([01])$'\t'([012])$ ]]; then
         evidence="- 일반 로그: ${BASH_REMATCH[1]}"$'\n'"- 느린 쿼리 로그: ${BASH_REMATCH[2]}"
         evidence+=$'\n'"- 감사 플러그인 활성: ${BASH_REMATCH[3]}"$'\n'"- 일반·느린 로그 출력: ${BASH_REMATCH[4]}"
@@ -181,7 +182,9 @@ diagnose() {
         local general="${BASH_REMATCH[1]}" plugin="${BASH_REMATCH[3]}" output="${BASH_REMATCH[4]}"
         local accounts="" row kind name note unlisted=0 ordinary=0 approved=0
         if [[ ",$output," == *,TABLE,* ]]; then
-            if accounts=$(audit_access_accounts); then
+            if [[ "$mysql_display_submitted" == 1 ]]; then
+                evidence+=$'\n- 감사 로그 테이블 접근 계정: 직접 조회하지 못해 이름을 표시할 수 없음 (DBA에게 제출 시점의 권한 목록 확인 요청)'
+            elif accounts=$(audit_access_accounts); then
                 while IFS=: read -r kind name; do
                     [[ -n "$name" ]] || continue
                     note="일반 계정"
@@ -212,6 +215,14 @@ diagnose() {
         elif [[ "$access" == 0 && -z "$review" && "$output" == TABLE ]] && (( general && ! plugin )); then
             # 감사 기록이 이 테이블에만 있고 관리자만 접근할 수 있다.
             review=RESTRICTED
+        fi
+        if [[ -n "${CIIP_MYSQL_AUDIT_ACCESS_REVIEW:-}" ]]; then
+            local shown
+            ciip_display_name shown "$CIIP_MYSQL_AUDIT_ACCESS_REVIEW"
+            evidence+=$'\n'"- 담당자 검토 (감사 저장소 접근): $shown"
+            if [[ "$review" != "$CIIP_MYSQL_AUDIT_ACCESS_REVIEW" || ( "$review" != RESTRICTED && "$review" != EXPOSED ) ]]; then
+                evidence+=" (판정에 미반영)"
+            fi
         fi
         case "$review" in
             RESTRICTED)

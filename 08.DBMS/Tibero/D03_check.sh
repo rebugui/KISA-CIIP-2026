@@ -106,10 +106,16 @@ diagnose_dbms_password_baseline() {
                 seen[$4]=1
                 total++
                 names[total]=$4
+                lifetime[total]=$5
+                verify[total]=$6
                 numeric = ($5 ~ /^[0-9]+([.][0-9]+)?$/ && $5+0 > 0)
-                if ($5 == "UNLIMITED" || (numeric && max_days != "" && $5+0 > max_days+0) ||
-                    $6 ~ /^(NONE|NULL|NULL_VERIFY_FUNCTION)$/) bad[total]=1
+                over=(numeric && max_days != "" && $5+0 > max_days+0)
+                missing=($6 ~ /^(NONE|NULL|NULL_VERIFY_FUNCTION)$/)
+                if ($5 == "UNLIMITED" || over || missing) bad[total]=1
                 else if (max_days == "" || !numeric || !(("function:" $6) in allowed)) unsure[total]=1
+                if ($5 == "UNLIMITED") reason[total]=", 사용 기간 무제한"
+                if (over) reason[total]=", 사용 기간 초과"
+                if (missing) reason[total]=reason[total] ", 검증 함수 미설정"
             }
             END {
                 for (name in grace) if (!(name in seen)) invalid=1
@@ -122,20 +128,28 @@ diagnose_dbms_password_baseline() {
                     if (present && !valid_date(date)) {
                         unsure[i]=1
                         date="확인 불가 (날짜 형식 오류)"
-                    } else if (value == "UNLIMITED" && date ~ /^9999-/) bad[i]=1
+                    } else if (value == "UNLIMITED" && date ~ /^9999-/) {
+                        bad[i]=1
+                        reason[i]=reason[i] ", 비밀번호가 만료되지 않음"
+                    }
                     else if (value !~ /^[0-9]*[.]?[0-9]+$/) unsure[i]=1
                     if (bad[i]) failed++
                     else if (policy_invalid || unsure[i]) unknown++
                     shown=(value == "UNLIMITED" ? "무제한" : (value ~ /[0-9]/ ? value "일" : "확인 불가"))
-                    graces[i]=names[i] ", 만료 유예 " shown ", 만료일 " date
+                    life=lifetime[i]
+                    if (life ~ /^[0-9]+([.][0-9]+)?$/) life=life "일"
+                    else if (life !~ /[^[:space:]]/) life="확인 불가 (빈 값)"
+                    note=(bad[i] ? reason[i] : (policy_invalid || unsure[i] ? ", 확인 필요" : ""))
+                    details[i]=names[i] ", 사용 기간 " life ", 검증 함수 " verify[i] ", 만료 유예 " shown ", 만료일 " date note
                 }
                 if (invalid || count_rows != 1 || expected != total) exit 1
                 print total, failed+0, unknown+0
-                for (i=1; i<=total; i++) print graces[i]
+                for (i=1; i<=total; i++) print details[i]
             }
         ' /dev/fd/3 /dev/fd/4 3< "$functions" 4< "$snapshot")"; then
             read -r total failed unknown <<< "$counts"
             printf -v evidence -- '- 대상: %s개\n- 정책 미충족: %s개\n- 확인 필요: %s개' "$total" "$failed" "$unknown"
+            if [[ -n "$max_days" ]]; then evidence+=$'\n'"- 최대 사용 기간 기준: ${max_days}일"; fi
             local line display
             while IFS= read -r line; do
                 ciip_display_name display "$line"
@@ -154,10 +168,10 @@ diagnose_dbms_password_baseline() {
             fi
         else
             summary="전체 집계와 계정별 조회 행, 승인 함수 목록의 형식을 확인하세요."
+            inventory_display "$snapshot" D03 "계정" "$max_days"
         fi
     fi
 
-    inventory_display "$snapshot" D03 "계정" "$max_days"
     dbms_capture "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" \
         "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \

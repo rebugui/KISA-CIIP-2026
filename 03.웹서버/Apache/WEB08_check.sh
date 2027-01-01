@@ -25,12 +25,20 @@ apache_judge "" \
     "표시된 업로드 제한이 업무에 맞는지 확인하고, 다운로드 용량 제한은 별도 설정이나 전송 기록으로 확인하세요."
 case "${CIIP_APACHE_DOWNLOAD_LIMIT:-}" in
     LIMITED|DISABLED|UNLIMITED) evidence+=$'\n'"- 다운로드에 대한 담당자 입력: $CIIP_APACHE_DOWNLOAD_LIMIT" ;;
+    *)
+        if [[ -n "${CIIP_APACHE_DOWNLOAD_LIMIT+x}" ]]; then
+            ciip_display_name shown_limit "$CIIP_APACHE_DOWNLOAD_LIMIT"
+            evidence+=$'\n'"- 다운로드에 대한 담당자 입력: ${shown_limit:-빈 값} (확인 불가)"
+        fi ;;
 esac
 if (( $# )); then
     evidence+=$'\n'"- 담당자가 입력한 업로드 제한값: $#건"
     for limit in "$@"; do
         if [[ "$limit" =~ ^[0-9]{1,20}$ ]]; then
             evidence+=$'\n'"- 업로드 제한 담당자 입력(바이트): $limit"
+        else
+            ciip_display_name shown_limit "$limit"
+            evidence+=$'\n'"- 업로드 제한 담당자 입력: ${shown_limit:-빈 값} (형식 확인 필요)"
         fi
     done
 fi

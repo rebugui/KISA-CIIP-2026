@@ -3,7 +3,7 @@ function Format-IisReference([string]$Label, [scriptblock]$Read) {
     try {
         $rows = @(Invoke-Command -ScriptBlock $Read)
         if (!$rows.Count) { return "- 참고 ${Label}: 없음" }
-        if ($rows.Count -gt 20) { "- 참고 ${Label}: $($rows.Count)건 (앞 20건만 표시, 나머지 생략)" }
+        if ($rows.Count -gt 20) { "- 참고 ${Label}: $($rows.Count)건 (앞 20건만 표시, 전체는 원본 출력)" }
         foreach ($row in ($rows | Select-Object -First 20)) {
             "- 참고 ${Label}: $(if ($null -eq $row) {'확인 불가'} else {[string]$row})"
         }
@@ -53,6 +53,14 @@ function Read-IisLocalReference($Path, $Kind) {
                     try { $xml.Load($reader) } finally { $reader.Dispose() }
                     foreach ($element in $xml.SelectNodes('//*')) {
                         if ($element.LocalName -notin 'user','add','httpErrors','customErrors') { continue }
+                        if ($Kind -eq 'applicationHost.config') {
+                            # 상위 요소를 출력할 때 하위 요소도 함께 나온다.
+                            $printed = $element.SelectNodes("ancestor::*[(local-name()='user' or local-name()='add') and @name]")
+                            if ($element.LocalName -in 'user','add' -and $element.HasAttribute('name') -and $printed.Count -eq 0) {
+                                $element.OuterXml
+                            }
+                            continue
+                        }
                         $node = $element.CloneNode($false)
                         if ($node.OuterXml -notmatch $pattern) { continue }
                         $node.OuterXml

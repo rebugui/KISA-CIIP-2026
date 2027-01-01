@@ -54,7 +54,7 @@ $status = "수동진단"
 $summary = "IIS 바인딩별 정상 응답과 오류 응답의 헤더 증적을 확인하세요."
 $commandExecuted = '실행 없음: 제출된 응답 헤더 증적 없음'
 $fileFacts = [Collections.Generic.List[string]]::new()
-if ($configuredPaths -and !$HeaderPath) { $fileFacts.Add('- 증적 파일 목록: 형식 확인 불가') }
+if ($configuredPaths -and !$HeaderPath) { $fileFacts.Add("- 증적 파일 목록: 형식 확인 불가 (입력값 $configuredPaths)") }
 
 $checked = 0
 $exposed = 0
@@ -140,9 +140,11 @@ foreach ($path in $HeaderPath) {
 $commandOutput = @(
     if (!$HeaderPath -and !$configuredPaths) {
         '- 서버 정보 노출: 확인 불가 (헤더 자료 미제출)'
+    } elseif (!$HeaderPath) {
+        '- 서버 정보 노출: 확인 불가 (증적 파일 목록 형식 오류)'
     } else {
         "- 확인한 증적: ${checked}개"
-        "- 서버 정보 노출: ${exposed}건"
+        if ($checked -or $exposed) { "- 서버 정보 노출: ${exposed}건" } else { '- 서버 정보 노출: 확인 불가 (읽은 증적 없음)' }
         "- 확인 필요: ${incomplete}개"
     }
     $fileFacts

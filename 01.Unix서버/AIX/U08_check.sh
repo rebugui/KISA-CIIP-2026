@@ -68,7 +68,7 @@ diagnose() {
         local members=$(echo "$root_group_check" | awk -F: '{print $4}')
         local unauthorized=""
         if [ -n "$members" ]; then
-             IFS=',' read -ra ADDR <<< "$members"
+             IFS=',' read -ra ADDR <<< "${members//$newline/,}"
              for user in "${ADDR[@]}"; do
                  user=$(echo "$user" | xargs)
                  if [ -n "$user" ] && [ "$user" != "root" ]; then
@@ -92,6 +92,10 @@ diagnose() {
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="관리자 그룹 구성원의 승인 여부 확인 필요: ${unauthorized%, }"
+    elif (( root_rc > 1 || system_rc > 1 )); then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="/etc/group의 관리자 그룹 조회 실패. root와 system 구성원을 확인하세요."
     elif [ ! -r /etc/group ] || [ -z "$system_group_check" ]; then
         diagnosis_result="MANUAL"
         status="수동진단"
@@ -109,7 +113,7 @@ diagnose() {
     # 결과 저장
     # 기본 GID가 관리자 그룹(0)인 계정은 /etc/group의 구성원 목록에 나타나지 않는다.
     local primary_members="" primary_review=""
-    if ! primary_members=$(command_exec awk -F: '!/^[#+-]/ && $4 == "0" && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
+    if ! primary_members=$(command_exec awk -F: '!/^[#+-]/ && $4 ~ /^0+$/ && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
        [ ! -r /etc/passwd ]; then
         primary_review="/etc/passwd를 읽을 수 없어 기본 그룹이 관리자 그룹인 계정을 확인하지 못함"
         command_result+="${newline}- root 외 기본 GID 0 계정: 조회 불가"

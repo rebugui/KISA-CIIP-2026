@@ -60,6 +60,7 @@ if scan="$(web_evidence_details=1 inspect_tomcat_web_descriptors contexts "$scop
     fi
 fi
 if [[ -n "$tc_details" ]]; then evidence+=$'\n'"$tc_details"; fi
+tomcat_append_xml_errors
 if ciip_reference_begin; then
     evidence+="$(tc_context_notes "$@" 2>/dev/null || printf '\n- 참고 Context: 확인 불가')"
     ciip_reference_end

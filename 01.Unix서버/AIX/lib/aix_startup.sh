@@ -5,7 +5,7 @@
 # aix_start_rows KIND FILE NAMES [GROUP]
 # KIND가 inittab이면 기동 동작이 있는 행의 명령만, script면 셸 스크립트 전체를 본다.
 # NAMES는 데몬 이름(경로 제외) 정규식, GROUP은 startsrc -g로 시작하는 그룹이다.
-# 첫 줄에 건수, 다음 줄부터 "행 번호<TAB>원문"을 출력한다.
+# 첫 줄에 건수, 다음 줄부터 "행 번호<TAB>원문"을 출력한다. 미확정 행은 번호 앞에 ?가 붙는다.
 aix_start_rows() {
     command_exec LC_ALL=C awk -v kind="$1" -v names="$3" -v group="${4-}" \
         -f "$SCRIPT_DIR/lib/aix_startup.awk" "$2" 2>/dev/null
@@ -26,10 +26,16 @@ aix_startup_file() {
         aix_startup_unknown "$2"
         return 0
     fi
-    startup_count=$((startup_count + ${rows%%$'\n'*}))
     [[ "$rows" == *$'\n'* ]] || return 0
     ciip_display_name name "$2"
     while IFS= read -r row; do
+        if [[ "$row" == '?'* ]]; then
+            startup_unknown=$((startup_unknown + 1))
+            row="${row#?}"
+            startup_details+=$'\n'"- 자동 시작 대상 확인 필요 $name (행 ${row%%$'\t'*}): ${row#*$'\t'}"
+            continue
+        fi
+        startup_count=$((startup_count + 1))
         startup_details+=$'\n'"- 자동 시작 $name (행 ${row%%$'\t'*}): ${row#*$'\t'}"
     done <<< "${rows#*$'\n'}"
 }

@@ -74,7 +74,8 @@ diagnose() {
                 summary="조회된 모든 인스턴스에서 RESOURCE_LIMIT이 활성화되어 있습니다."
                 ;;
             CIIP:D22:FALSE:END)
-                result="VULNERABLE" status="취약" evidence="- RESOURCE_LIMIT: 비활성"
+                result="VULNERABLE" status="취약"
+                evidence=$'- RESOURCE_LIMIT: 하나 이상의 인스턴스에서 비활성\n- 비활성 인스턴스 ID: 집계에 없어 확인 불가'
                 summary="RESOURCE_LIMIT이 꺼진 인스턴스가 있습니다."
                 ;;
         esac

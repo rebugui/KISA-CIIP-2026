@@ -115,13 +115,28 @@ diagnose() {
     if (( checked )); then
         evidence+=$'\n'"- 확인 범위: 지정한 감사 테이블(${reviewed})만 확인"
         # reviewed contains only the validated schema.table names above.
-        pg_report_details "감사 테이블 권한" "SELECT t.name || ', 소유자 ' || pg_catalog.pg_get_userbyid(c.relowner) ||
-            coalesce(', 역할 ' || CASE WHEN a.grantee = 0 THEN 'PUBLIC' WHEN a.grantee IS NOT NULL THEN pg_catalog.pg_get_userbyid(a.grantee) END ||
+        pg_report_details "감사 테이블 권한" "WITH RECURSIVE targets(oid) AS (
+                SELECT pg_catalog.to_regclass(t.name)::oid
+                FROM unnest(string_to_array('$reviewed', ', ')) AS t(name)
+                UNION
+                SELECT i.inhrelid FROM targets t JOIN pg_catalog.pg_inherits i ON i.inhparent=t.oid
+            ), permissions AS (
+                SELECT c.oid, NULL::name AS column_name, c.relacl AS acl
+                FROM targets t JOIN pg_catalog.pg_class c ON c.oid=t.oid
+                UNION ALL
+                SELECT a.attrelid, a.attname, a.attacl
+                FROM targets t JOIN pg_catalog.pg_attribute a ON a.attrelid=t.oid
+                WHERE a.attnum > 0 AND NOT a.attisdropped AND a.attacl IS NOT NULL
+            )
+            SELECT pg_catalog.format('%I.%I', n.nspname, c.relname) ||
+                coalesce(', 열 ' || quote_ident(p.column_name), '') ||
+                ', 소유자 ' || pg_catalog.pg_get_userbyid(c.relowner) ||
+                coalesce(', 역할 ' || CASE WHEN a.grantee = 0 THEN 'PUBLIC' WHEN a.grantee IS NOT NULL THEN pg_catalog.pg_get_userbyid(a.grantee) END ||
                 ' (' || string_agg(DISTINCT a.privilege_type, ', ' ORDER BY a.privilege_type) || ')', '')
-            FROM unnest(string_to_array('$reviewed', ', ')) AS t(name)
-            JOIN pg_catalog.pg_class c ON c.oid=pg_catalog.to_regclass(t.name)
-            LEFT JOIN LATERAL pg_catalog.aclexplode(c.relacl) a ON true
-            GROUP BY t.name, c.relowner, a.grantee ORDER BY 1;" "$database"
+            FROM permissions p JOIN pg_catalog.pg_class c ON c.oid=p.oid
+            JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            LEFT JOIN LATERAL pg_catalog.aclexplode(p.acl) a ON true
+            GROUP BY n.nspname, c.relname, c.relowner, p.column_name, a.grantee ORDER BY 1;" "$database"
     elif [[ ! -s "${CIIP_COMMAND_LOG:-}" && ! -s "${CIIP_COMMAND_LOG:-}.reason" ]]; then
         command_none "유효한 감사 데이터베이스와 테이블 지정 필요"
     fi

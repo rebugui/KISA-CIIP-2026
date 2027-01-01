@@ -41,12 +41,12 @@ $finalResult = "MANUAL"
 $status = "수동진단"
 $summary = "해당 제품·서비스 채널의 최신 빌드와 기관 업데이트 적용 절차를 확인하십시오."
 $procedure = $env:CIIP_WINDOWS_UPDATE_PROCEDURE
+$baseline = $env:CIIP_WINDOWS_LATEST_BUILD
 $commandExecuted = '실행 없음: 설치 빌드 조회 전 중단'
 try {
     $info = Invoke-CiipCommand { Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop }
     $installed = "$($info.CurrentBuildNumber).$($info.UBR)"
     $commandOutput = "- 설치 빌드: $(if ($installed -match '^\d+\.\d+$') { $installed } else { '확인 불가' })"
-    $baseline = $env:CIIP_WINDOWS_LATEST_BUILD
     $stale = $false
     $current = $false
     if ($installed -match '^\d+\.\d+$' -and $baseline -match '^\d+\.\d+$') {
@@ -56,15 +56,22 @@ try {
             $stale = $localVersion.Minor -lt $latestVersion.Minor
             $current = $localVersion -eq $latestVersion
         }
-        $commandOutput += "`n- 검토 기준: $latestVersion"
+        $commandOutput += "`n- 검토 기준: $baseline"
+    } elseif (!$baseline) {
+        $commandOutput += "`n- 검토 기준: 미지정"
+    } elseif ($baseline -notmatch '^\d+\.\d+$') {
+        $commandOutput += "`n- 검토 기준: $baseline (비교 불가, 빌드.수정번호 형식 필요)"
     } else {
-        $commandOutput += "`n- 검토 기준: $(if (!$baseline) { '미지정' } else { '비교 불가' })"
+        $commandOutput += "`n- 검토 기준: $baseline (설치 빌드 확인 불가)"
     }
 } catch {
     $commandOutput = '- 설치 빌드 또는 비교 기준: 확인 불가'
+    if ($baseline) { $commandOutput += "`n- 검토 기준: $baseline (비교 불가)" }
 }
 if ($procedure -in 'ABSENT','ESTABLISHED') {
     $commandOutput += "`n- 업데이트 절차(담당자 진술): $(if ($procedure -eq 'ABSENT') { '미수립' } else { '수립' }) ($procedure)"
+} elseif ($procedure) {
+    $commandOutput += "`n- 업데이트 절차(담당자 진술): $procedure (형식 오류)"
 }
 if ($stale) {
     $finalResult = "VULNERABLE"

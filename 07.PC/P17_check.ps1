@@ -107,6 +107,8 @@ if ($mask -eq 255) {
 $review = $env:CIIP_PC_MEDIA_PROCEDURE_REVIEW
 if ($review -in 'ABSENT','IMPLEMENTED') {
     $commandOutput += "`n- 이동식 미디어 관리 절차(담당자 진술): $(if ($review -eq 'IMPLEMENTED') { '이행' } else { '미수립' }) ($review)"
+} elseif ($review) {
+    $commandOutput += "`n- 이동식 미디어 관리 절차(담당자 진술): $review (형식 오류)"
 }
 
 

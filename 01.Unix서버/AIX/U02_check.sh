@@ -66,7 +66,7 @@ diagnose() {
     if [ -f "$security_user_file" ]; then
         # Raw output 저장 (root 섹션 추출)
         command_exec awk '/^root:/,/^$/ {print}' "$security_user_file" >/dev/null 2>&1 || :
-        command_result="- 점검 대상: $security_user_file (root 및 default 구획)"
+        command_result="- 점검 대상: $security_user_file (root 적용 값, default와 계정별 구획)"
 
         # 각 설정값 추출 (root 계정 기준)
         # root 구획의 값을 우선하고, 없으면 default 구획의 값을 적용한다.
@@ -89,17 +89,18 @@ diagnose() {
                 maxage) maxage="$effective" ;;
             esac
         done
+        config_details="[AIX /etc/security/user] root 유효값: "
+        config_details="${config_details}minlen=${minlen:-설정 없음}, "
+        config_details="${config_details}minalpha=${minalpha:-설정 없음}, "
+        config_details="${config_details}minother=${minother:-설정 없음}, "
+        config_details="${config_details}minspecialchar=${minspecialchar:-설정 없음}, "
+        config_details="${config_details}maxage=${maxage:-설정 없음}"
+
+        command_result+="${newline}- root 비교 기준: minlen 8 이상, minalpha·minother 각각 1 이상, maxage 1~12주 (이 네 값은 미설정 시 비교에만 0 사용)"
         minlen=${minlen:-0}
         minalpha=${minalpha:-0}
         minother=${minother:-0}
         maxage=${maxage:-0}
-
-        config_details="[AIX /etc/security/user] root 유효값: "
-        config_details="${config_details}minlen=${minlen}, "
-        config_details="${config_details}minalpha=${minalpha}, "
-        config_details="${config_details}minother=${minother}, "
-        config_details="${config_details}minspecialchar=${minspecialchar:-설정 없음}, "
-        config_details="${config_details}maxage=${maxage}"
 
         # 판정: minlen >= 8, minalpha >= 1, minother >= 1, maxage <= 90
         local minlen_ok=false
@@ -158,20 +159,33 @@ diagnose() {
     fi
 
     # default·개별 구획: 적힌 값이 기준 미달이면 1(위반), default에 값이 없으면 2(확인 필요)
-    local stanza_state=0
+    local stanza_state=0 stanza_details=""
     if [ -f "$security_user_file" ]; then
-        command_exec awk '
+        stanza_details=$(command_exec awk '
+            function record(reason) {
+                detail[++count] = "- " FILENAME " " stanza " 구획: " $0
+                kind[count] = reason
+            }
             /^[[:space:]]*([*#]|$)/ { next }
             /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
             $2 == "=" && $1 == "histexpire" && $3+0 > 0 { expire=1 }
             $2 == "=" && $1 ~ /^(minlen|minalpha|minother|minspecialchar|maxage|minage|histsize)$/ {
-                if ($3 !~ /^[0-9]+$/) unknown=1
-                else if (($1 == "minlen" && $3+0 < 8) || ($1 ~ /^min(alpha|other|specialchar)$/ && $3+0 < 1) || ($1 == "maxage" && ($3+0 < 1 || $3+0 > 12)) || ($1 == "minage" && $3+0 < 1)) failed=1
-                else if ($1 == "histsize" && $3+0 < 4) low_history=1
+                if ($3 !~ /^[0-9]+$/) { unknown=1; record("형식 확인 필요") }
+                else if (($1 == "minlen" && $3+0 < 8) || ($1 ~ /^min(alpha|other|specialchar)$/ && $3+0 < 1) || ($1 == "maxage" && ($3+0 < 1 || $3+0 > 12)) || ($1 == "minage" && $3+0 < 1)) { failed=1; record("기준 미달") }
+                else if ($1 == "histsize" && $3+0 < 4) { low_history=1; record("history") }
                 if (stanza == "default") seen[$1]=1
             }
-            END { if (low_history && !expire) failed=1; if (failed) exit 1; if (unknown || low_history) exit 3; if (!(seen["minlen"] && seen["minalpha"] && seen["minother"] && seen["minspecialchar"] && seen["maxage"] && seen["minage"] && seen["histsize"])) exit 2 }
-        ' "$security_user_file" 2>/dev/null || stanza_state=$?
+            END {
+                for (i=1; i<=count; i++) {
+                    if (kind[i] == "history") kind[i] = (expire ? "histexpire 적용 확인 필요" : "기준 미달")
+                    print detail[i] " (" kind[i] ")"
+                }
+                if (low_history && !expire) failed=1
+                if (failed) exit 1
+                if (unknown || low_history) exit 3
+                if (!(seen["minlen"] && seen["minalpha"] && seen["minother"] && seen["minspecialchar"] && seen["maxage"] && seen["minage"] && seen["histsize"])) exit 2
+            }
+        ' "$security_user_file" 2>/dev/null) || stanza_state=$?
     fi
 
     if [ "$has_policy" = false ]; then
@@ -204,6 +218,9 @@ diagnose() {
             2) command_result+="${newline}- 계정별 정책: 기본값 또는 조회 상태 확인 필요" ;;
             *) command_result+="${newline}- 계정별 정책: 적용 범위 확인 필요" ;;
         esac
+        if [[ -n "$stanza_details" ]]; then
+            command_result+="${newline}${stanza_details}"
+        fi
     fi
 
     #echo ""

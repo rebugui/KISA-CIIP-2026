@@ -28,9 +28,9 @@ status="수동진단"
 summary="정상 응답과 오류 응답의 운영 헤더를 가상 호스트별로 확인하세요."
 evidence="- 응답 헤더: 확인 불가"
 command_none "저장 응답 파일 없음 또는 읽기 불가"
-if scan="$(web_evidence_details=1 web_headers "$@" 2>/dev/null)"; then
-    read -r result checked exposed incomplete <<< "$scan"
-    printf -v evidence -- '- 확인한 증적: %s개\n- 서버 정보 노출: %s건\n- 확인 필요: %s개' "$checked" "$exposed" "$incomplete"
+if scan="$(web_evidence_details=scope web_headers "$@" 2>/dev/null)"; then
+    read -r result checked exposed incomplete readable <<< "$scan"
+    evidence=$(web_header_summary "$#" "$checked" "$exposed" "$incomplete" "$readable")
     if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
     case "$result" in
         GOOD) status="양호"; summary="제공된 정상 및 오류 헤더에서 버전이나 운영체제 정보가 보이지 않습니다." ;;

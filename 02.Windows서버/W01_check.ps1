@@ -58,6 +58,8 @@ try {
     $commandOutput = "- RID 500 관리자 계정 이름: $($admin.Name)"
     if ($admin.Name -eq 'Administrator' -and $env:CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW -in @('STRONG', 'WEAK')) {
         $commandOutput += "`n- 담당자 진술: $env:CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW (별도 증적 대조 필요)"
+    } elseif ($admin.Name -eq 'Administrator' -and $env:CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW) {
+        $commandOutput += "`n- 담당자 진술: $env:CIIP_WINDOWS_ADMIN_PASSWORD_REVIEW (형식 오류)"
     }
 
 } catch {

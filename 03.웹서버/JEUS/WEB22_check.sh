@@ -36,6 +36,7 @@ if scan="$(vendor_error_pages "$@" 2>/dev/null)"; then
     read -r result required checked bad incomplete <<< "$scan"
     printf -v evidence -- '- 필수 오류 코드: %s개\n- 승인 내용 일치: %s개\n- 기본 페이지 또는 정보 노출: %s건\n- 추가 확인: %s건' \
         "$required" "$checked" "$bad" "$incomplete"
+    if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
     case "$result" in
         GOOD) status="양호"; summary="필수 오류 응답에서 승인된 페이지 내용을 확인했습니다." ;;
         VULNERABLE) status="취약"; summary="오류 응답에 제품 기본 페이지 또는 내부 정보 노출이 확인됐습니다." ;;

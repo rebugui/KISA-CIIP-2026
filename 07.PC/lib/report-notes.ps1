@@ -139,7 +139,7 @@ function Get-CiipExtraLines([string]$Label, [scriptblock]$Read, [switch]$Missing
     try {
         $extraRows = @(Invoke-Command -ScriptBlock $Read | Where-Object { $null -ne $_ -and ([string]$_).Trim() })
         if (!$extraRows.Count) { return "- 참고 ${Label}: 없음" }
-        if ($extraRows.Count -gt 20) { "- 참고 ${Label}: $($extraRows.Count)건 (앞 20건만 표시, 나머지 생략)" }
+        if ($extraRows.Count -gt 20) { "- 참고 ${Label}: $($extraRows.Count)건 (앞 20건만 표시, 전체는 원본 출력)" }
         foreach ($extraLine in ($extraRows | Select-Object -First 20)) {
             "- 참고 ${Label}: $(([string]$extraLine) -replace '[\r\n]+',' ')"
         }

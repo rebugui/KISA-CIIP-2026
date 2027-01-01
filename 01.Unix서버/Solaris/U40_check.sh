@@ -26,9 +26,15 @@ audit_unix_nfs_access() {
     local platform="$1" config="$2" table="${3-}"
     local file result reported="" configured=0 violations=0 unknown=0 live="조회 불가"
     local kind line open_shares=0 open_list=""
+    local config_failed=0 open_failed=0
     local policy_files=("$config")
     if [[ "$platform" == Solaris ]]; then
         policy_files+=("$table")
+    fi
+    if unix_path_blocked "$config"; then
+        config_failed=1
+        open_failed=1
+        unknown=$((unknown + 1))
     fi
 
     for file in "${policy_files[@]}"; do
@@ -53,6 +59,7 @@ audit_unix_nfs_access() {
             configured="${result##*$'\n'}"
             if [[ "$result" == *$'\n'* ]]; then reported+="${result%$'\n'*}"$'\n'; fi
         else
+            config_failed=1
             unknown=$((unknown + 1))
         fi
     fi
@@ -87,7 +94,11 @@ audit_unix_nfs_access() {
         else
             kind=sharetab
         fi
-        [[ -f "$file" ]] && result=$(unix_open_nfs_shares "$kind" "$platform" "$file") || continue
+        [[ -e "$file" || -L "$file" ]] || continue
+        if [[ ! -f "$file" ]] || ! result=$(unix_open_nfs_shares "$kind" "$platform" "$file"); then
+            open_failed=1
+            continue
+        fi
         while read -r line; do
             [[ -n "$line" ]] || continue
             open_shares=$((open_shares + 1))
@@ -98,11 +109,20 @@ audit_unix_nfs_access() {
     diagnosis_result="MANUAL"
     status="수동진단"
     inspection_summary="설정 및 실행 공유를 승인된 디렉터리·클라이언트·권한과 대조하세요."
-    printf -v command_result -- '- 설정 선언: %s건\n- 실행 공유: %s\n- 파일 권한 위반: %s건\n- 설정 조회 불가: %s건' "$configured" "$live" "$violations" "$unknown"
+    local declarations="${configured}건" opened="${open_shares}건"
+    if (( config_failed )); then
+        declarations="확인 불가"
+        (( configured == 0 )) || declarations+=" (확인된 선언 ${configured}건)"
+    fi
+    if (( open_failed )); then
+        opened="확인 불가"
+        (( open_shares == 0 )) || opened+=" (확인된 공유 ${open_shares}건)"
+    fi
+    printf -v command_result -- '- 설정 선언: %s\n- 실행 공유: %s\n- 파일 권한 위반: %s건\n- 설정 조회 불가: %s건' "$declarations" "$live" "$violations" "$unknown"
     if [[ -n "$reported" ]]; then
         command_result+=$'\n'"${reported%$'\n'}"
     fi
-    command_result+=$'\n'"- 모든 서버에 열린 공유: ${open_shares}건$open_list"
+    command_result+=$'\n'"- 모든 서버에 열린 공유: $opened$open_list"
     if (( open_shares > 0 )); then
         diagnosis_result="VULNERABLE"
         status="취약"

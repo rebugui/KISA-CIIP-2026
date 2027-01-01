@@ -36,51 +36,58 @@ diagnose() {
     local status="양호"
     diagnosis_result="GOOD"
     local inspection_summary="관리자 그룹에 불필요한 계정이 없습니다."
-    local root_members wheel_members root_rc=0 wheel_rc=0 wheel_gid="" wheel_row
+    local root_members="" wheel_members="" root_rc=0 wheel_rc=0 wheel_gid="" root_row wheel_row
+    local row_name row_pass row_gid row_members has_extra=false invalid=false
 
-    # 1. 데이터 추출
-    root_members=$(command_exec grep "^root:" /etc/group | cut -d: -f4) || root_rc=$?
+    # 같은 그룹이 여러 행에 나뉘어 있어도 구성원과 기본 GID를 모두 대조한다.
+    root_row=$(command_exec grep "^root:" /etc/group) || root_rc=$?
     wheel_row=$(command_exec grep "^wheel:" /etc/group) || wheel_rc=$?
-    wheel_members=$(cut -d: -f4 <<< "$wheel_row")
-    wheel_gid=$(cut -d: -f3 <<< "$wheel_row")
+    while IFS=: read -r row_name row_pass row_gid row_members; do
+        [[ -n "$row_name" ]] || continue
+        if [[ ! "$row_gid" =~ ^[0-9]+$ ]]; then
+            invalid=true
+        fi
+        if [[ "$row_name" == root ]]; then
+            root_members+="${root_members:+,}$row_members"
+        else
+            wheel_members+="${wheel_members:+,}$row_members"
+            wheel_gid+="${wheel_gid:+,}$row_gid"
+        fi
+        if [[ ! "$row_members" =~ ^[[:space:]]*(root[[:space:]]*)?(,[[:space:]]*(root[[:space:]]*)?)*$ ]]; then
+            has_extra=true
+        fi
+    done <<< "$root_row"$'\n'"$wheel_row"
     local primary="" primary_ok=true
     if ! primary=$(ciip_account_list passwd /etc/passwd | awk -F: -v wheel="$wheel_gid" '
+        BEGIN {
+            n = split(wheel, gids, ",")
+            for (i=1; i<=n; i++)
+                if (gids[i] ~ /^[0-9]+$/ && gids[i]+0 != 0) admin[gids[i]+0] = gids[i]
+        }
         $1 == "root" || $4 !~ /^[0-9]+$/ { next }
         $4 ~ /^0+$/ && !($1 ":" $3 ~ /^(sync:5|shutdown:6|halt:7|operator:11)$/) {
             print $1 " (기본 GID 0)"
         }
-        wheel ~ /^[0-9]+$/ && wheel+0 != 0 && $4+0 == wheel+0 {
-            print $1 " (기본 그룹 wheel, GID " wheel ")"
+        ($4+0) in admin {
+            print $1 " (기본 그룹 wheel, GID " admin[$4+0] ")"
         }
     '); then
         primary_ok=false
     fi
 
-    # 2. 판정 로직: root 그룹에 root 외 계정이 있거나, wheel 그룹에 계정이 있는 경우
-    # 현업 가이드에서는 관리자 외 계정 존재 시 '취약'으로 간주하고 소명을 받습니다.
-    # root 그룹 멤버를 콤마로 분리하여 root 외 계정 존재 여부 확인
-    local has_extra_root_member=false
-    if [ -n "$root_members" ]; then
-        IFS=',' read -ra members <<< "$root_members"
-        for m in "${members[@]}"; do
-            m=$(echo "$m" | xargs)  # trim whitespace
-            if [ -n "$m" ] && [ "$m" != "root" ]; then
-                has_extra_root_member=true
-                break
-            fi
-        done
-    fi
-
-    if [[ -n "$(tr ',' '\n' <<< "$wheel_members" | tr -d ' \t' | grep -vx -e root -e '')" ]] ||
-       [[ "$has_extra_root_member" == true ]]; then
+    if (( root_rc > 1 || wheel_rc > 1 )) || [[ "$invalid" == true ]]; then
         status="수동진단"
         diagnosis_result="MANUAL"
-        inspection_summary="관리자 그룹에 등록된 계정이 식별되었습니다. 인가된 사용자인지 수동 점검이 필요합니다. (발견: ${root_members:-root}, ${wheel_members:-wheel없음})"
+        inspection_summary="root 또는 wheel 그룹 조회 실패나 GID 형식 오류로 관리자 그룹 구성원을 확인할 수 없습니다."
+    elif [[ "$has_extra" == true ]]; then
+        status="수동진단"
+        diagnosis_result="MANUAL"
+        inspection_summary="관리자 그룹에 등록된 계정이 식별되었습니다. 현황의 그룹별 구성원 필드를 보고 인가된 사용자인지 확인하세요."
     elif [[ "$primary_ok" != true || -n "$primary" ]]; then
         status="수동진단"
         diagnosis_result="MANUAL"
         inspection_summary="기본 그룹이 관리자 그룹인 계정이 있거나 계정 목록을 확인할 수 없습니다. 인가된 사용자인지 확인하세요."
-    elif ! command_value grep -q "^root:" /etc/group 2>/dev/null; then
+    elif (( root_rc == 1 )); then
         status="수동진단"
         diagnosis_result="MANUAL"
         inspection_summary="/etc/group을 읽을 수 없거나 root 그룹 정보가 없습니다. 관리자 그룹 구성원을 확인하세요."

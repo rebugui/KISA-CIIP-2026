@@ -74,6 +74,8 @@ try {
 
 if ($env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW -in 'APPROVED','UNNECESSARY') {
     $commandOutput += "`n- 원격 접속 검토(담당자 진술): $env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW"
+} elseif ($env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW) {
+    $commandOutput += "`n- 원격 접속 검토(담당자 진술): $env:CIIP_WINDOWS_REMOTE_ACCESS_REVIEW (형식 오류)"
 }
 
 # 가이드에는 원격 접속을 쓰지 않는 서버의 예외가 없으므로 연결 허용 여부는 판정하지 않고 표시한다. 정책 값이 로컬 값보다 우선한다.

@@ -50,6 +50,7 @@ try {
         $version = [version]$os.Version
         $incomplete = $false
         $enabledCount = 0
+        $knownUpdates = 0
         $primaryCount = 0
         $instances = @('.')
         $legacy = $version -lt [version]'6.2'
@@ -89,15 +90,18 @@ try {
                     $primaryCount++
                     $update = if ($legacy) { [string]$zone.AllowUpdate } else { [string]$zone.DynamicUpdate }
                     $details += "- 인스턴스 $instance 영역 $name 동적 업데이트: $(if ($update) { $update } else { '확인 불가' })"
-                    if ($update -in 'Secure','NonsecureAndSecure','1','2') { $enabledCount++ }
+                    if ($update -in 'Secure','NonsecureAndSecure','1','2') { $enabledCount++; $knownUpdates++ }
                     elseif ($update -notin 'None','0') { $incomplete = $true }
+                    else { $knownUpdates++ }
                 }
             } catch { $incomplete = $true; $details += "- 인스턴스 $instance 영역: 확인 불가" }
         }
         if ($enabledCount) { $finalResult = 'VULNERABLE' }
         elseif ($primaryCount -and !$incomplete) { $finalResult = 'GOOD' }
         $details += "- 확인한 주 영역: $($primaryCount)개"
-        $details += "- 업데이트 허용 영역: $($enabledCount)개"
+        if (!$incomplete) { $details += "- 업데이트 허용 영역: ${enabledCount}개" }
+        elseif ($knownUpdates) { $details += "- 업데이트 허용 영역: ${enabledCount}개 (확인한 범위)" }
+        else { $details += '- 업데이트 허용 영역: 확인 불가' }
         $details += "- 영역 조회: $(if ($incomplete) { '일부 확인 불가' } else { '완료' })"
     } else { $details += "- DNS 서비스 상태: 확인 불가 ($($service.Status))" }
 } catch { $details += '- DNS 서비스 또는 운영체제: 확인 불가' }

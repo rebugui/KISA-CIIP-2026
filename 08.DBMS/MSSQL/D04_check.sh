@@ -69,15 +69,16 @@ diagnose_dbms_account_inventory() {
                     (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
             }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
-            { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
+            { sub(/\r$/, "") }
             FILENAME == ARGV[1] {
-                if (invalid_value($0)) invalid=1
+                if (index($0, bom) || invalid_value($0)) invalid_policy=1
                 policy_rows++
                 approved["account:" $0]=1
                 folded["account:" tolower($0)]=1
                 next
             }
             {
+                if (index($0, bom)) invalid=1
                 sub(/^[[:blank:]]+/, "")
                 sub(/[[:blank:]]+$/, "")
                 if ($0 ~ /^(\[ERR-[[:xdigit:]]+|TB[RS]-[0-9]+)[[:blank:]]*:/) invalid=1
@@ -121,10 +122,13 @@ diagnose_dbms_account_inventory() {
             { invalid=1 }
             END {
                 if (invalid || count_seen != 1 || inventory_size != observed) exit 1
-                if (policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
+                }
+                if (invalid_policy || (policy_available && !policy_rows)) {
+                    print "- SQL 조회 결과: " (observed+0) "건 수신\n- 승인 목록: 형식 오류"
+                    exit 1
                 }
                 print observed+0, excess+0, public_grants+0, casing+0, review_roles+0
                 for (i=1; i<=observed; i++) {
@@ -172,6 +176,7 @@ diagnose_dbms_account_inventory() {
                 done <<< "${counts#*$'\n'}"
             fi
         else
+            if [[ "$counts" == "- SQL 조회 결과: "* ]]; then evidence="$counts"; fi
             summary="증적의 전체 건수, 조회 행과 승인 목록 형식을 확인하세요."
         fi
     fi

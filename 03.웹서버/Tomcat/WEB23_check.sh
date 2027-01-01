@@ -69,6 +69,7 @@ fi
 if [[ -n "$tc_details" ]] && tc_other_installation "$result"; then result="MANUAL" status="수동진단"; fi
 if [[ -n "$tc_details" ]]; then evidence+=$'\n'"$tc_details"; fi
 
+tomcat_append_xml_errors
 if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
     web_notes wn_tomcat "$@"
 fi

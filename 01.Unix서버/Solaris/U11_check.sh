@@ -28,10 +28,14 @@ audit_system_account_shells() {
     local counts
     command_result="- 시스템 계정 셸: 조회 불가"
 
+    command_read_files /etc/passwd
     if counts="$(command_exec awk -F: '
         # +나 -로 시작하는 행은 NIS 계정을 더하거나 빼는 행이다.
         /^[+-]/ { nis++; next }
-        NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ { invalid++; next }
+        NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ {
+            errors[++invalid]="형식 오류 " NR "행: " ($1 == "" ? "(이름 없음)" : $1)
+            next
+        }
         { records++ }
         $1 ~ /^(daemon|bin|sys|adm|listen|nobody|nobody4|noaccess|diag|operator|games|gopher)$/ {
             checked++
@@ -41,6 +45,7 @@ audit_system_account_shells() {
         END {
             printf "%d:%d:%d:%d:%d", records, checked, interactive, invalid, nis
             for (i=1; i<=interactive; i++) printf "\n%s", detail[i]
+            for (i=1; i<=invalid; i++) printf "\n%s", errors[i]
         }
     ' /etc/passwd 2>/dev/null)" &&
        [[ "${counts%%$'\n'*}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
@@ -48,12 +53,14 @@ audit_system_account_shells() {
         local interactive="${BASH_REMATCH[3]}" invalid="${BASH_REMATCH[4]}" nis="${BASH_REMATCH[5]}"
         printf -v command_result -- '- 가이드 지정 시스템 계정: %s개\n- 로그인 차단 셸 미설정: %s개\n- 형식 오류: %s건' "$checked" "$interactive" "$invalid"
         (( nis == 0 )) || command_result+=$'\n'"- NIS 행(+·-로 시작): ${nis}건"
-        if (( interactive > 0 )); then
+        if (( interactive > 0 || invalid > 0 )); then
             local detail shown
             while IFS= read -r detail; do
                 ciip_display_name shown "$detail"
                 command_result+=$'\n'"  - $shown"
             done <<< "${counts#*$'\n'}"
+        fi
+        if (( interactive > 0 )); then
             diagnosis_result="VULNERABLE"
             status="취약"
             inspection_summary="로그인이 불필요한 시스템 계정에 로그인 차단 셸이 설정되지 않았습니다."

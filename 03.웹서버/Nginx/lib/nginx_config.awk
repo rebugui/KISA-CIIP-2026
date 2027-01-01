@@ -15,6 +15,7 @@ function statement(boundary,    i,k) {
         val[k]=val[k] (i==2?"":" ") words[i]
         if (i>2) args[k]=args[k] (i==3?"":" ") words[i]
     }
+    if (words[1]=="index") for (i=2;i<=n;i++) index_name[++index_count]=words[i]
     for (i=1;i<=n;i++) delete words[i]
     n=start=0
 }
@@ -152,7 +153,8 @@ function backend_headers(    b,i,j,k,t,hide,hidden,places,programs) {
 # An "if" block that sets nothing for this item keeps the value above it. Only a
 # safe value settles it, because a covered server value is not judged elsewhere.
 function inherits_safe(b,v,    was_bad,was_unknown,safe) {
-    if (block[b]!="if" || scope !~ /^(autoindex|ssi|dav_methods|disable_symlinks|server_tokens)$/) return 0
+    # These directives are not allowed inside limit_except, so the value above it still applies.
+    if ((block[b]!="if" && block[b]!="limit_except") || scope !~ /^(autoindex|ssi|dav_methods|disable_symlinks|server_tokens)$/) return 0
     if (field[b,scope] || gateway[b] || v!=(scope=="disable_symlinks"?"on":"off")) return 0
     if (scope!="server_tokens") return 1
     if (generated[b]) return 0
@@ -337,12 +339,16 @@ function report(    b,p,k,i,key,v) {
                 k=entry[b,i]
                 if (name[k] !~ /^(access|error)_log$/) continue
                 v=first[k]
+                print "- " at[k] " " (server[b]?describe(b):"전역") " " name[k] " " clean(val[k])
                 if (v ~ /^syslog:/) v="syslog:"
-                print "- " at[k] " " (server[b]?describe(b):"전역") " " name[k] " " clean(v)
                 record(name[k],v)
             }
         }
     } else for (b=1;b<=nodes;b++) inspect(b)
+    if (scope=="document_paths") for (i=1;i<=index_count;i++) {
+        if (index_name[i] ~ /[[:cntrl:]]/) unknown++
+        else if (index_name[i]!="") record("index",index_name[i])
+    }
     if (!servers) { print "- HTTP server 블록: 확인 불가 (점검 대상 미식별)"; unknown++ }
     if (scope=="http_tls") {
         if (other || tls_unknown || (!secure && (frontend || !external))) { unknown++; print "- TLS 적용 범위: 앞단 또는 다른 리스너 확인 필요" }

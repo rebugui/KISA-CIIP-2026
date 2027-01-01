@@ -32,15 +32,11 @@ GUIDELINE_CRITERIA_BAD="파일 업로드 및 다운로드 용량을 제한하지
 GUIDELINE_REMEDIATION="파일 업로드 및 다운로드 용량을 허용 가능한 최소 범위로 제한하여 설정"
 
 diagnose() {
-    local download="${CIIP_NGINX_DOWNLOAD_LIMIT:-UNKNOWN}" value
+    local download="${CIIP_NGINX_DOWNLOAD_LIMIT:-UNKNOWN}" value shown_limit
     local result="MANUAL" status="수동진단" evidence=""
     local summary="각 경로에 적용되는 업로드 크기와 다운로드 용량 제한을 확인하세요."
     local limited=0 unlimited=0 unknown=0
 
-    case "$download" in
-        LIMITED|DISABLED|UNLIMITED) ;;
-        *) download="UNKNOWN" ;;
-    esac
     for value in "$@"; do
         if [[ "$value" == DEFAULT || "$value" == DISABLED || "$value" =~ ^0*[1-9][0-9]{0,8}[kKmMgG]?$ ]]; then
             limited=$((limited + 1))
@@ -54,11 +50,19 @@ diagnose() {
     evidence="- 담당자 입력 업로드 제한·비활성: ${limited}건
 - 담당자 입력 업로드 미제한: ${unlimited}건
 - 담당자 입력 기타 값: ${unknown}건"
+    for value in "$@"; do
+        ciip_display_name shown_limit "$value"
+        evidence+=$'\n'"- 업로드 제한 담당자 입력: ${shown_limit:-빈 값}"
+    done
     case "$download" in
-        LIMITED) evidence+=$'\n- 다운로드에 대한 담당자 입력: 제한' ;;
-        DISABLED) evidence+=$'\n- 다운로드에 대한 담당자 입력: 비활성' ;;
-        UNLIMITED) evidence+=$'\n- 다운로드에 대한 담당자 입력: 미제한' ;;
-        *) evidence+=$'\n- 다운로드에 대한 담당자 입력: 확인 불가' ;;
+        LIMITED) evidence+=$'\n- 다운로드에 대한 담당자 입력: LIMITED (제한)' ;;
+        DISABLED) evidence+=$'\n- 다운로드에 대한 담당자 입력: DISABLED (비활성)' ;;
+        UNLIMITED) evidence+=$'\n- 다운로드에 대한 담당자 입력: UNLIMITED (미제한)' ;;
+        *)
+            if [[ -n "${CIIP_NGINX_DOWNLOAD_LIMIT+x}" ]]; then
+                ciip_display_name shown_limit "$CIIP_NGINX_DOWNLOAD_LIMIT"
+                evidence+=$'\n'"- 다운로드에 대한 담당자 입력: ${shown_limit:-빈 값} (확인 불가)"
+            fi ;;
     esac
     nginx_collect client_max_body_size || :
     evidence+=$'\n'"$ng_details"

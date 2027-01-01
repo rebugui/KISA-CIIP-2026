@@ -80,6 +80,9 @@ try {
     if ($hotfixErrors.Count -gt 0) {
         $commandDetails += '- 최근 핫픽스: 확인 불가 (조회 실패)'
     } elseif ($hotfixes.Count -gt 0) {
+        if ($hotfixes.Count -lt $ciipAllHotfixes.Count) {
+            $commandDetails += "- 조회한 핫픽스: $($ciipAllHotfixes.Count)건 (전체는 원본 출력)"
+        }
         $commandDetails += "- 최근 핫픽스: $($hotfixes.Count)건 (최대 10건)"
         foreach ($hotfix in $hotfixes) {
             $installedOn = if ($hotfix.InstalledOn) { $hotfix.InstalledOn.ToString("yyyy-MM-dd") } else { "확인 불가" }
@@ -90,12 +93,12 @@ try {
     }
 
     $finalResult = "MANUAL"
-    $summary = "로컬 Windows Update 설정 및 패치 이력의 수집 결과와 조회 실패를 참고하여: 최신 패치 적용 여부 수동 확인 필요"
+    $summary = "Windows Update 설정과 최신 패치 적용 여부를 확인하고 내부 관리 절차 문서와 이행 기록을 대조하세요."
     $status = "수동진단"
     $commandResult = $commandDetails -join "`n"
 } catch {
     $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
+    $summary = "Windows Update 정보를 조회하지 못했습니다. 업데이트 설정과 이력을 확인하고 내부 관리 절차 문서와 이행 기록을 대조하세요."
     $status = "수동진단"
     if ($pendingQuery) { Add-CiipCommandResult -Display $pendingQuery -Errors $_ }
     $commandResult = ($commandDetails + '- Windows 업데이트: 확인 불가 (조회 실패)') -join "`n"

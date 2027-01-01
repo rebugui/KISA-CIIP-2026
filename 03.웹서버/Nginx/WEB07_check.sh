@@ -60,10 +60,26 @@ is_nginx_welcome_page() {
     fi
 }
 
+# Repeated slashes name the same file.
+squeeze_slashes() {
+    page="$1"
+    while [[ "$page" == *//* ]]; do page="${page%%//*}/${page#*//}"; done
+}
+
+# One file can be reached through several roots and aliases. Count it once.
+count_page() {
+    local page
+    squeeze_slashes "$1"
+    [[ "$pages" != *$'\n'"$page"$'\n'* ]] || return 0
+    pages+="$page"$'\n'
+    default_pages=$((default_pages + 1))
+}
+
 diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="배포 설정 및 승인 자료를 대조해 웹 서비스 경로 목록을 지정하세요."
-    local details="" kind root filename index candidates checked=0 default_pages=0 review=0
+    local page pages=$'\n' details="" kind root filename index candidates checked=0 default_pages=0 review=0
+    local names=$'\nindex.html\nindex.nginx-debian.html\n'
     local -a roots=()
 
     if nginx_collect document_paths; then
@@ -71,6 +87,12 @@ diagnose() {
         [[ "$ng_result" == GOOD ]] || review=1
         while IFS=$'\t' read -r kind root; do
             [[ -n "$root" ]] || continue
+            if [[ "$kind" == index ]]; then
+                # index로 이름을 바꾼 기본 페이지도 확인한다.
+                filename="${root#/}"
+                if [[ -n "$filename" && "$filename" != *'$'* && "$names" != *$'\n'"$filename"$'\n'* ]]; then names+="$filename"$'\n'; fi
+                continue
+            fi
             if [[ "$kind" == unresolved ]]; then review=$((review + 1)); continue; fi
             if [[ "$root" != /* && "$root" != *'$'* && "$ng_prefix" == /* ]]; then
                 root="${ng_prefix%/}/$root"
@@ -84,12 +106,14 @@ diagnose() {
                 checked=$((checked + 1))
                 details+=$'\n'"- 파일 별칭: $root"
                 if is_nginx_welcome_page "$root"; then
-                    default_pages=$((default_pages + 1))
+                    count_page "$root"
                 else
                     review=$((review + 1))
                 fi
             else
-                roots+=("$root")
+                squeeze_slashes "$root"
+                [[ "$page" == / ]] || page="${page%/}"
+                roots+=("$page")
             fi
         done <<< "$ng_records"
     fi
@@ -99,20 +123,24 @@ diagnose() {
             continue
         fi
         checked=$((checked + 1))
-        for filename in index.html index.nginx-debian.html; do
-            index="$root/$filename"
+        while IFS= read -r filename; do
+            [[ -n "$filename" ]] || continue
+            index="${root%/}/$filename"
             if [[ ! -L "$index" ]] && is_nginx_welcome_page "$index"; then
+                [[ "$details"$'\n' != *$'\n'"- 기본 시작 페이지: $index"$'\n'* ]] || continue
                 details+=$'\n'"- 기본 시작 페이지: $index"
-                default_pages=$((default_pages + 1))
+                count_page "$index"
             elif [[ $? != 1 || -L "$index" ]]; then
                 review=$((review + 1))
             fi
-        done
+        done <<< "$names"
         if ! candidates="$(command_exec find "$root" \( -type l -o -name '*.bak' -o -name '*.old' -o -name '*.orig' -o -name '*.swp' -o -name '*.backup' \) -print 2>/dev/null)"; then
             details+=$'\n'"- 검색 실패: $root"
             review=$((review + 1))
         elif [[ -n "$candidates" ]]; then
-            details+=$'\n'"- 백업·링크 후보 ($root):"$'\n'"$candidates"
+            if [[ "$details" != *$'\n'"- 백업·링크 후보 ($root):"$'\n'* ]]; then
+                details+=$'\n'"- 백업·링크 후보 ($root):"$'\n'"$candidates"
+            fi
             review=$((review + 1))
         fi
     done
@@ -122,15 +150,17 @@ diagnose() {
         review=$((review + 1))
     fi
     if [[ "$ng_prefix" == /* ]]; then
+        squeeze_slashes "$ng_prefix"
+        ng_prefix="$page"
         for filename in index.html index.nginx-debian.html; do
             index="${ng_prefix%/}/html/$filename"
             if [[ -d "${ng_prefix%/}/html" && ! -x "${ng_prefix%/}/html" ]] || [[ -e "$index" && ! -r "$index" ]]; then
                 details+=$'\n'"- 설치 폴더 시작 페이지 확인 불가: $index"
                 review=$((review + 1))
             elif is_nginx_welcome_page "$index"; then
-                [[ "$details" != *"- 기본 시작 페이지: $index"* ]] || continue
+                [[ "$details"$'\n' != *$'\n'"- 기본 시작 페이지: $index"$'\n'* ]] || continue
                 details+=$'\n'"- 기본 시작 페이지: $index (설치 폴더)"
-                default_pages=$((default_pages + 1))
+                count_page "$index"
             elif [[ $? != 1 ]]; then
                 details+=$'\n'"- 설치 폴더 시작 페이지 확인 불가: $index"
                 review=$((review + 1))
@@ -148,7 +178,8 @@ diagnose() {
 - 조회한 경로: ${checked}개
 - 기본 시작 페이지: ${default_pages}개
 - 추가 확인 경로: ${review}개"; fi
-    if ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'
+    if ! command -v nginx >/dev/null; then
+        [[ "$evidence" == *'- nginx: 명령 없음'* ]] || evidence+=$'\n- nginx: 명령 없음'
     elif (( ! checked && ! review )); then evidence+=$'\n- 서비스 경로: 확인 불가'; fi
     if (( $# )); then evidence+=$'\n'"- 제출한 경로: $#건"; fi
     evidence+=$'\n- 확인 범위: nginx -T의 서비스 경로와 설치 폴더의 html'

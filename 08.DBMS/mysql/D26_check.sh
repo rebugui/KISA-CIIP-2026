@@ -51,6 +51,17 @@ diagnose() {
         evidence="- 일반 로그: ${general}"$'\n'"- 느린 쿼리 로그: ${slow}"
         evidence+=$'\n'"- 감사 플러그인 활성: ${audit}"$'\n'"- 로그 출력 대상: ${destination}"
         evidence+=$'\n'"- 전역 sql_log_off: ${sql_log_off}"
+        if [[ -n "${CIIP_MYSQL_AUDIT_POLICY_REVIEW:-}" ]]; then
+            local shown
+            ciip_display_name shown "$policy"
+            evidence+=$'\n'"- 담당자 검토 (감사 정책): $shown"
+            case "$policy" in
+                MATCH) evidence+=" (충족)" ;;
+                GAP) evidence+=" (미충족)" ;;
+                UNKNOWN) evidence+=" (미확인)" ;;
+                *) evidence+=" (형식 오류)" ;;
+            esac
+        fi
         if [[ "$policy" == GAP ]]; then
             result="VULNERABLE"
             status="취약"

@@ -61,15 +61,10 @@ catalog_field_guide() {
 dbms_target || return 1
 
 dbms_unchecked_targets() {
-    # 제출 자료만으로는 양호를 내지 않는다: 직접 조회가 실패하면 제출 자료로 판정한 것이다.
+    # 최초 판정 자료의 출처를 사용한다. 같은 SQL의 재실행 성공은 제출 자료를 검증하지 않는다.
     case "$1" in
         D-17|D-18|D-21)
-            local query query57=""
-            query=$(mysql_item_sql) || return 1
-            if declare -F mysql_item_sql57 >/dev/null; then query57=$(mysql_item_sql57); fi
-            if ! run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$query" </dev/null >/dev/null 2>&1 &&
-               ! { [[ -n "$query57" ]] && [[ $(run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e 'SELECT VERSION()' </dev/null 2>/dev/null) == 5.7.* ]] &&
-                   run_mysql_catalog "${DB_USER:-root}" "${DB_PASSWORD:-}" -e "$query57" </dev/null >/dev/null 2>&1; }; then
+            if [[ "${mysql_display_submitted:-0}" == 1 || "${mysql_submitted_catalog:-0}" == 1 ]]; then
                 printf 'DBA 제출 자료만으로는 양호를 확정할 수 없습니다.'
                 return 0
             fi ;;
@@ -108,8 +103,9 @@ mysql_details() {
     if [[ "$ITEM_ID" == D-01 ]]; then
         _md_user="${DB_ADMIN_USER:-$_md_user}"; _md_password="${DB_ADMIN_PASS:-$_md_password}"
     fi
-    if [[ "${mysql_display_submitted:-0}" == 1 ]] ||
-       ! _md_rows=$(run_mysql_catalog "$_md_user" "$_md_password" -e "$3" </dev/null 2>/dev/null); then
+    if [[ "${mysql_display_submitted:-0}" == 1 ]]; then
+        _md_text=$'\n'"- $2: 직접 조회하지 못해 이름을 표시할 수 없음 (DBA에게 제출 시점의 $2 목록 확인 요청)"
+    elif ! _md_rows=$(run_mysql_catalog "$_md_user" "$_md_password" -e "$3" </dev/null 2>/dev/null); then
         _md_text=$'\n'"- $2: 직접 조회하지 못해 이름을 표시할 수 없음"
     elif [[ -z "$_md_rows" ]]; then
         _md_text=$'\n'"- $2: 없음"
@@ -283,7 +279,7 @@ SQL
 }
 
 diagnose_dbms_account_inventory() {
-    local evidence_file="$1" policy_file="$2" counts observed excess public_grants review locked
+    local evidence_file="$1" policy_file="$2" counts observed excess public_grants review locked policy_error
     local evidence_id="${5:-${ITEM_ID//-/}}"
     local policy_input="$policy_file" policy_available=1
     local field="ACCOUNT" anchor="SYS" label="계정" allow_empty=0
@@ -336,7 +332,14 @@ diagnose_dbms_account_inventory() {
                 details[++n]=name " (" kind approval (("account:" name) in locked ? ", 잠김" : "") ")"
             }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
-            { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
+            { sub(/\r$/, "") }
+            # D-21의 승인 목록은 직접 부여 여부를 판단하는 증적이 아니다.
+            FILENAME == ARGV[1] && prefix == "CIIP:D21:" && (invalid_value($0) || index($0, bom)) {
+                policy_error=1
+                policy_available=0
+                next
+            }
+            index($0, bom) { invalid=1 }
             FILENAME == ARGV[1] {
                 if (invalid_value($0) || (needs_approval && $0 !~ /[^[:space:]]/)) invalid=1
                 policy_rows++
@@ -409,16 +412,17 @@ diagnose_dbms_account_inventory() {
                     else excess++
                 }
                 if (invalid || count_seen != 1 || inventory_size != observed+exempted || (prefix == "CIIP:D04:" && !observed && !review)) exit 1
+                if (policy_error && (!observed)) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0, review+0, closed+0
+                print observed+0, excess+0, public_grants+0, review+0, closed+0, policy_error+0
                 for (i=1; i<=n; i++) print details[i]
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
-            read -r observed excess public_grants review locked <<< "$counts"
+            read -r observed excess public_grants review locked policy_error <<< "$counts"
             if [[ "$ITEM_ID" == D-02 ]]; then
                 evidence="- 확인한 ${label}: ${observed}건"
                 evidence+=$'\n'"- 로그인 가능한 미승인 계정: ${excess}건"
@@ -432,7 +436,11 @@ diagnose_dbms_account_inventory() {
                 status="취약"
                 evidence="- 확인한 ${label}: ${observed}건"
                 if (( public_grants )); then evidence+="${newline}- PUBLIC 재부여 권한: ${public_grants}건"; fi
-                if (( policy_available )); then evidence+="${newline}- 승인 목록에 없는 항목: ${excess}건"; fi
+                if [[ "$policy_error" == 1 ]]; then
+                    evidence+=$'\n- 승인 목록: 형식 오류 (승인 여부 미확인)'
+                elif (( policy_available )); then
+                    evidence+="${newline}- 승인 목록에 없는 항목: ${excess}건"
+                fi
                 summary="ROLE이 아닌 직접 WITH GRANT OPTION 부여를 확인했습니다. 승인 목록 등재 여부와 관계없이 취약입니다."
             elif (( ! policy_available )) && ! { [[ "$ITEM_ID" == D-21 ]] && (( ! observed && ! review )); }; then
                 evidence="- 확인한 ${label}: ${observed}건${newline}- 기관 승인 목록: 미제공"

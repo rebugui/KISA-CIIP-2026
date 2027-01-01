@@ -33,7 +33,7 @@ GUIDELINE_CRITERIA_BAD="주요 설정 파일 및 디렉터리의 권한 설정 �
 GUIDELINE_REMEDIATION="주요 설정 파일 및 디렉터리의 권한 설정 변경"
 
 inspect_path_chain() {
-    local candidate="$1" seen mode display octal
+    local candidate="$1" seen mode display octal owner
     while :; do
         for seen in ${checked_paths[@]+"${checked_paths[@]}"}; do
             [[ "$candidate" != "$seen" ]] || return 0
@@ -47,6 +47,13 @@ inspect_path_chain() {
         else
             printf -v octal '%04o' "$((8#$mode))"
             details+=$'\n'"- 경로 $display: $octal"
+            owner=""
+            if ciip_reference_begin; then
+                owner=$(command_exec stat -Lc '%u' -- "$candidate" 2>/dev/null) || owner=""
+                ciip_reference_end
+            fi
+            if [[ "$owner" =~ ^[0-9]+$ ]]; then details+=", 소유자 UID $owner"
+            else details+=", 소유자 확인 불가"; fi
             checked=$((checked + 1))
             if { [[ -d "$candidate" ]] && (( (8#$mode & 01003) == 0003 )); } ||
                { [[ ! -d "$candidate" ]] && (( 8#$mode & 0002 )); }; then

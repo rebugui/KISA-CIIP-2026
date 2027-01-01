@@ -57,7 +57,10 @@ diagnose() {
         read_failed=true
     fi
     # 주석과 NIS 행은 계정이 아니므로 뺀다.
-    used_gids=$(command_exec awk -F: '!/^[#+-]/ { print $4 }' /etc/passwd 2>/dev/null | sort -u) || read_failed=true
+    used_gids=$(command_exec awk -F: '!/^[#+-]/ && $4 ~ /^[0-9]+$/ {
+        sub(/^0+/, "", $4)
+        print ($4 == "" ? "0" : $4)
+    }' /etc/passwd 2>/dev/null | sort -u) || read_failed=true
     local account_names
     account_names=$(command_exec awk -F: '!/^[#+-]/ { print $1 }' /etc/passwd 2>/dev/null) || read_failed=true
     [[ -n "$used_gids" && -n "$account_names" ]] || read_failed=true
@@ -69,9 +72,9 @@ diagnose() {
             case "$group_name" in ''|\#*|+*|-*) continue ;; esac
 
             local note=""
-            if [[ ! "$group_gid" =~ ^[0-9]+$ ]]; then
+            if [[ ! "$group_gid" =~ ^0*([0-9]+)$ ]]; then
                 note="GID 형식 오류"
-            elif [[ $'\n'"$used_gids"$'\n' != *$'\n'"$group_gid"$'\n'* ]]; then
+            elif [[ $'\n'"$used_gids"$'\n' != *$'\n'"${BASH_REMATCH[1]}"$'\n'* ]]; then
                 note="기본 그룹으로 쓰는 계정 없음"
                 if [ -n "$group_members" ]; then
                     local member missing=""

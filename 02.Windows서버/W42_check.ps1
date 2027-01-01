@@ -45,15 +45,17 @@ try {
     foreach ($logName in $logNames) {
         $log = Invoke-CiipCommand { Get-WinEvent -ListLog $logName -ErrorAction SilentlyContinue } `
             -Display "Get-WinEvent -ListLog $(ConvertTo-CiipArgument $logName) -ErrorAction SilentlyContinue"
-        if (-not $log -or $null -eq $log.MaximumSizeInBytes -or $null -eq $log.LogMode) {
+        $size = 0L
+        if (@($log).Count -ne 1 -or [string]$log.MaximumSizeInBytes -notmatch '^[0-9]+$' -or
+            ![long]::TryParse([string]$log.MaximumSizeInBytes, [ref]$size)) {
             $logDetails += "- $logName 설정: 확인 불가"
             $unread += $logName
             continue
         }
 
         $logDetails += "- $logName 최대 크기: $($log.MaximumSizeInBytes)바이트"
-        $logDetails += "- $logName LogMode: $($log.LogMode)"
-        if ($log.MaximumSizeInBytes -lt 10MB) {
+        $logDetails += "- $logName LogMode: $(if ($null -eq $log.LogMode) { '확인 불가' } else { $log.LogMode })"
+        if ($size -lt 10MB) {
             $violations += "${logName}: 최대 로그 크기 10,240KB 미만"
         }
     }

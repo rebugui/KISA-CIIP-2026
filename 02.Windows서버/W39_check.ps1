@@ -55,7 +55,6 @@ try {
     ) -join "`n"
     $versionPattern = '^\d+\.\d+\.\d+\.\d+$'
     if ($expectedEngine -match $versionPattern -and $expectedSignature -match $versionPattern) {
-        $out += "`n- 공급사 엔진 기준: $expectedEngine`n- 공급사 보안 인텔리전스 기준: $expectedSignature"
         if ($av.AntivirusEnabled -eq $true -and $av.AMRunningMode -eq 'Normal' -and
             $engine -eq $expectedEngine -and $signature -eq $expectedSignature -and
             $engine -ne '0.0.0.0' -and $signature -ne '0.0.0.0') {
@@ -72,6 +71,11 @@ try {
     } catch {
         $out += "`n- 등록 제품 목록: 확인 불가"
     }
+}
+
+if ($expectedEngine -or $expectedSignature) {
+    $out += "`n- 공급사 엔진 기준: $(if ($expectedEngine) { $expectedEngine } else { '미지정' })"
+    $out += "`n- 공급사 보안 인텔리전스 기준: $(if ($expectedSignature) { $expectedSignature } else { '미지정' })"
 }
 
 # Define guideline variables

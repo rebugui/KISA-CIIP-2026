@@ -24,11 +24,6 @@ GUIDELINE_REMEDIATION="파일 업로드 및 다운로드 용량을 허용 가능
 
 # 모든 업로드 경로의 운영 설정(JEUS web.xml 또는 WebtoB 설정)을 인수로 지정합니다.
 # 다운로드 경로의 실제 제한을 확인한 뒤 LIMITED, DISABLED, UNLIMITED 중 하나를 지정합니다.
-download="${CIIP_JEUS_DOWNLOAD_LIMIT:-UNKNOWN}"
-case "$download" in
-    LIMITED|DISABLED|UNLIMITED) ;;
-    *) download="UNKNOWN" ;;
-esac
 result="MANUAL"
 status="수동진단"
 summary="실제 업로드 설정과 다운로드 경로의 제한 여부를 확인하세요."
@@ -36,9 +31,9 @@ evidence="- 업로드 제한: 확인 불가"
 command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(web_evidence_details=1 web_servlet_transfer_limits jeus_facts JEUS UNKNOWN "$@" 2>/dev/null)"; then
     read -r _ limited unlimited unresolved <<< "$scan"
-    printf -v evidence -- '- 업로드 제한: %s건\n- 미제한: %s건\n- 확인 필요: %s건\n- 다운로드 담당자 입력: %s' \
-        "$limited" "$unlimited" "$unresolved" "$download"
-    if (( ! $# )); then evidence=$'- 업로드 제한: 입력 없음, 확인 불가\n- 다운로드 담당자 입력: '"$download"; fi
+    printf -v evidence -- '- 업로드 제한: %s건\n- 미제한: %s건\n- 확인 필요: %s건' \
+        "$limited" "$unlimited" "$unresolved"
+    if (( ! $# )); then evidence="- 업로드 제한: 입력 없음, 확인 불가"; fi
     if (( unresolved )); then
         for descriptor in "$@"; do
             ciip_display_name shown_descriptor "$descriptor"
@@ -55,6 +50,14 @@ if [[ "$result" == MANUAL ]] && ! command -v xsltproc >/dev/null 2>&1; then
     summary+=" XML 판독 도구가 없어 해당 설정을 자동 해석하지 못했습니다. 설정 근거를 대조하세요."
 fi
 jeus_append_details "$scan"
+if [[ -n "${CIIP_JEUS_DOWNLOAD_LIMIT+x}" ]]; then
+    ciip_display_name shown_limit "$CIIP_JEUS_DOWNLOAD_LIMIT"
+    evidence+=$'\n'"- 다운로드 담당자 입력: ${shown_limit:-빈 값}"
+    case "$CIIP_JEUS_DOWNLOAD_LIMIT" in
+        LIMITED|DISABLED|UNLIMITED|UNKNOWN) ;;
+        *) evidence+=" (확인 불가)" ;;
+    esac
+fi
 if ciip_reference_begin; then
     evidence+="$(jeus_domain_notes limit max-file-size "$@" 2>/dev/null || printf '\n- 참고 max-file-size: 확인 불가')"
     ciip_reference_end

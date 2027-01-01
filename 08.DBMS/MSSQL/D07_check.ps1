@@ -107,7 +107,11 @@ if (!(Test-CiipMssqlLocalEvidenceTarget) -and !$isLiteralAddress) {
         }
         if ($services.Count -gt 0) {
             $checked = $system = 0
+            $systemServices = @()
+            $unknownServices = @()
             foreach ($service in $services) {
+                $processId = $null
+                $ownerChecked = $false
                 try {
                     $processId = [uint32]$service.ProcessId
                     if ($processId -eq 0) { continue }
@@ -118,15 +122,26 @@ if (!(Test-CiipMssqlLocalEvidenceTarget) -and !$isLiteralAddress) {
                     $owner = Invoke-CiipCommand { Invoke-CimMethod -InputObject $processes[0] -MethodName GetOwnerSid -ErrorAction Stop } -Fields ReturnValue,Sid
                     if ("$($owner.ReturnValue)" -cne '0' -or $owner.Sid -cnotmatch '\AS-[0-9]+(?:-[0-9]+)+\z') { continue }
                     $checked++
-                    if ($owner.Sid -ceq 'S-1-5-18') { $system++ }
+                    $ownerChecked = $true
+                    if ($owner.Sid -ceq 'S-1-5-18') {
+                        $system++
+                        $systemServices += "- LocalSystem 서비스: $($service.Name) (PID $processId)"
+                    }
                 }
                 catch {
                     continue
+                }
+                finally {
+                    if (!$ownerChecked) {
+                        $pidText = if ($processId) { $processId } else { '확인 불가' }
+                        $unknownServices += "- 계정 미확인 서비스: $($service.Name) (PID $pidText)"
+                    }
                 }
             }
             $unknown = $services.Count - $checked
             $command_result = "- 실행 엔진: $($services.Count)개`n- 프로세스 계정 확인: ${checked}개`n- LocalSystem: ${system}개`n- 추가 확인: ${unknown}개"
             if ($system -gt 0) {
+                $command_result += "`n" + ($systemServices -join "`n")
                 $diagnosis_result = "VULNERABLE"
                 $status = "취약"
                 $inspection_summary = "LocalSystem으로 실행 중인 SQL Server 엔진 프로세스를 확인했습니다."
@@ -137,6 +152,7 @@ if (!(Test-CiipMssqlLocalEvidenceTarget) -and !$isLiteralAddress) {
             else {
                 $inspection_summary = "프로세스 계정을 확인할 수 없는 SQL Server 엔진의 실행 계정과 권한을 확인하세요."
             }
+            if ($unknownServices.Count) { $command_result += "`n" + ($unknownServices -join "`n") }
         }
     }
     catch {

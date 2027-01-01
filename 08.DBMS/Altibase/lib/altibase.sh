@@ -210,8 +210,14 @@ altibase_apply_input() {
     if [[ ( "$1" == D-04 && -f "$2/rejected-APPROVED_GRANTS" ) ||
           ( "$1" == D-20 && -f "$2/rejected-APPROVED_OBJECT_OWNERS" ) ]]; then CIIP_ALTIBASE_LIVE=0; fi
     export CIIP_ALTIBASE_NAMES=""
+    if [[ "${3:-}" == forward ]]; then export CIIP_ALTIBASE_UNUSABLE_FIELDS=""; fi
     for field in $(altibase_fields "$1"); do
         var="CIIP_ALTIBASE_$field"
+        # 일괄 실행에서 전달하지 못한 자료의 이름만 현황용으로 보존한다.
+        if [[ "${3:-}" == forward && ! -f "$2/$field" &&
+              ( -f "$2/rejected-$field" || -s "$2/source-$field" ) ]]; then
+            CIIP_ALTIBASE_UNUSABLE_FIELDS+=" $field"
+        fi
         # Set only for rows this tool queried. A missing file means the names query failed.
         if [[ -f "$2/live-$field" ]]; then CIIP_ALTIBASE_NAMES="$2/names-$field"; fi
         if [[ "${3:-}" == forward && -f "$2/planned-$field" ]]; then
@@ -665,19 +671,68 @@ altibase_run() (
     verify_result_saved "$ITEM_ID"
 )
 
+altibase_material_note() {
+    local field="$1" path="$2" label count
+    case "$field" in
+        ACCOUNT_EVIDENCE) label="전체 계정 조회표" ;;
+        ACCOUNT_USAGE_EVIDENCE) label="계정 사용 구분표" ;;
+        PASSWORD_POLICY_EVIDENCE) label="계정별 비밀번호 사용 기간·복잡도 조회표" ;;
+        GRANT_EVIDENCE) label="관리자 권한 부여 내역" ;;
+        PASSWORD_REUSE_EVIDENCE) label="비밀번호 재사용 제한 집계" ;;
+        LOGIN_LIMIT_EVIDENCE) label="로그인 실패 횟수 제한 집계" ;;
+        SYSTEM_TABLE_ACCESS_EVIDENCE) label="시스템 테이블 접근 주체 조회표" ;;
+        AUDIT_ACCESS_EVIDENCE) label="감사 저장소 접근 주체 조회표" ;;
+        PUBLIC_GRANT_EVIDENCE) label="PUBLIC 권한 집계" ;;
+        OBJECT_OWNER_EVIDENCE) label="객체 소유자 조회표" ;;
+        GRANT_OPTION_EVIDENCE) label="권한 재부여가 가능한 직접 부여 내역" ;;
+        RUNNING_BUILD_EVIDENCE) label="실행 빌드 조회표" ;;
+        AUDIT_POLICY_EVIDENCE) label="감사 기록 저장 설정과 정책 대조 결과" ;;
+        *) return 0 ;;
+    esac
+    if [[ -z "${CIIP_ALTIBASE_TARGET:-}" ]]; then
+        printf -- '- %s: 확인 불가 (대상 DB 미지정)' "$label"
+    elif [[ -n "$path" ]]; then
+        if [[ ! -f "$path" || ! -r "$path" ]] ||
+           ! count=$(LC_ALL=C awk -v field="$field" '
+               field == "ACCOUNT_USAGE_EVIDENCE" || /^[[:blank:]]*CIIP:/ { n++ }
+               END { print n+0 }' < "$path") ||
+           [[ ! "$count" =~ ^[0-9]+$ ]]; then
+            printf -- '- %s: 확인 불가 (자료 읽기 실패)' "$label"
+        elif [[ "$field" == ACCOUNT_USAGE_EVIDENCE ]]; then
+            printf -- '- %s: 본문 %s행' "$label" "$count"
+        elif [[ "$count" == 0 ]]; then
+            printf -- '- %s: 증적 표식 미확인 (0행)' "$label"
+        else
+            printf -- '- %s 증적 표식: %s행' "$label" "$count"
+        fi
+    elif [[ -f "$scratch/rejected-$field" || -s "$scratch/source-$field" ||
+            " ${CIIP_ALTIBASE_UNUSABLE_FIELDS:-} " == *" $field "* ]]; then
+        printf -- '- %s: 사용 불가 (파일·대상·포트 또는 조회 오류 확인 필요)' "$label"
+    elif [[ -f "$scratch/planned-$field" ||
+            ( "$field" != ACCOUNT_USAGE_EVIDENCE && -n "${CIIP_ALTIBASE_SESSION_LOG:-}" ) ]]; then
+        printf -- '- %s: 확인 불가 (조회 결과 미확인)' "$label"
+    else
+        printf -- '- %s: 미제출' "$label"
+    fi
+}
+
 altibase_prepare_record() {
     if [[ "${altibase_record[3]}" == MANUAL ]]; then
-        local field var count
+        local field var note
         if [[ -z "${altibase_record[5]}" ]]; then
             for field in $(altibase_fields "$ITEM_ID"); do
                 var="CIIP_ALTIBASE_$field"
-                [[ "$field" == *_EVIDENCE && -f "${!var:-}" && -r "${!var:-}" ]] || continue
-                count=$(LC_ALL=C awk '/^[[:blank:]]*CIIP:/ { n++ } END { print n+0 }' < "${!var}") || continue
-                altibase_record[5]+="${altibase_record[5]:+$'\n'}- $field 증적 표식: ${count}행"
+                [[ "$field" == *_EVIDENCE ]] || continue
+                note=$(altibase_material_note "$field" "${!var:-}")
+                [[ -z "$note" ]] || altibase_record[5]+="${altibase_record[5]:+$'\n'}$note"
             done
             case "$ITEM_ID" in
                 D-02|D-06) altibase_record[5]+="${altibase_record[5]:+$'\n'}- 계정 자료 대조: 확인 불가" ;;
             esac
+        elif [[ "$ITEM_ID" == D-06 && -z "${CIIP_ALTIBASE_ACCOUNT_USAGE_EVIDENCE:-}" ]]; then
+            # 전체 계정 명세가 이미 있어도 사용 구분표의 제출 상태는 별도로 남긴다.
+            note=$(altibase_material_note ACCOUNT_USAGE_EVIDENCE "")
+            altibase_record[5]+=$'\n'"$note"
         fi
         if [[ -f "$scratch/rejected-$ITEM_ID" || "${CIIP_ALTIBASE_SCOPE_REJECTED:-0}" == 1 ]]; then
             altibase_record[4]+=" 입력 파일의 대상·포트 또는 조회 오류를 확인하고 증적을 다시 수집하세요."
@@ -719,7 +774,14 @@ altibase_inventory_counts() {
                     (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
             }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
-            { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
+            { sub(/\r$/, "") }
+            # D-21의 승인 목록은 직접 부여 여부를 판단하는 증적이 아니다.
+            FILENAME == ARGV[1] && prefix == "CIIP:D21:" && (invalid_value($0) || index($0, bom)) {
+                policy_error=1
+                policy_available=0
+                next
+            }
+            index($0, bom) { invalid=1 }
             FILENAME == ARGV[1] {
                 if (invalid_value($0)) invalid=1
                 policy_rows++
@@ -770,12 +832,14 @@ altibase_inventory_counts() {
             END {
                 if (invalid || count_seen != 1 || inventory_size != observed+exempted || (!policy_available && observed && !public_grants && prefix != "CIIP:D21:" &&
                      !(prefix ~ /^CIIP:(D04ADMIN|D20):/ && reviewed == observed))) exit 1
+                if (policy_error && (!observed)) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0
+                if (prefix=="CIIP:D21:") print observed+0, excess+0, public_grants+0, policy_error+0
+                else print observed+0, excess+0, public_grants+0
                 if (prefix=="CIIP:D21:") {
                     for (i=1; i<=observed; i++)
                         print "- 직접 부여 대상: " direct[i] (policy_available ? "" : " (승인 미확인)")

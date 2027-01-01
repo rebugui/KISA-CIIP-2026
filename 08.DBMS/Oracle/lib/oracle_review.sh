@@ -490,7 +490,7 @@ oracle_require_local_host() {
 }
 
 diagnose_dbms_account_inventory() {
-    local evidence_file="$1" policy_file="$2" counts observed excess public_grants legacy others locked
+    local evidence_file="$1" policy_file="$2" counts observed excess public_grants legacy others locked policy_error
     local evidence_id="${5:-${ITEM_ID//-/}}"
     local policy_input="$policy_file" policy_available=1
     local field="ACCOUNT" anchor="SYS" label="계정" allow_empty=0
@@ -544,7 +544,14 @@ diagnose_dbms_account_inventory() {
                     (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
             }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
-            { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
+            { sub(/\r$/, "") }
+            # D-21의 승인 목록은 직접 부여 여부를 판단하는 증적이 아니다.
+            FILENAME == ARGV[1] && prefix == "CIIP:D21:" && (invalid_value($0) || index($0, bom)) {
+                policy_error=1
+                policy_available=0
+                next
+            }
+            index($0, bom) { invalid=1 }
             FILENAME == ARGV[1] {
                 if (invalid_value($0) || (needs_approval && $0 !~ /[^[:space:]]/)) invalid=1
                 policy_rows++
@@ -604,6 +611,7 @@ diagnose_dbms_account_inventory() {
             END {
                 for (key in locked) if (!(key in seen)) invalid=1
                 if (invalid || count_seen != 1 || inventory_size != observed) exit 1
+                if (policy_error && (!observed || (legacy && !public_grants))) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
                 # D-02는 잠긴 계정 행까지 모두 읽은 뒤에 센다.
                 if (prefix == "CIIP:D02:" && policy_available) for (i=1; i<=observed; i++) {
@@ -615,7 +623,7 @@ diagnose_dbms_account_inventory() {
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0, legacy+0, observed-administrators, closed+0
+                print observed+0, excess+0, public_grants+0, legacy+0, observed-administrators, closed+0, policy_error+0
                 for (i=1; i<=observed; i++) {
                     state=(("account:" names[i]) in approved ? "승인" : "미승인")
                     if (excluded[i]) state="대조 제외"
@@ -628,7 +636,7 @@ diagnose_dbms_account_inventory() {
                 }
             }
         ' /dev/fd/3 /dev/fd/4 3< "$policy_input" 4< "$evidence_file")"; then
-            read -r observed excess public_grants legacy others locked <<< "$counts"
+            read -r observed excess public_grants legacy others locked policy_error <<< "$counts"
             evidence="- 확인한 ${label}: ${observed}건"
             if [[ "$ITEM_ID" == D-02 ]]; then
                 if (( policy_available )); then
@@ -653,7 +661,11 @@ diagnose_dbms_account_inventory() {
                 status="취약"
                 evidence="- 확인한 ${label}: ${observed}건"
                 if (( public_grants )); then evidence+=$'\n'"- PUBLIC 재부여 권한: ${public_grants}건"; fi
-                if (( policy_available )); then evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"; fi
+                if [[ "$policy_error" == 1 ]]; then
+                    evidence+=$'\n- 승인 목록: 형식 오류 (승인 여부 미확인)'
+                elif (( policy_available )); then
+                    evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"
+                fi
                 summary="ROLE이 아닌 직접 WITH GRANT OPTION 부여를 확인했습니다. 승인 목록 등재 여부와 관계없이 취약입니다."
             elif [[ "$ITEM_ID" == D-21 ]] && (( ! policy_available && observed )); then
                 evidence="- 확인한 ${label}: ${observed}건"$'\n'"- 기관 승인 목록: 미제공"

@@ -66,7 +66,8 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="대상 MySQL에 연결할 수 있는 계정과 mysql.user 조회 권한을 확인하세요."
 
-    if stats="$(mysql_item_rows)" &&
+    local mysql_display_submitted=0
+    if mysql_item_rows stats &&
         [[ "$stats" =~ ^([0-9]{1,9})$'\t'([0-9]{1,9})$'\t'([0-9]{1,9})$ ]]; then
         mysql_rows_ready=1
         total=$((10#${BASH_REMATCH[1]}))

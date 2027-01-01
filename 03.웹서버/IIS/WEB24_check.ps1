@@ -95,6 +95,8 @@ try {
 } catch {
     if (!$reason) { $reason = $_.Exception.GetType().Name }
     $commandOutput = "- 경로 또는 ACL: 확인 불가 ($reason)"
+    $commandOutput += "`n- 업로드 경로 입력: $(if ($env:CIIP_IIS_UPLOAD_DIR) { $env:CIIP_IIS_UPLOAD_DIR } else { '미지정' })"
+    $commandOutput += "`n- 문서 루트 입력: $(if ($env:CIIP_IIS_DOCUMENT_ROOT) { $env:CIIP_IIS_DOCUMENT_ROOT } else { '미지정' })"
 }
 if ($pathFacts.Count) { $commandOutput += "`n" + ($pathFacts -join "`n") }
 

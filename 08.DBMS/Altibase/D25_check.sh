@@ -78,14 +78,14 @@ diagnose_dbms_patch_evidence() {
         fi
     fi
 
-    local markers=""
-    if [[ -z "$evidence$running_build" && -f "$running_snapshot" && -r "$running_snapshot" ]]; then
-        markers=$(LC_ALL=C awk '/^[[:blank:]]*CIIP:/ { n++ } END { print n+0 }' < "$running_snapshot") || markers=""
+    local material=""
+    if [[ -z "$evidence$running_build" && -n "${CIIP_ALTIBASE_TARGET:-}" ]]; then
+        material=$(altibase_material_note RUNNING_BUILD_EVIDENCE "$running_snapshot")
     fi
     evidence="- 설치 빌드: ${evidence:-확인 불가}"
     if [[ -n "$availability" ]]; then evidence+=$'\n'"$availability"; fi
     evidence+=$'\n'"- 실행 빌드: ${running_build:-확인 불가}"
-    if [[ -n "$markers" ]]; then evidence+=$'\n'"- RUNNING_BUILD_EVIDENCE 증적 표식: ${markers}행"; fi
+    if [[ -n "$material" ]]; then evidence+=$'\n'"$material"; fi
     altibase_capture "$ITEM_ID" "$ITEM_NAME" "수동진단" "MANUAL" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" "$GUIDELINE_CRITERIA_GOOD" \
         "$GUIDELINE_CRITERIA_BAD" "$GUIDELINE_REMEDIATION"

@@ -89,12 +89,17 @@ try {
 # TlntSvr가 아닌 Telnet 서비스는 인증 방식을 알 수 없으므로 담당자가 확인한다.
 try {
     $others = @(Invoke-CiipCommand { Get-CimInstance -ClassName Win32_Service -Filter "State='Running'" -ErrorAction Stop } -Fields Name,DisplayName,State,PathName |
-        Where-Object { $_.Name -ne 'TlntSvr' -and ($_.Name -match 'telnet' -or $_.DisplayName -match 'telnet') })
+        Where-Object {
+            # 인수에 나온 이름과 클라이언트는 제외하고 서비스 실행 파일명만 확인한다.
+            $exe = [regex]::Match([string]$_.PathName, '^\s*"?([^"]+?\.exe)(?="|\s|$)', 'IgnoreCase').Groups[1].Value
+            $_.Name -ne 'TlntSvr' -and ($_.Name -match 'telnet' -or $_.DisplayName -match 'telnet' -or
+                $exe -match '(?:^|[\\/])[^\\/]*telnet[-_ ]*(?:server|srv|svr|d)\.exe$')
+        })
     $commandOutput += "`n- 실행 중인 다른 Telnet 서비스: $(if ($others.Count) { "$($others.Count)개" } else { '없음' })"
     foreach ($other in $others) { $commandOutput += "`n- 다른 Telnet 서비스: $($other.Name), 표시 이름 $($other.DisplayName), 실행 파일 $($other.PathName)" }
     if ($others.Count -and $finalResult -ne 'VULNERABLE') {
         $finalResult = 'MANUAL'
-        $summary = "Telnet 이름을 가진 다른 서비스가 실행 중입니다($(($others | ForEach-Object { $_.Name }) -join ', ')). Telnet 서버인지, 비밀번호가 평문으로 전송되는지 확인하세요."
+        $summary = "Telnet 서버로 추정되는 다른 서비스가 실행 중입니다($(($others | ForEach-Object { $_.Name }) -join ', ')). Telnet 서버인지, 비밀번호가 평문으로 전송되는지 확인하세요."
     }
 } catch {
     $commandOutput += "`n- 실행 중인 다른 Telnet 서비스: 확인 불가"

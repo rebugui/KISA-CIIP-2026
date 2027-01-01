@@ -123,7 +123,7 @@ $remediation = "불필요시 서비스 중지/사용 안 함, 사용 시 SNMP �
 # Save results using lib
 try {
     . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
-    $commandOutput = (@(Get-CiipServerSupplement $ITEM_ID) -join "`n") + "`n" + $commandOutput
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
 } catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `

@@ -183,15 +183,19 @@ diagnose() {
                END {
                    for (name in required) {
                        total++
-                       if (!(name in stanzas)) missing++
+                       if (!(name in stanzas)) {
+                           missing++
+                           names=names (missing > 1 ? ", " : "") substr(name, 9)
+                       }
                    }
-                   printf "%d:%d", total, missing
+                   printf "%d:%d:%s", total, missing, names
                }
            ' "$passwd_file" "$shadow_file" 2>/dev/null) &&
-           [[ "$storage_scope" =~ ^([0-9]+):([0-9]+)$ ]]; then
+           [[ "$storage_scope" =~ ^([0-9]+):([0-9]+):(.*)$ ]]; then
             protected_count="${BASH_REMATCH[1]}" unresolved_count="${BASH_REMATCH[2]}"
             command_result+="${newline}- 보호 표식(!) 계정: ${protected_count}개${newline}- 같은 이름의 저장소 구획 미확인: ${unresolved_count}개"
             if (( unresolved_count > 0 )); then
+                command_result+=" (${BASH_REMATCH[3]})"
                 diagnosis_result="MANUAL"
                 status="수동진단"
                 inspection_summary="일부 보호 표식 계정의 저장소 범위를 확인하지 못했습니다. 다른 인증명 매핑·외부 인증 여부와 실제 보호 저장값을 확인하세요."

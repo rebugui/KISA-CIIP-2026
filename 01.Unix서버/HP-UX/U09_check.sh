@@ -57,7 +57,11 @@ diagnose() {
         read_failed=true
     fi
     # 주석과 NIS 행은 계정이 아니므로 뺀다.
-    used_gids=$(command_exec awk -F: '!/^[#+-]/ { print $4 }' /etc/passwd 2>/dev/null | sort -u) || read_failed=true
+    used_gids=$(command_exec awk -F: '!/^[#+-]/ && $4 ~ /^-?[0-9]+$/ {
+        sign=($4 ~ /^-/ ? "-" : "")
+        sub(/^-?0*/, "", $4)
+        print sign ($4 == "" ? "0" : $4)
+    }' /etc/passwd 2>/dev/null | sort -u) || read_failed=true
     local account_names group_rows
     account_names=$(command_exec awk -F: '!/^[#+-]/ { print $1 }' /etc/passwd 2>/dev/null) || read_failed=true
 
@@ -67,18 +71,25 @@ diagnose() {
             case "$group_name" in ''|\#*|+*|-*) continue ;; esac
 
             local note=""
-            if [[ ! "$group_gid" =~ ^-?[0-9]+$ ]]; then
+            if [[ ! "$group_gid" =~ ^(-?)0*([0-9]+)$ ]]; then
                 note="GID 형식 오류"
-            elif ! echo "$used_gids" | grep -q "^${group_gid}$"; then
+            elif [[ $'\n'"$used_gids"$'\n' != *$'\n'"${BASH_REMATCH[1]}${BASH_REMATCH[2]}"$'\n'* ]]; then
                 note="기본 그룹으로 쓰는 계정 없음"
                 if [ -n "$group_members" ]; then
-                    local member missing=""
+                    local member missing="" unchecked=""
                     local -a member_list=()
                     IFS=',' read -r -a member_list <<< "$group_members"
                     for member in ${member_list[@]+"${member_list[@]}"}; do
-                        echo "$account_names" | grep -qxF -- "$member" || missing="${missing}${member} "
+                        if grep -qxF -e "$member" <<< "$account_names"; then
+                            continue
+                        elif [[ $? == 1 ]]; then
+                            missing="${missing}${member} "
+                        else
+                            unchecked="${unchecked}${member} "
+                        fi
                     done
                     [ -z "$missing" ] || note="${note}, /etc/passwd에 없는 구성원: ${missing% }"
+                    [ -z "$unchecked" ] || note="${note}, /etc/passwd 구성원 대조 실패: ${unchecked% }"
                 else
                     note="${note}, 구성원 없음"
                 fi

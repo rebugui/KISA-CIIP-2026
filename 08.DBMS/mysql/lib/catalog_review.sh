@@ -116,7 +116,9 @@ catalog_save_result() {
             set -- "$1" "$2" 수동진단 MANUAL "$5 ${gap%%$'\n'*}" "${6}${6:+$'\n'}- 확인하지 못한 범위: $gap" "${@:7}"
         fi
     fi
-    if [[ "$4" != MANUAL || -n "${gap:-}" ]]; then
+    if [[ "$1" == D-07 && "${catalog_local_processes:-0}" == 1 ]]; then
+        set -- "${@:1:5}" "${6}${6:+$'\n'}- 점검 범위: 로컬에서 확인 가능한 전체 DB 서비스 프로세스 (포트 미지정)" "${@:7}"
+    elif [[ "$4" != MANUAL || -n "${gap:-}" ]]; then
         set -- "${@:1:5}" "${6}${6:+$'\n'}- 접속 대상: $DBMS_TARGET" "${@:7}"
     fi
     if [[ -n "${CIIP_COMMAND_LOG:-}" && -f "${CIIP_COMMAND_LOG:-}" ]]; then

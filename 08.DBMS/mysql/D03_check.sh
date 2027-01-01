@@ -104,6 +104,18 @@ SQL
 
 if [[ "${1:-}" == --print-evidence-sql ]]; then mysql_print_item_export; exit; fi
 
+# Keep the institution's inputs separate from the server's settings.
+password_requirement() {
+    local shown
+    [[ -n "$2" ]] || return 0
+    ciip_display_name shown "$2"
+    if [[ "$2" =~ $3 ]]; then
+        evidence+=$'\n'"- 기관 $1: $shown$4"
+    else
+        evidence+=$'\n'"- 기관 $1: $shown (형식 오류)"
+    fi
+}
+
 diagnose() {
     local max_days="${CIIP_MYSQL_PASSWORD_MAX_DAYS:-}" min_length="${CIIP_MYSQL_PASSWORD_MIN_LENGTH:-}"
     local stats total unlimited longest policy length digits letters symbols entries external mysql_display_submitted
@@ -120,7 +132,11 @@ diagnose() {
         evidence+=$'\n'"- 최소 길이: ${length}"$'\n'"- 숫자 최소 개수: ${digits}개"
         evidence+=$'\n'"- 대·소문자 각각 최소 개수: ${letters}개"$'\n'"- 특수문자 최소 개수: ${symbols}개"
         evidence+=$'\n'"- 외부 인증 계정 수: ${external:-미확인}"
-        if [[ "$max_days" =~ ^[1-9][0-9]{0,4}$ ]]; then evidence+=$'\n'"- 기관 최대 사용 기간: ${max_days}일"; fi
+        password_requirement "최대 사용 기간" "$max_days" '^[1-9][0-9]{0,4}$' 일
+        password_requirement "최소 길이" "$min_length" '^[1-9][0-9]{0,3}$' 자
+        password_requirement "숫자 최소 개수" "$min_numbers" "$count_re" 개
+        password_requirement "대·소문자 각각 최소 개수" "$min_mixed" "$count_re" 개
+        password_requirement "특수문자 최소 개수" "$min_symbols" "$count_re" 개
         mysql_details evidence "계정" "SELECT CONCAT(User, '@', Host, ': ', plugin, ', 사용 기간 ',
                 IF(plugin IN ('auth_socket','unix_socket','mysql_no_login'), '해당 없음 (비밀번호를 쓰지 않음)',
                    IF(plugin NOT IN ('caching_sha2_password','sha256_password','mysql_native_password'), '외부 인증 정책 확인 필요',

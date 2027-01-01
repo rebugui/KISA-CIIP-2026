@@ -62,7 +62,7 @@ diagnose() {
         local unauthorized_users=""
         
         if [ -n "$members" ]; then
-            IFS=',' read -ra ADDR <<< "$members"
+            IFS=',' read -ra ADDR <<< "${members//$newline/,}"
             for user in "${ADDR[@]}"; do
                 # Trim whitespace
                 user=$(echo "$user" | xargs)
@@ -104,7 +104,7 @@ diagnose() {
     # 결과 저장
     # 기본 GID가 관리자 그룹(0)인 계정은 /etc/group의 구성원 목록에 나타나지 않는다.
     local primary_members="" primary_review=""
-    if ! primary_members=$(command_exec awk -F: '!/^[#+-]/ && $4 == "0" && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
+    if ! primary_members=$(command_exec awk -F: '!/^[#+-]/ && $4 ~ /^0+$/ && $1 != "root" { printf "%s ", $1 }' /etc/passwd 2>/dev/null) ||
        [ ! -r /etc/passwd ]; then
         primary_review="/etc/passwd를 읽을 수 없어 기본 그룹이 관리자 그룹인 계정을 확인하지 못함"
         command_result+="${newline}- 기본 GID 0 계정: 확인 불가 (/etc/passwd 조회 실패)"

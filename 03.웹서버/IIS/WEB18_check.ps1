@@ -107,7 +107,7 @@ try {
         foreach ($entry in $limits.Collection) {
             if ($entry.path -match '(webdav|[\\/]httpext\.dll$)' -or $entry.description -match 'WebDAV' -or $entry.groupId -match 'WebDAV') {
                 [pscustomobject]@{
-                    Path = if (!$entry.path -or $entry.path -match '[@?]|://') { '확인 불가' } else { $entry.path }
+                    Path = if (!$entry.path) { '확인 불가' } else { $entry.path }
                     Allowed = if ($entry.allowed -is [bool]) { $entry.allowed } else { '확인 불가' }
                 }
             }
@@ -115,7 +115,8 @@ try {
     } -Fields Path,Allowed)
     if (!$davNotes.Count) { $commandOutput += "`n- 참고 WebDAV ISAPI/CGI: 없음" }
     foreach ($davNote in $davNotes) {
-        $commandOutput += "`n- 참고 WebDAV ISAPI/CGI: $($davNote.Path) allowed=$($davNote.Allowed)"
+        $permission = if ($davNote.Allowed -isnot [bool]) { '확인 불가' } elseif ($davNote.Allowed) { '허용' } else { '허용 안 함' }
+        $commandOutput += "`n- 참고 WebDAV ISAPI/CGI: $($davNote.Path) ($permission)"
     }
 } catch {
     $commandOutput += "`n- 참고 WebDAV ISAPI/CGI: 확인 불가"

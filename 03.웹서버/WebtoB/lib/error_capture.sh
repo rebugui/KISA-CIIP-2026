@@ -77,6 +77,7 @@ vendor_error_pages() (
     set -o pipefail
     local -a required=(404 500) cases=() defaults=()
     local seen=" " code type approved response answer tmp good=0 bad=0 unknown=0
+    local details="" shown_response
     tmp=$(mktemp -d) || return 1
     trap 'rm -rf -- "$tmp"' EXIT
     while (( $# )); do
@@ -101,13 +102,22 @@ vendor_error_pages() (
         case "$seen" in *" $code "*) unknown=$((unknown+1)); continue ;; esac
         seen+="$code "
         answer=$(vendor_error_case "$code" "$approved" "$response" "$type" "$tmp") || answer=unknown
-        case "$answer" in good) good=$((good+1)) ;; bad) bad=$((bad+1)) ;; *) unknown=$((unknown+1)) ;; esac
+        case "$answer" in
+            good) good=$((good+1)) ;;
+            bad)
+                bad=$((bad+1))
+                ciip_display_name shown_response "$response"
+                details+=$'\n'"- 기본 페이지 또는 정보 노출: HTTP $code, 응답 파일 $shown_response" ;;
+            *) unknown=$((unknown+1)) ;;
+        esac
     done
     for code in "${required[@]}"; do
-        case "$seen" in *" $code "*) ;; *) unknown=$((unknown+1)) ;; esac
+        case "$seen" in *" $code "*) continue ;; esac
+        unknown=$((unknown+1))
+        details+=$'\n'"- 응답 미제출: HTTP $code"
     done
     local verdict=MANUAL
     if (( bad )); then verdict=VULNERABLE
     elif (( good==${#required[@]} && !unknown )); then verdict=GOOD; fi
-    printf '%s %d %d %d %d\n' "$verdict" "${#required[@]}" "$good" "$bad" "$unknown"
+    printf '%s %d %d %d %d%s\n' "$verdict" "${#required[@]}" "$good" "$bad" "$unknown" "$details"
 )

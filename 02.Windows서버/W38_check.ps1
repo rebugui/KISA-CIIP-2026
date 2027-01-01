@@ -41,6 +41,7 @@ $summary = "패치 절차 문서와 주기별 벤더 권고 검토·설치 기�
 try {
     $hotFixes = @(Invoke-CiipCommand { Get-HotFix -ErrorAction Stop } -Fields HotFixID,Description,InstalledOn | Sort-Object InstalledOn -Descending)
     $out = "- 조회한 핫픽스: $($hotFixes.Count)건"
+    if ($hotFixes.Count -gt 5) { $out += ' (최근 5건만 표시, 전체는 원본 출력)' }
     foreach ($hotfix in ($hotFixes | Select-Object -First 5)) {
         $installedOn = if ($hotfix.InstalledOn) { Format-CiipValue $hotfix.InstalledOn } else { '확인 불가' }
         $out += "`n- $($hotfix.HotFixID) 설치일: $installedOn"

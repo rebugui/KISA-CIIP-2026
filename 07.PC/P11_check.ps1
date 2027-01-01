@@ -87,12 +87,12 @@ try {
     }
 
     $finalResult = "MANUAL"
-    $summary = "현재 OS 버전/빌드 수집 결과(미확인 UBR은 Unknown): 최신 보안 패치 적용 여부 수동 확인 필요 (현재 빌드: $localBuild)"
+    $summary = "현재 OS 버전/빌드 수집 결과(미확인 UBR은 Unknown): 최신 보안 패치 적용 여부를 확인하고 내부 관리 절차 문서와 이행 기록을 대조하세요. (현재 빌드: $localBuild)"
     $status = "수동진단"
     $commandResult = $commandDetails -join "`n"
 } catch {
     $finalResult = "MANUAL"
-    $summary = "진단 실패: 수동 확인 필요"
+    $summary = "Windows 버전 정보를 조회하지 못했습니다. winver로 빌드와 최신 보안 패치 적용 여부를 확인하고 내부 관리 절차 문서와 이행 기록을 대조하세요."
     $status = "수동진단"
     $commandResult = '- Windows 빌드: 확인 불가 (조회 실패)'
 }

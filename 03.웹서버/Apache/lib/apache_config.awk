@@ -1067,7 +1067,7 @@ function report(    i, h, k, count, state, good, bad, maybe, wanted, filter, hid
         count=0
         for (i=1; i<=rows; i++) if (!rh[i] || served[rh[i]]) {
             if (rd[i] ~ /^(authuserfile|authdbmuserfile|authdigestfile)$/) { count++; note("- 비밀번호 파일 설정: " show(i)); row_path("password", absolute(ra[i, 1])) }
-            else if (rd[i] ~ /^(authbasicprovider|authdigestprovider|authtype|authdbduserpwquery|authldapurl|authbasicauthoritative)$/) note("- 인증 설정: " (rd[i] ~ /query|ldapurl/ ? rf[i] ":" rl[i] " [" where(i) "] " rd[i] : show(i)))
+            else if (rd[i] ~ /^(authbasicprovider|authdigestprovider|authtype|authdbduserpwquery|authldapurl|authbasicauthoritative)$/) note("- 인증 설정: " show(i))
         }
         if (!count) note("- 비밀번호 파일 설정: 없음")
         finish(count ? "MANUAL" : "GOOD")
@@ -1090,6 +1090,7 @@ function report(    i, h, k, count, state, good, bad, maybe, wanted, filter, hid
             row_path("root", docroot[h])
         }
         if (root != "") row_path("install", root)
+        for (i=1; i<=rows; i++) if (rd[i] == "directoryindex" && (!rh[i] || served[rh[i]])) for (k=1; k<=rn[i]; k++) if (tolower(ra[i, k]) != "disabled") row_path("index", ra[i, k])
         for (k=1; k<=maps; k++) if (map_url[k] != "/") { note("- 별칭 경로: " host_label[map_host[k]] " " map_url[k] " → " map_dir[k] " (" rf[map_row[k]] ":" rl[map_row[k]] ")"); row_path("alias", map_dir[k]); if (map_url[k] == "/manual") row_path("manual", map_dir[k]) }
         finish("GOOD")
     } else if (scope == "tls" || scope == "redirect") {

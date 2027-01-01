@@ -6,6 +6,10 @@ function starts(text,    word, count, i, name, value) {
     i=1
     while (i <= count && (word[i] == "" || word[i] ~ /^(if|then|else|elif|do|while|until|!|exec|nohup|[({])$/ ||
            word[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/)) i++
+    if (base(word[i]) == "env") {
+        i++
+        while (i <= count && (word[i] ~ /^(-i|--|-)$/ || word[i] ~ /^[A-Za-z_][A-Za-z0-9_]*=/)) i++
+    }
     if (base(word[i]) ~ /^(sh|ksh|ksh93|bash)$/) {
         i++
         while (i <= count && word[i] ~ /^-/) i++
@@ -16,6 +20,9 @@ function starts(text,    word, count, i, name, value) {
     if (name != "start" && name != "startsrc") return 0
     for (i++; i <= count; i++) {
         value=word[i]
+        # 셸을 실행하지 않고, 변수로 지정한 서비스는 미확정으로 남긴다.
+        if (name == "startsrc" && names != "rc[.]nfs" &&
+            ((value ~ /^-[sg]$/ && word[i+1] ~ /[$]/) || value ~ /^-[sg].*[$]/)) return 2
         if (name == "startsrc" && group != "" &&
             ((value == "-g" && word[i+1] == group) || value == "-g" group)) return 1
         if (name == "startsrc") sub(/^-s/, "", value)
@@ -49,11 +56,13 @@ function starts(text,    word, count, i, name, value) {
     gsub(/[)]/, ";", line)
     gsub(/[(]/, " ", line)
     parts=split(line, part, /[;&|]+/)
-    for (p=1; p <= parts; p++) if (starts(part[p])) {
+    for (p=1; p <= parts; p++) {
+        state=starts(part[p])
+        if (!state) continue
         sub(/^[[:space:]]+/, "", shown)
         sub(/[[:space:]]+$/, "", shown)
         found++
-        list=list "\n" first "\t" shown
+        list=list "\n" (state == 2 ? "?" : "") first "\t" shown
         break
     }
 }

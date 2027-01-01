@@ -83,7 +83,9 @@ diagnose_web_default_content() {
     fi
 
     if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
-        web_notes wn_paths "${home:+$home/docs/sample}" "${home:+$home/docs/examples}"
+        if [[ "$home" == /* ]]; then web_notes wn_paths "$home/docs/sample" "$home/docs/examples"
+        elif [[ -n "${WEBTOB_HOME:-}${WEBTOB6_HOME_PATH:-}${WEBTOBDIR:-}" ]]; then evidence+=$'\n- 참고 docs/sample, docs/examples: 확인 불가 (지정한 설치 경로를 확인하지 못함)'
+        else evidence+=$'\n- 참고 docs/sample, docs/examples: 확인 불가 (설치 경로 미지정)'; fi
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

@@ -117,12 +117,12 @@ foreach ($ciipTrapRoot in 'HKLM:\SOFTWARE\Policies\SNMP\Parameters\TrapConfigura
         $ciipTrapText = if ($ciipReceivers.Count) { $ciipReceivers -join ', ' } else { '없음' }
     } catch [System.Management.Automation.ItemNotFoundException] { $ciipTrapText = '없음' }
     catch { $ciipTrapText = '확인 불가' }
-    $commandOutput = "- 참고 SNMP 트랩 커뮤니티와 수신 대상 ($ciipTrapLabel): $ciipTrapText`n" + $commandOutput
+    $commandOutput += "`n- 참고 SNMP 트랩 커뮤니티와 수신 대상 ($ciipTrapLabel): $ciipTrapText"
 }
 
 try {
     . (Join-Path $PSScriptRoot 'lib/report-notes.ps1')
-    $commandOutput = (@(Get-CiipServerSupplement $ITEM_ID) -join "`n") + "`n" + $commandOutput
+    $commandOutput += "`n" + (@(Get-CiipServerSupplement $ITEM_ID) -join "`n")
 } catch { $commandOutput += "`n- 참고 추가 조회: 확인 불가" }
 
 Save-DualResult -ItemId $ITEM_ID `

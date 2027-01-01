@@ -67,7 +67,9 @@ diagnose() {
     fi
 
     if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
-        web_notes wn_paths "${security_dir:+$security_dir/accounts.xml}" "${security_dir:+$security_dir/policies.xml}"
+        if [[ "$security_dir" == /* ]]; then web_notes wn_paths "$security_dir/accounts.xml" "$security_dir/policies.xml"
+        elif [[ -n "$security_dir" ]]; then evidence+=$'\n- 참고 accounts.xml, policies.xml: 확인 불가 (보안 디렉터리가 절대 경로가 아님)'
+        else evidence+=$'\n- 참고 accounts.xml, policies.xml: 확인 불가 (보안 디렉터리 미지정)'; fi
     fi
     save_dual_result "$ITEM_ID" "$ITEM_NAME" "$status" "$result" "$summary" "$evidence" \
         "" "$GUIDELINE_PURPOSE" "$GUIDELINE_THREAT" \

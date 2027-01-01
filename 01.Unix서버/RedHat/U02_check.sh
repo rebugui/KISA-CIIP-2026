@@ -182,6 +182,7 @@ diagnose() {
     local length_note="${minlen:-설정 없음}" credit_note="${lcredit:-설정 없음}"
     [[ "$minlen" != 미설정 ]] || length_note="확인 불가 (조회 실패)"
     [[ "$lcredit" != 미설정 ]] || credit_note="확인 불가 (조회 실패)"
+    if [[ "$minlen" =~ ^[0-9]+$ ]]; then length_note+=" (기준: 8자 이상)"; fi
     command_result="- pwquality 설정 minlen: $length_note"$'\n'"- pwquality 설정 lcredit: $credit_note"
     if [[ "$dropin_unknown" == true ]]; then
         command_result+=$'\n'"- $pw_file.d: 확인 불가 (조회 실패)"

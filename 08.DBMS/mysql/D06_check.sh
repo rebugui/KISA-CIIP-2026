@@ -64,7 +64,8 @@ diagnose_dbms_account_sharing() {
                 key="account:" $1
                 if (NF != 2 || !(key in accounts) || key in classified ||
                     $2 !~ /^(INDIVIDUAL|SHARED|NON_INTERACTIVE|UNKNOWN)$/) {
-                    invalid=1
+                    if (key in classified) repeated[key]=1
+                    invalid_usage=1
                     next
                 }
                 classified[key]=$2
@@ -76,6 +77,11 @@ diagnose_dbms_account_sharing() {
                 required_count=split(ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"], required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in accounts)) exit 1
+                }
+                if (invalid_usage) {
+                    for (i=1; i<=total; i++)
+                        if (ordered[i] in repeated) print "- 사용 유형 중복 계정: " substr(ordered[i],9)
+                    exit 1
                 }
                 print total, reviewed+0, shared+0
                 for (i=1; i<=total; i++) {
@@ -130,6 +136,9 @@ diagnose_dbms_account_sharing() {
         fi
     fi
 
+    if [[ "$result" == MANUAL && "${counts:-}" == "- 사용 유형 중복 계정: "* ]]; then
+        evidence+=$'\n'"$counts"
+    fi
     if [[ -n "${mysql_query_note:-}" ]]; then evidence+=$'\n'"- 카탈로그: $mysql_query_note"; fi
     if [[ "${mysql_submitted_catalog:-}" == 1 ]]; then
         evidence+="${evidence:+$'\n'}- DBA 제출 계정 목록: 접속 대상·서버 UUID·전체 행 수 확인"

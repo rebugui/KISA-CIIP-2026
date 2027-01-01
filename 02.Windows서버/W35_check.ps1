@@ -70,6 +70,8 @@ try {
 
 if ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -in 'ALL_IN_USE','UNUSED_FOUND') {
     $commandOutput += "`n- 시스템 DSN 사용 여부(담당자 진술): $(if ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW -eq 'ALL_IN_USE') { '모두 사용' } else { '미사용 항목 있음' }) ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW)"
+} elseif ($env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW) {
+    $commandOutput += "`n- 시스템 DSN 사용 여부(담당자 진술): $env:CIIP_WINDOWS_SYSTEM_DSN_REVIEW (형식 오류)"
 }
 
 # Define guideline variables

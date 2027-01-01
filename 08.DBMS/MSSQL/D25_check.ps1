@@ -60,6 +60,7 @@ try {
             if ($rows[0].Edition) { "- 에디션: $($rows[0].Edition)" }
             if ($rows[0].ProductLevel) { "- 업데이트 레벨: $($rows[0].ProductLevel)" }
         ) -join "`n"
+        $inspection_summary = "실행 빌드는 확인했습니다. 기관 승인 빌드의 입력 형식과 승인 자료 경로 및 읽기 권한을 확인하세요."
         $approval = Get-CiipMssqlPolicy $ITEM_ID 'APPROVED_BUILD'
         $approvedBuild = if ($approval -and $approval.Lines.Count -eq 1) { $approval.Lines[0] }
         $inspection_summary = "Microsoft 보안 권고를 검토하고 대상 인스턴스의 기관 승인 빌드를 CIIP_MSSQL_APPROVED_BUILD에 지정하세요."

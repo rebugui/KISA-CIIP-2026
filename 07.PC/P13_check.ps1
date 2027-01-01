@@ -45,8 +45,8 @@ try {
     $enabled = $defender.AntivirusEnabled
     $delayed = $defender.DefenderSignaturesOutOfDate
     $details += "- Defender 실행 모드: $(if ($mode -is [string] -and $mode.Trim()) { Format-CiipValue $mode } else { '확인 불가' })"
-    $details += "- Defender 백신 사용: $(if ($enabled -is [bool]) { $enabled } else { '확인 불가' })"
-    $details += "- Defender 서명 지연: $(if ($delayed -is [bool]) { $delayed } else { '확인 불가' })"
+    $details += "- Defender 백신 사용: $(if ($enabled -isnot [bool]) { '확인 불가' } elseif ($enabled) { '사용' } else { '사용 안 함' })"
+    $details += "- Defender 서명 지연: $(if ($delayed -isnot [bool]) { '확인 불가' } elseif ($delayed) { '지연됨' } else { '지연 없음' })"
     $details += "- Defender 서명 버전: $(if ($defender.AntivirusSignatureVersion) { $defender.AntivirusSignatureVersion } else { '확인 불가' })"
     $details += "- Defender 서명 업데이트 일시: $(if ($defender.AntivirusSignatureLastUpdated) { Format-CiipValue $defender.AntivirusSignatureLastUpdated } else { '확인 불가' })"
     $primaryDelayed = $mode -is [string] -and $mode -eq 'Normal' -and

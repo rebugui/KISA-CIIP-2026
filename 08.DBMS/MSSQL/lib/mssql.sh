@@ -79,10 +79,13 @@ dbms_fields() {
         D-06) echo ACCOUNT_USAGE_EVIDENCE ;;
         D-25) echo APPROVED_BUILD ;;
     esac
+    # A comparison error used to have the same DBA prompt as a missing result.
+    local retry_prefix="$mssql_no_rows"
+    case "$1" in D-02|D-04|D-06) retry_prefix='- SQL 조회 결과:' ;; esac
     # The auto pass stores validated result JSON for the batch review.
-    if [[ -n "${2:-}" ]] && { [[ -n "${3:-}" && "$3" != "$mssql_no_rows"* ]] ||
+    if [[ -n "${2:-}" ]] && { [[ -n "${3:-}" && "$3" != "$retry_prefix"* ]] ||
         { [[ -f "$2/auto-$1" ]] && LC_ALL=C grep -Eq '^  "command_result": "[^"\\]' "$2/auto-$1" &&
-          ! LC_ALL=C grep -Fq "  \"command_result\": \"$mssql_no_rows" "$2/auto-$1"; }; }; then
+          ! LC_ALL=C grep -Fq "  \"command_result\": \"$retry_prefix" "$2/auto-$1"; }; }; then
         return 0
     fi
     case "$1" in

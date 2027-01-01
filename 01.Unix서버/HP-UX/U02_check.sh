@@ -49,7 +49,7 @@ diagnose() {
     # 2) /etc/default/security의 비밀번호 복잡성 설정 확인
 
     local is_secure=false
-    local found_pam_module=false
+    local pam_state=missing pam_text="" pam_reason=""
     local complexity_ok=false
     local age_ok=false
 
@@ -62,34 +62,65 @@ diagnose() {
     # 1) HP-UX PAM 설정 확인
     # ============================================================================
     local pam_file="/etc/pam.d/passwd"
-    local active_pam_file=""
-    local pam_module="" config_details=""
+    local config_details=""
 
-    if [ -f "$pam_file" ]; then
-        # HP-UX는 pam_unix.so 또는 pam_hpsec.so 확인
-        if command_exec grep -q "pam_unix.so" "$pam_file" 2>/dev/null; then
-            pam_module="pam_unix.so"
-            found_pam_module=true
-            active_pam_file="$pam_file"
-        elif command_exec grep -q "pam_hpsec.so" "$pam_file" 2>/dev/null; then
-            pam_module="pam_hpsec.so"
-            found_pam_module=true
-            active_pam_file="$pam_file"
-        fi
-
-        if [ "$found_pam_module" = true ]; then
-            config_details="[PAM 모듈] ${pam_module} 확인됨"
-            pam_output=$(command_exec grep -E "^[\s]*password.*${pam_module}" "$active_pam_file" 2>/dev/null || echo "password 설정 줄 확인 불가")
+    if [ -e "$pam_file" ]; then
+        # 주석을 뺀 password 줄의 모듈만 적용 근거로 본다.
+        if ! pam_text=$(command_exec cat -- "$pam_file" 2>/dev/null) || ! pam_output=$(awk '
+            line == "" && /^[[:space:]]*#/ { next }
+            {
+                raw=raw "\n" $0
+                line=line $0
+                if (line ~ /\\$/) { sub(/\\$/, " ", line); next }
+                text=line; line=""
+                shown=raw; raw=""
+                sub(/[[:space:]]#.*/, "", text)
+                count=split(text, field, " ")
+                if (tolower(field[1]) != "password") next
+                rows=rows shown
+                at=3
+                if (field[2] ~ /^\[/) { at=2; while (at < count && field[at] !~ /\]$/) at++; at++ }
+                if (tolower(field[2]) ~ /^(include|substack)$/) delegated=1
+                else if (field[at] ~ /pam_unix[.]so/) unix=1
+                else if (field[at] ~ /pam_hpsec[.]so/) hpsec=1
+                else other=1
+            }
+            END {
+                print (unix ? "pam_unix.so" : hpsec ? "pam_hpsec.so" : delegated ? "delegated" : other ? "other" : "none") rows
+            }
+        ' <<< "$pam_text"); then
+            pam_state=unread
+            pam_output="확인 불가 (조회 실패)"
         else
-            pam_output=$(command_exec grep -E "pam_unix.so|pam_hpsec.so" "$pam_file" 2>/dev/null || {
-                if [[ $? == 1 ]]; then echo "해당 모듈 없음"; else echo "확인 불가 (조회 실패)"; fi
-            })
+            pam_state="${pam_output%%$'\n'*}"
+            pam_output="${pam_output#"$pam_state"}"
+            pam_output="${pam_output#$'\n'}"
         fi
+    elif [ -d "${pam_file%/*}" ] && [ ! -x "${pam_file%/*}" ]; then
+        pam_state=unread
+        pam_output="확인 불가 (상위 폴더 접근 거부)"
     else
-        config_details="[PAM 모듈] /etc/pam.d/passwd 파일 없음"
         # 원본 ls -l 출력 저장 (파일 존재 여부 확인)
         pam_output=$(command_exec ls -l "$pam_file" 2>/dev/null || echo "파일 없음")
     fi
+    case "$pam_state" in
+        missing) config_details="[PAM 모듈] /etc/pam.d/passwd 파일 없음" ;;
+        unread)
+            config_details="[PAM 모듈] 확인 불가"
+            pam_reason="/etc/pam.d/passwd를 읽지 못해"
+            ;;
+        none)
+            config_details="[PAM 모듈] password 설정 줄 없음"
+            pam_reason="/etc/pam.d/passwd에 password 설정 줄이 없어"
+            pam_output="password 설정 줄 없음"
+            ;;
+        delegated)
+            config_details="[PAM 모듈] 다른 파일을 불러와 확인 불가"
+            pam_reason="/etc/pam.d/passwd의 password 설정이 다른 파일을 불러와"
+            ;;
+        other) pam_output+="${newline}pam_unix.so 또는 pam_hpsec.so 없음" ;;
+        *) config_details="[PAM 모듈] ${pam_state} 확인됨" ;;
+    esac
 
     # ============================================================================
     # 2) HP-UX 비밀번호 정책 확인 (/etc/default/security)
@@ -104,24 +135,42 @@ diagnose() {
         elif (( grep_rc > 1 )); then
             security_output="확인 불가 (설정 조회 실패)"
         fi
-        # 요약은 기존 네 항목만 사용하고 현황에는 전체 정책 조회 결과를 남긴다.
+        # 이력 및 사용 기간의 대체 키도 단위를 바꾸지 않고 표시한다.
         if (( grep_rc > 1 )); then
             config_details+=" | [보안 정책] 확인 불가 (설정 조회 실패)"
         else
             local min_password_length="" password_history_depth="" password_max_weeks="" password_min_weeks=""
-            local key value
+            local key value history="" maxdays="" mindays=""
             while IFS='=' read -r key value; do
+                # 판정과 같은 값만 요약에 쓴다. 주석을 포함한 원문은 현황에 남는다.
+                value="${value%%#*}"
+                value="${value//[[:space:]]/}"
                 case "${key//[[:space:]]/}" in
-                    MIN_PASSWORD_LENGTH) min_password_length="${value// /}" ;;
-                    PASSWORD_HISTORY_DEPTH) password_history_depth="${value// /}" ;;
-                    PASSWORD_MAX_WEEKS) password_max_weeks="${value// /}" ;;
-                    PASSWORD_MIN_WEEKS) password_min_weeks="${value// /}" ;;
+                    MIN_PASSWORD_LENGTH) min_password_length="$value" ;;
+                    HISTORY) history="$value" ;;
+                    PASSWORD_MAXDAYS) maxdays="$value" ;;
+                    PASSWORD_MINDAYS) mindays="$value" ;;
+                    PASSWORD_HISTORY_DEPTH) password_history_depth="$value" ;;
+                    PASSWORD_MAX_WEEKS) password_max_weeks="$value" ;;
+                    PASSWORD_MIN_WEEKS) password_min_weeks="$value" ;;
                 esac
             done <<< "$security_output"
             config_details="${config_details} | [복잡성] MIN_PASSWORD_LENGTH=${min_password_length:-미설정}, "
-            config_details="${config_details}PASSWORD_HISTORY_DEPTH=${password_history_depth:-미설정}"
-            config_details="${config_details} | [사용 기간] PASSWORD_MAX_WEEKS=${password_max_weeks:-미설정}, "
-            config_details="${config_details}PASSWORD_MIN_WEEKS=${password_min_weeks:-미설정}"
+            if [[ -n "$password_history_depth" || -z "$history" ]]; then
+                config_details+="PASSWORD_HISTORY_DEPTH=${password_history_depth:-미설정}"
+                [[ -z "$history" ]] || config_details+=", "
+            fi
+            [[ -z "$history" ]] || config_details+="HISTORY=$history"
+            config_details+=" | [사용 기간] "
+            if [[ -n "$password_max_weeks" || -z "$maxdays" ]]; then
+                config_details+="PASSWORD_MAX_WEEKS=${password_max_weeks:-미설정}, "
+            fi
+            [[ -z "$maxdays" ]] || config_details+="PASSWORD_MAXDAYS=$maxdays, "
+            if [[ -n "$password_min_weeks" || -z "$mindays" ]]; then
+                config_details+="PASSWORD_MIN_WEEKS=${password_min_weeks:-미설정}"
+                [[ -z "$mindays" ]] || config_details+=", "
+            fi
+            [[ -z "$mindays" ]] || config_details+="PASSWORD_MINDAYS=$mindays"
         fi
 
         # 판정: MIN_PASSWORD_LENGTH >= 8
@@ -175,7 +224,7 @@ diagnose() {
     fi
 
     # PAM 설정 파일이 없으면 /etc/default/security 값으로 판정한다.
-    if [ "$found_pam_module" = false ] && { [ -e "$pam_file" ] || [ ! -f "$security_file" ]; }; then
+    if [ "$pam_state" = other ] || { [ "$pam_state" = missing ] && [ ! -f "$security_file" ]; }; then
         diagnosis_result="VULNERABLE"
         status="취약"
         inspection_summary="비밀번호 복잡성 정책 미설정 (PAM 모듈 없음)"
@@ -189,16 +238,27 @@ diagnose() {
         inspection_summary="비밀번호 관리 정책 부적절하게 설정됨 (${config_details})"
     fi
 
-    if [ "${policy:-}" = unknown ] && [ "$diagnosis_result" = "VULNERABLE" ] && { [ "$found_pam_module" = true ] || [ ! -e "$pam_file" ]; }; then
+    if [ "${policy:-}" = unknown ] && [ "$diagnosis_result" = "VULNERABLE" ] && [ "$pam_state" != other ]; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="/etc/default/security를 읽지 못했거나 값을 정수로 해석할 수 없습니다. 설정을 직접 확인하세요."
     fi
 
-    if [ "${policy:-}" = nohistory ] && { [ "$found_pam_module" = true ] || [ ! -e "$pam_file" ]; }; then
+    if [ "${policy:-}" = nohistory ] && [ "$pam_state" != other ]; then
         diagnosis_result="MANUAL"
         status="수동진단"
         inspection_summary="비밀번호 기억 횟수(PASSWORD_HISTORY_DEPTH 또는 HISTORY 4 이상) 설정을 확인할 수 없습니다."
+    fi
+
+    # 정책 값이 기준에 미달하면 PAM 적용 여부와 관계없이 취약이다.
+    if [ -n "$pam_reason" ] && [ "$diagnosis_result" != "VULNERABLE" ]; then
+        if [ "$diagnosis_result" = "MANUAL" ]; then
+            inspection_summary+=" ${pam_reason} 비밀번호 정책이 적용되는지도 확인해야 합니다."
+        else
+            inspection_summary="${pam_reason} /etc/default/security의 비밀번호 정책이 적용되는지 확인할 수 없습니다. PAM 설정을 직접 확인하세요."
+        fi
+        diagnosis_result="MANUAL"
+        status="수동진단"
     fi
 
     command_result="- ${pam_file}: ${pam_output//$'\n'/$'\n'- PAM: }"

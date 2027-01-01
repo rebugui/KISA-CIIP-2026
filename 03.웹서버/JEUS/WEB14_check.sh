@@ -168,7 +168,12 @@ diagnose_web_config_permissions() {
         inspect_deployed_apps "$jeus_domain_dir"
         unresolved=$((unresolved + deploy_unknown))
         details+="$deploy_notes"
-        for path in "$jeus_domain_dir/config/nodes.xml" "${CIIP_JEUS_SECURITY_DIR%/}/policies.xml" \
+        path="${CIIP_JEUS_SECURITY_DIR%/}/policies.xml"
+        if ciip_web_absent "$path"; then
+            ciip_display_name shown "$path"
+            details+=$'\n'"- 참고 $shown: 파일 없음"
+        fi
+        for path in "$jeus_domain_dir/config/nodes.xml" \
             "$jeus_domain_dir/config/servlet/web.xml" "$jeus_domain_dir/config/servlet/webcommon.xml"; do
             ciip_display_name shown "$path"
             if [[ ! -e "$path" && ! -L "$path" ]]; then details+=$'\n'"- 참고 $shown: 파일 없음"
@@ -224,6 +229,10 @@ if [[ $# == 0 ]] && jeus_find_domain; then
     auto=1
     set -- "${CIIP_JEUS_SECURITY_DIR%/}/accounts.xml" "$jeus_domain_dir/config/domain.xml" \
         "${CIIP_JEUS_SECURITY_DIR%/}" "$jeus_domain_dir/config/security" "$jeus_domain_dir/config"
+    # 권한 정책 파일은 있을 때만 판정한다.
+    if ! ciip_web_absent "${CIIP_JEUS_SECURITY_DIR%/}/policies.xml"; then
+        set -- "$@" "${CIIP_JEUS_SECURITY_DIR%/}/policies.xml"
+    fi
 fi
 web_missing_config=""
 diagnose_web_config_permissions "${CIIP_JEUS_SERVICE_UID:-}" "${CIIP_JEUS_SERVICE_GID:-}" "$@"

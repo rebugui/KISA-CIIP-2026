@@ -140,11 +140,11 @@ diagnose() {
 
     local service_state service_evidence
     read_linux_service_state ftp
+    local config_details="$command_result"
     if [[ "$service_state" == stopped ]]; then
         apply_linux_service_state FTP
-    else
-        command_result+=$'\n'"$service_evidence"
     fi
+    command_result="$service_evidence"$'\n'"$config_details"
 
     save_dual_result \
         "${ITEM_ID}" \

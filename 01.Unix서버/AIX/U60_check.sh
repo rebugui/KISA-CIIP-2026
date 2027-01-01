@@ -56,6 +56,12 @@ audit_unix_snmp_community() {
         [[ "$file" != */snmp.conf && "$file" != */snmp.local.conf ]] || scoped=1
         if [[ -f "$file" ]] && counts=$(command_exec LC_ALL=C awk -v scoped="$scoped" -v dialect="$dialect" '# Count policy results without emitting community values or credentials.
 /^[[:space:]]*#/ { next }
+# snmpd.conf에서 구역 표식과 지시자를 한 줄에 쓴 경우 실제 적용 여부를 확인한다.
+!scoped && tolower($0) ~ /^[[:space:]]*\[[[:space:]]*snmpd[[:space:]]*\][[:space:]]*[^#[:space:]]/ {
+    unresolved++
+    print "  - 적용 여부 확인 필요", NR "행:", $0
+    next
+}
 # snmpd는 snmp.conf에서 [snmpd] 구역만 읽는다. 구역 이름 뒤에 지시자가 있으면 그 줄에만 적용된다.
 scoped {
     inside=section
@@ -105,7 +111,10 @@ scoped {
 END { printf "%d:%d:%d", checked, weak, unresolved }' "$file" 2>/dev/null) &&
            [[ "${counts##*$'\n'}" =~ ^[0-9]+:[0-9]+:[0-9]+$ ]]; then
             IFS=: read -r checked weak unresolved <<< "${counts##*$'\n'}"
-            if (( weak > 0 )); then
+            if (( weak == 0 )) && [[ "$counts" == *$'\n'* ]]; then
+                ciip_display_name display "$file"
+                details+=$'\n'"- $display:"$'\n'"${counts%$'\n'*}"
+            elif (( weak > 0 )); then
                 ciip_display_name display "$file"
                 if (( scoped )); then
                     scoped_weak=$((scoped_weak + weak))

@@ -40,8 +40,12 @@ $status = '수동진단'
 $summary = '사이트 설정과 실제 업로드·다운로드 경로의 제한값 및 기관 허용 한도를 대조하세요.'
 $commandExecuted = ''
 $evidence = @(
-    if ($upload -eq 'UNKNOWN') { '- 업로드 제한: 확인 불가 (제출값 누락 또는 형식 오류)' } else { "- 담당자 제출(CIIP_IIS_UPLOAD_STATE): $upload" }
-    if ($download -eq 'UNKNOWN') { '- 다운로드 제한: 확인 불가 (제출값 누락 또는 형식 오류)' } else { "- 담당자 제출(CIIP_IIS_DOWNLOAD_STATE): $download" }
+    if (!$env:CIIP_IIS_UPLOAD_STATE) { '- 업로드 제한: 확인 불가 (미제출)' }
+    elseif ($upload -eq 'UNKNOWN') { "- 업로드 제한: 확인 불가 (형식 오류, 제출값 $env:CIIP_IIS_UPLOAD_STATE)" }
+    else { "- 담당자 제출(CIIP_IIS_UPLOAD_STATE): $upload" }
+    if (!$env:CIIP_IIS_DOWNLOAD_STATE) { '- 다운로드 제한: 확인 불가 (미제출)' }
+    elseif ($download -eq 'UNKNOWN') { "- 다운로드 제한: 확인 불가 (형식 오류, 제출값 $env:CIIP_IIS_DOWNLOAD_STATE)" }
+    else { "- 담당자 제출(CIIP_IIS_DOWNLOAD_STATE): $download" }
 )
 $manager = $null
 $complete = $false

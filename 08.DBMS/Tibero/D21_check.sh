@@ -42,7 +42,7 @@ source "$SCRIPT_DIR/lib/tibero.sh" || exit 1
 # Optional anchors are separated by newlines when a catalog requires several.
 
 diagnose_dbms_account_inventory() {
-    local evidence_file="$1" policy_file="$2" counts observed excess public_grants
+    local evidence_file="$1" policy_file="$2" counts observed excess public_grants policy_error
     local evidence_id="${5:-${ITEM_ID//-/}}"
     local policy_input="$policy_file" policy_available=1
     local field="ACCOUNT" anchor="SYS" label="계정" allow_empty=0
@@ -75,7 +75,7 @@ diagnose_dbms_account_inventory() {
     if [[ -f "$evidence_file" && -r "$evidence_file" &&
           ( "$policy_available" == 0 || ( -f "$policy_input" && -r "$policy_input" ) ) ]]; then
         if counts="$(tibero_inventory_counts "$anchor" "$evidence_id" "$field" "$allow_empty" "$policy_available" "$policy_input" "$evidence_file")"; then
-            read -r observed excess public_grants <<< "$counts"
+            read -r observed excess public_grants policy_error <<< "$counts"
             evidence="- 확인한 ${label}: ${observed}건"
             if (( policy_available )); then evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"; fi
             # D-21: 직접 부여는 승인 목록에 있어도 취약 (ROLE 경유는 조회에서 제외).
@@ -84,7 +84,11 @@ diagnose_dbms_account_inventory() {
                 status="취약"
                 evidence="- 확인한 ${label}: ${observed}건"
                 if (( public_grants )); then evidence+=$'\n'"- PUBLIC 재부여 권한: ${public_grants}건"; fi
-                if (( policy_available )); then evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"; fi
+                if [[ "$policy_error" == 1 ]]; then
+                    evidence+=$'\n- 승인 목록: 형식 오류 (승인 여부 미확인)'
+                elif (( policy_available )); then
+                    evidence+=$'\n'"- 승인 목록에 없는 항목: ${excess}건"
+                fi
                 summary="ROLE이 아닌 직접 WITH GRANT OPTION 부여를 확인했습니다. 승인 목록 등재 여부와 관계없이 취약입니다."
             elif (( public_grants )); then
                 result="VULNERABLE"

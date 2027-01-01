@@ -42,6 +42,7 @@ dbms_process_view_restricted() {
 }
 
 diagnose_dbms_service_account() {
+    local catalog_local_processes=1
     local platform="$1"
     shift
     local required="" required_observed=0

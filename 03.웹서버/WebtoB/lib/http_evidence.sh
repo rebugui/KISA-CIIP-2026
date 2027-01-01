@@ -272,8 +272,8 @@ web_header_scan() {
         printf '0 1 1\n'
         return 1
     fi
-    LC_ALL=C awk '
-        function discloses(value) { return value ~ /\/v?[0-9]|(^|[^a-z0-9_])[0-9]+(\.[0-9]+)+([^a-z0-9_]|$)|(^|[^a-z0-9_])(linux|windows|ubuntu|debian|centos|rhel|sunos|solaris|freebsd|aix|libc|x86_64|aarch64)([^a-z0-9_]|$)/ }
+    LC_ALL=C awk -v scope="${2:-}" '
+        function discloses(value) { return value ~ /\/v?[0-9]|(^|[^a-z0-9_])[0-9]+(\.[0-9]+)+([^a-z0-9_]|$)|(^|[^a-z0-9_])(unix|linux|windows|win32|win64|ubuntu|debian|centos|fedora|red hat|rhel|suse|sunos|solaris|freebsd|darwin|hp-ux|aix|libc|x86_64|aarch64)([^a-z0-9_]|$)/ }
         function runtime(value) { return value ~ /(^|[^a-z0-9_])(jeus|webtob|servlet|jsp|java|php|asp\.net)([^a-z0-9_]|$)/ }
         function reset_block() { status=0; bad=0; leaks=0; unknown=0; proxy=0 }
         NR == 1 { sub(/^\357\273\277/, "") }
@@ -283,6 +283,7 @@ web_header_scan() {
                 if (!status) { extra_blank=1; next }
                 if (bad) incomplete=1
                 else if (!proxy) {
+                    parsed=1
                     exposed+=leaks; incomplete+=unknown
                     if (status >= 200 && status < 300) ok=1
                     if (status >= 400) error_response=1
@@ -329,7 +330,11 @@ web_header_scan() {
                 else if (discloses(value) || name=="x-powered-by") unknown++
             }
         }
-        END { printf "%d %d %d\n", exposed, (!ok || !error_response || incomplete || status || bad) ? 1 : 0, (incomplete || status || bad) ? 1 : 0 }
+        END {
+            printf "%d %d %d", exposed, (!ok || !error_response || incomplete || status || bad) ? 1 : 0, (incomplete || status || bad) ? 1 : 0
+            if (scope=="scope") printf " %d", parsed
+            print ""
+        }
     ' "$1"
 }
 
@@ -349,11 +354,13 @@ web_header_names() {
 # line per supplied response after the counts on the first line.
 web_headers() (
     local path counts found partial checked=0 exposed=0 incomplete=0 verdict=MANUAL tmp details=""
+    local parsed readable=0 scope=""
     tmp=$(umask 077; mktemp) && [[ -f "$tmp" && ! -L "$tmp" ]] || exit 1
     trap "$(printf 'rm -f -- %q' "$tmp")" EXIT
     for path in "$@"; do
-        if web_snapshot "$path" "$tmp" headers && counts=$(web_header_scan "$tmp"); then
-            read -r found partial _ <<< "$counts"
+        if web_snapshot "$path" "$tmp" headers && counts=$(web_header_scan "$tmp" "${web_evidence_details:-}"); then
+            read -r found partial _ parsed <<< "$counts"
+            [[ "$parsed" != 1 ]] || readable=$((readable+1))
             checked=$((checked+1)); exposed=$((exposed+found)); incomplete=$((incomplete+partial))
             details+=$'\n'"- 응답 ${path//[[:cntrl:]]/?}: $(web_header_names "$tmp")"
         else
@@ -368,8 +375,32 @@ web_headers() (
         details+=$'\n- 참고 응답 헤더 원본: 확인 불가 (임시 저장 실패)'
     fi
     [[ -n "${web_evidence_details:-}" ]] || details=""
-    printf '%s %d %d %d%s\n' "$verdict" "$checked" "$exposed" "$incomplete" "$details"
+    # JEUS·WebtoB 표시 전용. 판정에 쓰는 스캔 성공 파일 수와 구분한다.
+    [[ "${web_evidence_details:-}" != scope ]] || scope=" $readable"
+    printf '%s %d %d %d%s%s\n' "$verdict" "$checked" "$exposed" "$incomplete" "$scope" "$details"
 )
+
+web_header_summary() {
+    local submitted="$1" checked="$2" exposed="$3" incomplete="$4" readable="$5"
+    local exposure="${exposed}건"
+    if [[ "$submitted" == 0 ]]; then
+        printf -- '- 서버 정보 노출: 입력 없음, 확인 불가'
+        return
+    fi
+    if [[ "$incomplete" == 0 ]]; then
+        printf -- '- 확인한 증적: %s개\n' "$checked"
+    else
+        if [[ "$readable" == "$submitted" ]]; then
+            printf -- '- 응답을 확인한 증적: 전체 %s개\n' "$readable"
+        else
+            printf -- '- 응답을 확인한 증적: %s개 / 제출 %s개\n' "$readable" "$submitted"
+        fi
+        if [[ "$checked" == 0 ]]; then exposure="확인 불가 (읽은 증적 없음)"
+        elif [[ "$readable" == 0 ]]; then exposure="확인 불가 (해석 가능한 응답 없음)"
+        else exposure+=" (확인한 응답 기준)"; fi
+    fi
+    printf -- '- 서버 정보 노출: %s\n- 확인 필요: %s개' "$exposure" "$incomplete"
+}
 
 # Accept bounded, complete text captures without transfer/content encodings.
 # Keep unsupported encodings and ambiguous framing for manual examination.

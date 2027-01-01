@@ -99,18 +99,44 @@ add_manual() {
     fi
 }
 
+default_page_paths=$'\n'
+add_default_page() {
+    [[ "$default_page_paths" != *$'\n'"$1"$'\n'* ]] || return 0
+    if [[ -f "$1" && ! -L "$1" && ! -r "$1" ]]; then
+        failed=$((failed+1))
+        note_once "- 조회하지 못한 경로: $1"
+    elif is_default_page "$1"; then
+        default_page_paths+="$1"$'\n'
+        default_pages=$((default_pages+1))
+        evidence+=$'\n'"- 기본 시작 페이지: $1${2:-}"
+    fi
+}
+
+# DirectoryIndex로 이름을 바꾼 기본 페이지도 확인한다. 본문을 원본 출력에 남기므로 HTML만 읽는다.
+index_names=index.html$'\n'"$(apache_paths index | grep -Ei '[.]s?html?$' | grep -vx 'index[.]html' || true)"
+
+# The built-in, configured and package paths can be the same folder. Show each line once.
+note_once() {
+    [[ "$evidence"$'\n' == *$'\n'"$1"$'\n'* ]] || evidence+=$'\n'"$1"
+}
+
 while IFS= read -r root; do
     [[ -n "$root" ]] || continue
     if [[ "$root" != /* || "$root" == / || ! -d "$root" || ! -r "$root" || ! -x "$root" ]]; then
-        if [[ -f "$root" ]]; then evidence+=$'\n'"- 파일 별칭: $root"
-        else evidence+=$'\n'"- 조회하지 못한 경로: $root"; failed=$((failed+1)); fi
+        if [[ -f "$root" ]]; then
+            evidence+=$'\n'"- 파일 별칭: $root"
+            if [[ -L "$root" ]]; then
+                found=$((found+1))
+                evidence+=$'\n'"- 확인할 파일: $root (링크)"
+            else add_default_page "$root"; fi
+        else note_once "- 조회하지 못한 경로: $root"; failed=$((failed+1)); fi
         continue
     fi
     checked=$((checked+1))
-    if is_default_page "$root/index.html"; then
-        default_pages=$((default_pages+1))
-        evidence+=$'\n'"- 기본 시작 페이지: $root/index.html"
-    fi
+    while IFS= read -r page; do
+        [[ -n "$page" ]] || continue
+        add_default_page "$root/${page#/}"
+    done <<< "$index_names"
     if [[ -d "$root/manual" ]]; then add_manual "$root/manual"; fi
     if [[ "${root##*/}" == manual && "$aliases" == *$'\n'"$root"$'\n'* ]]; then add_manual "$root"
     elif [[ "$manual_urls" == *$'\n'"$root"$'\n'* ]]; then add_manual "$root" " (별칭 주소 manual)"; fi
@@ -129,17 +155,38 @@ while IFS= read -r root; do
         evidence+=$'\n'"- 확인할 파일: $candidate"
     done <<< "$candidates"
 done <<< "$(apache_paths root; apache_paths alias)"
+# 문서 루트를 옮긴 뒤 설치 폴더에 남은 기본 페이지와 매뉴얼을 확인한다.
+check_install_root() {
+    if ciip_web_absent "$1"; then return 0; fi
+    if [[ ! -d "$1" || ! -r "$1" || ! -x "$1" ]]; then
+        failed=$((failed+1))
+        note_once "- 조회하지 못한 경로: $1"
+        return 0
+    fi
+    if [[ -L "$1/index.html" && "$evidence" != *$'\n'"- 확인할 파일: $1/index.html"* ]] && ! ciip_web_absent "$1/index.html"; then
+        found=$((found+1))
+        evidence+=$'\n'"- 확인할 파일: $1/index.html (설치 폴더, 링크)"
+    fi
+    add_default_page "$1/index.html" " (설치 폴더)"
+    if [[ -d "$1/manual" ]]; then add_manual "$1/manual" " (설치 폴더)"
+    elif ! ciip_web_absent "$1/manual"; then
+        failed=$((failed+1))
+        note_once "- 조회하지 못한 경로: $1/manual"
+    fi
+}
 # The guide also removes the manual of the installation, which no URL may show.
 while IFS= read -r root; do
     [[ "$root" == /* && "$root" != / ]] || continue
     if [[ -d "$root/manual" ]]; then add_manual "$root/manual" " (설치 폴더)"
     elif ! ciip_web_absent "$root/manual"; then
         failed=$((failed+1))
-        evidence+=$'\n'"- 조회하지 못한 경로: $root/manual"
+        note_once "- 조회하지 못한 경로: $root/manual"
     else
-        evidence+=$'\n'"- 매뉴얼 없음: $root/manual"
+        note_once "- 매뉴얼 없음: $root/manual"
     fi
+    check_install_root "$root/htdocs"
 done <<< "${ap_root:-}"$'\n'"$(apache_paths install)"
+check_install_root /var/www/html
 # 배포판 패키지로 설치한 매뉴얼도 별칭과 관계없이 확인한다.
 # 패키지 변경 기록만 있는 디렉터리는 매뉴얼이 아니다.
 root=/usr/share/doc/apache2-doc
@@ -153,23 +200,26 @@ for root in /usr/share/httpd/manual /usr/share/doc/apache2-doc/manual; do
     if [[ -d "$root" ]]; then add_manual "$root" " (패키지)"
     elif ! ciip_web_absent "$root"; then
         failed=$((failed+1))
-        evidence+=$'\n'"- 조회하지 못한 경로: $root"
-    else evidence+=$'\n'"- 매뉴얼 없음: $root"; fi
+        note_once "- 조회하지 못한 경로: $root"
+    else note_once "- 매뉴얼 없음: $root"; fi
 done
 evidence+="
-- 조회한 경로: ${checked}개
+- 조회한 서비스 경로: ${checked}개
 - 기본 시작 페이지: ${default_pages}개
 - Apache 매뉴얼: ${default_manuals}개
 - 확인할 파일과 디렉터리: ${found}개"
+if (( ! ap_complete || failed || ! checked )); then
+    evidence+=$'\n- 확인 범위: 위 집계는 확인한 경로에 한함. 미조회 경로의 기본 파일은 확인 불가'
+fi
 if (( default_pages )); then
     result=VULNERABLE
-    summary="서비스 중인 문서 루트에 Apache 기본 시작 페이지가 있습니다."
+    summary="서비스 경로 또는 설치 폴더에 Apache 기본 시작 페이지가 남아 있습니다."
 elif (( default_manuals )); then
     result=VULNERABLE
     summary="설치할 때 생긴 Apache 매뉴얼이 남아 있습니다. 웹 주소로 열리지 않아도 제거하세요."
 elif (( checked && ! found && ! failed && ap_complete )); then
     result=GOOD
-    summary="서비스 중인 모든 경로에서 기본 시작 페이지, 매뉴얼, 백업·예제 파일 이름을 찾지 못했습니다."
+    summary="서비스 중인 모든 경로와 설치 폴더에서 기본 시작 페이지, 매뉴얼, 백업·예제 파일 이름을 찾지 못했습니다."
 elif (( ! ap_complete || failed || ! checked )); then
     summary="서비스 경로의 일부 또는 전체를 자동 수집하지 못했습니다. 실제 문서 루트에 기본 파일, 매뉴얼, 백업·예제 파일이 있는지 확인하세요."
 else

@@ -78,6 +78,7 @@ try {
         } catch { $evidence.Add("- [$siteName] 처리기 매핑: 조회 실패 ($($_.Exception.GetType().Name))") }
     }
 } catch { $evidence.Add("- IIS 사이트: 조회 실패 ($($_.Exception.GetType().Name))") }
+$evidence.Add('- 확인 범위: 사이트 루트의 처리기 매핑만 조회 대상입니다. 하위 애플리케이션별 추가·변경 매핑은 별도로 확인하세요.')
 $commandOutput = $evidence -join "`n"
 
 # 가이드라인 변수

@@ -69,6 +69,15 @@ diagnose() {
         evidence="- log_statement: ${current}"$'\n'"- log_statement 적용 출처: ${setting_source}"
         evidence+=$'\n'"- logging_collector: ${collector}"$'\n'"- pgaudit.log: ${audit}"
         summary="선택한 데이터베이스와 접속 역할의 유효 설정, 실제 감사 기록, 저장 위치 및 보관 기간을 기관 기준과 대조하세요."
+        if [[ -n "$required" ]]; then
+            local shown
+            ciip_display_name shown "$required"
+            evidence+=$'\n'"- 기관 필수 log_statement: $shown"
+            case "$required" in
+                none|ddl|mod|all) ;;
+                *) evidence+=" (형식 오류)" ;;
+            esac
+        fi
         case "$required:$current" in
             ddl:none|mod:none|mod:ddl|all:none|all:ddl|all:mod)
                 case "$setting_source" in

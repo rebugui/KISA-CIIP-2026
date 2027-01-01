@@ -107,9 +107,28 @@ GUIDELINE_CRITERIA_GOOD="기본으로 생성되는 불필요한 파일 및 디�
 GUIDELINE_CRITERIA_BAD="기본으로 생성되는 불필요한 파일 및 디렉터리가 존재하는 경우"
 GUIDELINE_REMEDIATION="불필요한 파일 및 디렉터리를 제거하도록 설정"
 
+# 배포본과 같은 시작 페이지를 찾는다. display, shipped_root, found, incomplete, details는 호출한 함수의 변수다.
+inspect_root_page() {
+    local folder="$1" page="$1/ROOT/index.jsp"
+    if [[ -f "$shipped_root" && -f "$page" && ! -L "$shipped_root" && ! -L "$page" ]] &&
+        command_exec cmp -s -- "$shipped_root" "$page"; then
+        found=$((found + 1))
+        details+=$'\n'"- $2: $display/ROOT/index.jsp"
+    elif [[ ( -e "$page" || -L "$page" ) &&
+            ( -L "$page" || -L "$shipped_root" || ! -f "$shipped_root" || ! -r "$shipped_root" || ! -r "$page" ) ]]; then
+        # Without the shipped copy the default welcome page cannot be ruled out.
+        incomplete=$((incomplete + 1))
+        details+=$'\n'"- 시작 페이지 비교 불가: $display/ROOT/index.jsp"
+    elif [[ -d "$folder/ROOT" && ! -x "$folder/ROOT" ]] ||
+        [[ ( -e "$folder/ROOT/RELEASE-NOTES.txt" ) && ( ! -f "$shipped_root" || ! -r "$page" || ! -r "$shipped_root" ) ]]; then
+        incomplete=$((incomplete + 1))
+        details+=$'\n'"- 시작 페이지 확인 불가: $display/ROOT"
+    fi
+}
+
 inspect_app_bases() {
     local given="${CATALINA_BASE:-${CATALINA_HOME:-}}" home="${CATALINA_HOME:-}" known=0
-    local app_bases app_base path deployed_root found=0 incomplete=0
+    local app_bases app_base path found=0 incomplete=0
     local details="" display requested
     local result="MANUAL" status="수동진단" evidence="- 기본 콘텐츠: 확인 불가 (CATALINA_HOME 또는 catalina.sh 확인 필요)"
     local summary="Tomcat Host의 배포 경로와 기본 샘플 및 매뉴얼을 확인하세요."
@@ -174,21 +193,7 @@ inspect_app_bases() {
                     details+=$'\n'"- 기본 콘텐츠 확인 불가: $display/$path"
                 fi
             done
-            deployed_root="$app_base/ROOT/index.jsp"
-            if [[ -f "$shipped_root" && -f "$deployed_root" && ! -L "$shipped_root" && ! -L "$deployed_root" ]] &&
-                command_exec cmp -s -- "$shipped_root" "$deployed_root"; then
-                found=$((found + 1))
-                details+=$'\n'"- 기본 시작 페이지: $display/ROOT/index.jsp"
-            elif [[ ( -e "$deployed_root" || -L "$deployed_root" ) &&
-                    ( -L "$deployed_root" || -L "$shipped_root" || ! -f "$shipped_root" || ! -r "$shipped_root" || ! -r "$deployed_root" ) ]]; then
-                # Without the shipped copy the default welcome page cannot be ruled out.
-                incomplete=$((incomplete + 1))
-                details+=$'\n'"- 시작 페이지 비교 불가: $display/ROOT/index.jsp"
-            elif [[ -d "$app_base/ROOT" && ! -x "$app_base/ROOT" ]] ||
-                [[ ( -e "$app_base/ROOT/RELEASE-NOTES.txt" ) && ( ! -f "$shipped_root" || ! -r "$deployed_root" || ! -r "$shipped_root" ) ]]; then
-                incomplete=$((incomplete + 1))
-                details+=$'\n'"- 시작 페이지 확인 불가: $display/ROOT"
-            fi
+            inspect_root_page "$app_base" "기본 시작 페이지"
         done <<< "$app_bases"
         # 설치할 때 생긴 샘플과 매뉴얼은 배포하지 않아도 기본 파일이다.
         if [[ -n "$home" && "$deployed_install" == 0 ]]; then
@@ -213,6 +218,7 @@ inspect_app_bases() {
                         details+=$'\n'"- 설치 폴더 기본 콘텐츠 확인 불가: $display/$path"
                     fi
                 done
+                inspect_root_page "$install_apps" "설치 폴더 기본 시작 페이지"
             fi
         fi
         for path in docs examples; do
@@ -236,7 +242,7 @@ inspect_app_bases() {
             summary="Tomcat 배포 경로 또는 설치 폴더에 기본 샘플이나 매뉴얼이 남아 있습니다."
         elif (( ! incomplete )); then
             result="GOOD" status="양호"
-            summary="점검한 Tomcat 배포 경로에서 기본 샘플 또는 매뉴얼을 찾지 못했습니다."
+            summary="점검한 Tomcat 배포 경로와 설치 폴더에서 기본 샘플 또는 매뉴얼을 찾지 못했습니다."
         fi
         if tc_other_installation "$result"; then result="MANUAL" status="수동진단"; fi
     fi

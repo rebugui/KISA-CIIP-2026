@@ -32,6 +32,11 @@ GUIDELINE_CRITERIA_GOOD="웹 서버 경로를 기타 업무와 영역이 분리�
 GUIDELINE_CRITERIA_BAD="웹 서버 경로를 기타 업무와 영역이 분리되지 않은 경로로 설정하거나 불필요한 경로가 있는 경우"
 GUIDELINE_REMEDIATION="웹 서버의 경로를 별도의 경로로 변경 및 불필요한 경로 제거 설정"
 
+# Several locations can share one root. Name the path once; the counts stay per setting.
+note_root() {
+    [[ "$details"$'\n' == *$'\n'"$1"$'\n'* ]] || details+=$'\n'"$1"
+}
+
 resolve_root() {
     [[ "$1" == /* && "$1" != *'$'* && ! "$1" =~ [[:cntrl:]] && -d "$1" ]] || return 1
     (web_log_directory "$1")
@@ -39,7 +44,7 @@ resolve_root() {
 
 diagnose() {
     local policy="${CIIP_NGINX_APPROVED_ROOTS:-}" path resolved allowed match details=""
-    local kind valid_policy=0 checked=0 violations=0 unresolved=0
+    local kind seen=$'\n' distinct=0 valid_policy=0 checked=0 violations=0 unresolved=0
     local -a roots=() approved=()
     local result="MANUAL" status="수동진단"
     local summary="가상 호스트별 실제 문서 루트와 기관의 승인 경로 목록을 확인하세요."
@@ -47,6 +52,7 @@ diagnose() {
     if nginx_collect document_paths; then
         [[ "$ng_result" == GOOD ]] || unresolved=1
         while IFS=$'\t' read -r kind path; do
+            if [[ "$kind" == index ]]; then continue; fi
             if [[ "$kind" == unresolved ]]; then unresolved=$((unresolved + 1)); continue; fi
             if [[ "$path" != /* && "$ng_prefix" == /* ]]; then path="${ng_prefix%/}/$path"; fi
             [[ -z "$path" ]] || roots+=("$path")
@@ -65,15 +71,16 @@ diagnose() {
         done < "$policy"
     fi
     for path in ${roots[@]+"${roots[@]}"}; do
+        if [[ "$seen" != *$'\n'"$path"$'\n'* ]]; then seen+="$path"$'\n'; distinct=$((distinct+1)); fi
         case "${path%/}" in
             /usr/share/nginx/html|/usr/local/nginx/html|/var/www/html|"${ng_prefix:-/usr/local/nginx}/html")
                 checked=$((checked+1))
-                details+=$'\n'"- 설치 기본 루트: $path"
+                note_root "- 설치 기본 루트: $path"
                 violations=$((violations+1))
                 continue ;;
         esac
         if ! resolved="$(resolve_root "$path")"; then
-            details+=$'\n'"- 경로 확인 불가: $path"
+            note_root "- 경로 확인 불가: $path"
             unresolved=$((unresolved + 1))
             continue
         fi
@@ -89,7 +96,7 @@ diagnose() {
             for allowed in "${approved[@]}"; do
                 if [[ "$resolved" == "$allowed" ]]; then match=1; break; fi
             done
-            if (( ! match )); then details+=$'\n'"- 미승인 경로: $resolved"; violations=$((violations + 1)); fi
+            if (( ! match )); then note_root "- 미승인 경로: $resolved"; violations=$((violations + 1)); fi
         else
             unresolved=$((unresolved + 1))
         fi
@@ -107,7 +114,9 @@ diagnose() {
 - 기준 위반: ${violations}개
 - 확인 필요: ${unresolved}개
 - 제출한 경로: $#개"; fi
-    if ! command -v nginx >/dev/null; then evidence+=$'\n- nginx: 명령 없음'
+    if (( distinct < ${#roots[@]} )); then evidence+=$'\n'"- 경로 설정 ${#roots[@]}건 중 서로 다른 경로: ${distinct}개 (위 개수는 설정마다 셈)"; fi
+    if ! command -v nginx >/dev/null; then
+        [[ "$evidence" == *'- nginx: 명령 없음'* ]] || evidence+=$'\n- nginx: 명령 없음'
     elif (( ! checked )); then evidence+=$'\n- 운영 경로: 확인 불가'; fi
     if (( ! valid_policy || ! ${#approved[@]} )); then evidence+=$'\n- 승인 경로 목록: 확인 불가 (미지정 또는 유효한 목록 없음)'; fi
     if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then

@@ -193,7 +193,14 @@ tibero_inventory_counts() {
                     (field == "GRANT" && value !~ /^[^|]+\|(BUILTIN|(SYSTEM|ROLE):[^|]+)$/)
             }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
-            { sub(/\r$/, ""); if (index($0, bom)) invalid=1 }
+            { sub(/\r$/, "") }
+            # D-21의 승인 목록은 직접 부여 여부를 판단하는 증적이 아니다.
+            FILENAME == ARGV[1] && prefix == "CIIP:D21:" && (invalid_value($0) || index($0, bom)) {
+                policy_error=1
+                policy_available=0
+                next
+            }
+            index($0, bom) { invalid=1 }
             FILENAME == ARGV[1] {
                 if (invalid_value($0)) invalid=1
                 policy_rows++
@@ -255,12 +262,14 @@ tibero_inventory_counts() {
                     else missing[++excess]=names[i]
                 }
                 if (invalid || count_seen != 1 || inventory_size != observed || (!policy_available && observed && !public_grants && prefix != "CIIP:D21:" && prefix != "CIIP:D02:")) exit 1
+                if (policy_error && (!observed)) exit 1
                 if (needs_approval && policy_available && !policy_rows) exit 1
                 required_count=split(anchor, required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in seen)) exit 1
                 }
-                print observed+0, excess+0, public_grants+0 (prefix=="CIIP:D02:" ? " " closed+0 : "")
+                if (prefix=="CIIP:D21:") print observed+0, excess+0, public_grants+0, policy_error+0
+                else print observed+0, excess+0, public_grants+0 (prefix=="CIIP:D02:" ? " " closed+0 : "")
                 if (prefix=="CIIP:D21:") {
                     for (i=1; i<=observed; i++)
                         print "- 직접 부여 대상: " direct[i] (policy_available ? "" : " (승인 미확인)")

@@ -46,11 +46,6 @@ GUIDELINE_REMEDIATION="파일 업로드 및 다운로드 용량을 허용 가능
 
 # 모든 업로드 경로에 적용되는 WebtoB 설정 사본을 인수로 지정합니다.
 # 다운로드 경로의 실제 제한을 확인한 뒤 LIMITED, DISABLED, UNLIMITED 중 하나를 지정합니다.
-download="${CIIP_WEBTOB_DOWNLOAD_LIMIT:-UNKNOWN}"
-case "$download" in
-    LIMITED|DISABLED|UNLIMITED) ;;
-    *) download="UNKNOWN" ;;
-esac
 if [[ $# == 0 && -n "${CIIP_WEBTOB_CONFIG:-}" ]]; then
     set -- "$CIIP_WEBTOB_CONFIG"
 fi
@@ -62,9 +57,9 @@ evidence="- 업로드 제한: 확인 불가"
 command_none "입력 파일 없음 또는 읽기 불가"
 if scan="$(webtob_upload_evidence "$@" 2>/dev/null)"; then
     read -r limited unlimited unresolved <<< "$scan"
-    printf -v evidence -- '- 업로드 제한: %s건\n- 미제한: %s건\n- 확인 필요: %s건\n- 다운로드 담당자 입력: %s' \
-        "$limited" "$unlimited" "$unresolved" "$download"
-    if (( ! $# )); then evidence=$'- 업로드 제한: 입력 없음, 확인 불가\n- 다운로드 담당자 입력: '"$download"; fi
+    printf -v evidence -- '- 업로드 제한: %s건\n- 미제한: %s건\n- 확인 필요: %s건' \
+        "$limited" "$unlimited" "$unresolved"
+    if (( ! $# )); then evidence="- 업로드 제한: 입력 없음, 확인 불가"; fi
     if webtob_upload_unlimited "$@"; then
         result="VULNERABLE" status="취약"
         summary="http.m의 LimitRequestBody가 0으로 설정돼 업로드 크기를 제한하지 않습니다."
@@ -77,6 +72,14 @@ if [[ "$result" == MANUAL && $# -gt 0 ]]; then
     summary+=" 적용된 설정 사본과 점검 범위를 대조하세요."
 fi
 webtob_append_details "$scan"
+if [[ -n "${CIIP_WEBTOB_DOWNLOAD_LIMIT+x}" ]]; then
+    ciip_display_name shown_limit "$CIIP_WEBTOB_DOWNLOAD_LIMIT"
+    evidence+=$'\n'"- 다운로드 담당자 입력: ${shown_limit:-빈 값}"
+    case "$CIIP_WEBTOB_DOWNLOAD_LIMIT" in
+        LIMITED|DISABLED|UNLIMITED|UNKNOWN) ;;
+        *) evidence+=" (확인 불가)" ;;
+    esac
+fi
 if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
     web_notes wn_wtb "$@"
 fi
