@@ -106,9 +106,12 @@ unix_ref_metadata() {
 }
 
 unix_ref_su() {
-    local ref_line ref_groups ref_name
+    local ref_line ref_groups ref_name ref_owner="${3:-}"
     unix_ref_file su "$1" sugroups
     ref_line="${command_result##*$'\n'}"
+    if [[ -n "$ref_owner" ]]; then
+        unix_ref_file su_group "$2" "$ref_owner 구성원" "$ref_owner"
+    fi
     [[ "$ref_line" == *"sugroups: root="* ]] || return 0
     ref_groups="${ref_line##*root=}"
     while [[ -n "$ref_groups" ]]; do
@@ -117,6 +120,8 @@ unix_ref_su() {
         ref_name="${ref_name//[[:space:]]/}"
         ref_name="${ref_name#!}"
         case "$ref_name" in ""|ALL|설정없음|빈값) continue ;; esac
+        # 소유 그룹은 위에서 같은 이름의 행을 모두 표시했다.
+        [[ "$ref_name" != "$ref_owner" ]] || continue
         unix_ref_file group "$2" "$ref_name 구성원" "$ref_name"
     done
 }

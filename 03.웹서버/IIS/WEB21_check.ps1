@@ -29,7 +29,7 @@ Write-Host "진단 항목: $ITEM_ID - $ITEM_NAME"
 
 # IIS 바인딩 하나에 GET /를 보내고 현황 문구와 평문 정상 응답 여부를 반환한다.
 function Get-IisHttpBindingResponse([string]$Information) {
-    $answer = @{ Received = $false; Plain = $false; Text = '요청하지 않음 (바인딩 주소 확인 필요)' }
+    $answer = @{ Received = $false; Success = $false; Plain = $false; Text = '요청하지 않음 (바인딩 주소 확인 필요)' }
     if ($Information -notmatch '^(\*|[0-9.]+|\[[0-9A-Fa-f:.%]+\]):(\d{1,5}):([^:]*)$') { return $answer }
     $port = [int]$Matches[2]
     $name = $Matches[3]
@@ -68,6 +68,7 @@ function Get-IisHttpBindingResponse([string]$Information) {
         $answer.Received = $true
         $answer.Text = "응답 코드 $code"
         if ($code -ge 200 -and $code -lt 300) {
+            $answer.Success = $true
             if ($local) { $answer.Text += ', HTTPS 전환 없음 (루프백 전용이므로 앞단 서버의 TLS 처리 확인 필요)' }
             else { $answer.Plain = $true; $answer.Text += ', HTTPS 전환 없음' }
         } elseif ($code -in @(301,302,303,307,308)) {
@@ -131,6 +132,7 @@ try {
         $commandOutput = '- 사이트: 확인 불가 (사이트 또는 바인딩 조회 실패)'
         $sites = @(Invoke-CiipCommand { Get-Website -ErrorAction Stop } -Display 'Get-Website -ErrorAction Stop' -Fields Name,State,Bindings -Nested @{Bindings=@{Collection=@{protocol=$null;bindingInformation=$null}}})
         $plain = 0
+        $observed = 0
         $received = 0
         $httpCount = 0
         $unread = 0
@@ -146,6 +148,7 @@ try {
                     if ($site.State -eq 'Started') {
                         $answer = Get-IisHttpBindingResponse ([string]$binding.bindingInformation)
                         if ($answer.Received) { $received++ }
+                        if ($answer.Received -and $answer.Success) { $observed++ }
                         if ($answer.Plain) {
                             try {
                                 $note = Get-IisRewriteNote ([string]$site.Name) ([string]$binding.bindingInformation -notmatch ':$')
@@ -161,8 +164,11 @@ try {
         })
         $plainText = if (!$httpCount -and !$unread) { '0개 (HTTP 바인딩 없음)' }
         elseif (!$received -and !$plain) { '확인 불가 (확인한 응답 없음)' }
-        elseif ($unread -or $received -lt $httpCount) { "${plain}개 (응답을 확인한 바인딩 ${received}개 기준)" }
-        else { "${plain}개" }
+        elseif ($unread -or $received -lt $httpCount) { "${observed}개 (응답을 확인한 바인딩 ${received}개 기준)" }
+        else { "${observed}개" }
+        if ($observed -gt $plain) {
+            $plainText += "`n- 위 응답 중 앞단 TLS 또는 실제 접속 조건 확인 필요: $($observed - $plain)개"
+        }
         $commandOutput = (@("- 사이트: $($sites.Count)개", "- HTTP 바인딩: ${httpCount}개$(if ($unread) { " (바인딩을 확인하지 못한 사이트 ${unread}개 제외)" })", "- HTTPS 전환 없이 정상 응답: $plainText") + $lines) -join "`n"
         if ($plain) { $finalResult = 'VULNERABLE' }
     } else {

@@ -418,6 +418,10 @@ cn_tree() {
             $1 ~ /^-/ && length($1)==10 && $3=="root" && substr($1,6,1)!="w" && substr($1,9,1)!="w"
         ' <<< "$data") || issues='확인 불가'
     fi
+    if [[ -n "$issues" && -z "$data" ]]; then
+        cn_show "$label" "$issues"
+        return
+    fi
     cn_show "$label" "$data" "$cap"
     if [[ -n "$issues" ]]; then cn_show "$label 일부" "$issues"; fi
 }

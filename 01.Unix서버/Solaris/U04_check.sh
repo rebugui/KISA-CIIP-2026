@@ -92,7 +92,7 @@ diagnose() {
         command_result+="${newline}- /etc/passwd: 확인 불가 (읽기 권한 없음)"
         command_none "/etc/passwd 읽기 권한 없음 및 /etc/shadow 없음"
     else
-        command_result+="${newline}- 보호되지 않은 계정: ${non_shadow_users%, }"
+        command_result+="${newline}- /etc/passwd 보호되지 않은 계정: ${non_shadow_users%, }"
         [[ -n "$non_shadow_users" ]] || command_result+="없음"
         [[ -z "$unknown_users" ]] || command_result+="${newline}- 암호화 여부 확인 불가: ${unknown_users%, }"
     fi
@@ -134,6 +134,9 @@ diagnose() {
             inspection_summary="계정 파일 또는 비밀번호 저장소에 접근할 수 없어 확인하지 못함"
         fi
     fi
+
+    source "$SCRIPT_DIR/lib/shadow_empty.sh"
+    check_empty_shadow "$passwd_file" "$shadow_file"
 
     save_dual_result \
         "${ITEM_ID}" \

@@ -46,12 +46,13 @@ diagnose() {
         [[ -n "$row_name" ]] || continue
         if [[ ! "$row_gid" =~ ^[0-9]+$ ]]; then
             invalid=true
+        elif [[ "$row_name" == wheel ]]; then
+            wheel_gid+="${wheel_gid:+,}$row_gid"
         fi
         if [[ "$row_name" == root ]]; then
             root_members+="${root_members:+,}$row_members"
         else
             wheel_members+="${wheel_members:+,}$row_members"
-            wheel_gid+="${wheel_gid:+,}$row_gid"
         fi
         if [[ ! "$row_members" =~ ^[[:space:]]*(root[[:space:]]*)?(,[[:space:]]*(root[[:space:]]*)?)*$ ]]; then
             has_extra=true
@@ -124,30 +125,41 @@ diagnose() {
 
     # 관리자 그룹과 숫자 GID가 같은 다른 로컬 그룹도 대조한다.
     local alias_members="" alias_review="" alias_row alias_display
-    if ! alias_members=$(command_exec awk -F: '
+    if ! alias_members=$(command_exec awk -F: -v wheel="$wheel_gid" '
+        function normalize_gid(g) {
+            sub(/^0+/, "", g)
+            return (g == "" ? "0" : g)
+        }
+        BEGIN {
+            admin["0"]=1
+            n=split(wheel, gids, ",")
+            for (i=1; i<=n; i++)
+                if (gids[i] ~ /^[0-9]+$/) admin[normalize_gid(gids[i])]=1
+        }
         /^[[:space:]]*([#+-]|$)/ { next }
         NF != 4 || $1 == "" || $3 !~ /^[0-9]+$/ { bad=1; next }
-        $3 ~ /^0+$/ {
-            if ($1 == "root" || $1 == "wheel") next
+        {
+            gid=normalize_gid($3)
+            if ($1 == "root" || $1 == "wheel" || !(gid in admin)) next
             n=split($4, members, ",")
             for (i=1; i<=n; i++) {
                 user=members[i]
                 gsub(/^[[:space:]]+|[[:space:]]+$/, "", user)
-                if (user != "" && user != "root" && !seen[$1,user]++)
-                    print user " (보조 그룹 " $1 ", GID 0)"
+                if (user != "" && user != "root" && !seen[$1,gid,user]++)
+                    print user " (보조 그룹 " $1 ", GID " gid ")"
             }
         }
         END { if (bad) exit 1 }
     ' /etc/group 2>/dev/null); then
-        alias_review="/etc/group에서 GID 0 그룹 구성원을 확인할 수 없습니다."
-        command_result+=$'\n- GID 0 보조 그룹: 확인 불가'
+        alias_review="/etc/group에서 관리자 그룹과 GID가 같은 보조 그룹 구성원을 확인할 수 없습니다."
+        command_result+=$'\n- 관리자 그룹과 GID가 같은 보조 그룹: 확인 불가'
     fi
     if [[ -n "$alias_members" ]]; then
         while IFS= read -r alias_row; do
             ciip_display_name alias_display "$alias_row"
             command_result+=$'\n'"- $alias_display"
         done <<< "$alias_members"
-        alias_review="GID 0 보조 그룹 구성원의 승인 여부를 확인하세요."
+        alias_review="관리자 그룹과 GID가 같은 보조 그룹 구성원의 승인 여부를 확인하세요."
     fi
     if [[ "$diagnosis_result" == GOOD && -n "$alias_review" ]]; then
         diagnosis_result="MANUAL"

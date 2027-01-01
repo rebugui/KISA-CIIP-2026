@@ -54,8 +54,10 @@ diagnose() {
         while IFS=$'\t' read -r kind path; do
             if [[ "$kind" == index ]]; then continue; fi
             if [[ "$kind" == unresolved ]]; then unresolved=$((unresolved + 1)); continue; fi
+            # 빈 here-string이 만든 행만 제외한다. 값이 빈 root·alias는 prefix를 가리킨다.
+            [[ -n "$kind" || -n "$path" ]] || continue
             if [[ "$path" != /* && "$ng_prefix" == /* ]]; then path="${ng_prefix%/}/$path"; fi
-            [[ -z "$path" ]] || roots+=("$path")
+            roots+=("$path")
         done <<< "$ng_records"
     fi
     if [[ -f "$policy" && -r "$policy" ]]; then

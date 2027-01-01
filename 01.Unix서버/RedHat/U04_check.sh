@@ -89,7 +89,7 @@ diagnose() {
         if [[ -f /etc/shadow ]]; then shadow_state="일반 파일 존재"
         elif [[ -x /etc && ! -e /etc/shadow && ! -L /etc/shadow ]]; then shadow_state="파일 없음"
         else shadow_state="일반 파일 확인 불가"; fi
-        command_result="- 계정 레코드: ${total}개"$'\n'"- 빈 비밀번호 필드: ${empty}개$empty_rows"
+        command_result="- /etc/passwd 계정 레코드: ${total}개"$'\n'"- /etc/passwd 빈 비밀번호 필드: ${empty}개$empty_rows"
         command_result+=$'\n'"- 보호 표식·해시 외 값: ${exposed}개$exposed_rows"$'\n'"- 형식 오류: ${malformed}개$malformed_rows"
         command_result+=$'\n'"- 분리 저장 참조(x): ${split_count}개$split_rows"
         command_result+=$'\n'"- 해시 직접 저장: ${direct_count}개$direct_rows"
@@ -115,6 +115,9 @@ diagnose() {
             inspection_summary="$storage."
         fi
     fi
+
+    source "$SCRIPT_DIR/lib/shadow_empty.sh"
+    check_empty_shadow /etc/passwd /etc/shadow
 
     save_dual_result \
         "${ITEM_ID}" "${ITEM_NAME}" "${status}" "${diagnosis_result}" \
