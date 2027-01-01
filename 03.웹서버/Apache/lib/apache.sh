@@ -266,15 +266,18 @@ apache_judge() {
 # $1: response result, $2: number of supplied hosts. The response covers one host
 # and some paths, so it cannot make up for a setting that is missing elsewhere.
 apache_with_response() {
-    local response="$1" supplied="${2:-1}" hosts="" kind value
+    local response="$1" supplied="${2:-1}" hosts="" kind value local_http=0
     # Every instance reports its own number of hosts.
     while IFS=$'\t' read -r kind value; do
+        if [[ "$kind" == loopback_http ]]; then local_http=1; fi
         if [[ "$kind" == hosts ]]; then hosts=$(( ${hosts:-0} + value )); fi
     done <<< "$ap_paths"
     if [[ "$response" == VULNERABLE ]]; then
         result=VULNERABLE
     elif [[ "$response" == GOOD ]]; then
-        if [[ "$ap_result" == GOOD ]]; then result=GOOD
+        # One redirect does not establish coverage of a local-only HTTP host.
+        if [[ "$local_http" == 1 ]]; then result=MANUAL
+        elif [[ "$ap_result" == GOOD ]]; then result=GOOD
         elif [[ "$ap_result" == VULNERABLE ]]; then result=MANUAL
         elif [[ "$hosts" =~ ^[0-9]+$ ]] && (( ap_complete && hosts <= supplied )); then result=GOOD
         elif [[ -z "$hosts" ]] && ! apache_config_unknown; then result=GOOD

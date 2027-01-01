@@ -1,4 +1,5 @@
 #!/bin/bash
+tc_link_paths=""
 # Match supplied XML files to a static Tomcat deployment. Packed applications,
 # external contexts and generated registrations require independent review.
 tomcat_standard_context() {
@@ -39,8 +40,13 @@ tomcat_scope_matches() (
         [[ "$engine" =~ ^[[:alnum:]_-]+$ && "$host" =~ ^[[:alnum:]._-]+$ &&
             "$host" != . && "$host" != .. && -z "$xml" ]] || return 1
         app=${app:-webapps}
-        [[ "$app" != /* && "$app" != *'$'* && "$app" != *[[:cntrl:]]* ]] || return 1
-        deployed="$base/$app"
+        [[ "$app" != *'$'* && "$app" != *[[:cntrl:]]* ]] || return 1
+        deployed=$app
+        [[ "$app" == /* ]] || deployed="$base/$app"
+        if [[ -L "$deployed" ]]; then
+            deployed=$(tomcat_physical_directory "$deployed") || return 1
+            [[ -n "$deployed" && $'\n'"${tc_link_paths:-}"$'\n' == *$'\n'"$app"$'\t'"$deployed"$'\n'* ]] || return 1
+        elif [[ "$app" == /* ]]; then return 1; fi
         [[ "$(tomcat_physical_directory "$deployed")" == "$deployed" && -r "$deployed" && -x "$deployed" ]] || return 1
         directory="$base/conf/$engine/$host"
         # An unsearchable parent hides Context files from the -e test below.

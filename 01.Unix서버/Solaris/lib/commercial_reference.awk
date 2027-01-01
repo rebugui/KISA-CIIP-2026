@@ -21,7 +21,23 @@ pick == "complexity" || pick == "su" || pick == "algorithm" {
     }
     next
 }
+pick == "su_group" && NF && !/^[[:space:]]*[#+-]/ {
+    split($0, fields, ":")
+    gid=fields[3]
+    if (gid ~ /^[0-9]+$/) {
+        sub(/^0+/, "", gid)
+        group_id[NR]="gid:" gid
+        if (fields[1] == select_arg) selected[group_id[NR]]=1
+    }
+    if (fields[1] == select_arg) named[NR]=1
+    group_row[NR]=$0
+    next
+}
 END {
+    if (pick == "su_group") {
+        for (i=1; i<=NR; i++)
+            if (named[i] || (group_id[i] in selected)) show(group_row[i])
+    }
     if (pick == "su") {
         show("default=" (("default" in policy) ? (policy["default"] == "" ? "빈 값" : policy["default"]) : "설정 없음"))
         show("root=" (("root" in policy) ? (policy["root"] == "" ? "빈 값" : policy["root"]) : "설정 없음"))

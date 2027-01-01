@@ -19,6 +19,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/lib/results.sh"
 command_log_start
+source "${SCRIPT_DIR}/lib/linux_password_algorithms.sh"
 
 ITEM_ID="U-04"
 ITEM_NAME="비밀번호 파일 보호"
@@ -37,15 +38,35 @@ diagnose() {
     local inspection_summary="/etc/passwd의 비밀번호 필드 상태를 확인할 수 없습니다."
     local command_result="- /etc/passwd 계정 집계: 확인 불가 (조회 실패 또는 결과 형식 오류)"
     local counts row display empty_rows="" exposed_rows="" malformed_rows=""
+    local split_rows="" direct_rows="" unknown_rows="" shadow_state storage
+    local split_count=0 direct_count=0 unknown_count=0 locked_count=0
 
-    if counts="$(command_exec awk -F: '
-        NF != 7 || !$1 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ {
+    if counts="$(command_exec LC_ALL=C awk -F: "$linux_safe_hash_awk"'
+        function direct_hash(value,    parts, n) {
+            n = split(value, parts, /[$]/)
+            if (safe_hash(value)) return parts[n-1] ~ /^[.\/0-9A-Za-z]+$/
+            if (parts[1] != "" || n != 4) return 0
+            if (parts[2] == "1")
+                return valid_salt(parts[3], 8) && parts[3] ~ /^[.\/0-9A-Za-z]+$/ && valid_digest(parts[4], 22)
+            return parts[2] ~ /^2[aby]$/ && parts[3] ~ /^(0[4-9]|[12][0-9]|3[01])$/ && valid_digest(parts[4], 53)
+        }
+        NF != 7 || $1 == "" || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ {
             print "M" NR "행" (NF == 7 && $1 != "" ? " " $1 : "")
             malformed++; next
         }
         { total++ }
         $2 == "" { print "E" $1; empty++; next }
-        $2 != "x" && $2 != "*" && $2 != "!" && $2 != "!!" && $2 !~ /^\$[0-9a-z]+\$.+\$[.\/0-9A-Za-z]+$/ { print "X" $1; exposed++ }
+        $2 == "x" { print "S" $1; next }
+        $2 == "*" || $2 == "!" || $2 == "!!" { print "L" $1; next }
+        {
+            value=$2
+            locked=sub(/^[!*]+/, "", value)
+            if (direct_hash(value)) print (locked ? "K" : "D") $1
+            # 전통 crypt의 13자 표기는 같은 문자로 된 평문과 구별할 수 없다.
+            else if (locked || value ~ /^[$_]/ ||
+                     (length(value) == 13 && value ~ /^[.\/0-9A-Za-z]+$/)) print "U" $1
+            else { print "X" $1; exposed++ }
+        }
         END { printf "%d:%d:%d:%d", total, empty, exposed, malformed }
     ' /etc/passwd 2>/dev/null)" &&
        [[ "${counts##*$'\n'}" =~ ^([0-9]+):([0-9]+):([0-9]+):([0-9]+)$ ]]; then
@@ -57,23 +78,41 @@ diagnose() {
                 E*) empty_rows+=$'\n'"  - $display" ;;
                 X*) exposed_rows+=$'\n'"  - $display" ;;
                 M*) malformed_rows+=$'\n'"  - /etc/passwd:$display" ;;
+                S*) split_rows+=$'\n'"  - $display"; split_count=$((split_count+1)) ;;
+                L*) locked_count=$((locked_count+1)) ;;
+                D*|K*)
+                    [[ "$row" != K* ]] || display+=" (잠금)"
+                    direct_rows+=$'\n'"  - $display"; direct_count=$((direct_count+1)) ;;
+                U*) unknown_rows+=$'\n'"  - $display"; unknown_count=$((unknown_count+1)) ;;
             esac
         done <<< "$counts"
+        if [[ -f /etc/shadow ]]; then shadow_state="일반 파일 존재"
+        elif [[ -x /etc && ! -e /etc/shadow && ! -L /etc/shadow ]]; then shadow_state="파일 없음"
+        else shadow_state="일반 파일 확인 불가"; fi
         command_result="- 계정 레코드: ${total}개"$'\n'"- 빈 비밀번호 필드: ${empty}개$empty_rows"
         command_result+=$'\n'"- 보호 표식·해시 외 값: ${exposed}개$exposed_rows"$'\n'"- 형식 오류: ${malformed}개$malformed_rows"
-        if [[ -f /etc/shadow ]]; then
-            command_result+=$'\n- /etc/shadow: 일반 파일 존재'
-        else
-            command_result+=$'\n- /etc/shadow: 일반 파일 확인 불가'
-        fi
-        if (( empty || exposed )) || [[ ! -f /etc/shadow ]]; then
+        command_result+=$'\n'"- 분리 저장 참조(x): ${split_count}개$split_rows"
+        command_result+=$'\n'"- 해시 직접 저장: ${direct_count}개$direct_rows"
+        command_result+=$'\n'"- 잠금 표식만 있는 계정: ${locked_count}개"
+        command_result+=$'\n'"- 저장 형식 확인 필요: ${unknown_count}개$unknown_rows"
+        command_result+=$'\n'"- /etc/shadow: $shadow_state"
+        storage="분리 저장 참조 ${split_count}개, 해시 직접 저장 ${direct_count}개, 잠금 표식 ${locked_count}개"
+        if (( empty || exposed )) || { (( split_count )) && [[ "$shadow_state" == "파일 없음" ]]; }; then
             diagnosis_result="VULNERABLE"
             status="취약"
-            inspection_summary="비밀번호 필드가 비어 있거나 보호 표식이 아니거나 /etc/shadow가 없습니다."
-        elif (( total > 0 && malformed == 0 )); then
+            inspection_summary="$storage."
+            if (( empty || exposed )); then inspection_summary+=" 빈 필드 또는 보호되지 않은 값이 있습니다."; fi
+            if (( split_count )) && [[ "$shadow_state" == "파일 없음" ]]; then
+                inspection_summary+=" 분리 저장을 참조하지만 /etc/shadow가 없습니다."
+            fi
+        elif (( !total || malformed || unknown_count )); then
+            inspection_summary="$storage. 계정 레코드와 비밀번호 저장 형식을 확인하세요."
+        elif (( split_count )) && [[ "$shadow_state" != "일반 파일 존재" ]]; then
+            inspection_summary="$storage. /etc/shadow 파일을 확인할 수 없습니다."
+        else
             diagnosis_result="GOOD"
             status="양호"
-            inspection_summary="/etc/shadow가 존재하며 /etc/passwd의 비밀번호 필드는 분리 또는 잠금 표식으로 설정되어 있습니다."
+            inspection_summary="$storage."
         fi
     fi
 

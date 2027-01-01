@@ -271,9 +271,11 @@ foreach ($folder in @($folders.Keys)) {
 }
 
 $settings = @()
+$readFiles = 0
 foreach ($file in $files) {
     try {
         $settings += @(Invoke-CiipCommand { Read-CiipProxyFile $file } -Display "[xml] 프록시·재작성 설정 읽기 $file" -Fields Kind,Name,Section,Enabled,Type,Url)
+        $readFiles++
         $commandOutput += "`n- 읽은 설정 파일: $file"
     } catch { $unread += "$file 읽기 실패 ($($_.Exception.GetBaseException().GetType().Name))" }
 }
@@ -308,7 +310,10 @@ foreach ($setting in $settings) {
     }
 }
 $unread = @($unread | Select-Object -Unique)
-$commandOutput += "`n- 켜져 있는 전달 규칙: ${forward}개`n- 주소가 지정된 기본 프록시: ${defaultProxy}개`n- 확인하지 못한 것: $(if ($unread.Count) { $unread -join '; ' } else { '없음' })"
+$scopeText = if ($unread.Count) { ' (확인한 범위)' } else { '' }
+$forwardText = if ($readFiles) { "${forward}개$scopeText" } else { '확인 불가' }
+$proxyText = if ($readFiles) { "${defaultProxy}개$scopeText" } else { '확인 불가' }
+$commandOutput += "`n- 켜져 있는 전달 규칙: $forwardText`n- 주소가 지정된 기본 프록시: $proxyText`n- 확인하지 못한 것: $(if ($unread.Count) { $unread -join '; ' } else { '없음' })"
 
 $on = $arr.Count -and ($arrState -eq '켜짐' -or ($arrState -eq '꺼짐' -and $siteProxy))
 $inactive = !$on -and $arrState -in '꺼짐','미설치'

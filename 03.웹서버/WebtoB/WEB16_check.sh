@@ -30,7 +30,11 @@ evidence="- 응답 헤더: 확인 불가"
 command_none "저장 응답 파일 없음 또는 읽기 불가"
 if scan="$(web_evidence_details=scope web_headers "$@" 2>/dev/null)"; then
     read -r result checked exposed incomplete readable <<< "$scan"
-    evidence=$(web_header_summary "$#" "$checked" "$exposed" "$incomplete" "$readable")
+    if (( $# == 0 )); then
+        evidence="- 서버 정보 노출: 저장 응답 입력 없음, 확인 불가"
+    else
+        evidence=$(web_header_summary "$#" "$checked" "$exposed" "$incomplete" "$readable")
+    fi
     if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
     case "$result" in
         GOOD) status="양호"; summary="제공된 정상 및 오류 헤더에서 버전이나 운영체제 정보가 보이지 않습니다." ;;

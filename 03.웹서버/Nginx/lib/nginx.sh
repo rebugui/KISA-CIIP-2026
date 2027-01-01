@@ -239,7 +239,7 @@ nginx_collect() {
     local -a web_source=(nginx -T) ng_options=()
     ng_build_ok=0
     ng_details="" ng_sep="" ng_records="" ng_result=MANUAL ng_complete=0 ng_bad="" ng_count=""
-    ng_workers=pending
+    ng_workers=pending ng_local_http=0
     ng_main="" ng_access="" ng_error="" ng_prefix=""
     if ! nginx_select; then nginx_note "- Nginx 설정: 확인 불가 (대상 또는 권한 확인 필요)"; return 1; fi
     ng_records=""
@@ -250,6 +250,7 @@ nginx_collect() {
     elif dump="$(ciip_web_filter awk -f "$SCRIPT_DIR/lib/nginx_config.awk" "scope=$scope" "required_list=${2:-}" 2>/dev/null)"; then
         while IFS=$'\t' read -r kind value rest; do
             case "$kind" in
+                loopback_http) ng_local_http=1 ;;
                 result) ng_result="$value"; read -r ng_count ng_bad <<< "$rest"; ng_complete=1 ;;
                 '- '*) nginx_note "$kind" ;;
                 *) ng_records+="${ng_records:+$'\n'}$kind"$'\t'"$value" ;;
@@ -273,7 +274,9 @@ nginx_with_response() {
     if [[ "$response" == VULNERABLE ]]; then
         result=VULNERABLE
     elif [[ "$response" == GOOD ]]; then
-        if [[ "$ng_result" == GOOD ]]; then result=GOOD
+        # A single path cannot establish redirects for a local status listener.
+        if [[ "$ng_local_http" == 1 ]]; then result=MANUAL
+        elif [[ "$ng_result" == GOOD ]]; then result=GOOD
         elif [[ "$ng_result" == VULNERABLE ]]; then result=MANUAL
         elif (( ng_complete && ng_count > 0 && ng_count <= supplied )); then result=GOOD
         elif (( !ng_complete )) && ! nginx_config_unknown; then result=GOOD

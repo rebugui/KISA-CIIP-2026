@@ -229,10 +229,16 @@ diagnose() {
             login_cfg_output="확인 불가 (읽기 실패)"
         else
             rlogin_value=$(command_exec awk '
-                /^[^ \t:*]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
-                $1 == "rlogin" && $2 == "=" { if (stanza == "root") root=tolower($3); if (stanza == "default") def=tolower($3) }
-                END { print (root != "" ? root : def) }
-            ' "$user_cfg" 2>/dev/null || true)
+                /^[[:space:]]*([*#]|$)/ { next }
+                /^[^[:space:]=:]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
+                /^[[:space:]]*rlogin([[:space:]=]|$)/ {
+                    value=$0
+                    if (!sub(/^[[:space:]]*rlogin[[:space:]]*=[[:space:]]*/, "", value)) value="확인 불가"
+                    sub(/[[:space:]]+$/, "", value)
+                    if (stanza == "root" || stanza == "default") setting[stanza]=tolower(value)
+                }
+                END { print (setting["root"] != "" ? setting["root"] : setting["default"]) }
+            ' "$user_cfg" 2>/dev/null) || rlogin_value="확인 불가 (조회 실패)"
             login_cfg_output="root rlogin = ${rlogin_value:-미설정(기본값 true)}"
             case "$rlogin_value" in
                 false) telnet_secure=true ;;

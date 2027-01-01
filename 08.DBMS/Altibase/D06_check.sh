@@ -44,6 +44,7 @@ diagnose_dbms_account_sharing() {
     if [[ -f "$catalog" && -r "$catalog" && -f "$usage" && -r "$usage" ]]; then
         if counts="$(CIIP_DBMS_REQUIRED_ANCHORS="$anchor" awk -F '\t' '
             BEGIN { bom="\357\273\277" }
+            FILENAME == ARGV[2] && FNR == 1 { catalog_invalid=invalid }
             FNR == 1 && index($0, bom) == 1 { $0=substr($0, length(bom)+1) }
             index($0, bom) { invalid=1; next }
             { sub(/\r$/, "") }
@@ -72,6 +73,8 @@ diagnose_dbms_account_sharing() {
             }
             {
                 key="account:" $1
+                if (key in listed) repeated[key]=1
+                listed[key]=1
                 if (NF != 2 || !(key in accounts) || key in classified ||
                     $2 !~ /^(INDIVIDUAL|SHARED|NON_INTERACTIVE|UNKNOWN)$/) {
                     invalid=1
@@ -82,10 +85,15 @@ diagnose_dbms_account_sharing() {
                 if ($2 == "SHARED") shared++
             }
             END {
-                if (invalid || count_seen != 1 || expected != total) exit 1
+                if (catalog_invalid || count_seen != 1 || expected != total) exit 1
                 required_count=split(ENVIRON["CIIP_DBMS_REQUIRED_ANCHORS"], required, "\n")
                 for (i=1; i<=required_count; i++) {
                     if (!(("account:" required[i]) in accounts)) exit 1
+                }
+                if (invalid) {
+                    for (i=1; i<=total; i++)
+                        if (("account:" names[i]) in repeated) print "- 사용 유형 중복 계정: " names[i]
+                    exit 1
                 }
                 print total, reviewed+0, shared+0
                 for (i=1; i<=total; i++) {
@@ -111,6 +119,7 @@ diagnose_dbms_account_sharing() {
                 summary="사용 유형을 확인하지 못한 계정의 실제 접근 기록을 검토하세요."
             fi
         else
+            if [[ "$counts" == "- 사용 유형 중복 계정: "* ]]; then evidence="$counts"; fi
             summary="계정 조회 오류, 증적의 범위와 행 수, 사용 유형 파일의 중복 또는 불일치를 확인하세요."
         fi
     fi

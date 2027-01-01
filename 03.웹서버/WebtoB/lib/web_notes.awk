@@ -9,7 +9,7 @@ function webtob(  x) {
     if (item=="08" && low~/limitrequestbody/) emit(NR)
     if (item=="10" && (low~/proxy/ || section=="*reverse_proxy")) emit(NR)
     if (item=="11" && low~/docroot/) {emit(head); emit(entry); emit(NR)}
-    if (item=="16" && low~/serversignature/) emit(NR)
+    if (item=="16" && low~/serversignature|servertokens/) emit(NR)
     if (item=="17" && (section=="*alias" || low~/alias/)) emit(NR)
 }
 function xml(  x) {

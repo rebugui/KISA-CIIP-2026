@@ -43,8 +43,12 @@ try {
     $unread = @()
 
     foreach ($logName in $logNames) {
-        $log = Invoke-CiipCommand { Get-WinEvent -ListLog $logName -ErrorAction SilentlyContinue } `
-            -Display "Get-WinEvent -ListLog $(ConvertTo-CiipArgument $logName) -ErrorAction SilentlyContinue"
+        # One unreadable channel must not hide the sizes of the others.
+        $log = $null
+        try {
+            $log = Invoke-CiipCommand { Get-WinEvent -ListLog $logName -ErrorAction SilentlyContinue } `
+                -Display "Get-WinEvent -ListLog $(ConvertTo-CiipArgument $logName) -ErrorAction SilentlyContinue"
+        } catch { }
         $size = 0L
         if (@($log).Count -ne 1 -or [string]$log.MaximumSizeInBytes -notmatch '^[0-9]+$' -or
             ![long]::TryParse([string]$log.MaximumSizeInBytes, [ref]$size)) {

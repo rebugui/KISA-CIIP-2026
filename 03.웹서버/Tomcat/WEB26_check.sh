@@ -86,6 +86,8 @@ if (( $# == 0 )) && [[ -z "${CIIP_TOMCAT_LOG_DIR:-}" ]]; then
         done <<< "$tc_inventory"$'\n'"$logs"
     fi
     if (( tc_partial || ! $# )); then web_log_config_incomplete=1; fi
-    web_log_config_evidence=$tc_details
+    evidence=$tc_details
+    tomcat_append_xml_errors
+    web_log_config_evidence=$evidence
 fi
 diagnose_web_log_permissions CIIP_TOMCAT_LOG_DIR "" "$@"

@@ -129,6 +129,39 @@ diagnose() {
         inspection_summary="$primary_review"
     fi
 
+    # 관리자 그룹과 숫자 GID가 같은 다른 로컬 그룹도 대조한다.
+    local alias_members="" alias_review="" alias_row alias_display
+    if ! alias_members=$(command_exec awk -F: '
+        /^[[:space:]]*([#+-]|$)/ { next }
+        NF != 4 || $1 == "" || $3 !~ /^[0-9]+$/ { bad=1; next }
+        $3 ~ /^0+$/ {
+            if ($1 == "root" || $1 == "system") next
+            n=split($4, members, ",")
+            for (i=1; i<=n; i++) {
+                user=members[i]
+                gsub(/^[[:space:]]+|[[:space:]]+$/, "", user)
+                if (user != "" && user != "root" && !seen[$1,user]++)
+                    print user " (보조 그룹 " $1 ", GID 0)"
+            }
+        }
+        END { if (bad) exit 1 }
+    ' /etc/group 2>/dev/null); then
+        alias_review="/etc/group에서 GID 0 그룹 구성원을 확인할 수 없습니다."
+        command_result+=$'\n- GID 0 보조 그룹: 확인 불가'
+    fi
+    if [[ -n "$alias_members" ]]; then
+        while IFS= read -r alias_row; do
+            ciip_display_name alias_display "$alias_row"
+            command_result+=$'\n'"- $alias_display"
+        done <<< "$alias_members"
+        alias_review="GID 0 보조 그룹 구성원의 승인 여부를 확인하세요."
+    fi
+    if [[ "$diagnosis_result" == GOOD && -n "$alias_review" ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="$alias_review"
+    fi
+
     ciip_account_gate passwd group
     save_dual_result \
         "${ITEM_ID}" \

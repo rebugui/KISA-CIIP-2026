@@ -126,11 +126,13 @@ count_folder() {
 }
 
 inspect_ancestor_modes() {
-    local parent="$1" physical seen mode display
+    local parent="$1" physical seen mode display line
     if ! physical="$(cd -P -- "$parent" 2>/dev/null &&
         ciip_exec_with_display "cd -P -- $(command_quote "$parent") && " "" pwd -P)" || [[ "$physical" != "$parent" ]]; then
         ciip_display_name display "$parent"
-        details+=$'\n'"- 상위 디렉터리 $display: 확인 불가 (실제 경로 미확인 또는 불일치)"
+        # An included folder and each file in it reach the same parent, so the same reason is shown once.
+        line="- 상위 디렉터리 $display: 확인 불가 (실제 경로 미확인 또는 불일치)"
+        [[ "$details"$'\n' == *$'\n'"$line"$'\n'* ]] || details+=$'\n'"$line"
         incomplete=1
         return 0
     fi

@@ -137,6 +137,29 @@ diagnose() {
             JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
             LEFT JOIN LATERAL pg_catalog.aclexplode(p.acl) a ON true
             GROUP BY n.nspname, c.relname, c.relowner, p.column_name, a.grantee ORDER BY 1;" "$database"
+        # The same access test as pg_item_query, so the roles behind the verdict are named. Shown only.
+        pg_report_details "접근 가능한 비관리자 로그인 역할" "/* CIIP:D17LOGIN */ WITH RECURSIVE targets(oid) AS (
+                SELECT pg_catalog.to_regclass(t.name)::oid
+                FROM unnest(string_to_array('$reviewed', ', ')) AS t(name)
+                UNION
+                SELECT i.inhrelid FROM targets t JOIN pg_catalog.pg_inherits i ON i.inhparent=t.oid
+            ), privileged AS (
+                SELECT t.oid AS target, r.oid, r.rolname FROM pg_catalog.pg_roles r CROSS JOIN targets t
+                WHERE has_table_privilege(r.oid, t.oid,
+                    'SELECT, INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER' ||
+                    CASE WHEN current_setting('server_version_num')::integer >= 170000
+                         THEN ', MAINTAIN' ELSE '' END)
+                   OR has_any_column_privilege(r.oid, t.oid, 'SELECT, INSERT, UPDATE, REFERENCES')
+            )
+            SELECT pg_catalog.format('%I.%I', n.nspname, c.relname) || ', 역할 ' || r.rolname ||
+                CASE WHEN bool_or(p.oid = r.oid) THEN ''
+                     ELSE ', SET ROLE 대상 ' || string_agg(p.rolname::text, ', ' ORDER BY p.rolname) END
+            FROM privileged p JOIN pg_catalog.pg_roles r ON r.rolcanlogin AND NOT r.rolsuper
+                AND (r.oid=p.oid OR pg_has_role(r.oid, p.oid,
+                    CASE WHEN current_setting('server_version_num')::integer >= 160000 THEN 'SET' ELSE 'MEMBER' END))
+            JOIN pg_catalog.pg_class c ON c.oid=p.target
+            JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            GROUP BY n.nspname, c.relname, r.rolname ORDER BY 1;" "$database"
     elif [[ ! -s "${CIIP_COMMAND_LOG:-}" && ! -s "${CIIP_COMMAND_LOG:-}.reason" ]]; then
         command_none "유효한 감사 데이터베이스와 테이블 지정 필요"
     fi

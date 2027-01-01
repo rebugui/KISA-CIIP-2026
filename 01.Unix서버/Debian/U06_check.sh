@@ -169,6 +169,36 @@ diagnose() {
     # 2. File Permission Assessment (Alternative or Secondary)
     local su_stat=$(command_exec ls -l "$su_bin" 2>/dev/null || true)
     local su_perm=$(command_exec stat -Lc "%a" "$su_bin" 2>/dev/null || true)
+    # getent group 0이 첫 행만 반환해도 같은 GID의 로컬 구성원을 확인한다.
+    check_su_local_group() {
+        local rows row display failed=false
+        if ! rows=$(command_exec awk -F: '
+            /^[[:space:]]*([#+-]|$)/ { next }
+            NF != 4 || $1 == "" || $3 !~ /^[0-9]+$/ { bad=1; next }
+            $3 ~ /^0+$/ {
+                found=1
+                n=split($4, members, ",")
+                for (i=1; i<=n; i++) {
+                    user=members[i]
+                    gsub(/^[[:space:]]+|[[:space:]]+$/, "", user)
+                    if (user != "" && user != "root" && !seen[$1,user]++)
+                        print user " (보조 그룹 " $1 ", GID 0)"
+                }
+            }
+            END { if (bad || !found) exit 1 }
+        ' /etc/group 2>/dev/null); then
+            group_query_errors+="${newline}- GID 0 보조 그룹: 확인 불가"
+            failed=true
+        fi
+        if [[ -n "$rows" ]]; then
+            while IFS= read -r row; do
+                ciip_display_name display "$row"
+                group_query_errors+="${newline}- $display"
+            done <<< "$rows"
+            return 1
+        fi
+        [[ "$failed" == false ]]
+    }
     local su_owner_group group_unverified=false root_group
     su_owner_group="$(command_exec stat -Lc '%u:%g' "$su_bin" 2>/dev/null)" || su_owner_group=""
 
@@ -181,7 +211,14 @@ diagnose() {
             { (( (8#$su_perm & 0010) == 0 )) ||
               { [[ "$su_owner_group" == 0:0 ]] &&
                 lookup_su_group 0 && root_group="$group_query_output" && [[ "$root_group" == *:0: ]] &&
-                command_exec awk -F: '$4 == 0 && $3 != 0 { found=1 } END { exit found }' /etc/passwd; }; }; then
+                check_su_local_group &&
+                command_exec awk -F: '
+                    /^[[:space:]]*([#+-]|$)/ { next }
+                    NF != 7 || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/ { bad=1; next }
+                    $4 ~ /^0+$/ && $3 !~ /^0+$/ { bad=1 }
+                    $3 ~ /^0+$/ { found=1 }
+                    END { if (bad || !found) exit 1 }
+                ' /etc/passwd; }; }; then
             is_secure=true
             check_type="File Permission"
         fi

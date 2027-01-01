@@ -43,22 +43,34 @@ try {
     $platforms = @('32-bit')
     if ([Environment]::Is64BitOperatingSystem) { $platforms += '64-bit' }
     $count = 0
+    $unread = $false
     $details = foreach ($platform in $platforms) {
         $platformArg = ConvertTo-CiipArgument $platform
-        $sources = @(Invoke-CiipCommand { Get-OdbcDsn -DsnType System -Platform $platform -ErrorAction Stop } `
-            -Display "Get-OdbcDsn -DsnType System -Platform $platformArg -ErrorAction Stop" -Fields Name,Platform,DriverName,DsnType)
-        $drivers = @(Invoke-CiipCommand { Get-OdbcDriver -Platform $platform -ErrorAction Stop } `
-            -Display "Get-OdbcDriver -Platform $platformArg -ErrorAction Stop" -Fields Name,Platform)
-        $count += $sources.Count
-        "- $platform 시스템 DSN: $($sources.Count)개"
-        if ($sources.Count) { "- $platform DSN 이름: $(if ($sources.Name) { $sources.Name -join ', ' } else { '확인 불가' })" }
-        "- $platform 등록 드라이버: $($drivers.Count)개"
-        foreach ($driver in $drivers) {
-            "- $platform 드라이버 이름: $(if ($driver.Name) { Format-CiipValue $driver.Name } else { '확인 불가' })"
+        # A failed query keeps what the others read. It never counts as an empty list.
+        try {
+            $sources = @(Invoke-CiipCommand { Get-OdbcDsn -DsnType System -Platform $platform -ErrorAction Stop } `
+                -Display "Get-OdbcDsn -DsnType System -Platform $platformArg -ErrorAction Stop" -Fields Name,Platform,DriverName,DsnType)
+            $count += $sources.Count
+            "- $platform 시스템 DSN: $($sources.Count)개"
+            if ($sources.Count) { "- $platform DSN 이름: $(if ($sources.Name) { $sources.Name -join ', ' } else { '확인 불가' })" }
+        } catch {
+            $unread = $true
+            "- $platform 시스템 DSN: 확인 불가"
+        }
+        try {
+            $drivers = @(Invoke-CiipCommand { Get-OdbcDriver -Platform $platform -ErrorAction Stop } `
+                -Display "Get-OdbcDriver -Platform $platformArg -ErrorAction Stop" -Fields Name,Platform)
+            "- $platform 등록 드라이버: $($drivers.Count)개"
+            foreach ($driver in $drivers) {
+                "- $platform 드라이버 이름: $(if ($driver.Name) { Format-CiipValue $driver.Name } else { '확인 불가' })"
+            }
+        } catch {
+            $unread = $true
+            "- $platform 등록 드라이버: 확인 불가"
         }
     }
     $commandOutput = $details -join [Environment]::NewLine
-    if ($count -eq 0) {
+    if ($count -eq 0 -and !$unread) {
         $finalResult = 'GOOD'
         $status = '양호'
         $summary = '등록된 시스템 DSN이 없습니다.'

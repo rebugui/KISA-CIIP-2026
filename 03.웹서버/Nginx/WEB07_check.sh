@@ -79,6 +79,7 @@ diagnose() {
     local result="MANUAL" status="수동진단" evidence=""
     local summary="배포 설정 및 승인 자료를 대조해 웹 서비스 경로 목록을 지정하세요."
     local page pages=$'\n' details="" kind root filename index candidates checked=0 default_pages=0 review=0
+    local shown_root
     local names=$'\nindex.html\nindex.nginx-debian.html\n'
     local -a roots=()
 
@@ -98,7 +99,13 @@ diagnose() {
                 root="${ng_prefix%/}/$root"
             fi
             if [[ "$root" != /* || "$root" == / || "$root" == *'$'* ||
-                  "$root" =~ [[:cntrl:]] ]] || path_has_symlink "$root"; then
+                  "$root" =~ [[:cntrl:]] ]]; then
+                ciip_display_name shown_root "$root"
+                details+=$'\n'"- 경로 확인 불가: $shown_root"
+                review=$((review + 1))
+                continue
+            elif path_has_symlink "$root"; then
+                details+=$'\n'"- 링크가 포함된 경로: $root"
                 review=$((review + 1))
                 continue
             fi

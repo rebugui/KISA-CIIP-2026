@@ -43,10 +43,9 @@ diagnose() {
     if (( $# == 0 )); then tc_select_base; fi
     base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
     if (( $# == 0 )) && [[ -n "${base}" ]]; then
-        local -a deployed=()
         shopt -s nullglob
-        deployed=("$base"/webapps/*/WEB-INF/web.xml)
-        set -- "$base/conf/web.xml" ${deployed[@]+"${deployed[@]}"}
+        tc_auto_descriptors "$base" web
+        set -- "$base/conf/web.xml" ${tc_files[@]+"${tc_files[@]}"}
     fi
 
     if tomcat_scope_matches restricted "$@" 2>/dev/null && [[ -z "${tc_other:-}" ]]; then scope=complete; fi

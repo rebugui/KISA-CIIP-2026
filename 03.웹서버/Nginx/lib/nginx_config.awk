@@ -207,13 +207,42 @@ function upload_references(    b,k,total) {
     }
     if (!total) print "- 참고 업로드 location: " (servers ? "없음" : "확인 불가")
 }
-function transport(b,    i,k,j,a,v,full,has_http,has_tls) {
+# :: may replace one or more zero groups. Avoid interval regexps on older awk.
+function ipv6_loopback(addr,    compressed,parts,n,i) {
+    if (addr !~ /^\[[0:]*1\]$/ || addr ~ /:::/) return 0
+    addr=substr(addr,2,length(addr)-2)
+    if (addr ~ /^:[^:]/) return 0
+    compressed=gsub(/::/,":",addr)
+    if (compressed>1) return 0
+    sub(/^:/,"",addr)
+    n=split(addr,parts,":")
+    if (compressed ? n>=8 : n!=8) return 0
+    for (i=1;i<=n;i++) if (length(parts[i])>4) return 0
+    return 1
+}
+function loopback_listen(addr,    octets,i) {
+    if (match(addr,/:[0-9]+$/)) {
+        i=substr(addr,RSTART+1)+0
+        if (i<1 || i>65535) return 0
+        addr=substr(addr,1,RSTART-1)
+    }
+    if (ipv6_loopback(addr)) return 1
+    if (addr !~ /^127[.][0-9]+[.][0-9]+[.][0-9]+$/) return 0
+    split(addr,octets,/[.]/)
+    for (i=2;i<=4;i++) if (length(octets[i])>3 || octets[i]+0>255) return 0
+    return 1
+}
+function transport(b,    i,k,j,a,v,full,has_http,has_tls,local_listens,nonlocal) {
     has_tls=tls[b] || val[effective(b,"ssl")]=="on"
     has_http=plain[b] || (!tls[b] && !has_tls)
     for (i=1;i<=size[b];i++) {
         k=entry[b,i]
         if (name[k]=="listen") {
             detail(b,k,"listen",val[k])
+            if (scope=="redirect") {
+                if (!loopback_listen(first[k])) nonlocal=external=1
+                else local_listens=local_listens (local_listens?", ":"") first[k]
+            }
             if (first[k] !~ /^127\.[0-9]+\.[0-9]+\.[0-9]+(:[0-9]+)?$/ && first[k] !~ /^\[::1\](:[0-9]+)?$/) external=1
         }
     }
@@ -226,7 +255,11 @@ function transport(b,    i,k,j,a,v,full,has_http,has_tls) {
     if (k && first[k] ~ /^30[1278]$/ && args[k] ~ /^https:\/\/[^\/ ]+/ && !conditional[b] && redirects[b]==1) full=1
     if (full) moved++
     else if (conditional[b] || redirects[b] || forwarded[b]) mixed++
-    else unredirected++
+    else if (!nonlocal && local_listens!="") {
+        mixed++
+        record("loopback_http",local_listens)
+        print "- " describe(b) " / 루프백 전용 수신 주소: " local_listens
+    } else unredirected++
     if (!has_tls && !full) no_tls++
 }
 function inspect(b,    k,v,t,i,key,skip,x,s,j,cond) {
@@ -259,6 +292,13 @@ function inspect(b,    k,v,t,i,key,skip,x,s,j,cond) {
         return
     }
     if (covered[b] && scope ~ /^(disable_symlinks|client_max_body_size|password|server_tokens|errors)$/) return
+    # Skip only values already inspected on the enclosing location.
+    if (block[b]=="limit_except" && block[parent[b]]=="location" && !covered[parent[b]] &&
+        !gateway[b] && !generated[b] && !uncertain[parent[b]]) {
+        if (scope=="document_paths" && !field[b,"path"]) return
+        if (scope=="errors" && !field[b,"error_page"]) return
+        if (scope=="password" && !field[b,"auth_basic"] && !field[b,"auth_basic_user_file"]) return
+    }
     if (scope=="auth_basic" || scope=="password") {
         k=effective(b,"auth_basic"); v=(k?val[k]:"off")
         if (scope=="auth_basic") detail(b,k,"auth_basic",v=="off"?"off":"활성")

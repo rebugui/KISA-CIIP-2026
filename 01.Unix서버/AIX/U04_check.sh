@@ -137,24 +137,37 @@ diagnose() {
     if [ "$diagnosis_result" = GOOD ] && [ -e "$shadow_file" ]; then
         local stored=""
         if [ ! -r "$shadow_file" ] || ! stored=$(command_exec awk '
-            /^[^[:space:]:*]+:/ { user=$1; sub(/:.*/, "", user); next }
-            $1 == "password" && $2 == "=" {
-                if ($3 == "") empty = empty user " "
-                else if ($3 !~ /^([*!]|[{][A-Za-z0-9]+[}].|[$][0-9a-z]+[$])/ && !(length($3) == 13 && $3 ~ /^[.\/0-9A-Za-z]+$/)) odd = odd user " "
+            /^[[:space:]]*([*#]|$)/ { next }
+            /^[^[:space:]=:]+:/ { user=$1; sub(/:.*/, "", user); next }
+            /^[[:space:]]*password([[:space:]=]|$)/ {
+                value=$0
+                valid=sub(/^[[:space:]]*password[[:space:]]*=[[:space:]]*/, "", value)
+                sub(/[[:space:]]+$/, "", value)
+                if (user == "") odd = odd "(구획 미확인) "
+                else if (!valid || value ~ /[[:space:]]/) odd = odd user " "
+                else if (value == "") empty = empty user " "
+                else if (value !~ /^([*!]|[{][A-Za-z0-9]+[}].|[$][0-9a-z]+[$])/ && !(length(value) == 13 && value ~ /^[.\/0-9A-Za-z]+$/)) odd = odd user " "
             }
             END { printf "%s|%s", empty, odd }
         ' "$shadow_file" 2>/dev/null); then
             diagnosis_result="MANUAL"
             status="수동진단"
             inspection_summary="/etc/security/passwd를 읽을 수 없어 저장된 비밀번호의 암호화를 확인하지 못함"
-        elif [ -n "${stored%%|*}" ]; then
-            diagnosis_result="VULNERABLE"
-            status="취약"
-            inspection_summary="/etc/security/passwd에 비밀번호 값이 비어 있는 계정: ${stored%%|*}"
-        elif [ -n "${stored#*|}" ]; then
-            diagnosis_result="MANUAL"
-            status="수동진단"
-            inspection_summary="/etc/security/passwd의 저장 값이 암호화 해시 형식이 아닌 계정: ${stored#*|}"
+        else
+            if [ -n "${stored%%|*}" ]; then
+                diagnosis_result="VULNERABLE"
+                status="취약"
+                inspection_summary="/etc/security/passwd에 비밀번호 값이 비어 있는 계정: ${stored%%|*}"
+                command_result+="${newline}- 빈 password 속성: ${stored%%|*}"
+            fi
+            if [ -n "${stored#*|}" ]; then
+                command_result+="${newline}- password 속성 확인 필요: ${stored#*|}"
+                if [ "$diagnosis_result" = GOOD ]; then
+                    diagnosis_result="MANUAL"
+                    status="수동진단"
+                    inspection_summary="/etc/security/passwd의 저장 값이 암호화 해시 형식이 아닌 계정: ${stored#*|}"
+                fi
+            fi
         fi
     fi
 

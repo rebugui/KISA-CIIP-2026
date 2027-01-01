@@ -173,9 +173,49 @@ tc_app() {
     if [[ -e "$entry" || -L "$entry" ]]; then tc_contexts+=("$entry"); fi
 }
 
+# Only appBase itself may be a link. Inspect the same physical directory throughout.
+tc_app_link() {
+    local link=$1 physical
+    if ! physical=$(tomcat_physical_directory "$link" 2>/dev/null) ||
+       [[ "$physical" != /* || "$physical" == / || "$physical" == *[[:cntrl:]]* ||
+          ! "$link" -ef "$physical" || ! -r "$physical" || ! -x "$physical" ]]; then
+        tc_unknown "appBase 링크 $link → ${physical:-대상 미확인} (대상 경로 해석 또는 읽기 실패)"
+        return 1
+    fi
+    tc_note "appBase 링크 $link → $physical"
+    printf -v "$2" '%s' "$physical"
+}
+
+# Collect descriptors from linked Host roots before checking the full file list.
+tc_auto_descriptors() {
+    local base=$1 mode=$2 facts tag app rest root
+    local -a roots=()
+    tc_files=() tc_link_paths=""
+    facts=$(tomcat_facts hosts "$base/conf/server.xml" 2>/dev/null) || facts=""
+    while IFS=$'\t' read -r tag app rest; do
+        [[ "$tag" == HOST ]] || continue
+        app=${app#v}
+        root=${app:-webapps}
+        [[ "$root" != *'$'* && "$root" != *[[:cntrl:]]* ]] || continue
+        [[ "$root" == /* ]] || root=$base/$root
+        if [[ -L "$root" ]]; then
+            tc_app_link "$root" root || continue
+            tc_link_paths+=$'\n'"${app:-webapps}"$'\t'"$root"
+            roots+=("$root")
+        elif [[ "$root" == "$base/webapps" ]]; then
+            roots+=("$root")
+        fi
+    done <<< "$facts"
+    if [[ -z "$tc_link_paths" && ! -L "$base/webapps" ]]; then roots=("$base/webapps"); fi
+    for root in ${roots[@]+"${roots[@]}"}; do
+        if [[ "$mode" == context ]]; then tc_files+=("$root"/*/META-INF/context.xml)
+        else tc_files+=("$root"/*/WEB-INF/web.xml); fi
+    done
+}
+
 tc_inventory_apps() {
     local tag line engine host app xml limited directory entry file nested name external
-    local seen=0
+    local seen=0 link
     tc_apps=() tc_contexts=() tc_defaults=() tc_manager=0 tc_dynamic=0 tc_default_root=0
     tc_read_server || return 0
     tc_contexts=("$tc_server" "$tc_base/conf/context.xml")
@@ -198,6 +238,11 @@ tc_inventory_apps() {
             continue
         fi
         [[ "$app" == /* ]] || app=$tc_base/$app
+        link=""
+        if [[ -L "$app" ]]; then
+            link=$app
+            tc_app_link "$app" app || continue
+        fi
         directory=${xml:-conf/$engine/$host}
         [[ "$directory" == /* ]] || directory=$tc_base/$directory
         external=0
@@ -238,6 +283,7 @@ tc_inventory_apps() {
             [[ -d "$entry" || -L "$entry" ]] || continue
             tc_app "$entry" "$host" "$directory"
         done
+        if [[ -n "$link" && ! "$link" -ef "$app" ]]; then tc_unknown "appBase 링크 대상 변경 $link"; fi
     done <<< "$tc_inventory"
     if (( ! seen )); then tc_unknown 'Host 목록'; fi
 }
@@ -423,9 +469,23 @@ tc_mapping_result() {
     fi
 }
 
+tc_loopback_address() {
+    local address=$1 zeros
+    if [[ "$address" == '['*']' ]]; then address=${address:1:${#address}-2}; fi
+    if [[ "$address" =~ ^(0{1,4}:){7}0{0,3}1$ ]]; then return 0; fi
+    if [[ "$address" =~ ^((0{1,4}:)*0{1,4})?::(0{1,4}:)*0{0,3}1$ ]]; then
+        zeros=${address//[^:]/}
+        [[ "$address" == ::* ]] && zeros=${zeros%:}
+        (( ${#zeros} <= 7 ))
+        return
+    fi
+    [[ "$1" =~ ^127\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+    (( 10#${BASH_REMATCH[1]} <= 255 && 10#${BASH_REMATCH[2]} <= 255 && 10#${BASH_REMATCH[3]} <= 255 ))
+}
+
 tc_transport() {
     local check=$1 facts tag line service address port ssl redirect proxy cert tls_text cert_text
-    local tls=0 plain=0 front=0 loopback=1 ports=" " redirects="" missing=0
+    local tls=0 plain=0 front=0 loopback=1 public_plain=0 ports=" " redirects="" missing=0
     tc_select_base
     result=MANUAL status=수동진단
     summary="실제 HTTP 및 TLS 연결 경로와 앞단 서버의 역할을 확인하세요."
@@ -460,7 +520,7 @@ tc_transport() {
         esac
         tc_note "$tc_base/conf/server.xml:$line Service $service Connector ${address:-*}:${port:-미지정} TLS: $tls_text, 전환 포트: ${redirect:-미지정}, 인증서 설정: $cert_text"
         if [[ "$proxy" == true ]]; then front=1; fi
-        case "$address" in 127.*|::1|'[::1]') ;; *) loopback=0 ;; esac
+        tc_loopback_address "$address" || loopback=0
         if [[ ! "$port" =~ ^[0-9]{1,5}$ || "$address" == *'$'* ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
             tc_unknown 'Connector 주소 또는 포트'; continue
         fi
@@ -471,6 +531,11 @@ tc_transport() {
                 if [[ "$cert" != true ]]; then tc_unknown "포트 $port 인증서"; fi ;;
             ''|[Ff][Aa][Ll][Ss][Ee])
                 plain=$((plain+1))
+                if tc_loopback_address "$address"; then
+                    tc_note "루프백 전용 HTTP 수신 주소: $address (포트 $port)"
+                else
+                    public_plain=1
+                fi
                 if [[ "$redirect" =~ ^[0-9]{1,5}$ ]]; then redirects+=" $redirect"; else missing=1; fi ;;
             *) tc_unknown 'SSLEnabled 적용값' ;;
         esac
@@ -486,8 +551,14 @@ tc_transport() {
             result=GOOD status=양호
             summary="모든 앱의 전체 경로에 CONFIDENTIAL 제약이 있으며 redirectPort가 TLS Connector와 일치합니다."
         elif (( ! tc_partial && ! tc_constraints )); then
-            result=VULNERABLE status=취약
-            summary="HTTP Connector가 있으나 앱의 HTTPS 전환 제약이 없습니다."
+            if (( ! public_plain )); then
+                summary="루프백 전용 HTTP Connector의 앞단 TLS 처리 여부를 확인하세요."
+            elif [[ "$check" == tls ]]; then
+                summary="TLS와 평문 HTTP Connector가 함께 있습니다. 실제 서비스의 TLS 적용 범위를 확인하세요."
+            else
+                result=VULNERABLE status=취약
+                summary="HTTP Connector가 있으나 앱의 HTTPS 전환 제약이 없습니다."
+            fi
         fi
     elif [[ "$check" == tls ]] && (( ! tc_partial )); then
         if (( tls && ! plain )); then

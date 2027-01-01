@@ -85,11 +85,20 @@ diagnose() {
         done
     fi
 
+    local policy_secure="$is_secure"
     # 3) /etc/security/passwd에서 실제 암호화 방식 확인 (선택적)
     # 실제 해시 값이 어떤 알고리즘인지 확인
     if [ -f /etc/security/passwd ]; then
         # root 계정의 암호 해시 확인
-        local root_hash=$(command_exec awk '/^[^ \t:]+:/ { r=($1 == "root:"); next } r && $1 == "password" && $2 == "=" { print $3; exit }' /etc/security/passwd 2>/dev/null | head -1 || true)
+        local root_hash=""
+        root_hash=$(command_exec awk '
+            /^[[:space:]]*([*#]|$)/ { next }
+            /^[^[:space:]=:]+:/ { r=($1 == "root:"); next }
+            r && /^[[:space:]]*password[[:space:]]*=/ {
+                sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, "")
+                print; exit
+            }
+        ' /etc/security/passwd 2>/dev/null) || root_hash=""
         if [ -n "$root_hash" ]; then
             # AIX 해시 형식: {SSHA512}..., {SSHA256}...
             if echo "$root_hash" | grep -qiE '^\{SSHA(512|256)\}'; then
@@ -144,17 +153,23 @@ diagnose() {
     local weak_accounts="" unknown_accounts="" stored=""
     if [ -r /etc/security/passwd ]; then
         stored=$(command_exec awk '
-            /^[^[:space:]:]+:/ { user=$1; sub(/:.*/, "", user); next }
-            $1 == "password" && $2 == "=" {
-                name=tolower($3)
-                if (name ~ /^[{](smd5|ssha1|sblowfish)[}]/ || (length($3) == 13 && $3 ~ /^[.\/0-9A-Za-z]+$/)) weak=weak user " "
+            /^[[:space:]]*([*#]|$)/ { next }
+            /^[^[:space:]=:]+:/ { user=$1; sub(/:.*/, "", user); next }
+            /^[[:space:]]*password([[:space:]=]|$)/ {
+                value=$0
+                valid=sub(/^[[:space:]]*password[[:space:]]*=[[:space:]]*/, "", value)
+                sub(/[[:space:]]+$/, "", value)
+                name=tolower(value)
+                if (user == "") unknown=unknown "(구획 미확인) "
+                else if (!valid || value ~ /[[:space:]]/) unknown=unknown user " "
+                else if (name ~ /^[{](smd5|ssha1|sblowfish)[}]/ || (length(value) == 13 && value ~ /^[.\/0-9A-Za-z]+$/)) weak=weak user " "
                 else if (name ~ /^[{]/ && name !~ /^[{]s?sha(256|512)[}]/) {
                     sub(/[}].*/, "}", name)
                     unknown=unknown user name " "
                 }
             }
             END { print weak "|" unknown }
-        ' /etc/security/passwd 2>/dev/null || true)
+        ' /etc/security/passwd 2>/dev/null) || stored="|저장소 조회 실패"
         weak_accounts="${stored%%|*}"
         unknown_accounts="${stored#*|}"
     fi
@@ -176,8 +191,15 @@ diagnose() {
     if [ -e /etc/security/login.cfg ] && [ -z "$weak_accounts" ]; then
         local usw_algorithm=""
         if [ ! -r /etc/security/login.cfg ] || ! usw_algorithm=$(command_exec awk '
-            /^[^[:space:]:*]+:/ { usw=($1 == "usw:"); next }
-            usw && $1 == "pwd_algorithm" && $2 == "=" { print tolower($3); exit }
+            /^[[:space:]]*([*#]|$)/ { next }
+            /^[^[:space:]=:]+:/ { usw=($1 == "usw:"); next }
+            usw && /^[[:space:]]*pwd_algorithm([[:space:]=]|$)/ {
+                valid=sub(/^[[:space:]]*pwd_algorithm[[:space:]]*=[[:space:]]*/, "")
+                sub(/[[:space:]]+$/, "")
+                if (!valid || $0 ~ /[[:space:]]/) print "해석 불가"
+                else print tolower($0)
+                exit
+            }
         ' /etc/security/login.cfg 2>/dev/null); then
             diagnosis_result="MANUAL"
             status="수동진단"
@@ -212,10 +234,20 @@ diagnose() {
         fi
     fi
 
-    if [ "$diagnosis_result" = GOOD ] && [ -n "$unknown_accounts" ]; then
+    # 기존 root 저장값만으로는 새 비밀번호에 적용할 정책을 확인할 수 없다.
+    if [[ ! -e /etc/security/login.cfg && "$diagnosis_result" == GOOD && "$policy_secure" == false ]]; then
         diagnosis_result="MANUAL"
         status="수동진단"
-        inspection_summary="저장된 비밀번호 알고리즘의 SHA-2 이상 여부 확인 필요: ${unknown_accounts% }"
+        inspection_summary="/etc/security/login.cfg가 없어 새 비밀번호의 알고리즘 설정을 확인하지 못했습니다."
+        command_result+=$'\n- /etc/security/login.cfg: 파일 없음\n- 새 비밀번호 알고리즘: 확인 불가 (root 저장값만 확인)'
+    fi
+
+    if [ -n "$unknown_accounts" ]; then
+        if [ "$diagnosis_result" = GOOD ]; then
+            diagnosis_result="MANUAL"
+            status="수동진단"
+            inspection_summary="저장된 비밀번호 알고리즘의 SHA-2 이상 여부 확인 필요: ${unknown_accounts% }"
+        fi
         command_result+=$'\n'"- 알고리즘 확인이 필요한 계정: ${unknown_accounts% }"
     fi
 

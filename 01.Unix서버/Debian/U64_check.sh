@@ -46,8 +46,11 @@ diagnose() {
     local count=0 security=0 rows line display details=""
     diagnosis_result="MANUAL"
 
-    kernel=$(command_exec uname -r 2>/dev/null)
-    command_result="- 실행 커널: ${kernel:-확인 불가}"
+    if kernel=$(command_exec uname -r 2>/dev/null) && [[ "$kernel" =~ [^[:space:]] ]]; then
+        command_result="- 실행 커널: $kernel"
+    else
+        command_result="- 실행 커널: 확인 불가 (uname -r 조회 실패 또는 빈 응답)"
+    fi
     local release
     if release=$(command_exec awk '/^(PRETTY_NAME|VERSION_ID)=/ { print }' /etc/os-release 2>/dev/null) && [[ -n "$release" ]]; then
         while IFS= read -r line; do

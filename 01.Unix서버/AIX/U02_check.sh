@@ -76,10 +76,17 @@ diagnose() {
             effective=$(command_exec awk -v key="$key" '
                 /^[[:space:]]*([*#]|$)/ { next }
                 /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
-                $1 == key && $2 == "=" { if (stanza == "root") own=$3; else if (stanza == "default") base=$3 }
+                $0 ~ ("^[[:space:]]*" key "([[:space:]=]|$)") {
+                    value=$0
+                    if (!sub("^[[:space:]]*" key "[[:space:]]*=[[:space:]]*", "", value)) value="해석 불가"
+                    sub(/[[:space:]]+$/, "", value)
+                    if (value == "") value="빈 값"
+                    if (stanza == "root") own=value
+                    else if (stanza == "default") base=value
+                }
                 END { print (own != "" ? own : base) }
             ' "$security_user_file" 2>/dev/null) && command_result+="${newline}- root $key: ${effective:-설정 없음}" ||
-                command_result+="${newline}- root $key: 조회 불가"
+                { value_unknown=true; command_result+="${newline}- root $key: 조회 불가"; }
             [[ -z "$effective" || "$effective" =~ ^[0-9]+$ ]] || { value_unknown=true; effective=""; }
             case "$key" in
                 minlen) minlen="$effective" ;;
@@ -168,12 +175,20 @@ diagnose() {
             }
             /^[[:space:]]*([*#]|$)/ { next }
             /^[^[:space:]=]+:/ { stanza=$1; sub(/:.*/, "", stanza); next }
-            $2 == "=" && $1 == "histexpire" && $3+0 > 0 { expire=1 }
-            $2 == "=" && $1 ~ /^(minlen|minalpha|minother|minspecialchar|maxage|minage|histsize)$/ {
-                if ($3 !~ /^[0-9]+$/) { unknown=1; record("형식 확인 필요") }
-                else if (($1 == "minlen" && $3+0 < 8) || ($1 ~ /^min(alpha|other|specialchar)$/ && $3+0 < 1) || ($1 == "maxage" && ($3+0 < 1 || $3+0 > 12)) || ($1 == "minage" && $3+0 < 1)) { failed=1; record("기준 미달") }
-                else if ($1 == "histsize" && $3+0 < 4) { low_history=1; record("history") }
-                if (stanza == "default") seen[$1]=1
+            /^[[:space:]]*(minlen|minalpha|minother|minspecialchar|maxage|minage|histsize|histexpire)([[:space:]=]|$)/ {
+                key=$1; sub(/=.*/, "", key)
+                value=$0
+                valid=sub("^[[:space:]]*" key "[[:space:]]*=[[:space:]]*", "", value)
+                sub(/[[:space:]]+$/, "", value)
+                if (!valid || value !~ /^[0-9]+$/ || stanza == "") {
+                    unknown=1; record("형식 확인 필요")
+                    if (key == "histexpire") expire=1
+                    next
+                }
+                if (key == "histexpire") { if (value+0 > 0) expire=1; next }
+                if ((key == "minlen" && value+0 < 8) || (key ~ /^min(alpha|other|specialchar)$/ && value+0 < 1) || (key == "maxage" && (value+0 < 1 || value+0 > 12)) || (key == "minage" && value+0 < 1)) { failed=1; record("기준 미달") }
+                else if (key == "histsize" && value+0 < 4) { low_history=1; record("history") }
+                if (stanza == "default") seen[key]=1
             }
             END {
                 for (i=1; i<=count; i++) {

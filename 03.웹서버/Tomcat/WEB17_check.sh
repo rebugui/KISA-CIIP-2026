@@ -42,8 +42,9 @@ if (( $# == 0 )); then
     base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
     if [[ -n "$base" ]]; then
         shopt -s nullglob
+        tc_auto_descriptors "$base" context
         set -- "$base/conf/server.xml" "$base/conf/context.xml" \
-            "$base"/conf/*/*/*.xml "$base"/webapps/*/META-INF/context.xml
+            "$base"/conf/*/*/*.xml ${tc_files[@]+"${tc_files[@]}"}
     fi
 fi
 if tomcat_scope_matches context "$@" 2>/dev/null && [[ -z "${tc_other:-}" ]]; then scope=complete; fi

@@ -146,7 +146,17 @@ diagnose() {
             [[ "$actual_file" == */default/login ]] && login_defaults=1
             if [[ ! -f "$actual_file" ]] ||
                ! candidates="$(if [[ "$actual_file" == */security/user ]]; then
-                    command_exec awk '$1 == "umask" && $2 == "=" { print $3 }' "$actual_file"
+                    command_exec awk '
+                        /^[[:space:]]*([*#]|$)/ { next }
+                        /^[^[:space:]=:]+:/ { stanza=$1; next }
+                        /^[[:space:]]*umask([[:space:]=]|$)/ {
+                            value=$0
+                            valid=sub(/^[[:space:]]*umask[[:space:]]*=[[:space:]]*/, "", value)
+                            sub(/[[:space:]]+$/, "", value)
+                            if (!valid || value == "" || stanza == "") print "?"
+                            else print value
+                        }
+                    ' "$actual_file"
                 else
                     unix_umask_candidates "$actual_file" "$login_defaults"
                 fi 2>/dev/null)"; then
@@ -182,7 +192,12 @@ diagnose() {
                 elif (( (8#$value & 0022) == 0022 )); then
                     safe=$((safe + 1))
                     if (( is_global )) && { [[ "$actual_file" != */security/user ]] ||
-                       command_exec awk '/^[^[:space:]=]+:/ { stanza=$1; next } stanza == "default:" && $1 == "umask" { found=1 } END { exit !found }' "$actual_file" 2>/dev/null; }; then
+                       command_exec awk '
+                           /^[[:space:]]*([*#]|$)/ { next }
+                           /^[^[:space:]=:]+:/ { stanza=$1; next }
+                           stanza == "default:" && /^[[:space:]]*umask[[:space:]]*=/ { found=1 }
+                           END { exit !found }
+                       ' "$actual_file" 2>/dev/null; }; then
                         global_safe=$((global_safe + 1))
                     fi
                 else

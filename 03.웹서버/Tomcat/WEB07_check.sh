@@ -107,9 +107,48 @@ GUIDELINE_CRITERIA_GOOD="기본으로 생성되는 불필요한 파일 및 디�
 GUIDELINE_CRITERIA_BAD="기본으로 생성되는 불필요한 파일 및 디렉터리가 존재하는 경우"
 GUIDELINE_REMEDIATION="불필요한 파일 및 디렉터리를 제거하도록 설정"
 
+# Debian/Ubuntu postinst copies default_root to ROOT. A title alone is not proof.
+inspect_package_page() {
+    local page="$1/ROOT/index.html" template="$home-root/default_root/index.html" digest="" rc=0
+    local reason="파일을 읽을 수 없음"
+    # Tomcat follows a linked page or ROOT folder, so the linked text is compared. A broken link serves nothing,
+    # but a target below a folder that cannot be entered is unread, not missing.
+    if [[ ! -e "$page" ]]; then
+        if [[ ! -L "$page" && ! -L "$1/ROOT" ]] || ciip_web_absent "$page"; then return 0; fi
+    fi
+    if [[ -f "$page" && -r "$page" ]]; then
+        case "${home##*/}" in
+            tomcat9|tomcat10|tomcat11)
+                if [[ -f "$template" && -r "$template" && ! -L "$template" ]] &&
+                   command_exec cmp -s -- "$template" "$page"; then
+                    found=$((found + 1))
+                    details+=$'\n'"- $2: $display/ROOT/index.html (원본: $template)"
+                    return 0
+                fi ;;
+        esac
+        command_exec LC_ALL=C grep -Eiq 'This is the default Tomcat home page|/var/lib/tomcat(9|10|11)/webapps/ROOT/index.html' "$page" >/dev/null || rc=$?
+        if (( rc == 1 )); then return 0; fi
+        if (( rc == 0 )); then reason="배포판 안내 문구가 있으나 원본과 일치하지 않음"; fi
+        # Exact debian/default_root/index.html from tomcat9 9.0.43, 10.1.55, 11.0.22.
+        if (( rc == 0 )) && digest=$(command_exec sha256sum -- "$page" 2>/dev/null); then
+            case "${digest%% *}" in
+                d7b1da7d2e19c12265b2e488d5ab5606260bfb494b2561e241ddbf79f9bff450|\
+                1e4c07ff2ee5031334d7b20d8246d459713e9305f50c3ee358d8c0b9a024cb0e|\
+                b2239d4e8c19fd03dda4284f34d2290a252a802be6552f6f84573dcbf33027bc)
+                    found=$((found + 1))
+                    details+=$'\n'"- $2: $display/ROOT/index.html (배포판 원본과 SHA-256 일치)"
+                    return 0 ;;
+            esac
+        fi
+    fi
+    incomplete=$((incomplete + 1))
+    details+=$'\n'"- 패키지 시작 페이지 비교 불가: $display/ROOT/index.html ($reason)"
+}
+
 # 배포본과 같은 시작 페이지를 찾는다. display, shipped_root, found, incomplete, details는 호출한 함수의 변수다.
 inspect_root_page() {
     local folder="$1" page="$1/ROOT/index.jsp"
+    inspect_package_page "$1" "$2"
     if [[ -f "$shipped_root" && -f "$page" && ! -L "$shipped_root" && ! -L "$page" ]] &&
         command_exec cmp -s -- "$shipped_root" "$page"; then
         found=$((found + 1))

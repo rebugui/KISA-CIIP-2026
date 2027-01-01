@@ -67,11 +67,15 @@ diagnose() {
     local usable=true legacy=false attr_file attr_readable=true
     local attr_files=("$user_attr")
 
-    version=$(command_exec uname -r)
+    if ! version=$(command_exec uname -r 2>/dev/null) || [[ ! "$version" =~ [^[:space:]] ]]; then
+        usable=false
+        summary="Solaris 릴리스를 확인할 수 없어 계정 잠금 정책의 적용 기준을 결정하지 못했습니다."
+        evidence="- Solaris 릴리스 (uname -r): 확인 불가 (조회 실패 또는 빈 응답)"
+    fi
     case "$version" in
         5.[0-8]) legacy=true ;;
     esac
-    if [[ "$legacy" == false && -z "${CIIP_SOLARIS_LOGIN_DEFAULTS_FILE:-}${CIIP_SOLARIS_SECURITY_POLICY_FILE:-}" ]] &&
+    if [[ "$usable" == true && "$legacy" == false && -z "${CIIP_SOLARIS_LOGIN_DEFAULTS_FILE:-}${CIIP_SOLARIS_SECURITY_POLICY_FILE:-}" ]] &&
         command -v svcs >/dev/null 2>&1; then
         state=$(command_exec svcs -H -o state "$service" 2>/dev/null || true)
         if [[ "$state" == online ]]; then

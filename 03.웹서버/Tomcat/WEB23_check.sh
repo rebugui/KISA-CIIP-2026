@@ -36,15 +36,14 @@ GUIDELINE_REMEDIATION="LDAP 연결 인증 시 SHA-256 이상의 알고리즘을 
 scope=partial
 tc_details=""
 if (( $# == 0 )); then
+    source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
+    tc_select_base
     base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
     if [[ -n "$base" ]]; then
-        # The base of the running instance comes before the environment.
-        source "$SCRIPT_DIR/lib/running_scope.sh" || exit 1
-        tc_select_base
-        base="${CATALINA_BASE:-${CATALINA_HOME:-}}"
         shopt -s nullglob
+        tc_auto_descriptors "$base" context
         set -- "$base/conf/server.xml" "$base/conf/context.xml" \
-            "$base"/conf/*/*/*.xml "$base"/webapps/*/META-INF/context.xml
+            "$base"/conf/*/*/*.xml ${tc_files[@]+"${tc_files[@]}"}
     fi
 fi
 

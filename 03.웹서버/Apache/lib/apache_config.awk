@@ -258,6 +258,35 @@ function host_row(name, h,    found) {
     if (h) found=last_row(name, host_section[h])
     return found ? found : last_row(name, 0)
 }
+# :: may replace one or more zero groups. Avoid interval regexps on older awk.
+function ipv6_loopback(addr,    compressed,parts,n,i) {
+    if (addr !~ /^\[[0:]*1\]$/ || addr ~ /:::/) return 0
+    addr=substr(addr,2,length(addr)-2)
+    if (addr ~ /^:[^:]/) return 0
+    compressed=gsub(/::/,":",addr)
+    if (compressed>1) return 0
+    sub(/^:/,"",addr)
+    n=split(addr,parts,":")
+    if (compressed ? n>=8 : n!=8) return 0
+    for (i=1;i<=n;i++) if (length(parts[i])>4) return 0
+    return 1
+}
+# An address wildcard inherits the actual listener. A named host can also
+# restrict a wildcard listener to one local address.
+function redirect_address(h,listen,ip,    octets,i,addr) {
+    if (scope != "redirect") return
+    if (ip == "*" || ipv6_loopback(listen_ip[listen])) ip=listen_ip[listen]
+    if (listen_port[listen] !~ /^[0-9]+$/ || listen_port[listen]+0<1 || listen_port[listen]+0>65535) {
+        nonlocal_host[h]=1; return
+    }
+    if (!ipv6_loopback(ip)) {
+        if (ip !~ /^127[.][0-9]+[.][0-9]+[.][0-9]+$/) { nonlocal_host[h]=1; return }
+        split(ip,octets,/[.]/)
+        for (i=2;i<=4;i++) if (length(octets[i])>3 || octets[i]+0>255) { nonlocal_host[h]=1; return }
+    }
+    addr=ip ":" listen_port[listen]
+    if (!noted_address[h,addr]++) local_address[h]=local_address[h] (local_address[h]?", ":"") addr
+}
 function build_hosts(    i, h, k, listen, covered, ports) {
     listeners=0
     for (i=1; i<=rows; i++) if (rd[i] == "listen") {
@@ -275,9 +304,11 @@ function build_hosts(    i, h, k, listen, covered, ports) {
             split_address(host_address[h, k])
             for (listen=1; listen<=listeners; listen++) {
                 if (address_port != "" && address_port != listen_port[listen]) continue
-                if (address_ip == "*" || address_ip == listen_ip[listen]) covered_by[listen]=1
+                if (address_ip == "*" || address_ip == listen_ip[listen] ||
+                    (scope == "redirect" && ipv6_loopback(address_ip) && ipv6_loopback(listen_ip[listen]))) covered_by[listen]=1
                 else if (listen_ip[listen] != "*") continue
                 served[h]=1
+                redirect_address(h,listen,address_ip)
                 if (listen_tls[listen] || listen_port[listen] == "443") host_https_port[h]=1
                 else host_http_port[h]=1
             }
@@ -288,6 +319,7 @@ function build_hosts(    i, h, k, listen, covered, ports) {
     host_label[0]="기본 서버"
     for (listen=1; listen<=listeners; listen++) if (!covered_by[listen]) {
         served[0]=1
+        redirect_address(0,listen,"*")
         if (listen_tls[listen] || listen_port[listen] == "443") host_https_port[0]=1
         else host_http_port[0]=1
     }
@@ -1109,7 +1141,10 @@ function report(    i, h, k, count, state, good, bad, maybe, wanted, filter, hid
                 count++; k=host_redirect(h)
                 if (k == 2) { good++; note("- " host_label[h] ": 모든 요청을 HTTPS로 전환 — " show(redirect_row)) }
                 else if (k == 1) { maybe++; note("- " host_label[h] ": 조건이나 일부 경로에만 HTTPS 전환 — " show(redirect_row)); if (redirect_other) note("- 먼저 처리되는 다른 설정: " show(redirect_other)) }
-                else { bad++; note("- " host_label[h] ": HTTPS 전환 설정 없음") }
+                else if (!nonlocal_host[h] && local_address[h]!="") {
+                    row_path("loopback_http", local_address[h])
+                    maybe++; note("- " host_label[h] ": HTTPS 전환 설정 없음, 루프백 전용 수신 주소: " local_address[h])
+                } else { bad++; note("- " host_label[h] ": HTTPS 전환 설정 없음") }
             }
         }
         i=tls_hint()

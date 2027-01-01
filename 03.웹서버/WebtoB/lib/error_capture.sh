@@ -39,7 +39,7 @@ vendor_error_gunzip() {
 vendor_error_case() {
     local code="$1" approved="$2" response="$3" is_default="$4" dir="$5" parser="$SCRIPT_DIR/lib/error_capture.awk"
     local metadata offset valid length framing coding size counts exposed partial unresolved found input
-    web_snapshot "$response" "$dir/raw" || return 1
+    web_snapshot "$response" "$dir/raw" || return 2
     metadata=$(LC_ALL=C awk -f "$parser" mode=frame "expected=$code" "$dir/raw") || return 1
     read -r offset valid length framing coding <<< "$metadata"
     size=$(wc -c < "$dir/raw") || return 1
@@ -69,7 +69,11 @@ vendor_error_case() {
     [[ "$found" == no && "$unresolved" == 0 ]] || return 1
     web_snapshot "$approved" "$dir/template" &&
         vendor_error_text "$dir/template" 1 "$dir/approved" &&
-        [[ -s "$dir/approved" ]] && cmp -s "$dir/approved" "$dir/body" || return 1
+        [[ -s "$dir/approved" ]] || return 3
+    cmp -s "$dir/approved" "$dir/body" || {
+        if [[ $? == 1 ]]; then return 4; fi
+        return 3
+    }
     printf 'good\n'
 }
 
@@ -77,7 +81,7 @@ vendor_error_pages() (
     set -o pipefail
     local -a required=(404 500) cases=() defaults=()
     local seen=" " code type approved response answer tmp good=0 bad=0 unknown=0
-    local details="" shown_response
+    local details="" shown_response reason rc compared=0
     tmp=$(mktemp -d) || return 1
     trap 'rm -rf -- "$tmp"' EXIT
     while (( $# )); do
@@ -99,16 +103,32 @@ vendor_error_pages() (
     while (( $# )); do
         type="$1"; code="$2"; approved="$3"; response="$4"; shift 4
         case " ${required[*]} " in *" $code "*) ;; *) unknown=$((unknown+1)); continue ;; esac
-        case "$seen" in *" $code "*) unknown=$((unknown+1)); continue ;; esac
+        case "$seen" in
+            *" $code "*)
+                unknown=$((unknown+1))
+                ciip_display_name shown_response "$response"
+                details+=$'\n'"- HTTP $code, 응답 파일 $shown_response (중복 제출로 검사하지 않음)"
+                continue ;;
+        esac
         seen+="$code "
-        answer=$(vendor_error_case "$code" "$approved" "$response" "$type" "$tmp") || answer=unknown
+        rc=0
+        answer=$(vendor_error_case "$code" "$approved" "$response" "$type" "$tmp") || { rc=$?; answer=unknown; }
         case "$answer" in
             good) good=$((good+1)) ;;
             bad)
                 bad=$((bad+1))
                 ciip_display_name shown_response "$response"
                 details+=$'\n'"- 기본 페이지 또는 정보 노출: HTTP $code, 응답 파일 $shown_response" ;;
-            *) unknown=$((unknown+1)) ;;
+            *)
+                unknown=$((unknown+1))
+                case "$rc" in
+                    2) reason="응답 파일 읽기 실패" ;;
+                    3) reason="승인 본문 대조 실패"; compared=$((compared+1)) ;;
+                    4) reason="승인 본문 불일치"; compared=$((compared+1)) ;;
+                    *) reason="응답 형식과 내용 확인 필요" ;;
+                esac
+                ciip_display_name shown_response "$response"
+                details+=$'\n'"- 확인 불가: HTTP $code, 응답 파일 $shown_response ($reason)" ;;
         esac
     done
     for code in "${required[@]}"; do
@@ -119,5 +139,5 @@ vendor_error_pages() (
     local verdict=MANUAL
     if (( bad )); then verdict=VULNERABLE
     elif (( good==${#required[@]} && !unknown )); then verdict=GOOD; fi
-    printf '%s %d %d %d %d%s\n' "$verdict" "${#required[@]}" "$good" "$bad" "$unknown" "$details"
+    printf '%s %d %d %d %d %d%s\n' "$verdict" "${#required[@]}" "$good" "$bad" "$unknown" "$((good+bad+compared))" "$details"
 )

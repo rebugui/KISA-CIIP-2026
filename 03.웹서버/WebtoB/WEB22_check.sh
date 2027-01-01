@@ -33,9 +33,12 @@ summary="필수 오류 코드별 실제 응답과 승인된 공용 오류 페이
 evidence="- 오류 응답: 확인 불가"
 command_none "저장 응답 파일 없음 또는 읽기 불가"
 if scan="$(vendor_error_pages "$@" 2>/dev/null)"; then
-    read -r result required checked bad incomplete <<< "$scan"
-    printf -v evidence -- '- 필수 오류 코드: %s개\n- 승인 내용 일치: %s개\n- 기본 페이지 또는 정보 노출: %s건\n- 추가 확인: %s건' \
-        "$required" "$checked" "$bad" "$incomplete"
+    read -r result required checked bad incomplete inspected <<< "$scan"
+    exposure="${bad}건"
+    if [[ "$inspected" == 0 ]]; then exposure="확인 불가"
+    elif [[ "$incomplete" != 0 ]]; then exposure+=" (확인한 응답 기준)"; fi
+    printf -v evidence -- '- 필수 오류 코드: %s개\n- 승인 내용 일치: %s개\n- 기본 페이지 또는 정보 노출: %s\n- 추가 확인: %s건' \
+        "$required" "$checked" "$exposure" "$incomplete"
     if [[ "$scan" == *$'\n'* ]]; then evidence+=$'\n'"${scan#*$'\n'}"; fi
     case "$result" in
         GOOD) status="양호"; summary="필수 오류 응답에서 승인된 페이지 내용을 확인했습니다." ;;

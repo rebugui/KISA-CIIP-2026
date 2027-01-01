@@ -111,6 +111,7 @@ diagnose() {
         summary="tomcat-users.xml이 여러 인스턴스에 있습니다. CATALINA_BASE를 지정해 인스턴스별로 점검하세요."
     fi
     evidence+=$'\n'"$tc_details"
+    tomcat_append_xml_errors
     if source "$SCRIPT_DIR/lib/web_service_state.sh" && source "$SCRIPT_DIR/lib/web_notes.sh"; then
         web_notes wn_paths "$file"
     fi

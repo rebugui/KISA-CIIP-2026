@@ -57,9 +57,11 @@ $fileFacts = [Collections.Generic.List[string]]::new()
 if ($configuredPaths -and !$HeaderPath) { $fileFacts.Add("- 증적 파일 목록: 형식 확인 불가 (입력값 $configuredPaths)") }
 
 $checked = 0
+$responseFiles = 0
 $exposed = 0
 $incomplete = 0
 foreach ($path in $HeaderPath) {
+    $hasResponse = $false
     $readCommand = $null
     $readError = $null
     $visible = [Collections.Generic.List[string]]::new()
@@ -114,6 +116,7 @@ foreach ($path in $HeaderPath) {
                 if (!$matching.Count) { $visible.Add("${header}: 없음") }
             }
             if ($lines[0] -match '^HTTP/1\.[01] 200 Connection established[ \t]*$') { continue }
+            if (!$hasResponse) { $responseFiles++; $hasResponse = $true }
             $fileFacts.Add("- $path 응답 $($index + 1) 서버 정보 노출: ${count}건")
             $exposed += $count
             if ($unknown) { $complete = $false }
@@ -143,8 +146,11 @@ $commandOutput = @(
     } elseif (!$HeaderPath) {
         '- 서버 정보 노출: 확인 불가 (증적 파일 목록 형식 오류)'
     } else {
-        "- 확인한 증적: ${checked}개"
-        if ($checked -or $exposed) { "- 서버 정보 노출: ${exposed}건" } else { '- 서버 정보 노출: 확인 불가 (읽은 증적 없음)' }
+        "- 확인한 증적: ${responseFiles}개 / 제출 $($HeaderPath.Count)개"
+        if (!$responseFiles -and !$checked) { '- 서버 정보 노출: 확인 불가 (읽은 증적 없음)' }
+        elseif (!$responseFiles) { '- 서버 정보 노출: 확인 불가 (해석할 수 있는 응답 없음)' }
+        elseif ($incomplete) { "- 서버 정보 노출: ${exposed}건 (확인한 범위)" }
+        else { "- 서버 정보 노출: ${exposed}건" }
         "- 확인 필요: ${incomplete}개"
     }
     $fileFacts

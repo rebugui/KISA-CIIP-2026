@@ -28,7 +28,13 @@ audit_unix_log_permissions() {
     local inspect_file details=""
     local extra_files=0 unavailable="" skipped_links=0 skipped_pending=0
     local roots=() find_options=(-H)
-    platform=$(command_exec uname -s)
+    if ! platform=$(command_exec uname -s 2>/dev/null) || [[ ! "$platform" =~ [^[:space:]] ]]; then
+        diagnosis_result="MANUAL"
+        status="수동진단"
+        inspection_summary="운영체제를 확인할 수 없어 로그 권한 점검 방식을 결정하지 못했습니다."
+        command_result="- 운영체제 (uname -s): 확인 불가 (조회 실패 또는 빈 응답)"
+        return 0
+    fi
     case "$platform" in
         AIX) ls_flags=-eldL ;;
         Linux) owner_flag=-uid ;;
